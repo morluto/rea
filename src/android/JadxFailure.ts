@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
 import { JadxInterruption } from "./JadxInterruption.js";
 import { z } from "zod";
@@ -220,7 +221,7 @@ const observeJadxFailure = (
         path: completed.snapshotPath,
         sha256: completed.sha256,
         bytes: completed.bytes,
-      });
+      } satisfies FileSnapshotPartialObservation);
       cancellationError.retainDiagnostics({
         snapshot_copy: "completed",
         source_path: completed.sourcePath,

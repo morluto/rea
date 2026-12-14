@@ -23,6 +23,7 @@ import {
   observeElfStringTableEntry,
   type ElfStringTableObservation,
 } from "../../domain/elfStringTable.js";
+import type { ReadonlySchemaOutput } from "../../domain/formatMetadata/primitives.js";
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   ELF_UNWIND_LIMITATIONS,
@@ -31,6 +32,7 @@ import {
   MAX_ELF_UNWIND_SYMBOLS,
   type ElfUnwindLimitationCode,
   type ElfUnwindRanges,
+  type elfUnwindRangesSchema,
   type InspectElfUnwindRangesInput,
 } from "../../domain/native/elfUnwindRanges.js";
 import { buildIntervalIndex } from "./ElfIntervalIndex.js";
@@ -122,75 +124,40 @@ const unknownAugmentationLimitation = (count: number): string =>
     ? "1 FDE uses a CIE with an unrecognized augmentation letter and was not decoded."
     : `${String(count)} FDEs use a CIE with an unrecognized augmentation letter and were not decoded.`;
 
-interface FileRange {
-  readonly offset: number;
-  readonly bytes: number;
-}
+type UnwindFacts = ReadonlySchemaOutput<typeof elfUnwindRangesSchema>;
+type Cie = UnwindFacts["cies"][number];
+type FileRange = Cie["location"];
+type Encoding = Cie["pointer_encoding"];
+type Personality = NonNullable<Cie["personality"]>;
 
-interface Encoding {
-  readonly raw: number;
-  readonly name: string;
-}
-
-interface Personality {
-  readonly address: string;
-  readonly encoding: Encoding;
-  readonly indirect: boolean;
-}
-
-interface CieRecord {
-  readonly index: number;
-  readonly version: 1 | 3;
+interface CieRecord extends Omit<Cie, "augmentation"> {
   /** Augmentation bytes before their NUL, decoded only for returned CIEs. */
   readonly augmentation: Buffer;
-  readonly code_alignment: number;
-  readonly data_alignment: number;
-  readonly return_address_register: number;
-  readonly pointer_encoding: Encoding;
-  readonly lsda_encoding: Encoding | null;
-  readonly personality: Personality | null;
-  readonly signal_frame: boolean;
-  readonly b_key: boolean;
-  readonly instruction_bytes: number;
-  readonly location: FileRange;
   readonly hasZ: boolean;
 }
 
-interface DecodedRange {
-  readonly index: number;
-  readonly cie_index: number;
+type DecodedRange = Pick<
+  UnwindFacts["ranges"][number],
+  "index" | "cie_index" | "personality" | "location"
+> & {
   readonly lsda: {
     readonly addressValue: bigint;
     readonly indirect: boolean;
   } | null;
-  readonly personality: {
-    readonly address: string;
-    readonly indirect: boolean;
-  } | null;
-  readonly location: FileRange;
   readonly startValue: bigint;
   readonly sizeValue: bigint;
-}
+};
 
 interface HeaderRow {
   readonly startValue: bigint;
   readonly fdeFileOffset: number | null;
 }
 
-interface HeaderDecode {
-  readonly status: "present" | "absent" | "incomplete" | "unknown";
-  readonly location: FileRange | null;
-  readonly version: number | null;
-  readonly eh_frame_pointer_encoding: Encoding | null;
-  readonly fde_count_encoding: Encoding | null;
-  readonly table_encoding: Encoding | null;
-  readonly eh_frame_pointer: string | null;
+type HeaderDecode = UnwindFacts["eh_frame_hdr"] & {
   readonly ehFramePointer: bigint | null;
-  readonly fde_count: number | null;
-  readonly table_entries: number;
   readonly rows: readonly HeaderRow[];
   readonly decoded: boolean;
-}
+};
 
 interface DecodedPointer {
   readonly address: bigint;

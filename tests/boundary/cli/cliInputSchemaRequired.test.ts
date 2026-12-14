@@ -213,11 +213,10 @@ describe("CLI advertised input schemas", () => {
     expect(args({})).toBe(false);
     expect(options({})).toBe(true);
     expect(options({ limit: 0 })).toBe(false);
-    expect(advertised.args?.properties?.["archive"]).toMatchObject({
-      default: ".",
-    });
+    expect(advertised.args?.properties?.["archive"]).not.toHaveProperty(
+      "default",
+    );
     expect(advertised.options?.properties?.["limit"]).toMatchObject({
-      default: 20_000,
       anyOf: expect.arrayContaining([
         expect.objectContaining({ type: "integer", minimum: 1 }),
       ]),
@@ -237,7 +236,7 @@ describe("CLI advertised input schemas", () => {
       "Usage: rea inspect-keyed-archive <path> [archive] [options]",
     );
     expect(help.stdout).toContain(
-      "archive  Relative archive path when the target is a bundle (default: .)",
+      "archive  Relative archive path (required for bundles; omit for a standalone archive)",
     );
   });
 
@@ -410,7 +409,10 @@ describe("ADB selector input schemas", () => {
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     const values = [
       ["", false],
-      ["bad serial", false],
+      ["adb-A1 (2)._adb-tls-connect._tcp", true],
+      [" leading-space", false],
+      ["trailing-space ", false],
+      ["bad\tserial", false],
       ['bad"serial', false],
       ["S", true],
       ["S".repeat(256), true],
@@ -583,7 +585,7 @@ describe("ADB selector input schemas: dispatch", () => {
     };
     registerAdbCommands(cli, silentLogger, {}, provider);
     const requests = [
-      ["inspect-adb-device", "bad serial"],
+      ["inspect-adb-device", "bad'serial"],
       ["inspect-adb-device", "S".repeat(257)],
       ["pull-adb-package", "S", "bad pkg!", "--output-directory", "."],
       ["pull-adb-package", "S", "a".repeat(257), "--output-directory", "."],

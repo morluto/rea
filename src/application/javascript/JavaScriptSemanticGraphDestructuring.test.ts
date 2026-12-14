@@ -12,6 +12,16 @@ const findBinding = (
 ) =>
   graph.nodes.find(({ kind, label }) => kind === "binding" && label === name);
 
+const findDestructuringEdge = (
+  graph: ReturnType<typeof graphForJavaScript>,
+  target: ReturnType<typeof findBinding>,
+) =>
+  graph.relations.find(
+    (edge) =>
+      edge.relation === "destructures" &&
+      edge.target_node_id === target?.node_id,
+  );
+
 it.each([
   [
     "reflected prototype",
@@ -80,11 +90,7 @@ it.each([
       `${edit} const pairs=[["before"]];const [[selected]]=pairs;pairs[0][0]="later";`,
     );
     const target = findBinding(graph, "selected");
-    const relation = graph.relations.find(
-      (edge) =>
-        edge.relation === "destructures" &&
-        edge.target_node_id === target?.node_id,
-    );
+    const relation = findDestructuringEdge(graph, target);
     expect(relation).toMatchObject({ resolution });
   },
 );
@@ -155,11 +161,7 @@ it.each([
   (_name, source, path, resolution) => {
     const graph = graphForJavaScript(source);
     const target = findBinding(graph, "selected");
-    const relation = graph.relations.find(
-      (edge) =>
-        edge.relation === "destructures" &&
-        edge.target_node_id === target?.node_id,
-    );
+    const relation = findDestructuringEdge(graph, target);
     expect(relation).toMatchObject({ resolution });
     expect(
       graph.nodes.find((node) => node.node_id === relation?.source_node_id)
@@ -206,13 +208,9 @@ it.each([
     ${after}
   `);
     const target = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (edge) =>
-          edge.relation === "destructures" &&
-          edge.target_node_id === target?.node_id,
-      ),
-    ).toMatchObject({ resolution: "candidate" });
+    expect(findDestructuringEdge(graph, target)).toMatchObject({
+      resolution: "candidate",
+    });
   },
 );
 
@@ -228,11 +226,7 @@ it.each([
       `const a={mode:"a"},b={mode:"b"};const items=[...[a],b];items[${index}].mode="changed";const {mode:selected}=${receiver};`,
     );
     const target = findBinding(graph, "selected");
-    const relation = graph.relations.find(
-      (edge) =>
-        edge.relation === "destructures" &&
-        edge.target_node_id === target?.node_id,
-    );
+    const relation = findDestructuringEdge(graph, target);
     expect(relation).toMatchObject({ resolution });
   },
 );
@@ -253,13 +247,9 @@ it.each([
     config.mode = "loose";
   `);
     const selected = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (edge) =>
-          edge.relation === "destructures" &&
-          edge.target_node_id === selected?.node_id,
-      ),
-    ).toMatchObject({ resolution: "resolved" });
+    expect(findDestructuringEdge(graph, selected)).toMatchObject({
+      resolution: "resolved",
+    });
   },
 );
 
@@ -323,13 +313,9 @@ it.each([
   (source) => {
     const graph = graphForJavaScript(source + 'config.mode = "loose";');
     const selected = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (edge) =>
-          edge.relation === "destructures" &&
-          edge.target_node_id === selected?.node_id,
-      ),
-    ).toMatchObject({ resolution: "candidate" });
+    expect(findDestructuringEdge(graph, selected)).toMatchObject({
+      resolution: "candidate",
+    });
   },
 );
 
@@ -391,11 +377,7 @@ it.each(["{}", "unknownSource"])(
       `const source = ${source}; const { a: [selected] = [1] } = source;`,
     );
     const target = findBinding(graph, "selected");
-    const relation = graph.relations.find(
-      (item) =>
-        item.relation === "destructures" &&
-        item.target_node_id === target?.node_id,
-    );
+    const relation = findDestructuringEdge(graph, target);
     expect(relation).toMatchObject({ resolution: "candidate" });
     expect(graph.unknowns).toContainEqual(
       expect.objectContaining({
@@ -694,13 +676,9 @@ it.each([
     const [selected] = config;
   `);
     const selected = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (relation) =>
-          relation.relation === "destructures" &&
-          relation.target_node_id === selected?.node_id,
-      ),
-    ).toMatchObject({ resolution });
+    expect(findDestructuringEdge(graph, selected)).toMatchObject({
+      resolution,
+    });
   },
 );
 
@@ -765,13 +743,9 @@ it.each([
     config[1] = 2;
   `);
     const selected = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (edge) =>
-          edge.relation === "destructures" &&
-          edge.target_node_id === selected?.node_id,
-      ),
-    ).toMatchObject({ resolution });
+    expect(findDestructuringEdge(graph, selected)).toMatchObject({
+      resolution,
+    });
   },
 );
 
@@ -920,11 +894,7 @@ it.each([
       ${reads}
     `);
     const selected = findBinding(graph, "selected");
-    const relation = graph.relations.find(
-      (edge) =>
-        edge.relation === "destructures" &&
-        edge.target_node_id === selected?.node_id,
-    );
+    const relation = findDestructuringEdge(graph, selected);
     expect(relation).toMatchObject({ resolution });
   },
 );
@@ -957,13 +927,9 @@ it.each([
 ] as const)("leaves %s uncertain in the const alias proof", (_name, source) => {
   const graph = graphForJavaScript(source);
   const selected = findBinding(graph, "selected");
-  expect(
-    graph.relations.find(
-      (edge) =>
-        edge.relation === "destructures" &&
-        edge.target_node_id === selected?.node_id,
-    ),
-  ).toMatchObject({ resolution: "candidate" });
+  expect(findDestructuringEdge(graph, selected)).toMatchObject({
+    resolution: "candidate",
+  });
 });
 
 it.each([
@@ -1417,11 +1383,7 @@ it.each([
     `);
     const edge = (name: string) => {
       const binding = findBinding(graph, name);
-      return graph.relations.find(
-        (r) =>
-          r.relation === "destructures" &&
-          r.target_node_id === binding?.node_id,
-      );
+      return findDestructuringEdge(graph, binding);
     };
     expect(edge("before")).toMatchObject({ resolution: "resolved" });
     expect(edge("primitive")).toMatchObject({ resolution: "resolved" });
@@ -1457,13 +1419,9 @@ it.each([
       ["selected", resolution],
     ]) {
       const binding = findBinding(graph, name);
-      expect(
-        graph.relations.find(
-          (r) =>
-            r.relation === "destructures" &&
-            r.target_node_id === binding?.node_id,
-        ),
-      ).toMatchObject({ resolution: expected });
+      expect(findDestructuringEdge(graph, binding)).toMatchObject({
+        resolution: expected,
+      });
     }
   },
 );
@@ -1478,12 +1436,7 @@ it.each([
     const {items:[${pattern}],items:{0:{mode:selected}}}=box;
   `);
   const selected = findBinding(graph, "selected");
-  expect(
-    graph.relations.find(
-      (r) =>
-        r.relation === "destructures" && r.target_node_id === selected?.node_id,
-    ),
-  ).toMatchObject({ resolution });
+  expect(findDestructuringEdge(graph, selected)).toMatchObject({ resolution });
 });
 
 const closeNextObject =
@@ -1538,13 +1491,9 @@ it.each([
       ["second", second],
     ]) {
       const binding = findBinding(graph, name);
-      expect(
-        graph.relations.find(
-          (r) =>
-            r.relation === "destructures" &&
-            r.target_node_id === binding?.node_id,
-        ),
-      ).toMatchObject({ resolution });
+      expect(findDestructuringEdge(graph, binding)).toMatchObject({
+        resolution,
+      });
     }
   },
 );
@@ -1578,13 +1527,7 @@ it.each([
     ${pattern}
   `);
     const binding = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (r) =>
-          r.relation === "destructures" &&
-          r.target_node_id === binding?.node_id,
-      ),
-    ).toMatchObject({ resolution });
+    expect(findDestructuringEdge(graph, binding)).toMatchObject({ resolution });
   },
 );
 
@@ -1608,13 +1551,7 @@ it.each([
     const {${prefix}, items:{1:{mode:selected}}}=box;
   `);
     const binding = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (r) =>
-          r.relation === "destructures" &&
-          r.target_node_id === binding?.node_id,
-      ),
-    ).toMatchObject({ resolution });
+    expect(findDestructuringEdge(graph, binding)).toMatchObject({ resolution });
   },
 );
 
@@ -1630,13 +1567,9 @@ it.each([
     const {${prefix},next:{mode:selected}}=box;
   `);
     const selected = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (r) =>
-          r.relation === "destructures" &&
-          r.target_node_id === selected?.node_id,
-      ),
-    ).toMatchObject({ resolution });
+    expect(findDestructuringEdge(graph, selected)).toMatchObject({
+      resolution,
+    });
   },
 );
 
@@ -1647,12 +1580,9 @@ it("keeps consumed objects uncertain when an earlier default also stores them in
     const {none=(box.items[1]=box.items[0]),items:[used],items:{0:{mode:selected}}}=box;
   `);
   const selected = findBinding(graph, "selected");
-  expect(
-    graph.relations.find(
-      (r) =>
-        r.relation === "destructures" && r.target_node_id === selected?.node_id,
-    ),
-  ).toMatchObject({ resolution: "candidate" });
+  expect(findDestructuringEdge(graph, selected)).toMatchObject({
+    resolution: "candidate",
+  });
 });
 
 it.each([
@@ -1708,13 +1638,9 @@ it.each([
     const {${key}:{mode:selected}}=items;
   `);
     const selected = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (r) =>
-          r.relation === "destructures" &&
-          r.target_node_id === selected?.node_id,
-      ),
-    ).toMatchObject({ resolution });
+    expect(findDestructuringEdge(graph, selected)).toMatchObject({
+      resolution,
+    });
   },
 );
 
@@ -1764,13 +1690,9 @@ it.each([
     const {${pattern},next:{mode:selected}}=box;
   `);
     const selected = findBinding(graph, "selected");
-    expect(
-      graph.relations.find(
-        (r) =>
-          r.relation === "destructures" &&
-          r.target_node_id === selected?.node_id,
-      ),
-    ).toMatchObject({ resolution });
+    expect(findDestructuringEdge(graph, selected)).toMatchObject({
+      resolution,
+    });
   },
 );
 
@@ -2188,10 +2110,7 @@ it.each([
   (_name, code, path, resolution) => {
     const graph = graphForJavaScript(code);
     const selected = findBinding(graph, "selected");
-    const relation = graph.relations.find(
-      (r) =>
-        r.relation === "destructures" && r.target_node_id === selected?.node_id,
-    );
+    const relation = findDestructuringEdge(graph, selected);
     expect(relation).toMatchObject({ resolution });
     expect(
       graph.nodes.find((n) => n.node_id === relation?.source_node_id)
@@ -2398,10 +2317,7 @@ it.each([
   (_name, code, path, resolution) => {
     const graph = graphForJavaScript(code);
     const selected = findBinding(graph, "selected");
-    const relation = graph.relations.find(
-      (r) =>
-        r.relation === "destructures" && r.target_node_id === selected?.node_id,
-    );
+    const relation = findDestructuringEdge(graph, selected);
     expect(relation).toMatchObject({ resolution });
     expect(
       graph.nodes.find((n) => n.node_id === relation?.source_node_id)
@@ -2425,11 +2341,7 @@ it("keeps a retained alias unknown after a possible close on a captured receiver
   `);
   const target = findBinding(graph, "selected");
   expect(target).toBeDefined();
-  const relation = graph.relations.find(
-    (edge) =>
-      edge.relation === "destructures" &&
-      edge.target_node_id === target?.node_id,
-  );
+  const relation = findDestructuringEdge(graph, target);
   expect(relation).toMatchObject({ resolution: "candidate" });
   const literalIds = new Set(
     graph.nodes
@@ -2496,13 +2408,9 @@ it.each([
     const graph = graphForJavaScript(source, semantics);
     const selected = findBinding(graph, "selected");
     expect(selected).toBeDefined();
-    expect(
-      graph.relations.find(
-        (edge) =>
-          edge.relation === "destructures" &&
-          edge.target_node_id === selected?.node_id,
-      ),
-    ).toMatchObject({ resolution });
+    expect(findDestructuringEdge(graph, selected)).toMatchObject({
+      resolution,
+    });
     expect(
       semantics.bindings.find(({ name }) => name === "selected")?.value,
     ).toMatchObject(
@@ -2746,11 +2654,7 @@ it.each([
     );
     const selected = findBinding(graph, "selected");
     expect(selected).toBeDefined();
-    const edge = graph.relations.find(
-      (relation) =>
-        relation.relation === "destructures" &&
-        relation.target_node_id === selected?.node_id,
-    );
+    const edge = findDestructuringEdge(graph, selected);
     expect(edge).toMatchObject({ resolution });
     expect(
       graph.nodes.find(({ node_id }) => node_id === edge?.source_node_id)

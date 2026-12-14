@@ -79,6 +79,7 @@ export interface BinaryTargetErrorOptions extends AnalysisErrorOptions {
     | "directory_requires_file"
     | "wasm_requires_static_inspection"
     | "file_format_rejected"
+    | "target_in_use"
     | "load_selection_rejected"
     | BundleTargetConstraint;
   /** The load-selection input to correct, when one input is to blame. */

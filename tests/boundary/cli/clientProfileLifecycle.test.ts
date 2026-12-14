@@ -19,6 +19,16 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 
+const openCodeUninstallOptions = (home: string, directory: string) => ({
+  arguments: ["uninstall", "--json"],
+  cwd: home,
+  environment: {
+    HOME: home,
+    USERPROFILE: home,
+    OPENCODE_CONFIG_DIR: directory,
+  },
+});
+
 cliTest(
   "Windsurf and Devin share the Cascade user registration",
   async ({ cli }) => {
@@ -190,16 +200,7 @@ cliTest(
       },
     });
     await writeFile(claude, claudeOriginal);
-    const run = () =>
-      cli.run({
-        arguments: ["uninstall", "--json"],
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          OPENCODE_CONFIG_DIR: directory,
-        },
-      });
+    const run = () => cli.run(openCodeUninstallOptions(home, directory));
     const refused = await run();
     expect(refused.exitCode, refused.stderr).toBe(1);
     expect(refused.json).toMatchObject({
@@ -277,16 +278,7 @@ cliTest(
     await writeFile(first, original);
     await writeFile(second, original);
     await mkdir(`${second}.rea.backup`);
-    const run = () =>
-      cli.run({
-        arguments: ["uninstall", "--json"],
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          OPENCODE_CONFIG_DIR: directory,
-        },
-      });
+    const run = () => cli.run(openCodeUninstallOptions(home, directory));
 
     const failed = await run();
     expect(failed.exitCode, failed.stderr).toBe(1);

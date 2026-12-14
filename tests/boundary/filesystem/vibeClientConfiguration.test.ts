@@ -38,6 +38,54 @@ const currentLauncher = (): readonly [string, string, ...string[]] => {
   return [command, entrypoint, ...rest];
 };
 
+const vibeProfile = (home: string, env: Readonly<NodeJS.ProcessEnv>) => {
+  const client = vibeClientFor(home, env);
+  const launcher = currentLauncher();
+  return {
+    launcher,
+    inspect: (environment = env) =>
+      inspectClientConfiguration(
+        client,
+        {},
+        launcher,
+        undefined,
+        process.platform,
+        environment,
+      ),
+    configure: () =>
+      configureClientConfiguration(
+        client,
+        {},
+        launcher,
+        undefined,
+        process.platform,
+        env,
+      ),
+  };
+};
+
+const uninstallFromHome = (
+  home: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+) =>
+  runUninstall(
+    false,
+    systemUninstallHost(home, undefined, environment, process.platform),
+  );
+
+const readVibeStatus = async (
+  home: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+) =>
+  (
+    await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
+      platform: process.platform,
+      environment,
+      selectedClientIds: ["vibe"],
+      scope: "user",
+    })
+  ).find(({ client: id }) => id === "vibe");
+
 describe("Mistral Vibe CLI configuration boundary", () => {
   it("resolves ~/.vibe/config.toml by default, honors VIBE_HOME, and refuses relative overrides", async () => {
     const home = await createTestTempDirectory("rea-vibe-paths-");
@@ -108,28 +156,11 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     await mkdir(vibeHome, { recursive: true });
     await writeFile(configPath, original, "utf8");
 
-    const client = vibeClientFor(home, env);
-    const launcher = currentLauncher();
+    const { launcher, inspect, configure } = vibeProfile(home, env);
 
-    expect(
-      await inspectClientConfiguration(
-        client,
-        {},
-        launcher,
-        undefined,
-        process.platform,
-        env,
-      ),
-    ).toMatchObject({ status: "update" });
+    expect(await inspect()).toMatchObject({ status: "update" });
 
-    const configured = await configureClientConfiguration(
-      client,
-      {},
-      launcher,
-      undefined,
-      process.platform,
-      env,
-    );
+    const configured = await configure();
     expect(configured.status).toBe("configured");
     const afterFirst = await readFile(configPath, "utf8");
     expect(afterFirst).toContain("# User Vibe profile");
@@ -160,17 +191,8 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     ]);
 
     // Doctor recognizes the registration as aligned and owned
-    const statuses = await readClientRegistrationStatuses(
-      home,
-      CURRENT_ENTRYPOINT_PATH,
-      {
-        platform: process.platform,
-        environment: env,
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      },
-    );
-    expect(statuses.find(({ client: id }) => id === "vibe")).toMatchObject({
+    const doctorStatus = await readVibeStatus(home, env);
+    expect(doctorStatus).toMatchObject({
       client: "vibe",
       config_path: configPath,
       command: [...launcher],
@@ -180,33 +202,12 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     });
 
     // Re-running setup keeps a single REA entry without rewriting
-    expect(
-      await inspectClientConfiguration(
-        client,
-        {},
-        launcher,
-        undefined,
-        process.platform,
-        env,
-      ),
-    ).toEqual({ status: "already_current" });
-    expect(
-      await configureClientConfiguration(
-        client,
-        {},
-        launcher,
-        undefined,
-        process.platform,
-        env,
-      ),
-    ).toEqual({ status: "unchanged" });
+    expect(await inspect()).toEqual({ status: "already_current" });
+    expect(await configure()).toEqual({ status: "unchanged" });
     expect(await readFile(configPath, "utf8")).toBe(afterFirst);
 
     // Uninstall removes only the REA-owned row and preserves siblings + unrelated TOML
-    const uninstall = await runUninstall(
-      false,
-      systemUninstallHost(home, undefined, env, process.platform),
-    );
+    const uninstall = await uninstallFromHome(home, env);
     expect(uninstall.status).toBe("complete");
     expect(uninstall.items.find(({ name }) => name === "vibe")).toMatchObject({
       status: "removed",
@@ -253,24 +254,14 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       code: "ENOENT",
     });
 
-    const doctorForeign = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorForeign = await readVibeStatus(home, {});
     expect(doctorForeign).toMatchObject({
       state: "stale",
       command_identity: "foreign",
       remediation: expect.stringContaining("foreign ownership"),
     });
 
-    const uninstallForeign = await runUninstall(
-      false,
-      systemUninstallHost(home, undefined, {}, process.platform),
-    );
+    const uninstallForeign = await uninstallFromHome(home, {});
     expect(uninstallForeign.status).toBe("complete");
     expect(
       uninstallForeign.items.find(({ name }) => name === "vibe")?.status,
@@ -305,14 +296,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "",
     ].join("\n");
     await writeFile(configPath, shadowedForeign, "utf8");
-    const doctorShadowedForeign = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorShadowedForeign = await readVibeStatus(home, {});
     expect(doctorShadowedForeign).toMatchObject({
       state: "stale",
       command_identity: "foreign",
@@ -324,10 +308,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       status: "invalid",
       remediation: expect.stringContaining("foreign ownership"),
     });
-    const uninstallShadowed = await runUninstall(
-      false,
-      systemUninstallHost(home, undefined, {}, process.platform),
-    );
+    const uninstallShadowed = await uninstallFromHome(home, {});
     expect(uninstallShadowed.status).toBe("failed");
     expect(
       uninstallShadowed.items.find(({ name }) => name === "vibe"),
@@ -348,14 +329,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "",
     ].join("\n");
     await writeFile(configPath, shadowedUnknown, "utf8");
-    const doctorShadowedUnknown = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorShadowedUnknown = await readVibeStatus(home, {});
     expect(doctorShadowedUnknown).toMatchObject({
       state: "unknown",
       command_identity: "unknown",
@@ -378,14 +352,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "",
     ].join("\n");
     await writeFile(configPath, duplicateOwned, "utf8");
-    const doctorDuplicateOwned = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorDuplicateOwned = await readVibeStatus(home, {});
     expect(doctorDuplicateOwned).toMatchObject({
       state: "stale",
       command_identity: "owned",
@@ -394,14 +361,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     expect(
       await configureClientConfiguration(client, {}, launcher),
     ).toMatchObject({ status: "configured" });
-    const doctorDeduplicated = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorDeduplicated = await readVibeStatus(home, {});
     expect(doctorDeduplicated).toMatchObject({
       state: "aligned",
       command_identity: "owned",
@@ -415,8 +375,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     const configPath = join(vibeHome, "config.toml");
     const env = { VIBE_HOME: vibeHome };
     await mkdir(vibeHome, { recursive: true });
-    const client = vibeClientFor(home, env);
-    const launcher = currentLauncher();
+    const { launcher, inspect, configure } = vibeProfile(home, env);
 
     // Without a rea entry: setup refuses, doctor explains enable_mcp = false
     const disabledWithoutRea = [
@@ -426,39 +385,17 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     ].join("\n");
     await writeFile(configPath, disabledWithoutRea, "utf8");
 
-    expect(
-      await inspectClientConfiguration(
-        client,
-        {},
-        launcher,
-        undefined,
-        process.platform,
-        env,
-      ),
-    ).toMatchObject({
+    expect(await inspect()).toMatchObject({
       status: "invalid",
       remediation: expect.stringContaining("enable_mcp = false"),
     });
-    expect(
-      await configureClientConfiguration(
-        client,
-        {},
-        launcher,
-        undefined,
-        process.platform,
-        env,
-      ),
-    ).toMatchObject({ status: "failed", reason: "readback" });
+    expect(await configure()).toMatchObject({
+      status: "failed",
+      reason: "readback",
+    });
     expect(await readFile(configPath, "utf8")).toBe(disabledWithoutRea);
 
-    const doctorWithoutRea = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: env,
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorWithoutRea = await readVibeStatus(home, env);
     expect(doctorWithoutRea).toMatchObject({
       state: "manual",
       config_path: configPath,
@@ -479,28 +416,12 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     ].join("\n");
     await writeFile(configPath, disabledWithRea, "utf8");
 
-    expect(
-      await inspectClientConfiguration(
-        client,
-        {},
-        launcher,
-        undefined,
-        process.platform,
-        env,
-      ),
-    ).toMatchObject({
+    expect(await inspect()).toMatchObject({
       status: "invalid",
       remediation: expect.stringContaining("enable_mcp = false"),
     });
 
-    const doctorWithRea = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: env,
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorWithRea = await readVibeStatus(home, env);
     expect(doctorWithRea).toMatchObject({
       state: "stale",
       command_identity: "owned",
@@ -508,10 +429,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     });
 
     // Uninstall still cleans up the REA-owned row while preserving enable_mcp = false
-    const uninstall = await runUninstall(
-      false,
-      systemUninstallHost(home, undefined, env, process.platform),
-    );
+    const uninstall = await uninstallFromHome(home, env);
     expect(uninstall.status).toBe("complete");
     expect(uninstall.items.find(({ name }) => name === "vibe")).toMatchObject({
       status: "removed",
@@ -523,29 +441,11 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     // VIBE_ENABLE_MCP=false environment override also blocks setup and doctor
     await writeFile(configPath, 'active_model = "devstral-2"\n', "utf8");
     const envDisabled = { VIBE_HOME: vibeHome, VIBE_ENABLE_MCP: "false" };
-    expect(
-      await inspectClientConfiguration(
-        client,
-        {},
-        launcher,
-        undefined,
-        process.platform,
-        envDisabled,
-      ),
-    ).toMatchObject({
+    expect(await inspect(envDisabled)).toMatchObject({
       status: "invalid",
       remediation: expect.stringContaining("VIBE_ENABLE_MCP"),
     });
-    expect(
-      (
-        await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-          platform: process.platform,
-          environment: envDisabled,
-          selectedClientIds: ["vibe"],
-          scope: "user",
-        })
-      ).find(({ client: id }) => id === "vibe"),
-    ).toMatchObject({
+    expect(await readVibeStatus(home, envDisabled)).toMatchObject({
       state: "manual",
       remediation: expect.stringContaining("VIBE_ENABLE_MCP"),
     });
@@ -562,10 +462,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "",
     ].join("\n");
     await writeFile(configPath, disabledWithOwned, "utf8");
-    const uninstallDisabled = await runUninstall(
-      false,
-      systemUninstallHost(home, undefined, env, process.platform),
-    );
+    const uninstallDisabled = await uninstallFromHome(home, env);
     expect(uninstallDisabled.status).toBe("complete");
     expect(
       uninstallDisabled.items.find(({ name }) => name === "vibe"),
@@ -586,36 +483,15 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "",
     ].join("\n");
     await writeFile(configPath, nonBooleanWithOwned, "utf8");
-    expect(
-      await inspectClientConfiguration(
-        client,
-        {},
-        launcher,
-        undefined,
-        process.platform,
-        env,
-      ),
-    ).toMatchObject({
+    expect(await inspect()).toMatchObject({
       status: "invalid",
       remediation: expect.stringContaining("enable_mcp"),
     });
-    expect(
-      (
-        await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-          platform: process.platform,
-          environment: env,
-          selectedClientIds: ["vibe"],
-          scope: "user",
-        })
-      ).find(({ client: id }) => id === "vibe"),
-    ).toMatchObject({
+    expect(await readVibeStatus(home, env)).toMatchObject({
       state: "invalid",
       remediation: expect.stringContaining("boolean"),
     });
-    const uninstallNonBoolean = await runUninstall(
-      false,
-      systemUninstallHost(home, undefined, env, process.platform),
-    );
+    const uninstallNonBoolean = await uninstallFromHome(home, env);
     expect(uninstallNonBoolean.status).toBe("failed");
     expect(await readFile(configPath, "utf8")).toBe(nonBooleanWithOwned);
   });
@@ -642,23 +518,13 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     ).toMatchObject({ status: "failed", reason: "readback" });
     expect(await readFile(configPath, "utf8")).toBe(malformed);
 
-    const doctor = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctor = await readVibeStatus(home, {});
     expect(doctor).toMatchObject({
       state: "invalid",
       config_path: configPath,
     });
 
-    const uninstall = await runUninstall(
-      false,
-      systemUninstallHost(home, undefined, {}, process.platform),
-    );
+    const uninstall = await uninstallFromHome(home, {});
     expect(uninstall.status).toBe("failed");
     expect(await readFile(configPath, "utf8")).toBe(malformed);
   });

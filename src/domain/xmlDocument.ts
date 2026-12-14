@@ -78,25 +78,34 @@ export const xmlFirstChildNamed = (
 ): Element | undefined =>
   iterateXmlChildElements(element, local, namespace).next().value;
 
+/** Trim the first matching child's subtree text, treating blank text as absent. */
+export const xmlFirstChildTrimmedText = (
+  element: Element,
+  local: string,
+): string | null =>
+  xmlFirstChildNamed(element, local)?.textContent?.trim() || null;
+
 /** Read a qualified attribute, trimming its value and treating blank text as absent. */
 export const xmlTrimmedAttribute = (
   element: Element,
   name: string,
 ): string | null => element.getAttribute(name)?.trim() || null;
 
-/** Join direct text and CDATA in order, excluding descendants, then trim once. */
-export const xmlTrimmedDirectText = (element: Element): string | null => {
+/** Join a node's direct text and CDATA in source order. */
+export const xmlDirectText = (node: Node): string => {
   const parts: string[] = [];
-  for (
-    let child = element.firstChild;
-    child !== null;
-    child = child.nextSibling
-  ) {
+  for (let child = node.firstChild; child !== null; child = child.nextSibling) {
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  return parts.join("").trim() || null;
+  return parts.join("");
 };
+
+/** Trim direct text, treating missing or blank text as absent. */
+export const xmlTrimmedDirectText = (
+  element: Element | undefined,
+): string | null =>
+  element === undefined ? null : xmlDirectText(element).trim() || null;
 
 const XML_FORMAT = "xml";
 

@@ -1,20 +1,14 @@
 import { expect, it } from "vitest";
 
-import type { Evidence } from "../../src/domain/evidence.js";
 import { occurrenceAt } from "../fixtures/artifactEvidence.js";
 import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
 import { buildUnityFs, type UnityFsMember } from "../fixtures/unityfs.js";
 
 it("compares UnityFS member declarations without their layout", async () => {
-  const { inspect, compare } = await connectArtifactFixtureComparison(
+  const { inspect, memberChanges } = await connectArtifactFixtureComparison(
     "rea-unityfs-comparison-",
     (members: readonly UnityFsMember[]) => buildUnityFs(members),
   );
-
-  const memberChanges = async (left: Evidence, right: Evidence) =>
-    (await compare(left, right)).changes.filter(
-      ({ logical_path }) => logical_path !== ".",
-    );
 
   const nfc = "CAB-café";
   const serialized = { path: nfc, data: "serialized file bytes", flags: 4 };

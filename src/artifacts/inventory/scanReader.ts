@@ -35,7 +35,10 @@ import {
   InesArtifactReader,
   type InesRegionScan,
 } from "../InesArtifactReader.js";
-import type { ArtifactNode } from "../../domain/artifactGraph.js";
+import type {
+  ArtifactNode,
+  ArtifactOccurrence,
+} from "../../domain/artifactGraph.js";
 import {
   classifyArtifactContent,
   classifyArtifactHeader,
@@ -45,7 +48,6 @@ import {
   indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
   type ArtifactParentResolution,
-  type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import { invariantViolation } from "../../domain/internalInvariant.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
@@ -61,7 +63,7 @@ import {
 } from "../../native/pe/PeUnsignedDigest.js";
 
 export interface PendingIntegrityContradiction {
-  readonly occurrence: MutableOccurrence;
+  readonly occurrence: ArtifactOccurrence;
   readonly integrity: ArtifactIntegrityPair;
   readonly entryKind: "file" | "slice";
   readonly unpacked: boolean;
@@ -70,9 +72,20 @@ export interface PendingIntegrityContradiction {
 
 const emptyScan = (): {
   readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
+  readonly occurrences: ArtifactOccurrence[];
   readonly pendingContradictions: PendingIntegrityContradiction[];
-} => ({ nodes: new Map(), occurrences: [], pendingContradictions: [] });
+  readonly boundEntries: Map<
+    ArtifactOccurrence,
+    { readonly reader: ArtifactReader; readonly entry: ArtifactEntry }
+  >;
+  readonly readerResources: Map<ArtifactReader, string>;
+} => ({
+  nodes: new Map(),
+  occurrences: [],
+  pendingContradictions: [],
+  boundEntries: new Map(),
+  readerResources: new Map(),
+});
 
 type ScanEntries = ReturnType<typeof emptyScan>;
 
@@ -324,14 +337,17 @@ const visitArtifactEntries = async (
           : `${frame.prefix}/${entry.path}`,
       );
       const expandableAsar = isExpandableAsar(entry, logicalPath);
-      // PyInstaller rows, Bun modules, and Deno virtual files are
-      // source-distinct even when their logical destinations collide.
+      // PyInstaller rows, Bun modules, Deno virtual files, and .NET resource
+      // and manifest resource names are source-distinct even when their logical destinations
+      // collide, as flat keys `a` and `a/b` do.
       // Inventory retains those observations; the extraction path registry
       // remains the authority for materialization.
       if (
         frame.reader.format !== "pyinstaller" &&
         frame.reader.format !== "bun-standalone" &&
-        frame.reader.format !== "deno-standalone"
+        frame.reader.format !== "deno-standalone" &&
+        frame.reader.format !== "dotnet-resources" &&
+        frame.reader.format !== "dotnet-assembly"
       )
         context.registry.add(
           logicalPath,
@@ -410,6 +426,8 @@ const visitArtifactEntries = async (
           );
       }
       context.occurrences.push(occurrence);
+      if (entry.kind === "file" || entry.kind === "slice")
+        context.boundEntries.set(occurrence, { reader: frame.reader, entry });
       if (frame.reader === context.reader && context.tree !== undefined)
         recordTreeMember(context.tree, entry, entry.path, digested?.node);
       if (
@@ -425,6 +443,7 @@ const visitArtifactEntries = async (
             : { headerAdmission: context.asarHeaderAdmission },
         );
         context.ownedReaders.push(nested);
+        context.readerResources.set(nested, entry.adapterKey);
         await nested.prepareContainer(digested.node.sha256, context.signal);
         // Only traversed containers can own members, not opaque ASAR-named files.
         context.expandedContainerIds.add(occurrence.occurrence_id);
@@ -491,7 +510,7 @@ const digestArtifactEntry = async (
   currentReader: ArtifactReader,
   entry: ArtifactEntry,
   logicalPath: string,
-  occurrence: MutableOccurrence,
+  occurrence: ArtifactOccurrence,
 ): Promise<
   | {
       readonly node: ArtifactNode;

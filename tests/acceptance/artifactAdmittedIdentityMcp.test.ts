@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -75,10 +76,7 @@ it("refuses changed admitted archives over stdio MCP before publishing extractio
   const reopened = await inspect(changedDigest, "changed version two");
   expect(reopened.evidence_id).not.toBe(initial.evidence_id);
   const extracted = await call("extract_artifact", {});
-  expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-  const result = artifactExtractionResultSchema.parse(
-    parseEvidence(extracted.structuredContent).normalized_result,
-  );
+  const result = evidenceResult(extracted, artifactExtractionResultSchema);
   try {
     expect(dirname(result.output_root)).toBe(temporary);
     expect(

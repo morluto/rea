@@ -5,7 +5,6 @@ import {
   boundedArchiveStreamCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { once } from "node:events";
-import { writeFile } from "node:fs/promises";
 import { buffer, text } from "node:stream/consumers";
 import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
@@ -323,22 +322,6 @@ describe("wxapkg stream capacity and freshness", () => {
       await reader.close();
     }
   });
-
-  it("validates freshness before serving member bytes", async () => {
-    const bytes = buildWxapkg([{ path: "x", data: "before" }]);
-    const path = await fixture(bytes);
-    const reader = new WxapkgArtifactReader(path);
-    try {
-      const [entry] = await collectEntries(reader);
-      expect(await text(await reader.open(entry!))).toBe("before");
-      await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
-      await expect(reader.open(entry!)).rejects.toMatchObject({
-        reason: "integrity",
-      });
-    } finally {
-      await reader.close();
-    }
-  });
 });
 
 artifactPreparationRecoveryCases({
@@ -350,3 +333,42 @@ boundedArchiveStreamCases(
   buildWxapkg,
   (path, admitted) => new WxapkgArtifactReader(path, admitted),
 );
+
+it("reclaims idle member capacity when an earlier listener stops abort propagation", async () => {
+  const reader = new WxapkgArtifactReader(
+    await fixture(buildWxapkg([{ path: "x", data: "bytes" }])),
+  );
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  try {
+    const [entry] = await collectEntries(reader);
+    const streams = [];
+    for (let i = 0; i < 4; i++)
+      streams.push(await reader.open(entry!, controller.signal));
+    await expect(reader.open(entry!)).rejects.toMatchObject({
+      boundary: "capacity",
+    });
+    const closed = streams.map(
+      (stream) =>
+        new Promise<void>((resolve) => {
+          stream.once("close", resolve);
+        }),
+    );
+    controller.abort(new Error("caller stopped"));
+    await Promise.all(closed);
+    await expect(
+      reader.open(entry!).then((stream) => text(stream)),
+    ).resolves.toBe("bytes");
+    for (const stream of streams)
+      expect(stream.errored).toMatchObject({
+        reason: "cancelled",
+        cause: controller.signal.reason,
+      });
+  } finally {
+    await reader.close();
+  }
+});

@@ -1,4 +1,5 @@
 import { QueuedProviderClose } from "../../providers/QueuedProviderClose.js";
+import { toolSetupRemediation } from "../../domain/toolSetupRemediation.js";
 import { snapshotEnvironment } from "../../process/snapshotEnvironment.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import {
@@ -97,7 +98,6 @@ const moduleResolverFailure = (
 
 /** Use native import.meta.resolve in an owned context with locally fulfilled requests. */
 export class NativeModuleResolver implements WebModuleResolutionPort {
-  #tail: Promise<void> = Promise.resolve();
   readonly #closeState = new QueuedProviderClose();
   #pendingCleanup: AnalysisCleanupLease | undefined;
 
@@ -116,18 +116,10 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
     input: Parameters<WebModuleResolutionPort["resolve"]>[0],
     options?: ExecutionOptions,
   ): ReturnType<WebModuleResolutionPort["resolve"]> {
-    if (this.#closeState.requested)
-      return Promise.resolve(err(this.#closedError()));
-    const operation = this.#tail.then(() =>
-      this.#closeState.requested
-        ? err(this.#closedError())
-        : this.#resolve(input, options),
+    return this.#closeState.run(
+      () => this.#resolve(input, options),
+      () => err(this.#closedError()),
     );
-    this.#tail = operation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return operation;
   }
 
   async #resolve(
@@ -150,6 +142,10 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
           {
             userMessage:
               "Provide an absolute REA_BROWSER_EXECUTABLE for a caller-supplied Chromium browser supporting import.meta.resolve. REA installs no browser.",
+            remediationAction: toolSetupRemediation(
+              "chromium",
+              "Set REA_BROWSER_EXECUTABLE to the absolute path of a Chromium-based browser that supports import.meta.resolve.",
+            ),
             ...(executable === undefined
               ? {}
               : { diagnostics: { executable } }),
@@ -320,7 +316,7 @@ export class NativeModuleResolver implements WebModuleResolutionPort {
   }
 
   async close(): Promise<void> {
-    return this.#closeState.closeAfter(this.#tail, () => this.#retryCleanup());
+    return this.#closeState.close(() => this.#retryCleanup());
   }
 
   #closedError(): AnalysisError {

@@ -6,6 +6,7 @@ import {
   parseXmlDocument,
   parseXmlDocumentWithinNodeLimit,
   xmlElementRanges,
+  xmlFirstChildTrimmedText,
   xmlTrimmedAttribute,
   xmlTrimmedDirectText,
 } from "./xmlDocument.js";
@@ -116,6 +117,20 @@ it("trims attributes and joins only direct character data", () => {
   expect(xmlTrimmedAttribute(item, "blank")).toBeNull();
   expect(xmlTrimmedAttribute(item, "missing")).toBeNull();
   expect(xmlTrimmedDirectText(item)).toBe("One & two three");
+});
+
+it("trims subtree text from the first named child", () => {
+  const parsed = parseXmlDocument(
+    '<root xmlns:p="urn:example"><blank> </blank><blank>later</blank><p:item>one <part>two</part><![CDATA[ three ]]></p:item><zero> 0 </zero></root>',
+    { doctype: "reject", lineEndings: "preserve" },
+  );
+  if (!parsed.ok) throw parsed.error;
+  const root = parsed.value.documentElement!;
+  expect(
+    ["missing", "blank", "item", "zero"].map((name) =>
+      xmlFirstChildTrimmedText(root, name),
+    ),
+  ).toEqual([null, null, "one two three", "0"]);
 });
 
 it("refuses element depth at the syntax check", () => {

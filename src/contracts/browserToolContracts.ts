@@ -304,6 +304,7 @@ export const BROWSER_TOOL_CONTRACTS = [
     ...toolContractMetadata("compare_web_captures", evidenceEffects),
     description:
       'Compare two passive page inspections or two recorded browser scenarios. For passive captures, pass before/after with each inspect_web_page capture in inspection and an optional discover_webmcp_tools result in webmcp. For scenarios, pass before_scenario/after_scenario capture_browser_scenario results; use exactly one input group. Each capture is its complete normalized_result or {kind: "retained-evidence", evidence_id} naming the retained producer Evidence or its inspect_analysis_view summary, so a summarized capture need not be resent. Returns artifact differences and alignment failures. Scenario steps align by exact IDs; optional literal normalization is recorded. HTTP requests and ordered WebSocket streams are compared without inventing stable identities for same-URL connections. Missing or truncated Evidence never proves equality.',
+    availability: "standalone",
     kind: "browser-provider",
     inputSchema: browserCaptureComparisonRequestSchema,
     outputSchema: captureDiffOutputSchema,
@@ -351,7 +352,8 @@ export const BROWSER_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("compare_web_screenshots", evidenceEffects),
     description:
-      "Compare two self-verifying PNG screenshot artifacts with local pixel metrics. Returns exact changed-pixel ratios and channel deltas without OCR or external services.",
+      "Compare two self-verifying PNG screenshot artifacts with local pixel metrics, changed-pixel bounds, and optional rectangular regions in PNG pixels. Returns whole-image and per-region ratios and channel deltas without OCR or external services.",
+    availability: "standalone",
     kind: "browser-provider",
     inputSchema: compareWebScreenshotsInputSchema,
     outputSchema: screenshotDiffOutputSchema,
@@ -362,6 +364,7 @@ export const BROWSER_TOOL_CONTRACTS = [
           before: exampleScreenshot(),
           after: exampleScreenshot(),
           channel_threshold: 0,
+          regions: [{ x: 0, y: 0, width: 1, height: 1 }],
         },
       },
     ],

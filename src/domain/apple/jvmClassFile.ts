@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
 
 /** Maximum complete class-file buffer retained for FAT/JVM disambiguation. */
 export const MAX_JVM_CLASS_IDENTITY_BYTES = 16 * 1024 * 1024;
@@ -12,9 +12,7 @@ class ClassFileCursor {
   private readonly reader: BinaryReader;
 
   constructor(bytes: Uint8Array) {
-    const view = Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const view = bufferView(bytes);
     this.reader = new BinaryReader(view, false, "JVM class");
   }
 
@@ -127,15 +125,10 @@ const readConstant = (
     case 10:
     case 11:
     case 12:
+    case 15:
     case 17:
     case 18:
-      pool.first[index] = cursor.u2();
-      pool.second[index] = cursor.u2();
-      if (pool.first[index] === null || pool.second[index] === null)
-        return false;
-      break;
-    case 15:
-      pool.first[index] = cursor.u1();
+      pool.first[index] = tag === 15 ? cursor.u1() : cursor.u2();
       pool.second[index] = cursor.u2();
       if (pool.first[index] === null || pool.second[index] === null)
         return false;

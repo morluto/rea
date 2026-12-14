@@ -60,7 +60,7 @@ instead of refusing:
 - A later header that fails its checksum, has no ustar magic, or holds a malformed pax record sets `end_state: "malformed"` at that header's offset.
 - A member whose data runs past the end of the stream is not listed. A header cut off by the end of the stream, or a gzip stream that ends early, sets `end_state: "truncated"`.
 - Corrupt deflate data or a gzip CRC mismatch sets `end_state: "malformed"`. Members whose bytes were fully decompressed before that point are kept.
-- A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. Both preserve the members already read and report `unknown` coverage.
+- A missing or short second zero block sets `end_state: "truncated"`. A full second block containing non-zero bytes sets `end_state: "malformed"`. A complete end marker after a per-file pax header, GNU long name or long link also reports `malformed` when the member it describes is missing. Earlier members remain available with `unknown` coverage.
 - Non-zero bytes after the first zero block are counted and named in a limitation, including any in an invalid second block.
 
 ## Members that are not read
@@ -77,6 +77,9 @@ extraction never writes outside its fresh output root.
 
 ## Resource bounds
 
+- Recognition looks past gzip extra fields, names and comments within the
+  same prefix bound used for a maximal RFC 1952 extra field and the compressed
+  tar header probe. The inflated probe remains bounded.
 - Gzip decompression, including the preparation pass, is charged to the archive plaintext-work allowance `artifact_limits.expanded_bytes`. Its default is the larger of 256 MiB and 500 times the file size.
 - Members opened in archive order share one forward decompression. A member opened out of order starts a new decompression, which is charged again.
 - `artifact_limits.tar.extended_header_bytes` (default 1 MiB) bounds one pax or GNU long-name record.

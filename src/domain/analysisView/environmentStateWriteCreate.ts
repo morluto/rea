@@ -516,20 +516,26 @@ const sequencesOf = (
       : [],
   );
 
+interface LaterCreateEvidence extends Pick<
+  StateEntity,
+  "type" | "collection" | "fields"
+> {
+  readonly body: JsonObject;
+  readonly observed: JsonObject;
+  readonly startMs: number | undefined;
+}
+
 /** Whether a later call's sequences hold what serving generates: one past the largest value their scope holds or started with and past the plan's last, spelled as the exemplar spells it; or, for one that takes a sent value, the value the call sent. */
 const followsSequences = (
   context: EffectContext,
   draft: WriteDraft,
-  created: Pick<StateEntity, "type" | "collection" | "fields"> & {
-    readonly sent: JsonObject;
-    readonly observed: JsonObject;
-  },
+  created: Omit<LaterCreateEvidence, "startMs">,
 ): boolean =>
   sequencesOf(draft, created.collection).every(({ rule, key }) => {
-    if (rule.sent === true && Object.hasOwn(created.sent, rule.field))
+    if (rule.sent === true && Object.hasOwn(created.body, rule.field))
       return (
         !Object.hasOwn(created.observed, rule.field) ||
-        same(ownMember(created.observed, rule.field), created.sent[rule.field])
+        same(ownMember(created.observed, rule.field), created.body[rule.field])
       );
     const scope = [
       ...context.state.ofType(created.type),
@@ -559,21 +565,11 @@ const followsSequences = (
 const agreesLater = (
   context: EffectContext,
   draft: WriteDraft,
-  created: Pick<StateEntity, "type" | "collection" | "fields">,
-  call: {
-    readonly body: JsonObject;
-    readonly observed: JsonObject;
-    readonly startMs: number | undefined;
-  },
+  created: LaterCreateEvidence,
 ): boolean =>
-  followsCreateRules(context, draft, {
-    ...created,
-    observed: call.observed,
-    startMs: call.startMs,
-    sent: call.body,
-  }) &&
-  !contradictsDefault(draft.plan.rules, call, created.fields) &&
-  !unruledDiffers(draft.plan.rules, call.observed, {
+  followsCreateRules(context, draft, created) &&
+  !contradictsDefault(draft.plan.rules, created, created.fields) &&
+  !unruledDiffers(draft.plan.rules, created.observed, {
     written: created.fields,
     volatile: context.volatileOf(created.type),
   });
@@ -616,11 +612,7 @@ const contradictsDefault = (
 const followsCreateRules = (
   context: EffectContext,
   draft: WriteDraft,
-  created: Pick<StateEntity, "type" | "collection" | "fields"> & {
-    readonly observed: JsonObject;
-    readonly startMs: number | undefined;
-    readonly sent: JsonObject;
-  },
+  created: LaterCreateEvidence,
 ): boolean =>
   draft.plan.rules.every((rule) => {
     const value = ownMember(created.fields, rule.field);
@@ -666,10 +658,7 @@ const madeKey = (field: string, member: string): string => `${field}/${member}`;
 const followsMadeObjects = (
   context: EffectContext,
   draft: WriteDraft,
-  created: Pick<StateEntity, "type" | "collection" | "fields"> & {
-    readonly observed: JsonObject;
-    readonly startMs: number | undefined;
-  },
+  created: Omit<LaterCreateEvidence, "body">,
 ): boolean =>
   draft.plan.rules.every((rule) => {
     if (rule.rule !== "made-object") return true;
@@ -985,16 +974,14 @@ export const applyCreate = (
     id === undefined ||
     context.state.entity(type, collection, id) !== undefined ||
     (later &&
-      !agreesLater(
-        context,
-        draft,
-        { type, collection, fields: fields.value },
-        {
-          body: call.body,
-          observed: observed.object,
-          startMs: startOf(context, step),
-        },
-      ))
+      !agreesLater(context, draft, {
+        type,
+        collection,
+        fields: fields.value,
+        body: call.body,
+        observed: observed.object,
+        startMs: startOf(context, step),
+      }))
   ) {
     refuse(draft, step, "unexplained-change");
     return recorded();

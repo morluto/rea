@@ -21,6 +21,16 @@ import {
 const readBuildInfo = async (bytes: Buffer) =>
   (await readGoFixture(bytes)).build_info;
 
+const expectedBuildStringLocations = (
+  fixture: ReturnType<typeof createGoBinaryFixture>,
+) => ({
+  version_location: { offset: fixture.versionOffset, bytes: 8 },
+  module_location: {
+    offset: fixture.moduleOffset,
+    bytes: fixture.moduleBytes.length,
+  },
+});
+
 it("skips a readable, writable Mach-O decoy with extra protection bits", async () => {
   const { bytes, headerOffset, versionOffset, moduleOffset, moduleBytes } =
     createGoBinaryFixture({ format: "macho", sectionless: true });
@@ -130,11 +140,7 @@ it.each([
         go_version_bytes_base64: Buffer.from("go1.26.0").toString("base64"),
         module_text: GO_MODULE_TEXT,
         module_bytes_base64: fixture.moduleBytes.toString("base64"),
-        version_location: { offset: fixture.versionOffset, bytes: 8 },
-        module_location: {
-          offset: fixture.moduleOffset,
-          bytes: fixture.moduleBytes.length,
-        },
+        ...expectedBuildStringLocations(fixture),
       },
     });
   },
@@ -218,11 +224,7 @@ it.each(nativeImageLayouts)(
         go_version: "go1.26.0",
         module_text: GO_MODULE_TEXT,
         module_bytes_base64: fixture.moduleBytes.toString("base64"),
-        version_location: { offset: fixture.versionOffset, bytes: 8 },
-        module_location: {
-          offset: fixture.moduleOffset,
-          bytes: fixture.moduleBytes.length,
-        },
+        ...expectedBuildStringLocations(fixture),
         module: {
           path: "example.com/tool/cmd/tool",
           main: { path: "example.com/tool", version: "(devel)", sum: "" },
@@ -250,11 +252,7 @@ it("reads inline build strings past the ELF build-info discovery section", async
     encoding: "inline",
     go_version: "go1.26.0",
     module_text: GO_MODULE_TEXT,
-    version_location: { offset: fixture.versionOffset, bytes: 8 },
-    module_location: {
-      offset: fixture.moduleOffset,
-      bytes: fixture.moduleBytes.length,
-    },
+    ...expectedBuildStringLocations(fixture),
   });
 });
 
@@ -1039,11 +1037,7 @@ it.each(pointerMappingCases)(
         go_version_bytes_base64: Buffer.from("go1.26.0").toString("base64"),
         module_text: GO_MODULE_TEXT,
         module_bytes_base64: fixture.moduleBytes.toString("base64"),
-        version_location: { offset: fixture.versionOffset, bytes: 8 },
-        module_location: {
-          offset: fixture.moduleOffset,
-          bytes: fixture.moduleBytes.length,
-        },
+        ...expectedBuildStringLocations(fixture),
       },
     });
   },

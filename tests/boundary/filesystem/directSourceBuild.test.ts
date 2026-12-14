@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { isTurboPlatformSupported } from "../../../scripts/run-turbo.mjs";
+import { linkFixtureNodeModules } from "../../fixtures/nodeModulesLinks.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   processTest,
@@ -359,7 +360,7 @@ await writeFile("dist/contracts/catalog/catalogIdentity.js", "export const DEFAU
 await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENTITY = ${JSON.stringify({ packageSpecifier: `${packageJson.name}@latest`, registrationPackageSpecifier: `${packageJson.name}@${packageJson.version}` })};\n`)});
 `,
   );
-  await createNodeModulesLinks(root, poisonTurbo);
+  await linkFixtureNodeModules(repository, root, poisonTurbo);
   await writeFile(
     join(root, "node_modules/.package-lock.json"),
     await readFile(join(repository, "node_modules/.package-lock.json")),
@@ -382,36 +383,6 @@ await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENT
     );
   }
   return root;
-};
-
-const createNodeModulesLinks = async (
-  root: string,
-  skipTurbo: boolean,
-): Promise<void> => {
-  const source = join(repository, "node_modules");
-  const destination = join(root, "node_modules");
-  await mkdir(destination);
-  for (const entry of await readdir(source, { withFileTypes: true })) {
-    if (entry.name === ".package-lock.json") continue;
-    if (skipTurbo && entry.name === "turbo") continue;
-    const sourcePath = join(source, entry.name);
-    const destinationPath = join(destination, entry.name);
-    if (entry.name.startsWith("@") && entry.isDirectory()) {
-      await mkdir(destinationPath);
-      for (const packageName of await readdir(sourcePath))
-        await symlink(
-          join(sourcePath, packageName),
-          join(destinationPath, packageName),
-          process.platform === "win32" ? "junction" : undefined,
-        );
-    } else {
-      await symlink(
-        sourcePath,
-        destinationPath,
-        process.platform === "win32" ? "junction" : undefined,
-      );
-    }
-  }
 };
 
 const treeDigests = async (
