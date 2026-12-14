@@ -9,6 +9,7 @@ import { readElfRawTableDeclarations } from "../../domain/elfRawTableDeclaration
 import { assertArtifactReadActive } from "../../resources/index.js";
 import {
   readElfFixedHeader,
+  requireElfMagic,
   type ElfFixedHeader,
 } from "../../domain/elfFixedHeader.js";
 import {
@@ -777,6 +778,7 @@ const parseElfNoteSteps = function* (
   visitNote: VisitElfNote,
 ): ElfNoteSteps<ElfNoteTableScan> {
   const headerBytes = yield* readElfStep(fileSize, 0, Math.min(fileSize, 64));
+  requireElfMagic(headerBytes, "elf");
   const fixed = readElfFixedHeader(headerBytes, fileSize);
   if (!fixed.ok) return fail(fixed.error);
   const header = fixed.value;
@@ -1445,6 +1447,7 @@ export function* readGnuPropertyWordsSteps(
   const found = new Map<number, GnuPropertyWord>();
   for (const { offset, size } of propertyRanges) {
     let cursor = 0;
+    let previousType: number | undefined;
     let base = 0;
     let window = new BinaryReader(Buffer.alloc(0), little, "elf-notes");
     while (cursor < size) {
@@ -1470,6 +1473,11 @@ export function* readGnuPropertyWordsSteps(
       const step = Math.ceil((8 + dataSize) / propertyAlign) * propertyAlign;
       if (cursor + step > size)
         failTruncated("ELF GNU property record is truncated.");
+      if (previousType !== undefined && type <= previousType)
+        fail(
+          "ELF GNU property types must be strictly increasing within a note.",
+        );
+      previousType = type;
       if (
         type === GNU_PROPERTY_X86_FEATURE_1_AND ||
         type === GNU_PROPERTY_AARCH64_FEATURE_1_AND

@@ -591,6 +591,7 @@ it("retire sessions when APK bytes, engine bytes or JVM options change", async (
     javaToolOptions: "-Xmx8g",
     legacyJavaOptions: "-XX:+UseG1GC",
   });
+  expect(launches[3]?.arguments?.[0]).toBe("-XX:-UsePerfData");
   expect(launches[3]?.arguments).not.toContain("-Xmx512m");
   expect(launches[3]?.arguments).not.toContain("-XX:ActiveProcessorCount=1");
   await provider.close();

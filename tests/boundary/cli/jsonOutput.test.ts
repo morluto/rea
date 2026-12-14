@@ -739,9 +739,17 @@ describe("CLI result output surface", () => {
       error: {
         code: "resource_constraint",
         remediation: {
-          action: expect.stringContaining("Remove --token-count"),
+          action: expect.stringMatching(
+            /completed report or Evidence record.*complete CLI JSON can stream.*Remove --token-count/u,
+          ),
         },
         details: {
+          refusal: {
+            kind: "fixed_ceiling",
+            operation: "inspect-managed-members",
+            allowance: "The JavaScript runtime single-string length limit",
+            allowance_kind: "output",
+          },
           reported_limits: {
             // Token counting uses the compact pipe encoding, unlike the
             // terminal digest above. Count leaves, separators and framing.

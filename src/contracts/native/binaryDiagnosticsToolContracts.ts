@@ -42,6 +42,8 @@ import {
 } from "../../domain/native/nativeToolchain.js";
 import { inspectByteEntropyInputSchema } from "../../domain/native/byteEntropy.js";
 import { byteEntropyOutputSchema } from "./byteEntropyOutputSchema.js";
+import { inspectFileStringsInputSchema } from "../../domain/native/fileStrings.js";
+import { fileStringsOutputSchema } from "./fileStringsOutputSchema.js";
 import {
   inspectPeOverlayInputSchema,
   peOverlaySchema,
@@ -147,6 +149,10 @@ export const inspectElfDependenciesRequestSchema =
 /** Public byte-entropy input retains the producer schema's closed-object policy. */
 export const inspectByteEntropyRequestSchema =
   inspectByteEntropyInputSchema.extend({ detail: analysisDetailSchema });
+
+/** Public file-strings input retains the producer schema's closed-object policy. */
+export const inspectFileStringsRequestSchema =
+  inspectFileStringsInputSchema.extend({ detail: analysisDetailSchema });
 
 /** Offline binary diagnostics are independent of macOS process/UI providers. */
 export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
@@ -283,7 +289,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("identify_native_toolchain", evidenceEffects),
     kind: "native-provider",
     description:
-      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml or D, including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
+      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml, D or Fortran (gfortran, Intel or LLVM Flang), including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
     inputSchema: identifyNativeToolchainInputSchema,
     outputSchema: evidenceResultOf(nativeToolchainSchema),
     examples: [
@@ -403,7 +409,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_kernel_module", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect an uncompressed local ELF32/64 ET_REL Linux kernel module for ordered .modinfo entries, symbol CRCs, module/export/init/exit section facts and appended signature ranges/digests. No execution, struct module decoding or certificate validation. Missing known sections describe this image only. gzip/xz/zstd require external decompression; extract_artifact does not decode those module containers. Malformed headers or exhausted entry budgets fail without partial success. Portable on supported Node hosts.",
+      "Inspect an uncompressed local ELF32/64 ET_REL Linux kernel module for ordered .modinfo entries, classic __versions and CONFIG_EXTENDED_MODVERSIONS (__version_ext_names/__version_ext_crcs) CRCs, __ksymtab_strings and raw __kcrctab/__kcrctab_gpl section ranges/digests with unproven layout, module/init/exit section facts and appended signature ranges/digests. No execution, struct module decoding, struct kernel_symbol PREL32/pointer relocation resolution or certificate validation. Missing known sections describe this image only. gzip/xz/zstd require external decompression; extract_artifact does not decode those module containers. Malformed headers or exhausted entry budgets fail without partial success. Portable on supported Node hosts.",
     inputSchema: inspectKernelModuleInputSchema,
     outputSchema: evidenceResultOf(kernelModuleSchema),
     examples: [
@@ -481,6 +487,33 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           length: 65536,
           block_size: 4096,
           detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_file_strings",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_file_strings", evidenceEffects),
+    kind: "native-provider",
+    description:
+      'List printable strings in one explicit local file offline, in any format, without a provider session, execution or external tools. Returns file-wide SHA-256 and each string with its file offset, byte length, encoding and character count, for an optional offset/length window. Encodings: utf-8 (ASCII included), utf-16le and utf-16be (default utf-8 and utf-16le); UTF-16 is scanned at both byte alignments and admits only printable Latin-1 code units. Decoding is strict: an ill-formed sequence ends a string and nothing is replaced. min_length counts characters (default 4). A value keeps at most 256 characters. Complete Evidence has one row per string; omitted detail returns it only within the agent result budget and otherwise the retained summary: string count per encoding and the first 64 strings. inspect_analysis_view view {kind:"file-strings",offset,limit} pages the retained strings by index. A window is limited to 32,768 strings; the refusal names a window length that fits. The entire file is read even for a window. Use list_strings for analyzed binaries with cross-references.',
+    inputSchema: inspectFileStringsRequestSchema,
+    outputSchema: fileStringsOutputSchema,
+    examples: [
+      {
+        title: "List strings in an unrecognized file",
+        input: { path: "/artifacts/unknown.dat" },
+      },
+      {
+        title: "Read longer UTF-16LE strings in a header window",
+        input: {
+          path: "/artifacts/program.ex5",
+          encodings: ["utf-16le"],
+          min_length: 6,
+          offset: 0,
+          length: 4096,
         },
       },
     ],
@@ -674,7 +707,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_esp_nvs", evidenceEffects),
     kind: "native-provider",
     description:
-      "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) flash partition or a 4096-byte aligned slice of a raw ESP flash dump without executing code or decrypting keys. Verifies page-header, item-header, and variable-payload IEEE CRC32 checksums (seeded with 0xFFFFFFFF), reconstructs namespace tables, primitive integers (u8..u64, i8..i64), UTF-8 strings (sz), v1 single-page blobs, and v2 multi-chunk BLOB_IDX/BLOB_DATA records, recovers slot-by-slot past damaged item headers, and flags corrupt or XTS-AES encrypted pages explicitly. Complete detail returns all decoded entries inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind esp-nvs (collections entries, pages, namespaces, anomalies) or evidence-json.",
+      "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) flash partition or a 4096-byte aligned slice of a raw ESP flash dump without executing code or decrypting keys. Verifies page-header, item-header, and variable-payload IEEE CRC32 checksums (seeded with 0xFFFFFFFF), reconstructs namespace tables, primitive integers (u8..u64, i8..i64), UTF-8 strings (sz), v1 single-page blobs, and v2 multi-chunk BLOB_IDX/BLOB_DATA records, recovers slot-by-slot past damaged item headers, and flags corrupt or XTS-AES encrypted pages explicitly. Complete detail returns decoded entries inline, up to max_entries if supplied. Summary detail, including automatic summaries over the agent result budget, retains complete Evidence for inspect_analysis_view kind esp-nvs (collections entries, pages, namespaces, anomalies) or evidence-json.",
     inputSchema: inspectEspNvsInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -708,7 +741,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ),
     kind: "native-provider",
     description:
-      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, and instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
+      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins, and ELF dynamic tables left in headerless images (such as objcopy -O binary output from a PIE link) with the load base, dynamic symbols, and relocations they imply. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
     inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
     outputSchema: evidenceResultOf(firmwareArchitectureCandidatesSchema),
     examples: [
