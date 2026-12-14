@@ -18,7 +18,11 @@ import { expect, it } from "vitest";
 import { createDirectAnalysis } from "../../../src/composition/directAnalysis.js";
 import { androidApplicationProjectionResultSchema } from "../../../src/domain/android/androidApplication.js";
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
-import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import {
+  createEvidence,
+  parseEvidence,
+  type Evidence,
+} from "../../../src/domain/evidence.js";
 import { fragmentInventoryEvidence } from "../../fixtures/artifactEvidence.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -71,6 +75,123 @@ const writeIpa = async (directory: string): Promise<string> => {
   await writeFile(path, await writer.close());
   return path;
 };
+
+const writeHap = async (directory: string): Promise<string> => {
+  const path = join(directory, "Fixture.hap");
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add("module.json", new TextReader("{}"));
+  await writer.add("ets/modules.abc", new TextReader("opaque bytecode"));
+  await writeFile(path, await writer.close());
+  return path;
+};
+
+it.each(
+  [
+    {
+      family: "Android",
+      operation: "project_android_application_graph",
+      write: writeApk,
+    },
+    {
+      family: "Apple",
+      operation: "project_apple_application_graph",
+      write: writeIpa,
+    },
+    {
+      family: "Harmony",
+      operation: "project_harmony_application_graph",
+      write: writeHap,
+    },
+  ].flatMap((scenario) =>
+    (["inventory_artifact", "inspect_artifact"] as const).map((producer) => ({
+      ...scenario,
+      producer,
+    })),
+  ),
+)(
+  "resolves $family graph sources from complete and summarized $producer Evidence",
+  async ({ operation, producer, write }) => {
+    const client = await connect();
+    const root = await createTestTempDirectory("rea-mobile-summary-mcp-");
+    const path = await write(root);
+    let source: Evidence;
+    if (producer === "inventory_artifact") {
+      source = parseEvidence(
+        await runProviderAnalysis(path, producer, {}).then(
+          projectCliAnalysisResult,
+        ),
+      );
+    } else {
+      const inspected = await client.callTool({
+        name: producer,
+        arguments: { path, detail: "complete" },
+      });
+      expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
+      source = parseEvidence(inspected.structuredContent);
+    }
+    const retained = (evidence_id: string) => ({
+      kind: "retained-evidence",
+      evidence_id,
+    });
+    const inline = await client.callTool({
+      name: operation,
+      arguments: { inventory_evidence: [source] },
+    });
+    expect(inline.isError, JSON.stringify(inline)).not.toBe(true);
+    const view = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: retained(source.evidence_id),
+        view: { kind: "summary" },
+      },
+    });
+    expect(view.isError, JSON.stringify(view)).not.toBe(true);
+    const summary = parseEvidence(view.structuredContent);
+    expect(summary.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_operation: producer,
+      parent_evidence_id: source.evidence_id,
+    });
+    const before = await client.callTool({
+      name: "get_evidence_bundle",
+      arguments: {},
+    });
+    for (const selected of [
+      retained(source.evidence_id),
+      summary,
+      retained(summary.evidence_id),
+    ]) {
+      const projected = await client.callTool({
+        name: operation,
+        arguments: { inventory_evidence: [selected] },
+      });
+      expect(projected.isError, JSON.stringify(projected)).not.toBe(true);
+      expect(projected.structuredContent).toEqual(inline.structuredContent);
+    }
+    const after = await client.callTool({
+      name: "get_evidence_bundle",
+      arguments: {},
+    });
+    expect(after.structuredContent).toEqual(before.structuredContent);
+
+    const isolated = await connect();
+    const missing = await isolated.callTool({
+      name: operation,
+      arguments: { inventory_evidence: [summary] },
+    });
+    expect(parseMcpToolError(missing)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        category: "invalid_input",
+        details: {
+          evidence_id: source.evidence_id,
+          reason: "missing",
+          diagnostics: { input_path: ["inventory_evidence", 0] },
+        },
+      },
+    });
+  },
+);
 
 it("advertises and executes Android and Apple inventory projections", async () => {
   const client = await connect();
