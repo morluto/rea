@@ -14,6 +14,8 @@
 
 - Accept Wireshark 5 alongside Wireshark 4 for recorded packet analysis, retaining the existing capability and version checks. [#16699](https://github.com/morluto/rea/pull/16699). Thanks @anant8140.
 
+- Inspect Classic Visual Basic executable metadata and VB6 P-code method ranges without executing the target. Preserve unresolved VB5 method layouts and designer types explicitly. Build summary rows only until the output budget is full. [#16880](https://github.com/morluto/rea/pull/16880). Thanks @thehobbit85.
+
 - Cluster artifact inventories from inline or retained Evidence, preserve source coverage and unresolved uniqueness, and retrieve complete results behind compact summaries. [#4589](https://github.com/morluto/rea/pull/4589). Thanks @llevel and @nikhilsaxena04.
 
 - Inspect printable strings in local files with exact byte windows, encoding-aware counts and retained result pages; dense mixed-encoding windows return a usable retry length. [#17010](https://github.com/morluto/rea/pull/17010). Thanks @anant8140.
