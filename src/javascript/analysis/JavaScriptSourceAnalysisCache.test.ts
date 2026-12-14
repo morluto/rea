@@ -262,6 +262,82 @@ describe("JavaScriptSourceAnalysisCache", () => {
     }
   });
 
+  it.each(["entry", "total"] as const)(
+    "checks the %s limit before encoding, accepting the exact UTF-8 size",
+    async (boundary) => {
+      const entry = sampleResult(
+        "export const text = " + JSON.stringify('界"\\\n') + ";",
+      );
+      const key = "7".repeat(64);
+      const bytes = Buffer.byteLength(
+        JSON.stringify({ version: 1, key, result: entry }),
+      );
+      for (const maximum of [bytes - 1, bytes]) {
+        const cache = new JavaScriptSourceAnalysisCache({
+          maxEntryBytes: boundary === "entry" ? maximum : bytes + 1,
+          maxTotalBytes: boundary === "total" ? maximum : bytes + 1,
+        });
+        const serialize = vi.spyOn(JSON, "stringify");
+        try {
+          await cache.set(key, entry);
+          const wholeRecords = serialize.mock.calls.filter(
+            ([value]) => value?.result === entry,
+          );
+          expect(wholeRecords).toHaveLength(maximum < bytes ? 0 : 1);
+          if (maximum < bytes) {
+            expect(cache.directory).toBeUndefined();
+            expect(cache.peek(key)).toBeUndefined();
+          } else {
+            expect(cache.peek(key)?.bytes).toBe(bytes);
+            expect(await cache.get(key)).toEqual(entry);
+          }
+        } finally {
+          serialize.mockRestore();
+          await cache.close();
+        }
+      }
+    },
+  );
+
+  it("encodes each record only when its queued write starts", async () => {
+    const fs =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises",
+      );
+    const first = sampleResult("export const first = 1;");
+    const second = sampleResult("export const second = 2;");
+    const started = deferred();
+    const release = deferred();
+    const cache = new JavaScriptSourceAnalysisCache();
+    const serialize = vi.spyOn(JSON, "stringify");
+    vi.mocked(rename).mockImplementationOnce(async (...args) => {
+      started.resolve();
+      await release.promise;
+      return fs.rename(...args);
+    });
+    const writes: Promise<void>[] = [];
+    try {
+      writes.push(cache.set("1".repeat(64), first));
+      await started.promise;
+      writes.push(cache.set("2".repeat(64), second));
+      expect(
+        serialize.mock.calls.some(([value]) => value?.result === second),
+      ).toBe(false);
+      release.resolve();
+      await Promise.all(writes);
+      expect(
+        serialize.mock.calls.filter(([value]) => value?.result === second),
+      ).toHaveLength(1);
+      expect(await cache.get("1".repeat(64))).toEqual(first);
+      expect(await cache.get("2".repeat(64))).toEqual(second);
+    } finally {
+      release.resolve();
+      await Promise.allSettled(writes);
+      serialize.mockRestore();
+      await cache.close();
+    }
+  });
+
   it("serializes concurrent set writes within maxTotalBytes and ignores writes after close", async () => {
     const entry = sampleResult("export const value = 123;");
     const payloadBytes = Buffer.byteLength(
@@ -285,7 +361,15 @@ describe("JavaScriptSourceAnalysisCache", () => {
     expect(retainedCount).toBeLessThanOrEqual(2);
 
     await cache.close();
-    await cache.set("6".repeat(64), entry);
+    const serialize = vi.spyOn(JSON, "stringify");
+    try {
+      await cache.set("6".repeat(64), entry);
+      expect(
+        serialize.mock.calls.some(([value]) => value?.result === entry),
+      ).toBe(false);
+    } finally {
+      serialize.mockRestore();
+    }
     expect(cache.directory).toBeUndefined();
     expect(cache.peek("6".repeat(64))).toBeUndefined();
     await expect(lstat(dir)).rejects.toMatchObject({ code: "ENOENT" });

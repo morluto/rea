@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
+import { jsonByteLength } from "../../domain/jsonSerialization.js";
 import { canonicalJson } from "../../domain/comparisonSemantics.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
@@ -201,41 +202,36 @@ export class JavaScriptSourceAnalysisCache {
     result: JavaScriptAnalyzedSource,
     metrics?: JavaScriptSourceTransferMetrics,
   ): Promise<void> {
-    let encoded: Buffer;
-    let resolvedMetrics: JavaScriptSourceTransferMetrics;
-    try {
-      const record: SerializedCacheRecord = { version: 1, key, result };
-      encoded = Buffer.from(JSON.stringify(record), "utf8");
-      if (metrics !== undefined) {
-        resolvedMetrics = metrics;
-      } else {
-        const staticBytes = Buffer.byteLength(
-          JSON.stringify(result.javascript),
-          "utf8",
-        );
-        const transfer = measureJavaScriptAnalysisTransfer(
-          result.module,
-          result.projection,
-        );
-        resolvedMetrics = { staticBytes, ...transfer };
-      }
-    } catch {
-      return;
-    }
-    const {
-      staticBytes,
-      moduleBytes,
-      moduleRecords,
-      graphBytes,
-      graphRecords,
-    } = resolvedMetrics;
-    if (
-      encoded.length > this.#maxEntryBytes ||
-      encoded.length > this.#maxTotalBytes
-    )
-      return;
     await this.#enqueue(async () => {
       if (this.#closed) return;
+      const maximum = Math.min(this.#maxEntryBytes, this.#maxTotalBytes);
+      let encoded: Buffer;
+      let resolvedMetrics: JavaScriptSourceTransferMetrics;
+      try {
+        const record: SerializedCacheRecord = { version: 1, key, result };
+        if (jsonByteLength(record, maximum) > maximum) return;
+        encoded = Buffer.from(JSON.stringify(record), "utf8");
+        if (encoded.length > maximum) return;
+        if (metrics !== undefined) {
+          resolvedMetrics = metrics;
+        } else {
+          const staticBytes = jsonByteLength(result.javascript);
+          const transfer = measureJavaScriptAnalysisTransfer(
+            result.module,
+            result.projection,
+          );
+          resolvedMetrics = { staticBytes, ...transfer };
+        }
+      } catch {
+        return;
+      }
+      const {
+        staticBytes,
+        moduleBytes,
+        moduleRecords,
+        graphBytes,
+        graphRecords,
+      } = resolvedMetrics;
       let dir: string;
       try {
         dir = await this.#ensureDir();
