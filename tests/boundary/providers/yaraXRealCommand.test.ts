@@ -18,7 +18,12 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   YARA_INCLUDE_LEXER_CASES,
   YARA_X_INCLUDE_LEXER_CASES,
+  YARA_X_OPENED_FOR_YARA_CASES,
 } from "../../fixtures/yara/includeLexerCases.js";
+import {
+  processTest,
+  type TestProcesses,
+} from "../../support/process/processFixture.js";
 
 const findYr = (): string | undefined => {
   if (process.platform === "win32") return undefined;
@@ -43,7 +48,7 @@ const findYara = (): string | undefined => {
 };
 
 /** The installed yr, or a named skip: these cases need the real YARA-X. */
-const requireYr = (context: TestContext): string => {
+const requireYr = (context: Pick<TestContext, "skip">): string => {
   if (yr === undefined)
     context.skip(
       "YARA-X is not installed: no yr on PATH, so the real-provider YARA-X cases did not run.",
@@ -256,8 +261,15 @@ it("selects yr from PATH when no yara is installed", async (context) => {
   await service.close();
 });
 
-/** The include paths the installed yr tries to open for `text`. */
+/**
+ * The include paths the installed yr tries to open for `text`, run under the
+ * test's process registry so a hung yr is stopped at the test deadline. Only
+ * a clean exit or yr's compile-failure exit counts as an observation; a
+ * signal, another exit code, or a failure without yr's error summary throws,
+ * so a broken run cannot read as "opened nothing".
+ */
 const yrOpens = async (
+  processes: TestProcesses,
   command: string,
   text: string,
 ): Promise<{ readonly opened: string[]; readonly compiles: boolean }> => {
@@ -266,39 +278,53 @@ const yrOpens = async (
   const sample = join(root, "sample.bin");
   await writeFile(rule, text);
   await writeFile(sample, "sample");
-  try {
-    execFileSync(command, ["scan", rule, sample], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+  const run = await processes.run(command, ["scan", rule, sample], {
+    cwd: root,
+  });
+  if (run.signal === null && run.exitCode === 0)
     return { opened: [], compiles: true };
-  } catch (cause: unknown) {
-    const stderr = String((cause as { stderr?: unknown }).stderr ?? "");
-    return {
-      opened: [
-        ...stderr.matchAll(
-          /`([^`]+)` not found in any of the include directories/gu,
-        ),
-      ].map((match) => match[1]!),
-      compiles: false,
-    };
-  }
+  if (
+    run.signal !== null ||
+    run.exitCode !== 1 ||
+    !/^error: \d+ error\(s\) found$/mu.test(run.stderr)
+  )
+    throw new Error(
+      `yr scan did not finish as a clean scan or a compile failure: ${JSON.stringify(run)}`,
+    );
+  return {
+    opened: [
+      ...run.stderr.matchAll(
+        /`([^`]+)` not found in any of the include directories/gu,
+      ),
+    ].map((match) => match[1]!),
+    compiles: false,
+  };
 };
 
 // The YARA-X include scanner against the installed yr: no included file
-// exists, so yr reports each include it acts on as missing.
-it.for([
+// exists, so yr reports each include it acts on as missing. yr's observations
+// must match those recorded from yr 1.25.0, so a changed message or a run that
+// opened nothing cannot pass as agreement.
+processTest.for([
   ...YARA_X_INCLUDE_LEXER_CASES,
   ...YARA_INCLUDE_LEXER_CASES.map(({ name, text }) => ({
     name: `yara 4.x case ${name}`,
     text,
+    opened: YARA_X_OPENED_FOR_YARA_CASES[name]!,
+    compiles: false,
   })),
 ])(
   "the YARA-X include scanner reports every include the installed yr opens: $name",
-  async ({ text }, context) => {
-    const command = requireYr(context);
-    const { opened, compiles } = await yrOpens(command, text);
+  async (
+    { text, opened: recordedOpened, compiles: recordedCompiles },
+    { processes, skip },
+  ) => {
+    const command = requireYr({ skip });
+    const { opened, compiles } = await yrOpens(processes, command, text);
+    expect({ opened, compiles }).toEqual({
+      opened: [...recordedOpened],
+      compiles: recordedCompiles,
+    });
     const scanner = createYaraIncludeScanner("yara-x");
     scanner.push(Buffer.from(text, "utf8"));
     const scan = scanner.finish();
