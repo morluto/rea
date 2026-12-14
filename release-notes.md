@@ -535,6 +535,7 @@
 * **process:** enforce the file deadline before dispatch and on completion ([#19378](https://github.com/morluto/rea/issues/19378)) ([10a3adf](https://github.com/morluto/rea/commit/10a3adff4f1f5bc0d24c6075be9df98e1f247dbd))
 * **process:** honor cancellation before skipping oversized PATH entries ([#19379](https://github.com/morluto/rea/issues/19379)) ([b975d32](https://github.com/morluto/rea/commit/b975d32b379f1bca301649c4a06820b702bdccec))
 * **process:** isolate failed projections while draining pending replies ([#19380](https://github.com/morluto/rea/issues/19380)) ([2765f2a](https://github.com/morluto/rea/commit/2765f2a259ded7a18f3d349964bdacedc4537008))
+* **process:** isolate replacement requests from a reentrant failure drain ([#19421](https://github.com/morluto/rea/issues/19421)) ([fe7fb0d](https://github.com/morluto/rea/commit/fe7fb0d6f26ecc92abaab44c25f651c4fac8714c))
 * **process:** keep worker frame waits interruptible on shared signals ([#19443](https://github.com/morluto/rea/issues/19443)) ([8d7d911](https://github.com/morluto/rea/commit/8d7d9114f045f0fa4998c2f4c1e610865f2b85ba))
 * **process:** reject missing JSON representations before writing a worker frame ([#19422](https://github.com/morluto/rea/issues/19422)) ([28ce148](https://github.com/morluto/rea/commit/28ce1486e7dfcec56079bb8bb7002da30ed12faa))
 * **process:** release empty input views in NDJSON framing ([#19031](https://github.com/morluto/rea/issues/19031)) ([d37c358](https://github.com/morluto/rea/commit/d37c358ae7f155e06595810d3f1cfc0417c35989))
