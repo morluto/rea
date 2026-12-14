@@ -342,6 +342,41 @@ describe("scanElfDynamicTables", () => {
     });
   });
 
+  it.each([false, true])(
+    "reports unread RELR tables without inventing relocation counts (mixed: %s)",
+    async (mixed) => {
+      const base = 0x40000n;
+      const built = image({
+        elfClass: 64,
+        little: true,
+        base,
+        extra: mixed
+          ? [
+              [36, base + 0x180n],
+              [35, 8n],
+              [37, 8n],
+            ]
+          : [],
+      });
+      if (!mixed) {
+        // Reuse the relocation declarations, leaving no RELA table.
+        built.bytes.writeBigUInt64LE(36n, built.dynamic + 5 * 16);
+        built.bytes.writeBigUInt64LE(35n, built.dynamic + 6 * 16);
+        built.bytes.writeBigUInt64LE(37n, built.dynamic + 7 * 16);
+      }
+      const [table] = (
+        await scanElfDynamicTables(built.bytes, built.bytes.length)
+      ).items;
+      const relocations = table!.load_base_candidates[0]!.relocations;
+      expect(relocations).toMatchObject({
+        total: mixed ? 2 : 0,
+        omitted: 0,
+        unread_tables: ["relr: packed relative relocations are not decoded"],
+      });
+      expect(relocations.items).toHaveLength(mixed ? 2 : 0);
+    },
+  );
+
   it("does not split MIPS64 n64 relocation records with the generic ELF64 layout", async () => {
     const base = 0x40000n;
     const built = image({

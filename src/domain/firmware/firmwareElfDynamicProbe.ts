@@ -49,6 +49,7 @@ const DT_RELENT = 19;
 const DT_PLTREL = 20;
 const DT_JMPREL = 23;
 const DT_PLTRELSZ = 2;
+const DT_RELR = 36;
 const DT_GNU_HASH = 0x6ffffef5;
 /** Tags the MIPS ABI requires in every dynamic table; no other ABI uses both. */
 const DT_MIPS_LOCAL_GOTNO = 0x7000000a;
@@ -513,6 +514,8 @@ const readRelocations = async (
   const unread: string[] = [];
   let total = 0;
   let beforeStart = 0;
+  if (entryValue(entries, DT_RELR) !== undefined)
+    unread.push("relr: packed relative relocations are not decoded");
   for (const [address, , encoding] of ELF_ANDROID_PACKED_RELOCATION_TABLES)
     if (entryValue(entries, Number(address)) !== undefined)
       unread.push(

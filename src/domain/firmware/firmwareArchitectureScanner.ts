@@ -554,6 +554,18 @@ export const scanFirmwareArchitectureCandidates = async (
     examined,
     checkActive,
   );
+  onPartialReport?.(
+    buildCandidateSnapshot({
+      artifact,
+      examined,
+      baseLimitations,
+      uimage,
+      esp,
+      elf,
+      vectorScan,
+      census,
+    }),
+  );
   checkActive?.();
   const dynamic = await scanElfDynamicTables(
     prefixBytes,
