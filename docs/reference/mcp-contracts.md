@@ -2043,9 +2043,11 @@ the bytes themselves. Pass a program address to `read_bytes` and a file offset t
 
 `inspect_raw_bytes` returns the caller-selected exact byte window; a window
 beyond EOF is an error. Both raw-byte tools expose `max_work_bytes` (default
-33,554,432) for buffered bytes and rendered text. A resource refusal names this
-per-call control and the required value; raising it does not raise runtime
-buffer/string or host-heap limits.
+33,554,432) for buffered bytes, matcher state and rendered text. Read refusals
+name the complete required value. Search refusals report the current stage's
+lower bound as `minimum_required_bytes`, since later contexts can need more.
+Raising this per-call control does not raise runtime buffer/string or host-heap
+limits.
 `search_raw_bytes` streams the file, caps matches per page and pages with
 `start_offset`/`next_offset`. Both return complete Evidence and are described in
 [Raw file bytes](../guides/native/binary-diagnostics.md#raw-file-bytes).

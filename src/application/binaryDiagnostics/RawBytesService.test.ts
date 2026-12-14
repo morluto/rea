@@ -1054,8 +1054,8 @@ it("retains the observed offset when context exceeds the work budget", async () 
       limit: { parameter: "max_work_bytes" },
     });
     expect(result.error).not.toHaveProperty("limit.required_value");
-    expect(result.error.reportedLimits).toHaveProperty(
-      "minimum_required_bytes",
+    expect(result.error).toHaveProperty(
+      "reportedLimits.minimum_required_bytes",
     );
     const partial = searchRawBytesSchema.parse(
       parseEvidence(result.error.partialObservation).normalized_result,

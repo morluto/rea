@@ -763,9 +763,11 @@ hex dump of the lines that cover it plus `context_lines` lines on each side.
 Overlapping matches are all reported. When `max_matches` stops the scan,
 `complete` is `false` and `next_offset` is the `start_offset` for the next page.
 Both calls accept `max_work_bytes` (default 33,554,432 bytes). This per-call
-budget counts buffered bytes and rendered text, including pattern decoding,
-scan overlap and retained contexts. A refusal reports `details.limit` and its
-required value; raise `max_work_bytes` on the next call, with no restart.
+budget counts buffered bytes, matcher state and rendered text, including pattern
+decoding and retained contexts. Reads report their complete required value
+before allocating. Search refusals label the current stage's lower bound as
+`minimum_required_bytes`; later matches may need more context storage.
+Raise `max_work_bytes` on the next call, with no restart.
 Individual buffers and strings remain subject to runtime representation
 limits, and available heap remains independent. Lower `max_matches` or
 `context_lines` when only an offset or short page is needed.
