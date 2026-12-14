@@ -68,7 +68,7 @@
 
 - Follow retained JavaScript application summaries to their full Evidence when tracing, comparing, or matching recorded endpoints.
 
-- Resolve inventory summaries to their retained source Evidence in Android, Apple, and Harmony application graphs.
+- Resolve inventory summaries to their retained source Evidence in Android, Apple, and Harmony application graphs. [#19456](https://github.com/morluto/rea/pull/19456). Thanks @Plastic-time.
 
 - Clarify that ESP-IDF NVS entry limits apply to inline rows and that summaries and retained Evidence cover the full decode. [#15327](https://github.com/morluto/rea/issues/15327).
 
