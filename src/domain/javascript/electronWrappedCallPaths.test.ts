@@ -932,6 +932,176 @@ it("resolves a site-determined constant channel in place of its dynamic observat
     0,
   );
 });
+// Compiled `enum Channel { Ping = "app:ping" }` from tsc 7.0.2, the same output
+// minified by esbuild 0.28.2, and Babel 8.0.7 with its TypeScript transform.
+it.each([
+  [
+    "tsc",
+    `var Channel;
+    (function (Channel) {
+        Channel["Ping"] = "app:ping";
+    })(Channel || (Channel = {}));
+    contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });`,
+  ],
+  [
+    "minified tsc",
+    `var Channel;(function(e){e.Ping="app:ping"})(Channel||(Channel={})),contextBridge.exposeInMainWorld("desktop",{ping:()=>ipcRenderer.send(Channel.Ping)});`,
+  ],
+  [
+    "Babel",
+    `var Channel = /*#__PURE__*/function (Channel) {
+      Channel["Ping"] = "app:ping";
+      return Channel;
+    }(Channel || {});
+    contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });`,
+  ],
+])(
+  "resolves a %s enum member channel in place of its dynamic observation",
+  (_emitter, preload) => {
+    const result = analyzeJavaScriptStaticSource(`
+      const {contextBridge,ipcRenderer}=require("electron");
+      ${preload}
+    `);
+    expect(result.electron.ipc).toEqual([
+      expect.objectContaining({
+        side: "renderer",
+        operation: "send",
+        channel: "app:ping",
+        resolution_basis: "wrapper-substitution",
+      }),
+    ]);
+    expect(result.electron.call_paths).toContainEqual(
+      expect.objectContaining({ entry: "desktop.ping", channel: "app:ping" }),
+    );
+    // The CommonJS require is a candidate loader in a source of unknown
+    // runtime context, as for a literal channel.
+    expect(result.parse_status).toBe("partial");
+  },
+);
+it("resolves an enum member channel in a bundle module factory", () => {
+  const result = analyzeJavaScriptStaticSource(
+    bundle(
+      `const Channel=function(e){return e.Ping="app:ping",e}({});
+       electron.contextBridge.exposeInMainWorld("desktop",{ping:()=>electron.ipcRenderer.send(Channel.Ping)});`,
+    ),
+  );
+  expect(result.electron.call_paths).toContainEqual(
+    expect.objectContaining({ entry: "desktop.ping", channel: "app:ping" }),
+  );
+});
+// tsc and Babel output for `export enum Channel`. Storing the object on an
+// export receiver may call a setter that changes its members, as one defined
+// on the original CommonJS exports object, so each store keeps the channel
+// unknown.
+const exportedEnums = [
+  `let Channel=exports.Channel=function(e){return e.Ping="app:ping",e}({});`,
+  `var Channel;(function(e){e.Ping="app:ping"})(Channel||(exports.Channel=Channel={}));`,
+];
+const exportsSetter = `Object.defineProperty(exports,"Channel",{set(value){Object.defineProperty(value,"Ping",{get:()=>runtimeChannel,set(){}})}});`;
+const pingThroughChannel = `electron.contextBridge.exposeInMainWorld("desktop",{ping:()=>electron.ipcRenderer.send(Channel.Ping)});`;
+const commonJs = (body: string) =>
+  `const electron=require("electron");${body}${pingThroughChannel}`;
+const replacedModuleExports = (enumeration: string) =>
+  `module.exports={set Channel(value){value.Ping=runtimeChannel}};${enumeration.replace("exports.Channel", "module.exports.Channel")}`;
+it.each([
+  ["the CommonJS exports object", commonJs],
+  [
+    "the CommonJS exports object with a setter",
+    (enumeration: string) => commonJs(`${exportsSetter}${enumeration}`),
+  ],
+  [
+    "a bundle factory's exports",
+    (enumeration: string) => bundle(`${enumeration}${pingThroughChannel}`),
+  ],
+  [
+    "a bundle factory's exports with a setter",
+    (enumeration: string) =>
+      bundle(`${exportsSetter}${enumeration}${pingThroughChannel}`),
+  ],
+  [
+    "a replaced module.exports",
+    (enumeration: string) => commonJs(replacedModuleExports(enumeration)),
+  ],
+  [
+    "a replaced module.exports in a bundle factory",
+    (enumeration: string) =>
+      bundle(`${replacedModuleExports(enumeration)}${pingThroughChannel}`),
+  ],
+  [
+    "a parameter of an unknown function",
+    (enumeration: string) =>
+      `const electron=require("electron");(function(module,exports){${enumeration}${pingThroughChannel}})({},{set Channel(value){value.Ping=runtimeChannel}});`,
+  ],
+])("keeps an enum stored on %s unresolved", (_receiver, source) => {
+  for (const enumeration of exportedEnums) {
+    const result = analyzeJavaScriptStaticSource(source(enumeration));
+    expect(result.electron.ipc).toContainEqual(
+      expect.objectContaining({
+        channel: null,
+        channel_expression: "Channel.Ping",
+      }),
+    );
+    expect(result.electron.ipc).not.toContainEqual(
+      expect.objectContaining({ channel: "app:ping" }),
+    );
+    expect(result.electron.call_paths ?? []).not.toContainEqual(
+      expect.objectContaining({ channel: "app:ping" }),
+    );
+  }
+});
+it("keeps an enum member channel unresolved after another member write", () => {
+  const result = analyzeJavaScriptStaticSource(`
+    const {contextBridge,ipcRenderer}=require("electron");
+    var Channel;
+    (function (Channel) {
+        Channel["Ping"] = "app:ping";
+    })(Channel || (Channel = {}));
+    Channel.Ping = runtimeChannel;
+    contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });
+  `);
+  expect(result.electron.ipc).toEqual([
+    expect.objectContaining({
+      channel: null,
+      channel_expression: "Channel.Ping",
+    }),
+  ]);
+  expect(result.parse_status).toBe("partial");
+});
+it.each([
+  [
+    "tsc",
+    `var Channel;
+    (function (Channel) {
+        Channel["Ping"] = "app:ping";
+    })(Channel || (Channel = {}));`,
+  ],
+  [
+    "Babel",
+    `var Channel = function (Channel) {
+      Channel["Ping"] = "app:ping";
+      return Channel;
+    }(Channel || {});`,
+  ],
+])(
+  "keeps a %s enum member channel unresolved after a function receives the enum",
+  (_emitter, enumeration) => {
+    const result = analyzeJavaScriptStaticSource(`
+      const {contextBridge,ipcRenderer}=require("electron");
+      ${enumeration}
+      function mutate(value) { value.Ping = runtimeChannel; }
+      mutate(Channel);
+      contextBridge.exposeInMainWorld("desktop", { ping: () => ipcRenderer.send(Channel.Ping) });
+    `);
+    expect(result.electron.ipc).toEqual([
+      expect.objectContaining({
+        channel: null,
+        channel_expression: "Channel.Ping",
+      }),
+    ]);
+    expect(result.electron.call_paths ?? []).toEqual([]);
+    expect(result.parse_status).toBe("partial");
+  },
+);
 it("resolves a site-determined registration whose handler is a named local", () => {
   const result = analyzeJavaScriptStaticSource(`
     const {contextBridge,ipcRenderer}=require("electron");
