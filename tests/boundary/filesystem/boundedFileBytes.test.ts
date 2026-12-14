@@ -211,10 +211,28 @@ it.each(["", "short"])(
       const actual = await readBoundedFileBytes(handle, expectedSize, {
         expectedSize,
       });
-      expect(actual).toEqual(Buffer.from(content));
+      expect(actual?.equals(Buffer.from(content))).toBe(true);
       expect(actual?.buffer.byteLength).toBeLessThanOrEqual(Buffer.poolSize);
     } finally {
       await handle.close();
     }
   },
 );
+
+it("keeps the original read allocation when the file size matches", async () => {
+  const root = await createTestTempDirectory("rea-matching-size-");
+  const path = join(root, "input");
+  const expectedSize = Buffer.poolSize * 4;
+  const content = Buffer.alloc(expectedSize, 0x61);
+  await writeFile(path, content);
+  const handle = await open(path, "r");
+  try {
+    const actual = await readBoundedFileBytes(handle, expectedSize, {
+      expectedSize,
+    });
+    expect(actual?.equals(content)).toBe(true);
+    expect(actual?.buffer.byteLength).toBe(expectedSize + 1);
+  } finally {
+    await handle.close();
+  }
+});
