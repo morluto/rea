@@ -182,10 +182,9 @@ cliTest(
     });
     expect(refused.exitCode).not.toBe(0);
     expect(refused.json).toMatchObject({
-      error: {
-        details: {
-          limit: { parameter: "max_work_bytes", required_value: 348 },
-        },
+      code: "resource_constraint",
+      details: {
+        limit: { parameter: "max_work_bytes", required_value: 348 },
       },
     });
     const retried = await cli.run({

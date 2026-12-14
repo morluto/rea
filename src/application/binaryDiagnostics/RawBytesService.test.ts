@@ -378,11 +378,12 @@ it("rejects a window beyond the end of the file with an explicit error, never a 
   }
 });
 
-it("rejects an oversized read and an unconstrained pattern before touching the filesystem", async () => {
+it("rejects invalid read lengths and unconstrained patterns before touching the filesystem", async () => {
   const { service, stat, open } = spiedService();
   const path = join(process.platform === "win32" ? "C:\\" : "/", "nothing");
   const cases = [
-    () => service.inspect({ path, offset: 0, length: 4097 }),
+    () =>
+      service.inspect({ path, offset: 0, length: Number.MAX_SAFE_INTEGER + 1 }),
     () => service.inspect({ path, offset: 0, length: 0 }),
     () => service.search({ path, pattern: "?? ?? ??" }),
     () => service.search({ path, pattern: "50 45", mask: "00 00" }),
