@@ -305,10 +305,47 @@ const basisSchema = z.object({
   detector: z.string(),
 });
 
+const sdkHttpMethodSchema = z.enum([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+
+const sdkBindingEvidenceSchema = z.object({
+  state: z.enum(["observed", "inferred"]),
+  basis: z.enum([
+    "client-factory-binding",
+    "imported-client-binding",
+    "sdk-call-shape",
+    "bundle-corroborated-receiver",
+  ]),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+  resolved_source: z.string().exactOptional(),
+  origin_source: z.enum(["literal-factory", "bundle-literal", "unknown"]),
+});
+
 const findingSchema = z.object({
   value: z.string(),
   mechanism: z.string(),
   location: sourceLocationSchema,
+  /** Set when the endpoint target retains an unresolved dynamic expression. */
+  resolution: z.literal("partial").exactOptional(),
+  /** HTTP method established by a recognized client SDK call shape. */
+  method: sdkHttpMethodSchema.exactOptional(),
+  /** Provider-neutral client SDK profile that recognized this endpoint. */
+  sdk_profile: z.string().exactOptional(),
+  /** Literal table, RPC, edge-function, or storage bucket name from an SDK call. */
+  target_name: z.string().exactOptional(),
+  /** Literal argument, body, or filter keys observed statically at the call site. */
+  argument_keys: z.array(z.string()).exactOptional(),
+  /** Provenance for how the SDK receiver and base origin were recognized. */
+  binding_evidence: sdkBindingEvidenceSchema.exactOptional(),
   /** Present only when the same finding was merged across scripts. */
   occurrences: z.int().min(1).exactOptional(),
   /** Script keys that contained the finding, in first-occurrence order. */
