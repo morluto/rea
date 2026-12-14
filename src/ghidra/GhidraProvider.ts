@@ -309,15 +309,19 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         reason: processorReason,
         diagnostics,
       };
+    // A universal Mach-O is thinned to its admitted slice before import. Any
+    // other multi-architecture Mach-O has no slice range Ghidra can enforce.
     if (
       isMachOFormat(target.format) &&
-      target.availableArchitectures.length > 1
+      (target.format === "mach-o-universal"
+        ? !target.availableArchitectures.includes(target.architecture)
+        : target.availableArchitectures.length > 1)
     )
       return {
         status: "unsupported",
         code: "architecture_unsupported",
         reason:
-          "Ghidra v1 cannot enforce the selected architecture when importing a universal Mach-O; analyze a thinned Mach-O slice instead.",
+          "Ghidra v1 can import only the admitted slice of a universal Mach-O, and this target has no admitted slice for its selected architecture; analyze a thinned Mach-O slice instead.",
         diagnostics,
       };
     if (!GHIDRA_ARCHITECTURES[target.architecture])
@@ -820,6 +824,14 @@ const inspectWindowsP0TargetSupport = (
   target: BinaryTarget,
   diagnostics: Readonly<Record<string, JsonValue>>,
 ): ProviderTargetSupport => {
+  if (target.format === "elf")
+    return {
+      status: "unsupported",
+      code: "target_format_unsupported",
+      reason:
+        "Windows Ghidra P0 does not admit ELF targets. For a Linux import, run REA and Ghidra inside WSL2 or on a supported Linux host. See https://github.com/morluto/rea/blob/main/docs/providers/windows-ghidra-p0.md#elf-targets-on-windows.",
+      diagnostics,
+    };
   // The raw 6502 lane uses the same immutable snapshot and native ownership boundary.
   if (target.format === "raw-binary" && target.architecture === "6502")
     return { status: "supported", code: null, reason: null, diagnostics };

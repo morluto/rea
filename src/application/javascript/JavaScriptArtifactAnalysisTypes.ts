@@ -156,6 +156,7 @@ export const javascriptArtifactAnalysisScopes = {
     authority: "artifact-bytes",
   },
   "native-addon": null,
+  "hermes-bytecode": null,
 } as const satisfies Record<
   JavaScriptArtifactFileKind,
   {

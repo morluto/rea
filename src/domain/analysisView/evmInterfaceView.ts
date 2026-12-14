@@ -1,3 +1,8 @@
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
@@ -90,20 +95,26 @@ export const projectEvmInterfaceView = createReportProjector(
       );
     }
     if (view.facet === "functions") {
-      const item = report.functions.slice(
-        view.offset,
-        view.offset + view.limit,
-      );
+      const envelope = { kind: "evm" as const, view, ...shared };
+      const { rows: item, total } =
+        selectByteBoundedViewRowsWithSingleRowFallback(
+          report.functions,
+          view,
+          { matches: undefined, project: (row) => row },
+          {
+            parentEvidenceId: parent.evidenceId,
+            facet: "EVM interface functions",
+            envelope: {
+              ...envelope,
+              item: [],
+              coverage: PLACEHOLDER_COVERAGE,
+            } as JsonValue,
+          },
+        );
       return ok({
-        kind: "evm" as const,
-        view,
+        ...envelope,
         item,
-        ...shared,
-        coverage: pageViewCoverage(
-          view.offset,
-          item.length,
-          report.functions.length,
-        ),
+        coverage: pageViewCoverage(view.offset, item.length, total),
       });
     }
     const text =
