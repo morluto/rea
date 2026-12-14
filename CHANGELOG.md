@@ -64,6 +64,8 @@
 
 - Refuse user configuration edits when REA cannot preserve the original in a private, regular backup file. [#19386](https://github.com/morluto/rea/issues/19386). Thanks @PCTEJA.
 
+- Keep worker frame and output-close waits cancellable when another listener has stopped propagation on the shared signal. [#19443](https://github.com/morluto/rea/pull/19443). Thanks @ShuaixinHuang.
+
 - Report which transfer limit refused a JavaScript analysis result so callers can distinguish a fixed ceiling from a budget they can increase. [#19388](https://github.com/morluto/rea/pull/19388). Thanks @thehobbit85.
 
 - Bound default read_bytes delivery by the agent result budget. Oversized reads return a compact preview and retain every byte for paging; select detail: complete for full inline delivery. [#15457](https://github.com/morluto/rea/pull/15457). Thanks @theshubh77.

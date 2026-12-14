@@ -31,7 +31,7 @@ export class WorkerFrameSignal {
   }
 
   async waitForOutputClose(
-    supervisor: ProviderProcessSupervisor,
+    supervisor: Pick<ProviderProcessSupervisor, "waitForOutputClose">,
     signal: AbortSignal,
   ): Promise<FrameOutcome | "closed" | "interrupted"> {
     const outputCloseController = new AbortController();
