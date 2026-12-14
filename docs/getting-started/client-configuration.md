@@ -448,9 +448,10 @@ Desktop itself has the Apple Events entitlement. Hopper-backed analysis from
 this registration therefore fails; static and non-Hopper operations still work.
 When a Hopper launcher is configured or detected, or the registration records
 `HOPPER_LAUNCHER_PATH`, doctor reports a non-blocking
-`registration_apple_events:claude_desktop` advisory. Register REA with a client
-that keeps TCC responsibility, such as Claude Code, or start it from Terminal
-for Hopper work. This was observed on macOS 26.6.2 with Claude Desktop
+`registration_apple_events:claude_desktop` advisory. For Hopper work in Claude
+Code, run `npx rea-agents@latest setup --client claude_code`. You can ask an
+agent with terminal access to run it and show you the setup plan before you
+approve it. This was observed on macOS 26.6.2 with Claude Desktop
 5.11492.5; see [#11597](https://github.com/morluto/rea/issues/11597).
 
 ## Claude Code

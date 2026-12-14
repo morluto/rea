@@ -592,7 +592,7 @@ const registrationAppleEventsChecks = (
                 name: `registration_apple_events:${client}`,
                 ok: true,
                 classification: "healthy" as const,
-                detail: `${displayName} starts MCP servers through a helper that can prevent macOS from allowing Hopper automation. Register REA with Claude Code or start REA from Terminal for Hopper work.`,
+                detail: `${displayName} starts MCP servers through a helper that can prevent macOS from allowing Hopper automation. For Hopper work in Claude Code, run npx rea-agents@latest setup --client claude_code. You can ask an agent with terminal access to run it and show you the setup plan before you approve it.`,
               },
             ];
       });

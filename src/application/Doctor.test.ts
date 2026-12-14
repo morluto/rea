@@ -1029,7 +1029,9 @@ describe("Apple Events attribution advisory", () => {
         name: "registration_apple_events:claude_desktop",
         ok: true,
         classification: "healthy",
-        detail: expect.stringContaining("Claude Desktop starts MCP servers"),
+        detail: expect.stringContaining(
+          "npx rea-agents@latest setup --client claude_code",
+        ),
       }),
     );
   });
