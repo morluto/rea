@@ -1398,9 +1398,18 @@ it.each([
     "src/process/DarwinHelperCache.ts",
     "src/process/packagedDarwinHelper.ts",
     "src/process/ProcessRunTokenObservations.ts",
-    "src/process/capture/ProcessCaptureLifecycle.ts",
     "src/process/capture/ProcessHarness.ts",
   ),
+  [
+    "src/process/capture/ProcessCaptureLifecycle.ts",
+    {
+      code: true,
+      runtime: true,
+      apple: true,
+      web_network: true,
+      package: false,
+    },
+  ],
   ...scopeCases(
     { code: true, runtime: true, package: true, apple: false },
     "src/process/WindowsAuthority.ts",

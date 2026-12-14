@@ -1,5 +1,6 @@
 // These owners dispatch to native process controls. Select the hosts before
-// the fast tier narrows shared paths to a single owner.
+// the fast tier narrows shared paths to a single owner. Keep these in earlyInputs
+// so a host check does not compete with a named provider lane.
 const NATIVE_PROCESS_INPUTS = [
   "src/platform/HostPlatform.ts",
   "src/process/OwnedCommand.ts",
@@ -198,7 +199,6 @@ const PATH_SCOPES = {
   ],
   // Apple artifact CLI/MCP lane on macOS, including its focused regressions.
   apple: [
-    ...DARWIN_PROCESS_INPUTS,
     "src/artifacts/InesArtifactReader.ts",
     "src/domain/inesContainer.ts",
     "tests/fixtures/ines.ts",
@@ -306,7 +306,6 @@ const PATH_SCOPES = {
   ],
   // Four-host installed-package matrix and the Windows curated lane.
   package: [
-    ...WINDOWS_PROCESS_INPUTS,
     "src/application/DoctorDiagnostics.ts",
     "src/ghidra/GhidraNativePlatform.ts",
     // Selected-file spelling requires the real Windows identity workflow.
