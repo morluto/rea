@@ -558,6 +558,7 @@ export class JavaScriptAnalysisWorker {
                 module_retention_estimate_bytes: moduleEstimate,
               },
               {
+                measuredExhaustion: true,
                 remediationAction: `Use the retained static facts or analyze fewer source files. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
               },
             ),
@@ -598,6 +599,7 @@ export class JavaScriptAnalysisWorker {
                   graph_records: descriptor.graph_records,
                 },
                 {
+                  measuredExhaustion: true,
                   remediationAction: `Use the retained static and module facts or analyze fewer source files. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
                 },
               ),
@@ -883,6 +885,7 @@ export class JavaScriptAnalysisWorker {
         "The parent's remaining heap cannot safely decode the completed JavaScript static checkpoint",
         { ...this.#limits(), checkpoint_bytes: bytes },
         {
+          measuredExhaustion: true,
           remediationAction: JAVASCRIPT_PARENT_CHECKPOINT_HEAP_REMEDIATION,
         },
       );
@@ -934,6 +937,7 @@ export class JavaScriptAnalysisWorker {
               `Expanded application relationships for ${reservation.path} were omitted to retain static facts for later sources`,
               { parent_result_budget_bytes: this.#retained.maximum },
               {
+                measuredExhaustion: true,
                 remediationAction: `Read the retained static facts or analyze fewer source files. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
               },
             ),
@@ -981,6 +985,7 @@ export class JavaScriptAnalysisWorker {
           application_projection_required_bytes: expandedBytes,
         },
         {
+          measuredExhaustion: true,
           remediationAction: `Read the complete static facts on the file node or analyze fewer source files. Expanded application relationships exceed the parent result budget. ${JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION}`,
         },
       );
@@ -1002,6 +1007,7 @@ export class JavaScriptAnalysisWorker {
         parent_result_budget_exhausted: true,
       },
       {
+        measuredExhaustion: true,
         remediationAction: JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION,
       },
     );
@@ -1363,7 +1369,10 @@ export class JavaScriptAnalysisWorker {
         (typeof checkpointBytes === "number"
           ? javaScriptCheckpointFixedAllowanceOptions(checkpointBytes)
           : parentBudget
-            ? { remediationAction: JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION }
+            ? {
+                measuredExhaustion: true,
+                remediationAction: JAVASCRIPT_PARENT_RESULT_BUDGET_REMEDIATION,
+              }
             : undefined);
       // The member-mutation allowance names its own setting; worker heap
       // and other remediation do not admit the same source.
