@@ -216,13 +216,21 @@ it.each(["Cutter", "Hopper"] as const)(
         peer,
       );
       const projected = projectAnalysisError(error);
+      expect(error).toBeInstanceOf(ConfigurationError);
       expect(error.limit).toBeUndefined();
-      expect(projected.details).toMatchObject({
-        reported_limits: {
-          bridge_max_request_bytes: bridge,
-          client_max_request_bytes: client,
+      expect(projected).toMatchObject({
+        code: "configuration_invalid",
+        category: "invalid_input",
+        details: {
+          diagnostics: {
+            operation: "cutter_command",
+            reported_limits: {
+              bridge_max_request_bytes: bridge,
+              client_max_request_bytes: client,
+            },
+            request_sent: false,
+          },
         },
-        request_sent: false,
       });
       expect(projected.details).not.toHaveProperty("limit");
       expect(projected.details).not.toHaveProperty("refusal");

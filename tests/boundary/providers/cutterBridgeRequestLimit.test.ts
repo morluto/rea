@@ -97,14 +97,14 @@ it("aligns a runtime bridge ceiling with the Cutter peer before sending", async 
       () => client.listSessions(),
     ),
   ).rejects.toSatisfy((error: unknown) => {
-    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-    if (!(error instanceof AnalysisResourceConstraintError)) return false;
-    expect(error.reportedLimits).toMatchObject({
+    expect(error).toBeInstanceOf(ConfigurationError);
+    if (!(error instanceof ConfigurationError)) return false;
+    expect(error.diagnostics?.reported_limits).toMatchObject({
       bridge_max_request_bytes: 8192,
       client_max_request_bytes: 16_777_216,
     });
     expect(error.limit).toBeUndefined();
-    expect(error.requestSent).toBe(false);
+    expect(error.diagnostics?.request_sent).toBe(false);
     const projected = projectAnalysisError(error);
     expect(projected.details).not.toHaveProperty("refusal");
     expect(projected.remediation.action).toContain("update_analysis_settings");
@@ -226,15 +226,14 @@ const closedPort = async (): Promise<number> => {
 };
 
 const ceilingMismatch = (error: unknown): boolean => {
-  expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-  if (!(error instanceof AnalysisResourceConstraintError)) return false;
-  expect(error.operation).toBe("list_cutter_sessions");
-  expect(error.resource).toBe("transport");
-  expect(error.reportedLimits).toMatchObject({
+  expect(error).toBeInstanceOf(ConfigurationError);
+  if (!(error instanceof ConfigurationError)) return false;
+  expect(error.diagnostics?.operation).toBe("list_cutter_sessions");
+  expect(error.diagnostics?.reported_limits).toMatchObject({
     bridge_max_request_bytes: 16_777_216,
     client_max_request_bytes: 8192,
   });
-  expect(error.requestSent).toBe(false);
+  expect(error.diagnostics?.request_sent).toBe(false);
   const projected = projectAnalysisError(error);
   expect(projected.details).not.toHaveProperty("limit");
   expect(projected.details).not.toHaveProperty("refusal");
@@ -344,13 +343,13 @@ it("reports a Cutter ceiling mismatch before opening a command socket", async ()
       json: false,
     }),
   ).rejects.toSatisfy((error: unknown) => {
-    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-    if (!(error instanceof AnalysisResourceConstraintError)) return false;
-    expect(error.reportedLimits).toMatchObject({
+    expect(error).toBeInstanceOf(ConfigurationError);
+    if (!(error instanceof ConfigurationError)) return false;
+    expect(error.diagnostics?.reported_limits).toMatchObject({
       bridge_max_request_bytes: 16777216,
       client_max_request_bytes: 33554432,
     });
-    expect(error.remediationAction).toBe(
+    expect(error.remediationAction).toContain(
       bridgeMaxRequestBytesRecovery(
         { maximumBytes: 33554432, source: "setting" },
         "Cutter",
@@ -392,11 +391,12 @@ it("lowers the Cutter command ceiling for both the refusal and a live command", 
     expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
     if (!(error instanceof AnalysisResourceConstraintError)) return false;
     expect(error.reportedLimits).toMatchObject({ max_request_bytes: 8192 });
-    expect(error.remediationAction).toBe(
-      bridgeMaxRequestBytesRecovery(
-        { maximumBytes: 8192, source: "setting" },
-        "Cutter",
-      ),
+    expect(projectAnalysisError(error).details).toMatchObject({
+      limit: { setting: "bridge.max_request_bytes", effective_value: 8192 },
+      refusal: { kind: "adjustable_budget" },
+    });
+    expect(projectAnalysisError(error).remediation.action).toContain(
+      "update_analysis_settings",
     );
     return true;
   });
@@ -616,5 +616,5 @@ it("sends a Cutter command above 16 MiB when both sides raise the ceiling", asyn
       command: "ij",
       json: false,
     }),
-  ).rejects.toBeInstanceOf(AnalysisResourceConstraintError);
+  ).rejects.toBeInstanceOf(ConfigurationError);
 });
