@@ -12,7 +12,7 @@ const record = (value) =>
 const rm = fs.promises.rm.bind(fs.promises);
 fs.promises.rm = async (path, ...args) => {
   const value = resolve(String(path));
-  if (dirname(value) !== root || !basename(value).startsWith("rea-wabt-"))
+  if (dirname(value) !== root || !basename(value).startsWith("rea-wasm-tools-"))
     return rm(path, ...args);
   const deny =
     (mode === "runtime-once" && removals++ === 0) ||
