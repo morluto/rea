@@ -15,6 +15,8 @@ import {
   GhidraStartError,
   GhidraTimeoutError,
   bindGhidraSessionFailure,
+  isGhidraCancelledFailure,
+  isGhidraTimeoutFailure,
 } from "./GhidraSessionError.js";
 import { GhidraLaunchError } from "./GhidraLauncher.js";
 import { createGhidraDiagnostics } from "./GhidraDiagnostics.js";
@@ -50,6 +52,38 @@ it.each([
   const failure = bindGhidraSessionFailure(() => ({}))(kind, "failure");
   expect(failure).toBeInstanceOf(Type);
   expect(failure).toBeInstanceOf(AnalysisError);
+});
+
+it("keeps a typed carrier's kind and shared facts when refreshing diagnostics", () => {
+  const cleanup = new ProviderCleanupError("ghidra", ["/owned/session"], {});
+  const original = new GhidraTimeoutError(
+    "deadline elapsed",
+    { stage: "startup" },
+    {
+      cleanup: {
+        reason: "session still owns the process",
+        resources: ["/owned/session"],
+      },
+      capturedOutput: {
+        stdout: "partial stdout",
+        stderr: "",
+        truncated: false,
+      },
+      cleanupFailure: cleanup,
+    },
+  );
+
+  const refreshed = original.withDiagnostics({ stage: "final" });
+
+  expect(refreshed).toBeInstanceOf(GhidraTimeoutError);
+  expect(refreshed.kind).toBe("timeout");
+  expect(isGhidraTimeoutFailure(refreshed)).toBe(true);
+  expect(isGhidraCancelledFailure(refreshed)).toBe(false);
+  expect(refreshed.capturedOutput).toEqual(original.capturedOutput);
+  expect(refreshed.cleanup).toEqual(original.cleanup);
+  expect(refreshed.cleanupFailure).toBe(cleanup);
+  expect(refreshed.cleanupIncomplete).toBe(true);
+  releaseOwnedCleanup(cleanup);
 });
 
 it.each(["decompile_failed", "future_remote_failure"])(
