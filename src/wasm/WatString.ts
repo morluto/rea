@@ -1,4 +1,4 @@
-import { WabtAdmissionError } from "./WabtAdmissionError.js";
+import { WasmAdmissionError } from "./WasmAdmissionError.js";
 
 export const watStringEnd = (form: string, start: number): number => {
   for (
@@ -10,7 +10,7 @@ export const watStringEnd = (form: string, start: number): number => {
     while (escapes > start && form[escapes - 1] === "\\") escapes--;
     if ((end - escapes) % 2 === 0) return end + 1;
   }
-  throw new WabtAdmissionError("incomplete_string");
+  throw new WasmAdmissionError("incomplete_string");
 };
 
 export const watString = (form: string, start: number) => {
@@ -45,7 +45,7 @@ export const watString = (form: string, start: number) => {
                   ? 92
                   : undefined;
       if (value === undefined)
-        throw new WabtAdmissionError("unsupported_escape");
+        throw new WasmAdmissionError("unsupported_escape");
       bytes[length++] = value;
       index += 2;
     }

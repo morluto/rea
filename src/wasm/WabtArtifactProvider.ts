@@ -1,7 +1,7 @@
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { WabtAdmissionError } from "./WabtAdmissionError.js";
+import { WasmAdmissionError } from "./WasmAdmissionError.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { randomUUID } from "node:crypto";
 import { access, stat, writeFile } from "node:fs/promises";
@@ -74,7 +74,7 @@ import {
   type WabtVersionProbe,
 } from "./WabtFailures.js";
 import { parseWabtOutput } from "./WabtOutput.js";
-import { parseWabtWat } from "./WabtWat.js";
+import { parseWatModule } from "./WatModule.js";
 import { associateWasmGlue } from "./WasmGlueAdapter.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -279,7 +279,7 @@ export class WabtArtifactProvider implements WasmArtifactPort {
         throw cancelledBy(OPERATION, options.signal);
       const directory = environment.REA_WABT_BIN_DIRECTORY;
       if (directory === undefined || !isAbsolute(directory))
-        throw new WabtAdmissionError("directory_not_absolute", {
+        throw new WasmAdmissionError("directory_not_absolute", {
           setting: "REA_WABT_BIN_DIRECTORY",
           ...(directory === undefined ? {} : { configured: directory }),
         });
@@ -565,7 +565,7 @@ export class WabtArtifactProvider implements WasmArtifactPort {
         objdump === undefined ||
         decode === undefined
       )
-        throw new WabtAdmissionError("incomplete_tool_profile");
+        throw new WasmAdmissionError("incomplete_tool_profile");
       const validation = await execute(validate, validate.arguments, true);
       if (validation.exitCode !== 0) {
         const validationOutput = capturedProviderOutput(validation);
@@ -650,7 +650,7 @@ export class WabtArtifactProvider implements WasmArtifactPort {
         debugModuleNames,
         debugNameMetadata: decodedNameMetadata,
         interface: interfaceFacts,
-      } = parseWabtWat(wat.stdout.text, input.max_interface_bytes);
+      } = parseWatModule(wat.stdout.text, input.max_interface_bytes);
       capturedOutput = capturedProviderOutput(dump);
       const { sections, headers, details, invalidNameEnds } = parseWabtOutput(
         dump.stdout.text,

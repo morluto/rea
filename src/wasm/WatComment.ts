@@ -1,4 +1,4 @@
-import { WabtAdmissionError } from "./WabtAdmissionError.js";
+import { WasmAdmissionError } from "./WasmAdmissionError.js";
 
 export const watCommentEnd = (
   text: string,
@@ -23,5 +23,5 @@ export const watCommentEnd = (
       index++;
     }
   }
-  throw new WabtAdmissionError("incomplete_comment");
+  throw new WasmAdmissionError("incomplete_comment");
 };
