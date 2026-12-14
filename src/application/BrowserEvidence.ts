@@ -214,6 +214,9 @@ const browserParameters = (
         before_artifact_sha256: input.before.sha256,
         after_artifact_sha256: input.after.sha256,
         channel_threshold: input.channel_threshold,
+        region_cell_pixels: input.region_cell_pixels,
+        max_regions: input.max_regions,
+        include_diff_image: input.include_diff_image,
         ...(input.regions === undefined ? {} : { regions: input.regions }),
         ...(input.max_region_pixel_visits === undefined
           ? {}
