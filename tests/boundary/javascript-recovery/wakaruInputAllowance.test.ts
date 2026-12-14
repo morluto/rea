@@ -71,9 +71,18 @@ it.skipIf(process.platform === "win32")(
     expect(single).toMatchObject({
       code: "resource_constraint",
       retryable: false,
+      retry_class: "never",
       details: {
         operation: "recover_javascript_sources",
         resource: "file-size",
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "recover_javascript_sources",
+          allowance: "The JavaScript recovery total input allowance",
+          allowance_kind: "input",
+          limit: MAXIMUM,
+          unit: "bytes",
+        },
         reported_limits: {
           maximum_input_bytes: MAXIMUM,
           remaining_input_bytes: MAXIMUM,
@@ -81,7 +90,12 @@ it.skipIf(process.platform === "win32")(
       },
     });
     expect(single.message).not.toMatch(/Invalid analysis output/u);
-    expect(single.remediation.action).toMatch(/retrying the unchanged/u);
+    expect(single.remediation.action).toContain(
+      "Repeating the unchanged request fails the same way.",
+    );
+    expect(single.remediation.action).toContain(
+      "Select JavaScript inputs whose combined size is within the total input allowance.",
+    );
 
     // A selection whose total exceeds the allowance reports what remained.
     const primary = join(root, "primary.js");
