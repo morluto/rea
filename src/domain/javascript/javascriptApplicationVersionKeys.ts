@@ -1,3 +1,4 @@
+import { stringOrNull as exactString } from "../stringOrNull.js";
 import { sortByStringKey } from "../canonicalOrdering.js";
 import { groupByNonNullKey } from "../appendToMapList.js";
 import { nativeExportCorrespondenceKey } from "./javascriptNativeExportFacts.js";
@@ -339,8 +340,6 @@ const nonEmptyString = (value: unknown): string | null =>
   typeof value === "string" && value !== "" ? value : null;
 
 /** A literal value such as `ipcMain.handle("")` keeps its exact empty text. */
-const exactString = (value: unknown): string | null =>
-  typeof value === "string" ? value : null;
 
 const sortedNodes = (nodes: Iterable<ApplicationNode>): ApplicationNode[] =>
   sortByStringKey([...nodes], "node_id");
