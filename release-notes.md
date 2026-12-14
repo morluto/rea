@@ -285,6 +285,7 @@
 * **dos-mz:** place wrapped header segments where the DOS loader does ([#19027](https://github.com/morluto/rea/issues/19027)) ([55ff0e3](https://github.com/morluto/rea/commit/55ff0e3e20cf014483a20df1085bf495b0c6a54e))
 * **dtbo:** keep coverage unknown beyond the declared image ([#15182](https://github.com/morluto/rea/issues/15182)) ([5c3c1ed](https://github.com/morluto/rea/commit/5c3c1edd72453746266691deca2c7355a8df9b0d))
 * **dwarf:** page compile units past 100000 and report next_offset ([#16813](https://github.com/morluto/rea/issues/16813)) ([273c138](https://github.com/morluto/rea/commit/273c1384511e43c9b3d60cc99ab1bc47b67e433e))
+* **electron:** recover IPC calls through proven bound methods ([#19403](https://github.com/morluto/rea/issues/19403)) ([9fed8ed](https://github.com/morluto/rea/commit/9fed8eddc9885b03bd1e31ed853698d07acf7073))
 * **electron:** replace redundant boolean union in inspect_electron_page input schema ([#16349](https://github.com/morluto/rea/issues/16349)) ([7b6b28f](https://github.com/morluto/rea/commit/7b6b28f2fa05568413fb3bc06013d89c8c043380))
 * **elf:** bound retained dependency pages by bytes ([#18553](https://github.com/morluto/rea/issues/18553)) ([981fe90](https://github.com/morluto/rea/commit/981fe90286afba8489014c88c210935c6aa0250b))
 * **enhanced:** verify Objective-C binding producer identity ([#7242](https://github.com/morluto/rea/issues/7242)) ([84ed987](https://github.com/morluto/rea/commit/84ed987062b27e62dbced972db67416cce5d8710))
