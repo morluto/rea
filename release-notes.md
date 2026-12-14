@@ -257,6 +257,7 @@
 * **cutter:** bound the pre-auth hello frame ([#16259](https://github.com/morluto/rea/issues/16259)) ([863651b](https://github.com/morluto/rea/commit/863651b26e867dee900008973466499d44d75bcc))
 * **cutter:** evict unauthenticated bridge peers when worker slots are full ([#16240](https://github.com/morluto/rea/issues/16240)) ([fb2f81e](https://github.com/morluto/rea/commit/fb2f81eac58bc54e7965e4ddc8452dbad7573312))
 * **cutter:** name list_cutter_sessions for cutter_command recovery ([#15796](https://github.com/morluto/rea/issues/15796)) ([b922dc0](https://github.com/morluto/rea/commit/b922dc037deac818f2cb92c00bf13387ad6ab117))
+* **cutter:** report the descriptor discovery allowance ([#19406](https://github.com/morluto/rea/issues/19406)) ([af8c5dd](https://github.com/morluto/rea/commit/af8c5dd7cc7681a597a1b2eff7f58a18ed143dfd))
 * **deb:** deliver inspect_deb_package within the agent result budget ([#15432](https://github.com/morluto/rea/issues/15432)) ([8ca74c4](https://github.com/morluto/rea/commit/8ca74c46c7a2db441a2a44304bd42a8acb0306dd))
 * **deb:** honor local PAX size deletions ([#19085](https://github.com/morluto/rea/issues/19085)) ([2a11475](https://github.com/morluto/rea/commit/2a1147580e8b15b94b8ba5e16fc2602ebdc490f7))
 * **deb:** honor local PAX text deletions in package inventories ([#17816](https://github.com/morluto/rea/issues/17816)) ([dd9dcd1](https://github.com/morluto/rea/commit/dd9dcd1084df6832bcf619c1c1e8b96bc539577e))
