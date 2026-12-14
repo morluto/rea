@@ -731,5 +731,6 @@ and stack versions, header string, optional hardware range and destination)
 and each sub-element, whose value becomes an entry. Matter root facts record
 the TLV header (vendor and product IDs, software version, applicable range,
 release-notes URL) and check the declared image digest against `payload.bin`.
-Payloads are stored as bytes: nothing is decoded, decrypted or verified. See
+Payloads are stored as bytes: nothing is decoded or decrypted, and signatures
+are not verified. See
 [Zigbee and Matter OTA images](zigbee-matter-ota.md).
