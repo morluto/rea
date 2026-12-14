@@ -153,6 +153,39 @@ export const canonicalModuleNode = (
     artifactEvidence(artifactSha, path),
   );
 
+/** Build a complete graph whose root is the first authored module. */
+export const canonicalModuleGraphFixture = <Name extends string>(
+  artifactSha: string,
+  names: readonly [Name, ...Name[]],
+  edges: readonly (readonly [Name, Name, "imports" | "contains"])[],
+  propertiesFor: (name: Name, index: number) => NodeProperties,
+): JavaScriptApplicationGraph => {
+  const nodes = names.map((name, index) =>
+    canonicalModuleNode(artifactSha, `${name}.js`, propertiesFor(name, index)),
+  );
+  const idOf = (name: Name): string => {
+    const node = nodes[names.indexOf(name)];
+    if (node === undefined) throw new Error(`Missing fixture module ${name}`);
+    return node.node_id;
+  };
+  return createJavaScriptApplicationGraph({
+    schema: "JavaScriptApplicationGraph",
+    root_node_ids: [idOf(names[0])],
+    nodes,
+    edges: edges.map(([source, target, relation]) =>
+      createJavaScriptApplicationEdge({
+        source_node_id: idOf(source),
+        target_node_id: idOf(target),
+        relation,
+        properties: {},
+        evidence: artifactEvidence(artifactSha, `${source}.js`),
+      }),
+    ),
+    coverage: completeCoverage,
+    limitations: [],
+  });
+};
+
 const buildArtifactNodes = (): FixtureNode[] => [
   fixtureNode(
     "package",

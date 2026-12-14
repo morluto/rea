@@ -46,6 +46,8 @@ Sie führt dich Schritt für Schritt durch die Einrichtung für deinen Computer 
 deinen Agenten und gibt dir einen Text zum Einfügen, mit dem dein Agent REA für
 dich einrichtet.
 
+Noch nie einen KI-Agenten benutzt? Beginne mit der [Einsteigeranleitung](https://rea.tools/de/guides/new-to-ai-agents/). Neu bei dem Begriff? Lies, [was Reverse Engineering ist](https://rea.tools/de/guides/what-is-reverse-engineering/).
+
 Wenn [Node.js](https://rea.tools/de/get-started/#install-node) installiert ist,
 führe diesen Befehl in einem vertrauenswürdigen Ordner außerhalb des Projekts
 aus, das du untersuchen möchtest:
@@ -127,6 +129,8 @@ Spieler richtet.
 [Fallstudie lesen](https://rea.tools/de/showcase/th04/) ·
 [Rekonstruktionsrepository](https://github.com/N0zoM1z0/th04)
 
+[Alle Fallstudien ansehen](https://rea.tools/de/showcase/)
+
 Hast du mit REA etwas Spannendes untersucht? Teile es in einem
 [Issue](https://github.com/morluto/rea/issues) oder einem
 [Pull Request](https://github.com/morluto/rea/pulls) mit dem Ziel, deiner Frage
@@ -160,7 +164,7 @@ die [Anleitungen](https://rea.tools/de/guides/).
 
 Wähle für die native Dekompilierung einen Provider, der dein Zielformat und dein
 Betriebssystem unterstützt. Siehe
-[Analyseanbieter auswählen](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+[Analyseanbieter auswählen](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Du nutzt schon Ghidra oder IDA? Siehe [Ghidra oder IDA mit einem KI-Agenten nutzen](https://rea.tools/de/guides/ghidra-ida-ai-agent/).
 
 ## Außerdem dabei
 

@@ -5,6 +5,7 @@ import {
   localPathStringSchema,
 } from "../localPath.js";
 import { digestSchema } from "../digests.js";
+import { producerLimitControl } from "../producerResourceLimits.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
@@ -50,14 +51,12 @@ export const pcapProducerLimit = (
   effectiveValue: number,
   requiredValue?: number,
 ): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: `producer_limits.${field}`,
-  effective_value: effectiveValue,
-  unit: "bytes",
-  minimum: 1,
-  maximum: PCAP_PRODUCER_LIMIT_MAXIMA[field],
-  default_value: PCAP_PRODUCER_LIMITS[field],
-  applies_at: "next_call",
+  ...producerLimitControl(
+    field,
+    effectiveValue,
+    PCAP_PRODUCER_LIMITS[field],
+    PCAP_PRODUCER_LIMIT_MAXIMA[field],
+  ),
   ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
 });
 

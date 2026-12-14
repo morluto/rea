@@ -1,15 +1,9 @@
 import { expect, it } from "vitest";
 
-import {
-  createJavaScriptApplicationEdge,
-  createJavaScriptApplicationGraph,
-  type JavaScriptApplicationGraph,
-} from "./javascriptApplicationGraph.js";
+import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js";
 import {
   graphComparisonInput,
-  artifactEvidence,
-  canonicalModuleNode,
-  completeCoverage,
+  canonicalModuleGraphFixture,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
 
@@ -26,38 +20,10 @@ const sourceDigest = (name: string): string =>
 const buildGraph = (
   artifactSha: string,
   edges: readonly EdgeSpec[],
-): JavaScriptApplicationGraph => {
-  const nodes = NAMES.map((name) =>
-    canonicalModuleNode(artifactSha, `${name}.js`, {
-      source_sha256: sourceDigest(name),
-    }),
-  );
-  const idOf = (name: ModuleName): string => {
-    const node = nodes.find(({ identity }) =>
-      identity.strategy === "canonical-path"
-        ? identity.path === `${name}.js`
-        : false,
-    );
-    if (node === undefined) throw new Error(`Missing fixture node ${name}`);
-    return node.node_id;
-  };
-  return createJavaScriptApplicationGraph({
-    schema: "JavaScriptApplicationGraph",
-    root_node_ids: [idOf("a")],
-    nodes,
-    edges: edges.map(([source, target, relation]) =>
-      createJavaScriptApplicationEdge({
-        source_node_id: idOf(source),
-        target_node_id: idOf(target),
-        relation,
-        properties: {},
-        evidence: artifactEvidence(artifactSha, `${source}.js`),
-      }),
-    ),
-    coverage: completeCoverage,
-    limitations: [],
-  });
-};
+): JavaScriptApplicationGraph =>
+  canonicalModuleGraphFixture(artifactSha, NAMES, edges, (name) => ({
+    source_sha256: sourceDigest(name),
+  }));
 
 const compare = (
   left: JavaScriptApplicationGraph,

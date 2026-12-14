@@ -7,6 +7,7 @@ import {
 import { moduleFactory } from "./javascriptStaticAnalysisHelpers.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 import {
+  identifierBindingId,
   resolveSemanticBindingState,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
@@ -72,8 +73,8 @@ export const javascriptBootstrapAt = (
     const parameter = runtimeFunctionParameters(loader)[0];
     if (!t.isIdentifier(parameter)) continue;
     const loaderName = loader.id.name;
-    const loaderBindingId = bindingId(state, loader.id);
-    const parameterBindingId = bindingId(state, parameter);
+    const loaderBindingId = identifierBindingId(state, loader.id);
+    const parameterBindingId = identifierBindingId(state, parameter);
     if (loaderBindingId === undefined || parameterBindingId === undefined)
       continue;
     let tableBindingId: string | undefined;
@@ -119,7 +120,7 @@ const dispatchedTableBinding = (
     !dispatch.computed ||
     !t.isIdentifier(dispatch.object) ||
     !t.isIdentifier(dispatch.property) ||
-    bindingId(state, dispatch.property) !== keyBindingId
+    identifierBindingId(state, dispatch.property) !== keyBindingId
   )
     return undefined;
   const args = viaCall ? call.arguments.slice(1) : call.arguments;
@@ -127,14 +128,15 @@ const dispatchedTableBinding = (
   if (
     args.length !== 3 ||
     !t.isIdentifier(module) ||
-    bindingId(state, module) === undefined ||
+    identifierBindingId(state, module) === undefined ||
     !t.isMemberExpression(exports) ||
     !t.isIdentifier(exports.object) ||
-    bindingId(state, exports.object) !== bindingId(state, module) ||
+    identifierBindingId(state, exports.object) !==
+      identifierBindingId(state, module) ||
     semanticStaticPropertyKey(exports.property, exports.computed) !==
       "exports" ||
     !t.isIdentifier(require) ||
-    bindingId(state, require) !== loaderBindingId
+    identifierBindingId(state, require) !== loaderBindingId
   )
     return undefined;
   if (
@@ -143,11 +145,5 @@ const dispatchedTableBinding = (
       !t.isNodesEquivalent(call.arguments[0], exports))
   )
     return undefined;
-  return bindingId(state, dispatch.object);
+  return identifierBindingId(state, dispatch.object);
 };
-
-const bindingId = (
-  state: JavaScriptSemanticAnalysisState,
-  identifier: t.Identifier,
-): string | undefined =>
-  resolveSemanticBindingState(state, identifier, identifier.name)?.bindingId;

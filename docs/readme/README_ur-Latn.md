@@ -44,6 +44,8 @@ ke saath uske saboot aur limitations bhi milti hain.
 Yeh aapke computer aur agent ke hisaab se har qadam samjhata hai, aur ek prompt
 deta hai jo aap paste kar sakte hain taa ke aapka agent khud REA set up kar de.
 
+Kabhi AI agent istemal nahin kiya? [Naye logon ki guide](https://rea.tools/ur-Latn/guides/new-to-ai-agents/) se shuru karein. Yeh lafz naya hai? Parhein [reverse engineering kya hai](https://rea.tools/ur-Latn/guides/what-is-reverse-engineering/).
+
 [Node.js](https://rea.tools/ur-Latn/get-started/#install-node) install hone ke
 baad, yeh command us project se bahar kisi bharosemand folder se chalayein jise
 aap analyze karna chahte hain:
@@ -127,6 +129,8 @@ player ki taraf kaise nishana banata hai.
 [Case study parhein](https://rea.tools/ur-Latn/showcase/th04/) ·
 [Reconstruction repository](https://github.com/N0zoM1z0/th04)
 
+[Tamam case studies dekhein](https://rea.tools/ur-Latn/showcase/)
+
 REA ko kisi dilchasp cheez par use kiya? Target, apna sawal aur jo aapne paya,
 woh ek [issue](https://github.com/morluto/rea/issues) ya
 [pull request](https://github.com/morluto/rea/pulls) mein share karein.
@@ -159,7 +163,7 @@ aur [guides](https://rea.tools/ur-Latn/guides/) dekhein.
 Native decompilation ke liye aisa provider chunein jo aapke target ka format aur
 host OS support karta ho.
 [Deep analysis provider chunna](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
-dekhein.
+dekhein. Pehle se Ghidra ya IDA istemal karte hain? Dekhein [Ghidra ya IDA ko AI agent ke saath istemal karein](https://rea.tools/ur-Latn/guides/ghidra-ida-ai-agent/).
 
 ## Saath mein yeh bhi
 

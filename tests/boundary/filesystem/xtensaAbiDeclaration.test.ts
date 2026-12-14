@@ -1,5 +1,4 @@
-import { open, readFile, writeFile, type FileHandle } from "node:fs/promises";
-import { join } from "node:path";
+import { open, readFile, type FileHandle } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
@@ -15,7 +14,7 @@ import {
   elfNote,
   elfNoteFixture,
 } from "../../../src/native/elf/ElfNotes.fixture.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 
 // elfNoteFixture's ELF32 section-only layout: null, note and name-table headers
 // follow the 52-byte header.
@@ -65,12 +64,8 @@ const xtensaElf = (
   return bytes;
 };
 
-const writeFixture = async (bytes: Buffer): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-xtensa-abi-test-");
-  const path = join(directory, "firmware.elf");
-  await writeFile(path, bytes);
-  return path;
-};
+const writeFixture = (bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-xtensa-abi-test-", "firmware.elf", bytes);
 
 const resolveFixture = async (bytes: Buffer) => {
   const path = await writeFixture(bytes);

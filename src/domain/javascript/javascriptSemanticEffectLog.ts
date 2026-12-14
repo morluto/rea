@@ -4,6 +4,7 @@
  * whether a read may observe an effect; the timing, capture and path proofs
  * stay here. Recorded opaque sites live in javascriptSemanticEffectRecord.ts.
  */
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { javaScriptProgramStrictness } from "./javascriptSourceParser.js";
 import {
@@ -60,9 +61,7 @@ export const indexSemanticOpaqueEffects = (
     if (!isUnshadowedGlobal(callee, state, "eval")) continue;
     state.opaqueEffects.sites.add(node);
     if (!strictEval(node, state)) state.opaqueEffects.sloppySites.add(node);
-    const sites = state.opaqueEffects.byScope.get(scopeId) ?? [];
-    sites.push(node);
-    state.opaqueEffects.byScope.set(scopeId, sites);
+    appendToMapList(state.opaqueEffects.byScope, scopeId, node);
     let scope = state.scopesById.get(scopeId);
     while (scope?.parentScopeId != null) {
       const children =
@@ -478,6 +477,20 @@ export const ambientPathMayObserveAt = (
     writes.some(mayPrecede) ||
     (observes === "contents" && escapes.some(mayPrecede))
   );
+};
+
+/** Writes and escapes projected through a getter occur at the read that invoked it. */
+export const ambientMemberReadMayChangeAt = (
+  state: JavaScriptSemanticAnalysisState,
+  read: t.Node,
+  path: readonly string[],
+): boolean => {
+  const { writes, escapes } = ambientPathEffects(state, path);
+  const projectedBeforeRead = ({ node }: AmbientEffect): boolean =>
+    node !== undefined &&
+    state.projectedPropertyReadSites.has(node) &&
+    semanticEffectMayPrecede(state, read, node);
+  return writes.some(projectedBeforeRead) || escapes.some(projectedBeforeRead);
 };
 
 /**

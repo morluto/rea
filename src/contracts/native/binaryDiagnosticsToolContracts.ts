@@ -1,4 +1,9 @@
 import {
+  inspectUniffiLibraryInputSchema,
+  uniffiLibrarySchema,
+} from "../../domain/native/uniffiLibrary.js";
+import { uniffiLibrarySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/uniffiLibrarySummarySchema.js";
+import {
   inspectDevicetreeInputSchema,
   devicetreeSchema,
 } from "../../domain/firmware/devicetree.js";
@@ -278,7 +283,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("identify_native_toolchain", evidenceEffects),
     kind: "native-provider",
     description:
-      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml or D, including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
+      "Identify whether a local ELF, PE or Mach-O image was built by Nim, Zig, Haskell (GHC), OCaml, D or Fortran (gfortran, Intel or LLVM Flang), including stripped images without DWARF, without executing it or needing the compiler. Searches up to max_scan_bytes of the image, data sections before code, for listed runtime symbol names, runtime messages, mangled names, source paths and producer strings, and returns each observed marker with file offset, section or segment, and matched text. The verdict is derived from those markers only: a language needs two distinct markers, one strong; more than one supported language, too few markers, or none is unknown. A version is reported only when a marker states it. examined_bytes, partial coverage and stopped_by show what was searched and which of max_scan_bytes or max_version_bytes stopped it. Universal Mach-O requires architecture. Go and Rust use inspect_go_binary and inspect_rust_binary; DWARF producers use inspect_dwarf_units.",
     inputSchema: identifyNativeToolchainInputSchema,
     outputSchema: evidenceResultOf(nativeToolchainSchema),
     examples: [
@@ -537,6 +542,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "inspect_uniffi_library",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_uniffi_library", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Recover the interface a Rust library exposes through UniFFI from its PE or ELF exports, without loading or calling it. Groups the UniFFI scaffolding symbols by namespace into objects (named by their free and clone functions) with constructors and methods, free functions and callback interfaces, and reads the contract version and each item's API checksum from function bodies that only return that constant (x86, x86-64, arm64). NAMESPACE and UDL_FILE metadata buffers are decoded; other metadata kinds are listed by kind code. Argument and return types are not recovered. A method that two object names could own is listed under the longer one and counted as a limitation. Unsupported formats and exhausted budgets fail without partial success. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained per-namespace counts; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectUniffiLibraryInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      uniffiLibrarySchema,
+      uniffiLibrarySummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Recover a UniFFI library's objects, methods and checksums",
+        input: { path: "/artifacts/app_core.dll" },
+      },
+    ],
+  },
+  {
     name: "inspect_pe_resources",
     availability: "standalone",
     cli: true,
@@ -647,7 +674,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_esp_nvs", evidenceEffects),
     kind: "native-provider",
     description:
-      "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) flash partition or a 4096-byte aligned slice of a raw ESP flash dump without executing code or decrypting keys. Verifies page-header, item-header, and variable-payload IEEE CRC32 checksums (seeded with 0xFFFFFFFF), reconstructs namespace tables, primitive integers (u8..u64, i8..i64), UTF-8 strings (sz), v1 single-page blobs, and v2 multi-chunk BLOB_IDX/BLOB_DATA records, recovers slot-by-slot past damaged item headers, and flags corrupt or XTS-AES encrypted pages explicitly. Complete detail returns all decoded entries inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind esp-nvs (collections entries, pages, namespaces, anomalies) or evidence-json.",
+      "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) flash partition or a 4096-byte aligned slice of a raw ESP flash dump without executing code or decrypting keys. Verifies page-header, item-header, and variable-payload IEEE CRC32 checksums (seeded with 0xFFFFFFFF), reconstructs namespace tables, primitive integers (u8..u64, i8..i64), UTF-8 strings (sz), v1 single-page blobs, and v2 multi-chunk BLOB_IDX/BLOB_DATA records, recovers slot-by-slot past damaged item headers, and flags corrupt or XTS-AES encrypted pages explicitly. Complete detail returns decoded entries inline, up to max_entries if supplied. Summary detail, including automatic summaries over the agent result budget, retains complete Evidence for inspect_analysis_view kind esp-nvs (collections entries, pages, namespaces, anomalies) or evidence-json.",
     inputSchema: inspectEspNvsInputSchema.extend({
       detail: analysisDetailSchema,
     }),

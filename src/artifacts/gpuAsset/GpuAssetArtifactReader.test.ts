@@ -1,4 +1,7 @@
-import { readArtifactEntries } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  entryRegions,
+  readArtifactEntries,
+} from "../../../tests/fixtures/artifactEntries.js";
 import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
 
 import { describe, expect, it } from "vitest";
@@ -6,7 +9,6 @@ import { describe, expect, it } from "vitest";
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { inventoryArtifact } from "../../../tests/fixtures/artifactInventory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
-import type { ArtifactEntry } from "../../resources/index.js";
 import {
   GpuAssetArtifactReader,
   type GpuAssetFormat,
@@ -16,6 +18,7 @@ import {
   ddsDx10Fixture,
   GLB_IMAGE,
   glbFixture,
+  glbWithJson,
   ktx2Fixture,
   ktxFixture,
   ktxPalettedFixture,
@@ -31,13 +34,6 @@ const read = async (format: GpuAssetFormat, bytes: Buffer) => {
   );
   return readArtifactEntries(reader);
 };
-
-const regions = (entries: readonly ArtifactEntry[]) =>
-  entries.map(({ path, byteOffset, declaredSize }) => ({
-    path,
-    byteOffset,
-    declaredSize,
-  }));
 
 describe("GPU asset recognition", () => {
   it.each([
@@ -228,7 +224,7 @@ describe("DDS headers", () => {
       expected_payload_bytes: 65_536,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "payload.bin", byteOffset: 148, declaredSize: 65_536 },
     ]);
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
@@ -427,17 +423,7 @@ describe("declared-extent edge cases", () => {
 
 describe("GLB JSON root and images shape", () => {
   it("reports a non-object GLB JSON root as invalid with unknown coverage", async () => {
-    const json = Buffer.from("[]  ", "utf8");
-    const body = Buffer.concat([
-      Buffer.from([json.length, 0, 0, 0]),
-      Buffer.from("JSON", "latin1"),
-      json,
-    ]);
-    const header = Buffer.alloc(12);
-    header.write("glTF", 0, "latin1");
-    header.writeUInt32LE(2, 4);
-    header.writeUInt32LE(12 + body.length, 8);
-    const result = await read("glb", Buffer.concat([header, body]));
+    const result = await read("glb", glbWithJson("[]", Buffer.alloc(0)));
     expect(result.metadata).toMatchObject({
       kind: "glb",
       json_status: "invalid",
@@ -462,22 +448,8 @@ describe("GLB JSON root and images shape", () => {
       asset: { version: "2.0" },
       images: { invalid: true },
     });
-    const padded = Buffer.from(
-      raw + " ".repeat((4 - (raw.length % 4)) % 4),
-      "utf8",
-    );
-    const chunkHeader = Buffer.alloc(8);
-    chunkHeader.writeUInt32LE(padded.length, 0);
-    chunkHeader.write("JSON", 4, "latin1");
-    const header = Buffer.alloc(12);
-    header.write("glTF", 0, "latin1");
-    header.writeUInt32LE(2, 4);
-    header.writeUInt32LE(12 + chunkHeader.length + padded.length, 8);
     const graph = await inventoryArtifact(
-      await write(
-        "bad-images.glb",
-        Buffer.concat([header, chunkHeader, padded]),
-      ),
+      await write("bad-images.glb", glbWithJson(raw, Buffer.alloc(0))),
     );
     expect(graph.coverage.status).toBe("unknown");
     expect(graph.limitations).toContain(
@@ -507,7 +479,7 @@ describe("KTX headers", () => {
         levels_read: 1,
         extent_check: "consistent",
       });
-      expect(regions(result.entries)).toEqual([
+      expect(entryRegions(result.entries)).toEqual([
         { path: "levels/0.bin", byteOffset: 68, declaredSize: payload.length },
       ]);
       expect(result.contents.get("levels/0.bin")).toEqual(payload);
@@ -606,7 +578,7 @@ describe("KTX headers", () => {
       levels_read: 1,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "key-value-data.bin", byteOffset: 64, declaredSize: 8 },
       { path: "levels/0.bin", byteOffset: 76, declaredSize: 64 },
     ]);

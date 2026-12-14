@@ -14,7 +14,6 @@ import {
   unsupportedInput,
 } from "../parseFailure.js";
 import {
-  binaryPlistCloneOffsetWidth,
   binaryDateRequiresExactSeconds,
   binaryPlistObjectEnd,
   binaryPlistUidNormalizationWidth,
@@ -330,6 +329,24 @@ const findOverlappingScalarOffsets = (
   return overlappingOffsets;
 };
 
+const TABLE_WIDTHS = [1, 2, 4, 8];
+
+const binaryPlistTableWidth = (
+  currentWidth: number,
+  maximumValue: number,
+): number | undefined => {
+  if (
+    TABLE_WIDTHS.includes(currentWidth) &&
+    (currentWidth === 8 || maximumValue < 2 ** (currentWidth * 8))
+  )
+    return currentWidth;
+  return TABLE_WIDTHS.find((width) =>
+    width === 8
+      ? maximumValue <= Number.MAX_SAFE_INTEGER
+      : maximumValue < 2 ** (width * 8),
+  );
+};
+
 /**
  * Validate and budget every expanded source reference before scalar decoding
  * and independent container materialization. Malformed structure throws
@@ -396,13 +413,10 @@ export const estimateBinaryPlistExpansion = (
       "plist",
       "binary plist table width cannot address its contents",
     );
-  const normalizedReferenceSize =
-    [1, 2, 4, 8].includes(referenceSize) &&
-    (referenceSize === 8 || objectCount < 2 ** (referenceSize * 8))
-      ? referenceSize
-      : [1, 2, 4, 8].find(
-          (width) => width === 8 || objectCount < 2 ** (width * 8),
-        );
+  const normalizedReferenceSize = binaryPlistTableWidth(
+    referenceSize,
+    objectCount,
+  );
   if (normalizedReferenceSize === undefined)
     throw malformedInput(
       "plist",
@@ -500,11 +514,7 @@ export const estimateBinaryPlistExpansion = (
   const uidWidthsToNormalize = new Map<number, number>();
   const containersToNormalize = new Map<
     number,
-    {
-      readonly offset: number;
-      readonly headerLength: number;
-      readonly references: readonly number[];
-    }
+    PlistDecodePreflight["containersToNormalize"][number]
   >();
   const reachableDateOccurrences: number[] = [];
   while (pending.length > 0) {
@@ -675,34 +685,27 @@ export const estimateBinaryPlistExpansion = (
       return cloneLength;
     },
   );
-  const normalizeOffsetWidth = (cloneLengths: readonly number[]) => {
-    if (cloneLengths.length === 0 && [1, 2, 4, 8].includes(offsetSize))
-      return offsetSize;
-    const width = binaryPlistCloneOffsetWidth(
-      offsetSize,
-      bytes.length,
-      cloneLengths,
-    );
-    if (width === undefined)
-      throw unsupportedInput(
-        "plist",
-        "binary plist object offset exceeds supported width",
-      );
-    return width;
-  };
   const chargeCloneExpansion = (scalarOffsets?: ReadonlySet<number>) => {
     const cloneLengths = [
       ...uidOffsetsToNormalize.map(({ width }) => width + 1),
       ...containerCloneLengths,
       ...Array.from(scalarOffsets ?? [], () => 9),
     ];
-    const normalizedOffsetSize = normalizeOffsetWidth(cloneLengths);
+    const cloneBytes = cloneLengths.reduce((sum, length) => sum + length, 0);
+    const normalizedOffsetSize =
+      cloneLengths.length === 0 && TABLE_WIDTHS.includes(offsetSize)
+        ? offsetSize
+        : binaryPlistTableWidth(offsetSize, bytes.length + cloneBytes);
+    if (normalizedOffsetSize === undefined)
+      throw unsupportedInput(
+        "plist",
+        "binary plist object offset exceeds supported width",
+      );
     if (
       cloneLengths.length > 0 ||
       normalizedOffsetSize !== offsetSize ||
       normalizedReferenceSize !== referenceSize
     ) {
-      const cloneBytes = cloneLengths.reduce((sum, length) => sum + length, 0);
       estimate += 2 * (cloneBytes + objectCount * normalizedOffsetSize + 32);
       if (estimate > maxBytes) {
         const stage = scalarOffsets === undefined ? "UID-copy" : "scalar-copy";

@@ -1,9 +1,7 @@
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   ArtifactReaderFailure,
-  readStableArtifact,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
@@ -11,15 +9,13 @@ import {
 import {
   hasElfMagic,
   BinaryFormatFailure,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   nativeInitializersFileLimit,
   type InspectNativeInitializersInput,
@@ -27,7 +23,6 @@ import {
   type NativeInitializers,
   type NativeInitializerSlice,
 } from "../../domain/native/nativeInitializers.js";
-import { err, ok } from "../../domain/result.js";
 import { NATIVE_INITIALIZERS_PROVIDER } from "../../domain/investigationProviders.js";
 import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
 import { requireSelectedNativeImage } from "../../domain/apple/machoSliceSelection.js";
@@ -42,44 +37,31 @@ export class NativeInitializersProvider implements NativeInitializersPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NATIVE_INITIALIZERS_PROVIDER,
       OPERATION,
     );
   }
 
-  async inspect(
-    input: InspectNativeInitializersInput,
-    options?: ExecutionOptions,
-  ) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
+  inspect(input: InspectNativeInitializersInput, options?: ExecutionOptions) {
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      async (bytes, artifact) => {
         assertArtifactReadActive(options?.signal);
         const report = await readNativeInitializers(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
+          bytes,
+          artifact,
           input,
           options?.signal,
         );
         assertArtifactReadActive(options?.signal);
-        return ok(report);
-      });
-    } catch (cause) {
-      return err(nativeInitializersFailure(cause, input, snapshot));
-    }
+        return report;
+      },
+      nativeInitializersFailure,
+    );
   }
 }
 
@@ -174,17 +156,20 @@ const nativeInitializersFailure = (
   input: InspectNativeInitializersInput,
   snapshot?: StableArtifactSnapshot,
 ): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: NATIVE_INITIALIZERS_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
       description: "image",
       recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, input.path);
+        const structure = nativeStructureConstraint(
+          OPERATION,
+          failure,
+          input.path,
+        );
+        if (structure !== undefined) return structure;
         if (
           origin === "owned-or-classified" &&
           failure instanceof ArtifactReaderFailure &&
@@ -203,14 +188,7 @@ const nativeInitializersFailure = (
           );
         return undefined;
       },
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    NATIVE_INITIALIZERS_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
   );
 };

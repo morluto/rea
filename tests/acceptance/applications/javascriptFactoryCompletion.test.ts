@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -402,13 +403,7 @@ cliTest(
       );
       if (["control", "false", "unknown"].includes(scenario.name)) {
         const analyzed = await cli.run({
-          arguments: [
-            "analyze-javascript-application",
-            directory,
-            "--artifact-format",
-            "directory",
-            "--json",
-          ],
+          arguments: javascriptDirectoryCliArguments(directory),
         });
         expect(analyzed.exitCode, analyzed.stderr).toBe(0);
         expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(
@@ -486,13 +481,7 @@ cliTest(
         );
       expect(paths.length, name).toBe(advance ? 0 : expected);
       const analyzed = await cli.run({
-        arguments: [
-          "analyze-javascript-application",
-          directory,
-          "--artifact-format",
-          "directory",
-          "--json",
-        ],
+        arguments: javascriptDirectoryCliArguments(directory),
       });
       expect(analyzed.exitCode, analyzed.stderr).toBe(0);
       expect(contract.outputSchema.parse(analyzed.json).evidence_id).toBe(

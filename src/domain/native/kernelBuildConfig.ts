@@ -7,6 +7,7 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 
@@ -202,11 +203,7 @@ export const inspectKernelBuildConfigInputSchema = z.strictObject({
  * Malformed, truncated, or unsupported input is never an absent config.
  */
 export const kernelBuildConfigSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["elf", "file"]),
   payload: payloadSchema,
   next_probe: z
