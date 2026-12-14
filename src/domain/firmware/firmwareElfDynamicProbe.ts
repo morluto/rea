@@ -837,19 +837,24 @@ const describeCandidate = async (
       passed: beforeStart === 0,
       detail: `${String(total - beforeStart)} of ${String(total)} relocation target(s) are at or after the base address.`,
     });
-  const projected = symbols
-    .slice(0, MAX_RETAINED_DYNAMIC_SYMBOLS)
-    .map((symbol) => projectSymbol(symbol, base, fileBytes));
   // Symbols DT_HASH declares past the read limit count as omitted.
   const unreadSymbols =
     count.declared === undefined ? 0 : count.declared - count.count;
+  const retainedSymbols = boundedList(
+    symbols,
+    MAX_RETAINED_DYNAMIC_SYMBOLS,
+    unreadSymbols,
+  );
+  const projected = retainedSymbols.items.map((symbol) =>
+    projectSymbol(symbol, base, fileBytes),
+  );
   return {
     base_address: hex(base),
     dynamic_address: hex(dynamicAddress),
     checks,
     symbols: {
       total: symbols.length + unreadSymbols,
-      omitted: symbols.length + unreadSymbols - projected.length,
+      omitted: retainedSymbols.omitted,
       items: projected,
     },
     relocations: {
