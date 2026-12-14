@@ -251,6 +251,9 @@ const redactFailure = (
     const { limit: _ignoredLimit, ...restContext } = context;
     return new BrowserObservationError(error.operation, error.reason, {
       ...restContext,
+      ...(error.deadlineRecoveryContext === undefined
+        ? {}
+        : { deadlineRecoveryContext: text(error.deadlineRecoveryContext) }),
       ...(error.detail === undefined ? {} : { detail: text(error.detail) }),
       ...(error.limit !== undefined
         ? { limit: error.limit }
