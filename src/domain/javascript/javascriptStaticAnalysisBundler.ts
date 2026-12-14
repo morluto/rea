@@ -2,7 +2,13 @@ import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.
 import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticIntrinsicInstances.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
-import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
+import {
+  javascriptBootstrapAt,
+  runsAtBootstrapStartup,
+  type WebpackLoaderMemberWrites,
+  type WebpackStartupLoader,
+} from "./javascriptBootstrap.js";
+import { webpackLoaderMemberWrites } from "./javascriptBundledRequireOrigin.js";
 import {
   identifierBindingId,
   type JavaScriptSemanticAnalysisState,
@@ -150,11 +156,17 @@ export const inspectBundlerBootstrap = (
   );
   const entries: string[] = [];
   let unknownEntries = 0;
+  let writes: WebpackLoaderMemberWrites | undefined;
+  const loader: WebpackStartupLoader = {
+    bindingIds: new Set([bootstrap.loaderBindingId]),
+    selectingWrites: () =>
+      (writes ??= webpackLoaderMemberWrites(loader.bindingIds, bindings)),
+  };
   traverseJavaScriptAst(bootstrap.body, {
     enter: (node, _parent, ancestors) => {
       if (
         !t.isCallExpression(node) ||
-        ancestors().some((node) => t.isFunction(node)) ||
+        !runsAtBootstrapStartup(ancestors(), loader, bindings) ||
         !t.isIdentifier(node.callee) ||
         identifierBindingId(bindings, node.callee) !== bootstrap.loaderBindingId
       )

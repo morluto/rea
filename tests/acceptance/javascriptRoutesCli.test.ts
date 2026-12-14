@@ -702,7 +702,7 @@ it("keeps a large source's partial route facts queryable through SDK delivery", 
       limit: 2,
     },
   });
-  expect(response.isError).not.toBe(true);
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
   const selected = routeViewFromEvidence(response.structuredContent);
   expect(selected.items).toHaveLength(2);
   expect(selected.source_coverage.candidate_enumeration).toBe("partial");

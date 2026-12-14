@@ -16,7 +16,7 @@ import { parse as parseJsonc } from "jsonc-parser";
 
 import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
+import { createOwnedPackageBin } from "../../fixtures/ownedPackageBin.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
@@ -24,6 +24,7 @@ import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
+import type { SetupProviderEnvironment } from "../../../src/application/SetupTypes.js";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import {
   detectClients,
@@ -51,42 +52,26 @@ const grokConfigAt = (configPath: string) =>
     format: "grok",
   }) as const;
 
-const ownedSkillManifest = `---\nname: ${PRODUCT_IDENTITY.skillName}\n---\n# REA\n`;
-
-/** Put an owned bare `rea` on PATH so lifecycle fixtures that seed that name classify as owned. */
-const installOwnedBareReaOnPath = async (): Promise<void> => {
-  const root = await createTestTempDirectory("rea-lifecycle-owned-path-");
-  const packageRoot = join(root, "node_modules", PRODUCT_IDENTITY.packageName);
-  const script = join(packageRoot, "scripts", "rea.mjs");
-  await mkdir(dirname(script), { recursive: true });
-  await writeFile(
-    join(packageRoot, "package.json"),
-    JSON.stringify({
-      name: PRODUCT_IDENTITY.packageName,
-      version: "0.0.0",
-    }),
-  );
-  await writeFile(script, "#!/usr/bin/env node\n");
-  const bin = join(root, "bin");
-  await mkdir(bin, { recursive: true });
-  if (process.platform === "win32") {
-    await writeFile(
-      join(bin, `${PRODUCT_IDENTITY.cliBinary}.cmd`),
-      npmCmdShim(
-        `..\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`,
-      ),
-    );
-    vi.stubEnv("PATHEXT", ".COM;.EXE;.BAT;.CMD");
-  } else {
-    await chmod(script, 0o755);
-    await symlink(script, join(bin, PRODUCT_IDENTITY.cliBinary));
-  }
-  vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`);
+const createGrokFixture = async (prefix: string) => {
+  const home = await createTestTempDirectory(prefix);
+  const configPath = join(home, ".grok/config.toml");
+  await mkdir(dirname(configPath), { recursive: true });
+  const configure = (environment?: SetupProviderEnvironment) =>
+    configureClientConfiguration(grokConfigAt(configPath), environment, [
+      "rea",
+      "mcp",
+    ]);
+  return { home, configPath, configure };
 };
+
+const ownedSkillManifest = `---\nname: ${PRODUCT_IDENTITY.skillName}\n---\n# REA\n`;
 
 beforeEach(async () => {
   clearClientLocationEnvironment();
-  await installOwnedBareReaOnPath();
+  const { bin } = await createOwnedPackageBin("rea-lifecycle-owned-path-");
+  if (process.platform === "win32")
+    vi.stubEnv("PATHEXT", ".COM;.EXE;.BAT;.CMD");
+  vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH ?? ""}`);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -387,9 +372,8 @@ describe("client configuration filesystem lifecycle", () => {
 
 describe("Grok Build server table edits", () => {
   it("edits only the Grok Build REA tables and removes them on uninstall", async () => {
-    const home = await createTestTempDirectory("rea-grok-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } =
+      await createGrokFixture("rea-grok-");
     const original = [
       "# keep this comment",
       'disabled_mcp_servers = ["xapi"]',
@@ -426,13 +410,9 @@ describe("Grok Build server table edits", () => {
       GHIDRA_INSTALL_DIR: "/opt/ghidra",
       JAVA_HOME: "/opt/jdk-21",
     };
-    expect(
-      await configureClientConfiguration(
-        grokConfigAt(configPath),
-        environment,
-        ["rea", "mcp"],
-      ),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure(environment)).toMatchObject({
+      status: "configured",
+    });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("\r\n");
     expect(configured.replaceAll("\r\n", "")).not.toContain("\n");
@@ -474,13 +454,7 @@ describe("Grok Build server table edits", () => {
       marketplace: { sources: [{ name: "official" }] },
       privacy: { share: false },
     });
-    expect(
-      await configureClientConfiguration(
-        grokConfigAt(configPath),
-        environment,
-        ["rea", "mcp"],
-      ),
-    ).toEqual({ status: "unchanged" });
+    expect(await configure(environment)).toEqual({ status: "unchanged" });
     expect(await readFile(configPath, "utf8")).toBe(configured);
 
     expect((await runUninstall(false, systemUninstallHost(home))).status).toBe(
@@ -505,9 +479,7 @@ describe("Grok Build server table edits", () => {
 });
 
 it("reenables Grok Build REA without changing other disable-list entries", async () => {
-  const home = await createTestTempDirectory("rea-grok-disabled-");
-  const configPath = join(home, ".grok/config.toml");
-  await mkdir(dirname(configPath), { recursive: true });
+  const { configPath } = await createGrokFixture("rea-grok-disabled-");
   const client = grokConfigAt(configPath);
   const configure = () =>
     configureClientConfiguration(client, undefined, ["rea", "mcp"]);
@@ -563,9 +535,8 @@ it("reenables Grok Build REA without changing other disable-list entries", async
 
 describe("Grok Build text that resembles a server table", () => {
   it("preserves Grok text that only looks like an REA table", async () => {
-    const home = await createTestTempDirectory("rea-grok-preserve-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } =
+      await createGrokFixture("rea-grok-preserve-");
     const original = [
       "banner = '''",
       "welcome",
@@ -592,12 +563,7 @@ describe("Grok Build text that resembles a server table", () => {
       "",
     ].join("\n");
     await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("keep this text");
     expect(configured).toContain(
@@ -616,12 +582,7 @@ describe("Grok Build text that resembles a server table", () => {
       },
       marketplace: { "sources[prod]": [{ name: "official" }] },
     });
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toEqual({ status: "unchanged" });
+    expect(await configure()).toEqual({ status: "unchanged" });
 
     expect((await runUninstall(false, systemUninstallHost(home))).status).toBe(
       "complete",
@@ -642,9 +603,8 @@ describe("Grok Build text that resembles a server table", () => {
   });
 
   it("replaces spaced and escaped Grok REA headers without duplicating them", async () => {
-    const home = await createTestTempDirectory("rea-grok-alias-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { configPath, configure } =
+      await createGrokFixture("rea-grok-alias-");
     await writeFile(
       configPath,
       [
@@ -657,12 +617,7 @@ describe("Grok Build text that resembles a server table", () => {
         "",
       ].join("\n"),
     );
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).not.toContain("mcp_servers . rea");
     expect(configured).not.toContain("\\u0072ea");
@@ -687,9 +642,9 @@ describe("Grok Build text that resembles a server table", () => {
 
 describe("Grok Build multiline and escaped headers", () => {
   it("preserves a multiline string opened on the line that closed the previous one", async () => {
-    const home = await createTestTempDirectory("rea-grok-multiline-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { configPath, configure } = await createGrokFixture(
+      "rea-grok-multiline-",
+    );
     await writeFile(
       configPath,
       [
@@ -711,12 +666,7 @@ describe("Grok Build multiline and escaped headers", () => {
         "",
       ].join("\n"),
     );
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain('command = "keep this text"');
     expect(configured).toContain("keep this too");
@@ -731,18 +681,12 @@ describe("Grok Build multiline and escaped headers", () => {
         rea: { command: "rea", args: ["mcp"], startup_timeout_sec: 30 },
       },
     });
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toEqual({ status: "unchanged" });
+    expect(await configure()).toEqual({ status: "unchanged" });
   });
 
   it("replaces a hex-escaped Grok REA header and keeps a hex-escaped foreign name", async () => {
-    const home = await createTestTempDirectory("rea-grok-hex-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } =
+      await createGrokFixture("rea-grok-hex-");
     const original = [
       '[mcp_servers."\\x72ea"]',
       'command = "rea"',
@@ -766,12 +710,7 @@ describe("Grok Build multiline and escaped headers", () => {
     expect(parseToml(removed)).not.toHaveProperty("mcp_servers.rea");
 
     await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).not.toContain("\\x72");
     expect(configured).toContain('[mcp_servers."rea\\x2Eenv"]');
@@ -791,9 +730,8 @@ describe("Grok Build multiline and escaped headers", () => {
 
 describe("Grok Build inline and dotted assignments", () => {
   it("updates and removes inline and dotted Grok REA assignments", async () => {
-    const home = await createTestTempDirectory("rea-grok-assign-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } =
+      await createGrokFixture("rea-grok-assign-");
     const inline = [
       "[mcp_servers]",
       'rea = """',
@@ -808,12 +746,10 @@ describe("Grok Build inline and dotted assignments", () => {
       "",
     ].join("\n");
     await writeFile(configPath, inline);
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "failed", reason: "registration_ownership" });
+    expect(await configure()).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
     expect(await readFile(configPath, "utf8")).toBe(inline);
     await expect(readFile(`${configPath}.rea.backup`)).rejects.toMatchObject({
       code: "ENOENT",
@@ -831,12 +767,7 @@ describe("Grok Build inline and dotted assignments", () => {
         "",
       ].join("\n"),
     );
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configuredInline = await readFile(configPath, "utf8");
     expect(configuredInline).not.toContain("rea-agents@6.1.0");
     expect(configuredInline).toContain('other = { command = "other" }');
@@ -850,12 +781,7 @@ describe("Grok Build inline and dotted assignments", () => {
       privacy: { share: false },
     });
     expect(configuredInline).not.toContain("enabled");
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toEqual({ status: "unchanged" });
+    expect(await configure()).toEqual({ status: "unchanged" });
     expect((await runUninstall(false, systemUninstallHost(home))).status).toBe(
       "complete",
     );
@@ -896,12 +822,7 @@ describe("Grok Build inline and dotted assignments", () => {
         "",
       ].join("\n"),
     );
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configuredDotted = await readFile(configPath, "utf8");
     expect(configuredDotted).toContain('other.command = "other"');
     expect(configuredDotted).not.toContain("rea-agents@6.1.0");
@@ -916,9 +837,9 @@ describe("Grok Build inline and dotted assignments", () => {
 
 describe("Grok Build closed inline tables", () => {
   it("splices REA into a closed mcp_servers inline table", async () => {
-    const home = await createTestTempDirectory("rea-grok-inline-table-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } = await createGrokFixture(
+      "rea-grok-inline-table-",
+    );
     const original = [
       "# preamble",
       'mcp_servers = { other = { command = "other" }, "\\x72ea" = { command = "npx", args = ["-y", "rea-agents@6.1.0", "mcp"] } }',
@@ -929,12 +850,7 @@ describe("Grok Build closed inline tables", () => {
       "",
     ].join("\n");
     await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("# preamble");
     expect(configured).toContain("# next table");
@@ -949,12 +865,7 @@ describe("Grok Build closed inline tables", () => {
       },
       privacy: { share: false },
     });
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toEqual({ status: "unchanged" });
+    expect(await configure()).toEqual({ status: "unchanged" });
 
     await writeFile(
       configPath,
@@ -975,12 +886,7 @@ describe("Grok Build closed inline tables", () => {
     expect(parseToml(removed)).not.toHaveProperty("mcp_servers.rea");
 
     await writeFile(configPath, "mcp_servers = { }\n");
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const created = await readFile(configPath, "utf8");
     expect(created).toContain("mcp_servers =");
     expect(created).not.toMatch(/^\[mcp_servers\.rea\]$/mu);
@@ -992,9 +898,8 @@ describe("Grok Build closed inline tables", () => {
   });
 
   it("keeps a quote that belongs to a multiline string closer", async () => {
-    const home = await createTestTempDirectory("rea-grok-quotes-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { configPath, configure } =
+      await createGrokFixture("rea-grok-quotes-");
     await writeFile(
       configPath,
       [
@@ -1006,12 +911,7 @@ describe("Grok Build closed inline tables", () => {
         "",
       ].join("\n"),
     );
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(parseToml(configured)).toMatchObject({
       banner: ['keep"'],
@@ -1030,9 +930,8 @@ describe("Grok Build closed inline tables", () => {
 
 describe("Grok Build scalar and nested values", () => {
   it("preserves a basic string that uses the escape smol-toml accepts", async () => {
-    const home = await createTestTempDirectory("rea-grok-escape-e-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { configPath, configure } =
+      await createGrokFixture("rea-grok-escape-e-");
     await writeFile(
       configPath,
       [
@@ -1043,12 +942,7 @@ describe("Grok Build scalar and nested values", () => {
         "",
       ].join("\n"),
     );
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain('banner = "\\e[31m"');
     expect(parseToml(configured)).toMatchObject({
@@ -1060,19 +954,13 @@ describe("Grok Build scalar and nested values", () => {
   });
 
   it("updates a closed inline table whose last value is a scalar", async () => {
-    const home = await createTestTempDirectory("rea-grok-scalar-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { configPath, configure } =
+      await createGrokFixture("rea-grok-scalar-");
     await writeFile(
       configPath,
       'mcp_servers = { rea.command = "npx", rea.args = ["-y", "rea-agents@6.1.0", "mcp"], rea.startup_timeout_sec = 45 }\n',
     );
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).not.toMatch(/^\[mcp_servers\.rea\]$/mu);
     expect(parseToml(configured)).toMatchObject({
@@ -1083,9 +971,9 @@ describe("Grok Build scalar and nested values", () => {
   });
 
   it("removes Grok nested settings on uninstall and retains them on refresh", async () => {
-    const home = await createTestTempDirectory("rea-grok-nested-array-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } = await createGrokFixture(
+      "rea-grok-nested-array-",
+    );
     const original = [
       "[mcp_servers.rea]",
       'command = "rea"',
@@ -1108,12 +996,7 @@ describe("Grok Build scalar and nested values", () => {
     expect(parseToml(removed)).not.toHaveProperty("mcp_servers.rea");
 
     await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("[privacy]");
     expect(parseToml(configured)).toMatchObject({
@@ -1132,19 +1015,13 @@ describe("Grok Build scalar and nested values", () => {
 
 describe("Grok Build newlines and leading marks", () => {
   it("edits a BOM-prefixed Grok document without losing the first table", async () => {
-    const home = await createTestTempDirectory("rea-grok-bom-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } =
+      await createGrokFixture("rea-grok-bom-");
     await writeFile(
       configPath,
       '\uFEFF[profile]\nmcp_servers.rea = "keep this setting"\n',
     );
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured.startsWith("\uFEFF")).toBe(true);
     expect(configured).toContain('mcp_servers.rea = "keep this setting"');
@@ -1168,18 +1045,13 @@ describe("Grok Build newlines and leading marks", () => {
   });
 
   it("keeps CRLF string values in a Grok file that also uses LF", async () => {
-    const home = await createTestTempDirectory("rea-grok-crlf-string-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } = await createGrokFixture(
+      "rea-grok-crlf-string-",
+    );
     const original =
       'banner = """a\r\nb"""\n[mcp_servers.rea]\ncommand = "rea"\nargs = ["mcp"]\n';
     await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     expect(parseToml(await readFile(configPath, "utf8"))).toMatchObject({
       banner: "a\r\nb",
       mcp_servers: {
@@ -1197,19 +1069,14 @@ describe("Grok Build newlines and leading marks", () => {
   });
 
   it("keeps LF string values in a Grok file that also uses CRLF", async () => {
-    const home = await createTestTempDirectory("rea-grok-mixed-newline-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { configPath, configure } = await createGrokFixture(
+      "rea-grok-mixed-newline-",
+    );
     await writeFile(
       configPath,
       'banner = """keep\nthis LF"""\n[mcp_servers.rea]\r\ncommand = "rea"\r\nargs = ["mcp"]\r\n',
     );
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     expect(parseToml(await readFile(configPath, "utf8"))).toMatchObject({
       banner: "keep\nthis LF",
       mcp_servers: {
@@ -1221,9 +1088,9 @@ describe("Grok Build newlines and leading marks", () => {
 
 describe("Grok Build inline comments", () => {
   it("keeps comments on dotted Grok fields without repeating a comma", async () => {
-    const home = await createTestTempDirectory("rea-grok-dotted-comment-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } = await createGrokFixture(
+      "rea-grok-dotted-comment-",
+    );
     const original = [
       'mcp_servers = { other = {command="other"}, # keep other note',
       '  rea.command = "rea", # command note',
@@ -1231,12 +1098,7 @@ describe("Grok Build inline comments", () => {
       "",
     ].join("\n");
     await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("# keep other note");
     expect(configured).toContain("# command note");
@@ -1261,18 +1123,13 @@ describe("Grok Build inline comments", () => {
   });
 
   it("keeps an inline comment that sits before the Grok REA pair", async () => {
-    const home = await createTestTempDirectory("rea-grok-inline-before-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath, configure } = await createGrokFixture(
+      "rea-grok-inline-before-",
+    );
     const original =
       'mcp_servers = { other = {command="other"}, # important other-server note\n  rea = {command="rea",args=["mcp"]} }\n';
     await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(grokConfigAt(configPath), undefined, [
-        "rea",
-        "mcp",
-      ]),
-    ).toMatchObject({ status: "configured" });
+    expect(await configure()).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("# important other-server note");
     expect(parseToml(configured)).toMatchObject({
@@ -1295,19 +1152,15 @@ describe("Grok Build inline comments", () => {
   });
 
   it("keeps inline-table comments and encodes a DEL in an inline value", async () => {
-    const home = await createTestTempDirectory("rea-grok-inline-comment-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { configPath, configure } = await createGrokFixture(
+      "rea-grok-inline-comment-",
+    );
     await writeFile(
       configPath,
       'mcp_servers = { rea = {command="rea",args=["mcp"]}, # other: one, two\n  other = {command="other"} }\n',
     );
     expect(
-      await configureClientConfiguration(
-        grokConfigAt(configPath),
-        { HOPPER_LAUNCHER_PATH: "/tmp/path\u007fwith-del" },
-        ["rea", "mcp"],
-      ),
+      await configure({ HOPPER_LAUNCHER_PATH: "/tmp/path\u007fwith-del" }),
     ).toMatchObject({ status: "configured" });
     const configured = await readFile(configPath, "utf8");
     expect(configured).toContain("# other: one, two");
@@ -1325,9 +1178,9 @@ describe("Grok Build inline comments", () => {
   });
 
   it("keeps comments when uninstall removes the only inline Grok server", async () => {
-    const home = await createTestTempDirectory("rea-grok-inline-empty-");
-    const configPath = join(home, ".grok/config.toml");
-    await mkdir(dirname(configPath), { recursive: true });
+    const { home, configPath } = await createGrokFixture(
+      "rea-grok-inline-empty-",
+    );
     await writeFile(
       configPath,
       'mcp_servers = { # policy\n  rea = { command = "rea", args = ["mcp"] } # owned\n}\n',

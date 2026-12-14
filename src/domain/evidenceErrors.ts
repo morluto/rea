@@ -121,6 +121,7 @@ export class EvidenceFileError extends AnalysisError {
     readonly reason:
       | "not-file"
       | "exists"
+      | "destination-changed"
       | "wrong-kind"
       | "invalid-json"
       | "missing"
