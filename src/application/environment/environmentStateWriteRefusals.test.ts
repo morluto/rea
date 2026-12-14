@@ -249,8 +249,14 @@ describe("the state size limit", () => {
       resource: "capacity",
       reportedLimits: { max_state_bytes: STATE_INTAKE_LIMIT_BYTES },
     });
+    // The held state occupies the size, so a smaller state admits the same call.
+    expect(refused?.ok === false && refused.error).toMatchObject({
+      recovery: { measuredExhaustion: true },
+    });
     expect(books.refusal("post_books", create)).toMatchObject({
       code: "resource_constraint",
+      retry_class: "change_first",
+      remediation: { action: expect.stringContaining("Delete entities") },
     });
     expect(books.snapshot()).toBe(before);
     expectReloadsUnchanged(books);

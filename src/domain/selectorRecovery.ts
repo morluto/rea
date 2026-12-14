@@ -3,9 +3,10 @@ import {
   type AnalysisRefusalSpelling,
 } from "./analysisRefusalSpelling.js";
 
-/** Literal context stays separate from operation IDs that an adapter names. */
+/** Literal context stays separate from operation IDs and parameter names. */
 export type SelectorRecoveryPart =
   | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "parameter"; readonly name: string }
   | {
       readonly kind: "operations";
       readonly names: readonly string[];
@@ -22,7 +23,7 @@ export const freezeSelectorRecovery = (
 ): SelectorRecovery =>
   Object.freeze(
     recovery.map((part) =>
-      part.kind === "text"
+      part.kind === "text" || part.kind === "parameter"
         ? Object.freeze({ ...part })
         : Object.freeze({
             ...part,
@@ -36,11 +37,25 @@ export const selectorRecoveryOperations = (
   recovery: SelectorRecovery,
 ): readonly string[] => [
   ...new Set(
-    recovery.flatMap((part) => (part.kind === "text" ? [] : part.names)),
+    recovery.flatMap((part) => (part.kind === "operations" ? part.names : [])),
   ),
 ];
 
-/** Exclude marked data text without rewriting canonical operation identity. */
+/** Rebind a named request parameter inside delegated recovery hints. */
+export const remapSelectorRecoveryParameter = (
+  recovery: SelectorRecovery,
+  fromName: string,
+  toName: string,
+): SelectorRecovery =>
+  freezeSelectorRecovery(
+    recovery.map((part) =>
+      part.kind === "parameter" && part.name === fromName
+        ? { kind: "parameter", name: toName }
+        : part,
+    ),
+  );
+
+/** Exclude marked data text without rewriting canonical operation or parameter identity. */
 export const redactSelectorRecovery = (
   recovery: SelectorRecovery,
   text: (value: string) => string,
@@ -49,7 +64,9 @@ export const redactSelectorRecovery = (
     recovery.map((part) =>
       part.kind === "text"
         ? { ...part, text: text(part.text) }
-        : { ...part, prefix: text(part.prefix), suffix: text(part.suffix) },
+        : part.kind === "parameter"
+          ? { ...part }
+          : { ...part, prefix: text(part.prefix), suffix: text(part.suffix) },
     ),
   );
 
@@ -62,6 +79,7 @@ export const renderSelectorRecovery = (
   return recovery
     .map((part) => {
       if (part.kind === "text") return part.text;
+      if (part.kind === "parameter") return part.name;
       const names = [
         ...new Set(
           part.names.flatMap((name) => {
