@@ -36,6 +36,7 @@ import type { SourceToBundleComparisonResult } from "../../domain/javascript/sou
 import {
   applicationGraphEvidenceInputError,
   applicationGraphSubjectTarget,
+  applicationGraphSummaryProducers,
   readApplicationGraph,
   parseNativeApplicationEvidence,
   type ApplicationGraphEvidenceSource,
@@ -100,7 +101,7 @@ export const traceApplicationFeatureEvidence = (
     rawInput,
     traceApplicationFeatureRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
@@ -169,7 +170,7 @@ export const compareApplicationVersionsEvidence = (
     rawInput,
     compareApplicationVersionsRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
@@ -246,7 +247,7 @@ export const executeSourceToBundleComparison = async (
     rawInput,
     compareSourceToBundleRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!selected.ok) return selected;
   const { resolveSourceToBundleReference } =
@@ -311,7 +312,7 @@ export const compareJavaScriptExportShapesEvidence = (
     rawInput,
     compareJavaScriptExportShapesRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
