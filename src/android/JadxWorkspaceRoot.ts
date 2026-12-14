@@ -16,6 +16,7 @@ import {
 } from "../domain/parseFailure.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { Utf8NdjsonLineBuffer } from "../process/Utf8NdjsonLineBuffer.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 /** Match the native owner's ordinary spelling only for extended local drive paths. */
 const localDrivePath = (path: string): string =>
@@ -115,7 +116,7 @@ class WindowsJadxWorkspaceRoot implements JadxWorkspaceRoot {
   readonly #exit: Promise<GuardianExit>;
   readonly #diagnostics: () => string;
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   private constructor(
     readonly path: string,
@@ -216,11 +217,7 @@ class WindowsJadxWorkspaceRoot implements JadxWorkspaceRoot {
 
   close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#finish().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#finish());
   }
 
   async #finish(): Promise<void> {

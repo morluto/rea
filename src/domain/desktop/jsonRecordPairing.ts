@@ -15,7 +15,7 @@ const ID_FIELD = /^(?:_?id|uid|uuid|guid|key)$|[_-]id$|[a-z]Id$/u;
 export const isRecordIdField = (field: string): boolean =>
   ID_FIELD.test(field) && !/^[@>]|[=[\]]/u.test(field);
 /** The record's own id, ahead of a relationship such as `parent_id`, which also matches `ID_FIELD`. */
-const OWN_ID = ["uid", "uuid", "guid", "id", "key"];
+const OWN_ID = ["uid", "uuid", "guid", "id", "_id", "key"];
 
 /** A field naming what kind of record a member is, as TreeLine's `format="BOOK"`. */
 export const KIND_FIELD = /^(?:type|kind|format|category)$/iu;
@@ -218,22 +218,20 @@ export const pairRecordsById = (
   const idOf = (member: JsonValue) =>
     isRecord(member) ? String(member[key]) : "";
   const counts = { newer: tally(newer), older: tally(older) };
-  const partnersOf = (
-    members: readonly JsonValue[],
-    others: readonly JsonValue[],
-  ) => {
-    const where = new Map(others.map((other, index) => [idOf(other), index]));
-    return members.map((member) => where.get(idOf(member)));
-  };
-  const partners = {
-    newer: partnersOf(newer, older),
-    older: partnersOf(older, newer),
-  };
+  const olderById = new Map(
+    older.map((member, index) => [idOf(member), index]),
+  );
+  const olderPartners = Array<number | undefined>(older.length).fill(undefined);
+  const newerPartners = newer.map((member, index) => {
+    const partner = olderById.get(idOf(member));
+    if (partner !== undefined) olderPartners[partner] = index;
+    return partner;
+  });
   const idKey = (member: JsonValue) => `[${key}=${idOf(member)}]`;
   // A kept member is named from its newer version, so both versions key it alike.
   const generatedSelectors = new Set<string>();
   const newerKeys = newer.map((member, index) => {
-    const partner = partners.newer[index];
+    const partner = newerPartners[index];
     if (!isGeneratedId(idOf(member))) return idKey(member);
     if (partner !== undefined)
       return (
@@ -246,15 +244,15 @@ export const pairRecordsById = (
     return selector;
   });
   const olderKeys = older.map((member, index) => {
-    const partner = partners.older[index];
+    const partner = olderPartners[index];
     if (partner !== undefined) return newerKeys[partner] ?? idKey(member);
     return isGeneratedId(idOf(member))
       ? (nameOf(member, counts.older, counts.newer) ?? String(index))
       : idKey(member);
   });
   return {
-    newer: { keys: newerKeys, partners: partners.newer },
-    older: { keys: olderKeys, partners: partners.older },
+    newer: { keys: newerKeys, partners: newerPartners },
+    older: { keys: olderKeys, partners: olderPartners },
     generatedIds: { field: key, selectors: generatedSelectors },
   };
 };

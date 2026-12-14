@@ -22,6 +22,7 @@ import {
   completeVerifierRun,
 } from "./lib/verifier-run.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
@@ -234,34 +235,13 @@ await withVerifierFixture(rootFixture, async () => {
   } catch (cause) {
     primaryFailure = cause;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await rootFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw rootFixture.retainedError(
-      `Swift verification failed; retained diagnostic workspace: ${root}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "Swift verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw rootFixture.retainedError(
-      `Swift verification interrupted; retained diagnostic workspace: ${root}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: rootFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "Swift",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;

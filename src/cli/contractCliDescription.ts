@@ -77,6 +77,19 @@ export const pathWithEvidence = {
   evidenceDelivery: true,
 } as const;
 
+const describePath =
+  <Projection extends typeof singleCallerPath>(projection: Projection) =>
+  (description: string, pathDescription: string) => ({
+    description,
+    ...projection,
+    fields: { path: { description: pathDescription } },
+  });
+
+export const callerPathHelp = describePath(singleCallerPath);
+
+/** Describe an Evidence command whose only CLI field override is its caller path. */
+export const evidencePath = describePath(pathWithEvidence);
+
 /** One contract from a contract group, keeping its exact schema types. */
 export const contractNamed = <
   Contracts extends readonly { readonly name: string }[],

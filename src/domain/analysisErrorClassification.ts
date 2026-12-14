@@ -213,6 +213,11 @@ const EVIDENCE_FILE_CLASSIFICATIONS = {
   // A missing, non-file or already-existing path is the caller's selection.
   "not-file": classified("invalid_request", "invalid_input", "change_first"),
   exists: classified("invalid_request", "invalid_input", "change_first"),
+  "destination-changed": classified(
+    "invalid_request",
+    "invalid_input",
+    "change_first",
+  ),
   "wrong-kind": classified("invalid_request", "invalid_input", "change_first"),
   missing: classified("invalid_request", "invalid_input", "change_first"),
   "symlink-traversal": classified(
@@ -263,7 +268,6 @@ const UNKNOWN_REGISTRY_CLASSIFICATIONS = {
     "execution_failure",
     "never",
   ),
-  limit: classified("partial", "execution_failure", "change_first"),
   constraint: classified("invalid_request", "invalid_input", "change_first"),
 } as const satisfies Readonly<
   Record<UnknownRegistryError["reason"], AnalysisErrorClassification>
@@ -313,6 +317,7 @@ const BINARY_TARGET_CLASSIFICATIONS = {
   wasm_requires_static_inspection:
     unavailableBinaryTarget("unsupported_target"),
   file_format_rejected: unavailableBinaryTarget("unsupported_target"),
+  target_in_use: classified("target_unavailable", "unavailable", "same_call"),
   load_selection_rejected: classified(
     "invalid_request",
     "invalid_input",

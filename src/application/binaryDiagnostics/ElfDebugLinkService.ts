@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDebugLinkPort } from "../../ports/binaryDiagnostics/ElfDebugLinkPort.js";
@@ -6,6 +7,7 @@ import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
+  DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
   debugFileNameIsSingleSegment,
   deriveDebugFileLookupPaths,
   elfDebugLinkSchema,
@@ -31,13 +33,7 @@ import {
 const OPERATION = "inspect_elf_debug_link";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class ElfDebugLinkService {
-  constructor(readonly provider: ElfDebugLinkPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class ElfDebugLinkService extends BinaryDiagnosticService<ElfDebugLinkPort> {
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -486,7 +482,12 @@ const validReport = (
       !readIncomplete &&
       !comparisonIncomplete
     );
-  if (candidate !== null && candidate.path !== input.candidate_path)
+  if (
+    candidate !== null &&
+    (candidate.path !== input.candidate_path ||
+      candidate.bytes >
+        (input.max_candidate_bytes ?? DEFAULT_ELF_DEBUG_CANDIDATE_BYTES))
+  )
     return false;
   if (verification === null) {
     if (outcome === "complete") return false;

@@ -3,7 +3,7 @@ import {
   DEFAULT_REGEX_MATCHING_DEADLINE_MS,
   MAX_NODE_TIMER_DELAY_MS,
 } from "../domain/analysisResourceLimits.js";
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 import { currentAnalysisSettingOverride } from "../domain/analysisOperationSnapshot.js";
 
