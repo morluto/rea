@@ -3,6 +3,7 @@ import type {
   ClientConfigurationInspection,
   ClientConfigurationResult,
   SetupHost,
+  SetupInitialState,
   SetupOptions,
   SetupProviderEnvironment,
 } from "./SetupTypes.js";
@@ -88,7 +89,9 @@ export class FakeSetupHost implements SetupHost {
     Promise.resolve(this.version);
   linuxDistribution = (): Promise<LinuxDistribution | undefined> =>
     Promise.resolve(this.distribution);
-  initialSetupState = async (scope?: DoctorScope) => ({
+  initialSetupState = async (
+    scope?: DoctorScope,
+  ): Promise<SetupInitialState> => ({
     ...(this.hopper === undefined ? {} : { hopperPath: this.hopper }),
     ...(this.hopperLauncherConfigured
       ? { hopperLauncherConfigured: true }

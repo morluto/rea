@@ -1,3 +1,4 @@
+import { clientConfigurationRecordSchema } from "../../../src/application/ClientConfigurationValues.js";
 import { expectResultValue } from "../../support/expectResultValue.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
@@ -1290,7 +1291,10 @@ it.each(["linux", "win32"] as const)(
     const current = expectResultValue(
       parseClientConfiguration(await readFile(configPath, "utf8"), "json"),
     );
-    const env = current.servers.rea?.env;
+    const registration = clientConfigurationRecordSchema.parse(
+      current.servers.rea,
+    );
+    const env = clientConfigurationRecordSchema.parse(registration.env);
     expect(env).toMatchObject({ KEEP: "retained" });
     expect(
       Object.entries(env ?? {}).filter(
