@@ -30,6 +30,7 @@ const reader = (
         pointer,
         u64: () => BigInt(count),
         admit: () => true,
+        admitRepresentation: () => true,
         u32: unexpected,
         i32: unexpected,
         string: unexpected,

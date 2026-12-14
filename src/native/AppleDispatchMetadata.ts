@@ -19,8 +19,10 @@ import { isSelectedRegularFileError } from "../filesystem/RegularFile.js";
 import {
   DEFAULT_DISPATCH_METADATA_INPUT_BYTES,
   DEFAULT_DISPATCH_METADATA_RECORDS,
+  DEFAULT_DISPATCH_METADATA_REPRESENTATION_BYTES,
   MAX_DISPATCH_METADATA_RECORDS,
   MAXIMUM_DISPATCH_METADATA_INPUT_BYTES,
+  MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES,
   objcSwiftMetadataSchema,
   nativeDispatchMetadataResultSchema,
   type DispatchMetadataInputAdmission,
@@ -62,6 +64,8 @@ import { decodeObjcDispatchFacets } from "./AppleObjcDispatchFacets.js";
 import {
   createSwiftRelativeReader,
   decodeSwiftDispatchFacets,
+  estimateDispatchRowBytes,
+  type DispatchRepresentationFamily,
   type DispatchRecordBudget,
   type SwiftRelativeTargetLocation,
 } from "./AppleSwiftDispatchFacets.js";
@@ -146,6 +150,7 @@ export function* decodeAppleDispatchMetadataSteps(
   objcClassImportAddresses?: readonly string[],
   objcClassImportAddressesComplete?: boolean,
   admittedSlice?: AdmittedMachoSlice,
+  maxRepresentationBytes = DEFAULT_DISPATCH_METADATA_REPRESENTATION_BYTES,
 ): Generator<void, ObjcSwiftMetadata, void> {
   const selected = selectMachoSlice(bytes, {
     mode: "admitted",
@@ -289,6 +294,8 @@ export function* decodeAppleDispatchMetadataSteps(
           }),
     });
     let records = 0;
+    let representationBytes = 0;
+    const representationStopped = new Set<DispatchRepresentationFamily>();
     const budget: DispatchRecordBudget = {
       truncated: false,
       isFull: () => records >= maxRecords,
@@ -303,7 +310,20 @@ export function* decodeAppleDispatchMetadataSteps(
         records++;
         return true;
       },
+      admitRepresentation: (family, estimatedBytes) => {
+        if (representationBytes + estimatedBytes > maxRepresentationBytes) {
+          representationStopped.add(family);
+          return false;
+        }
+        representationBytes += estimatedBytes;
+        return true;
+      },
+      isRepresentationStopped: (family) => representationStopped.has(family),
     };
+    /** Charge one fixed-family facet's rows through the shared allowance. */
+    const familyAdmitter =
+      (family: DispatchRepresentationFamily) => (estimate: number) =>
+        budget.admitRepresentation(family, estimate);
     const readers = {
       u32,
       i32: (address: bigint) => metadata.i32(offset(address, 4)),
@@ -387,6 +407,7 @@ export function* decodeAppleDispatchMetadataSteps(
         location,
         evidence,
         admit,
+        admitRepresentation: familyAdmitter("swift_class_vtable_descriptors"),
         executable,
       },
     });
@@ -403,6 +424,7 @@ export function* decodeAppleDispatchMetadataSteps(
         evidence,
         executable,
         admit,
+        admitRepresentation: familyAdmitter("swift_declarations"),
       },
     });
     pushDispatchCoverage({
@@ -414,6 +436,11 @@ export function* decodeAppleDispatchMetadataSteps(
       objcListScanTruncated,
       objcClassListScanTruncated,
       truncated: budget.truncated,
+      representation: {
+        stopped: [...representationStopped],
+        allowanceBytes: maxRepresentationBytes,
+        maximumBytes: MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES,
+      },
       fixups,
       declarations,
       vtables: vtables.facts(),
@@ -496,6 +523,8 @@ export interface AppleDispatchMetadataOptions {
   readonly objcClassImportAddressesComplete?: boolean | undefined;
   /** Caller-selected input budget; the default applies when omitted. */
   readonly maxInputBytes?: number | undefined;
+  /** Caller-selected retained-representation budget; the default applies when omitted. */
+  readonly maxRepresentationBytes?: number | undefined;
 }
 
 /**
@@ -555,6 +584,7 @@ export const inspectAppleDispatchMetadata = async (
     options.objcClassImportAddresses,
     options.objcClassImportAddressesComplete,
     target.format === "mach-o-universal" ? target.universalSlice : undefined,
+    options.maxRepresentationBytes,
   );
   let next = steps.next();
   while (!next.done) {

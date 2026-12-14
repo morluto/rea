@@ -9,6 +9,7 @@ import {
   type FacetDecodeFacts,
 } from "../domain/apple/appleDispatchDecodeFacts.js";
 import {
+  estimateDispatchRowBytes,
   unresolvedSwiftRelativeReason,
   type SwiftRelativeField,
   type SwiftRelativeValue,
@@ -24,6 +25,8 @@ export interface SwiftNominalReaders {
   evidence(address: bigint, description: string): NativeMetadataEvidence[];
   executable(address: bigint): boolean;
   admit(): boolean;
+  /** Charges one retained row's estimate within the representation allowance. */
+  admitRepresentation(estimatedBytes: number): boolean;
 }
 
 /**
@@ -355,6 +358,21 @@ export const decodeSwiftNominalTypes = (input: {
     visitor.descriptor({ record, descriptor, flags, name, context });
     const accessor = accessorOf(descriptor);
     const reason = context.reason ?? accessor.reason;
+    const declEvidence = read.evidence(
+      record,
+      `Swift ${section} record of the nominal type descriptor at location`,
+    );
+    if (
+      !read.admitRepresentation(
+        estimateDispatchRowBytes(declEvidence, [
+          name,
+          context.path,
+          context.module,
+          accessor.address,
+        ]),
+      )
+    )
+      break;
     result.swift_decls.push({
       kind:
         kind === STRUCT
@@ -376,10 +394,7 @@ export const decodeSwiftNominalTypes = (input: {
         reason === null
           ? { status: "decoded", reason: null }
           : { status: "partial", reason },
-      evidence: read.evidence(
-        record,
-        `Swift ${section} record of the nominal type descriptor at location`,
-      ),
+      evidence: declEvidence,
     });
     if (reason === null) decoded++;
     else

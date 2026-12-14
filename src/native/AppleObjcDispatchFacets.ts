@@ -17,6 +17,7 @@ import type {
   DispatchRecordBudget,
   ResolvedMetadataLocation,
 } from "./AppleSwiftDispatchFacets.js";
+import { estimateDispatchRowBytes } from "./AppleSwiftDispatchFacets.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Byte readers shared by Objective-C class/method/ivar decode facets. */
@@ -151,22 +152,30 @@ export const decodeObjcDispatchFacets = (input: {
           // best-effort cleanup: serialized target remains unresolved.
           void cause;
         }
-        if (budget.admit())
-          result.relative_pointers.push({
-            field: read.location(field),
-            target: { address: hex(target), file_offset: fileOffset },
-            displacement,
-            indirectable: false,
-            indirect: false,
-            decode:
-              fileOffset === null
-                ? { status: "partial", reason: "relative_target_unmapped" }
-                : decoded,
-            evidence: read.evidence(
-              field,
-              "Signed-relative Objective-C method-list pointer",
-            ),
-          });
+        if (budget.admit()) {
+          const evidence = read.evidence(
+            field,
+            "Signed-relative Objective-C method-list pointer",
+          );
+          if (
+            budget.admitRepresentation(
+              "binary_relative_pointers",
+              estimateDispatchRowBytes(evidence, []),
+            )
+          )
+            result.relative_pointers.push({
+              field: read.location(field),
+              target: { address: hex(target), file_offset: fileOffset },
+              displacement,
+              indirectable: false,
+              indirect: false,
+              decode:
+                fileOffset === null
+                  ? { status: "partial", reason: "relative_target_unmapped" }
+                  : decoded,
+              evidence,
+            });
+        }
         return target;
       };
       let selectorAddress = relative ? rel(entry) : read.pointer(entry);
@@ -225,6 +234,18 @@ export const decodeObjcDispatchFacets = (input: {
             : "Encoded absolute Objective-C method entry",
         ),
       };
+      if (
+        !budget.admitRepresentation(
+          "objc_class_method_ivar_metadata",
+          estimateDispatchRowBytes(implementationRecord.evidence, [
+            className,
+            selector,
+            category ?? null,
+            implementationRecord.implementation_address,
+          ]),
+        )
+      )
+        break;
       result.objc_dispatch_implementations.push(implementationRecord);
       implementations.push(implementationRecord);
     }
@@ -239,6 +260,11 @@ export const decodeObjcDispatchFacets = (input: {
       location: read.location,
       evidence: read.evidence,
       admit: () => budget.admit(),
+      admitRepresentation: (estimatedBytes: number) =>
+        budget.admitRepresentation(
+          "objc_class_method_ivar_metadata",
+          estimatedBytes,
+        ),
       i32: read.i32,
       u64: read.u64,
     },
@@ -284,6 +310,8 @@ export const decodeObjcDispatchFacets = (input: {
         budget.markTruncated();
         break;
       }
+      if (budget.isRepresentationStopped("objc_class_method_ivar_metadata"))
+        break;
       const field = section.address + BigInt(index * 8);
       const pointer = readProtocolListSlot(field);
       if (!pointer.ok) {
@@ -359,12 +387,13 @@ export const decodeObjcDispatchFacets = (input: {
         // field's type, so its size stays unknown too.
         const offsetAssignedAtLoad = swiftInitialized && value === 0;
         const layoutAssignedAtLoad = swiftInitialized && size === 0;
-        result.objc_ivars.push({
+        const typeEncoding = layoutAssignedAtLoad
+          ? null
+          : read.string(read.pointer(entry + 16n));
+        const ivarRecord = {
           class_name: name,
           name: ivarName,
-          type_encoding: layoutAssignedAtLoad
-            ? null
-            : read.string(read.pointer(entry + 16n)),
+          type_encoding: typeEncoding,
           offset: offsetAssignedAtLoad ? null : value,
           size: layoutAssignedAtLoad ? null : size,
           // objc4 ivar_t::alignment(): ~0 means word alignment (8 for 32-byte entries).
@@ -378,15 +407,33 @@ export const decodeObjcDispatchFacets = (input: {
           location: read.location(entry),
           decode:
             value === null
-              ? { status: "partial", reason: "ivar_offset_pointer_unresolved" }
+              ? {
+                  status: "partial" as const,
+                  reason: "ivar_offset_pointer_unresolved",
+                }
               : offsetAssignedAtLoad || layoutAssignedAtLoad
-                ? { status: "partial", reason: "ivar_layout_assigned_at_load" }
+                ? {
+                    status: "partial" as const,
+                    reason: "ivar_layout_assigned_at_load",
+                  }
                 : decoded,
           evidence: read.evidence(
             entry,
             "Objective-C ivar entry and encoded offset storage",
           ),
-        });
+        };
+        if (
+          !budget.admitRepresentation(
+            "objc_class_method_ivar_metadata",
+            estimateDispatchRowBytes(ivarRecord.evidence, [
+              name,
+              ivarName,
+              typeEncoding,
+            ]),
+          )
+        )
+          break;
+        result.objc_ivars.push(ivarRecord);
       }
     }
     const classMethods = methods(
@@ -399,6 +446,11 @@ export const decodeObjcDispatchFacets = (input: {
     const properties = readObjcPropertiesOf(read, ro + 64n, {
       owner: name,
       admit: () => budget.admit(),
+      admitRepresentation: (estimatedBytes: number) =>
+        budget.admitRepresentation(
+          "objc_properties_categories",
+          estimatedBytes,
+        ),
       issues: categoryIssues,
       onTruncated,
     });
@@ -417,6 +469,35 @@ export const decodeObjcDispatchFacets = (input: {
       ...(classListTruncated ? ["max_records_reached"] : []),
       ...(adoptedProtocols.ok ? [] : ["protocol_list_unreadable"]),
     ];
+    // The class row copies its projected method selectors and property
+    // strings again after their own rows charged them, so this charge
+    // counts those copies too.
+    const classEvidence = read.evidence(
+      address,
+      "Objective-C class and class_ro_t records",
+    );
+    if (
+      !budget.admitRepresentation(
+        "objc_class_method_ivar_metadata",
+        estimateDispatchRowBytes(classEvidence, [
+          name,
+          superclass.name,
+          ...projectObjcClassMethods(classMethods).flatMap(({ selector }) => [
+            selector,
+          ]),
+          ...properties.flatMap(
+            ({ name: property, type_encoding, getter, setter }) => [
+              property,
+              type_encoding,
+              getter,
+              setter,
+            ],
+          ),
+          ...protocols,
+        ]),
+      )
+    )
+      return;
     result.objc_classes.push({
       name,
       super_class: superclass.name,
@@ -434,10 +515,7 @@ export const decodeObjcDispatchFacets = (input: {
         classDecodeReasons.length === 0
           ? decoded
           : { status: "partial", reason: classDecodeReasons.join("; ") },
-      evidence: read.evidence(
-        address,
-        "Objective-C class and class_ro_t records",
-      ),
+      evidence: classEvidence,
     });
     if (!meta) {
       try {
@@ -461,6 +539,8 @@ export const decodeObjcDispatchFacets = (input: {
         budget.markTruncated();
         break;
       }
+      if (budget.isRepresentationStopped("objc_class_method_ivar_metadata"))
+        break;
       const field = section.address + BigInt(index * 8);
       const pointer = readClassListSlot(field);
       if (!pointer.ok) {
@@ -489,6 +569,8 @@ export const decodeObjcDispatchFacets = (input: {
     result,
     issues: categoryIssues,
     admit: () => budget.admit(),
+    admitRepresentation: (estimatedBytes: number) =>
+      budget.admitRepresentation("objc_properties_categories", estimatedBytes),
     methods: (...list) => methods(...list).map(({ selector }) => selector),
     protocolList: protocolReader.readList,
     localClassName: (address) => readLocalClass(read, address).name,

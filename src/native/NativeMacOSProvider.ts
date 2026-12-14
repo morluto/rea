@@ -331,6 +331,7 @@ class NativeMacOSClient implements AnalysisClient {
               objcClassImportAddressesComplete:
                 input.data.objc_class_import_addresses_complete,
               maxInputBytes: input.data.max_input_bytes,
+              maxRepresentationBytes: input.data.max_representation_bytes,
             },
           ),
         );

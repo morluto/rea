@@ -9,6 +9,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import {
   DEFAULT_DISPATCH_METADATA_INPUT_BYTES,
   MAXIMUM_DISPATCH_METADATA_INPUT_BYTES,
+  MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES,
 } from "../../../src/domain/native/objcSwiftMetadata.js";
 import {
   appleDispatchMetadataFailure,
@@ -143,4 +144,42 @@ it("validates max_input_bytes at the shared input contract", () => {
   ).toBe(MAXIMUM_DISPATCH_METADATA_INPUT_BYTES);
   for (const value of [0, -1, 1.5, MAXIMUM_DISPATCH_METADATA_INPUT_BYTES + 1])
     expect(schema.safeParse({ max_input_bytes: value }).success).toBe(false);
+});
+
+it("bounds the retained representation under the caller-selected budget", async () => {
+  const bytes = machoWithPropertyAttributes("Tq,N");
+  const { target } = await fixtureTarget(bytes);
+  // A one-byte allowance cannot keep any row, so every family stops and
+  // names the control instead of growing the retained result.
+  const bounded = await withArtifactResourceScope((resources) =>
+    resources.run(() =>
+      inspectAppleDispatchMetadata(target, 100, resources, {
+        maxRepresentationBytes: 1,
+      }),
+    ),
+  );
+  expect(bounded.result.objc_dispatch_implementations).toHaveLength(0);
+  expect(bounded.result.objc_classes).toHaveLength(0);
+  expect(JSON.stringify(bounded.result.coverage)).toContain(
+    "max_representation_bytes_reached",
+  );
+});
+
+it("validates max_representation_bytes at the shared input contract", () => {
+  const schema = enhancedInputSchemas.inspect_native_dispatch_metadata;
+  expect(schema.parse({}).max_representation_bytes).toBeUndefined();
+  expect(
+    schema.parse({
+      max_representation_bytes: MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES,
+    }).max_representation_bytes,
+  ).toBe(MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES);
+  for (const value of [
+    0,
+    -1,
+    1.5,
+    MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES + 1,
+  ])
+    expect(schema.safeParse({ max_representation_bytes: value }).success).toBe(
+      false,
+    );
 });

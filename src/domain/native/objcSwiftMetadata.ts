@@ -458,6 +458,19 @@ export const MAXIMUM_DISPATCH_METADATA_INPUT_BYTES = 1024 * 1024 * 1024;
 export const MAX_DISPATCH_METADATA_RECORDS = 20_000;
 export const DEFAULT_DISPATCH_METADATA_RECORDS = 5_000;
 
+/**
+ * Retained-representation budget when the caller selects none. A decoded row
+ * repeats its Evidence location and path and copies its strings into the
+ * result, so its size does not follow the bytes it was decoded from.
+ */
+export const DEFAULT_DISPATCH_METADATA_REPRESENTATION_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Largest caller-selected representation budget. Past it the reader stops
+ * keeping rows with partial coverage instead of growing the retained result.
+ */
+export const MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES = 256 * 1024 * 1024;
+
 /** Selected dispatch facts and retained-image budget, shared by providers and adapters. */
 export const nativeDispatchMetadataInputSchema = z.strictObject({
   max_records: z
@@ -487,6 +500,15 @@ export const nativeDispatchMetadataInputSchema = z.strictObject({
     .optional()
     .describe(
       "Largest target file REA reads into memory for binary metadata, in bytes. Omitted: 67108864 (64 MiB). The whole file counts, including every slice of a universal Mach-O. At most 1073741824 (1 GiB).",
+    ),
+  max_representation_bytes: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAXIMUM_DISPATCH_METADATA_REPRESENTATION_BYTES)
+    .optional()
+    .describe(
+      "Largest decoded representation REA keeps for one dispatch-metadata result, in bytes, across every retained row. Omitted: 67108864 (64 MiB). At most 268435456 (256 MiB). When the next row would pass it, the reader stops keeping rows of that family and reports partial coverage.",
     ),
 });
 

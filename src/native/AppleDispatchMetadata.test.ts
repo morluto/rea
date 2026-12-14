@@ -4068,6 +4068,8 @@ describe("Objective-C protocol class properties", () => {
         budget: {
           truncated: false,
           admit: () => true,
+          admitRepresentation: () => true,
+          isRepresentationStopped: () => false,
           isFull: () => false,
           markTruncated: () => {},
         },
@@ -4159,6 +4161,8 @@ describe("Objective-C class method ownership", () => {
       budget: {
         truncated: false,
         admit: () => budget-- > 0,
+        admitRepresentation: () => true,
+        isRepresentationStopped: () => false,
         isFull: () => budget <= 0,
         markTruncated: () => {},
       },
@@ -4184,5 +4188,140 @@ describe("Objective-C class method ownership", () => {
     expect(result.objc_classes[5]!.methods.map((m) => m.selector)).toEqual([
       "Alpha_cls_2",
     ]);
+  });
+});
+
+/**
+ * A fixture whose class has `methodCount` relative method entries that all
+ * share one selector of `selectorLength` characters. The entries point at
+ * the shared selector, the fixture's `i` type encoding and its unmapped IMP.
+ */
+const sharedSelectorMethodFixture = (
+  methodCount: number,
+  selectorLength: number,
+) => {
+  const page = fixture(true);
+  const selector = `shared${"s".repeat(Math.max(0, selectorLength - 6))}`;
+  const list = page.length;
+  const selectorAt = list + 8 + methodCount * 12;
+  const bytes = Buffer.alloc(selectorAt + selector.length + 1);
+  page.copy(bytes);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  bytes.writeUInt32LE(0xc000000c, list);
+  bytes.writeUInt32LE(methodCount, list + 4);
+  for (let index = 0; index < methodCount; index++) {
+    const entry = list + 8 + index * 12;
+    bytes.writeInt32LE(selectorAt - entry, entry);
+    bytes.writeInt32LE(0x5c0 - (entry + 4), entry + 4);
+    bytes.writeInt32LE(0x700 - (entry + 8), entry + 8);
+  }
+  bytes.write(`${selector}\0`, selectorAt);
+  bytes.writeBigUInt64LE(base + BigInt(list), 0x320);
+  return bytes;
+};
+
+describe("Retained-representation byte budget", () => {
+  // Ten relative method entries, each retaining a selector relative-pointer
+  // row, an implementation relative-pointer row and the implementation row.
+  const methodCount = 10;
+  const allowance = 24_000;
+
+  it("stops keeping method rows when the next row would pass the allowance", () => {
+    const result = decodeAppleDispatchMetadata(
+      sharedSelectorMethodFixture(methodCount, 2_000),
+      100,
+      provenance,
+      "arm64",
+      undefined,
+      undefined,
+      undefined,
+      allowance,
+    );
+    expect(result.objc_dispatch_implementations.length).toBeLessThan(
+      methodCount,
+    );
+    expect(result.objc_dispatch_implementations.length).toBeGreaterThan(0);
+    const coverage = result.coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    );
+    expect(coverage).toMatchObject({ status: "partial" });
+    expect(coverage?.reason).toContain(
+      "max_representation_bytes_reached (max_representation_bytes 24000; raise it, at most 268435456)",
+    );
+  });
+
+  it("decodes the same fixture completely when its rows fit the allowance", () => {
+    const result = decodeAppleDispatchMetadata(
+      sharedSelectorMethodFixture(methodCount, 12),
+      100,
+      provenance,
+      "arm64",
+      undefined,
+      undefined,
+      undefined,
+      allowance,
+    );
+    expect(result.objc_dispatch_implementations).toHaveLength(methodCount);
+    const coverage = result.coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    );
+    expect(coverage?.reason ?? "").not.toContain(
+      "max_representation_bytes_reached",
+    );
+  });
+
+  it("stops ivar rows that copy a long type encoding at the allowance", () => {
+    // The shared 163,847-character type encoding fits the long-string
+    // character allowance but not a 24,000-byte representation allowance.
+    const page = fixture();
+    const bytes = Buffer.alloc(page.length + sharedTypeEncoding.length + 1);
+    page.copy(bytes);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+    bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+    bytes.writeUInt32LE(3, 0x504);
+    for (const [index, entry] of [0x508, 0x528, 0x548].entries()) {
+      bytes.writeBigUInt64LE(base + 0x580n, entry);
+      bytes.writeBigUInt64LE(
+        base + BigInt([0x5a0, 0x6a0, 0x6b0][index]!),
+        entry + 8,
+      );
+      bytes.writeBigUInt64LE(base + BigInt(page.length), entry + 16);
+      bytes.writeUInt32LE(3, entry + 24);
+      bytes.writeUInt32LE(8, entry + 28);
+    }
+    bytes.write("b\0", 0x6a0);
+    bytes.write("c\0", 0x6b0);
+    bytes.write(`${sharedTypeEncoding}\0`, page.length);
+    const result = decodeAppleDispatchMetadata(
+      bytes,
+      100,
+      provenance,
+      "arm64",
+      undefined,
+      undefined,
+      undefined,
+      allowance,
+    );
+    expect(result.objc_ivars).toHaveLength(0);
+    const coverage = result.coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    );
+    expect(coverage?.reason).toContain("max_representation_bytes_reached");
+  });
+
+  it("keeps the default allowance when the caller selects none", () => {
+    const result = decodeAppleDispatchMetadata(
+      sharedSelectorMethodFixture(methodCount, 2_000),
+      100,
+      provenance,
+    );
+    expect(result.objc_dispatch_implementations).toHaveLength(methodCount);
+    const coverage = result.coverage.find(
+      ({ facet }) => facet === "objc_class_method_ivar_metadata",
+    );
+    expect(coverage?.reason ?? "").not.toContain(
+      "max_representation_bytes_reached",
+    );
   });
 });

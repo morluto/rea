@@ -44,6 +44,8 @@ it("propagates unexpected conformance reader failures", () => {
         isFull: () => false,
         markTruncated: () => {},
         admit: () => true,
+        admitRepresentation: () => true,
+        isRepresentationStopped: () => false,
       },
       result: objcSwiftMetadataSchema.parse({ db_save_result: null }),
     }),
@@ -63,6 +65,7 @@ it("propagates unexpected vtable reader failures", () => {
       evidence: () => [],
       executable: () => false,
       admit: () => true,
+      admitRepresentation: () => true,
     },
   });
   expect(() =>
@@ -157,6 +160,7 @@ it("preserves unsupported type-metadata tag reasons instead of reporting null", 
       evidence: () => [],
       executable: () => false,
       admit: () => true,
+      admitRepresentation: () => true,
     },
   });
   const nominalReaders: SwiftNominalReaders = {
@@ -170,6 +174,7 @@ it("preserves unsupported type-metadata tag reasons instead of reporting null", 
     evidence: () => [],
     executable: () => false,
     admit: () => true,
+    admitRepresentation: () => true,
   };
   const nominal = decodeSwiftNominalTypes({
     entries: [{ address: 0x100n, section: "__swift5_types" }],
@@ -221,6 +226,8 @@ it("preserves a required conformance pointer's unknown reason", () => {
       isFull: () => false,
       markTruncated: () => {},
       admit: () => true,
+      admitRepresentation: () => true,
+      isRepresentationStopped: () => false,
     },
     result,
   });
@@ -251,6 +258,7 @@ it("counts examined slots and reports an unresolved async slot", () => {
       evidence: swiftFixtureEvidence,
       executable: (address) => address === 0x400n,
       admit: () => true,
+      admitRepresentation: () => true,
     },
   });
   vtables.visitor.descriptor({
@@ -288,6 +296,11 @@ it("counts examined slots and reports an unresolved async slot", () => {
     truncated: false,
     objcListScanTruncated: false,
     objcClassListScanTruncated: false,
+    representation: {
+      stopped: [],
+      allowanceBytes: 67108864,
+      maximumBytes: 268435456,
+    },
     fixups: {
       kind: "none",
       formats: [],
@@ -361,6 +374,8 @@ it("returns a located issue for an emitted unresolved witness slot", () => {
       budget.truncated = true;
     },
     admit: () => true,
+    admitRepresentation: () => true,
+    isRepresentationStopped: () => false,
   };
   const facts = decodeSwiftDispatchFacets({
     sections: [{ name: "__swift5_proto", address: 0x100n, size: 4 }],
@@ -403,6 +418,8 @@ it("decodes a retroactive static witness slot when flags include retroactive bit
       budget.truncated = true;
     },
     admit: () => true,
+    admitRepresentation: () => true,
+    isRepresentationStopped: () => false,
   };
   const facts = decodeSwiftDispatchFacets({
     sections: [{ name: "__swift5_proto", address: 0x100n, size: 4 }],
@@ -463,6 +480,8 @@ it("retains partial coverage for retroactive conformance when conditional requir
     isFull: () => false,
     markTruncated: () => {},
     admit: () => true,
+    admitRepresentation: () => true,
+    isRepresentationStopped: () => false,
   };
   const facts = decodeSwiftDispatchFacets({
     sections: [{ name: "__swift5_proto", address: 0x100n, size: 4 }],
@@ -523,6 +542,11 @@ describe("Swift vtable coverage facts: unsupported pointer fixup coverage", () =
       truncated: false,
       objcListScanTruncated: false,
       objcClassListScanTruncated: false,
+      representation: {
+        stopped: [],
+        allowanceBytes: 67108864,
+        maximumBytes: 268435456,
+      },
       fixups: {
         kind: "chained",
         formats: ["format-99"],

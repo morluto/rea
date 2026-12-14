@@ -13,6 +13,7 @@ import type {
   SwiftRelativeValue,
 } from "./AppleSwiftDispatchFacets.js";
 import { unresolvedSwiftRelativeReason } from "./AppleSwiftDispatchFacets.js";
+import { estimateDispatchRowBytes } from "./AppleSwiftDispatchFacets.js";
 import {
   issue,
   type FacetDecodeFacts,
@@ -32,6 +33,8 @@ export interface SwiftMetadataReaders {
   evidence(address: bigint, description: string): NativeMetadataEvidence[];
   executable(address: bigint): boolean;
   admit(): boolean;
+  /** Charges one retained row's estimate within the representation allowance. */
+  admitRepresentation(estimatedBytes: number): boolean;
 }
 
 /**
@@ -134,15 +137,29 @@ export const createSwiftClassVtableDecoder = (input: {
           implementation !== null &&
           synchronous &&
           read.executable(implementation);
+        const slotImplementationAddress = resolved
+          ? `0x${implementation.toString(16)}`
+          : null;
+        const slotEvidence = read.evidence(
+          entry,
+          "Swift class vtable method descriptor; slot index is a metadata word offset, not a source method ordinal",
+        );
+        if (
+          !read.admitRepresentation(
+            estimateDispatchRowBytes(slotEvidence, [
+              owner,
+              slotImplementationAddress,
+            ]),
+          )
+        )
+          break;
         result.swift_dispatch_slots.push({
           owner,
           table_kind: "class_vtable",
           slot_index: tableOffset + index,
           requirement: null,
           implementation: null,
-          implementation_address: resolved
-            ? `0x${implementation.toString(16)}`
-            : null,
+          implementation_address: slotImplementationAddress,
           thunk_address: null,
           location: read.location(entry),
           decode: resolved
@@ -154,10 +171,7 @@ export const createSwiftClassVtableDecoder = (input: {
                     ? implementationReason
                     : "Async, coroutine, external or unmapped vtable implementation is unresolved",
               },
-          evidence: read.evidence(
-            entry,
-            "Swift class vtable method descriptor; slot index is a metadata word offset, not a source method ordinal",
-          ),
+          evidence: slotEvidence,
         });
         if (resolved) decoded++;
         else

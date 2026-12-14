@@ -39,12 +39,74 @@ export type BinaryMetadataEvidence = {
   artifact_sha256: string;
 }[];
 
+/**
+ * Result row families whose retained bytes share one per-call allowance. The
+ * keys are coverage facet names, so a stopped family names its own coverage.
+ */
+export const DISPATCH_REPRESENTATION_FAMILIES = [
+  "objc_class_method_ivar_metadata",
+  "binary_relative_pointers",
+  "objc_properties_categories",
+  "swift_conformances_static_witness_slots",
+  "swift_declarations",
+  "swift_class_vtable_descriptors",
+] as const;
+export type DispatchRepresentationFamily =
+  (typeof DISPATCH_REPRESENTATION_FAMILIES)[number];
+
+/**
+ * Fixed per-row estimate in bytes: structural keys, decode status and
+ * address/offset spellings the reader does not measure per row.
+ */
+export const DISPATCH_ROW_OVERHEAD_BYTES = 320;
+
+/**
+ * Deterministic estimate of the bytes one row adds to the retained result:
+ * its Evidence fields and the strings it copies, not its exact JSON. Rows
+ * that share a decoded string still copy it into their own row, so every
+ * copy is charged.
+ */
+export const estimateDispatchRowBytes = (
+  evidence: ReadonlyArray<{
+    readonly kind: string;
+    readonly description: string;
+    readonly location: { readonly address: string | null };
+    readonly artifact_path: string | null;
+    readonly artifact_sha256: string | null;
+  }>,
+  copiedStrings: readonly (string | null)[],
+): number => {
+  let total = DISPATCH_ROW_OVERHEAD_BYTES;
+  for (const entry of evidence)
+    total +=
+      entry.kind.length +
+      entry.description.length +
+      (entry.location.address?.length ?? 0) +
+      (entry.artifact_path?.length ?? 0) +
+      (entry.artifact_sha256?.length ?? 0) +
+      16;
+  for (const text of copiedStrings)
+    if (text !== null) total += Buffer.byteLength(text, "utf8") + 8;
+  return total;
+};
+
 /** Shared admission budget for max_records truncation across decode facets. */
 export interface DispatchRecordBudget {
   truncated: boolean;
   isFull(): boolean;
   markTruncated(): void;
   admit(): boolean;
+  /**
+   * Charges one row's estimated representation bytes within its family's
+   * share of the per-call allowance. Returns false when the row would pass
+   * the allowance and stops keeping rows of that family.
+   */
+  admitRepresentation(
+    family: DispatchRepresentationFamily,
+    estimatedBytes: number,
+  ): boolean;
+  /** Whether the family's next row already passed the representation allowance. */
+  isRepresentationStopped(family: DispatchRepresentationFamily): boolean;
 }
 
 /** Field-owned Swift ABI pointer encodings used by the readers below. */
@@ -218,20 +280,28 @@ export const createSwiftRelativeReader = (input: {
     const encodingTag = taggedDirect ? displacement & 3 : undefined;
     if (encodingTag !== undefined && encodingTag !== 0) {
       const reason = `Unsupported Swift type metadata record tag ${encodingTag}`;
-      if (budget.admit())
-        result.relative_pointers.push({
-          field: read.location(field),
-          target: { address: null, file_offset: null },
-          displacement,
-          indirectable,
-          indirect: false,
-          encoding_tag: encodingTag,
-          decode: { status: "unsupported", reason },
-          evidence: read.evidence(
-            field,
-            "Swift ABI tagged type metadata record",
-          ),
-        });
+      if (budget.admit()) {
+        const evidence = read.evidence(
+          field,
+          "Swift ABI tagged type metadata record",
+        );
+        if (
+          budget.admitRepresentation(
+            "binary_relative_pointers",
+            estimateDispatchRowBytes(evidence, []),
+          )
+        )
+          result.relative_pointers.push({
+            field: read.location(field),
+            target: { address: null, file_offset: null },
+            displacement,
+            indirectable,
+            indirect: false,
+            encoding_tag: encodingTag,
+            decode: { status: "unsupported", reason },
+            evidence,
+          });
+      }
       return { kind: "unknown", reason };
     }
     const indirect = indirectable && (displacement & 1) !== 0;
@@ -249,16 +319,27 @@ export const createSwiftRelativeReader = (input: {
     let fileOffset: number | null = null;
     let reason: string | null = null;
     const unknownIndirect = (reason: string): SwiftRelativeValue => {
-      if (budget.admit())
-        result.relative_pointers.push({
-          field: read.location(field),
-          target: { address: null, file_offset: null },
-          displacement,
-          indirectable,
-          indirect,
-          decode: { status: "partial", reason },
-          evidence: read.evidence(field, "Swift ABI indirect relative pointer"),
-        });
+      if (budget.admit()) {
+        const evidence = read.evidence(
+          field,
+          "Swift ABI indirect relative pointer",
+        );
+        if (
+          budget.admitRepresentation(
+            "binary_relative_pointers",
+            estimateDispatchRowBytes(evidence, []),
+          )
+        )
+          result.relative_pointers.push({
+            field: read.location(field),
+            target: { address: null, file_offset: null },
+            displacement,
+            indirectable,
+            indirect,
+            decode: { status: "partial", reason },
+            evidence,
+          });
+      }
       return { kind: "unknown", reason };
     };
     try {
@@ -272,20 +353,31 @@ export const createSwiftRelativeReader = (input: {
           return unknownIndirect(failure);
         }
         if (pointer.kind === "bind") {
-          if (budget.admit())
-            result.relative_pointers.push({
-              field: read.location(field),
-              target: { address: null, file_offset: null },
-              displacement,
-              indirectable,
-              indirect,
-              binding: importBinding(target, pointer),
-              decode: { status: "partial", reason: "External pointer binding" },
-              evidence: read.evidence(
-                field,
-                "Swift ABI indirect relative pointer and Mach-O import binding",
-              ),
-            });
+          if (budget.admit()) {
+            const evidence = read.evidence(
+              field,
+              "Swift ABI indirect relative pointer and Mach-O import binding",
+            );
+            if (
+              budget.admitRepresentation(
+                "binary_relative_pointers",
+                estimateDispatchRowBytes(evidence, []),
+              )
+            )
+              result.relative_pointers.push({
+                field: read.location(field),
+                target: { address: null, file_offset: null },
+                displacement,
+                indirectable,
+                indirect,
+                binding: importBinding(target, pointer),
+                decode: {
+                  status: "partial",
+                  reason: "External pointer binding",
+                },
+                evidence,
+              });
+          }
           return {
             kind: "binding",
             binding: pointer,
@@ -306,23 +398,32 @@ export const createSwiftRelativeReader = (input: {
       reason = expectedAppleMetadataReadFailure(cause);
       if (reason === null) throw cause;
     }
-    if (budget.admit())
-      result.relative_pointers.push({
-        field: read.location(field),
-        target: {
-          address: target === null ? null : hex(target),
-          file_offset: fileOffset,
-        },
-        displacement,
-        indirectable,
-        indirect,
-        ...(encodingTag === undefined ? {} : { encoding_tag: encodingTag }),
-        decode: reason === null ? decoded : { status: "partial", reason },
-        evidence: read.evidence(
-          field,
-          "Swift ABI signed-relative metadata pointer",
-        ),
-      });
+    if (budget.admit()) {
+      const targetAddress = target === null ? null : hex(target);
+      const evidence = read.evidence(
+        field,
+        "Swift ABI signed-relative metadata pointer",
+      );
+      if (
+        budget.admitRepresentation(
+          "binary_relative_pointers",
+          estimateDispatchRowBytes(evidence, [targetAddress]),
+        )
+      )
+        result.relative_pointers.push({
+          field: read.location(field),
+          target: {
+            address: targetAddress,
+            file_offset: fileOffset,
+          },
+          displacement,
+          indirectable,
+          indirect,
+          ...(encodingTag === undefined ? {} : { encoding_tag: encodingTag }),
+          decode: reason === null ? decoded : { status: "partial", reason },
+          evidence,
+        });
+    }
     return target === null ? { kind: "null" } : { kind: "target", target };
   };
 };
@@ -431,6 +532,21 @@ export const decodeSwiftDispatchFacets = (input: {
           conformanceReason === null
             ? { status: "decoded" as const, reason: null }
             : { status: "partial" as const, reason: conformanceReason };
+        const conformanceEvidence = read.evidence(
+          descriptor,
+          "Swift protocol conformance descriptor, type reference and protocol name",
+        );
+        if (
+          !budget.admitRepresentation(
+            "swift_conformances_static_witness_slots",
+            estimateDispatchRowBytes(conformanceEvidence, [
+              typeReference.name,
+              protocolName,
+              typeReference.module,
+            ]),
+          )
+        )
+          break;
         if (witnessReason === null && conformanceReason !== null)
           issues.push(
             issue(
@@ -460,10 +576,7 @@ export const decodeSwiftDispatchFacets = (input: {
               : read.targetLocation(witness),
           location: read.location(descriptor),
           decode: conformanceDecode,
-          evidence: read.evidence(
-            descriptor,
-            "Swift protocol conformance descriptor, type reference and protocol name",
-          ),
+          evidence: conformanceEvidence,
         });
         if (conformanceDecode.status === "decoded") decodedRecords++;
         if (
@@ -532,13 +645,31 @@ export const decodeSwiftDispatchFacets = (input: {
                         ? implementationResolution.reason
                         : "Witness slot is non-function, async, nil, external, authenticated or encoded; implementation target is unresolved",
                 };
+            const slotOwner = `${typeReference.name}: ${protocolName}`;
+            const slotImplementationAddress = executable
+              ? hex(implementation)
+              : null;
+            const slotEvidence = read.evidence(
+              entry,
+              "Static Swift witness slot, indexed after the conformance-descriptor header",
+            );
+            if (
+              !budget.admitRepresentation(
+                "swift_conformances_static_witness_slots",
+                estimateDispatchRowBytes(slotEvidence, [
+                  slotOwner,
+                  slotImplementationAddress,
+                ]),
+              )
+            )
+              break;
             result.swift_dispatch_slots.push({
-              owner: `${typeReference.name}: ${protocolName}`,
+              owner: slotOwner,
               table_kind: "witness_table",
               slot_index: slot + 1,
               requirement: null,
               implementation: null,
-              implementation_address: executable ? hex(implementation) : null,
+              implementation_address: slotImplementationAddress,
               ...(implementationResolution.kind === "bind"
                 ? {
                     implementation_binding: importBinding(
@@ -550,10 +681,7 @@ export const decodeSwiftDispatchFacets = (input: {
               thunk_address: null,
               location: read.location(entry),
               decode: slotDecode,
-              evidence: read.evidence(
-                entry,
-                "Static Swift witness slot, indexed after the conformance-descriptor header",
-              ),
+              evidence: slotEvidence,
             });
             if (slotDecode.status !== "decoded")
               issues.push(

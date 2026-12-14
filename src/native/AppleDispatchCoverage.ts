@@ -4,6 +4,7 @@ import type {
   DecodeIssue,
   FacetDecodeFacts,
 } from "../domain/apple/appleDispatchDecodeFacts.js";
+import type { DispatchRepresentationFamily } from "./AppleSwiftDispatchFacets.js";
 
 const describeFixups = (fixups: PointerFixups): string => {
   const descriptions: string[] = [];
@@ -34,6 +35,11 @@ export const pushDispatchCoverage = (input: {
   readonly truncated: boolean;
   readonly objcListScanTruncated: boolean;
   readonly objcClassListScanTruncated: boolean;
+  readonly representation: {
+    readonly stopped: readonly DispatchRepresentationFamily[];
+    readonly allowanceBytes: number;
+    readonly maximumBytes: number;
+  };
   readonly fixups: PointerFixups;
   readonly declarations: FacetDecodeFacts;
   readonly vtables: FacetDecodeFacts;
@@ -48,11 +54,19 @@ export const pushDispatchCoverage = (input: {
     truncated,
     objcListScanTruncated,
     objcClassListScanTruncated,
+    representation,
     fixups,
     declarations,
     vtables,
     swift,
   } = input;
+  /** The reason a stopped family names its control, value and range. */
+  const representationReason = (
+    family: DispatchRepresentationFamily,
+  ): string | null =>
+    representation.stopped.includes(family)
+      ? `max_representation_bytes_reached (max_representation_bytes ${String(representation.allowanceBytes)}; raise it, at most ${String(representation.maximumBytes)})`
+      : null;
   const classRecords: string[] = [];
   let decodedClasses = 0;
   for (const record of result.objc_classes) {
@@ -86,10 +100,14 @@ export const pushDispatchCoverage = (input: {
         `ivar ${record.class_name}.${record.name}: ${record.decode.reason ?? record.decode.status}`,
       );
   }
+  const classRepresentationReason = representationReason(
+    "objc_class_method_ivar_metadata",
+  );
   const classReasons = [
     ...failures,
     ...classRecords,
     ...(truncated || objcListScanTruncated ? ["max_records_reached"] : []),
+    ...(classRepresentationReason === null ? [] : [classRepresentationReason]),
   ];
   result.coverage.push({
     facet: "objc_class_method_ivar_metadata",
@@ -104,8 +122,14 @@ export const pushDispatchCoverage = (input: {
   }
   const hasUnresolvedRelativePointers =
     decodedRelativePointers < result.relative_pointers.length;
+  const relativePointerRepresentationReason = representationReason(
+    "binary_relative_pointers",
+  );
   const relativePointerReasons = [
     ...(truncated || objcClassListScanTruncated ? ["max_records_reached"] : []),
+    ...(relativePointerRepresentationReason === null
+      ? []
+      : [relativePointerRepresentationReason]),
     ...(hasUnresolvedRelativePointers
       ? ["relative_pointer_targets_unresolved"]
       : []),
@@ -127,24 +151,26 @@ export const pushDispatchCoverage = (input: {
     ({ code, location, message }) =>
       `${code}${location === undefined ? "" : ` at ${location}`}: ${message}`,
   );
+  const categoryRepresentationReason = representationReason(
+    "objc_properties_categories",
+  );
+  const categoryReasons = [
+    ...categoryFailures,
+    ...categoryMethodReasons,
+    ...(truncated || objcClassListScanTruncated ? ["max_records_reached"] : []),
+    ...(categoryRepresentationReason === null
+      ? []
+      : [categoryRepresentationReason]),
+  ];
   result.coverage.push({
     facet: "objc_properties_categories",
     status:
-      truncated ||
-      objcClassListScanTruncated ||
-      categoryFailures.length > 0 ||
+      categoryReasons.length > 0 ||
       hasUnresolvedCategories ||
       categoryMethodReasons.length > 0
         ? "partial"
         : "complete",
-    reason:
-      [
-        ...categoryFailures,
-        ...categoryMethodReasons,
-        ...(truncated || objcClassListScanTruncated
-          ? ["max_records_reached"]
-          : []),
-      ].join("; ") || null,
+    reason: categoryReasons.join("; ") || null,
     examined: categoriesExamined,
     decoded: decodedCategories,
   });
@@ -188,46 +214,68 @@ export const pushDispatchCoverage = (input: {
   const hasUnresolvedSwiftConformance =
     hasUnresolvedWitnessSlot ||
     result.swift_conformances.some(({ decode }) => decode.status !== "decoded");
+  const swiftRepresentationReason = representationReason(
+    "swift_conformances_static_witness_slots",
+  );
+  const swiftReasons = [
+    ...swift.issues.map(formatIssue),
+    ...(truncated ? ["max_records_reached"] : []),
+    ...(swiftRepresentationReason === null ? [] : [swiftRepresentationReason]),
+    ...(hasUnresolvedSwiftConformance ? ["swift_records_unresolved"] : []),
+  ];
   result.coverage.push({
     facet: "swift_conformances_static_witness_slots",
     status:
-      swift.exhaustive && !truncated && !hasUnresolvedSwiftConformance
-        ? "complete"
-        : "partial",
-    reason:
-      [
-        ...swift.issues.map(formatIssue),
-        ...(truncated ? ["max_records_reached"] : []),
-        ...(hasUnresolvedSwiftConformance ? ["swift_records_unresolved"] : []),
-      ].join("; ") || null,
+      swiftReasons.length > 0 ||
+      !swift.exhaustive ||
+      truncated ||
+      hasUnresolvedSwiftConformance
+        ? "partial"
+        : "complete",
+    reason: swiftReasons.join("; ") || null,
     examined: swift.examined,
     decoded: swift.decoded,
   });
+  const declarationsRepresentationReason =
+    representationReason("swift_declarations");
+  const declarationsReasons = [
+    ...declarations.issues.map(formatIssue),
+    ...(truncated ? ["max_records_reached"] : []),
+    ...(declarationsRepresentationReason === null
+      ? []
+      : [declarationsRepresentationReason]),
+  ];
   result.coverage.push({
     facet: "swift_declarations",
-    status: declarations.exhaustive && !truncated ? "complete" : "partial",
-    reason:
-      [
-        ...declarations.issues.map(formatIssue),
-        ...(truncated ? ["max_records_reached"] : []),
-      ].join("; ") || null,
+    status:
+      declarationsReasons.length > 0 || !declarations.exhaustive || truncated
+        ? "partial"
+        : "complete",
+    reason: declarationsReasons.join("; ") || null,
     examined: declarations.examined,
     decoded: declarations.decoded,
   });
+  const vtablesRepresentationReason = representationReason(
+    "swift_class_vtable_descriptors",
+  );
+  const vtablesReasons = [
+    ...vtables.issues.map(formatIssue),
+    ...(truncated ? ["max_records_reached"] : []),
+    ...(vtablesRepresentationReason === null
+      ? []
+      : [vtablesRepresentationReason]),
+    ...(hasUnresolvedVtableSlot ? ["vtable_implementations_unresolved"] : []),
+  ];
   result.coverage.push({
     facet: "swift_class_vtable_descriptors",
     status:
-      vtables.exhaustive && !truncated && !hasUnresolvedVtableSlot
-        ? "complete"
-        : "partial",
-    reason:
-      [
-        ...vtables.issues.map(formatIssue),
-        ...(truncated ? ["max_records_reached"] : []),
-        ...(hasUnresolvedVtableSlot
-          ? ["vtable_implementations_unresolved"]
-          : []),
-      ].join("; ") || null,
+      vtablesReasons.length > 0 ||
+      !vtables.exhaustive ||
+      truncated ||
+      hasUnresolvedVtableSlot
+        ? "partial"
+        : "complete",
+    reason: vtablesReasons.join("; ") || null,
     examined: vtables.examined,
     decoded: vtables.decoded,
   });
