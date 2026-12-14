@@ -340,6 +340,8 @@ export const staticPathResolutionContext = (
 interface StaticPathFact {
   readonly path: string;
   readonly base: "source-directory" | "literal-path" | "unknown";
+  /** Produced by an admitted path call, so relative text still names a file. */
+  readonly pathCall?: true;
 }
 
 /** Project path text only after its source-directory or literal base is proven. */
@@ -366,8 +368,10 @@ const staticPathFact = (
   const operands = concatenationOperands(node);
   if (operands !== undefined)
     return staticConcatenation(operands, pathIntrinsics);
-  if (t.isCallExpression(node) || t.isNewExpression(node))
-    return staticCallPath(node, pathIntrinsics);
+  if (t.isCallExpression(node) || t.isNewExpression(node)) {
+    const fact = staticCallPath(node, pathIntrinsics);
+    return fact === undefined ? undefined : { ...fact, pathCall: true };
+  }
   return undefined;
 };
 
@@ -433,7 +437,8 @@ const concatenationOperands = (
 /**
  * Concatenate inert text. A leading source directory contributes no text:
  * `__dirname + "/preload.js"` names a file inside it, while text without a
- * leading separator extends the directory's own name and stays unknown.
+ * leading separator extends the directory's own name and stays unknown. A
+ * leading path call keeps its context: `path.join("a", "b") + ".js"` is a file.
  */
 const staticConcatenation = (
   operands: readonly (string | t.Node)[],
@@ -444,17 +449,25 @@ const staticConcatenation = (
     typeof first !== "string" && isDirectoryPath(first, pathIntrinsics);
   let text = "";
   let literal = true;
-  for (const operand of anchored ? operands.slice(1) : operands) {
+  let pathCall = false;
+  const parts = anchored ? operands.slice(1) : operands;
+  for (const [index, operand] of parts.entries()) {
     const value: StaticPathFact | undefined =
       typeof operand === "string"
         ? { path: operand, base: "literal-path" }
         : staticPathFact(operand, pathIntrinsics);
     if (value === undefined) return undefined;
+    // Read with its text, so a constant spends the substitution bound once.
+    if (!anchored && index === 0) pathCall = value.pathCall === true;
     text += value.path;
     literal &&= value.base === "literal-path";
   }
   if (!anchored)
-    return { path: text, base: literal ? "literal-path" : "unknown" };
+    return {
+      path: text,
+      base: literal ? "literal-path" : "unknown",
+      ...(pathCall ? { pathCall } : {}),
+    };
   return text.startsWith("/")
     ? {
         path: posix.join(".", text),
@@ -673,7 +686,8 @@ const isFilesystemPathExpression = (
     const fact = staticConcatenation(operands, pathIntrinsics);
     return (
       fact?.base === "source-directory" ||
-      (fact?.base === "literal-path" && fact.path.startsWith("/"))
+      (fact?.base === "literal-path" &&
+        (fact.path.startsWith("/") || fact.pathCall === true))
     );
   }
   if (t.isCallExpression(node) || t.isNewExpression(node)) {

@@ -170,6 +170,27 @@ const pathValueExpressions = [
   ['`prefix${"/preload.js"}`', "prefix/preload.js", "module-specifier"],
   ['`prefix/${"preload.js"}`', "prefix/preload.js", "module-specifier"],
   ['`${""}/app/preload.js`', "/app/preload.js", "filesystem-expression"],
+  [
+    'path.join("workers", "worker") + ".js"',
+    "workers/worker.js",
+    "filesystem-expression",
+  ],
+  [
+    '`${path.join("workers", "worker")}.js`',
+    "workers/worker.js",
+    "filesystem-expression",
+  ],
+  [
+    'path.resolve("/app", "worker") + ".js"',
+    "/app/worker.js",
+    "filesystem-expression",
+  ],
+  ['"workers/" + "worker.js"', "workers/worker.js", "module-specifier"],
+  [
+    '"workers/" + path.join("pool", "worker.js")',
+    "workers/pool/worker.js",
+    "module-specifier",
+  ],
   ['"./preload.js" as const', "./preload.js", "module-specifier"],
   [
     'path.join(__dirname, "preload.js") as string',
@@ -390,6 +411,22 @@ describe("inert JavaScript path resolution", () => {
       }),
     ]);
   });
+});
+
+it("keeps a constant path call's filesystem context through concatenation", () => {
+  const analysis = analyzeCommonJsStaticFixture(`
+    import path from "node:path";
+    const { utilityProcess } = require("electron");
+    const worker = path.join("workers", "worker");
+    utilityProcess.fork(worker + ".js");
+  `);
+  expect(analysis.parse_error_count).toBe(0);
+  expect(analysis.electron.utility_processes).toMatchObject([
+    {
+      module_path: "workers/worker.js",
+      module_resolution_context: "filesystem-expression",
+    },
+  ]);
 });
 
 it.each([
