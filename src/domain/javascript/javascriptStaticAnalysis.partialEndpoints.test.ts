@@ -311,7 +311,7 @@ it("removes URL userinfo from absolute and scheme-relative targets alike", () =>
       undefined,
     ),
     expectedNetworkEndpoint(
-      "//api.example.test/events",
+      "/\\api.example.test/events",
       "call:EventSource",
       undefined,
     ),
@@ -587,5 +587,60 @@ it("keeps partial expression text that only resembles URL credentials", () => {
       mechanism: "call:fetch",
       resolution: "partial",
     },
+  ]);
+});
+
+it.each(["http", "https"])(
+  "preserves an explicit port and URL identity with a %s base",
+  (scheme) => {
+    const raw = "/\\fixture:placeholder@api.example.test:443/items?q=one#part";
+    const clean = "/\\api.example.test:443/items?q=one#part";
+    const exact = endpoints("fetch(" + JSON.stringify(raw) + ");");
+    expect(exact).toEqual([
+      expectedNetworkEndpoint(clean, "call:fetch", undefined),
+    ]);
+    const page = scheme + "://base.example.test/";
+    const intended = new URL(raw, page);
+    intended.username = "";
+    intended.password = "";
+    expect(new URL(exact[0]!.value, page).href).toBe(intended.href);
+    const partial = endpoints(
+      "fetch(choice ? " + JSON.stringify(raw) + " : dynamic);",
+    );
+    expect(partial).toEqual([
+      expectedNetworkEndpoint(
+        "choice ? " + JSON.stringify(clean) + " : dynamic",
+        "call:fetch",
+        "partial",
+      ),
+    ]);
+  },
+);
+
+it("keeps a credential-bearing reference unresolved when its raw span is unknown", () => {
+  const raw = "/\t/fixture:placeholder@api.example.test:443/items";
+  const literal = JSON.stringify(raw);
+  expect(endpoints("fetch(" + literal + ");")).toEqual([
+    expectedNetworkEndpoint("[redacted endpoint]", "call:fetch", "partial"),
+  ]);
+  expect(endpoints("fetch(choice ? " + literal + " : dynamic);")).toEqual([
+    expectedNetworkEndpoint(
+      'choice ? "[redacted endpoint]" : dynamic',
+      "call:fetch",
+      "partial",
+    ),
+  ]);
+});
+
+it("redacts a transport credential split after a mixed-separator authority", () => {
+  const prefix = JSON.stringify("/\\");
+  expect(
+    endpoints("fetch(" + prefix + ' + "fixture:placeholder@" + dynamic);'),
+  ).toEqual([
+    expectedNetworkEndpoint(
+      prefix + ' + "" + dynamic',
+      "call:fetch",
+      "partial",
+    ),
   ]);
 });

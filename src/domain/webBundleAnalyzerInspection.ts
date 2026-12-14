@@ -327,6 +327,7 @@ const addEndpointCandidate = (
   accumulator: AnalysisAccumulator,
 ): void => {
   const value = sanitizeEndpointCandidate(rawValue);
+  if (value === null) return;
   const detector = `call:${name}:unverified-network-receiver`;
   const key = compositeKey([
     "endpoint-candidate",
@@ -373,6 +374,15 @@ const addProvenRequestEndpoint = (
     });
     return;
   }
+  addUnresolvedEndpoint(script, accumulator, mechanism, node);
+};
+
+const addUnresolvedEndpoint = (
+  script: IncludedScript,
+  accumulator: AnalysisAccumulator,
+  mechanism: string,
+  node: t.Node,
+): void => {
   const site = location(script.script_key, node);
   addFindingOnce(
     accumulator,
@@ -402,6 +412,11 @@ const addFinding = (
   },
 ): void => {
   const value = sanitizeEndpointCandidate(rawValue);
+  if (value === null) {
+    if (collection === "endpoints")
+      addUnresolvedEndpoint(script, accumulator, mechanism, node);
+    return;
+  }
   const key = `finding\0${mechanism}\0${script.script_key}\0${value}`;
   addFindingOnce(accumulator, key, () =>
     accumulator[collection].push({

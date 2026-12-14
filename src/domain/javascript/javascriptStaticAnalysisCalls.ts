@@ -20,6 +20,7 @@ import {
   stripQueryAndFragment,
 } from "../artifactPathSyntax.js";
 import {
+  REDACTED_ENDPOINT_VALUE,
   removeTransportCredentials,
   sanitizeEndpointCandidate,
 } from "../browserObservation.js";
@@ -974,7 +975,7 @@ const urlTextPieces = (input: t.Node): UrlTextPiece[] => {
 };
 
 /** A literal that ends inside a URL authority, before any `@`. */
-const OPEN_AUTHORITY = /^(?:[a-z][a-z\d+.-]*:)?\/\/[^/?#\\@]*$/iu;
+const OPEN_AUTHORITY = /^((?:[a-z][a-z\d+.-]*:)?\/\/|[/\\]{2,})[^/?#\\@]*$/iu;
 
 /**
  * A literal that ends inside a URL authority, such as `"https://user:"`,
@@ -1012,8 +1013,8 @@ const removeSplitUserinfo = (
       open = undefined;
     }
     const current = redacted.get(piece!)!;
-    if (OPEN_AUTHORITY.test(current))
-      open = { index, from: current.indexOf("//") + "//".length };
+    const prefix = OPEN_AUTHORITY.exec(current)?.[1];
+    if (prefix !== undefined) open = { index, from: prefix.length };
   }
 };
 
@@ -1347,28 +1348,30 @@ export const addReference = (
 export const addEndpoint = (
   context: FindingContext,
   input: EndpointInput,
-): void =>
+): void => {
+  const sanitized =
+    input.resolution === "partial"
+      ? input.value
+      : sanitizeEndpointCandidate(input.value);
+  const value = sanitized ?? REDACTED_ENDPOINT_VALUE;
+  const resolution = sanitized === null ? "partial" : input.resolution;
   addLocatedFinding(context, {
     collection: context.accumulator.endpoints,
-    key: `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`,
+    key: `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${resolution ?? "exact"}\0${value}`,
     node: input.node,
     value: {
       kind: input.kind,
-      value:
-        input.resolution === "partial"
-          ? input.value
-          : sanitizeEndpointCandidate(input.value),
+      value,
       mechanism: input.mechanism,
       ...(input.interpretation === undefined
         ? {}
         : { interpretation: input.interpretation }),
-      ...(input.resolution === undefined
-        ? {}
-        : { resolution: input.resolution }),
+      ...(resolution === undefined ? {} : { resolution }),
       module_key: null,
       location: range(input.node),
     },
   });
+};
 
 export const addSourceMapDirectives = (
   source: string,

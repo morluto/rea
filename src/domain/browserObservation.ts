@@ -348,15 +348,10 @@ export const sanitizeBrowserUrl = (value: string): SanitizedBrowserUrl => {
       };
 };
 
-const removeUrlUserInfo = (
-  value: string,
-  parsed: URL,
-  // The scheme a placeholder base supplied; a scheme-relative value omits it.
-  omittedScheme = "",
-): string => {
+const removeUrlUserInfo = (value: string, parsed: URL): string => {
   const { credentials } = parseRecordedTransportUrl(value);
   return credentials === null || credentials === "ambiguous"
-    ? credentialFreeHref(parsed).slice(omittedScheme.length)
+    ? credentialFreeHref(parsed)
     : `${value.slice(0, credentials.start)}${value.slice(credentials.end)}`;
 };
 
@@ -385,33 +380,20 @@ export const browserUrlTargetIdentity = (
     : unknownTarget("not-observed");
 };
 
-/**
- * Normalize endpoint candidates without discarding local query or fragment
- * data. A page resolves a scheme-relative target against its own http(s) base,
- * which supplies only the scheme, so the target's userinfo is removed as well;
- * the placeholder base only recognizes it.
- */
-export const sanitizeEndpointCandidate = (value: string): string => {
-  const observation = observeBrowserUrl(value);
-  if (observation.kind === "parsed") return observation.sanitized.url;
-  const resolved = URL.parse(value, "https://rea.invalid");
-  return resolved === null ||
-    (resolved.username === "" && resolved.password === "")
-    ? value
-    : removeUrlUserInfo(value, resolved, resolved.protocol);
+/** A safe display value when the recorded endpoint cannot be recovered exactly. */
+export const REDACTED_ENDPOINT_VALUE = "[redacted endpoint]";
+
+/** Redact only transport userinfo. Null means a safe exact spelling is unknown. */
+export const sanitizeEndpointCandidate = (value: string): string | null => {
+  if (!value.includes("@")) return value;
+  const { credentials } = parseRecordedTransportUrl(value);
+  if (credentials === null) return value;
+  if (credentials !== "ambiguous")
+    return value.slice(0, credentials.start) + value.slice(credentials.end);
+  const absolute = URL.parse(value);
+  return absolute === null ? null : credentialFreeHref(absolute);
 };
 
-/**
- * Remove URL userinfo from text that opens with a URL authority. A fragment
- * such as `https://user:secret@`, the start of a URL whose host comes later,
- * is not yet a URL that `sanitizeBrowserUrl` can parse.
- */
-export const removeTransportCredentials = (text: string): string => {
-  // Userinfo ends at an `@`; skip the URL parse for the many texts without one.
-  if (!text.includes("@")) return text;
-  const { credentials } = parseRecordedTransportUrl(text);
-  if (credentials === null) return text;
-  return credentials === "ambiguous"
-    ? sanitizeBrowserUrl(text).url
-    : `${text.slice(0, credentials.start)}${text.slice(credentials.end)}`;
-};
+/** Keep a partial expression's literal safe even if its URL is unresolved. */
+export const removeTransportCredentials = (text: string): string =>
+  sanitizeEndpointCandidate(text) ?? REDACTED_ENDPOINT_VALUE;
