@@ -230,9 +230,11 @@ const unparsedMemberSchema = z.strictObject({
     "expansion_budget",
     "not_utf8",
     "malformed_xml",
+    "unsupported_xml",
     "xml_depth_limit",
     "nested_archive",
   ]),
+  detail: z.string().exactOptional(),
 });
 
 const contentSchema = z.strictObject({

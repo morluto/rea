@@ -19,6 +19,7 @@ import {
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
@@ -78,6 +79,8 @@ export const ROKU_LIMITATIONS = {
     `Member ${JSON.stringify(path)} was not parsed because the package's ${String(maximum)}-byte total decode budget was spent.`,
   notUtf8: (path: string): string =>
     `Member ${JSON.stringify(path)} is not valid UTF-8 text and was not parsed.`,
+  unsupportedXml: (path: string, detail: string): string =>
+    `SceneGraph member ${JSON.stringify(path)} was not parsed: ${detail}.`,
   malformedXml: (path: string): string =>
     `SceneGraph member ${JSON.stringify(path)} is not well-formed XML and was not parsed.`,
   xmlDepthLimit: (path: string): string =>
@@ -180,7 +183,11 @@ export const resolveRokuScriptUri = (
 
 type ComponentParse =
   | { readonly component: Component }
-  | { readonly reason: Unparsed["reason"] }
+  | {
+      readonly reason: Unparsed["reason"];
+      readonly detail?: string;
+      readonly limitation: string;
+    }
   | { readonly limitation: string };
 
 const parseComponent = (
@@ -196,13 +203,29 @@ const parseComponent = (
     maximumNodes,
     lineEndings: "normalize",
   });
-  if (!parsed.ok)
-    return {
-      reason:
-        parsed.error.kind === "limit" ? "xml_depth_limit" : "malformed_xml",
-    };
+  if (!parsed.ok) {
+    if (parsed.error.kind === "unsupported")
+      return {
+        reason: "unsupported_xml",
+        detail: parsed.error.message,
+        limitation: ROKU_LIMITATIONS.unsupportedXml(path, parsed.error.message),
+      };
+    return parsed.error.kind === "limit"
+      ? {
+          reason: "xml_depth_limit",
+          limitation: ROKU_LIMITATIONS.xmlDepthLimit(path),
+        }
+      : {
+          reason: "malformed_xml",
+          limitation: ROKU_LIMITATIONS.malformedXml(path),
+        };
+  }
   const root = parsed.value.documentElement;
-  if (!isXmlElement(root)) return { reason: "malformed_xml" };
+  if (!isXmlElement(root))
+    return {
+      reason: "malformed_xml",
+      limitation: ROKU_LIMITATIONS.malformedXml(path),
+    };
   if (root.localName !== "component")
     return { limitation: ROKU_LIMITATIONS.notComponent(path, root.tagName) };
   const name = xmlTrimmedAttribute(root, "name");
@@ -325,7 +348,10 @@ export const parseRokuPackage = async (
       ROKU_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (Roku developer package). A signed .pkg is encrypted and is not decoded by this workflow.",
     );
-  const reader = new ZipReader(new Uint8ArrayReader(bytes), ZIP_READER_OPTIONS);
+  const reader = new ZipReader(
+    new Zip64TailReader(new Uint8ArrayReader(bytes)),
+    ZIP_READER_OPTIONS,
+  );
   const limitations: string[] = [
     ROKU_LIMITATIONS.noExecution,
     ROKU_LIMITATIONS.staticIndex,
@@ -435,11 +461,17 @@ export const parseRokuPackage = async (
       file: InventoriedMember,
       reason: Unparsed["reason"],
       limitation?: string,
+      detail?: string,
     ) => {
       const key = `${file.path}\u0000${reason}`;
       if (reported.has(key)) return;
       reported.add(key);
-      budget.append(unparsed, { path: file.path, kind: file.kind, reason });
+      budget.append(unparsed, {
+        path: file.path,
+        kind: file.kind,
+        reason,
+        ...(detail === undefined ? {} : { detail }),
+      });
       if (limitation !== undefined) budget.append(limitations, limitation);
     };
     const readable = (file: InventoriedMember): boolean => {
@@ -582,13 +614,7 @@ export const parseRokuPackage = async (
         budget,
       );
       if ("reason" in parsed)
-        refuse(
-          file,
-          parsed.reason,
-          parsed.reason === "xml_depth_limit"
-            ? ROKU_LIMITATIONS.xmlDepthLimit(file.path)
-            : ROKU_LIMITATIONS.malformedXml(file.path),
-        );
+        refuse(file, parsed.reason, parsed.limitation, parsed.detail);
       else if ("limitation" in parsed)
         budget.append(limitations, parsed.limitation);
       else {

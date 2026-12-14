@@ -616,3 +616,55 @@ it("uses the XML owner's line positions for CRLF comments", async () => {
   );
   expect(report.components).toMatchObject([{ name: "BaseScene", line: 4 }]);
 });
+
+import { optionalZip64Archive } from "../../tests/fixtures/optionalZip64.js";
+
+it.each([75, 76, 77])(
+  "reads optional ZIP64 tails at first-record length %s",
+  async (firstRecordBytes) => {
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    await addText(writer, "manifest", "title=ZIP64 Channel\n");
+    await addText(writer, "source/main.brs", "sub Main()\nend sub\n");
+    const bytes = await writer.close();
+    for (const extensionBytes of [0, 6]) {
+      const wrapped = optionalZip64Archive(bytes, {
+        firstRecordBytes,
+        extensionBytes,
+        comment: Buffer.from("channel"),
+      });
+      const report = await parse(wrapped.bytes);
+      expect(report.identity.title).toBe("ZIP64 Channel");
+      expect(report.unparsed_members).toEqual([]);
+    }
+  },
+);
+
+it("preserves unsupported XML separately from malformed XML", async () => {
+  const report = await parse(
+    await rokuPackageFixture({
+      "components/Unsupported.xml":
+        '<!DOCTYPE component><component name="Unsupported"/>',
+      "components/Broken.xml": "<component",
+    }),
+  );
+  expect(report.unparsed_members).toContainEqual({
+    path: "components/Unsupported.xml",
+    kind: "scenegraph_xml",
+    reason: "unsupported_xml",
+    detail: "XML document types are unsupported",
+  });
+  expect(report.unparsed_members).toContainEqual({
+    path: "components/Broken.xml",
+    kind: "scenegraph_xml",
+    reason: "malformed_xml",
+  });
+  expect(report.limitations).toContain(
+    ROKU_LIMITATIONS.unsupportedXml(
+      "components/Unsupported.xml",
+      "XML document types are unsupported",
+    ),
+  );
+  expect(report.limitations).not.toContain(
+    ROKU_LIMITATIONS.malformedXml("components/Unsupported.xml"),
+  );
+});

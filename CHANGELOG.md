@@ -4,7 +4,7 @@
 
 ### Added
 
-- Inspect Roku developer package ZIPs offline: manifest identity, SceneGraph components and BrightScript declarations, with configurable report budgets and complete retained facts. [#17064](https://github.com/morluto/rea/pull/17064). Thanks @anant8140.
+- Inspect Roku developer package ZIPs offline: manifest identity, SceneGraph components and BrightScript declarations, with configurable report budgets and complete retained facts. [#17064](https://github.com/morluto/rea/pull/17064). Thanks @anant8140. Accept consistent optional ZIP64 tails and preserve unsupported XML reasons separately from malformed documents.
 
 ### Features
 
