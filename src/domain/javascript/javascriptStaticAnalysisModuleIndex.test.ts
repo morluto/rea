@@ -392,6 +392,29 @@ it.each([
     '__webpack_require__.x = () => __webpack_require__(17), Reflect.set(__webpack_require__, "x", () => {}), __webpack_require__.x();',
     false,
   ],
+  [
+    "a startup wrapper that never reaches its delegation",
+    `${webpackStartupFunction}
+    (() => {
+      var next = __webpack_require__.x;
+      __webpack_require__.x = () => { if (false) return next(); };
+    })();
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a dispatch statement after the bootstrap has returned",
+    `${webpackStartupFunction}
+    return;
+    __webpack_require__.x();`,
+    false,
+  ],
+  [
+    "a startup function dispatched as the bootstrap return value",
+    `${webpackStartupFunction}
+    return __webpack_require__.x();`,
+    true,
+  ],
   ["registration without a drain", queuedWebpackEntry, false],
   ["a startup function without dispatch", webpackStartupFunction, false],
   [

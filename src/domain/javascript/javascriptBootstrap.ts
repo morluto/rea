@@ -129,6 +129,8 @@ function* startupStatementValues(
   } else if (t.isVariableDeclaration(statement)) {
     for (const { init } of statement.declarations)
       if (init != null) yield* startupExpressionValues(init);
+  } else if (t.isReturnStatement(statement) && statement.argument != null) {
+    yield* startupExpressionValues(statement.argument);
   }
 }
 
@@ -183,28 +185,34 @@ const delegatesToStartup = (
     t.isCallExpression(node) &&
     (startupMemberBinding(node.callee, "e", state) === binding ||
       isUnmodifiedGlobalReference(node.callee, state, ["Promise", "all"]));
-  let delegates = false;
-  traverseJavaScriptAst(value.body, {
-    enter: (node, _parent, ancestors) => {
-      if (
-        !t.isCallExpression(node) ||
-        ancestors().some((ancestor) => t.isFunction(ancestor))
-      )
-        return;
-      const callee = node.callee;
-      if (
-        previous(callee) ||
-        (node.arguments.length === 1 &&
-          previous(node.arguments[0]) &&
-          t.isMemberExpression(callee) &&
-          semanticStaticPropertyKey(callee.property, callee.computed) ===
-            "then" &&
-          loadsChunks(callee.object))
-      )
-        delegates = true;
-    },
-  });
-  return delegates;
+  const invokesPrevious = (node: t.Expression): boolean => {
+    if (!t.isCallExpression(node)) return false;
+    const callee = node.callee;
+    return (
+      previous(callee) ||
+      (node.arguments.length === 1 &&
+        previous(node.arguments[0]) &&
+        t.isMemberExpression(callee) &&
+        semanticStaticPropertyKey(callee.property, callee.computed) ===
+          "then" &&
+        loadsChunks(callee.object))
+    );
+  };
+  if (!t.isBlockStatement(value.body))
+    return [...startupExpressionValues(value.body)].some(invokesPrevious);
+  for (const statement of value.body.body) {
+    if (t.isEmptyStatement(statement)) continue;
+    if (
+      !t.isExpressionStatement(statement) &&
+      !t.isVariableDeclaration(statement) &&
+      !t.isReturnStatement(statement)
+    )
+      return false;
+    if ([...startupStatementValues(statement)].some(invokesPrevious))
+      return true;
+    if (t.isReturnStatement(statement)) return false;
+  }
+  return false;
 };
 
 /** A bootstrap loader's bindings and the writes that may select its members. */
@@ -270,11 +278,14 @@ const hasStartupDispatch = (
   };
   // A minifier can join the registration and dispatch in one statement.
   // Later statements may install helpers or queue other startup entries.
-  const dispatched =
-    hasDispatch(values.slice(wrapperIndex + 1)) ||
-    block.body
-      .slice(index + 1)
-      .some((later) => hasDispatch(startupStatementValues(later)));
+  let dispatched = hasDispatch(values.slice(wrapperIndex + 1));
+  if (!dispatched && !t.isReturnStatement(statement)) {
+    for (const later of block.body.slice(index + 1)) {
+      dispatched = hasDispatch(startupStatementValues(later));
+      if (dispatched || t.isReturnStatement(later) || t.isThrowStatement(later))
+        break;
+    }
+  }
   return (
     dispatched &&
     keepsStartupMember(
