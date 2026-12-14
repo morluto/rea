@@ -84,6 +84,10 @@ it("keeps a typed carrier's kind and shared facts when refreshing diagnostics", 
   expect(refreshed.cleanupFailure).toBe(cleanup);
   expect(refreshed.cleanupIncomplete).toBe(true);
   releaseOwnedCleanup(cleanup);
+
+  const settled = refreshed.withDiagnostics({ stage: "settled" });
+  expect(settled.cleanup).toEqual(original.cleanup);
+  expect(settled.cleanupIncomplete).toBe(false);
 });
 
 it.each(["decompile_failed", "future_remote_failure"])(

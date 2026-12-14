@@ -230,6 +230,8 @@ export class GhidraSessionError extends ProviderOwnedAnalysisError {
             diagnostics: Readonly<Record<string, JsonValue>>,
             options: GhidraSessionErrorOptions,
           ) => GhidraSessionError)(message, diagnostics, options);
+    if (this.cleanup !== undefined && !this.cleanupIncomplete)
+      copied.markCleanupIncomplete(false);
     // A diagnostic refresh is not a new failure. Secondary facts recorded
     // on this error, such as a manifest read that failed without owning
     // cleanup, stay with the copy.
