@@ -87,8 +87,8 @@ it("cancels a pending listen when another abort listener stops propagation", asy
     return server;
   }) as Server["listen"];
 
+  const pending = listenHttpServer(server, "127.0.0.1", 0, controller.signal);
   try {
-    const pending = listenHttpServer(server, "127.0.0.1", 0, controller.signal);
     const startupSignal = await listenStarted.reached(
       pending,
       "HTTP server listen",
@@ -102,6 +102,9 @@ it("cancels a pending listen when another abort listener stops propagation", asy
     expect(closeAllConnectionsSpy).toHaveBeenCalledTimes(1);
     expect(getEventListeners(controller.signal, "abort")).toEqual([]);
   } finally {
+    // Release the fake startup even when an earlier assertion fails.
+    server.emit("listening");
+    await pending.catch(() => {});
     closeAllConnectionsSpy.mockRestore();
     closeSpy.mockRestore();
   }
