@@ -30,6 +30,8 @@ import { z } from "zod";
 import { registerContractCommand } from "../../../src/cli/contractCommand.js";
 import { registerManagedCommands } from "../../../src/cli/managedCommands.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
+import { deadlineParameterLimit } from "../../../src/domain/analysisResourceLimits.js";
+import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { silentLogger } from "../../../src/logger.js";
 
 /** These managed commands inspect one target; none composes Evidence. */
@@ -537,16 +539,31 @@ describe("logger classification handoff", () => {
         "Missing fixture output",
       );
       const cli = createCommandCli(output);
+      const document = {
+        ...sourceError,
+        details: {
+          partial_observation: {
+            operation: "inspect_fixture",
+            limit: deadlineParameterLimit("worker_timeout_ms", 5, 1_000),
+          },
+        },
+      };
       registerContractCommand(
         cli,
         silentLogger,
-        { name: "inspect_fixture", inputSchema: z.strictObject({}) },
+        {
+          name: "inspect_fixture",
+          inputSchema: z.strictObject({
+            worker_timeout_ms: z.number().int().optional(),
+          }),
+          outputSchema: z.looseObject({
+            limit: analysisParameterLimitSchema.optional(),
+          }),
+        },
         { command: "inspect-fixture", description: "Inspect a fixture" },
         async () =>
           cliOutcomeFromResult(
-            ok
-              ? { ok: true, value: sourceError }
-              : { ok: false, error: sourceError },
+            ok ? { ok: true, value: document } : { ok: false, error: document },
           ),
       );
       const previous = process.exitCode;
@@ -554,10 +571,14 @@ describe("logger classification handoff", () => {
         process.exitCode = 0;
         await cli.serve(argv, { stdout: () => undefined });
         expect(process.exitCode).toBe(ok ? 0 : 1);
-        expect(JSON.parse(readText())).toMatchObject(
-          ok
-            ? { ok: true, data: sourceError }
-            : { ok: false, error: sourceError },
+        const envelope = JSON.parse(readText());
+        expect(envelope).toMatchObject(
+          ok ? { ok: true, data: document } : { ok: false, error: document },
+        );
+        // Only the failed invocation owns partial Evidence. On success the
+        // same nested fields are captured data, not recorded CLI controls.
+        expect(envelope.meta.cli_controls).toEqual(
+          ok ? undefined : { worker_timeout_ms: "--worker-timeout-ms" },
         );
       } finally {
         process.exitCode = previous;

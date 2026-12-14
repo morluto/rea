@@ -171,12 +171,14 @@ export const projectCliResult = (
   // recorded controls, has no control to render.
   if (outputSchema !== undefined && Object.keys(binding.flags).length > 0)
     recordCliResultControls(() =>
-      // A wrapped delivery recorded its complete Evidence, which the
-      // contract's output schema describes; so does a failure's partial
-      // Evidence of the same operation.
+      // Prefer the complete delivered Evidence. A typed success can contain
+      // captured partial_observation fields unrelated to this invocation.
       cliResultControlsIn(
         cliDeliveredEvidence() ??
-          failurePartialObservation(output, binding.operation) ??
+          failurePartialObservation(
+            result instanceof CliOutcome ? result.failurePayload : output,
+            binding.operation,
+          ) ??
           output,
         outputSchema,
         binding,
