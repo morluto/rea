@@ -391,3 +391,104 @@ cliTest(
     }
   },
 );
+
+cliTest(
+  "preserves LinkInfo namespace semantics through CLI and stdio MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-shortcut-namespace-cli-");
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    for (const unicode of [false, true]) {
+      for (const [base, expected] of [
+        ["C:\\café", ".exe"],
+        ["\\\\?\\C:\\café", null],
+      ] as const) {
+        const path = join(
+          root,
+          `${unicode}-${expected === null ? "verbatim" : "win32"}.lnk`,
+        );
+        const bytes = windowsShortcutBytes({
+          unicode,
+          idList: null,
+          relativePath: "",
+          iconLocation: "",
+          extraData: [],
+          linkInfo: {
+            unicode,
+            localBasePath: base,
+            commonPathSuffix: "app.exe.",
+          },
+        });
+        await writeFile(path, bytes);
+        const result = await cli.run({
+          arguments: ["inspect-windows-shortcut", path, "--json"],
+        });
+        expect(result.exitCode, result.stderr).toBe(0);
+        const response = await call("inspect_windows_shortcut", { path });
+        expect(response.isError, JSON.stringify(response.content)).not.toBe(
+          true,
+        );
+        for (const value of [result.json, response.structuredContent]) {
+          const { normalized_result: report } =
+            shortcutContract.outputSchema.parse(value);
+          expect(report.artifact.sha256).toBe(
+            createHash("sha256").update(bytes).digest("hex"),
+          );
+          expect(
+            report.link_info?.local_base_path_unicode ??
+              report.link_info?.local_base_path,
+          ).toBe(base);
+          expect(
+            report.link_info?.common_path_suffix_unicode ??
+              report.link_info?.common_path_suffix,
+          ).toBe("app.exe.");
+          expect(report.observations).toContainEqual({
+            kind: "target_extension",
+            evidence_kind: "derived",
+            extension: expected,
+          });
+        }
+        expect((await readFile(path)).equals(bytes)).toBe(true);
+      }
+    }
+  },
+);
+
+cliTest(
+  "keeps ambiguous drive-prefixed target extensions unknown through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-shortcut-ambiguous-cli-");
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    for (const [index, relativePath] of [
+      "C:Tools\\app.exe ",
+      "C:/Tools/app.exe ",
+    ].entries()) {
+      const path = join(root, `drive-${index}.lnk`);
+      const bytes = windowsShortcutBytes({
+        idList: null,
+        linkInfo: null,
+        relativePath,
+        iconLocation: "",
+        extraData: [],
+      });
+      await writeFile(path, bytes);
+      const result = await cli.run({
+        arguments: ["inspect-windows-shortcut", path, "--json"],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      const response = await call("inspect_windows_shortcut", { path });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      for (const value of [result.json, response.structuredContent]) {
+        const { normalized_result: report } =
+          shortcutContract.outputSchema.parse(value);
+        expect(report.string_data.relative_path?.value).toBe(relativePath);
+        expect(report.observations).toContainEqual({
+          kind: "target_extension",
+          evidence_kind: "derived",
+          extension: null,
+        });
+      }
+    }
+  },
+);
