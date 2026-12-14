@@ -85,23 +85,31 @@ const tizenInput = inspectTizenPackageInputSchema.parse({ path: "/app.wgt" });
 const webosInput = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
 
 describe("TV package archive fixtures", () => {
-  it("reads a WGT with a consistent optional ZIP64 tail", async () => {
-    const bytes = await zipFixture([
-      ["config.xml", '<widget id="zip64.app"/>'],
-    ]);
-    const result = await parseTizenPackage(
-      optionalZip64Archive(bytes).bytes,
-      tizenInput,
-    );
-    expect(result.config_xml).toMatchObject({
-      well_formed: true,
-      widget_id: "zip64.app",
-    });
-    expect(result.coverage).toMatchObject({
-      total_entries: 1,
-      truncated: false,
-    });
-  });
+  it.each([75, 76, 77])(
+    "reads a WGT with an optional ZIP64 tail and a %i-byte first directory record",
+    async (firstRecordBytes) => {
+      const bytes = await zipFixture([
+        ["config.xml", '<widget id="zip64.app"/>'],
+        ["index.html", "content"],
+      ]);
+      const result = await parseTizenPackage(
+        optionalZip64Archive(bytes, { firstRecordBytes }).bytes,
+        tizenInput,
+      );
+      expect(result.config_xml).toMatchObject({
+        well_formed: true,
+        widget_id: "zip64.app",
+      });
+      expect(result.coverage).toMatchObject({
+        total_entries: 2,
+        truncated: false,
+      });
+      expect(result.contents.map(({ path }) => path)).toEqual([
+        "config.xml",
+        "index.html",
+      ]);
+    },
+  );
 
   it("decodes legacy ZIP member names through the shared directory reader", async () => {
     const bytes = rewriteZipMemberName(
@@ -122,7 +130,7 @@ describe("TV package archive fixtures", () => {
         ),
         tizenInput,
       ),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/ZIP filename is not valid UTF-8/u);
   });
 
   it.each(["config.xml", "author-signature.xml", "signature1.xml"])(
