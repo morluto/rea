@@ -1,3 +1,4 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { getEventListeners } from "node:events";
 import { expect, it, vi } from "vitest";
 import { PendingOperations } from "./PendingOperations.js";
@@ -97,4 +98,26 @@ it("returns a rejected promise when an already-aborted wait cannot project cance
   ).rejects.toBe(failure);
   expect(pending.size).toBe(0);
   expect(getEventListeners(signal, "abort")).toHaveLength(0);
+});
+
+it("rejects invalid delays before registering a pending reply", async () => {
+  const pending = new PendingOperations<number, string>();
+  const owner = new AbortController();
+  const wait = (timeoutMs: number) =>
+    pending.wait(1, {
+      signal: owner.signal,
+      cancelledValue: () => "cancelled",
+      timeoutMs,
+      timeoutValue: () => "timeout",
+    });
+  for (const delay of [MAX_NODE_TIMER_DELAY_MS + 1, Infinity, NaN, -1]) {
+    expect(() => wait(delay)).toThrow(RangeError);
+    expect(pending.size).toBe(0);
+    expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
+  }
+  for (const delay of [0, MAX_NODE_TIMER_DELAY_MS]) {
+    const reply = wait(delay);
+    pending.settle(1, "ok");
+    expect(await reply).toBe("ok");
+  }
 });

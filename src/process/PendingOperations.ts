@@ -1,3 +1,4 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
 
 /** Timeout and cancellation projections for one correlated operation. */
@@ -42,6 +43,14 @@ export class PendingOperations<Key, Value> {
       throw new ProcessAdmissionError("duplicate_key");
     if (options.signal?.aborted === true)
       return new Promise((resolve) => resolve(options.cancelledValue()));
+
+    if (
+      options.timeoutMs !== undefined &&
+      (!Number.isFinite(options.timeoutMs) ||
+        options.timeoutMs < 0 ||
+        options.timeoutMs > MAX_NODE_TIMER_DELAY_MS)
+    )
+      throw new RangeError("Pending operation timeout is outside the timer range");
 
     return new Promise((resolve, reject) => {
       const onAbort =
