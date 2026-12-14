@@ -98,6 +98,8 @@ const retainWorkspace = (message, options) => {
 };
 const runtime = join(workspace, "runtime");
 await mkdir(runtime);
+const checkpointDirectory = join(workspace, "ghidra-checkpoints");
+await mkdir(checkpointDirectory);
 const env = {
   PATH: process.env.PATH ?? "/usr/bin:/bin",
   TMPDIR: runtime,
@@ -118,7 +120,7 @@ const { untilInterrupted } = commandInterruption;
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [entrypoint, "mcp"],
-  env,
+  env: { ...env, REA_GHIDRA_CHECKPOINT_DIR: checkpointDirectory },
   stderr: "pipe",
 });
 const client = new Client({ name: "rea-real-xtensa-proof", version: "1" });
@@ -622,21 +624,9 @@ try {
     signature: "int __stdcall rea_xtensa_call0_leaf(int value);",
   });
   assert.equal(edited.annotations.calling_convention, "__stdcall");
-  const call0SnapshotPath = join(workspace, "xtensa-call0.snapshot.json");
-  const call0Saved = await call("close_binary", {
-    snapshot_path: call0SnapshotPath,
-  });
-  assert.ok(call0Saved.evidence_records > 0);
-  const call0Snapshot = parseAnalysisSnapshot(
-    JSON.parse(await readFile(call0SnapshotPath, "utf8")),
-  );
-  assert.equal(call0Snapshot.target.identity.sha256, call0Fixture.sha256);
-  assertProfile(call0Snapshot.binding.analysis_profile, "call0");
-  for (const record of call0Snapshot.evidence_bundle.records)
-    assertEvidence(parseEvidence(record), call0Fixture.sha256, "call0");
-  await open(call0Fixture.path, call0Fixture.sha256, "call0", {
-    snapshot_path: call0SnapshotPath,
-  });
+  // Metadata edits persist in the Program checkpoint, not an immutable analysis snapshot.
+  await call("close_binary");
+  await open(call0Fixture.path, call0Fixture.sha256, "call0");
   assert.deepEqual(await functionDefinition(callbackId), callbackBefore);
   assert.deepEqual(await functionDefinition(explicitId), explicitBefore);
   assert.deepEqual(await functionDefinition(memberId), memberBefore);

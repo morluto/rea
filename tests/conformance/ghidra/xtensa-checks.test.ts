@@ -636,3 +636,20 @@ it("honors XOR precedence and accepts equivalent grouped addition", () => {
     ),
   ).toBe("folded");
 });
+
+it("rejects a call result that overwrites the input needed after the call", () => {
+  expect(() =>
+    assertXtensaCall0CFixturePseudocode(
+      CALL0_C_ENTRY.replace("uint uVar1;", "").replaceAll("uVar1", "value"),
+      CALL0_C_SCALE,
+      XTENSA_CALL0_C_FIXTURE_VALUES,
+    ),
+  ).toThrow(/must preserve its input/u);
+  expect(() =>
+    assertXtensaCall0CFixturePseudocode(
+      CALL0_C_ENTRY,
+      CALL0_C_SCALE,
+      XTENSA_CALL0_C_FIXTURE_VALUES,
+    ),
+  ).not.toThrow();
+});

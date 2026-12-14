@@ -618,6 +618,11 @@ export function assertXtensaCall0CFixturePseudocode(entry, scale, values) {
   const name = "rea_xtensa_call0_c_entry";
   const call = singleCall(entry, name, "rea_xtensa_call0_c_scale");
   const [parameter] = call.parameters;
+  assert.notEqual(
+    call.result,
+    parameter,
+    `${name} must preserve its input while assigning the call result: ${entry}`,
+  );
   const mask = BigInt(values.mask);
   assert.ok(
     call.args.length === 2 &&
