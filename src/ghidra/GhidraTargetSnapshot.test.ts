@@ -130,11 +130,13 @@ const createThinMachO = (
   cpuType: number,
   cpuSubtype: number,
   payload: Buffer,
+  bigEndian = false,
 ): Buffer => {
   const header = Buffer.alloc(12);
-  header.writeUInt32LE(0xfeedfacf, 0);
-  header.writeUInt32LE(cpuType, 4);
-  header.writeUInt32LE(cpuSubtype, 8);
+  const write = bigEndian ? header.writeUInt32BE : header.writeUInt32LE;
+  write.call(header, 0xfeedfacf, 0);
+  write.call(header, cpuType, 4);
+  write.call(header, cpuSubtype, 8);
   return Buffer.concat([header, payload]);
 };
 
@@ -483,32 +485,35 @@ it("refuses to continue without the companion when the staged bundle removal fai
   }
 });
 
-it("commits only the admitted universal slice's companion DWARF", async () => {
-  const { targetPath, armSlice } = await universalFixture();
-  const armDwarf = Buffer.from("arm64 dwarf companion bytes");
-  await writeCompanionAt(
-    targetPath,
-    createFatMachO([
-      { cpuType: CPU_TYPE_ARM64, cpuSubtype: 0, payload: armDwarf },
-      {
-        cpuType: CPU_TYPE_X86_64,
-        cpuSubtype: 3,
-        payload: Buffer.from("x86_64 dwarf companion bytes"),
-      },
-    ]).bytes,
-  );
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      ghidraCompanionDsymDigest(targetPath, resources, undefined, {
-        offset: armSlice.offset,
-        size: armSlice.size,
-      }),
-    ).resolves.toBe(sha256Of(armDwarf));
-  } finally {
-    await resources.retryCleanup();
-  }
-});
+it.each([2, 65])(
+  "commits the admitted companion slice from a %i-entry FAT table",
+  async (count) => {
+    const { targetPath, armSlice } = await universalFixture();
+    const armDwarf = Buffer.from("arm64 dwarf companion bytes");
+    await writeCompanionAt(
+      targetPath,
+      createFatMachO([
+        ...Array.from({ length: count - 1 }, (_, cpuSubtype) => ({
+          cpuType: CPU_TYPE_X86_64,
+          cpuSubtype,
+          payload: Buffer.from("x86_64 dwarf companion bytes"),
+        })),
+        { cpuType: CPU_TYPE_ARM64, cpuSubtype: 0, payload: armDwarf },
+      ]).bytes,
+    );
+    const resources = new ArtifactResourceScope();
+    try {
+      await expect(
+        ghidraCompanionDsymDigest(targetPath, resources, undefined, {
+          offset: armSlice.offset,
+          size: armSlice.size,
+        }),
+      ).resolves.toBe(sha256Of(armDwarf));
+    } finally {
+      await resources.retryCleanup();
+    }
+  },
+);
 
 it("stages only the admitted universal slice's companion DWARF", async () => {
   const { runtime, target, targetPath, armSlice } = await universalFixture();
@@ -609,26 +614,30 @@ it("keeps unknown-symbol semantics when the universal companion has no matching 
   );
 });
 
-it("accepts a thin companion whose CPU identity matches the admitted slice", async () => {
-  const { targetPath, armSlice } = await universalFixture();
-  const dwarfBytes = createThinMachO(
-    CPU_TYPE_ARM64,
-    0,
-    Buffer.from("thin arm64 dwarf companion bytes"),
-  );
-  await writeCompanionAt(targetPath, dwarfBytes);
-  const resources = new ArtifactResourceScope();
-  try {
-    await expect(
-      ghidraCompanionDsymDigest(targetPath, resources, undefined, {
-        offset: armSlice.offset,
-        size: armSlice.size,
-      }),
-    ).resolves.toBe(sha256Of(dwarfBytes));
-  } finally {
-    await resources.retryCleanup();
-  }
-});
+it.each([false, true])(
+  "accepts a matching thin companion with big-endian header %s",
+  async (bigEndian) => {
+    const { targetPath, armSlice } = await universalFixture();
+    const dwarfBytes = createThinMachO(
+      CPU_TYPE_ARM64,
+      0,
+      Buffer.from("thin arm64 dwarf companion bytes"),
+      bigEndian,
+    );
+    await writeCompanionAt(targetPath, dwarfBytes);
+    const resources = new ArtifactResourceScope();
+    try {
+      await expect(
+        ghidraCompanionDsymDigest(targetPath, resources, undefined, {
+          offset: armSlice.offset,
+          size: armSlice.size,
+        }),
+      ).resolves.toBe(sha256Of(dwarfBytes));
+    } finally {
+      await resources.retryCleanup();
+    }
+  },
+);
 
 it("rejects a thin companion whose CPU identity differs from the admitted slice", async () => {
   const { targetPath, armSlice } = await universalFixture();

@@ -11,7 +11,11 @@ import {
   type ArtifactResourceScope,
 } from "../resources/index.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
-import { BinaryReader } from "../domain/binaryContainer.js";
+import {
+  FAT_SLICE_HEADER_PREFIX_BYTES,
+  readFatContainerHeader,
+  readMachoHeaderPrefixFacts,
+} from "../domain/apple/machoContainer.js";
 import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
 
 /** DWARF member inside a caller-selected sibling dSYM bundle. */
@@ -36,84 +40,30 @@ export const companionCancelled = (cause: unknown): boolean =>
 export const companionCleanupFailure = (cause: unknown): boolean =>
   cause instanceof ArtifactFileCleanupFailure;
 
-interface MachOFatSlice {
-  readonly cpuType: number;
-  readonly cpuSubtype: number;
-  readonly offset: number;
-  readonly size: number;
-}
+/** One measured Mach-O prefix, with container ranges validated by the shared reader. */
+const readMachOLayout = async (file: FileHandle) => {
+  const { size } = await file.stat();
+  const readPrefix = async (length: number): Promise<Buffer> => {
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await file.read(buffer, 0, length, 0);
+    return buffer.subarray(0, bytesRead);
+  };
 
-interface DwarfRange {
-  readonly offset: number;
-  readonly size: number;
-}
+  const prefix = await readPrefix(FAT_SLICE_HEADER_PREFIX_BYTES);
+  const initial = readFatContainerHeader(prefix, size);
+  const fat =
+    initial.state === "needs-data"
+      ? readFatContainerHeader(await readPrefix(initial.requiredBytes), size)
+      : initial;
 
-/** Read a universal Mach-O FAT table; null for a thin file or unknown layout. */
-const readMachOFatSlices = async (
-  file: FileHandle,
-): Promise<readonly MachOFatSlice[] | null> => {
-  const header = Buffer.alloc(8);
-  if ((await file.read(header, 0, header.length, 0)).bytesRead < header.length)
-    return null;
-  const magic = new BinaryReader(header, false, "mach-o fat header").u32(0);
-  const layout =
-    magic === 0xcafebabe
-      ? { littleEndian: false, is64: false }
-      : magic === 0xbebafeca
-        ? { littleEndian: true, is64: false }
-        : magic === 0xcafebabf
-          ? { littleEndian: false, is64: true }
-          : magic === 0xbfbafeca
-            ? { littleEndian: true, is64: true }
-            : undefined;
-  if (layout === undefined) return null;
-  const headerReader = new BinaryReader(
-    header,
-    layout.littleEndian,
-    "mach-o fat header",
-  );
-  const count = headerReader.u32(4);
-  if (count === 0 || count > 64) return null;
-  const entrySize = layout.is64 ? 32 : 20;
-  const table = Buffer.alloc(count * entrySize);
-  if ((await file.read(table, 0, table.length, 8)).bytesRead < table.length)
-    return null;
-  const reader = new BinaryReader(
-    table,
-    layout.littleEndian,
-    "mach-o fat table",
-  );
-  const slices: MachOFatSlice[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const base = index * entrySize;
-    slices.push({
-      cpuType: reader.u32(base),
-      cpuSubtype: reader.u32(base + 4),
-      offset: layout.is64
-        ? Number(reader.word(base + 8, 64))
-        : reader.u32(base + 8),
-      size: layout.is64
-        ? Number(reader.word(base + 16, 64))
-        : reader.u32(base + 12),
-    });
-  }
-  return slices;
-};
-
-/** CPU identity of a thin Mach-O file; null when its header is not Mach-O. */
-const readMachOCpuIdentity = async (
-  file: FileHandle,
-): Promise<{
-  readonly cpuType: number;
-  readonly cpuSubtype: number;
-} | null> => {
-  const header = Buffer.alloc(12);
-  if ((await file.read(header, 0, header.length, 0)).bytesRead < header.length)
-    return null;
-  const reader = new BinaryReader(header, true, "mach-o header");
-  const magic = reader.u32(0);
-  if (magic !== 0xfeedfacf && magic !== 0xfeedface) return null;
-  return { cpuType: reader.u32(4), cpuSubtype: reader.u32(8) };
+  return {
+    size,
+    slices:
+      fat.state === "parsed"
+        ? fat.slices.filter((_, index) => fat.rangeIssues[index] === null)
+        : [],
+    thin: readMachoHeaderPrefixFacts(prefix).identity,
+  };
 };
 
 /**
@@ -125,33 +75,25 @@ export const selectCompanionDwarfRange = async (
   target: FileHandle,
   companion: FileHandle,
   slice: UniversalMachOSlice,
-): Promise<DwarfRange | null> => {
-  const targetSlices = await readMachOFatSlices(target);
-  if (targetSlices === null) return null;
-  const admitted = targetSlices.find(
+): Promise<{ readonly offset: number; readonly size: number } | null> => {
+  const targetImage = await readMachOLayout(target);
+  const admitted = targetImage.slices.find(
     (entry) => entry.offset === slice.offset && entry.size === slice.size,
   );
   if (admitted === undefined) return null;
-  const companionSlices = await readMachOFatSlices(companion);
-  if (companionSlices !== null) {
-    const match = companionSlices.find(
-      (entry) =>
-        entry.cpuType === admitted.cpuType &&
-        entry.cpuSubtype === admitted.cpuSubtype,
-    );
-    return match === undefined
-      ? null
-      : { offset: match.offset, size: match.size };
-  }
-  const thin = await readMachOCpuIdentity(companion);
-  if (
-    thin === null ||
-    thin.cpuType !== admitted.cpuType ||
-    thin.cpuSubtype !== admitted.cpuSubtype
-  )
-    return null;
-  const { size } = await companion.stat();
-  return { offset: 0, size };
+
+  const companionImage = await readMachOLayout(companion);
+  const match = companionImage.slices.find(
+    (entry) =>
+      entry.cpuType === admitted.cpuType &&
+      entry.cpuSubtype === admitted.cpuSubtype,
+  );
+  if (match !== undefined) return { offset: match.offset, size: match.size };
+  const thin = companionImage.thin;
+  return thin?.cpuType === admitted.cpuType &&
+    thin.cpuSubtype === admitted.cpuSubtype
+    ? { offset: 0, size: companionImage.size }
+    : null;
 };
 
 /**
