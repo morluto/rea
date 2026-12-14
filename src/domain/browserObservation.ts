@@ -1,3 +1,4 @@
+import { isAbsolute, normalize } from "node:path";
 import { z } from "zod";
 import { declaredCheckedPattern } from "./schemaConstraints.js";
 
@@ -229,6 +230,28 @@ export const browserAllowedOriginsSchema = z
   .transform((origins) => Array.from(new Set(origins)).sort())
   .default([]);
 
+/** The origin reported for a `file:` page the caller allowed by path. */
+export const FILE_PAGE_ORIGIN = "file://";
+
+/**
+ * Exact local files whose `file:` pages a caller allows, by absolute path as
+ * the page URL names it. Empty allows none.
+ */
+export const browserAllowedFilePathsSchema = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .refine((path) => isAbsolute(path) && normalize(path) === path, {
+        message: "Expected an absolute, normalized local file path",
+      }),
+  )
+  .transform((paths) => Array.from(new Set(paths)).sort())
+  .default([])
+  .describe(
+    "Exact local file paths whose file: pages may be listed and captured. Off when empty.",
+  );
+
 const browserInput = {
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
@@ -242,6 +265,7 @@ const browserInput = {
  */
 export const listBrowserTargetsInputSchema = z.strictObject({
   ...browserInput,
+  allowed_file_paths: browserAllowedFilePathsSchema,
 });
 
 const inspectWebPageInputFacts = {
@@ -380,22 +404,20 @@ export const browserUrlTargetIdentity = (
     : unknownTarget("not-observed");
 };
 
-/** Normalize endpoint candidates without discarding local query or fragment data. */
-export const sanitizeEndpointCandidate = (value: string): string => {
-  return sanitizeBrowserUrl(value).url;
+/** A safe display value when the recorded endpoint cannot be recovered exactly. */
+export const REDACTED_ENDPOINT_VALUE = "[redacted endpoint]";
+
+/** Redact only transport userinfo. Null means a safe exact spelling is unknown. */
+export const sanitizeEndpointCandidate = (value: string): string | null => {
+  if (!value.includes("@")) return value;
+  const { credentials } = parseRecordedTransportUrl(value);
+  if (credentials === null) return value;
+  if (credentials !== "ambiguous")
+    return value.slice(0, credentials.start) + value.slice(credentials.end);
+  const absolute = URL.parse(value);
+  return absolute === null ? null : credentialFreeHref(absolute);
 };
 
-/**
- * Remove URL userinfo from text that opens with a URL authority. A fragment
- * such as `https://user:secret@`, the start of a URL whose host comes later,
- * is not yet a URL that `sanitizeBrowserUrl` can parse.
- */
-export const removeTransportCredentials = (text: string): string => {
-  // Userinfo ends at an `@`; skip the URL parse for the many texts without one.
-  if (!text.includes("@")) return text;
-  const { credentials } = parseRecordedTransportUrl(text);
-  if (credentials === null) return text;
-  return credentials === "ambiguous"
-    ? sanitizeBrowserUrl(text).url
-    : `${text.slice(0, credentials.start)}${text.slice(credentials.end)}`;
-};
+/** Keep a partial expression's literal safe even if its URL is unresolved. */
+export const removeTransportCredentials = (text: string): string =>
+  sanitizeEndpointCandidate(text) ?? REDACTED_ENDPOINT_VALUE;

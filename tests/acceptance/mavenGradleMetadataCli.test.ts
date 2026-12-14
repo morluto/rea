@@ -747,3 +747,152 @@ cliTest.for([
     expect(parseMcpToolError(response).error).toMatchObject(expected);
   },
 );
+
+cliTest(
+  "preserves Gradle rejection limits and malformed-input identity through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-gradle-rejections-");
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const cases = [
+      {
+        name: "valid",
+        rejects: ["1", "2"],
+        constraint: true,
+        limit: 2,
+        code: "resource_constraint",
+      },
+      {
+        name: "valid",
+        rejects: ["1", "2"],
+        constraint: true,
+        limit: 3,
+        code: null,
+      },
+      {
+        name: "string",
+        rejects: "1",
+        constraint: false,
+        limit: 3,
+        code: "unsupported_target",
+      },
+      {
+        name: "number",
+        rejects: [1],
+        constraint: false,
+        limit: 3,
+        code: "unsupported_target",
+      },
+    ];
+    for (const test of cases) {
+      const path = join(root, test.name + ".module");
+      const bytes = Buffer.from(
+        JSON.stringify({
+          formatVersion: "1.1",
+          component: { group: "example", module: "demo", version: "1" },
+          variants: [
+            {
+              name: "api",
+              dependencies: [
+                {
+                  group: "example",
+                  module: "lib",
+                  version: { rejects: test.rejects },
+                },
+              ],
+              dependencyConstraints: test.constraint
+                ? [
+                    {
+                      group: "example",
+                      module: "constraint",
+                      version: { rejects: ["3"] },
+                    },
+                  ]
+                : [],
+            },
+          ],
+        }),
+      );
+      await writeFile(path, bytes);
+      const report_limits = { rejected_versions: test.limit };
+      const result = await cli.run({
+        arguments: [
+          "inspect-maven-gradle-metadata",
+          path,
+          "--report-limits",
+          JSON.stringify(report_limits),
+          "--json",
+        ],
+      });
+      const response = await call("inspect_maven_gradle_metadata", {
+        path,
+        report_limits,
+      });
+      const artifact = {
+        path,
+        bytes: bytes.length,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+      };
+      if (test.code === null) {
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(response.isError).not.toBe(true);
+        const evidence = outputSchema.parse(result.json);
+        expect(
+          outputSchema.parse(response.structuredContent).normalized_result,
+        ).toEqual(evidence.normalized_result);
+        expect(evidence.parameters).toMatchObject({ path, report_limits });
+        expect(evidence.normalized_result.artifact).toEqual(artifact);
+        expect(evidence.normalized_result.dependencies).toMatchObject([
+          {
+            version: null,
+            gradle_version: {
+              requires: null,
+              prefers: null,
+              strictly: null,
+              rejects: ["1", "2"],
+            },
+          },
+        ]);
+        expect(evidence.normalized_result.dependency_management).toMatchObject([
+          {
+            version: null,
+            gradle_version: { rejects: ["3"] },
+          },
+        ]);
+      } else {
+        expect(result.exitCode).toBe(1);
+        const error = parseMcpToolError(response).error;
+        for (const failure of [result.json, error]) {
+          expect(failure).toMatchObject({
+            code: test.code,
+            details: {
+              partial_observation: { kind: "file-snapshot-hash", ...artifact },
+            },
+          });
+          if (test.code === "resource_constraint") {
+            expect(failure).toMatchObject({
+              details: {
+                reported_limits: {
+                  boundary: "rejected_versions",
+                  maximum: 2,
+                  required: 3,
+                },
+                limit: {
+                  parameter: "report_limits.rejected_versions",
+                  effective_value: 2,
+                  applies_at: "next_call",
+                },
+              },
+              remediation: { action: expect.stringContaining("at least 3") },
+            });
+          } else {
+            expect(failure).toMatchObject({
+              details: { failure_kind: "malformed" },
+            });
+          }
+        }
+      }
+      expect((await readFile(path)).equals(bytes)).toBe(true);
+    }
+  },
+);

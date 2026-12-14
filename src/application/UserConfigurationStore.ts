@@ -331,6 +331,18 @@ const reviseConfig = async (
   return ok({ settings: next, removed });
 };
 
+/** Request errors are fixed in the invocation, before any file access. */
+export const invalidUserConfigRequest = (
+  settings: ConfigurationError["settings"],
+  cause?: ConfigurationError,
+): ConfigurationError =>
+  new ConfigurationError("Invalid rea config request", {
+    settings,
+    cause,
+    remediationAction:
+      "Run rea config --help, then correct the options or values in your rea config command and retry.",
+  });
+
 /** Apply a complete edit under one cross-process lock. */
 export const updateUserConfig = async (
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -340,11 +352,15 @@ export const updateUserConfig = async (
 ): Promise<UserConfigEdit> => {
   const path = userConfigFilePath(environment, platform);
   const checked = parseUserConfig(settings);
-  if (!checked.ok) throw checked.error;
-  if (remove.some((name) => Object.hasOwn(settings, name)))
-    throw configFileError(
-      path,
-      "a setting cannot be set and unset in the same edit",
+  if (!checked.ok)
+    throw invalidUserConfigRequest(checked.error.settings, checked.error);
+  const conflicts = remove.filter((name) => Object.hasOwn(settings, name));
+  if (conflicts.length > 0)
+    throw invalidUserConfigRequest(
+      conflicts.map((setting) => ({
+        setting,
+        constraint: "a setting cannot be set and unset in the same edit",
+      })),
     );
 
   if (resources.hasPending) {

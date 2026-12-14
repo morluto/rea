@@ -90,6 +90,7 @@ import {
   type DoctorScopeReport,
 } from "./DoctorScope.js";
 import { selectedDesktopBuildChecks } from "./DesktopBuildDoctor.js";
+import { tccDisclaimingClientDisplayName } from "./SupportedClients.js";
 import type {
   DesktopBuildFacts,
   DesktopBuildFactsInput,
@@ -412,6 +413,11 @@ const collectDoctorFacts = async (
       ...diagnosticChecks,
       ...identity.checks,
       ...registrationAdvisoryChecks(identity.value.registrations),
+      ...registrationAppleEventsChecks(
+        identity.value.registrations,
+        host.platform,
+        providers.hopperConfigured || providers.hopperDiscovered === true,
+      ),
       ...registrationEnvironmentChecks(
         identity.value.registrations,
         selections,
@@ -556,6 +562,40 @@ const registrationAdvisoryChecks = (
           ],
     ),
   );
+
+/**
+ * Hopper is driven through Apple Events. A client that disclaims TCC
+ * responsibility for its MCP servers leaves macOS to attribute those events to
+ * REA's runtime, which it denies without prompting. Advisory only: the
+ * registration itself is valid and non-Hopper operations still work.
+ */
+const registrationAppleEventsChecks = (
+  registrations: readonly ClientRegistrationStatus[],
+  platform: NodeJS.Platform,
+  hopperPresent: boolean,
+): readonly DoctorCheck[] =>
+  platform !== "darwin"
+    ? []
+    : registrations.flatMap((registration) => {
+        const { client, command } = registration;
+        const displayName = tccDisclaimingClientDisplayName(client);
+        // The registration can select a launcher this process does not see.
+        const usesHopper =
+          hopperPresent || registration.records_hopper_launcher === true;
+        return command.length === 0 ||
+          registration.manual_conflict !== undefined ||
+          displayName === undefined ||
+          !usesHopper
+          ? []
+          : [
+              {
+                name: `registration_apple_events:${client}`,
+                ok: true,
+                classification: "healthy" as const,
+                detail: `${displayName} starts MCP servers through a helper that can prevent macOS from allowing Hopper automation. For Hopper work in Claude Code, run npx rea-agents@latest setup --client claude_code. You can ask an agent with terminal access to run it and show you the setup plan before you approve it.`,
+              },
+            ];
+      });
 
 /** Settings an available provider's checks in this report relied on. */
 interface ProviderSettingSelection {
@@ -1313,9 +1353,11 @@ export const systemDoctorHost = (
         name: "target",
         ok: false,
         classification:
-          targetError?.constraint !== undefined
-            ? "unsupported_target"
-            : "config_drift",
+          targetError?.constraint === "target_in_use"
+            ? "runtime_failure"
+            : targetError?.constraint !== undefined
+              ? "unsupported_target"
+              : "config_drift",
         detail: path,
         details: {
           reason: targetError?.reason ?? error.message,
