@@ -26,8 +26,29 @@ import { VERSION_STRING_CATALOG } from "./VersionStringCatalog.js";
 const OPERATION = "inspect_native_build_provenance";
 const DEFAULT_PAGE = 512;
 
-const inside = (offset: number, ranges: readonly FileRange[]): boolean =>
-  ranges.some(([start, end]) => offset >= start && offset < end);
+/** Normalize the covered physical bytes once before catalog membership queries. */
+const mergeCoveredRanges = (ranges: readonly FileRange[]): FileRange[] => {
+  const merged: [number, number][] = [];
+  for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const previous = merged.at(-1);
+    if (previous !== undefined && start <= previous[1])
+      previous[1] = Math.max(previous[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+};
+
+const inside = (offset: number, ranges: readonly FileRange[]): boolean => {
+  let low = 0;
+  let high = ranges.length;
+  while (low < high) {
+    const middle = low + Math.floor((high - low) / 2);
+    if (ranges[middle]![0] <= offset) low = middle + 1;
+    else high = middle;
+  }
+  const range = ranges[low - 1];
+  return range !== undefined && offset < range[1];
+};
 
 /**
  * Scan the whole file for the fixed version-string catalog. Ranges already
@@ -40,6 +61,7 @@ const readVersionStrings = (
   signal?: AbortSignal,
 ): ProvenanceStatus => {
   const text = bytes.toString("latin1");
+  const excluded = mergeCoveredRanges(covered);
   for (const entry of VERSION_STRING_CATALOG) {
     assertArtifactReadActive(signal);
     const pattern = new RegExp(entry.pattern.source, entry.pattern.flags);
@@ -48,7 +70,7 @@ const readVersionStrings = (
       match !== null;
       match = pattern.exec(text)
     ) {
-      if (inside(match.index, covered)) continue;
+      if (inside(match.index, excluded)) continue;
       sink.add({
         kind: entry.kind,
         source: "version_strings",

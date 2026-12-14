@@ -204,11 +204,15 @@ const readElfCommentSection = (
   section: ElfSection,
   sink: ProvenanceFindingSink,
   covered: FileRange[],
+  decoded: Set<string>,
 ): ProvenanceStatus => {
   const unreadable = unreadableSection(section, ".comment", bytes.length);
   if (unreadable !== null)
     return provenanceStatus("elf_comment", unreadable.status, unreadable.note);
   const end = section.offset + section.size;
+  const key = section.offset + ":" + end;
+  if (decoded.has(key)) return provenanceStatus("elf_comment", "read");
+  decoded.add(key);
   covered.push([section.offset, end]);
   for (const entry of cStrings(bytes, section.offset, end)) {
     const text = entry.text.trim();
@@ -239,12 +243,13 @@ export const readElfComment = (
     container,
     (section) => section.name === ".comment",
   );
+  const decoded = new Set<string>();
   return sections.length === 0
     ? missingSection(container, "elf_comment", ".comment")
     : sectionStatus(
         "elf_comment",
         sections.map((section) =>
-          readElfCommentSection(bytes, section, sink, covered),
+          readElfCommentSection(bytes, section, sink, covered, decoded),
         ),
       );
 };
@@ -545,6 +550,7 @@ const readArmAttributesSection = (
   container: BinaryContainer,
   section: ElfSection,
   sink: ProvenanceFindingSink,
+  decoded: Set<string>,
 ): ProvenanceStatus => {
   const unreadable = unreadableSection(
     section,
@@ -558,6 +564,9 @@ const readArmAttributesSection = (
       unreadable.note,
     );
   const end = section.offset + section.size;
+  const key = section.offset + ":" + end;
+  if (decoded.has(key)) return provenanceStatus("arm_attributes", "read");
+  decoded.add(key);
   const reader = new BinaryReader(
     bytes,
     container.byte_order === "little",
@@ -617,12 +626,13 @@ export const readArmAttributes = (
     (section) =>
       section.type === SHT_ARM_ATTRIBUTES || section.name === ".ARM.attributes",
   );
+  const decoded = new Set<string>();
   return sections.length === 0
     ? missingSection(container, "arm_attributes", ".ARM.attributes")
     : sectionStatus(
         "arm_attributes",
         sections.map((section) =>
-          readArmAttributesSection(bytes, container, section, sink),
+          readArmAttributesSection(bytes, container, section, sink, decoded),
         ),
       );
 };

@@ -504,3 +504,67 @@ it("uses the parsed PE optional-header offset after a shifted DOS stub", () => {
     ),
   ).toBe(true);
 });
+
+it("counts shared physical ELF metadata once without hiding unreadable siblings", () => {
+  const sections = [
+    { name: ".comment", type: 1, data: comment("GCC: (GNU) 12.2.0") },
+    ...Array.from({ length: 20 }, () => ({
+      name: ".comment",
+      type: 1,
+      data: Buffer.alloc(0),
+    })),
+    { name: ".comment", type: 1, data: comment("GCC: (GNU) 12.2.0") },
+    {
+      name: ".ARM.attributes",
+      type: 0x70000003,
+      data: armAttributesSection([{ tag: 7, number: 65 }]),
+    },
+    ...Array.from({ length: 20 }, () => ({
+      name: ".ARM.attributes",
+      type: 0x70000003,
+      data: Buffer.alloc(0),
+    })),
+    {
+      name: ".ARM.attributes",
+      type: 0x70000003,
+      data: armAttributesSection([{ tag: 7, number: 77 }]),
+    },
+    { name: ".ARM.attributes", type: 0x70000003, data: Buffer.from("bad") },
+    { name: ".rodata", type: 1, data: rodata("", "libcurl/8.5.0") },
+  ];
+  const bytes = elfProvenanceFixture(sections);
+  const table = bytes.readUInt32LE(32);
+  const duplicate = (from: number, to: number) => {
+    const source = table + (from + 1) * 40,
+      target = table + (to + 1) * 40;
+    bytes.writeUInt32LE(bytes.readUInt32LE(source + 16), target + 16);
+    bytes.writeUInt32LE(bytes.readUInt32LE(source + 20), target + 20);
+  };
+  for (let index = 1; index <= 20; index++) duplicate(0, index);
+  for (let index = 23; index <= 42; index++) duplicate(22, index);
+  bytes.writeUInt32LE(0x800, table + 2 * 40 + 8);
+  const report = read(bytes);
+  expect(
+    report.findings.find(
+      (row) => row.source === "elf_comment" && row.name === "GCC",
+    )?.occurrences,
+  ).toBe(2);
+  expect(
+    report.findings.find(
+      (row) => row.name === "Tag_CPU_arch_profile" && row.value === "65",
+    )?.occurrences,
+  ).toBe(1);
+  expect(
+    report.findings.some(
+      (row) => row.name === "Tag_CPU_arch_profile" && row.value === "77",
+    ),
+  ).toBe(true);
+  expect(
+    report.findings
+      .filter((row) => row.source === "version_strings")
+      .map((row) => row.name),
+  ).toEqual(["libcurl"]);
+  expect(source(report, "elf_comment")?.status).toBe("not_examined");
+  expect(source(report, "arm_attributes")?.status).toBe("malformed");
+  expect(report.coverage.status).toBe("partial");
+});
