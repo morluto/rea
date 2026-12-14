@@ -1,4 +1,4 @@
-import { hexLiteral } from "../../domain/hexLiteral.js";
+import { hexLiteral as hexAddress } from "../../domain/hexLiteral.js";
 import type {
   NativeInitializerCoverage,
   NativeInitializerEntry,
@@ -56,7 +56,6 @@ export interface CollectedInitializer {
 }
 
 /** Lowercase `0x` hex without leading zeros other than `0x0`. */
-export const hexAddress = hexLiteral;
 
 const fitsName = (name: InitializerSymbolName | null): name is string =>
   typeof name === "string" &&
