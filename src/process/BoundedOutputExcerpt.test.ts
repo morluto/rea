@@ -125,3 +125,15 @@ describe("bounded output ring buffer", () => {
     expect(replaced.text).toBe("12345 … [output omitted] … GHIJK");
   });
 });
+
+it("preserves earlier bytes across head growth and reused input chunks", () => {
+  const sample = new BoundedOutputExcerpt(20);
+  const byte = Buffer.alloc(1);
+  let expected = "";
+  for (const char of "abcdefghij") {
+    byte.write(char);
+    sample.append(byte);
+    expected += char;
+    expect(sample.text).toBe(expected);
+  }
+});
