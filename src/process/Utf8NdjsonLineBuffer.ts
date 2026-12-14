@@ -100,16 +100,20 @@ export class Utf8NdjsonLineBuffer {
       this.#buffer = rest.length === 0 ? Buffer.alloc(0) : rest;
       this.#nextNewline = this.#buffer.indexOf(10);
       const line = this.#decode(encodedLine);
+      if (!line.ok) {
+        this.#buffer = Buffer.from(rest);
+        yield line;
+        return;
+      }
       // A consumer may return the iterator and immediately reuse its input.
       // Only detach on interruption, never once per line in a normal drain.
       let resumed = false;
       try {
         yield line;
-        resumed = line.ok;
+        resumed = true;
       } finally {
         if (!resumed && this.#buffer === rest) this.#buffer = Buffer.from(rest);
       }
-      if (!line.ok) return;
     }
     const refused = this.#refuseTail(maximumBytes);
     if (refused !== undefined) {

@@ -189,10 +189,16 @@ it("releases a large slab after early return with a short unread line", () => {
   expect(texts(lines.push(Buffer.alloc(0)))).toEqual(["x"]);
 });
 
-it("preserves the next frame when malformed UTF-8 stops decoding", () => {
-  const lines = new Utf8NdjsonLineBuffer(() => 128);
-  const chunk = Buffer.from([0xff, 10, 0x32, 10]);
-  expect([...lines.pushRaw(chunk)]).toMatchObject([{ ok: false }]);
-  chunk.fill(0);
-  expect(texts(lines.pushRaw(Buffer.alloc(0)))).toEqual(["2"]);
-});
+it.each(["exact", "trimmed"] as const)(
+  "preserves the next frame while a malformed %s frame is yielded",
+  (mode) => {
+    const lines = new Utf8NdjsonLineBuffer(() => 128);
+    const chunk = Buffer.from([0xff, 10, 0x32, 10]);
+    const iterator =
+      mode === "exact" ? lines.pushRaw(chunk) : lines.push(chunk);
+    expect(iterator.next().value).toMatchObject({ ok: false });
+    chunk.fill(0);
+    expect(iterator.next().done).toBe(true);
+    expect(texts(lines.pushRaw(Buffer.alloc(0)))).toEqual(["2"]);
+  },
+);
