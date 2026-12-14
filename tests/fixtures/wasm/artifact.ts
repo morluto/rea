@@ -4,12 +4,12 @@ import type { WasmInterface } from "../../../src/domain/wasm/wasmInterface.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { WasmArtifactExecution } from "../../../src/ports/wasm/WasmArtifactPort.js";
 import {
-  WASM_TOOLS_COMMAND_ARGUMENTS,
   WASM_TOOLS_SOURCE,
   WASM_TOOLS_SOURCE_COMMIT,
   WASM_TOOLS_VERSION,
   type WasmArtifact,
 } from "../../../src/domain/wasm/wasmArtifact.js";
+import { WASM_TOOLS_COMMAND_ARGUMENTS } from "../../../src/wasm/WasmToolsInvocation.js";
 export const wasmArtifactFixture = (
   path = "/artifacts/module.wasm",
 ): WasmArtifact => ({

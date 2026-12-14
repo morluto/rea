@@ -16,44 +16,7 @@ export const WASM_TOOLS_SOURCE_COMMIT =
   "9929c14cfcaf56a0024eb43f7e41495bcda14cbc";
 export const WASM_TOOLS_SOURCE =
   "https://github.com/bytecodealliance/wasm-tools";
-export const WASM_TOOLS_FEATURES = "all,-component-model";
-export const WASM_TOOLS_COMMAND_ARGUMENTS = [
-  [
-    "validate",
-    "--features",
-    WASM_TOOLS_FEATURES,
-    "--color",
-    "never",
-    "module.wasm",
-  ],
-  [
-    "validate",
-    "--features",
-    WASM_TOOLS_FEATURES,
-    "--validate-custom",
-    "--color",
-    "never",
-    "module.wasm",
-  ],
-  ["objdump", "--color", "never", "module.wasm"],
-  [
-    "print",
-    "--features",
-    WASM_TOOLS_FEATURES,
-    "--color",
-    "never",
-    "module.wasm",
-  ],
-  [
-    "print",
-    "--features",
-    WASM_TOOLS_FEATURES,
-    "--skeleton",
-    "--color",
-    "never",
-    "module.wasm",
-  ],
-] as const;
+export const WASM_TOOLS_COMMAND_COUNT = 5;
 const WASM_TOOLS_MINIMUM_MINOR = Number(WASM_TOOLS_VERSION.split(".")[1]);
 const wasmToolsReleaseBanner = z
   .string()
@@ -187,7 +150,7 @@ const wasmToolsProfileSchema = z.strictObject({
   source_commit: z.literal(WASM_TOOLS_SOURCE_COMMIT).nullable(),
   commands: z
     .array(toolCommand(z.literal("wasm-tools")))
-    .length(WASM_TOOLS_COMMAND_ARGUMENTS.length),
+    .length(WASM_TOOLS_COMMAND_COUNT),
   timeout_ms: z.int().positive(),
   output_budget_bytes: z.int().positive(),
 });
@@ -223,14 +186,13 @@ const toolProfileIssues = (
   const tolerantCustomSections = first?.arguments.includes(
     "--ignore-custom-section-errors",
   );
+  const expectedHistoricalArguments = (tool: string): readonly string[] =>
+    tool === "wasm-objdump"
+      ? ["-h", "-x", "module.wasm"]
+      : tolerantCustomSections
+        ? ["--enable-all", "--ignore-custom-section-errors", "module.wasm"]
+        : ["--enable-all", "module.wasm"];
   for (const [index, command] of profile.commands.entries()) {
-    const expected: readonly string[] = historical
-      ? command.tool === "wasm-objdump"
-        ? ["-h", "-x", "module.wasm"]
-        : tolerantCustomSections
-          ? ["--enable-all", "--ignore-custom-section-errors", "module.wasm"]
-          : ["--enable-all", "module.wasm"]
-      : (WASM_TOOLS_COMMAND_ARGUMENTS[index] ?? []);
     const banner = historical
       ? command.version_banner.trim()
       : wasmToolsBannerRelease(command.version_banner);
@@ -244,7 +206,9 @@ const toolProfileIssues = (
       (historical && command.tool !== HISTORICAL_WABT_TOOLS[index]) ||
       banner !== profile.release ||
       !sameExecutable ||
-      JSON.stringify(command.arguments) !== JSON.stringify(expected)
+      (historical &&
+        JSON.stringify(command.arguments) !==
+          JSON.stringify(expectedHistoricalArguments(command.tool)))
     )
       issues.push({
         path: ["commands", index],

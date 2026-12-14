@@ -19,11 +19,11 @@ import {
   DEFAULT_WASM_ARTIFACT_PATHS,
   wasmArtifactSchema,
   WASM_RESOURCE_DEFAULTS,
-  WASM_TOOLS_COMMAND_ARGUMENTS,
   WASM_TOOLS_RELEASE_LINE,
   WASM_TOOLS_SOURCE_COMMIT,
   WASM_TOOLS_VERSION,
 } from "../domain/wasm/wasmArtifact.js";
+import { WASM_TOOLS_COMMAND_ARGUMENTS } from "./WasmToolsInvocation.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { PrivateRuntimeRootUnavailableError } from "../domain/privateRuntimeRootUnavailableError.js";
 import { spawnOwnedProviderProcess } from "../process/ProviderProcess.js";
