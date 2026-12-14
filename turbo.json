@@ -16,7 +16,6 @@
         "package.json",
         "package-lock.json",
         "scripts/run-turbo.mjs",
-        "scripts/run-typescript.mjs",
         "scripts/check-dependency-install.mjs",
         "scripts/clean-build-output.mjs",
         "scripts/bundle-runtime.mjs",
@@ -31,8 +30,7 @@
         "tsconfig.json",
         "tsconfig.build.json"
       ],
-      "outputs": ["dist/**"],
-      "env": ["REA_TYPESCRIPT_COMPILER"]
+      "outputs": ["dist/**"]
     },
     "typecheck": {
       "inputs": [

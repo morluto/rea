@@ -59,6 +59,7 @@ import {
   type ElectronStatementFallthrough,
 } from "./electronCallPathBlockPrefixes.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { javascriptSourceRangeKey } from "./javascriptSourceCoordinates.js";
 
 const callLabel = (node: t.Node): string =>
@@ -252,9 +253,7 @@ const mergeBridgeExposures = (
     JSON.stringify(left.world_id) === JSON.stringify(right.world_id)
       ? left.world_id
       : { status: "dynamic", value: null, expression: worldExpression },
-  members: [...new Set([...left.members, ...right.members])].sort(
-    compareUnicodeCodePoints,
-  ),
+  members: uniqueSorted([...left.members, ...right.members]),
   unknown_members: Math.max(left.unknown_members, right.unknown_members),
 });
 
@@ -973,6 +972,7 @@ export function* collectElectronWrappedCallPathsSteps(
     context: PathContext,
     endpoint: string,
     guardedDispatch: boolean,
+    handlerNode = node.arguments[1],
   ): void => {
     const location = range(node);
     // The site evaluated in its own scope is not an invocation of it.
@@ -1016,7 +1016,6 @@ export function* collectElectronWrappedCallPathsSteps(
       handlers.length === 1 && handlers[0]?.kind === "function"
         ? handlers[0]
         : undefined;
-    const handlerNode = node.arguments[1];
     const finding: ElectronIpcFinding =
       descriptor.mode === "send" || descriptor.mode === "invoke"
         ? {
@@ -1336,6 +1335,27 @@ export function* collectElectronWrappedCallPathsSteps(
   ): void => {
     const value = evaluatedCallee ?? resolver.evaluate(node.callee, env);
     const args = resolver.arguments(node, env);
+    if (value.kind === "unknown" && context.calls.length > 0) {
+      const bound = identity.boundCallable(node.callee);
+      const descriptor = ipcDescriptor(bound?.path);
+      if (bound !== undefined && descriptor !== undefined) {
+        const prefix = bound.arguments.map((argument) =>
+          t.isExpression(argument)
+            ? resolver.evaluate(argument, env)
+            : symbolicUnknown("bound argument"),
+        );
+        ipc(
+          node,
+          descriptor,
+          [...prefix, ...args],
+          context,
+          ["electron", ...bound.path].join("."),
+          false,
+          [...bound.arguments, ...node.arguments][1],
+        );
+        return;
+      }
+    }
     for (const callee of symbolicVariants(value)) {
       const branchContext = metadataContext(context, callee);
       if (!branchContext) continue;

@@ -86,6 +86,7 @@ import {
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
@@ -116,7 +117,7 @@ const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
 /** Leading bytes reported with a format refusal: enough for common magics. */
 const UNRECOGNIZED_LEADING_BYTES = 16;
 const UNRECOGNIZED_FORMAT_REMEDIATION =
-  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
 /** Options for resolving a local binary target and its stable identity. */
 export interface BinaryTargetResolverOptions {
@@ -817,6 +818,20 @@ const detectArtifactFormat = async (
       path,
       "WebAssembly v1 artifacts are not supported by the native opening route",
       { constraint: "wasm_requires_static_inspection" },
+    );
+  const pointer = parseGitLfsPointer(magic, initial.size);
+  if (pointer !== undefined)
+    throw new BinaryTargetError(
+      path,
+      `The file is a Git LFS pointer for ${pointer.oid} (${pointer.sizeBytes} bytes)`,
+      {
+        constraint: "file_format_rejected",
+        diagnostics: {
+          git_lfs: { oid: pointer.oid, size_bytes: pointer.sizeBytes },
+        },
+        remediationAction:
+          "Select the materialized file containing the Git LFS object, then retry.",
+      },
     );
   const readCachedRange = createCachedPrefixReader(
     handle,

@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
 import { malformedInput } from "../parseFailure.js";
+import { setJsonProperty } from "../../kernel/setJsonProperty.js";
 
 const objectNode = z.strictObject({
   id: z.string().min(1),
@@ -670,14 +671,7 @@ const sanitizeJsonValue = (
       if (sanitized === UNSERIALIZABLE_JSON_VALUE)
         return UNSERIALIZABLE_JSON_VALUE;
       if (sanitized === OMIT_JSON_VALUE) continue;
-      if (key === "__proto__")
-        Object.defineProperty(out, key, {
-          value: sanitized,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      else out[key] = sanitized;
+      setJsonProperty(out, key, sanitized);
     }
     return out;
   } finally {
@@ -700,14 +694,7 @@ const jsonSafeRecord = (
         sanitized === UNSERIALIZABLE_JSON_VALUE
       )
         continue;
-      if (key === "__proto__")
-        Object.defineProperty(out, key, {
-          value: sanitized,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
-      else out[key] = sanitized;
+      setJsonProperty(out, key, sanitized);
     } catch (cause: unknown) {
       // Unserializable entries are omitted from the record.
       void cause;

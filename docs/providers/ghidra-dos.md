@@ -207,6 +207,15 @@ are separate from the initialized MZ module. Headerless COM requires the
 from the filename or unrecognized bytes. DOS extenders without an admitted
 MZ real-mode entry remain outside this import boundary.
 
+The import maps only the initialized MZ module. Code that a program loads at run
+time from overlays, such as Borland VROOMM, Turbo Pascal, Microsoft LINK, or
+Microsoft MOVE overlays, whether appended or in separate files, stays unmapped.
+Calls into it end at the resident overlay stubs. Programs distributed only on
+disk images, such as PC-98 D88 or HDM images, are not admitted. An external
+exporter, such as [retrore](https://github.com/jjanow/retrore), can place the
+root and overlay units at distinct segments in a Ghidra project and record
+their file offsets. Its output is not an REA target.
+
 DOS MZ is available through Ghidra, with no Hopper support claim. Windows Ghidra
 P0 admits DOS MZ read-only: function annotations and naming edits are refused
 there, and explicit COM is not admitted. macOS x64 DOS verification remains unverified.

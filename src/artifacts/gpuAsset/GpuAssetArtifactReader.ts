@@ -5,10 +5,8 @@ import type {
   KtxMetadata,
 } from "../../domain/formatMetadata/gpuAssetMetadata.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
-import { artifactParseFailure } from "../../resources/index.js";
-import { ParseFailureError } from "../../domain/parseFailure.js";
-import { createBoundedArtifactRead } from "../ArtifactFileRange.js";
 import { assetLayoutEntries, type AssetRead } from "../AssetLayout.js";
+import { readAssetLayout } from "../readAssetLayout.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
@@ -21,9 +19,6 @@ import {
   ktxLayout,
   type GpuAssetLayout,
 } from "./GpuAssetLayouts.js";
-
-/** Header bytes read before a layout asks for more. */
-const HEADER_BYTES = 4096;
 
 type GpuAssetMetadata = DdsMetadata | GlbMetadata | KtxMetadata | Ktx2Metadata;
 export type GpuAssetFormat = GpuAssetMetadata["kind"];
@@ -69,22 +64,12 @@ export class GpuAssetArtifactReader extends PositionalArtifactReader<GpuAssetMet
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<GpuAssetMetadata>> {
-    const { handle, initial } = await this.verifyCarrier(signal);
-    const read = createBoundedArtifactRead(
+    const layout: GpuAssetLayout<GpuAssetMetadata> = await readAssetLayout(
+      await this.verifyCarrier(signal),
       this.format,
-      handle,
-      initial.size,
+      (header, fileSize, read) => LAYOUTS[this.format](header, fileSize, read),
       signal,
     );
-    const header = await read(0, HEADER_BYTES);
-    let layout: GpuAssetLayout<GpuAssetMetadata>;
-    try {
-      layout = await LAYOUTS[this.format](header, initial.size, read);
-    } catch (cause: unknown) {
-      if (cause instanceof ParseFailureError)
-        throw artifactParseFailure(cause, signal);
-      throw cause;
-    }
     return assetLayoutEntries(layout, (region) =>
       positionalRegionEntry(region, this.format, {
         kind: "gpu-asset-region",

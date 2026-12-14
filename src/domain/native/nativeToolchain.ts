@@ -100,6 +100,7 @@ export const NATIVE_TOOLCHAIN_LANGUAGES = [
   "haskell",
   "ocaml",
   "d",
+  "fortran",
 ] as const;
 export type NativeToolchainLanguage =
   (typeof NATIVE_TOOLCHAIN_LANGUAGES)[number];
@@ -164,6 +165,10 @@ const contains = (value: string): MarkerMatch => ({
   kind: "contains",
   text: value,
 });
+/**
+ * A pattern that must match the whole stored string ends its source in `$`;
+ * matchToolchainMarkers skips it for a run the scan cut short.
+ */
 const pattern = (value: RegExp): MarkerMatch => ({
   kind: "pattern",
   pattern: value,
@@ -469,7 +474,162 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "LDC, DMD or GDC producer string stating its version",
     "version_string",
   ),
+  // Fortran markers name the compiler in their id: gfortran (GCC), Intel
+  // (ifort and ifx share one runtime) and LLVM Flang. A program that links a
+  // Fortran library, such as an OpenBLAS LAPACK build, carries its markers.
+  toolchainMarker(
+    "fortran.gfortran_runtime",
+    "fortran",
+    "strong",
+    pattern(/^_gfortran_[a-z]\w*$/),
+    "gfortran runtime library (libgfortran) symbol (_gfortran_*)",
+  ),
+  toolchainMarker(
+    "fortran.gfortran_module",
+    "fortran",
+    "strong",
+    pattern(/^__[a-z][a-z0-9_$]*_MOD_\w+$/),
+    "gfortran module procedure or data symbol (__<module>_MOD_<name>)",
+    "mangled_symbol",
+  ),
+  toolchainMarker(
+    "fortran.gfortran_library",
+    "fortran",
+    "strong",
+    pattern(
+      /(?:^|[\\/])(?:lib|cyg)gfortran(?:[-.]\d+)*\.(?:so(?:\.\d+)*|dylib|dll)$/,
+    ),
+    "gfortran runtime library name (libgfortran)",
+    "runtime_string",
+  ),
+  toolchainMarker(
+    "fortran.gfortran_runtime_message",
+    "fortran",
+    "strong",
+    pattern(/Fortran runtime (?:error|warning): /),
+    "libgfortran runtime error or warning message prefix",
+    "runtime_string",
+  ),
+  toolchainMarker(
+    "fortran.gfortran_environment",
+    "fortran",
+    "strong",
+    pattern(/^GFORTRAN_[A-Z][A-Z_]*$/),
+    "libgfortran runtime environment variable name (GFORTRAN_*)",
+    "runtime_string",
+  ),
+  toolchainMarker(
+    "fortran.gfortran_check_message",
+    "fortran",
+    "strong",
+    // Every alternative is a prefix, so a run the scan cut short matches as
+    // the whole stored string does. A path may contain an apostrophe; the
+    // anchored .+ backtracks once across the string, so it stays linear.
+    pattern(
+      /^(?:At line (?:\d+|%d) of file |In file '.+', around line \d|Index '%ld' of dimension \d+ of array ')/,
+    ),
+    "gfortran source-location or array-bounds runtime check message",
+    "runtime_string",
+  ),
+  toolchainMarker(
+    "fortran.intel_runtime",
+    "fortran",
+    "strong",
+    pattern(
+      /^for_(?:rtl_init_|rtl_finish_|set_reentrancy|set_fpe_|(?:write|read)_seq_(?:lis|fmt)(?:_xmit)?|stop_core\w*|(?:de)?alloc_allocatable\w*|cpystr|concat|emit_diagnostic|check_mult_overflow(?:64)?)$/,
+    ),
+    "Intel Fortran runtime library (libifcore) entry point (for_*)",
+  ),
+  toolchainMarker(
+    "fortran.intel_library",
+    "fortran",
+    "strong",
+    pattern(
+      /(?:^|[\\/])lib(?:ifcore(?:mt|md|mdd)?|ifport(?:md)?)(?:\.so(?:\.\d+)*|\.dylib|\.dll|\.a|\.lib)$/i,
+    ),
+    "Intel Fortran runtime library name (libifcore, libifport)",
+    "runtime_string",
+  ),
+  toolchainMarker(
+    "fortran.intel_forrtl",
+    "fortran",
+    "strong",
+    contains("forrtl: "),
+    "Intel Fortran runtime message prefix (forrtl:)",
+    "runtime_string",
+  ),
+  toolchainMarker(
+    "fortran.intel_module",
+    "fortran",
+    "weak",
+    // The lowercase form checks the character set and the trailing underscore
+    // in one anchored pass, then takes the first _mp_: trying every _mp_ as the
+    // module end backtracks quadratically on a long near miss. The source still
+    // ends in $, which marks the pattern as needing the whole string.
+    pattern(
+      /^(?:(?=[a-z][a-z0-9_$]*_$)[a-z][a-z0-9_$]*?_mp_[a-z][a-z0-9_$]*|[A-Z][A-Z0-9_$]*_mp_[A-Z][A-Z0-9_$]*)$/,
+    ),
+    "Intel Fortran module procedure symbol (<module>_mp_<name>)",
+    "mangled_symbol",
+  ),
+  toolchainMarker(
+    "fortran.flang_runtime",
+    "fortran",
+    "strong",
+    pattern(/^_FortranA[A-Za-z]\w*$/),
+    "LLVM Flang runtime API symbol (_FortranA*)",
+  ),
+  toolchainMarker(
+    "fortran.flang_main",
+    "fortran",
+    "strong",
+    exact("_QQmain"),
+    "LLVM Flang main program symbol _QQmain",
+    "mangled_symbol",
+  ),
+  toolchainMarker(
+    "fortran.flang_module",
+    "fortran",
+    "weak",
+    pattern(/^_QM[a-z][a-z0-9_$]*P[a-z][a-z0-9_$]*$/),
+    "LLVM Flang module procedure symbol (_QM<module>P<name>)",
+    "mangled_symbol",
+  ),
+  toolchainMarker(
+    "fortran.main_program",
+    "fortran",
+    "weak",
+    exact("MAIN__"),
+    "Fortran main program symbol MAIN__ (gfortran, Intel)",
+  ),
+  toolchainMarker(
+    "fortran.source_path",
+    "fortran",
+    "weak",
+    pattern(
+      /(?:[\\/][A-Za-z_][\w.+-]*\.(?:f|for|ftn|fpp|F|FOR|FTN|FPP)|(?:^|[\\/])[A-Za-z_][\w.+-]*\.(?:f77|f90|f95|f03|f08|F77|F90|F95|F03|F08))$/,
+    ),
+    // A bare short-extension name such as Ra.f is common in random bytes.
+    "Fortran source path (.f90-style name, or a .f/.for path with a directory)",
+    "source_path",
+  ),
+  toolchainMarker(
+    "fortran.producer",
+    "fortran",
+    "strong",
+    pattern(
+      /^(?:GNU Fortran\d* (\d+\.\d+(?:\.\d+)?)|Intel\(R\) Fortran .*?Version (\d+(?:\.\d+)+)|flang(?:-new)? version (\d+\.\d+\.\d+\S*))/,
+    ),
+    "gfortran (GNU Fortran), Intel Fortran or LLVM Flang producer string stating its version",
+    "version_string",
+  ),
 ];
+
+/**
+ * A character no stated version continues with: digits, letters, `.`, `-`,
+ * `+` and `_` may all extend one (`15.2.0`, `2.106.0-beta`, `19.1.7+rc`).
+ */
+const VERSION_END = /[^\w.+-]/;
 
 /** One retained match of a marker inside a candidate string. */
 export interface ToolchainMarkerHit {
@@ -543,8 +703,13 @@ export const matchToolchainMarkers = (
     for (const candidate of candidates) {
       const found = matchOne(marker, candidate);
       if (found === null) continue;
+      // On an unterminated run the scan may have stopped inside the version:
+      // keep the marker, and keep its version only when a character that
+      // cannot continue a version token was read after the match.
       const version =
-        found === true
+        found === true ||
+        (!terminated &&
+          !VERSION_END.test(candidate.slice(found.index + found[0].length)))
           ? null
           : (found.slice(1).find((group) => group !== undefined) ?? null);
       add(marker, marker.kind === "version_string" ? version : null);
@@ -778,6 +943,7 @@ const LANGUAGE_LABELS: Readonly<Record<NativeToolchainLanguage, string>> = {
   haskell: "Haskell (GHC)",
   ocaml: "OCaml",
   d: "D",
+  fortran: "Fortran",
 };
 
 const distinct = (values: readonly string[]): string[] => [...new Set(values)];
@@ -851,7 +1017,7 @@ export const classifyToolchainMarkers = (
       basis: conflicting
         ? `Markers support more than one toolchain: ${supported.map((candidate) => LANGUAGE_LABELS[candidate.language]).join(", ")}.`
         : noMarkers
-          ? "No listed Nim, Zig, GHC, OCaml or D marker was observed in the examined bytes."
+          ? "No listed Nim, Zig, GHC, OCaml, D or Fortran marker was observed in the examined bytes."
           : "Observed markers are too few or too weak: a toolchain needs two distinct markers, one of them strong.",
     },
   };

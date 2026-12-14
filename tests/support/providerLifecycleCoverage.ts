@@ -390,6 +390,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "file-strings": inProcess(
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileStringsService.test.ts",
+        "decodes strings that span short physical reads at their file offsets",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileStringsService.test.ts",
+        "honors cancellation %s and closes any admitted descriptor",
+      ),
+    ),
+  ),
   "fiddler-saz": historicalCapture(
     covered(
       test(
@@ -1855,7 +1869,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/boundary/mcp/vsixPackageMcp.test.ts",
-        "advertises inspect_vsix_package and reads package identity",
+        "advertises inspect_vsix_package and reads package identity (%j)",
       ),
     ),
     covered(

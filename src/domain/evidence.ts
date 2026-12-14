@@ -300,15 +300,20 @@ export const detachedEvidenceSchema = evidenceBaseSchema
   })
   .superRefine(validateAnalysisProfileProvider);
 
+const evidenceIdIssue = (record: EvidenceSchemaValue) => {
+  const { evidence_id: evidenceId, ...withoutId } = record;
+  if (computeEvidenceId(withoutId) === evidenceId) return undefined;
+  return {
+    code: "custom" as const,
+    path: ["evidence_id"],
+    message: "Evidence semantic identifier does not match its record",
+  };
+};
+
 const authenticatedEvidenceSchema = evidenceSchema.superRefine(
   (evidence, context) => {
-    const { evidence_id: evidenceId, ...withoutId } = evidence;
-    if (computeEvidenceId(withoutId) !== evidenceId)
-      context.addIssue({
-        code: "custom",
-        path: ["evidence_id"],
-        message: "Evidence semantic identifier does not match its record",
-      });
+    const issue = evidenceIdIssue(evidence);
+    if (issue !== undefined) context.addIssue(issue);
   },
 );
 
@@ -676,15 +681,8 @@ export const authenticateParsedEvidence = (
   const immutable = immutableEvidenceSnapshots.get(record);
   if (immutable !== undefined) return immutable;
   admitEvidenceRecordFormat(record);
-  const { evidence_id: evidenceId, ...withoutId } = record;
-  if (computeEvidenceId(withoutId) !== evidenceId)
-    throw new z.ZodError([
-      {
-        code: "custom",
-        path: ["evidence_id"],
-        message: "Evidence semantic identifier does not match its record",
-      },
-    ]);
+  const issue = evidenceIdIssue(record);
+  if (issue !== undefined) throw new z.ZodError([issue]);
   if (!seal) return record;
   return rememberImmutableEvidence(freezeOwnedJsonTreeSnapshot(record));
 };

@@ -4,7 +4,6 @@ import { bundleResourceBoundResultSchema } from "./bundleResourceRoot.js";
 
 import { jsonObjectSchema } from "../jsonValue.js";
 import { AnalysisOutputError } from "../analysisErrorCore.js";
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
   artifactInventoryCoverageSchema,
   type ArtifactInventoryCoverage,
@@ -42,20 +41,6 @@ export const DEFAULT_ASSETUTIL_OUTPUT_BYTES = 64 * 1024 * 1024;
  * this bounds that decode; raising it needs a streaming decoder.
  */
 export const MAX_ASSETUTIL_OUTPUT_BYTES = 128 * 1024 * 1024;
-
-/** The assetutil output control, as the per-call parameter that raises it. */
-export const assetUtilOutputLimit = (
-  effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "producer_limits.output_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  minimum: 1,
-  maximum: MAX_ASSETUTIL_OUTPUT_BYTES,
-  default_value: DEFAULT_ASSETUTIL_OUTPUT_BYTES,
-  applies_at: "next_call",
-});
 
 /** Caller-controlled page bounds and producer budget for compiled Apple asset metadata. */
 export const appleAssetCatalogInputSchema = z.strictObject({

@@ -5,6 +5,7 @@ import {
   AnalysisResourceConstraintError,
 } from "../analysisErrorCore.js";
 import { allKeyed, keyedBy, uniqueKeyed } from "../keyedCollection.js";
+import { jsonControlEscapeLength } from "../jsonStringByteLength.js";
 import { decodeLimit, ParseFailureError } from "../parseFailure.js";
 import type { NativeMetadataRecovery } from "./nativeMetadataRecovery.js";
 import {
@@ -889,15 +890,7 @@ const jsonUtf16StringBytes = (
   for (let index = 0; index < codeUnits; index++) {
     const value = fields.u16(baseOffset + index * 2);
     if (value === 0x22 || value === 0x5c) total += 2;
-    else if (value < 0x20)
-      total +=
-        value === 8 ||
-        value === 9 ||
-        value === 10 ||
-        value === 12 ||
-        value === 13
-          ? 2
-          : 6;
+    else if (value < 0x20) total += jsonControlEscapeLength(value);
     else if (value >= 0xd800 && value <= 0xdbff) {
       const next =
         index + 1 < codeUnits ? fields.u16(baseOffset + (index + 1) * 2) : 0;
@@ -1900,10 +1893,9 @@ export const parseNativeAotPe = (
       sha256: "0".repeat(64),
       file_offset: null,
     };
-    const withDescriptor = { ...metadata, derived_memory: descriptor };
+    // Only the derived_memory value changes, replacing its JSON null.
     const descriptorBytes =
-      Buffer.byteLength(JSON.stringify(withDescriptor)) -
-      Buffer.byteLength(JSON.stringify(metadata));
+      Buffer.byteLength(JSON.stringify(descriptor)) - "null".length;
     if (descriptorBytes <= remaining && detailBudget.consumeWork(tableBytes)) {
       const raw = image.read(table.address, tableBytes, detailBudget);
       if (raw !== null) {

@@ -28,17 +28,22 @@ import { readFileHandleRange } from "../../../src/filesystem/readFileHandleRange
 import { abortIfNeeded } from "../../../src/resources/StreamDigest.js";
 import * as regularFile from "../../../src/filesystem/RegularFile.js";
 
+const openBorrowedInesReader = async (path: string) => {
+  const handle = await open(path, "r");
+  const reader = new InesArtifactReader(path, {
+    handle,
+    initial: await handle.stat(),
+  });
+  return { handle, reader };
+};
+
 it.each(["close", "cancel"] as const)(
   "does not complete an iNES inventory after %s while paused",
   async (interruption) => {
     const root = await createTestTempDirectory("rea-ines-paused-");
     const path = join(root, "source.nes");
     await writeFile(path, inesFixture());
-    const handle = await open(path, "r");
-    const reader = new InesArtifactReader(path, {
-      handle,
-      initial: await handle.stat(),
-    });
+    const { handle, reader } = await openBorrowedInesReader(path);
     const controller = new AbortController();
     try {
       const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
@@ -197,11 +202,7 @@ it("honors cancellation during malformed reader header validation", async () => 
   const root = await createTestTempDirectory("rea-ines-cancel-header-");
   const path = join(root, "source.nes");
   await writeFile(path, malformed("truncated"));
-  const handle = await open(path, "r");
-  const reader = new InesArtifactReader(path, {
-    handle,
-    initial: await handle.stat(),
-  });
+  const { handle, reader } = await openBorrowedInesReader(path);
   const controller = new AbortController();
   const original = handle.read.bind(handle);
   let restoreStat = () => {};
@@ -232,11 +233,7 @@ it.each(["stream", "reconstruction"])(
     const path = join(root, "source.nes");
     const bytes = inesFixture();
     await writeFile(path, bytes);
-    const handle = await open(path, "r");
-    const reader = new InesArtifactReader(path, {
-      handle,
-      initial: await handle.stat(),
-    });
+    const { handle, reader } = await openBorrowedInesReader(path);
     const controller = new AbortController();
     let restoreStat = () => {};
     const original = handle.read.bind(handle);
@@ -373,11 +370,7 @@ it.each(
     const root = await createTestTempDirectory("rea-ines-physical-failure-");
     const path = join(root, "source.nes");
     await writeFile(path, inesFixture());
-    const handle = await open(path, "r");
-    const reader = new InesArtifactReader(path, {
-      handle,
-      initial: await handle.stat(),
-    });
+    const { handle, reader } = await openBorrowedInesReader(path);
     const controller = new AbortController();
     const physical = Object.assign(new Error("descriptor I/O failed"), {
       code: "EIO",
@@ -441,11 +434,7 @@ it("preserves the caller reason when a completed iNES read observes cancellation
   const root = await createTestTempDirectory("rea-ines-stream-cancel-");
   const path = join(root, "source.nes");
   await writeFile(path, inesFixture());
-  const handle = await open(path, "r");
-  const reader = new InesArtifactReader(path, {
-    handle,
-    initial: await handle.stat(),
-  });
+  const { handle, reader } = await openBorrowedInesReader(path);
   const controller = new AbortController();
   const reason = { source: "caller" };
   let restore = () => {};
@@ -753,11 +742,7 @@ it.each(["unread", "buffered"] as const)(
     const root = await createTestTempDirectory("rea-ines-close-buffer-");
     const path = join(root, "source.nes");
     await writeFile(path, inesFixture());
-    const handle = await open(path, "r");
-    const reader = new InesArtifactReader(path, {
-      handle,
-      initial: await handle.stat(),
-    });
+    const { handle, reader } = await openBorrowedInesReader(path);
     let stream: Readable | undefined;
     let completion: Promise<unknown> | undefined;
     try {
@@ -803,11 +788,7 @@ it.each(["close", "cancel"] as const)(
     const root = await createTestTempDirectory("rea-ines-open-retirement-");
     const path = join(root, "source.nes");
     await writeFile(path, inesFixture());
-    const handle = await open(path, "r");
-    const reader = new InesArtifactReader(path, {
-      handle,
-      initial: await handle.stat(),
-    });
+    const { handle, reader } = await openBorrowedInesReader(path);
     const controller = new AbortController();
     const reason = new Error("caller cancelled after source validation");
     let closing: Promise<void> | undefined;

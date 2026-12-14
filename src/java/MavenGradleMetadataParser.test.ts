@@ -202,6 +202,27 @@ it("reads Maven coordinates, parent, BOM import, exclusions, ranges and unresolv
   expect(report.limitations.join(" ")).toMatch(/parent POM was not read/u);
 });
 
+it("keeps a Gradle component's metadata location separate from variant redirects", () => {
+  const location = "../../library/1.0/library-1.0.module";
+  const component = { group: "example", module: "library", version: "1.0" };
+  const inspect = (extra: Record<string, unknown>) =>
+    parse(JSON.stringify({ formatVersion: "1.1", ...extra }));
+  const report = inspect({ component: { ...component, url: location } });
+  expect(report.gradle).toMatchObject({
+    component_metadata: { url: location, url_credentials_redacted: false },
+    variants: [],
+  });
+  const legacy = {
+    ...report,
+    gradle: { format_version: "1.1", created_by_gradle: null, variants: [] },
+  };
+  expect(mavenGradleMetadataSchema.parse(legacy)).toEqual(legacy);
+  expect(inspect({}).gradle).not.toHaveProperty("component_metadata");
+  const malformed = inspect({ component: { ...component, url: 42 } });
+  expect(malformed.gradle).not.toHaveProperty("component_metadata");
+  expect(malformed.limitations.join(" ")).toContain("component.url");
+});
+
 it("reads Gradle component coordinates, variants, exclusions and platform constraints", () => {
   const report = parse(gradleModuleFixture, "/artifacts/demo-1.2.3.module");
   expect(report.format).toBe("gradle-module");
@@ -214,6 +235,7 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
   expect(report.parent).toBeNull();
   expect(report.gradle).toEqual({
     format_version: "1.1",
+    component_metadata: null,
     created_by_gradle: "8.10.2",
     variants: [
       {
@@ -794,7 +816,7 @@ it("keeps malformed Gradle JSON source out of the failure message", () => {
   expect(message).not.toContain('"url"');
 });
 
-it("refuses unreadable Gradle version and available-at values", () => {
+it("refuses unreadable Gradle version, available-at and artifact selector values", () => {
   const module = (variant: Record<string, unknown>) =>
     JSON.stringify({
       formatVersion: "1.1",
@@ -811,6 +833,24 @@ it("refuses unreadable Gradle version and available-at values", () => {
   expectFailure(dependency({ strictly: ["1.0"] }), "malformed");
   expectFailure(module({ "available-at": "demo-jvm" }), "malformed");
   expectFailure(module({ "available-at": [] }), "malformed");
+  const selected = (thirdPartyCompatibility: unknown) =>
+    module({
+      dependencies: [
+        { group: "com.example", module: "lib", thirdPartyCompatibility },
+      ],
+    });
+  expectFailure(selected("linux-x86_64"), "malformed");
+  expectFailure(selected({ artifactSelector: [] }), "malformed");
+  expectFailure(selected({ artifactSelector: "lib" }), "malformed");
+  // A classifier REA cannot read is not the absence of one.
+  expectFailure(
+    selected({ artifactSelector: { name: "lib", type: "jar", classifier: 1 } }),
+    "malformed",
+  );
+  expectFailure(
+    selected({ artifactSelector: { name: "lib", type: [] } }),
+    "malformed",
+  );
 });
 
 it("refuses Gradle metadata with a repeated field instead of keeping the last", () => {
@@ -943,6 +983,48 @@ it.for([
 
 const gradleModule = (variant: string) =>
   `{"formatVersion":"1.1","component":{"group":"g","module":"m","version":"1"},"variants":[${variant}]}`;
+
+it("preserves artifact selector references on Gradle dependency rows", () => {
+  const artifactSelector = {
+    type: "${archiveType}",
+    classifier: "${platform}",
+  };
+  const row = {
+    group: "example",
+    module: "lib",
+    version: { requires: "1" },
+    thirdPartyCompatibility: { artifactSelector },
+  };
+  const report = parse(
+    gradleModule(
+      JSON.stringify({
+        name: "runtime",
+        dependencies: [row],
+        dependencyConstraints: [row],
+      }),
+    ),
+  );
+  expect(report.dependencies).toMatchObject([artifactSelector]);
+  expect(report.dependency_management).toMatchObject([
+    { type: null, classifier: null },
+  ]);
+  expect(report.unresolved).toMatchObject([
+    {
+      kind: "property",
+      field: "type",
+      reference: artifactSelector.type,
+      owner: "variant",
+      index: 0,
+    },
+    {
+      kind: "property",
+      field: "classifier",
+      reference: artifactSelector.classifier,
+      owner: "variant",
+      index: 0,
+    },
+  ]);
+});
 
 it.for([
   gradleModule(`{"name":"v","dependencies":{"group":"a"}}`),
@@ -1109,4 +1191,38 @@ it("reports XML element depth from the provider instead of an I/O failure", asyn
   } finally {
     await provider.close();
   }
+});
+
+it("distinguishes omitted Gradle coordinates from malformed declarations", () => {
+  const metadata = (variant: object, component: object = {}) =>
+    JSON.stringify({
+      formatVersion: "1.1",
+      component,
+      variants: [{ name: "api", ...variant }],
+    });
+  for (const field of ["group", "module", "version"]) {
+    for (const value of [42, null, ["lib"], { name: "lib" }]) {
+      const invalid = { [field]: value };
+      expectFailure(metadata({}, invalid), "malformed");
+      expectFailure(metadata({ "available-at": invalid }), "malformed");
+      if (field === "version") continue;
+      expectFailure(metadata({ dependencies: [invalid] }), "malformed");
+      expectFailure(
+        metadata({ dependencyConstraints: [invalid] }),
+        "malformed",
+      );
+      expectFailure(
+        metadata({ dependencies: [{ excludes: [invalid] }] }),
+        "malformed",
+      );
+    }
+  }
+  const report = parse(
+    metadata({ "available-at": { group: " g ", version: "1" } }),
+  );
+  expect(report.gradle?.variants[0]?.available_at).toMatchObject({
+    group_id: " g ",
+    artifact_id: null,
+    version: "1",
+  });
 });

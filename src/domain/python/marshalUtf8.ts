@@ -1,6 +1,7 @@
 import { err, ok, type Result } from "../result.js";
 import { decodeStrictUtf8 } from "../strictUtf8.js";
 import { invariantViolation } from "../internalInvariant.js";
+import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
 
 export interface DecodedMarshalUtf8 {
   readonly text: string;
@@ -11,14 +12,7 @@ export interface DecodedMarshalUtf8 {
 /** This span contains valid scalars, or one separately encoded surrogate. */
 const spanPrefixEnd = (text: string, limit: number): number => {
   const end = Math.min(text.length, limit);
-  return end > 0 &&
-    end < text.length &&
-    text.charCodeAt(end - 1) >= 0xd800 &&
-    text.charCodeAt(end - 1) <= 0xdbff &&
-    text.charCodeAt(end) >= 0xdc00 &&
-    text.charCodeAt(end) <= 0xdfff
-    ? end - 1
-    : end;
+  return splitsSurrogatePair(text, end) ? end - 1 : end;
 };
 
 /** CPython marshal uses UTF-8 surrogatepass; all other malformed bytes fail. */

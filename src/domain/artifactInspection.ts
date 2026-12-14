@@ -16,10 +16,12 @@ import { z } from "zod";
 
 import {
   artifactInventoryResultSchema,
+  artifactRootOccurrence,
   type ArtifactInventoryResult,
 } from "./artifactGraph.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { isJavaScriptSourcePath } from "./javascript/javascriptArtifactFiles.js";
+import { isJavaScriptApplicationFormat } from "./javascript/javascriptApplicationFormats.js";
 import { admitRawBinary } from "./rawBinary.js";
 import {
   isStandaloneArtifactFormat,
@@ -413,10 +415,6 @@ const uniqueOperations = (
       index,
   );
 
-const rootFormatMetadata = (inventory: ArtifactInventoryResult) =>
-  inventory.occurrences.find(({ logical_path }) => logical_path === ".")
-    ?.format_metadata;
-
 const formatProbes = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
@@ -475,15 +473,12 @@ const formatProbes = (
     )
   )
     return [
-      {
-        operation: "extract_artifact",
-        rationale:
-          "Extract a selected binary-data member, then inspect it separately to validate its embedded SWF signature.",
-        authority: "artifact-bytes",
-      },
+      extractionProbe(
+        "Extract a selected binary-data member, then inspect it separately to validate its embedded SWF signature.",
+      ),
     ];
   if (format === "mcuboot") {
-    const rootMeta = rootFormatMetadata(inventory);
+    const rootMeta = artifactRootOccurrence(inventory)?.format_metadata;
     const uncompressed = rootMeta?.kind === "mcuboot" && !rootMeta.compressed;
     return uncompressed &&
       inventory.occurrences.some(
@@ -515,12 +510,9 @@ const formatProbes = (
 const dotnetResourcesProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => [
-  {
-    operation: "extract_artifact",
-    rationale:
-      "Extract selected resources by occurrence ID into a fresh owned directory, then inspect each separately; serialized objects stay as stored bytes.",
-    authority: "artifact-bytes",
-  },
+  extractionProbe(
+    "Extract selected resources by occurrence ID into a fresh owned directory, then inspect each separately; serialized objects stay as stored bytes.",
+  ),
   ...(inventory.occurrences.some(
     ({ logical_path, entry_kind }) =>
       entry_kind === "file" && logical_path.toLowerCase().endsWith(".baml"),
@@ -543,7 +535,7 @@ const dotnetResourcesProbes = (
 const bfltProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const root = rootFormatMetadata(inventory);
+  const root = artifactRootOccurrence(inventory)?.format_metadata;
   const text = inventory.occurrences.some(
     (row) =>
       row.format_metadata?.kind === "bflt-segment" &&
@@ -584,7 +576,7 @@ const zipPackageProbes = (
 const espFlashDumpProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const root = rootFormatMetadata(inventory);
+  const root = artifactRootOccurrence(inventory)?.format_metadata;
   if (root?.kind !== "esp-image") return [];
   const dump = root.flash_dump;
   if (dump === null) return [];
@@ -687,12 +679,9 @@ const androidDtboProbes = (
   );
   if (entries.length === 0) return [];
   const probes: ArtifactInspectionResult["next_probes"][number][] = [
-    {
-      operation: "extract_artifact",
-      rationale:
-        "Extract DTBO entry payloads with extract_artifact into a fresh owned directory to inspect individual .dtbo blobs or decompress compressed entries separately.",
-      authority: "artifact-bytes",
-    },
+    extractionProbe(
+      "Extract DTBO entry payloads with extract_artifact into a fresh owned directory to inspect individual .dtbo blobs or decompress compressed entries separately.",
+    ),
   ];
   if (entries.some(({ entry }) => entry.fdt_magic_valid)) {
     probes.push({
@@ -712,6 +701,7 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
   [
     "asar",
     "javascript-bundle",
+    "hermes-bytecode",
     "mach-o-universal",
     "mach-o",
     "elf",
@@ -728,56 +718,61 @@ const directoryProbes = (
     inventory.occurrences
       .filter(
         ({ entry_kind, artifact_format }) =>
-          entry_kind !== "symlink" || artifact_format !== "javascript-bundle",
+          entry_kind !== "symlink" ||
+          !isJavaScriptApplicationFormat(artifact_format),
       )
       .map(({ artifact_format }) => artifact_format),
   );
   const members = DIRECTORY_MEMBER_FORMATS.filter((memberFormat) =>
     present.has(memberFormat),
   );
-  return uniqueOperations(members.flatMap(probesForFormat));
+  return uniqueOperations(members.flatMap(directoryMemberProbes));
 };
+
+// A lone Hermes file is not an application input, so only a directory that
+// holds one proposes the application analysis.
+const directoryMemberProbes = (
+  format: ArtifactInventoryResult["manifest"]["root_format"],
+): ArtifactInspectionResult["next_probes"] =>
+  format === "hermes-bytecode"
+    ? [
+        {
+          operation: "analyze_javascript_application",
+          rationale:
+            "Recover the application's JavaScript graph. Hermes bytecode bundles are reported as present but unanalyzed; REA recognizes them and does not decompile them.",
+          authority: "ast-static-analysis",
+        },
+      ]
+    : probesForFormat(format);
 
 const probesForFormat = (
   format: ArtifactInventoryResult["manifest"]["root_format"],
 ): ArtifactInspectionResult["next_probes"] => {
   if (format === "bun-standalone")
     return [
-      {
-        operation: "extract_artifact",
-        authority: "artifact-bytes",
-        rationale:
-          "Extract the stored module regions into a fresh owned directory, then inspect compatible source separately. Bytecode and source-map regions remain stored evidence; they are not decoded or executed.",
-      },
+      extractionProbe(
+        "Extract the stored module regions into a fresh owned directory, then inspect compatible source separately. Bytecode and source-map regions remain stored evidence; they are not decoded or executed.",
+      ),
     ];
   if (format === "deno-standalone")
     return [
-      {
-        operation: "extract_artifact",
-        authority: "artifact-bytes",
-        rationale:
-          "Extract the stored virtual files into a fresh owned directory, then inspect compatible source separately. Environment-file values and CA certificate bytes remain in local Evidence with their counts and byte lengths, the npm snapshot stays undecoded, and the executable stays unrun.",
-      },
+      extractionProbe(
+        "Extract the stored virtual files into a fresh owned directory, then inspect compatible source separately. Environment-file values and CA certificate bytes remain in local Evidence with their counts and byte lengths, the npm snapshot stays undecoded, and the executable stays unrun.",
+      ),
     ];
   // The assembly's metadata stays the lead; its resources follow.
   if (format === "dotnet-assembly")
     return [
       managedProbe("The PE declares a CLI header; read its managed metadata."),
-      {
-        operation: "extract_artifact",
-        rationale:
-          "Extract the embedded manifest resources into a fresh owned directory, then inspect each separately; a .resources member is a .NET resource set that inspect_artifact lists by resource name.",
-        authority: "artifact-bytes",
-      },
+      extractionProbe(
+        "Extract the embedded manifest resources into a fresh owned directory, then inspect each separately; a .resources member is a .NET resource set that inspect_artifact lists by resource name.",
+      ),
     ];
   if (format === "dotnet-bundle")
     return [
-      {
-        operation: "extract_artifact",
-        rationale:
-          "Extract members into a fresh owned directory, then inspect candidate files separately; bundle declarations do not establish their format.",
-        authority: "artifact-bytes",
-      },
+      extractionProbe(
+        "Extract members into a fresh owned directory, then inspect candidate files separately; bundle declarations do not establish their format.",
+      ),
     ];
   if (["asar", "javascript-bundle"].includes(format))
     return [
@@ -913,6 +908,14 @@ const STATIC_READERS: Readonly<Record<NativeImageFormat, readonly string[]>> = {
     "audit_release_exposure",
   ],
 };
+
+const extractionProbe = (
+  rationale: string,
+): ArtifactInspectionResult["next_probes"][number] => ({
+  operation: "extract_artifact",
+  rationale,
+  authority: "artifact-bytes",
+});
 
 const managedProbe = (
   rationale: string,
