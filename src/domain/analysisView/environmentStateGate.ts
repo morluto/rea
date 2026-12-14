@@ -109,7 +109,7 @@ export interface StateGateContext {
   readonly heldFields?: (type: string) => ReadonlySet<string>;
   readonly volatileOf: (type: string) => ReadonlySet<string>;
   readonly idField: (type: string) => string;
-  /** Recorded query string for any ordinal of a tool, used to register PostgREST column filters seen on later reads. */
+  /** Query string for a successful tool recording, used to register PostgREST filters seen on later usable reads. */
   readonly queryOf?: (ordinal: number) => string | undefined;
   /** By path, the top-level members each response there mints; views of other paths keep them. */
   readonly minted: MintedMembers;
@@ -261,6 +261,14 @@ const postgrestLaterParameters = (
   const fieldSet = new Set(fields);
   const added: Record<string, ListQuery["parameters"][string]> = {};
   for (const ordinal of plan.tool.record_ordinals) {
+    if (
+      !context.withBody(
+        ordinal,
+        (body) =>
+          body !== undefined && listItems(body, plan.pointer) !== undefined,
+      )
+    )
+      continue;
     const values = singleQueryValues(context.queryOf(ordinal));
     if (values === undefined) continue;
     for (const [name, value] of values) {

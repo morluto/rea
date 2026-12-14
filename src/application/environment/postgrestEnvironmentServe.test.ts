@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
+import {
+  timedCaptureEvidence,
+  type TimedCaptureRow,
+} from "../../../tests/fixtures/analysisView.js";
 import { analysisViewRequestSchema } from "../../domain/analysisView/analysisViewRequest.js";
 import { inspectAnalysisViewValidated } from "../analysisView/AnalysisViewService.js";
 import { loadEnvironmentSource } from "./environmentSource.js";
@@ -118,3 +121,88 @@ describe("PostgREST RPC serving through live environment state", () => {
     });
   });
 });
+
+it.each([false, true])(
+  "replays an exact rejected PostgREST filter after state learning: %s",
+  (learned) => {
+    const rows: TimedCaptureRow[] = [
+      [
+        "GET",
+        "/rest/v1/items?select=*",
+        [
+          { id: "item-0001", amount: 1 },
+          { id: "item-0002", amount: 2 },
+        ],
+        200,
+        undefined,
+        5,
+        0,
+      ],
+      [
+        "GET",
+        "/rest/v1/items?select=*&amount=eq.bad",
+        { message: "invalid numeric filter" },
+        400,
+        undefined,
+        5,
+        10,
+      ],
+    ];
+    if (learned)
+      rows.push([
+        "GET",
+        "/rest/v1/items?select=*&amount=eq.1",
+        [{ id: "item-0001", amount: 1 }],
+        200,
+        undefined,
+        5,
+        20,
+      ]);
+    const capture = timedCaptureEvidence(rows);
+    const manifest = inspectAnalysisViewValidated({
+      source: { kind: "inline", evidence: capture },
+      view: analysisViewRequestSchema.parse({ kind: "environment-manifest" }),
+    });
+    if (!manifest.ok) throw manifest.error;
+    const source = loadEnvironmentSource(manifest.value, capture);
+    if (!source.ok) throw source.error;
+    const prepared = prepareServedState(source.value, capture, {
+      name: "postgrest-errors",
+    });
+    if (prepared.state === undefined) throw new Error("Expected state");
+    const answer = environmentToolAnswer(
+      source.value,
+      new EnvironmentStateStore(prepared.state),
+    );
+    const tool = source.value.manifest.tools.find(
+      (item) => item.path_template === "/rest/v1/items",
+    );
+    if (tool === undefined) throw new Error("Expected items tool");
+    const rejected = answer(tool, { select: "*", amount: "eq.bad" });
+    if (!rejected.ok) throw rejected.error;
+    expect(rejected.value).toMatchObject({
+      status: 400,
+      body: { message: "invalid numeric filter" },
+      replay: { record_ordinal: 1 },
+      state: { source: "recording" },
+    });
+    const baseline = answer(tool, { select: "*" });
+    if (!baseline.ok) throw baseline.error;
+    expect(baseline.value).toMatchObject({
+      status: 200,
+      body: [
+        { id: "item-0001", amount: 1 },
+        { id: "item-0002", amount: 2 },
+      ],
+    });
+    if (learned) {
+      const unseen = answer(tool, { select: "*", amount: "eq.2" });
+      if (!unseen.ok) throw unseen.error;
+      expect(unseen.value).toMatchObject({
+        status: 200,
+        body: [{ id: "item-0002", amount: 2 }],
+        state: { source: "state" },
+      });
+    }
+  },
+);

@@ -636,3 +636,41 @@ it("refuses a terminal LIKE escape before evaluating a learned query", () => {
     ),
   ).toBeUndefined();
 });
+
+it.each([
+  [400, [{ id: "item-0001", amount: 1 }], false],
+  [200, { message: "invalid filter" }, false],
+  [200, undefined, false],
+  [200, [{ id: "item-0001", amount: 1 }], true],
+  [200, [], true],
+] as const)(
+  "learns later PostgREST filters only from usable successful lists (%s, %j)",
+  (status, body, learns) => {
+    const state = extractState([
+      {
+        method: "GET",
+        path: "/rest/v1/items?select=*",
+        responseBody: [
+          { id: "item-0001", amount: 1 },
+          { id: "item-0002", amount: 2 },
+        ],
+        startMs: 0,
+      },
+      {
+        method: "GET",
+        path:
+          Array.isArray(body) && body.length === 0
+            ? "/rest/v1/items?select=*&amount=eq.3"
+            : "/rest/v1/items?select=*&amount=eq.1",
+        status,
+        ...(body === undefined ? {} : { responseBody: body }),
+        startMs: 10,
+      },
+    ]);
+    const view = state.views.find((entry) => entry.tool === "get_rest_items");
+    expect(view).toBeDefined();
+    expect(
+      view?.shape === "list" && view.query?.parameters.amount !== undefined,
+    ).toBe(learns);
+  },
+);

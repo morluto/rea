@@ -647,3 +647,20 @@ describe("recorded and document answers", () => {
     });
   });
 });
+
+it("does not select a failed recording whose extra query keys were not requested", () => {
+  const serving = servingFrom([
+    [
+      "GET",
+      "/rest/v1/items?select=*&amount=eq.bad",
+      { message: "invalid numeric filter" },
+      400,
+    ],
+    ["GET", "/rest/v1/items?select=*", [{ id: "item-0001", amount: 1 }], 200],
+  ]);
+  expect(answer(serving, "get_rest_items", { select: "*" })).toMatchObject({
+    status: 200,
+    body: [{ id: "item-0001", amount: 1 }],
+    replay: { record_ordinal: 1 },
+  });
+});

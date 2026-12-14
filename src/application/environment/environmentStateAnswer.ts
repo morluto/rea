@@ -581,6 +581,26 @@ const answerCheckedLine = (
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
 ): Result<StateAnswer, AnalysisError> => {
+  const recorded =
+    view.shape === "list"
+      ? checkedLine(
+          serving.source,
+          tool,
+          tool.record_ordinals,
+          args,
+          observedQuery,
+        )
+      : undefined;
+  if (
+    recorded !== undefined &&
+    recorded.exchange.status !== null &&
+    !isSuccessfulHttpStatus(recorded.exchange.status)
+  ) {
+    return ok({
+      ...replayAnswer(serving.source, recorded.exchange, recorded.exact),
+      state: { source: "recording", reason: "variant" },
+    });
+  }
   const replayed =
     view.shape === "list"
       ? replayedCall(serving.source, view, callQuery(tool, args))
