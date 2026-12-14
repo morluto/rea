@@ -15,6 +15,8 @@ const REPORT_REFUSALS: Readonly<
     `Metadata declares ${String(required)} dependency and constraint rows, above the ${String(limit)}-row report allowance.`,
   variants: (required, limit) =>
     `Gradle module metadata declares ${String(required)} variants, above the ${String(limit)}-variant report allowance.`,
+  rejected_versions: (required, limit) =>
+    `Gradle module metadata declares ${String(required)} version rejection entries, above the ${String(limit)}-entry report allowance.`,
   exclusions: (required, limit) =>
     `Metadata declares ${String(required)} dependency exclusions, above the ${String(limit)}-exclusion report allowance.`,
   unresolved_records: (required, limit) =>

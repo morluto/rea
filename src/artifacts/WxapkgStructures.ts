@@ -37,7 +37,7 @@ const HEADER_PREFIX_BYTES = 64;
 export const wxapkgFormatFailure = malformedArtifactFor("wxapkg", "wxapkg");
 
 const wxapkgTruncatedFailure = (detail: string): ArtifactReaderFailure =>
-  truncatedArtifact("wxapkg", `wxapkg is malformed: ${detail}`);
+  truncatedArtifact("wxapkg", `wxapkg is truncated: ${detail}`);
 
 const directoryLimit = (limits: WxapkgReaderLimits) => (): Error =>
   artifactReaderLimitFailure(
