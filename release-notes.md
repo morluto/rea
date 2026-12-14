@@ -1208,6 +1208,7 @@
 * **domain:** declare partial-observation payloads as plain object types ([46be8b0](https://github.com/morluto/rea/commit/46be8b09d5c950b494dfc9a5d8dc78232cf81b33))
 * **domain:** derive projected error tags from the schema ([#17182](https://github.com/morluto/rea/issues/17182)) ([b37f453](https://github.com/morluto/rea/commit/b37f453baeff81a0e5c516a6a0c63e8d76051c3f))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
+* **domain:** reuse hex literals in IL2CPP and initializers ([#19496](https://github.com/morluto/rea/issues/19496)) ([d37b11c](https://github.com/morluto/rea/commit/d37b11c65a1c57949224c688c9a93a44515eb152))
 * **domain:** reuse parameter budget reporting ([#17582](https://github.com/morluto/rea/issues/17582)) ([116d85c](https://github.com/morluto/rea/commit/116d85cab58ccb240529af720d7ff0b540972573))
 * **domain:** share exact timestamp fraction trimming ([#17158](https://github.com/morluto/rea/issues/17158)) ([137b69e](https://github.com/morluto/rea/commit/137b69ed504640459fd8a37e3afc019d622bb92c))
 * **domain:** share string and name comparison results ([#16334](https://github.com/morluto/rea/issues/16334)) ([7e1cb05](https://github.com/morluto/rea/commit/7e1cb05849f70ec0090d282f347682e602ea02b0))
