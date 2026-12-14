@@ -1,4 +1,5 @@
 import type * as t from "@babel/types";
+import type { JavaScriptElectronIdentity } from "./javascriptSemanticAnalysis.js";
 import type { JavaScriptBundlerFactoryRoles } from "./javascriptBundlerFactoryRoles.js";
 import type { JavaScriptOpenReceiverFact } from "./javascriptSemanticReceiverFacts.js";
 import type { JavaScriptRpcScan } from "./javascriptRpcEndpoint.js";
@@ -147,6 +148,7 @@ export interface JavaScriptFindingContext {
   readonly electronInvocationPath?: (
     node: t.CallExpression | t.OptionalCallExpression,
   ) => readonly string[] | undefined;
+  readonly electronBoundCallable?: JavaScriptElectronIdentity["boundCallable"];
   /** A possible shared-app mutation does not establish concrete API identity. */
   readonly electronAppPathChangePossible?: (node: t.Node) => boolean;
   readonly electronCandidateAppPathChangePossible?: (node: t.Node) => boolean;
