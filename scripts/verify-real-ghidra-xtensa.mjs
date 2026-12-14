@@ -714,7 +714,7 @@ try {
       "decompiled caller keeps its a12 value across call0 and adds it to the callee result",
       "analyze_function reports the __call0 calling convention",
       "a callx0 to the mask-ROM address, where no function exists, still computes the a12 value before the call",
-      "snapshot save and reopen with the call0 profile",
+      "Program checkpoint restoration with the call0 profile",
       "new callback typedef and member inherit call0 before and after restoration",
       "caller-selected windowed convention survives restoration",
       "windowed callbacks do not inherit call0",
