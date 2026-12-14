@@ -1,3 +1,4 @@
+/** A literal value such as `ipcMain.handle("")` keeps its exact empty text. */
 import { stringOrNull as exactString } from "../stringOrNull.js";
 import { sortByStringKey } from "../canonicalOrdering.js";
 import { groupByNonNullKey } from "../appendToMapList.js";
@@ -338,8 +339,6 @@ const joined = (...values: readonly unknown[]): string | null => {
 
 const nonEmptyString = (value: unknown): string | null =>
   typeof value === "string" && value !== "" ? value : null;
-
-/** A literal value such as `ipcMain.handle("")` keeps its exact empty text. */
 
 const sortedNodes = (nodes: Iterable<ApplicationNode>): ApplicationNode[] =>
   sortByStringKey([...nodes], "node_id");
