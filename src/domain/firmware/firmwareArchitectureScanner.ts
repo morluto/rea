@@ -555,7 +555,7 @@ export const scanFirmwareArchitectureCandidates = async (
     checkActive,
   );
   checkActive?.();
-  const dynamic = scanElfDynamicTables(
+  const dynamic = await scanElfDynamicTables(
     prefixBytes,
     artifact.bytes,
     checkActive,

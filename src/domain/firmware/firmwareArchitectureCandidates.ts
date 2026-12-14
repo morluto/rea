@@ -345,7 +345,14 @@ export const elfDynamicTableSchema = z.strictObject({
   byte_order: z.enum(["little", "big"]),
   entries: z.array(z.strictObject({ tag: z.string(), value: hexAddress })),
   load_base_candidates: z.array(elfDynamicLoadBaseCandidateSchema),
-  omitted_load_base_candidates: z.number().int().min(0),
+  omitted_load_base_candidates: z
+    .number()
+    .int()
+    .min(0)
+    .nullable()
+    .describe(
+      "Number of decoded candidates omitted, or null when further plausible placements were not examined",
+    ),
 });
 export type ElfDynamicTable = z.infer<typeof elfDynamicTableSchema>;
 

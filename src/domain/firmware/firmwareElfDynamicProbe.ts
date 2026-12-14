@@ -28,9 +28,9 @@ export const MAX_DYNAMIC_SYMBOLS = 65_536;
 /** Characters kept from one symbol name; a longer name is kept cut. */
 export const MAX_SYMBOL_NAME = 1024;
 /**
- * Symbol-table placements decoded per dynamic table. Each one walks its
+ * Symbol-table placements attempted per dynamic table. Each one walks its
  * symbols, so a file of many look-alike placements stays bounded; the rest
- * are counted with the omitted candidates.
+ * remain unexamined, so the omitted-candidate count is unknown.
  */
 export const MAX_DECODED_PLACEMENTS = 64;
 
@@ -280,18 +280,25 @@ const zeroEntry = (bytes: Buffer, at: number, size: number): boolean => {
  * characters when it runs longer, or undefined when it holds a byte outside
  * printable ASCII or reaches `end` without a NUL.
  */
-const printableName = (
+const printableName = async (
   bytes: Buffer,
   start: number,
   end: number,
-): { readonly name: string; readonly cut: boolean } | undefined => {
+  pause: () => Promise<void>,
+): Promise<{ readonly name: string; readonly cut: boolean } | undefined> => {
   for (let at = start; at < end; at += 1) {
+    if (at !== start && ((at - start) & 0xffff) === 0) await pause();
     const byte = bytes[at]!;
     if (byte === 0)
-      return { name: bytes.toString("latin1", start, at), cut: false };
+      return {
+        name: bytes.toString(
+          "latin1",
+          start,
+          Math.min(at, start + MAX_SYMBOL_NAME),
+        ),
+        cut: at - start > MAX_SYMBOL_NAME,
+      };
     if (byte < 0x20 || byte > 0x7e) return undefined;
-    if (at - start === MAX_SYMBOL_NAME)
-      return { name: bytes.toString("latin1", start, at), cut: true };
   }
   return undefined;
 };
@@ -307,13 +314,14 @@ interface RawSymbol {
 }
 
 /** The symbol at `at` with its name, or undefined when it is not one. */
-const symbolAt = (
+const symbolAt = async (
   bytes: Buffer,
   at: number,
   strtab: number,
   strsz: number,
   layout: Layout,
-): RawSymbol | undefined => {
+  pause: () => Promise<void>,
+): Promise<RawSymbol | undefined> => {
   if (zeroEntry(bytes, at, layout.sym)) return undefined;
   const raw = readElfSymbolAt(
     bytes,
@@ -322,7 +330,12 @@ const symbolAt = (
     layout.byteOrder === "little",
   );
   if (raw === null || raw.name_offset >= strsz) return undefined;
-  const name = printableName(bytes, strtab + raw.name_offset, strtab + strsz);
+  const name = await printableName(
+    bytes,
+    strtab + raw.name_offset,
+    strtab + strsz,
+    pause,
+  );
   if (name === undefined) return undefined;
   return {
     name: name.name,
@@ -340,7 +353,7 @@ const symbolAt = (
  * symbol rejects the placement; otherwise reading stops at the first one, so
  * `count` is an upper bound such as the gap before the string table.
  */
-const readSymbols = (
+const readSymbols = async (
   bytes: Buffer,
   symtab: number,
   count: number,
@@ -348,16 +361,18 @@ const readSymbols = (
   strsz: number,
   layout: Layout,
   exact: boolean,
-): RawSymbol[] | undefined => {
+  pause: () => Promise<void>,
+): Promise<RawSymbol[] | undefined> => {
   if (symtab + layout.sym > bytes.length) return undefined;
   if (!zeroEntry(bytes, symtab, layout.sym)) return undefined;
   const symbols: RawSymbol[] = [];
   for (let index = 1; index < count; index += 1) {
+    if (index !== 0 && (index & 0x3ff) === 0) await pause();
     const at = symtab + index * layout.sym;
     const symbol =
       at + layout.sym > bytes.length
         ? undefined
-        : symbolAt(bytes, at, strtab, strsz, layout);
+        : await symbolAt(bytes, at, strtab, strsz, layout, pause);
     if (symbol === undefined) {
       if (exact) return undefined;
       break;
@@ -468,16 +483,24 @@ const projectSymbol = (
 const DT_PLTREL_RELA = 7n;
 const DT_PLTREL_REL = 17n;
 
-const readRelocations = (
+const readRelocations = async (
   bytes: Buffer,
   entries: readonly DynamicEntry[],
   base: bigint,
   fileBytes: number,
   symbols: readonly RawSymbol[],
   layout: Layout,
-): { relocations: ElfDynamicRelocation[]; unread: string[] } => {
+  pause: () => Promise<void>,
+): Promise<{
+  relocations: ElfDynamicRelocation[];
+  total: number;
+  beforeStart: number;
+  unread: string[];
+}> => {
   const relocations: ElfDynamicRelocation[] = [];
   const unread: string[] = [];
+  let total = 0;
+  let beforeStart = 0;
   for (const [address, , encoding] of ELF_ANDROID_PACKED_RELOCATION_TABLES)
     if (entryValue(entries, Number(address)) !== undefined)
       unread.push(
@@ -553,9 +576,15 @@ const readRelocations = (
       );
       continue;
     }
-    const start = fileOffsetOf(address, base, bytes.length);
-    if (start === undefined || size > BigInt(bytes.length - start)) {
+    const offset = address - base;
+    const start =
+      offset >= 0n && offset <= BigInt(fileBytes) ? Number(offset) : undefined;
+    if (start === undefined || size > BigInt(fileBytes - start)) {
       unread.push(`${table}: outside the file`);
+      continue;
+    }
+    if (start > bytes.length || size > BigInt(bytes.length - start)) {
+      unread.push(table + ": outside the scanned bytes");
       continue;
     }
     const records = Number(size / BigInt(expected));
@@ -565,6 +594,7 @@ const readRelocations = (
         `${table}: last ${String(trailing)} byte(s) are not a whole ${String(expected)}-byte record`,
       );
     for (let index = 0; index < records; index += 1) {
+      if (index !== 0 && (index & 0x3ff) === 0) await pause();
       const entry = readElfRelocationEntryAt(
         bytes,
         start + index * expected,
@@ -573,6 +603,10 @@ const readRelocations = (
         addend ? "rela" : "rel",
       );
       if (entry === null) break;
+      total += 1;
+      const location = locate(entry.offset, base, fileBytes).location;
+      if (location === "before-start") beforeStart += 1;
+      if (relocations.length === MAX_RETAINED_DYNAMIC_RELOCATIONS) continue;
       const { symbolIndex } = entry;
       relocations.push({
         table,
@@ -582,28 +616,28 @@ const readRelocations = (
           symbolIndex === 0 ? null : (symbols[symbolIndex - 1]?.name ?? null),
         symbol_index: symbolIndex,
         addend: "addend" in entry ? signedHex(entry.addend) : null,
-        location: locate(entry.offset, base, fileBytes).location,
+        location,
       });
     }
   }
-  return { relocations, unread };
+  return { relocations, total, beforeStart, unread };
 };
 
 /**
  * Aligned words in the file that hold each address, such as a GOT's
  * _DYNAMIC slot, counted in one pass for all decoded placements.
  */
-const countWordsEqualTo = (
+const countWordsEqualTo = async (
   bytes: Buffer,
   addresses: ReadonlySet<bigint>,
   layout: Layout,
-  checkActive?: () => void,
-): Map<bigint, number> => {
+  pause: () => Promise<void>,
+): Promise<Map<bigint, number>> => {
   const counts = new Map<bigint, number>();
   if (addresses.size === 0) return counts;
   const width = layout.elfClass / 8;
   for (let at = 0; at + width <= bytes.length; at += width) {
-    if ((at & 0xfffff) === 0) checkActive?.();
+    if (at !== 0 && (at & 0xfffff) === 0) await pause();
     const value = word(bytes, at, layout);
     if (addresses.has(value)) counts.set(value, (counts.get(value) ?? 0) + 1);
   }
@@ -614,14 +648,17 @@ const countWordsEqualTo = (
  * Load bases under which the table's string and symbol tables decode, with
  * the checks each one passes. File offset 0 maps to the base address.
  */
-const loadBaseCandidates = (
+const loadBaseCandidates = async (
   bytes: Buffer,
   fileBytes: number,
   tableOffset: number,
   entries: readonly DynamicEntry[],
   layout: Layout,
-  checkActive?: () => void,
-): { candidates: ElfDynamicLoadBaseCandidate[]; omitted: number } => {
+  pause: () => Promise<void>,
+): Promise<{
+  candidates: ElfDynamicLoadBaseCandidate[];
+  omitted: number | null;
+}> => {
   const symtabAddress = entryValue(entries, DT_SYMTAB)!;
   const strtabAddress = entryValue(entries, DT_STRTAB)!;
   const strsz = Number(entryValue(entries, DT_STRSZ)!);
@@ -642,8 +679,9 @@ const loadBaseCandidates = (
     count: SymbolCount;
   }[] = [];
   let undecoded = 0;
+  let attempts = 0;
   for (let symtab = first; symtab <= last; symtab += 1) {
-    if (((symtab - first) & 0xffff) === 0) checkActive?.();
+    if (symtab !== first && ((symtab - first) & 0xffff) === 0) await pause();
     const strtab = symtab + delta;
     if (bytes[strtab] !== 0 || bytes[strtab + strsz - 1] !== 0) continue;
     if (
@@ -654,12 +692,13 @@ const loadBaseCandidates = (
       continue;
     const base = symtabAddress - BigInt(symtab);
     if (base < 0n) continue;
-    if (decoded.length === MAX_DECODED_PLACEMENTS) {
+    if (attempts === MAX_DECODED_PLACEMENTS) {
       undecoded += 1;
       continue;
     }
+    attempts += 1;
     const count = symbolCount(bytes, entries, base, symtab, strtab, layout);
-    const symbols = readSymbols(
+    const symbols = await readSymbols(
       bytes,
       symtab,
       count.count,
@@ -667,30 +706,35 @@ const loadBaseCandidates = (
       strsz,
       layout,
       count.exact,
+      pause,
     );
     if (symbols === undefined || !symbols.some((symbol) => symbol.name !== ""))
       continue;
     decoded.push({ base, symbols, count });
   }
-  const references = countWordsEqualTo(
+  const references = await countWordsEqualTo(
     bytes,
     new Set(decoded.map(({ base }) => base + BigInt(tableOffset))),
     layout,
-    checkActive,
+    pause,
   );
-  const found = decoded.map(({ base, symbols, count }) =>
-    describeCandidate(
-      fileBytes,
-      tableOffset,
-      entries,
-      layout,
-      base,
-      symbols,
-      count,
-      references.get(base + BigInt(tableOffset)) ?? 0,
-      bytes,
-    ),
-  );
+  const found: ElfDynamicLoadBaseCandidate[] = [];
+  for (const { base, symbols, count } of decoded)
+    found.push(
+      await describeCandidate(
+        fileBytes,
+        tableOffset,
+        entries,
+        layout,
+        base,
+        symbols,
+        count,
+        references.get(base + BigInt(tableOffset)) ?? 0,
+        bytes,
+        pause,
+      ),
+    );
+
   found.sort(
     (left, right) =>
       right.checks.filter((check) => check.passed).length -
@@ -700,11 +744,11 @@ const loadBaseCandidates = (
   const bounded = boundedList(found, MAX_DYNAMIC_BASE_CANDIDATES);
   return {
     candidates: [...bounded.items],
-    omitted: bounded.omitted + undecoded,
+    omitted: undecoded === 0 ? bounded.omitted : null,
   };
 };
 
-const describeCandidate = (
+const describeCandidate = async (
   fileBytes: number,
   tableOffset: number,
   entries: readonly DynamicEntry[],
@@ -714,7 +758,8 @@ const describeCandidate = (
   count: SymbolCount,
   references: number,
   bytes: Buffer,
-): ElfDynamicLoadBaseCandidate => {
+  pause: () => Promise<void>,
+): Promise<ElfDynamicLoadBaseCandidate> => {
   const dynamicAddress = base + BigInt(tableOffset);
   const pointers = entries.filter(
     (entry) => POINTER_TAGS.has(entry.tag) && entry.value !== 0n,
@@ -727,17 +772,15 @@ const describeCandidate = (
     "_DYNAMIC",
     "A dynamic symbol table defines _DYNAMIC once; the first definition is read.",
   );
-  const { relocations, unread } = readRelocations(
+  const { relocations, total, beforeStart, unread } = await readRelocations(
     bytes,
     entries,
     base,
     fileBytes,
     symbols,
     layout,
+    pause,
   );
-  const relocationsBefore = relocations.filter(
-    (relocation) => relocation.location === "before-start",
-  ).length;
   const checks: ElfDynamicLoadBaseCandidate["checks"] = [
     {
       check: "symbol-names-resolve",
@@ -773,48 +816,39 @@ const describeCandidate = (
       passed: dynamicSymbol.value === dynamicAddress,
       detail: `Dynamic symbol _DYNAMIC is ${hex(dynamicSymbol.value)}; the table is at ${hex(dynamicAddress)}.`,
     });
-  if (relocations.length > 0)
+  if (total > 0)
     checks.push({
       check: "relocations-not-before-start",
-      passed: relocationsBefore === 0,
-      detail: `${String(relocations.length - relocationsBefore)} of ${String(relocations.length)} relocation target(s) are at or after the base address.`,
+      passed: beforeStart === 0,
+      detail: `${String(total - beforeStart)} of ${String(total)} relocation target(s) are at or after the base address.`,
     });
-  const projected = symbols.map((symbol) =>
-    projectSymbol(symbol, base, fileBytes),
-  );
+  const projected = symbols
+    .slice(0, MAX_RETAINED_DYNAMIC_SYMBOLS)
+    .map((symbol) => projectSymbol(symbol, base, fileBytes));
   // Symbols DT_HASH declares past the read limit count as omitted.
   const unreadSymbols =
     count.declared === undefined ? 0 : count.declared - count.count;
-  const keptSymbols = boundedList(
-    projected,
-    MAX_RETAINED_DYNAMIC_SYMBOLS,
-    unreadSymbols,
-  );
-  const keptRelocations = boundedList(
-    relocations,
-    MAX_RETAINED_DYNAMIC_RELOCATIONS,
-  );
   return {
     base_address: hex(base),
     dynamic_address: hex(dynamicAddress),
     checks,
     symbols: {
-      total: projected.length + unreadSymbols,
-      omitted: keptSymbols.omitted,
-      items: [...keptSymbols.items],
+      total: symbols.length + unreadSymbols,
+      omitted: symbols.length + unreadSymbols - projected.length,
+      items: projected,
     },
     relocations: {
-      total: relocations.length,
-      omitted: keptRelocations.omitted,
+      total,
+      omitted: total - relocations.length,
       unread_tables: unread,
-      items: [...keptRelocations.items],
+      items: relocations,
     },
   };
 };
 
-/** A known tag's top byte: 0 for generic tags, 0x6f-0x7f for OS and processor tags. */
+/** A known tag's top byte: 0 for generic tags, 0x60-0x7f for OS and processor tags. */
 const tagTopByte = (byte: number): boolean =>
-  byte === 0 || (byte >= 0x6f && byte <= 0x7f);
+  byte === 0 || (byte >= 0x60 && byte <= 0x7f);
 
 /**
  * Whether any layout's first entry could hold a known, non-null tag at
@@ -851,17 +885,23 @@ export interface ElfDynamicScanResult {
  * their symbol and string tables decode. Tables are tried at 4-byte file
  * alignment in each ELF class and byte order.
  */
-export const scanElfDynamicTables = (
+export const scanElfDynamicTables = async (
   bytes: Buffer,
   fileBytes: number,
   checkActive?: () => void,
-): ElfDynamicScanResult => {
+): Promise<ElfDynamicScanResult> => {
+  checkActive?.();
+  const pause = async () => {
+    checkActive?.();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    checkActive?.();
+  };
   const tables: ElfDynamicTable[] = [];
   let total = 0;
   const layouts = layoutsOf(bytes);
   let offset = 0;
   while (offset + 8 <= bytes.length) {
-    if ((offset & 0xffff) === 0) checkActive?.();
+    if (offset !== 0 && (offset & 0xffff) === 0) await pause();
     if (!mayStartTable(bytes, offset)) {
       offset += 4;
       continue;
@@ -887,13 +927,13 @@ export const scanElfDynamicTables = (
       offset = end;
       continue;
     }
-    const bases = loadBaseCandidates(
+    const bases = await loadBaseCandidates(
       bytes,
       fileBytes,
       offset,
       entries,
       layout,
-      checkActive,
+      pause,
     );
     tables.push({
       file_offset: offset,

@@ -108,8 +108,9 @@ lists its relocation tables as unread, because MIPS n64 records pack three
 types in `r_info` and the generic ELF64 split would report wrong fields. Up to 8 tables, 4 bases per table, and
 1,024 symbols and relocations per base are retained, and the rest are counted.
 Load bases are searched only for the 8 retained tables, and at most 64 symbol
-table placements per table are decoded; further placements are counted in
-`omitted_load_base_candidates`.
+table placements per table are attempted, including failed decodes. When further
+plausible placements remain unexamined, omitted_load_base_candidates is null;
+it does not claim those placements are valid candidates.
 
 The base is the address of file offset 0, which for `objcopy -O binary` is the
 lowest section address. It need not be page-aligned: a file offset is an
