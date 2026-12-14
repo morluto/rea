@@ -36,6 +36,7 @@ import {
   semanticDefiniteEffectPrecedesReference,
   semanticEffectTiming,
   semanticBindingEffectFollowsRead,
+  semanticBindingPrecedesInvocation,
   semanticReadPrecedesEffectWithinActivation,
   semanticTopLevelEffectFollowsCapture,
 } from "./javascriptSemanticMutationInitializers.js";
@@ -477,6 +478,20 @@ export const ambientPathMayObserveAt = (
     writes.some(mayPrecede) ||
     (observes === "contents" && escapes.some(mayPrecede))
   );
+};
+
+/** Writes and escapes projected through a getter occur at the read that invoked it. */
+export const ambientMemberReadMayChangeAt = (
+  state: JavaScriptSemanticAnalysisState,
+  read: t.Node,
+  path: readonly string[],
+): boolean => {
+  const { writes, escapes } = ambientPathEffects(state, path);
+  const projectedBeforeRead = ({ node }: AmbientEffect): boolean =>
+    node !== undefined &&
+    state.projectedPropertyReadSites.has(node) &&
+    semanticEffectMayPrecede(state, read, node);
+  return writes.some(projectedBeforeRead) || escapes.some(projectedBeforeRead);
 };
 
 /**
@@ -1285,18 +1300,45 @@ export const applySemanticBindingReferenceEffects = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
   capturePoint: t.Node | undefined,
+  beforeInvocation?: t.CallExpression | t.OptionalCallExpression,
 ): JavaScriptSemanticValue => {
+  const beforeCall =
+    beforeInvocation !== undefined &&
+    semanticBindingPrecedesInvocation(
+      binding,
+      beforeInvocation,
+      state.parentsByNode,
+    );
   let projected = invalidateSemanticMutationPaths(
     value,
     binding.memberWrites
       .filter(({ node }) =>
-        observesCapturedWrite(binding, capturePoint, node, state),
+        beforeCall && node !== undefined
+          ? !semanticBindingEffectFollowsRead(
+              binding,
+              beforeInvocation!,
+              node,
+              state.parentsByNode,
+            )
+          : observesCapturedWrite(binding, capturePoint, node, state),
       )
       .map(({ path }) => path),
   );
   for (const escape of binding.escapedPaths) {
     // Escapes only invalidate object references; other lattice values survive.
     if (projected.status !== "object" && projected.status !== "array") break;
+    if (
+      beforeCall &&
+      (escape.node === beforeInvocation ||
+        (escape.node !== undefined &&
+          semanticBindingEffectFollowsRead(
+            binding,
+            beforeInvocation!,
+            escape.node,
+            state.parentsByNode,
+          )))
+    )
+      continue;
     if (
       !observesCapturedEscape(
         binding,

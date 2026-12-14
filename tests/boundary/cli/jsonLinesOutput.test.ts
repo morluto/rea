@@ -1,4 +1,5 @@
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
+import { constants } from "node:buffer";
 import { Writable } from "node:stream";
 
 import { createCommandCli } from "../../support/cli/commandCli.js";
@@ -415,6 +416,38 @@ describe("JSON Lines counting and transport", () => {
     const counter = capture([...args, "--token-count"]);
     await counter.output.write(value, metadata);
     expect(counter.text()).toBe(`${estimateTokenCount(stream.text())}\n`);
+  });
+
+  it("gives oversized token-count records output representation recovery", async () => {
+    const leaf = "x".repeat(64 * 1024);
+    const count = Math.ceil(constants.MAX_STRING_LENGTH / leaf.length) + 1;
+    const counter = capture(["--format", "jsonl", "--token-count"]);
+
+    await counter.output.write(
+      { rows: [{ methods: Array.from({ length: count }, () => leaf) }] },
+      metadata,
+    );
+
+    expect(lines(counter.text())).toEqual([
+      jsonLinesErrorRecord(counter.output.error),
+    ]);
+    expect(counter.output.error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      remediation: {
+        action: expect.stringMatching(
+          /completed report or Evidence record.*complete CLI JSON can stream.*Remove --token-count/u,
+        ),
+      },
+      details: {
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "fixture",
+          allowance: "The JavaScript runtime single-string length limit",
+          allowance_kind: "output",
+        },
+      },
+    });
   });
 
   it("bounds a large escaped field and observes destination backpressure through the final metadata", async () => {

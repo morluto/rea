@@ -5,6 +5,7 @@ import {
   type NativeObservationOperation,
 } from "../native/nativeOperations.js";
 import { z } from "zod";
+import { fileStringsPageViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
 import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 import { retainedSummaryViewResultSchema } from "./retainedSummaryViewResults.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
@@ -300,6 +301,7 @@ const viewResultBase = {
     "match_native_functions",
     "procedure_references",
     "inspect_evtx_archive",
+    "inspect_file_strings",
   ] as const satisfies readonly RetainedViewOperationName[]),
 } as const;
 
@@ -846,6 +848,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     byte_limited: z.literal(true).optional(),
     ...viewResultBase,
   }),
+  fileStringsPageViewResultSchema,
 ]);
 
 export type AnalysisViewResult = z.output<typeof analysisViewResultSchema>;

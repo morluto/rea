@@ -44,6 +44,8 @@ BinaryTargetError,constraint=wasm_requires_static_inspection,target_unavailable,
 BinaryTargetError,constraint=wasm_requires_static_inspection; read permission denied,access_denied,unsupported_target,change_first,false
 BinaryTargetError,constraint=file_format_rejected,target_unavailable,unsupported_target,change_first,false
 BinaryTargetError,constraint=file_format_rejected; read permission denied,access_denied,unsupported_target,change_first,false
+BinaryTargetError,constraint=target_in_use,target_unavailable,unavailable,same_call,true
+BinaryTargetError,constraint=target_in_use; read permission denied,access_denied,unavailable,same_call,true
 BinaryTargetError,constraint=load_selection_rejected,invalid_request,invalid_input,change_first,false
 BinaryTargetError,constraint=bundle_type_unsupported,target_unavailable,unsupported_target,change_first,false
 BinaryTargetError,constraint=bundle_type_unsupported; read permission denied,access_denied,unsupported_target,change_first,false
@@ -81,6 +83,7 @@ BrowserObservationError,reason=timeout,provider_timeout,timeout,same_call,true
 BrowserObservationError,caused by cancellation,cancelled,cancelled,same_call,true
 EvidenceFileError,reason=not-file,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=exists,invalid_request,invalid_input,change_first,false
+EvidenceFileError,reason=destination-changed,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=wrong-kind,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=missing,invalid_request,invalid_input,change_first,false
 EvidenceFileError,reason=symlink-traversal,invalid_request,invalid_input,change_first,false

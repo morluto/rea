@@ -32,9 +32,12 @@ export interface EvidenceRequestResolutionOptions {
   /**
    * Producers whose complete records this consumer reads. A selected
    * inspect_analysis_view summary of one of them stands for its retained
-   * parent, which replaces it before admission.
+   * parent, which replaces it before admission. Use a field selector when
+   * the request carries sources with different producers.
    */
-  readonly completeProducers?: readonly string[];
+  readonly completeProducers?:
+    | readonly string[]
+    | ((path: EvidenceInputPath) => readonly string[] | undefined);
   /** Optional format-owner admission, after lookup and before source use. */
   readonly readEvidence?: (
     input: unknown,
@@ -136,10 +139,14 @@ export function resolveEvidenceRequest(
           );
         selected = found.value;
       }
-      if (options.completeProducers !== undefined) {
+      const completeProducers =
+        typeof options.completeProducers === "function"
+          ? options.completeProducers(path)
+          : options.completeProducers;
+      if (completeProducers !== undefined) {
         const parent = summaryParent(
           selected,
-          options.completeProducers,
+          completeProducers,
           read,
           options.referenceScope,
         );
