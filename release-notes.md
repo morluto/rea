@@ -3823,6 +3823,7 @@
 * **deps:** update Node and Go setup actions ([#16908](https://github.com/morluto/rea/issues/16908)) ([2f8f484](https://github.com/morluto/rea/commit/2f8f484a7c1ccb7e1418b6fe03e0a33acb19885b))
 * **hooks:** check the advertised-schema summary before pushing source changes ([#15428](https://github.com/morluto/rea/issues/15428)) ([866ff01](https://github.com/morluto/rea/commit/866ff0104f26dbed9c2efad3b3428ced7a33f3c9))
 * report progress from fast built test shards ([#14685](https://github.com/morluto/rea/issues/14685)) ([68a7e55](https://github.com/morluto/rea/commit/68a7e551277c9d5a6e014c4698880de847e95d9e))
+* run native host checks for process ownership changes ([#19445](https://github.com/morluto/rea/issues/19445)) ([8484551](https://github.com/morluto/rea/commit/8484551fbb1d00cafe77460425f727d003ccb4d3))
 * **selection:** run the inventory guard when a change only removes tests ([#18964](https://github.com/morluto/rea/issues/18964)) ([e78b55f](https://github.com/morluto/rea/commit/e78b55f0da2cbba8fb9d8a3a31ff7d217bfba66f))
 * **test-selection:** run every portable test when error classification changes ([#15705](https://github.com/morluto/rea/issues/15705)) ([df081bf](https://github.com/morluto/rea/commit/df081bf7ac61538275ebe28e46e8d00d38910dd6))
 * **triage:** route issues and pull requests to REA labels ([#19478](https://github.com/morluto/rea/issues/19478)) ([7d5b489](https://github.com/morluto/rea/commit/7d5b489c0d6e5a4978cbb659f56e4418a0a49731))
