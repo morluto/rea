@@ -80,7 +80,7 @@ it("preserves pre-aborted cancellation before admitting a malformed bridge limit
   await client.close();
 });
 
-it("uses a runtime bridge ceiling for a Cutter client built from the launch value", async () => {
+it("aligns a runtime bridge ceiling with the Cutter peer before sending", async () => {
   const directory = await privateDirectory();
   const server = authenticatedServer(TOKEN, SESSION, () => undefined);
   const port = await listen(server);
@@ -103,13 +103,12 @@ it("uses a runtime bridge ceiling for a Cutter client built from the launch valu
       bridge_max_request_bytes: 8192,
       client_max_request_bytes: 16_777_216,
     });
-    expect(error.limit).toMatchObject({
-      setting: "bridge.max_request_bytes",
-      effective_value: 16_777_216,
-      source: "runtime",
-      update_mode: "runtime",
-      pending_restart: false,
-    });
+    expect(error.limit).toBeUndefined();
+    expect(error.requestSent).toBe(false);
+    const projected = projectAnalysisError(error);
+    expect(projected.details).not.toHaveProperty("refusal");
+    expect(projected.remediation.action).toContain("update_analysis_settings");
+    expect(projected.remediation.action).toContain("restart");
     return true;
   });
 });
