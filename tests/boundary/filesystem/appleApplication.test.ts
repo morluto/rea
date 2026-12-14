@@ -11,6 +11,7 @@ import {
 } from "@zip.js/zip.js";
 import { describe, expect, it } from "vitest";
 
+import { appleLaunchdPlistCases } from "../../fixtures/appleLaunchdPlists.js";
 import { fragmentInventoryEvidence } from "../../fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
@@ -307,24 +308,7 @@ describe("macOS application projection", () => {
   it("classifies launchd plists by their owning directory instead of unrelated ancestors", async () => {
     const root = await createTestTempDirectory("rea-apple-launchd-domain-");
     const path = join(root, "Launchd.zip");
-    const expected = [
-      [
-        "LaunchDaemons/Sample.app/Contents/Library/LaunchAgents/agent.plist",
-        "agent",
-      ],
-      [
-        "LaunchDaemons/Sample.app/Contents/Resources/LaunchDaemons/Nested.app/Contents/Library/LaunchAgents/nested.plist",
-        "agent",
-      ],
-      [
-        "LaunchAgents/Other.app/Contents/Library/LaunchDaemons/daemon.plist",
-        "daemon",
-      ],
-      [
-        "launchdaemons/Case.app/contents/library/launchagents/mixed.plist",
-        "agent",
-      ],
-    ] as const;
+    const expected = appleLaunchdPlistCases();
     const writer = new ZipWriter(new Uint8ArrayWriter());
     for (const [entry] of expected)
       await writer.add(entry, new TextReader("<plist><dict/></plist>"));

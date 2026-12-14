@@ -6,6 +6,7 @@ import type { AnalysisProviderSelector } from "../domain/providerSelection.js";
 
 import type { GhidraBridgeTransport } from "./ghidraBridgeTransport.js";
 import type { GhidraLanguageOverride } from "./ghidraLanguageOverride.js";
+import type { GhidraAnalyzerOption } from "./ghidraAnalyzerOptions.js";
 import type { McpToolCatalogProfile } from "./mcpToolCatalogProfile.js";
 import type { McpToolsListPageBudget } from "./mcpToolsListPageBudget.js";
 import type { BridgeMaxRequestBytes } from "./bridgeMaxRequestBytes.js";
@@ -45,9 +46,12 @@ export interface AppConfig {
   readonly ghidraValueFlowMaxOperations?: number;
   readonly ghidraValueFlowMaxInputsPerOperation?: number;
   readonly ghidraValueFlowMaxEdges?: number;
+  readonly ghidraInstructionSearchMaxInstructions?: number;
   readonly ghidraLanguageOverride?: GhidraLanguageOverride;
   readonly ghidraDisabledAnalyzers?: readonly string[];
   readonly ghidraBridgeTransport?: GhidraBridgeTransport;
+  /** Analyzer option overrides applied before auto-analysis of a fresh import. */
+  readonly ghidraAnalyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly ghidraSeedFile?: string;
   readonly ghidraExistingProject?: GhidraProjectSelection;
   /** Opt-in storage for checkpoints of REA-owned Ghidra Programs. */

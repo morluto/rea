@@ -1,11 +1,11 @@
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 
 import { evtxLog } from "../../fixtures/evtxLog.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -20,8 +20,7 @@ it("reports the selected path and cause when it cannot resolve the event log", a
   const root = await createTestTempDirectory("rea-evtx-missing-");
   const blocker = join(root, "file");
   await writeFile(blocker, "x");
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   for (const [path, code] of [
     [join(root, "missing.evtx"), "ENOENT"],
     [join(blocker, "child.evtx"), "ENOTDIR"],
@@ -56,8 +55,7 @@ it("names max_file_bytes as adjustable when the log exceeds the caller budget", 
   const root = await createTestTempDirectory("rea-evtx-budget-");
   const path = join(root, "events.evtx");
   await writeFile(path, "ElfFile\0");
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence(
     { path, max_file_bytes: 4 },
     resources,
@@ -77,8 +75,7 @@ it("binds the refused max_file_bytes as an adjustable budget that names the need
   const root = await createTestTempDirectory("rea-evtx-budget-limit-");
   const path = join(root, "events.evtx");
   await writeFile(path, "ElfFile\0");
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence(
     { path, max_file_bytes: 4 },
     resources,
@@ -109,8 +106,7 @@ it("keeps budget fields the caller omitted out of Evidence parameters", async ()
   const root = await createTestTempDirectory("rea-evtx-evidence-parameters-");
   const path = join(root, "events.evtx");
   await writeFile(path, "ElfFile\0");
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence({ path }, resources);
   if (!result.ok) throw new Error(result.error.message);
   // A caller that selected only the path must not read back REA's resolved
@@ -127,8 +123,7 @@ it("reports a fixed ceiling when a complete log cannot fit any valid file budget
   } finally {
     await file.close();
   }
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence({ path }, resources);
   if (result.ok) throw new Error("Expected size refusal");
   expect(analysisErrorRefusal(result.error)).toMatchObject({
@@ -144,8 +139,7 @@ const inventory = async (bytes: Buffer, input: object = {}) => {
   const root = await createTestTempDirectory("rea-evtx-inventory-");
   const path = join(root, "exported.evtx");
   await writeFile(path, bytes);
-  const resources = new ArtifactResourceScope();
-  onTestFinished(() => resources.close());
+  const resources = createTestArtifactResourceScope();
   const result = await inspectEvtxArchiveEvidence(
     { path, ...input },
     resources,

@@ -22,6 +22,7 @@ import {
   GhidraSessionError,
   bindGhidraSessionFailure,
 } from "./GhidraSessionError.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 /** Local bridge transports used by the current Ghidra session. */
 export type GhidraTransportKind = z.infer<typeof ghidraBridgeTransportSchema>;
@@ -195,7 +196,7 @@ export const observeGhidraEndpoint = async (
     return ok(target);
   } catch (cause: unknown) {
     if (
-      isMissing(cause) ||
+      systemCodeFromError(cause) === "ENOENT" ||
       (platform === "win32" && isWindowsEndpointWriterBusy(cause))
     )
       return ok(null);
@@ -266,9 +267,6 @@ const endpointFailure = (
     transport: endpoint.transport,
     endpoint_path: endpoint.path,
   }))("start", message, cause);
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
 const isWindowsEndpointWriterBusy = (cause: unknown): boolean =>
   cause instanceof Error && "win32Code" in cause && cause.win32Code === 32;

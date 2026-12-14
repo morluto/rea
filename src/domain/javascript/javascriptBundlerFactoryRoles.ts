@@ -1,4 +1,5 @@
 import * as t from "@babel/types";
+import { javaScriptBindingIdentifiers } from "./javascriptSemanticTraversal.js";
 
 import {
   runtimeFunctionParameters,
@@ -121,9 +122,7 @@ const boundLater = (
 ): boolean =>
   parameters
     .slice(index + 1)
-    .some((parameter) =>
-      Object.hasOwn(t.getBindingIdentifiers(parameter), name),
-    );
+    .some((parameter) => javaScriptBindingIdentifiers(parameter).has(name));
 
 /**
  * A role parameter's binding facts at entry. A default the convention never

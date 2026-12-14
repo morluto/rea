@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
@@ -8,7 +7,7 @@ import { createTestBinarySession } from "../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { webModuleArtifactsFixture } from "../fixtures/webModuleTrace.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../support/mcp/mcpFixture.js";
 
 cliTest(
   "accepts zero-based numeric source indices and returns the same engine-free CLI/MCP trace",
@@ -78,19 +77,16 @@ cliTest(
         webModuleTrace: createWebModuleTraceService(environment),
       },
     );
-    const client = new Client(
-      { name: "module-cli-parity", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const resources: Array<{ close(): Promise<void> }> = [];
     onTestFinished(async () => {
-      await client.close();
-      await server.close();
+      for (const resource of resources) await resource.close();
       await session.close();
     });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectFixtureClient(
+      server,
+      { name: "module-cli-parity", version: "1" },
+      resources,
+    );
     const response = await client.callTool({
       name: "trace_web_module_imports",
       arguments: { manifest_path: manifestPath, script_index: 0 },

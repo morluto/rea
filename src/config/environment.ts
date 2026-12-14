@@ -18,6 +18,7 @@ import {
 } from "./ghidraLanguageOverride.js";
 import { ghidraDisabledAnalyzersSchema } from "./ghidraDisabledAnalyzers.js";
 import { ghidraBridgeTransportSchema } from "./ghidraBridgeTransport.js";
+import { ghidraAnalyzerOptionsSchema } from "./ghidraAnalyzerOptions.js";
 import {
   DEFAULT_SWIFTC_COMPILE_TIMEOUT_MS,
   providerStartupTimeoutSchema,
@@ -104,6 +105,7 @@ const environmentSchema = z.object({
   REA_GHIDRA_COMPILER_SPEC_ID: ghidraCompilerSpecIdSchema.optional(),
   REA_GHIDRA_DISABLED_ANALYZERS: ghidraDisabledAnalyzersSchema.optional(),
   REA_GHIDRA_BRIDGE_TRANSPORT: ghidraBridgeTransportSchema.optional(),
+  REA_GHIDRA_ANALYZER_OPTIONS: ghidraAnalyzerOptionsSchema.optional(),
   REA_GHIDRA_SEED_FILE: z
     .string()
     .min(1)
@@ -259,6 +261,7 @@ export const parseEnvironment = (
       "REA_GHIDRA_NATIVEAOT_JAR",
       "REA_GHIDRA_LANGUAGE_ID",
       "REA_GHIDRA_DISABLED_ANALYZERS",
+      "REA_GHIDRA_ANALYZER_OPTIONS",
     ].filter((key) => Reflect.get(env, key) !== undefined);
     if (conflicts.length > 0)
       return err(
@@ -286,6 +289,7 @@ export const parseEnvironment = (
             "REA_GHIDRA_COMPILER_SPEC_ID",
             "REA_GHIDRA_SEED_FILE",
             "REA_GHIDRA_DISABLED_ANALYZERS",
+            "REA_GHIDRA_ANALYZER_OPTIONS",
             "REA_GHIDRA_NATIVEAOT_JAR",
           ] as const
         ).filter((setting) => env[setting] !== undefined);

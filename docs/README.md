@@ -7,6 +7,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 
 - [Installation and setup](getting-started/installation.md)
 - [Supported targets and requirements](reference/supported-targets.md)
+- [Windows portable preparation](getting-started/portable-windows.md)
 - [Client configuration and troubleshooting](getting-started/client-configuration.md)
 - [CLI and Evidence](getting-started/cli.md)
 - [Guided MCP prompts and completion](getting-started/mcp-prompts.md)
@@ -29,6 +30,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## Native binaries
 
 - [Native binary investigation](guides/native/native-investigation.md)
+- [Differential verification with an external oracle](guides/native/differential-verification-with-external-oracle.md)
 - [Go binary build metadata](guides/native/go-binaries.md)
 - [DWARF compile units](guides/native/dwarf-units.md)
 - [Native toolchain identification](guides/native/native-toolchain.md)
@@ -52,6 +54,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE TLS callbacks and load configuration](pe-load-config.md)
 - [PE x64 exception-directory function ranges](guides/native/pe-unwind-ranges.md)
 - [PE overlay](guides/native/pe-overlay.md)
+- [Amiga Hunk executables](guides/native/amiga-hunk-executables.md)
 - [Match native functions across builds](native-function-matching.md)
 - [Rust binary dependency metadata](rust-binaries.md)
 - [LabVIEW RSRC containers](guides/native/labview-analysis.md)
@@ -123,6 +126,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md)
 - [Android sparse images](guides/firmware/android-sparse-image.md)
 - [UBI images](guides/firmware/ubi-images.md)
+- [Linux romfs images](guides/firmware/romfs-images.md)
 - [Flattened devicetree inspection](devicetree.md)
 - [ESP flash images](esp-flash-image.md)
 - [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)
@@ -154,6 +158,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Python packaged applications](python-packaged-applications.md)
 - [Debian package inspection](deb-package.md)
 - [CPython pyc inspection](python-pyc.md)
+- [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
 - [UnityFS AssetBundle archives](unityfs.md)
@@ -206,6 +211,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [MIPS ELF analysis through Ghidra](providers/ghidra-mips.md)
 - [PSP static ELF analysis through Ghidra](providers/ghidra-psp.md)
 - [RISC-V ELF analysis through Ghidra](providers/ghidra-riscv.md)
+- [32-bit ARM (armhf) analysis through Ghidra](providers/ghidra-arm.md)
 - [Windows Ghidra P0](providers/windows-ghidra-p0.md)
 - [Headerless raw-binary analysis with Ghidra](providers/raw-binary.md)
 - [IDA provider](providers/ida-provider.md)

@@ -1,4 +1,4 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
 export const PE_SIZE_OF_HEADERS_OFFSET = 60;
@@ -91,13 +91,7 @@ const truncatedHeader = (
   });
 
 const optionalHeaderReader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "pe",
-  );
+  new BinaryReader(bufferView(bytes), true, "pe");
 
 /** Decode format identity without requiring mapping fields or directories. */
 export const readPeOptionalHeaderIdentity = (

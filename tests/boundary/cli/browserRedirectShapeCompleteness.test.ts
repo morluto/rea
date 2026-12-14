@@ -1,5 +1,5 @@
+import { normalizedResult } from "../../support/cli/cliResult.js";
 import { afterEach, expect } from "vitest";
-import { isRecord } from "../../../src/kernel/isRecord.js";
 
 import { cliTest } from "../../support/cli/cliFixture.js";
 import {
@@ -89,9 +89,3 @@ cliTest(
     });
   },
 );
-
-const normalizedResult = (value: unknown): Record<string, unknown> => {
-  if (!isRecord(value) || !isRecord(value.normalized_result))
-    throw new TypeError("Missing CLI normalized result");
-  return value.normalized_result;
-};

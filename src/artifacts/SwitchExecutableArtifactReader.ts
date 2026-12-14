@@ -35,7 +35,7 @@ import {
   artifactParseFailure,
   artifactReadCancelledBy,
   artifactReaderLimitFailure,
-  malformedArtifact,
+  malformedArtifactFor,
 } from "../resources/index.js";
 import {
   createExactArtifactRead,
@@ -111,10 +111,6 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     this.#expandedBytes = expandedBytes;
   }
 
-  formatMetadata(): SwitchExecutableMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
   protected override contentRefusal(
     entry: SwitchEntry,
   ): ArtifactReaderFailure | undefined {
@@ -173,19 +169,16 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       onStateChange("failed");
       if (artifactReadCancelledBy(cause, signal))
         throw cancellationFailure(signal.reason);
-      if (
-        !(
-          cause instanceof BinaryFormatFailure ||
-          cause instanceof BinaryResourceFailure
-        )
-      )
+      if (!(
+        cause instanceof BinaryFormatFailure ||
+        cause instanceof BinaryResourceFailure
+      ))
         throw cause;
       // Preparation decoded these bytes, so a changed carrier reports that
       // change before the stored data is blamed.
       await member.verify((verifySignal) => this.verifyCarrier(verifySignal));
-      throw malformedArtifact(
-        "nso",
-        `NSO is malformed: ${entry.formatMetadata.role} segment LZ4 data is invalid: ${cause.message}`,
+      throw malformedArtifactFor("nso", "NSO")(
+        `${entry.formatMetadata.role} segment LZ4 data is invalid: ${cause.message}`,
         { cause },
       );
     }
@@ -244,10 +237,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         const detail = `${segment.name} segment is truncated: it declares ${String(segment.fileSize)} stored bytes at offset ${String(segment.fileOffset)} but the file has ${String(fileSize)} bytes`;
         entryLimitations.push(detail);
         this.#refusals.set(adapterKey, () =>
-          unavailable(
-            detail,
-            malformedArtifact("nso", `NSO is malformed: ${detail}`),
-          ),
+          unavailable(detail, malformedArtifactFor("nso", "NSO")(detail)),
         );
       } else {
         const loaded = await this.#loadNsoSegment(segment, read, signal);
@@ -257,8 +247,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         } else {
           entryLimitations.push(loaded.detail);
           const cause =
-            loaded.limit ??
-            malformedArtifact("nso", `NSO is malformed: ${loaded.detail}`);
+            loaded.limit ?? malformedArtifactFor("nso", "NSO")(loaded.detail);
           this.#refusals.set(adapterKey, () =>
             unavailable(loaded.detail, cause),
           );
@@ -410,10 +399,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         entryLimitations.push(detail);
         limitations.push(detail);
         this.#refusals.set(adapterKey, () =>
-          unavailable(
-            detail,
-            malformedArtifact("nro", `NRO is malformed: ${detail}`),
-          ),
+          unavailable(detail, malformedArtifactFor("nro", "NRO")(detail)),
         );
       }
       entries.push({

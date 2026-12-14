@@ -1,4 +1,5 @@
 import * as t from "@babel/types";
+import { addToMapSet } from "../addToMapSet.js";
 import {
   unwrapJavaScriptExpression,
   semanticStaticPropertyKey,
@@ -334,16 +335,10 @@ function* graphqlSourceReferenceIndexSteps(
       const sites = allowed.get(bindingId) ?? new Set<string>();
       if (location !== undefined) sites.add(JSON.stringify(location));
       allowed.set(bindingId, sites);
-      const names = byName.get(name) ?? new Set<string>();
-      names.add(bindingId);
-      byName.set(name, names);
+      addToMapSet(byName, name, bindingId);
       if (first === undefined || first === bindingId) continue;
-      const left = neighbors.get(first) ?? new Set<string>();
-      const right = neighbors.get(bindingId) ?? new Set<string>();
-      left.add(bindingId);
-      right.add(first);
-      neighbors.set(first, left);
-      neighbors.set(bindingId, right);
+      addToMapSet(neighbors, first, bindingId);
+      addToMapSet(neighbors, bindingId, first);
     }
   }
   return { allowed, neighbors, byName };

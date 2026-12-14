@@ -204,15 +204,11 @@ export const attributeChecks = (
       ) &&
       !isViewStateName(key),
   );
+  const at = (key: string) =>
+    `${pointer}/attributes/${escapeJsonPointerToken(key)}`;
   return (
     rankAttributes(
-      eligible.filter(({ key, value }) =>
-        checkFits(
-          context,
-          `${pointer}/attributes/${escapeJsonPointerToken(key)}`,
-          value,
-        ),
-      ),
+      eligible.filter(({ key, value }) => checkFits(context, at(key), value)),
     )
       .toSorted(
         (left, right) =>
@@ -220,13 +216,7 @@ export const attributeChecks = (
       )
       // generation-cap: suggested attribute checks
       .slice(0, MAX_ATTRIBUTE_CHECKS)
-      .map(({ key, value }) =>
-        valueEqualsCheck(
-          file,
-          `${pointer}/attributes/${escapeJsonPointerToken(key)}`,
-          value,
-        ),
-      )
+      .map(({ key, value }) => valueEqualsCheck(file, at(key), value))
   );
 };
 
@@ -393,14 +383,6 @@ const sharedFields = (
   );
 };
 
-/** The child fields a pointer's last selector names its member by, `[>first_name=Delphine]`, as tag NUL text. */
-const selectorFields = (pointer: string): ReadonlySet<string> =>
-  new Set(
-    lastSelectorOf(pointer)
-      .filter(({ prefix }) => prefix === ">")
-      .map(({ key, value }) => `${key}\u0000${value}`),
-  );
-
 /**
  * A check per field of a record added whole to a list that a selector names,
  * as Tellico adds an `<entry id="4">` of `<title>`, `<authors>`, `<publisher>`
@@ -453,10 +435,10 @@ const fieldsOf = (
 ): Suggestion[] => {
   const { ends, file } = context;
   const { keys } = pairMembers(element.children, [], undefined, "xml").newer;
-  const skipped = new Set([
-    ...sharedFields(context, pointer, element),
-    ...(selector ? [] : selectorFields(pointer)),
-  ]);
+  const skipped = sharedFields(context, pointer, element);
+  if (!selector)
+    for (const { prefix, key, value } of lastSelectorOf(pointer))
+      if (prefix === ">") skipped.add(`${key}\u0000${value}`);
   return element.children.flatMap((field, index): Suggestion[] => {
     const key = keys[index] ?? "";
     const at = `${pointer}/children/${escapeJsonPointerToken(key)}`;

@@ -10,7 +10,6 @@ import {
 import {
   assertProcessOwnershipInspectionActive,
   ProcessOwnershipIdentityBatchFailure,
-  rethrowProcessOwnershipInspectionFailure,
   waitForProcessOwnershipInspection,
 } from "./ProcessInspectionCancellation.js";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
@@ -43,7 +42,6 @@ import {
 import { launchExhaustedResource } from "./launchFailure.js";
 import {
   createDarwinProcessRunTokenReader,
-  DarwinProcessOwnershipInspectionError,
   type DarwinProcessReaderCompiler,
 } from "./DarwinProcessRunTokenReader.js";
 import { darwinHelperCacheDirectory } from "./DarwinHelperCache.js";
@@ -51,6 +49,7 @@ import {
   ProcessRunTokenReadError,
   readProcessRunToken,
   readProcessRunTokens,
+  rethrowInspectionFailure,
 } from "./ProcessRunTokenObservations.js";
 import type {
   OwnedProcessGroup,
@@ -66,16 +65,6 @@ import type {
 } from "./ProcessOwnership.js";
 import type { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-
-/** Native preparation transfers its typed helper owner instead of an unavailable row. */
-const rethrowInspectionFailure = (cause: unknown): void => {
-  if (
-    cause instanceof DarwinProcessOwnershipInspectionError &&
-    (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
-  )
-    throw cause;
-  rethrowProcessOwnershipInspectionFailure(cause);
-};
 
 /** The native inspector owns command identity and error classification. */
 export class ProcessTableInspectionError extends Error {

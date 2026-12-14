@@ -136,16 +136,15 @@ export function localInputReferences(
         if (schemaMapKeywords.has(key) && isRecord(value)) {
           for (const [name, schema] of Object.entries(value))
             visit(schema, `${path}.${key}.${name}`);
-        } else if (schemaArrayKeywords.has(key) && Array.isArray(value)) {
+        } else if (
+          Array.isArray(value) &&
+          (schemaArrayKeywords.has(key) || schemaChildKeywords.has(key))
+        ) {
           value.forEach((schema, index) =>
             visit(schema, `${path}.${key}[${index}]`),
           );
         } else if (schemaChildKeywords.has(key)) {
-          if (Array.isArray(value))
-            value.forEach((schema, index) =>
-              visit(schema, `${path}.${key}[${index}]`),
-            );
-          else visit(value, `${path}.${key}`);
+          visit(value, `${path}.${key}`);
         }
       }
     };

@@ -11,7 +11,7 @@ import { z } from "zod";
 
 import { parseTestDurations } from "../../ciTestSequencer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { workflowGit } from "../../support/workflowGit.js";
+import { scopeFlags, workflowGit } from "../../support/workflowGit.js";
 
 const execute = promisify(execFile);
 const script = new URL("../../../scripts/ci/test-report.mjs", import.meta.url);
@@ -46,6 +46,7 @@ const executeTimingReport = async (
       CI_VERIFY_TEST_INVENTORY: "false",
       CI_TEST_SELECTION: "",
       CI_APPLE_SELECTED: "",
+      CI_WINDOWS_SELECTED: "",
       CI_COMPARE_TEST_SHADOW: "false",
       ...environment,
       GITHUB_STEP_SUMMARY: summary,
@@ -60,6 +61,7 @@ const stepsSchema = z.array(
     run: z.string().optional(),
     uses: z.string().optional(),
     if: z.string().optional(),
+    "continue-on-error": z.unknown().optional(),
     env: z.record(z.string(), z.string()).optional(),
     with: z.record(z.string(), z.unknown()).optional(),
   }),
@@ -91,21 +93,21 @@ const workflow = async () =>
       ),
     ).jobs;
 
-it("merges available failed-shard diagnostics and skips unavailable shard reports", async () => {
-  const steps = (await workflow()).test!.steps;
+it("gates portable tests on the selected results after uploading diagnostics", async () => {
+  const { steps, env } = (await workflow()).test;
   const download = steps.find(
     (step) => step.with?.pattern === "vitest-report-*",
   );
   const merge = steps.findIndex((step) => step.run?.includes("test:ci:merge"));
   const upload = steps.findIndex((step) => step.with?.name === "test-results");
-  const gate = steps.findIndex(
-    (step) => step.name === "Require successful test shards",
-  );
+  const gates = steps.filter((step) => step.env?.CODE_REQUIRED !== undefined);
+  expect(gates).toHaveLength(1);
+  const gate = gates[0]!;
   expect(merge).toBeGreaterThan(0);
   expect(download?.if).toContain("!cancelled()");
 
   expect(upload).toBeGreaterThan(merge);
-  expect(gate).toBeGreaterThan(upload);
+  expect(steps.indexOf(gate)).toBeGreaterThan(upload);
   const merges = steps.filter((step) => step.run?.includes("--reporter=json"));
   expect(merges).toHaveLength(2);
   for (const step of merges) {
@@ -125,32 +127,94 @@ it("merges available failed-shard diagnostics and skips unavailable shard report
   expect(summary?.env?.CI_APPLE_SELECTED).toBe(
     "${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}",
   );
-  const command = steps[gate]?.run;
-  if (command === undefined) throw new Error("Missing shard result gate");
-  for (const tier of ["fast", "full"]) {
-    for (const shard of ["success", "failure", "cancelled", "skipped", ""]) {
-      for (const source of ["success", "failure", "cancelled", "skipped", ""]) {
+  expect(summary?.env?.CI_WINDOWS_SELECTED).toBe(
+    "${{ needs.changes.outputs.package == 'true' }}",
+  );
+  expect(gate["continue-on-error"] ?? false).toBe(false);
+  for (const [success, cancelled] of [
+    [true, false],
+    [false, false],
+    [false, true],
+  ] as const) {
+    expect(
+      conditionValue(gate.if, {
+        success: () => success,
+        cancelled: () => cancelled,
+        always: () => true,
+      }),
+    ).toBe(!cancelled);
+  }
+  await expectShardResults(
+    z.string().parse(gate.run),
+    { ...env, ...gate.env },
+    { ...env, ...summary?.env },
+  );
+});
+
+// The selected PR matrix runs source tests itself. Only a complete fast
+// suite needs a separate source result, on both PRs and scheduled runs.
+async function expectShardResults(
+  command: string,
+  gate: Record<string, string>,
+  report: Record<string, string>,
+) {
+  const value = (
+    expression: string | undefined,
+    needs: Record<string, unknown>,
+  ) =>
+    expression?.startsWith("${{")
+      ? String(conditionValue(expression, { needs }))
+      : expression;
+  const results = ["success", "failure", "cancelled", "skipped", ""];
+  for (const [tier, test_mode, test_shard_job, requireSource] of [
+    ["fast", "full", "test-shard-broad", true],
+    ["fast", "full", "test-shard", true],
+    ["fast", "selected", "test-shard", false],
+    ["full", "full", "test-shard", false],
+  ] as const) {
+    for (const shard of results) {
+      for (const source of requireSource ? results : ["skipped"]) {
+        const needs = {
+          changes: {
+            outputs: { code: "true", tier, test_mode, test_shard_job },
+          },
+          build: { result: "success" },
+          "test-source": { result: source },
+          "test-shard": { result: "skipped" },
+          "test-shard-broad": { result: "skipped" },
+          [test_shard_job]: { result: shard },
+        };
+        const scenario = `${tier}/${test_mode} ${test_shard_job}=${shard} source=${source}`;
+        expect(value(report.SOURCE_REQUIRED, needs), scenario).toBe(
+          String(requireSource),
+        );
+        expect(value(report.SHARD_RESULT, needs), scenario).toBe(shard);
+        expect(value(report.SOURCE_RESULT, needs), scenario).toBe(source);
         const check = execute("bash", ["-c", command], {
           env: {
-            ...process.env,
-            CODE_REQUIRED: "true",
-            SHARD_RESULT: shard,
-            SOURCE_REQUIRED: String(tier === "fast"),
-            SOURCE_RESULT: source,
+            CODE_REQUIRED: value(gate.CODE_REQUIRED, needs),
+            SHARD_RESULT: value(gate.SHARD_RESULT, needs),
+            SOURCE_REQUIRED: value(gate.SOURCE_REQUIRED, needs),
+            SOURCE_RESULT: value(gate.SOURCE_RESULT, needs),
           },
         });
-        if (shard === "success" && (tier !== "fast" || source === "success"))
-          await expect(check).resolves.toMatchObject({ stderr: "" });
-        else await expect(check).rejects.toMatchObject({ code: 1 });
+        if (shard === "success" && (!requireSource || source === "success"))
+          await expect(check, scenario).resolves.toMatchObject({ stderr: "" });
+        else await expect(check, scenario).rejects.toMatchObject({ code: 1 });
       }
     }
   }
   await expect(
     execute("bash", ["-c", command], {
-      env: { ...process.env, CODE_REQUIRED: "false", SHARD_RESULT: "skipped" },
+      env: {
+        CODE_REQUIRED: value(gate.CODE_REQUIRED, {
+          changes: { outputs: { code: "false" } },
+        }),
+        SHARD_RESULT: "skipped",
+      },
     }),
   ).resolves.toMatchObject({ stderr: "" });
-});
+}
 
 // These workflow conditions use the shared boolean/string expression subset.
 // Evaluate the checked-in expressions so failure-state coverage cannot drift
@@ -231,17 +295,6 @@ it("collects either fast test group while keeping full reports tied to full shar
       }
     }
   }
-  const summary = steps.find((step) =>
-    step.run?.includes("scripts/ci/test-report.mjs"),
-  );
-  expect((await workflow()).test.env.SHARD_RESULT).toBe(
-    "${{ needs[needs.changes.outputs.test_shard_job].result }}",
-  );
-  expect(summary?.env?.SOURCE_RESULT).toBe("${{ needs.test-source.result }}");
-  // A selected PR subset runs its source tests in the selected test jobs.
-  expect(summary?.env?.SOURCE_REQUIRED).toBe(
-    "${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' }}",
-  );
 });
 
 it("fails before setup when classification fails or no portable test group ran", async () => {
@@ -448,6 +501,103 @@ it("accepts an entirely skipped selection only when the macOS lane runs every mo
     await expect(run(names, apple)).rejects.toMatchObject({
       stderr: expect.stringContaining("Every portable test module was skipped"),
     });
+});
+
+it("requires Windows execution evidence for an entirely skipped portable PR selection", async () => {
+  const root = await createTestTempDirectory("rea-ci-report-windows-only-");
+  const file = "tests/launcher.test.ts";
+  const selection = JSON.stringify({
+    version: 3,
+    mode: "selected",
+    reason: "Affected tests: 1 changed",
+    files: [file],
+    shards: 1,
+  });
+  const output = join(root, ".cache/ci-windows-test-files.json");
+  await mkdir(join(root, "tests"));
+  await writeFile(
+    join(root, file),
+    'describe.runIf(process.platform === "win32")("fixture", () => {});\n',
+  );
+  await writeTimingReport(root, {
+    version: 1,
+    success: true,
+    files: [{ name: file, durationMs: 1, state: "skipped" }],
+  });
+  const args = {
+    CI_VERIFY_TEST_INVENTORY: "true",
+    CI_TEST_SELECTION: selection,
+  };
+  await expect(executeTimingReport(root, args)).rejects.toMatchObject({
+    stderr: expect.stringContaining("Every portable test module was skipped"),
+  });
+  const reported = await executeTimingReport(root, {
+    ...args,
+    CI_WINDOWS_SELECTED: "true",
+  });
+  expect(reported.summary).toContain("verify Windows execution");
+  const pending = await readFile(output, "utf8");
+  expect(JSON.parse(pending)).toEqual([file]);
+
+  const required = new URL("../../../scripts/ci/required.mjs", import.meta.url);
+  const flags = await scopeFlags();
+  const successful = { result: "success" };
+  const jobs = {
+    changes: {
+      ...successful,
+      outputs: {
+        ...Object.fromEntries(flags.map((flag) => [flag, "false"])),
+        code: "true",
+        package: "true",
+        tier: "fast",
+        test_mode: "selected",
+      },
+    },
+    build: successful,
+    static: successful,
+    "test-shard": successful,
+    test: { ...successful, outputs: { windows_test_files: pending } },
+    "windows-curated": successful,
+  };
+  const verify = () =>
+    execute(process.execPath, [fileURLToPath(required)], {
+      cwd: root,
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: "pull_request",
+        CI_QUALIFICATION_DIRECTORY: "",
+        CI_JOBS: JSON.stringify(jobs),
+      },
+    });
+  const directory = join(root, ".cache/ci-windows-test-report");
+  const report = join(directory, "test-timings.json");
+  await mkdir(directory, { recursive: true });
+  await expect(verify()).rejects.toMatchObject({
+    stderr: expect.stringContaining("ENOENT"),
+  });
+  const windowsRoot = "D:\\a\\rea\\rea";
+  for (const state of ["skipped", "passed"]) {
+    await writeFile(
+      report,
+      JSON.stringify({
+        version: 1,
+        success: true,
+        root: windowsRoot,
+        files: [{ name: windowsRoot + "\\tests\\launcher.test.ts", state }],
+      }),
+    );
+    if (state === "passed")
+      await expect(verify()).resolves.toMatchObject({
+        stdout: expect.stringContaining("Every selected CI lane passed"),
+      });
+    else
+      await expect(verify()).rejects.toMatchObject({
+        stderr: expect.stringContaining(
+          "Selected tests did not pass on Windows",
+        ),
+      });
+  }
+  await expectNoTimingHistory(root);
 });
 
 it("runs the existing onboarding and Python producer guards from their selected CI owners", async () => {

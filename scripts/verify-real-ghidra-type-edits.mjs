@@ -1,25 +1,22 @@
 #!/usr/bin/env node
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
-import { createVerifierMcpOwner } from "./lib/verifier-mcp-owner.mjs";
 
 import assert from "node:assert/strict";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import {
-  requireMcpOperationResult,
-  requireMcpToolError,
-} from "./lib/mcp-verifier-results.mjs";
+import { requireMcpToolError } from "./lib/mcp-verifier-results.mjs";
 import {
   createVerifierRun,
-  completeVerifierRun,
-  assertVerifierCleanupComplete,
+  createVerifierPhaseRecorder,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import {
+  finishGhidraRetainedWorkspace,
+  openGhidraRetainedWorkspaceMcp,
+} from "./lib/ghidra-retained-workspace.mjs";
+import { ghidraCheckpointEnvironment } from "./lib/ghidra-checkpoint-environment.mjs";
 
 if (process.platform === "win32")
   throw new Error("Ghidra database edits currently support Linux/macOS only.");
@@ -30,34 +27,13 @@ const workspace = await VerifierFixture.open({
   private: false,
 });
 const root = workspace.path;
-const runtime = join(root, "runtime"),
-  checkpointDirectory = join(root, "checkpoints");
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const sourcePath = join(root, "fixture.c"),
   target = join(root, "type-edit-fixture");
 const opaqueSourcePath = join(root, "opaque.c"),
   opaqueTarget = join(root, "opaque-fixture");
-const env = {
-  ...process.env,
-  HOME: root,
-  XDG_CONFIG_HOME: join(root, "config"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_DATA_HOME: join(root, "data"),
-  TMPDIR: runtime,
-  JDK_JAVA_OPTIONS: `-Duser.home=${root}`,
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_GHIDRA_CHECKPOINT_DIR: checkpointDirectory,
-};
-for (const name of [
-  "REA_GHIDRA_PROJECT_PATH",
-  "REA_GHIDRA_PROGRAM_NAME",
-  "REA_GHIDRA_SEED_FILE",
-  "REA_GHIDRA_NATIVEAOT_JAR",
-  "REA_GHIDRA_LANGUAGE_ID",
-  "REA_GHIDRA_COMPILER_SPEC_ID",
-  "REA_GHIDRA_DISABLED_ANALYZERS",
-])
-  delete env[name];
+const env = ghidraCheckpointEnvironment(process.env, root);
+const { TMPDIR: runtime } = env;
 const commands = await createVerifierCommands();
 const report = {
   verifier: "ghidra-signature-and-type-edits",
@@ -65,45 +41,18 @@ const report = {
   target: null,
 };
 
-async function phase(name, operation) {
-  const start = performance.now();
-  try {
-    const facts = await operation();
-    report.phases.push({
-      name,
-      status: "verified",
-      elapsed_ms: Math.round(performance.now() - start),
-      ...facts,
-    });
-  } catch (cause) {
-    report.phases.push({
-      name,
-      status: "failed",
-      elapsed_ms: Math.round(performance.now() - start),
-    });
-    throw cause;
-  }
-}
+const phase = createVerifierPhaseRecorder(report.phases);
 async function connect(environment = {}) {
-  const owner = createVerifierMcpOwner();
-  const client = completeEvidenceClient(
-    new Client({ name: "rea-ghidra-type-edit-verifier", version: "1" }),
-  );
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const { raw, call, close } = await openGhidraRetainedWorkspaceMcp({
+    commands,
+    entrypoint,
     env: { ...env, ...environment },
-    stderr: "pipe",
+    name: "rea-ghidra-type-edit-verifier",
+    label: "type edit MCP connection",
   });
-  transport.stderr?.on("data", () => {});
-  commands.adopt(owner, "type edit MCP connection");
-  await owner.open(client, transport);
-  const raw = (name, args = {}) =>
-    client.callTool({ name, arguments: args }, { timeout: 240000 });
   return {
     raw,
-    call: async (name, args = {}) =>
-      requireMcpOperationResult(await raw(name, args), name),
+    call,
     /** The refusal's single input issue and its recovery. */
     refused: async (name, args, field) => {
       const error = requireMcpToolError(await raw(name, args));
@@ -152,10 +101,9 @@ async function connect(environment = {}) {
         new RegExp(`nests parentheses ${String(required)} levels deep`, "u"),
       );
     },
-    close: () => owner.close(),
+    close,
   };
 }
-
 // Without debug information a Mach-O symbol keeps its leading underscore,
 // and the function's primary name may be another label at the entry.
 const procedure =
@@ -1732,27 +1680,5 @@ struct rea_after { char c; int i; };`;
   report.error = cause instanceof Error ? cause.stack : String(cause);
   process.exitCode = 1;
 } finally {
-  let cleanupVerified = false;
-  try {
-    await workspace.closeEarly([() => commands.close()]);
-    report.run = await completeVerifierRun(run);
-    assertVerifierCleanupComplete(report.run.process_lineage);
-    cleanupVerified = true;
-  } catch (cause) {
-    report.cleanup_error = String(cause);
-    report.retained_workspace = root;
-    process.exitCode = 1;
-  }
-  if (cleanupVerified && report.status === "verified") {
-    try {
-      await workspace.release();
-    } catch (cause) {
-      report.cleanup_error = String(cause);
-      report.retained_workspace = root;
-      process.exitCode = 1;
-    }
-  } else if (report.retained_workspace === undefined) {
-    report.retained_workspace = root;
-  }
-  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  await finishGhidraRetainedWorkspace({ workspace, commands, run, report });
 }

@@ -662,3 +662,132 @@ processTest.for([
     }
   },
 );
+
+processTest(
+  "keeps PostgREST filters state-backed after clearing or deleting the final row",
+  async ({ processes }) => {
+    const item = { id: 1, status: "open", enabled: true, price: 1 };
+    const fixture = environmentStateServeFixture(
+      timedCaptureEvidence([
+        ["GET", "/rest/v1/items?select=*", [item]],
+        ["GET", "/rest/v1/items?select=*&status=eq.open", [item]],
+        ["GET", "/rest/v1/items?select=*&enabled=is.true", [item]],
+        ["GET", "/rest/v1/items?select=*&price=eq.1", [item]],
+        ["GET", "/rest/v1/items/1", item],
+        ["DELETE", "/rest/v1/items/1", "", 204],
+        ["GET", "/rest/v1/items/1", null],
+      ]),
+    );
+    const root = await createTestTempDirectory("rea-empty-postgrest-mcp-");
+    const files = await writeEnvironmentServeFiles(root, fixture);
+    const started = await startListeningProcess(processes, [
+      "environment-serve",
+      files.manifestPath,
+      "--evidence",
+      files.capturePath,
+      "--port",
+      "0",
+    ]);
+    type StateDocument = {
+      rea_state: {
+        entities: Array<{ id: string; fields: Record<string, JsonValue> }>;
+        [key: string]: unknown;
+      };
+    };
+    const rpc = async (method: string, params?: unknown) =>
+      (
+        await fetch(new URL("/agentenv", started.url.origin), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        })
+      ).json() as Promise<{
+        result?: { parts?: Array<{ data: StateDocument }> };
+        error?: { code: number };
+      }>;
+    const original = (await rpc("data/get")).result?.parts?.[0]?.data;
+    if (original === undefined)
+      throw new Error("Missing served state document");
+    const client = new Client(
+      { name: "empty-postgrest-state", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    await client.connect(new StreamableHTTPClientTransport(started.url));
+    try {
+      const { tools } = await client.listTools();
+      const read = tools.find((tool) =>
+        Object.hasOwn(tool.inputSchema.properties ?? {}, "status"),
+      );
+      const deletion = tools.find((tool) => tool.name.startsWith("delete_"));
+      if (read === undefined || deletion === undefined)
+        throw new Error("Missing fixture read or served delete");
+      for (const action of ["clear", "delete"]) {
+        await expect(
+          rpc("data/add", {
+            parts: [{ kind: "data", data: original }],
+          }),
+        ).resolves.toMatchObject({ result: {} });
+        if (action === "clear") {
+          const empty = structuredClone(original);
+          empty.rea_state.entities = [];
+          await expect(
+            rpc("data/add", {
+              parts: [{ kind: "data", data: empty }],
+            }),
+          ).resolves.toMatchObject({ result: {} });
+        } else {
+          const removed = await client.callTool(
+            {
+              name: deletion.name,
+              arguments: { id: "1" },
+            },
+            { toolDefinition: deletion },
+          );
+          expect(removed.isError).toBeFalsy();
+          expect(removed.structuredContent).toMatchObject({ status: 204 });
+        }
+        const current = (await rpc("data/get")).result?.parts?.[0]?.data;
+        expect(current?.rea_state.entities).toEqual([]);
+        for (const arguments_ of [
+          { select: "*", status: "eq.open" },
+          { select: "*", status: "eq.new" },
+          { select: "*", enabled: "is.true" },
+          { select: "*", price: "eq.2" },
+        ]) {
+          const result = await client.callTool(
+            {
+              name: read.name,
+              arguments: arguments_,
+            },
+            { toolDefinition: read },
+          );
+          expect(result.isError).toBeFalsy();
+          expect(result.structuredContent).toMatchObject({
+            status: 200,
+            body: [],
+            state: { source: "state" },
+          });
+        }
+        for (const arguments_ of [
+          { select: "*", price: "eq.1.5" },
+          { select: "*", price: "is.true" },
+          { select: "*", enabled: "eq.bad" },
+        ]) {
+          const result = await client.callTool(
+            {
+              name: read.name,
+              arguments: arguments_,
+            },
+            { toolDefinition: read },
+          );
+          expect(result.structuredContent).not.toMatchObject({
+            status: 200,
+            state: { source: "state" },
+          });
+        }
+      }
+    } finally {
+      await client.close();
+    }
+  },
+);

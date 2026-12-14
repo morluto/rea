@@ -219,6 +219,24 @@ const namedJson = (path: string, trimmed: string): boolean =>
 const namedXml = (path: string, trimmed: string): boolean =>
   XML_EXTENSIONS.test(path) || trimmed.startsWith("<?xml");
 
+/** Find the first unquoted terminator or subset opener in a leading DOCTYPE. */
+const doctypeBoundary = (text: string): number | "subset" | undefined => {
+  const declared = /^(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b/u.exec(text);
+  if (declared === null) return undefined;
+  let quote = "";
+  for (let index = declared[0].length; index < text.length; index += 1) {
+    const character = text[index] ?? "";
+    if (quote !== "") {
+      if (character === quote) quote = "";
+      continue;
+    }
+    if (character === '"' || character === "'") quote = character;
+    else if (character === "[") return "subset";
+    else if (character === ">") return index;
+  }
+  return undefined;
+};
+
 /**
  * Whether text opens with an element, as a Freeplane map's `<map version=…>`
  * without a declaration, or with a DOCTYPE that has no internal subset and
@@ -226,51 +244,18 @@ const namedXml = (path: string, trimmed: string): boolean =>
  * if it is well formed, whatever the file is called. A DOCTYPE with an
  * internal subset, which may declare entities, never opens one.
  */
-/**
- * Whether a DOCTYPE before `>` opens an internal subset. A `[` inside a
- * quoted system or public id, as `state[1].dtd`, does not.
- */
-const doctypeOpensSubset = (text: string, from: number): boolean => {
-  let quote = "";
-  for (let index = from; index < text.length; index += 1) {
-    const character = text[index] ?? "";
-    if (quote !== "") {
-      if (character === quote) quote = "";
-      continue;
-    }
-    if (character === '"' || character === "'") quote = character;
-    else if (character === "[") return true;
-    else if (character === ">") return false;
-  }
-  return false;
-};
-
 const opensElement = (trimmed: string): boolean => {
   if (!trimmed.startsWith("<!DOCTYPE") && opensLikeXml(trimmed)) return true;
-  const declared = /^(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b/u.exec(trimmed);
-  if (declared === null) return false;
-  let quote = "";
-  for (let index = declared[0].length; index < trimmed.length; index += 1) {
-    const character = trimmed[index] ?? "";
-    if (quote !== "") {
-      if (character === quote) quote = "";
-      continue;
-    }
-    if (character === '"' || character === "'") quote = character;
-    else if (character === "[") return false;
-    else if (character === ">") {
-      const rest = trimmed.slice(index + 1).trimStart();
-      return opensLikeXml(rest);
-    }
-  }
-  return false;
+  const boundary = doctypeBoundary(trimmed);
+  return (
+    typeof boundary === "number" &&
+    opensLikeXml(trimmed.slice(boundary + 1).trimStart())
+  );
 };
 
 /** Whether `opening` has a DOCTYPE whose internal subset starts outside quotes. */
-export const doctypeHasInternalSubset = (opening: string): boolean => {
-  const declared = /^(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b/u.exec(opening);
-  return declared !== null && doctypeOpensSubset(opening, declared[0].length);
-};
+export const doctypeHasInternalSubset = (opening: string): boolean =>
+  doctypeBoundary(opening) === "subset";
 
 /**
  * Whether decoded text is JSON or XML as `detectStateFormat` reads it, told
