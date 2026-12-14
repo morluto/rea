@@ -599,6 +599,16 @@ it("bounds the executable name to what the header field holds", async () => {
     );
 });
 
+it("clears published metadata when closed", async () => {
+  const reader = await readerFor(prefetchFixture({ version: "23" }));
+  await inventory(reader);
+  expect(reader.formatMetadata()).toMatchObject({
+    kind: "windows-prefetch",
+  });
+  await reader.close();
+  expect(reader.formatMetadata()).toBeUndefined();
+});
+
 it("retries a shared preparation cancelled by another traversal", async () => {
   const reader = await readerFor(prefetchFixture({ version: "23" }));
   const controller = new AbortController();
