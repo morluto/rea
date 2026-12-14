@@ -1,3 +1,4 @@
+import type { ClientRegistrationExpectation } from "./ClientRegistrationIdentity.js";
 import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
 import type { McpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
@@ -130,6 +131,15 @@ export interface SetupHost {
   readonly registrationCommandBlocker?: string;
   readonly nodeVersion: string;
   readonly runtime?: JavaScriptRuntime;
+  /** Admit an explicitly selected alternate runtime before planning any writes. */
+  admitRegistrationRuntime?(
+    signal?: AbortSignal,
+  ): Promise<
+    Result<
+      ClientRegistrationExpectation | undefined,
+      { readonly remediation: string }
+    >
+  >;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
   initialSetupState(scope?: DoctorScope): Promise<SetupInitialState>;
@@ -168,7 +178,10 @@ export interface SetupHost {
     path: string,
   ): Promise<Result<void, { readonly reason: "invalid_path" | "unavailable" }>>;
   installSkill(clientIds: readonly string[]): Promise<SkillInstallResult>;
-  doctor(scope?: DoctorScope): Promise<Awaited<ReturnType<typeof runDoctor>>>;
+  doctor(
+    scope?: DoctorScope,
+    expectedRuntime?: ClientRegistrationExpectation,
+  ): Promise<Awaited<ReturnType<typeof runDoctor>>>;
   /** Present where setup can prepare this host for desktop builds. */
   readonly desktopBuild?: DesktopBuildSetupHost;
 }

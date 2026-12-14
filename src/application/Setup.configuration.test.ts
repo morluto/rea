@@ -1,4 +1,4 @@
-import { err } from "../domain/result.js";
+import { err, ok } from "../domain/result.js";
 import { describe, expect, it, vi } from "vitest";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -1058,4 +1058,47 @@ it("refuses a missing alternate runtime on Windows", () => {
       runtime: process.versions.bun === undefined ? "bun" : "node",
     }),
   ).toEqual([]);
+});
+
+describe("selected setup runtime", () => {
+  it("refuses the selected runtime before discovery, approval, or writes", async () => {
+    const host = new FakeSetupHost();
+    const initial = vi.spyOn(host, "initialSetupState");
+    const admission = vi.fn(async () =>
+      err({ remediation: "Selected Bun is unsupported." }),
+    );
+    const confirm = vi.fn(async () => true);
+    const result = await runSetup(
+      options(true),
+      Object.assign(host, {
+        admitRegistrationRuntime: admission,
+      }),
+      confirm,
+    );
+    expect(result.status).toBe("needs_human");
+    expect(result.remediation).toContain("Selected Bun is unsupported.");
+    expect(admission).toHaveBeenCalledOnce();
+    expect(initial).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(host.configurations).toBe(0);
+    expect(host.skillInstalls).toBe(0);
+    expect(host.hopperInstalls).toBe(0);
+  });
+
+  it("passes the admitted alternate runtime only to final validation", async () => {
+    const host = new FakeSetupHost();
+    host.hopper = "/Applications/Hopper";
+    host.skill = "unchanged";
+    const expected = { executable: "/fixture/bun", runtime: "bun" as const };
+    const doctor = vi.spyOn(host, "doctor");
+    const result = await runSetup(
+      options(true),
+      Object.assign(host, {
+        admitRegistrationRuntime: async () => ok(expected),
+      }),
+    );
+    expect(result.status).toBe("ready");
+    expect(doctor).toHaveBeenLastCalledWith(undefined, expected);
+    expect(doctor.mock.calls[0]).toEqual([undefined]);
+  });
 });

@@ -1,3 +1,5 @@
+import { admitSetupRuntime } from "./SetupRuntimeAdmission.js";
+import { ok, err } from "../domain/result.js";
 import { validateSetupPythonExecutable } from "./SetupPythonEnvironment.js";
 import { omitEnvironmentSettings } from "../process/snapshotEnvironment.js";
 import { userConfigRegistrationFallback } from "./UserConfigurationLocation.js";
@@ -209,6 +211,22 @@ export const systemSetupHost = (
       skillDestinations(homeDirectory, clientIds, environment, platform),
     ...registration,
     runtime: javaScriptRuntime(process.versions),
+    admitRegistrationRuntime: async (signal) => {
+      const selected = options?.runtime;
+      if (
+        selected === undefined ||
+        selected === javaScriptRuntime(process.versions).id
+      )
+        return ok(undefined);
+      const executable = registration.registrationCommand[0];
+      if (executable === undefined)
+        return err({
+          remediation:
+            registration.registrationCommandBlocker ??
+            "Make the selected runtime available on PATH, then retry setup.",
+        });
+      return admitSetupRuntime(executable, selected, environment, signal);
+    },
     nodeVersion: process.versions.node,
     macosVersion: () => doctorHost.macosVersion(),
     linuxDistribution,
@@ -380,7 +398,25 @@ export const systemSetupHost = (
         undefined,
         resources,
       ),
-    doctor: (scope) => runDoctor(undefined, doctorHost, scope),
+    doctor: (scope, expectedRuntime) =>
+      runDoctor(
+        undefined,
+        expectedRuntime === undefined ||
+          doctorHost.clientRegistrations === undefined
+          ? doctorHost
+          : {
+              ...doctorHost,
+              clientRegistrations: (clients, settings, owned, observe) =>
+                doctorHost.clientRegistrations!(
+                  clients,
+                  settings,
+                  owned,
+                  observe,
+                  expectedRuntime,
+                ),
+            },
+        scope,
+      ),
     desktopBuild: desktopBuildHost(doctorHost, environment, resources),
   };
 };

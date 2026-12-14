@@ -51,6 +51,12 @@ import {
   removedNpxReaScript,
 } from "./InstalledReaPackage.js";
 
+/** A runtime admitted for this setup operation, not a new ownership rule. */
+export interface ClientRegistrationExpectation {
+  readonly executable: string;
+  readonly runtime: JavaScriptRuntime["id"];
+}
+
 /** Package runners recognized for invocation guidance and legacy registrations. */
 type PackageRunner = "npx" | "bunx";
 
@@ -427,6 +433,7 @@ export type ClientRegistrationCommandIdentity = "owned" | "foreign" | "unknown";
 const entrypointIdentity = (
   candidate: string,
   current: string,
+  runtime: JavaScriptRuntime["id"] = javaScriptRuntime(process.versions).id,
 ): ClientRegistrationCommandIdentity => {
   if (!isAbsolute(candidate) || !isAbsolute(current)) return "unknown";
   if (candidate === current) return "owned";
@@ -435,7 +442,7 @@ const entrypointIdentity = (
   // The comparison resolves paths on this host's filesystem.
   if (
     HOST_PLATFORM.platform !== "win32" &&
-    javaScriptRuntime(process.versions).id === "bun" &&
+    runtime === "bun" &&
     [candidate, current].some(hasParentTraversal)
   )
     return "unknown";
@@ -521,6 +528,7 @@ const aubeShimOwnership = (
 const directEntrypointIdentity = (
   candidate: string,
   current: string,
+  runtime: JavaScriptRuntime["id"] = javaScriptRuntime(process.versions).id,
 ): ClientRegistrationCommandIdentity => {
   const nativeIdentity = entrypointIdentity(candidate, current);
   const scriptPath = normalizeEntrypointPath(candidate, "node");
@@ -782,6 +790,7 @@ export interface ClientRegistrationCommandLookup {
    * (for example Qwen `${PATH}`), so this process cannot name the launcher.
    */
   readonly unresolvedPath?: boolean;
+  readonly expectedRuntime?: ClientRegistrationExpectation;
 }
 
 /** Parse package identity once, retaining exact source spelling and version facts. */
@@ -890,7 +899,8 @@ const inspectDirectRegistrationCommand = (
       };
     const interpreterIdentity = entrypointIdentity(
       interpreter,
-      process.execPath,
+      lookup.expectedRuntime?.executable ?? process.execPath,
+      lookup.expectedRuntime?.runtime,
     );
     if (interpreterIdentity !== "owned") {
       if (!currentPathAvailable)
@@ -922,13 +932,20 @@ const inspectDirectRegistrationCommand = (
     }
     // The proven current runtime owns script selection: Node normalizes argv,
     // while Bun follows native traversal through symlink/.. on POSIX.
-    const selectedEntrypoint = normalizeEntrypointPath(entrypoint);
+    const selectedEntrypoint = normalizeEntrypointPath(
+      entrypoint,
+      lookup.expectedRuntime?.runtime,
+    );
     return {
       launch: "runtime_script",
       ...(selectedEntrypoint === undefined || !currentPathAvailable
         ? { identity: "unknown" }
         : entrypointOwnership(
-            entrypointIdentity(selectedEntrypoint, currentCommandPath),
+            entrypointIdentity(
+              selectedEntrypoint,
+              currentCommandPath,
+              lookup.expectedRuntime?.runtime,
+            ),
             selectedEntrypoint,
           )),
       entrypoint: selectedEntrypoint,

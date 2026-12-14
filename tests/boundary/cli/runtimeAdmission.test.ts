@@ -2,7 +2,15 @@ import { readFile } from "node:fs/promises";
 
 import { describe, expect, it } from "vitest";
 
-import { satisfiesNodeRange } from "../../../scripts/lib/runtime-admission.mjs";
+import {
+  satisfiesNodeRange,
+  unsupportedRuntimeMessage,
+} from "../../../scripts/lib/runtime-admission.mjs";
+import {
+  javaScriptRuntime,
+  supportsJavaScriptRuntime,
+  SUPPORTED_NODE_VERSION_RANGE,
+} from "../../../src/domain/runtimeVersion.js";
 
 describe("satisfiesNodeRange", () => {
   it("admits a caret floor and later patches or minors in that major", () => {
@@ -59,5 +67,36 @@ describe("the published engines range", () => {
     expect(clauses.length).toBeGreaterThan(0);
     for (const clause of clauses)
       expect(clause).toMatch(/^(?:>=|\^)\d+\.\d+\.\d+$/u);
+  });
+});
+
+describe("launcher runtime policy", () => {
+  it.each([
+    "22.23.4",
+    "24.22.1",
+    "26.3.0",
+    "24.18.0",
+    "26.0.0-rc.1",
+    "invalid",
+  ])(
+    "uses the domain admission policy for Node and Bun compatibility %s",
+    (node) => {
+      for (const bun of [undefined, "1.4.4", "99.0.0"]) {
+        const runtime = javaScriptRuntime({ node, bun });
+        expect(
+          unsupportedRuntimeMessage(SUPPORTED_NODE_VERSION_RANGE, node, bun) ===
+            undefined,
+        ).toBe(supportsJavaScriptRuntime(runtime));
+      }
+    },
+  );
+  it("names the refused Bun runtime and its compatibility version", () => {
+    expect(
+      unsupportedRuntimeMessage(
+        SUPPORTED_NODE_VERSION_RANGE,
+        "24.18.0",
+        "99.0.0",
+      ),
+    ).toContain("Bun 99.0.0 with Node.js compatibility 24.18.0");
   });
 });

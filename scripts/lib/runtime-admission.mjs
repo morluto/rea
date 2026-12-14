@@ -1,3 +1,5 @@
+import { SUPPORTED_BUN_NODE_COMPATIBILITY_RANGE } from "./runtime-policy.mjs";
+
 /**
  * Reject a Node.js release the compiled runtime cannot link against.
  *
@@ -7,11 +9,20 @@
  * module-linking stack trace.
  *
  * `range` is the package's own `engines.node`, so the dispatcher and the
- * installer cannot drift apart. This module deliberately has no imports: the
+ * installer cannot drift apart. The only import is a generated policy literal: the
  * dispatcher must admit the runtime before any dependency, including `semver`,
  * can be resolved.
  */
-export const unsupportedRuntimeMessage = (range, version) => {
+export const unsupportedRuntimeMessage = (range, version, bunVersion) => {
+  if (bunVersion !== undefined) {
+    if (satisfiesNodeRange(SUPPORTED_BUN_NODE_COMPATIBILITY_RANGE, version))
+      return undefined;
+    return (
+      `REA requires Bun with ${supportedReleaseProse(SUPPORTED_BUN_NODE_COMPATIBILITY_RANGE)} compatibility; ` +
+      `this process runs Bun ${bunVersion} with Node.js compatibility ${version}. ` +
+      "Install a supported release, then retry."
+    );
+  }
   if (typeof range !== "string" || range.length === 0) return undefined;
   if (satisfiesNodeRange(range, version)) return undefined;
   return (

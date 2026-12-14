@@ -226,6 +226,10 @@ const runSetupWorkflow = async (
   });
   const unsupported = hostRemediation(host);
   if (unsupported !== undefined) return fail(unsupported);
+  const admission = await host.admitRegistrationRuntime?.(options.signal);
+  if (admission !== undefined && !admission.ok)
+    return fail(admission.error.remediation);
+  const expectedRuntime = admission?.value;
   const initialState = await host.initialSetupState(options.readinessScope);
   let { hopperPath, providerEnvironment } = initialState;
   if (options.pythonRunner === "uv") {
@@ -557,7 +561,9 @@ const runSetupWorkflow = async (
       return withHopperFailure(await failSkill(skill.error));
     }
   }
-  const doctor = summarizeDoctor(await host.doctor(readinessScope));
+  const doctor = summarizeDoctor(
+    await host.doctor(readinessScope, expectedRuntime),
+  );
   const remediation = combineRemediation(
     desktopFailure,
     hopperFailure?.remediation ??

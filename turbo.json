@@ -68,7 +68,9 @@
         "src/domain/skillManifest.ts",
         "src/domain/result.ts",
         ".agents/skills/reverse-engineer-anything/SKILL.md",
-        "src/generatedPackageMetadata.ts"
+        "src/generatedPackageMetadata.ts",
+        "src/domain/runtimeVersion.ts",
+        "scripts/lib/runtime-policy.mjs"
       ]
     },
     "lint": {
