@@ -384,7 +384,7 @@ it("declines unsupported PostgREST filters before selecting rows", () => {
         evaluateQuery(parameters, new Map([...prefix, ["id", bad]]), rows),
       ).toBeUndefined();
   expect(
-    evaluateQuery(parameters, new Map([["id", "eq.1.0"]]), rows)?.page.map(
+    evaluateQuery(parameters, new Map([["id", "eq.1"]]), rows)?.page.map(
       (row) => row.fields["id"],
     ),
   ).toEqual([1]);
@@ -432,4 +432,49 @@ it("keeps PostgREST numeric ordering without guessing text collation", () => {
       rows,
     )?.page.map((row) => row.fields["title"]),
   ).toEqual(["a", "B", "c"]);
+});
+
+it("requires Boolean evidence for Boolean IS predicates and decimal evidence for decimal operands", () => {
+  const parameters = {
+    id: { role: "filter", field: "id", syntax: "postgrest" },
+  } as const;
+  for (const value of [
+    "is.true",
+    "is.false",
+    "is.unknown",
+    "not.is.false",
+    "eq.1.0",
+    "eq.1e0",
+    "in.(1,2e0)",
+  ])
+    expect(
+      evaluateQuery(parameters, new Map([["id", value]]), [
+        entity({ id: 1 }),
+        entity({ id: 2 }),
+      ]),
+    ).toBeUndefined();
+  for (const value of ["is.true", "is.false", "is.unknown"])
+    for (const id of ["text", null])
+      expect(
+        evaluateQuery(parameters, new Map([["id", value]]), [entity({ id })]),
+      ).toBeUndefined();
+  const booleans = [
+    entity({ id: true }),
+    entity({ id: false }),
+    entity({ id: null }),
+  ];
+  for (const [value, index] of [
+    ["is.true", 0],
+    ["is.false", 1],
+    ["is.unknown", 2],
+  ] as const)
+    expect(
+      evaluateQuery(parameters, new Map([["id", value]]), booleans)?.page,
+    ).toEqual([booleans[index]]);
+  expect(
+    evaluateQuery(parameters, new Map([["id", "eq.1.50"]]), [
+      entity({ id: 1.5 }),
+      entity({ id: 2 }),
+    ])?.page.map((row) => row.fields["id"]),
+  ).toEqual([1.5]);
 });

@@ -281,6 +281,13 @@ export const evaluatePostgrestFilter = (
   field: JsonValue | undefined,
 ): boolean | undefined => {
   if (filter.operator === "is") {
+    if (
+      filter.value !== "null" &&
+      field !== undefined &&
+      field !== null &&
+      typeof field !== "boolean"
+    )
+      return undefined;
     const matched =
       filter.value === "null" || filter.value === "unknown"
         ? field === null || field === undefined
@@ -343,8 +350,26 @@ export const supportsPostgrestFilter = (
   filter: PostgrestFilter,
   fields: readonly (JsonValue | undefined)[],
 ): boolean => {
-  if (filter.operator === "is") return true;
   const known = fields.filter((value) => value !== undefined && value !== null);
+  if (filter.operator === "is")
+    return (
+      filter.value === "null" ||
+      (known.length > 0 && known.every((value) => typeof value === "boolean"))
+    );
+  // Integral JSON samples cannot distinguish SQL integer columns from decimal columns.
+  // Only a non-integral observation establishes that decimal operand syntax is usable.
+  if (
+    known.some((value) => typeof value === "number") &&
+    !known.some(
+      (value) => typeof value === "number" && !Number.isInteger(value),
+    ) &&
+    filter.operator !== "like" &&
+    filter.operator !== "ilike"
+  ) {
+    const targets = filter.operator === "in" ? filter.values : [filter.value];
+    if (targets.some((value) => !/^[+-]?\d+$/u.test(value.trim())))
+      return false;
+  }
   return (
     known.length > 0 &&
     known.every((value) => evaluatePostgrestFilter(filter, value) !== undefined)
