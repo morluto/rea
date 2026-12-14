@@ -1414,7 +1414,8 @@ bytes, and entry/checksum counts. Regular files are served as stored byte
 ranges with their executable bit; symlinks retain target bytes in `link_target`
 without following; hardlinks stay listed as metadata without dereferencing;
 block/character devices, sockets and FIFOs are reported as omissions. Checksum
-mismatches, trailing bytes or truncation leave coverage `unknown`. See
+mismatches, unverified trailing bytes or truncation leave coverage `unknown`.
+Verified zero padding to the 1,024-byte alignment boundary is allowed. See
 [Linux romfs images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/romfs-images.md).
 
 Nintendo Switch NSO modules (`NSO0`) and NRO executables (`NRO0` at `0x10`)
