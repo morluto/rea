@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **il2cpp:** inspect_il2cpp_metadata adds optional per-call budget parameters (with binary-linked budgets requiring binary_path) and reports details.limit with details.refusal.kind "adjustable_budget" instead of "fixed_ceiling" for file, report, container-table, type-text, and candidate-index budget refusals.
 * **native:** give inspect_binary_hardening a per-call max_table_entries budget ([#14772](https://github.com/morluto/rea/issues/14772))
 * **elf:** inspect_elf_debug_link now accepts an optional max_candidate_bytes parameter (requiring candidate_path), widens candidate.bytes to safe integers, and refuses candidates exceeding max_candidate_bytes with resource_constraint and details.limit while retaining the decoded image linkage in partial_observation instead of degrading to candidate_unreadable.
 * **native:** inspect_plist Evidence names the plist file (format plist, its own sha256) instead of the open executable.
@@ -75,6 +76,7 @@
 * **ghidra:** use GNU floating-point ABI attributes for recordless MIPS32 o32 ([#18760](https://github.com/morluto/rea/issues/18760)) ([b5d4402](https://github.com/morluto/rea/commit/b5d44023294f135540c5c4028af2d5cb6681567e))
 * **ghidra:** verify and pin the 32-bit ARM (armhf) lane ([#1922](https://github.com/morluto/rea/issues/1922)) ([b3cdd39](https://github.com/morluto/rea/commit/b3cdd39b52bfec81d7b72247a6c0efef57b23a42))
 * **gradle:** retain the component metadata location ([#16859](https://github.com/morluto/rea/issues/16859)) ([83c2929](https://github.com/morluto/rea/commit/83c2929662e419ef6b4d3c7ce2410204ed5e124f))
+* **il2cpp:** add per-call file, report, structure, and native-link budgets to inspect_il2cpp_metadata ([#14872](https://github.com/morluto/rea/issues/14872)) ([e6a115d](https://github.com/morluto/rea/commit/e6a115d7213bb08ad7a726589a5d2002f8d0f842))
 * **iso9660:** stream files across separated extents ([#15190](https://github.com/morluto/rea/issues/15190)) ([358e4e5](https://github.com/morluto/rea/commit/358e4e52ad25a8c61860fb7d6a2809e8d97cbb6d))
 * **javascript:** resolve package exports and imports wildcard patterns ([#2018](https://github.com/morluto/rea/issues/2018)) ([770ff69](https://github.com/morluto/rea/commit/770ff6979f71df5ec93276ff2fe5543e1d6d5b3a))
 * **managed:** inspect WPF BAML documents ([#17167](https://github.com/morluto/rea/issues/17167)) ([e594580](https://github.com/morluto/rea/commit/e5945805a478fdbc7ac0f311e1ca83b9e9eca998))
