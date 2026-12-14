@@ -1,9 +1,12 @@
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
-import { constants, zstdDecompressSync } from "node:zlib";
 
-import { decodeXz, type XzDecodeFailure } from "../compression/xzDecoder.js";
-import { ArNameTable, readArHeader, type ArName } from "../domain/arFormat.js";
+import {
+  ArNameTable,
+  arInlineName,
+  readArHeader,
+  type ArName,
+} from "../domain/arFormat.js";
 import {
   DEFAULT_AR_READER_LIMITS,
   DEFAULT_TAR_READER_LIMITS,
@@ -13,10 +16,9 @@ import {
 import {
   DEB_AR_HEADER_BYTES,
   DEB_AR_MAGIC,
-  debArchiveCompressionFromName,
   debArMemberRole,
 } from "../domain/deb/debPackage.js";
-import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactFileSource,
@@ -27,7 +29,6 @@ import {
   assertProducedEntry,
   copyArtifactEntry,
   malformedArtifact,
-  unsupportedArtifact,
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
@@ -39,6 +40,10 @@ import {
   createExactArtifactRead,
 } from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import {
+  debExpandedBytesLimitFailure,
+  expandDebDataArchive,
+} from "./debDataArchive.js";
 import { OwnedAsyncArtifactStreams } from "./OwnedAsyncArtifactStreams.js";
 import type {
   TarByteStream,
@@ -49,13 +54,10 @@ import { walkTar, type TarMember } from "./tar/TarWalk.js";
 const CHUNK_BYTES = 64 * 1024;
 const DEFAULT_EXPANDED_BYTES = 64 * 1024 * 1024;
 const LABEL = "Debian package";
-const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
-const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
-const ZSTD_WINDOW_LOG_MAX = 27;
 
-const looksLike = (bytes: Uint8Array, magic: Uint8Array): boolean =>
-  bytes.length >= magic.length &&
-  magic.every((byte, index) => bytes[index] === byte);
+const hasArMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= DEB_AR_MAGIC.length &&
+  DEB_AR_MAGIC.every((byte, index) => bytes[index] === byte);
 
 class BufferTarStream implements TarByteStream {
   #position = 0;
@@ -87,103 +89,6 @@ class BufferTarStream implements TarByteStream {
     this.#position = this.buffer.length;
   }
 }
-
-const mapXzFailure = (
-  name: string,
-  failure: XzDecodeFailure,
-  maxBytes: number,
-): ArtifactReaderFailure => {
-  if (failure.kind === "too_large")
-    return artifactReaderLimitFailure(
-      "artifact_limits.expanded_bytes",
-      maxBytes,
-      "bytes",
-      maxBytes + 1,
-    );
-  if (failure.kind === "dictionary_too_large")
-    return new ArtifactReaderFailure(
-      "limit",
-      `${name} requires an XZ LZMA2 dictionary of ${String(failure.dictionaryBytes)} bytes, above the fixed ${String(failure.maximum / 2 ** 20)} MiB allowance; the stream is not necessarily corrupt.`,
-      { boundary: "memory" },
-    );
-  if (failure.kind === "unavailable")
-    return new ArtifactReaderFailure(
-      "unavailable",
-      `XZ decoder is unavailable to read ${name}.`,
-    );
-  return malformedArtifact(
-    "deb",
-    failure.kind === "truncated"
-      ? `${name} has a truncated XZ stream.`
-      : `${name} has a malformed XZ stream.`,
-  );
-};
-
-const expandDataMember = async (
-  name: string,
-  bytes: Uint8Array,
-  maxBytes: number,
-  signal: AbortSignal | undefined,
-): Promise<Uint8Array> => {
-  const fromName = debArchiveCompressionFromName(name);
-  const compression =
-    fromName !== "unknown" && fromName !== "none"
-      ? fromName
-      : isGzip(bytes)
-        ? "gzip"
-        : looksLike(bytes, ZSTD_MAGIC)
-          ? "zstd"
-          : looksLike(bytes, XZ_MAGIC)
-            ? "xz"
-            : fromName;
-
-  if (compression === "none") {
-    if (bytes.length > maxBytes)
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        maxBytes,
-        "bytes",
-        bytes.length,
-      );
-    return bytes;
-  }
-  if (compression === "gzip") {
-    const out = gunzip(bytes, maxBytes);
-    if (!out.ok) {
-      if (out.error === "too_large")
-        throw artifactReaderLimitFailure(
-          "artifact_limits.expanded_bytes",
-          maxBytes,
-          "bytes",
-          maxBytes + 1,
-        );
-      throw malformedArtifact("deb", `${name} is not a readable gzip stream.`);
-    }
-    return out.value;
-  }
-  if (compression === "zstd") {
-    try {
-      return zstdDecompressSync(bytes, {
-        maxOutputLength: maxBytes,
-        params: { [constants.ZSTD_d_windowLogMax]: ZSTD_WINDOW_LOG_MAX },
-      });
-    } catch (cause: unknown) {
-      throw malformedArtifact(
-        "deb",
-        cause instanceof Error ? cause.message : String(cause),
-      );
-    }
-  }
-  if (compression === "xz") {
-    const out = await decodeXz(bytes, maxBytes, signal);
-    if (!out.ok) throw mapXzFailure(name, out.error, maxBytes);
-    return out.value;
-  }
-  throw unsupportedArtifact(
-    "deb",
-    `Unsupported .deb data archive compression (${compression}) for ${name}.`,
-  );
-};
 
 const toArtifactEntry = (
   member: TarMember,
@@ -374,7 +279,7 @@ export class DebArtifactReader implements ArtifactReader {
       signal,
     );
     const magic = await readPrefix(0, DEB_AR_MAGIC.length);
-    if (magic.length < DEB_AR_MAGIC.length || !looksLike(magic, DEB_AR_MAGIC))
+    if (!hasArMagic(magic))
       throw malformedArtifact(
         "deb",
         "File does not begin with Debian ar magic.",
@@ -420,22 +325,67 @@ export class DebArtifactReader implements ArtifactReader {
         stringTable = new ArNameTable(await readExact(dataStart, memberSize));
         continue;
       }
-      const name = this.#resolveMemberName(headerName, stringTable);
-      if (name !== undefined && debArMemberRole(name) === "data") {
-        if (memberSize > this.#expandedBytesLimit)
-          throw artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
+      const location = await this.#resolveMemberLocation(
+        parsed.value,
+        dataStart,
+        stringTable,
+        readExact,
+      );
+      if (location !== undefined && debArMemberRole(location.name) === "data") {
+        if (location.size > this.#expandedBytesLimit)
+          throw debExpandedBytesLimitFailure(
             this.#expandedBytesLimit,
-            "bytes",
-            memberSize,
+            location.size,
           );
-        return { name, bytes: await readExact(dataStart, memberSize) };
+        return {
+          name: location.name,
+          bytes: await readExact(location.start, location.size),
+        };
       }
     }
     throw malformedArtifact(
       "deb",
       "Debian package has no data archive member.",
     );
+  }
+
+  async #resolveMemberLocation(
+    header: { readonly name: ArName; readonly size: number },
+    dataStart: number,
+    stringTable: ArNameTable | undefined,
+    readExact: (offset: number, length: number) => Promise<Buffer>,
+  ): Promise<
+    | { readonly name: string; readonly start: number; readonly size: number }
+    | undefined
+  > {
+    if (header.name.kind === "bsd-inline") {
+      const nameLength = header.name.length;
+      if (nameLength > header.size)
+        throw malformedArtifact("deb", "BSD ar long name length is invalid.");
+      if (nameLength > this.#arLimits.name_bytes)
+        throw artifactReaderLimitFailure(
+          "artifact_limits.ar.name_bytes",
+          this.#arLimits.name_bytes,
+          "bytes",
+          nameLength,
+        );
+      const raw = arInlineName(await readExact(dataStart, nameLength));
+      const decoded = raw === null ? null : decodeUtf8PreservingBomOrNull(raw);
+      if (decoded === null)
+        throw malformedArtifact(
+          "deb",
+          "BSD ar name is not valid UTF-8 or contains an interior NUL.",
+        );
+      return {
+        name: decoded,
+        start: dataStart + nameLength,
+        size: header.size - nameLength,
+      };
+    }
+    const name = this.#resolveMemberName(header.name, stringTable);
+    return name === undefined
+      ? undefined
+      : { name, start: dataStart, size: header.size };
   }
 
   #resolveMemberName(
@@ -448,15 +398,24 @@ export class DebArtifactReader implements ArtifactReader {
         headerName.offset,
         this.#arLimits.name_bytes,
       );
-      if (resolved.ok)
-        return resolved.value.toString("utf8").replace(/\/$/u, "");
+      if (!resolved.ok) {
+        if (resolved.error.kind === "limit")
+          throw artifactReaderLimitFailure(
+            "artifact_limits.ar.name_bytes",
+            this.#arLimits.name_bytes,
+            "bytes",
+            resolved.error.required,
+          );
+        return undefined;
+      }
+      return resolved.value.toString("utf8").replace(/\/$/u, "");
     }
     return undefined;
   }
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const dataMember = await this.#findDataMember(signal);
-    const tarBytes = await expandDataMember(
+    const tarBytes = await expandDebDataArchive(
       dataMember.name,
       dataMember.bytes,
       this.#expandedBytesLimit,

@@ -1,13 +1,18 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gzipSync, zstdCompressSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { crc32, gzipSync, zstdCompressSync } from "node:zlib";
+import { afterEach, expect, it } from "vitest";
 
 import {
   createTestTempDirectory,
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  replaceXzBindingForTests,
+  XZ_DICTIONARY_MAX_BYTES,
+} from "../compression/xzDecoder.js";
+import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { DebArtifactReader } from "./DebArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
@@ -74,116 +79,331 @@ const buildHelloDeb = (
   ]);
 };
 
-describe("DebArtifactReader", () => {
-  it("lists and extracts a regular file (including leading ./) from a .deb data archive", async () => {
-    const payload = Buffer.from("#!/bin/sh\necho hello\n", "utf8");
-    const debPath = await createTestTempFile(
-      "rea-deb-",
-      "hello_2.10-3_amd64.deb",
-      buildHelloDeb(payload),
-    );
-    const outputRoot = join(
-      await createTestTempDirectory("rea-deb-out-"),
-      "extracted",
-    );
+const buildMinimalXz = (lzma2DictPropByte: number): Buffer => {
+  const flags = Buffer.from([0x00, 0x00]); // Check=None (checkSize=0)
+  const headerCrc = Buffer.alloc(4);
+  headerCrc.writeUInt32LE(crc32(flags), 0);
+  const streamHeader = Buffer.concat([
+    Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]),
+    flags,
+    headerCrc,
+  ]);
 
-    const reader = new DebArtifactReader(debPath);
-    const listed: { path: string; sourcePath?: string }[] = [];
-    for await (const entry of reader.entries())
-      listed.push({
-        path: entry.path,
-        ...(entry.sourcePath !== undefined
-          ? { sourcePath: entry.sourcePath }
-          : {}),
-      });
-    await reader.close();
-    expect(listed).toEqual([
-      { path: "usr/bin/hello", sourcePath: "./usr/bin/hello" },
-    ]);
+  // 12-byte LZMA2 single-filter block header + 4-byte empty LZMA2 end-of-payload block.
+  const blockHeader12 = Buffer.alloc(12, 0);
+  blockHeader12[0] = 0x02; // (2 + 1) * 4 = 12 bytes
+  blockHeader12[1] = 0x00;
+  blockHeader12[2] = 0x21;
+  blockHeader12[3] = 0x01;
+  blockHeader12[4] = lzma2DictPropByte;
+  blockHeader12.writeUInt32LE(crc32(blockHeader12.subarray(0, 8)), 8);
 
-    const scope = new ArtifactResourceScope();
-    try {
-      await extractArtifact({
-        inputPath: debPath,
-        inputFormat: "deb",
-        outputRoot,
-        environment: {},
-        integrityPolicy: "fail",
-        resourceScope: scope,
-      });
-    } finally {
-      await scope.close();
+  const blockData = Buffer.from([0x00, 0x00, 0x00, 0x00]); // 1-byte end marker + 3-byte pad
+  const unpaddedSize = 12 + 1; // blockHeader(12) + compressed(1) + check(0)
+  const indexBody = Buffer.from([0x00, 0x01, unpaddedSize, 0x00]); // 1 record, size=0
+  const indexCrc = Buffer.alloc(4);
+  indexCrc.writeUInt32LE(crc32(indexBody), 0);
+  const index = Buffer.concat([indexBody, indexCrc]);
+
+  const footer = Buffer.alloc(12, 0);
+  footer.writeUInt32LE(index.length / 4 - 1, 4);
+  flags.copy(footer, 8);
+  footer.writeUInt32LE(crc32(footer.subarray(4, 10)), 0);
+  footer[10] = 0x59;
+  footer[11] = 0x5a;
+  return Buffer.concat([streamHeader, blockHeader12, blockData, index, footer]);
+};
+
+const buildDebArchive = (dataName: string, dataPayload: Buffer): Buffer =>
+  Buffer.concat([
+    Buffer.from("!<arch>\n", "ascii"),
+    arMember("debian-binary", "2.0\n"),
+    arMember("control.tar.gz", gzipSync(Buffer.alloc(1024, 0))),
+    arMember(dataName, dataPayload),
+  ]);
+
+const readDebFailure = async (
+  debPath: string,
+  expandedBytesLimit?: number,
+): Promise<unknown> => {
+  const reader = new DebArtifactReader(debPath, undefined, expandedBytesLimit);
+  try {
+    for await (const _ of reader.entries()) {
+      // expected failure before entries finish
     }
-    const extractedBytes = await readFile(join(outputRoot, "usr/bin/hello"));
-    expect(Buffer.compare(extractedBytes, payload)).toBe(0);
-    expect(createHash("sha256").update(extractedBytes).digest("hex")).toBe(
-      createHash("sha256").update(payload).digest("hex"),
-    );
+    return undefined;
+  } catch (cause: unknown) {
+    return cause;
+  } finally {
+    await reader.close();
+  }
+};
+
+afterEach(() => {
+  replaceXzBindingForTests(undefined);
+});
+
+it("lists and extracts a regular file (including leading ./) from a .deb data archive", async () => {
+  const payload = Buffer.from("#!/bin/sh\necho hello\n", "utf8");
+  const debPath = await createTestTempFile(
+    "rea-deb-",
+    "hello_2.10-3_amd64.deb",
+    buildHelloDeb(payload),
+  );
+  const outputRoot = join(
+    await createTestTempDirectory("rea-deb-out-"),
+    "extracted",
+  );
+
+  const reader = new DebArtifactReader(debPath);
+  const listed: { path: string; sourcePath?: string }[] = [];
+  for await (const entry of reader.entries())
+    listed.push({
+      path: entry.path,
+      ...(entry.sourcePath !== undefined
+        ? { sourcePath: entry.sourcePath }
+        : {}),
+    });
+  await reader.close();
+  expect(listed).toEqual([
+    { path: "usr/bin/hello", sourcePath: "./usr/bin/hello" },
+  ]);
+
+  const scope = new ArtifactResourceScope();
+  try {
+    await extractArtifact({
+      inputPath: debPath,
+      inputFormat: "deb",
+      outputRoot,
+      environment: {},
+      integrityPolicy: "fail",
+      resourceScope: scope,
+    });
+  } finally {
+    await scope.close();
+  }
+  const extractedBytes = await readFile(join(outputRoot, "usr/bin/hello"));
+  expect(Buffer.compare(extractedBytes, payload)).toBe(0);
+  expect(createHash("sha256").update(extractedBytes).digest("hex")).toBe(
+    createHash("sha256").update(payload).digest("hex"),
+  );
+});
+
+it("extracts zstd-compressed data.tar.zst archives", async () => {
+  const payload = Buffer.from("zstd payload", "utf8");
+  const padded = Buffer.alloc(512, 0);
+  payload.copy(padded);
+  const tar = Buffer.concat([
+    tarHeader("usr/bin/ztool", payload.length),
+    padded,
+    Buffer.alloc(1024, 0),
+  ]);
+  const debPath = await createTestTempFile(
+    "rea-deb-zst-",
+    "ztool.deb",
+    buildDebArchive("data.tar.zst", zstdCompressSync(tar)),
+  );
+  const reader = new DebArtifactReader(debPath);
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const stream = await reader.open(entries[0]!);
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk as Buffer);
+  await reader.close();
+  expect(entries.map((e) => e.path)).toEqual(["usr/bin/ztool"]);
+  expect(Buffer.concat(chunks).toString("utf8")).toBe("zstd payload");
+});
+
+it("preserves duplicate tar members with distinct keys and marks trailing non-zero bytes as unknown coverage", async () => {
+  const first = Buffer.from("first", "utf8");
+  const second = Buffer.from("second", "utf8");
+  const blockA = Buffer.alloc(512, 0);
+  first.copy(blockA);
+  const blockB = Buffer.alloc(512, 0);
+  second.copy(blockB);
+  const tar = Buffer.concat([
+    tarHeader("usr/bin/dup", first.length),
+    blockA,
+    tarHeader("usr/bin/dup", second.length),
+    blockB,
+    Buffer.alloc(1024, 0),
+    Buffer.from([0xde, 0xad, 0xbe, 0xef]),
+  ]);
+  const debPath = await createTestTempFile(
+    "rea-deb-dup-",
+    "dup.deb",
+    buildDebArchive("data.tar.gz", gzipSync(tar)),
+  );
+  const reader = new DebArtifactReader(debPath);
+  let coverage: { status: string; limitations: readonly string[] } | undefined;
+  const entries = [];
+  for await (const entry of reader.entries(undefined, {
+    onCoverage: (c) => {
+      coverage = c;
+    },
+  }))
+    entries.push(entry);
+  await reader.close();
+  expect(entries.map((e) => e.path)).toEqual(["usr/bin/dup", "usr/bin/dup"]);
+  expect(new Set(entries.map((e) => e.adapterKey)).size).toBe(2);
+  expect(coverage?.status).toBe("unknown");
+});
+
+it("extracts Debian packages using BSD #1/N inline member names", async () => {
+  const payload = Buffer.from("bsd inline payload", "utf8");
+  const block = Buffer.alloc(512, 0);
+  payload.copy(block);
+  const tar = Buffer.concat([
+    tarHeader("./usr/bin/bsd", payload.length),
+    block,
+    Buffer.alloc(1024, 0),
+  ]);
+  const gz = gzipSync(tar);
+  const inlineName = Buffer.from("data.tar.gz\0", "ascii");
+  const debPath = await createTestTempFile(
+    "rea-deb-bsd-",
+    "bsd.deb",
+    buildDebArchive(
+      `#1/${String(inlineName.length)}`,
+      Buffer.concat([inlineName, gz]),
+    ),
+  );
+  const reader = new DebArtifactReader(debPath);
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const stream = await reader.open(entries[0]!);
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk as Buffer);
+  await reader.close();
+  expect(entries.map((e) => e.path)).toEqual(["usr/bin/bsd"]);
+  expect(Buffer.concat(chunks).toString("utf8")).toBe("bsd inline payload");
+});
+
+it("reports expanded_bytes and fixed window limits cleanly for Zstandard data.tar.zst", async () => {
+  const debTooLarge = buildDebArchive(
+    "data.tar.zst",
+    zstdCompressSync(Buffer.alloc(1024, 0x41)),
+  );
+  const tooLargePath = await createTestTempFile(
+    "rea-deb-zst-limit-",
+    "limit.deb",
+    debTooLarge,
+  );
+  const tooLargeError = await readDebFailure(tooLargePath, 256);
+  expect(tooLargeError).toBeInstanceOf(ArtifactReaderFailure);
+  expect(tooLargeError).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: 256,
+    },
   });
 
-  it("extracts zstd-compressed data.tar.zst archives", async () => {
-    const payload = Buffer.from("zstd payload", "utf8");
-    const padded = Buffer.alloc(512, 0);
-    payload.copy(padded);
-    const tar = Buffer.concat([
-      tarHeader("usr/bin/ztool", payload.length),
-      padded,
-      Buffer.alloc(1024, 0),
-    ]);
-    const deb = Buffer.concat([
-      Buffer.from("!<arch>\n", "ascii"),
-      arMember("debian-binary", "2.0\n"),
-      arMember("control.tar.gz", gzipSync(Buffer.alloc(1024, 0))),
-      arMember("data.tar.zst", zstdCompressSync(tar)),
-    ]);
-    const debPath = await createTestTempFile("rea-deb-zst-", "ztool.deb", deb);
-    const reader = new DebArtifactReader(debPath);
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const stream = await reader.open(entries[0]!);
-    const chunks: Buffer[] = [];
-    for await (const chunk of stream) chunks.push(chunk as Buffer);
-    await reader.close();
-    expect(entries.map((e) => e.path)).toEqual(["usr/bin/ztool"]);
-    expect(Buffer.concat(chunks).toString("utf8")).toBe("zstd payload");
+  // Zstd frame header with Window_Descriptor=0x90 (windowLog = 28 -> 256 MiB > 128 MiB cap).
+  const zstdWindowTooLarge = Buffer.from([
+    0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x90, 0x01, 0x00, 0x00,
+  ]);
+  const windowPath = await createTestTempFile(
+    "rea-deb-zst-win-",
+    "window.deb",
+    buildDebArchive("data.tar.zst", zstdWindowTooLarge),
+  );
+  const windowError = await readDebFailure(windowPath);
+  expect(windowError).toBeInstanceOf(ArtifactReaderFailure);
+  expect(windowError).toMatchObject({
+    reason: "limit",
+    boundary: "memory",
+    fixedAllowance: {
+      kind: "parser",
+      limit: 128 * 1024 * 1024,
+      unit: "bytes",
+    },
+  });
+});
+
+it("reports a fixed dictionary allowance and retries another caller when XZ decode is cancelled", async () => {
+  const xzHugeDict = buildMinimalXz(32); // LZMA2 prop=32 -> 256 MiB > 128 MiB fixed cap
+  replaceXzBindingForTests({
+    status: "ready",
+    api: {
+      compressSync: () => Buffer.alloc(0),
+      decompressStream: () => new ReadableStream(),
+    },
+  });
+  const dictPath = await createTestTempFile(
+    "rea-deb-xz-dict-",
+    "dict.deb",
+    buildDebArchive("data.tar.xz", xzHugeDict),
+  );
+  const dictError = await readDebFailure(dictPath);
+  expect(dictError).toBeInstanceOf(ArtifactReaderFailure);
+  expect(dictError).toMatchObject({
+    reason: "limit",
+    boundary: "memory",
+    fixedAllowance: {
+      kind: "parser",
+      limit: XZ_DICTIONARY_MAX_BYTES,
+      unit: "bytes",
+    },
   });
 
-  it("preserves duplicate tar members with distinct keys and marks trailing non-zero bytes as unknown coverage", async () => {
-    const first = Buffer.from("first", "utf8");
-    const second = Buffer.from("second", "utf8");
-    const blockA = Buffer.alloc(512, 0);
-    first.copy(blockA);
-    const blockB = Buffer.alloc(512, 0);
-    second.copy(blockB);
-    const tar = Buffer.concat([
-      tarHeader("usr/bin/dup", first.length),
-      blockA,
-      tarHeader("usr/bin/dup", second.length),
-      blockB,
-      Buffer.alloc(1024, 0),
-      Buffer.from([0xde, 0xad, 0xbe, 0xef]),
-    ]);
-    const deb = Buffer.concat([
-      Buffer.from("!<arch>\n", "ascii"),
-      arMember("debian-binary", "2.0\n"),
-      arMember("control.tar.gz", gzipSync(Buffer.alloc(1024, 0))),
-      arMember("data.tar.gz", gzipSync(tar)),
-    ]);
-    const debPath = await createTestTempFile("rea-deb-dup-", "dup.deb", deb);
-    const reader = new DebArtifactReader(debPath);
-    let coverage:
-      | { status: string; limitations: readonly string[] }
-      | undefined;
-    const entries = [];
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (c) => {
-        coverage = c;
-      },
-    }))
-      entries.push(entry);
-    await reader.close();
-    expect(entries.map((e) => e.path)).toEqual(["usr/bin/dup", "usr/bin/dup"]);
-    expect(new Set(entries.map((e) => e.adapterKey)).size).toBe(2);
-    expect(coverage?.status).toBe("unknown");
+  const tarPayload = Buffer.from("xz ok payload", "utf8");
+  const block = Buffer.alloc(512, 0);
+  tarPayload.copy(block);
+  const validTar = Buffer.concat([
+    tarHeader("usr/bin/xzok", tarPayload.length),
+    block,
+    Buffer.alloc(1024, 0),
+  ]);
+  let decodeAttempts = 0;
+  const controller = new AbortController();
+  const cancelReason = new Error("caller cancelled deb preparation");
+  replaceXzBindingForTests({
+    status: "ready",
+    api: {
+      compressSync: () => Buffer.alloc(0),
+      decompressStream: () =>
+        new ReadableStream<Buffer>({
+          pull(ctrl) {
+            decodeAttempts += 1;
+            if (decodeAttempts === 1) {
+              controller.abort(cancelReason);
+              ctrl.error(cancelReason);
+              return;
+            }
+            ctrl.enqueue(validTar);
+            ctrl.close();
+          },
+        }),
+    },
+  });
+  const xzStream = buildMinimalXz(16); // LZMA2 prop=16 -> within 128 MiB
+  const cancelPath = await createTestTempFile(
+    "rea-deb-xz-cancel-",
+    "cancel.deb",
+    buildDebArchive("data.tar.xz", xzStream),
+  );
+  const cancelReader = new DebArtifactReader(cancelPath);
+  const collect = async (sig?: AbortSignal): Promise<string[]> => {
+    const paths: string[] = [];
+    for await (const entry of cancelReader.entries(sig)) paths.push(entry.path);
+    return paths;
+  };
+  const [firstResult, secondResult] = await Promise.allSettled([
+    collect(controller.signal),
+    collect(undefined),
+  ]);
+  await cancelReader.close();
+  expect(firstResult.status).toBe("rejected");
+  if (firstResult.status === "rejected") {
+    expect(firstResult.reason).toBeInstanceOf(ArtifactReaderFailure);
+    expect(firstResult.reason).toMatchObject({
+      reason: "cancelled",
+      cause: cancelReason,
+    });
+  }
+  expect(secondResult).toEqual({
+    status: "fulfilled",
+    value: ["usr/bin/xzok"],
   });
 });
