@@ -1,6 +1,7 @@
 {
   "src/cli/cliJsonInput.ts": 1,
   "src/cli/environmentCommands.ts": 1,
+  "src/cutter/CutterBridgeClient.ts": 1,
   "src/desktop/AgentEnvComputer.ts": 1,
   "src/il2cpp/Il2cppMetadataProvider.ts": 2,
   "src/javascript/analysis/JavaScriptAnalysisWorker.ts": 6,
