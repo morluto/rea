@@ -280,6 +280,12 @@
       "reason": "Reports the Debian parser's named ar name, tar extension, relationship alternative, Zstandard window, or XZ dictionary allowance using the parser's maximum."
     }
   },
+  "src/desktop/AgentEnvComputer.ts": {
+    "\"The AgentEnv guest-file wire allowance\"": {
+      "class": "derived",
+      "reason": "Derived from one quarter of the process V8 heap (v8.heap_size_limit/4) divided by the three in-memory copies held while parsing a data/get base64 reply; it grows with Node --max-old-space-size and has no per-call override."
+    }
+  },
   "src/desktop/BuildComputerController.ts": {
     "\"The Linux single-argument transport allowance\"": {
       "class": "protocol",

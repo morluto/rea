@@ -6,6 +6,7 @@ import { readHomeFiles } from "./ComputerHomeFiles.js";
 import {
   AgentEnvComputer,
   guestFileAnswerBytes,
+  guestFileAnswerCeiling,
   guestFileAnswerRefusal,
   guestFileAnswerWorkingBytes,
 } from "./AgentEnvComputer.js";
@@ -137,20 +138,43 @@ describe("guest file answers", () => {
       answer_copies: 3,
       ceiling_source: "v8.heap_size_limit/4",
     });
+    expect(refusal.remediationAction).toBeUndefined();
+    expect(refusal.retryable).toBe(false);
+    expect(refusal.fixedAllowance).toEqual({
+      name: "The AgentEnv guest-file wire allowance",
+      kind: "bytes",
+      limit: 333,
+      unit: "bytes",
+      narrowing:
+        "Restart REA with a larger Node --max-old-space-size so the process heap quarter (v8.heap_size_limit/4) covers the answer.",
+    });
     const projected = projectAnalysisError(refusal);
+    expect(projected.remediation.action).toContain(
+      "The AgentEnv guest-file wire allowance",
+    );
+    expect(projected.remediation.action).toContain("333 bytes");
     expect(projected.remediation.action).toContain("v8.heap_size_limit/4");
     expect(projected.remediation.action).toContain("--max-old-space-size");
     expect(projected.remediation.action).toContain("Restart REA");
     expect(projected).toMatchObject({
       code: "resource_constraint",
       retryable: false,
-      retry_class: "change_first",
+      retry_class: "never",
       details: {
         operation: "data/get",
         reported_limits: { answer_working_bytes: 333 },
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "data/get",
+          allowance: "The AgentEnv guest-file wire allowance",
+          allowance_kind: "bytes",
+          limit: 333,
+          unit: "bytes",
+          narrowing:
+            "Restart REA with a larger Node --max-old-space-size so the process heap quarter (v8.heap_size_limit/4) covers the answer.",
+        },
       },
     });
-    expect(projected.details).not.toHaveProperty("refusal");
     expect(guestFileAnswerBytes(reported, 2)).toBeGreaterThan(
       guestFileAnswerWorkingBytes(ceiling),
     );
@@ -161,5 +185,23 @@ describe("guest file answers", () => {
       .call({}, ["out.json"], Number.MAX_SAFE_INTEGER)
       .catch((cause: unknown) => cause);
     expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (!(failure instanceof AnalysisResourceConstraintError)) return;
+    const expectedLimit = guestFileAnswerWorkingBytes(guestFileAnswerCeiling());
+    expect(projectAnalysisError(failure)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      retry_class: "never",
+      details: {
+        operation: "data/get",
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "data/get",
+          allowance: "The AgentEnv guest-file wire allowance",
+          allowance_kind: "bytes",
+          limit: expectedLimit,
+          unit: "bytes",
+        },
+      },
+    });
   });
 });
