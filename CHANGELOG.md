@@ -50,6 +50,8 @@
 
 ### Fixes
 
+- Inventory and extract SquashFS 4.0 images offline. Count decoded fragment bytes against expansion limits, including unused tails and work repeated after cache eviction. [#15722](https://github.com/morluto/rea/pull/15722). Thanks @mvanhorn.
+
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
 
 - Keep the web-bundle coordinator free of the JavaScript parser while preserving SDK endpoint analysis in its worker.
