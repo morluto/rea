@@ -1903,3 +1903,56 @@ it("trims the longest name the format can record", async () => {
     ".x",
   );
 });
+
+it.each(
+  ([false, true] as const).flatMap((unicode) =>
+    [
+      { field: "localBasePath", base: "C:\\café", verbatim: false },
+      { field: "localBasePath", base: "\\\\?\\C:\\café", verbatim: true },
+      { field: "localBasePath", base: "\\\\.\\C:\\café", verbatim: true },
+      { field: "netName", base: "\\\\server\\café", verbatim: false },
+      { field: "netName", base: "\\\\?\\UNC\\server\\café", verbatim: true },
+    ].flatMap(({ field, base, verbatim }) =>
+      [
+        { suffix: "app.exe.", expected: verbatim ? null : ".exe" },
+        { suffix: "app.exe ", expected: verbatim ? ".exe " : ".exe" },
+      ].map(({ suffix, expected }) => ({
+        unicode,
+        field,
+        base,
+        suffix,
+        expected,
+      })),
+    ),
+  ),
+)(
+  "derives the $field suffix with its base's namespace ($unicode, $base, $suffix)",
+  async ({ unicode, field, base, suffix, expected }) => {
+    const report = await parse(
+      windowsShortcutBytes({
+        unicode,
+        idList: null,
+        relativePath: "",
+        iconLocation: "",
+        extraData: [],
+        linkInfo: { unicode, [field]: base, commonPathSuffix: suffix },
+      }),
+    );
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: expected,
+    });
+    const recordedBase =
+      field === "localBasePath"
+        ? (report.link_info?.local_base_path_unicode ??
+          report.link_info?.local_base_path)
+        : (report.link_info?.common_network_relative_link?.net_name_unicode ??
+          report.link_info?.common_network_relative_link?.net_name);
+    expect(recordedBase).toBe(base);
+    expect(
+      report.link_info?.common_path_suffix_unicode ??
+        report.link_info?.common_path_suffix,
+    ).toBe(suffix);
+  },
+);

@@ -406,6 +406,8 @@ Full contribution record: [1900 commits and 1697 merged PRs](https://github.com/
 
 ### Bug Fixes
 
+- Derive Windows shortcut target extensions with the recorded path's Win32 or verbatim namespace, preserving opaque ANSI path evidence. [#10280](https://github.com/morluto/rea/pull/10280). Thanks @XiaoBinGan.
+
 * **kuna:** use one constant for the serial job count ([#12735](https://github.com/morluto/rea/issues/12735)) ([3e3faf2](https://github.com/morluto/rea/commit/3e3faf2fc32dbadc96a45f51f4361eb64ce6ed32))
 
 ## [6.10.0](https://github.com/morluto/rea/compare/rea-agents-6.9.0...rea-agents-6.10.0) (2026-11-20)

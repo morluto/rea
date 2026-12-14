@@ -497,18 +497,14 @@ const linkInfoTargets = (
   // comparable Unicode part.
   const withSuffix = (base: ReturnType<typeof recorded>): RecordedPath => {
     if (suffix === null) return base;
-    if (base.ansi || suffix.ansi)
-      return {
-        path: null,
-        ansi: base.ansi || suffix.ansi,
-        unicode: base.unicode || suffix.unicode,
-        extension: suffix.extension,
-      };
+    const joined = `${base.path.replace(/\\$/u, "")}\\${suffix.path.replace(/^\\/u, "")}`;
     return {
-      path: `${base.path.replace(/\\$/u, "")}\\${suffix.path.replace(/^\\/u, "")}`,
+      // An opaque ANSI part still prevents publishing a joined path. Its
+      // recorded prefix can, however, establish the suffix's name semantics.
+      path: base.ansi || suffix.ansi ? null : joined,
       ansi: base.ansi || suffix.ansi,
       unicode: base.unicode || suffix.unicode,
-      extension: suffix.extension,
+      extension: extensionOf(joined, suffix.ansi),
     };
   };
   const values: RecordedPath[] = [];
