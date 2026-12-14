@@ -1,5 +1,6 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { managedModuleRow } from "./managedModuleIdentity.js";
-import { joinCoverageStatus, type CoverageStatus } from "../coverage.js";
+import { joinCoverageStatus } from "../coverage.js";
 import type {
   ManagedMemberComparisonResult,
   ManagedMemberComparisonSide,
@@ -45,9 +46,7 @@ export const buildComparisonCoverage = ({
 };
 
 /** Full MethodDef coverage is required before inferring cross-build absence. */
-export const hasCompleteMethodRows = (
-  result: ManagedMemberInspection,
-): boolean =>
+const hasCompleteMethodRows = (result: ManagedMemberInspection): boolean =>
   result.method_rows !== null &&
   result.method_rows.offset === 0 &&
   result.method_rows.count === result.method_rows.total;
@@ -74,9 +73,7 @@ const unavailableTypeNames = (
   const children = new Map<string, string[]>();
   for (const { token, enclosing_type_token: enclosing } of types) {
     if (enclosing === null) continue;
-    const existing = children.get(enclosing);
-    if (existing === undefined) children.set(enclosing, [token]);
-    else existing.push(token);
+    appendToMapList(children, enclosing, token);
   }
   // A Set visits appended entries and prevents cyclic historical links from
   // revisiting a row. Follow only enclosing links retained in the report.
@@ -118,7 +115,10 @@ const comparisonSideScope = (result: ManagedMemberInspection) => {
     emptyMemberNames,
     emptyFieldTokens,
     hasEmptyDefinitionName,
-    metadataComplete,
+    inventoryComplete: {
+      field: metadataComplete,
+      method: metadataComplete && hasCompleteMethodRows(result),
+    },
     selected:
       result.selection === null
         ? null
@@ -215,42 +215,47 @@ export const sideManifest = (
   };
 };
 
-export const buildComparisonSummary = (
-  items: readonly (
-    | ManagedMemberComparisonResult["methods"][number]
-    | ManagedMemberComparisonResult["fields"][number]
-  )[],
-): ManagedMemberComparisonResult["summary"] => ({
-  unchanged: items.filter(({ status }) => status === "unchanged").length,
-  changed: items.filter(({ status }) => status === "changed").length,
-  added: items.filter(({ status }) => status === "added").length,
-  removed: items.filter(({ status }) => status === "removed").length,
-  unknown: items.filter(({ status }) => status === "unknown").length,
-});
-
-export const buildComparisonMatching = (
+export const buildComparisonCounts = (
   methodItems: readonly ManagedMemberComparisonResult["methods"][number][],
   fieldItems: readonly ManagedMemberComparisonResult["fields"][number][],
-): ManagedMemberComparisonResult["matching"] => ({
-  exact_il_signature: methodItems.filter(
-    ({ match }) => match.basis === "exact-il-signature",
-  ).length,
-  exact_signature: [...methodItems, ...fieldItems].filter(
-    ({ match }) => match.basis === "exact-signature",
-  ).length,
-  structural_method_shape: methodItems.filter(
-    ({ match }) => match.basis === "structural-method-shape",
-  ).length,
-  field_signature: fieldItems.filter(
-    ({ match }) => match.basis === "field-signature",
-  ).length,
-  ambiguous:
-    methodItems.filter(({ match }) => match.status === "ambiguous").length +
-    fieldItems.filter(({ match }) => match.status === "ambiguous").length,
-  unmatched: [...methodItems, ...fieldItems].filter(
-    ({ match }) => match.status === "unmatched",
-  ).length,
-});
+): Pick<ManagedMemberComparisonResult, "summary" | "matching"> => {
+  const summary = {
+    unchanged: 0,
+    changed: 0,
+    added: 0,
+    removed: 0,
+    unknown: 0,
+  };
+  const matching = {
+    exact_il_signature: 0,
+    exact_signature: 0,
+    structural_method_shape: 0,
+    field_signature: 0,
+    ambiguous: 0,
+    unmatched: 0,
+  };
+  const count = ({
+    status,
+    match,
+  }: ManagedMemberComparisonResult["methods" | "fields"][number]): void => {
+    summary[status] += 1;
+    if (match.basis === "exact-signature") matching.exact_signature += 1;
+    if (match.status === "ambiguous") matching.ambiguous += 1;
+    else if (match.status === "unmatched") matching.unmatched += 1;
+  };
+  for (const item of methodItems) {
+    count(item);
+    if (item.match.basis === "exact-il-signature")
+      matching.exact_il_signature += 1;
+    else if (item.match.basis === "structural-method-shape")
+      matching.structural_method_shape += 1;
+  }
+  for (const item of fieldItems) {
+    count(item);
+    if (item.match.basis === "field-signature") matching.field_signature += 1;
+  }
+  return { summary, matching };
+};
 
 /** Carry each side's representation-budget diagnostic and its recovery. */
 const capacityLimitations = (
@@ -291,18 +296,15 @@ export const comparisonLimitations = (
     limitations.push(
       "Field Constant-table defaults are not compared; field matching and change detection cover names, flags and signatures only.",
     );
-  const namesTypes = (result: ManagedMemberInspection) =>
-    result.methods.some(
-      ({ signature }) =>
-        signature.resolved_sha256 !== null &&
-        signature.resolved_sha256 !== signature.raw_sha256,
-    ) ||
-    result.fields.some(
-      ({ signature }) =>
-        signature.resolved_sha256 !== null &&
-        signature.resolved_sha256 !== signature.raw_sha256,
-    );
-  if (namesTypes(left) || namesTypes(right))
+  if (
+    [left.methods, left.fields, right.methods, right.fields].some((members) =>
+      members.some(
+        ({ signature }) =>
+          signature.resolved_sha256 !== null &&
+          signature.resolved_sha256 !== signature.raw_sha256,
+      ),
+    )
+  )
     limitations.push(
       "Signature type operands compare by namespace, name, and enclosing names only; defining assemblies and CLR type identity are not established by this comparison.",
     );

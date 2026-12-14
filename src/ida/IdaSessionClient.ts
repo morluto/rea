@@ -20,10 +20,18 @@ import {
   isAborted,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  withDelegatedCleanupOwner,
+  analysisErrorWithCleanupDependencies,
+} from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import {
+  jsonValueSchema,
+  ownedJsonValueSchema,
+  type JsonValue,
+} from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { IdaConfiguration } from "./IdaConfiguration.js";
 import { IdaToolRejection, type IdaMcpConnection } from "./IdaMcpConnection.js";
@@ -37,12 +45,16 @@ import {
   type HexRaysCloseReceipt,
   type HexRaysStatus,
 } from "./IdaHexRaysProtocol.js";
-import { idaCompatibilityProfile } from "./IdaConfiguration.js";
+import {
+  idaCompatibilityProfile,
+  idaSupervisorOpenTimeoutGuidance,
+} from "./IdaConfiguration.js";
 import { createIdaDiagnosticRedactor } from "./IdaDiagnosticRedactor.js";
 import { nativeTools } from "./IdaNativeProtocol.js";
 import { readSettledHealth } from "./IdaBusyHealth.js";
 import { isX86OnlyTarget } from "./IdaCallGraph.js";
 import {
+  IdaDecompilePaginationRejection,
   IdaOperationRunner,
   type IdaRawObservation,
 } from "./IdaOperationRunner.js";
@@ -64,26 +76,28 @@ import {
   modernHealthSchema,
   openDatabaseSchema,
   rejectedOpenDatabaseSchema,
+  supervisorOpenTimeoutSeconds,
 } from "./IdaProtocolValues.js";
-import {
-  idaFileDigest,
-  IdaWorkspace,
-  sameIdaHostPath,
-} from "./IdaWorkspace.js";
+import { IdaWorkspace, sameIdaHostPath } from "./IdaWorkspace.js";
 import { parseIdaInput } from "./IdaInput.js";
 import { createEvidence } from "../domain/evidence.js";
 import {
   ArtifactReaderFailure,
-  bindArtifactFileCleanup,
+  ArtifactResourceScope,
+  readMachoTargetEncryptionLimitations,
 } from "../resources/index.js";
+import type { MachoProgramInput } from "../domain/apple/machoEncryptionLimitations.js";
+import {
+  providerSourceCleanupError,
+  sourceReadCleanupFailure,
+} from "../providers/sourceReadCleanupError.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   analysisClientFailureContext,
   analysisClientFailureForOperation,
 } from "../providers/AnalysisClientFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 
 const modernTools = [
   "idb_open",
@@ -244,6 +258,14 @@ const idaAttribution = (
   endpoint: Readonly<Record<string, string>>,
   options: ExecutionOptions | undefined,
 ): AnalysisError => {
+  if (cause instanceof IdaDecompilePaginationRejection)
+    return new AnalysisOutputError(operation, cause.message, {
+      ...analysisClientFailureContext(cause, "ida", operation),
+      diagnostics: { ...cause.diagnostics, ...endpoint },
+      userMessage: "The headless IDA supervisor rejected decompile pagination.",
+      remediationAction:
+        "Upgrade the upstream ida-pro-mcp server to a version that accepts offset and max_lines for decompile, then reconnect REA. See docs/providers/ida-provider.md.",
+    }).bindCleanupResourceOwner(cause);
   if (cause instanceof IdaIdentityRefusal)
     return new AnalysisOutputError(operation, cause.reason, {
       cause,
@@ -252,24 +274,25 @@ const idaAttribution = (
       diagnostics: cause.diagnostics,
     });
   if (cause instanceof AnalysisCancelledError)
-    return cancelledBy(
-      operation,
-      carriedReason(
-        cause.cause === undefined ? options?.signal?.reason : cause.cause,
+    return withDelegatedCleanupOwner(
+      cancelledBy(
+        operation,
+        carriedReason(
+          cause.cause === undefined ? options?.signal?.reason : cause.cause,
+        ),
+        {
+          capturedOutput: cause.capturedOutput,
+          diagnostics: { ...cause.diagnostics, ...endpoint },
+          partialObservation: cause.partialObservation,
+          cleanup:
+            cause.cleanup ??
+            (cause.cleanupIncomplete
+              ? { reason: cause.message, resources: cause.cleanupResources }
+              : undefined),
+        },
       ),
-      {
-        capturedOutput: cause.capturedOutput,
-        diagnostics: { ...cause.diagnostics, ...endpoint },
-        partialObservation: cause.partialObservation,
-        cleanup:
-          cause.cleanup ??
-          (cause.cleanupIncomplete
-            ? { reason: cause.message, resources: cause.cleanupResources }
-            : undefined),
-      },
-    )
-      .bindCleanupDependencies([cause])
-      .bindCleanupResourceOwner(cause);
+      cause,
+    );
   if (
     cause instanceof AnalysisTimeoutError ||
     cause instanceof AnalysisResourceConstraintError
@@ -300,7 +323,7 @@ const idaAttribution = (
 
 /** Serial read-only session whose lifecycle authority excludes an attached GUI. */
 export class IdaSessionClient implements AnalysisClient {
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new SerialTaskQueue();
   #startup: Promise<void> | undefined;
   #closed = false;
   #closing = false;
@@ -324,6 +347,16 @@ export class IdaSessionClient implements AnalysisClient {
   #lifecycle: JsonValue[] = [];
   /** Hex-Rays health reads of the current operation, kept whole beside the parsed metadata. */
   #healthObservations: IdaRawObservation[] = [];
+  /**
+   * Admitted-source reads. An owner whose close failed is retried before the
+   * next read is admitted, which fails while it stays unresolved, and at close.
+   */
+  readonly #sourceReads = new ArtifactResourceScope();
+  /**
+   * Read once after startup; every later result carries it. Executions are
+   * serialized on #operations, so one read is in flight at a time.
+   */
+  #encryptionLimitations: readonly string[] | undefined;
 
   constructor(
     private readonly config: IdaConfiguration,
@@ -341,14 +374,9 @@ export class IdaSessionClient implements AnalysisClient {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ) {
-    const call = this.#tail.then(() =>
+    return this.#operations.run(() =>
       this.#execute(operation, parameters, options),
     );
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
-    return call;
   }
 
   async executeIfReady(
@@ -356,22 +384,31 @@ export class IdaSessionClient implements AnalysisClient {
     parameters: Readonly<Record<string, JsonValue>>,
     options?: ExecutionOptions,
   ) {
-    if (!this.#ready || this.#closed || this.#closing)
-      return Promise.resolve(undefined);
-    const call = this.#tail.then(() => {
-      if (!this.#ready || this.#closed || this.#closing) return undefined;
+    if (!this.#readyForReadyOnly()) return Promise.resolve(undefined);
+    const call = this.#operations.run(() => {
+      if (!this.#readyForReadyOnly()) return undefined;
       if (isAborted(options?.signal))
         return err(cancelledBy(operation, options?.signal));
       return this.#execute(operation, parameters, options, true);
     });
-    this.#tail = call.then(
-      () => undefined,
-      () => undefined,
-    );
     const result = await waitForAbortable(call, options?.signal);
     return result instanceof AbortedWait
       ? err(cancelledBy(operation, result))
       : result;
+  }
+
+  /**
+   * A ready-only answer never starts the encryption read: its cancellation
+   * would race the read's cleanup, and a result without it would lack the
+   * slice's encryption state.
+   */
+  #readyForReadyOnly(): boolean {
+    return (
+      this.#ready &&
+      !this.#closed &&
+      !this.#closing &&
+      this.#encryptionLimitations !== undefined
+    );
   }
 
   async #execute(
@@ -445,6 +482,14 @@ export class IdaSessionClient implements AnalysisClient {
     };
     try {
       if (!readyOnly) await this.#start(operation);
+      this.#encryptionLimitations ??= await this.#sourceReads.run(() =>
+        readMachoTargetEncryptionLimitations(
+          this.target,
+          this.#machoProgram(),
+          this.#sourceReads,
+          options?.signal,
+        ),
+      );
       const before = await this.#observe(options);
       failureContext.metadataBefore = before;
       if (isAborted(options?.signal))
@@ -526,9 +571,31 @@ export class IdaSessionClient implements AnalysisClient {
   }
 
   #limitations(): readonly string[] {
-    return this.target.kind === "database"
-      ? [...IDA_LIMITATIONS, IDA_DATABASE_TARGET_LIMITATION]
-      : IDA_LIMITATIONS;
+    return [
+      ...IDA_LIMITATIONS,
+      ...(this.target.kind === "database"
+        ? [IDA_DATABASE_TARGET_LIMITATION]
+        : []),
+      ...(this.#encryptionLimitations ?? []),
+    ];
+  }
+
+  /**
+   * A headless worker opens REA's private thin input, the selected slice
+   * extracted from a universal file; the database-open request does not fix
+   * an image base, so REA has not verified where IDA maps it. The attached
+   * GUI database is the user's;
+   * it may be rebased, patched or decrypted while the input digest it records
+   * stays the same.
+   */
+  #machoProgram(): MachoProgramInput {
+    return this.config.mode === "attached"
+      ? {
+          kind: "other-program",
+          reason:
+            "The attached IDA database may rebase, patch or decrypt this image",
+        }
+      : { kind: "rea-thin-image-unverified-base", engine: "IDA" };
   }
 
   #health(metadata: JsonValue) {
@@ -593,20 +660,13 @@ export class IdaSessionClient implements AnalysisClient {
             )
           : undefined,
       // The attributed primary is composed with the read's unresolved cleanup.
-      readCleanup: (read, primary) => {
-        const cleanup = new ProviderCleanupError(
+      readCleanup: (read, primary) =>
+        sourceReadCleanupFailure(
           "ida",
-          read.cleanup.resources,
-          { reason: read.cleanup.reason },
-          { operation, cause: read },
-        );
-        bindArtifactFileCleanup(read, cleanup);
-        return analysisErrorWithCleanupDependencies(
+          read,
           primary ?? adapterFailure(read),
-          cleanup,
           operation,
-        );
-      },
+        ),
       unclassified: adapterFailure,
     });
     // Only operation calls made after target identity/readiness validation can
@@ -800,10 +860,30 @@ export class IdaSessionClient implements AnalysisClient {
       init_hexrays: true,
       preferred_session_id: workspace.sessionId,
     });
-    this.#openOutcome = rejectedOpenDatabaseSchema.safeParse(raw).success
-      ? "no_worker"
-      : "reply_received";
+    const rejected = rejectedOpenDatabaseSchema.safeParse(raw);
+    this.#openOutcome = rejected.success ? "no_worker" : "reply_received";
     this.#lifecycle.push(raw);
+    // The supervisor reports any open failure as `{ error }` rather than an
+    // MCP tool error; keep its reason instead of reading it as malformed data.
+    if (rejected.success) {
+      const diagnostic = createIdaDiagnosticRedactor(this.config);
+      const reason = diagnostic.blocks([rejected.data.error]);
+      const rejection = new IdaToolRejection(
+        diagnostic.message("IDA MCP tool failed: ", reason),
+        { diagnostics: { reason } },
+      );
+      const seconds = supervisorOpenTimeoutSeconds(rejected.data.error);
+      if (seconds === undefined) throw rejection;
+      throw new AnalysisTimeoutError("idb_open", seconds * 1000, {
+        cause: rejection,
+        ...idaSupervisorOpenTimeoutGuidance(seconds),
+        diagnostics: {
+          reason,
+          upstream_setting: "IDA_MCP_OPEN_TIMEOUT",
+          upstream_timeout_seconds: seconds,
+        },
+      });
+    }
     const opened = openDatabaseSchema.parse(raw);
     if (!sameIdaHostPath(opened.session.input_path, workspace.inputPath))
       throw new IdaIdentityRefusal(
@@ -909,14 +989,14 @@ export class IdaSessionClient implements AnalysisClient {
       upstream: this.connection.serverInfo(),
       metadata_before: metadataBefore,
       ...(metadataAfter === undefined ? {} : { metadata_after: metadataAfter }),
-      observations: jsonValueSchema.parse(runner.raw),
+      observations: ownedJsonValueSchema.parse(runner.raw),
       ...(this.#hexRaysOpenedBackend === undefined
         ? {}
         : { worker_backend: this.#hexRaysOpenedBackend }),
       ...(this.#healthObservations.length === 0
         ? {}
         : {
-            health_observations: jsonValueSchema.parse(
+            health_observations: ownedJsonValueSchema.parse(
               this.#healthObservations,
             ),
           }),
@@ -985,8 +1065,7 @@ export class IdaSessionClient implements AnalysisClient {
             (metadata.input_sha256 != null &&
               metadata.input_sha256.toLowerCase() !==
                 this.#workspace.inputSha256) ||
-            (await idaFileDigest(this.#workspace.inputPath)) !==
-              this.#workspace.inputSha256
+            !(await this.#workspace.verifyInputUnchanged())
       )
         throw new IdaIdentityRefusal(
           "IDA headless input identity changed after target admission.",
@@ -1001,7 +1080,12 @@ export class IdaSessionClient implements AnalysisClient {
             ? "IDA auto-analysis is incomplete."
             : "IDA auto-analysis readiness is unknown.",
           {
-            retryable: metadata.auto_analysis_ready === false,
+            // Incomplete analysis finishes by itself; unknown readiness
+            // needs the worker inspected first.
+            retry:
+              metadata.auto_analysis_ready === false
+                ? "same_call"
+                : "change_first",
             remediationAction:
               metadata.auto_analysis_ready === false
                 ? "Wait for IDA auto-analysis to complete, then retry the request."
@@ -1123,8 +1207,32 @@ export class IdaSessionClient implements AnalysisClient {
   }
 
   async #closeOnce(): Promise<Result<null, AnalysisError>> {
+    const closed = await this.#closeSession();
+    try {
+      await this.#sourceReads.retryCleanup();
+    } catch (cause: unknown) {
+      if (!(cause instanceof ArtifactReaderFailure)) throw cause;
+      const descriptors = providerSourceCleanupError(
+        "ida",
+        cause,
+        "close_binary",
+      );
+      return err(
+        closed.ok
+          ? descriptors
+          : analysisErrorWithCleanupDependencies(
+              closed.error,
+              descriptors,
+              "close_binary",
+            ),
+      );
+    }
+    return closed;
+  }
+
+  async #closeSession(): Promise<Result<null, AnalysisError>> {
     this.#closing = true;
-    await this.#tail;
+    await this.#operations.drain();
     if (this.#closed) return ok(null);
     try {
       const workspace = this.#workspace;

@@ -1,7 +1,7 @@
 import type { Logger } from "pino";
 import { z } from "zod";
 
-import { UefiAnalysisService } from "../application/uefi/UefiAnalysisService.js";
+import { createUefiAnalysisService } from "../application/ProviderOperationServices.js";
 import { createUefiAnalysisProvider } from "../composition/uefi.js";
 import { UEFI_TOOL_CONTRACTS } from "../contracts/uefi/uefiToolContracts.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
@@ -9,10 +9,11 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { UefiOperation } from "../domain/uefi/uefiFirmwareAnalysis.js";
 import { UEFI_PROVIDER_IDENTITY } from "../uefi/UefiProviderIdentity.js";
 import { contractNamed } from "./contractCliDescription.js";
+import { registerContractCommand } from "./contractCommand.js";
 import {
+  bindProviderInspection,
   inspectWithService,
-  registerContractCommand,
-} from "./contractCommand.js";
+} from "./contractCommandRunners.js";
 import { cliDecimalField } from "./options.js";
 import type { CliInstance } from "./types.js";
 
@@ -29,15 +30,10 @@ export const registerUefiCommands = (
   cli: CliInstance,
   logger: Logger,
 ): void => {
-  const service = new UefiAnalysisService(createUefiAnalysisProvider());
+  const service = createUefiAnalysisService(createUefiAnalysisProvider());
+  const bind = bindProviderInspection(service, service);
   const run = (operation: UefiOperation) =>
-    inspectWithService(
-      () => ({
-        inspect: (input, options) => service.execute(operation, input, options),
-        close: () => service.close(),
-      }),
-      UEFI_PROVIDER_IDENTITY.id,
-    );
+    inspectWithService(bind(operation), UEFI_PROVIDER_IDENTITY.id);
 
   registerContractCommand(
     cli,
@@ -49,6 +45,11 @@ export const registerUefiCommands = (
       positionals: ["path"],
       callerPaths: ["path"],
       fields: { path: FLASH_PATH },
+      omit: {
+        detail:
+          "The one-shot command returns complete Evidence; summaries are retained by MCP sessions.",
+        view: "Views page Evidence retained by MCP sessions.",
+      },
     },
     run("inspect_uefi_firmware"),
   );
@@ -58,7 +59,7 @@ export const registerUefiCommands = (
     contractNamed(UEFI_TOOL_CONTRACTS, "inspect_uefi_nvram"),
     {
       description:
-        "Map AMI NVRAM variable stores (for example StdDefaults) of a flash image",
+        "Map AMI NVAR and EDK2 / OVMF variable stores of a flash image",
       positionals: ["path"],
       callerPaths: ["path"],
       fields: { path: FLASH_PATH },
@@ -80,6 +81,11 @@ export const registerUefiCommands = (
         "Extract selected UEFI firmware bytes with provenance and decode gaps",
       positionals: ["path", "output_directory"],
       callerPaths: ["path", "output_directory"],
+      omit: {
+        detail:
+          "The one-shot command returns complete Evidence; summaries are retained by MCP sessions.",
+        view: "Views page Evidence retained by MCP sessions.",
+      },
       fields: {
         path: FLASH_PATH,
         output_directory: {

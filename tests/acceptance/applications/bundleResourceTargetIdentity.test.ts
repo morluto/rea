@@ -20,7 +20,7 @@ cliTest.for([
     ? ["inspect_asset_catalog", "inspect_plist"]
     : []),
 ] as const)(
-  "binds live %s Evidence to the open executable through stdio MCP",
+  "binds live %s Evidence to its observed subject through stdio MCP",
   async (operation) => {
     const root = await createTestTempDirectory("rea-bundle-resource-identity-");
     const app = join(root, "Probe.app");
@@ -31,10 +31,9 @@ cliTest.for([
     const executable = join(contents, "MacOS", "Probe");
     const original = thinMach(0xfeedfacf, 0x0100000c);
     await writeFile(executable, original);
-    await writeFile(
-      join(contents, "Info.plist"),
-      "<plist><dict><key>CFBundleExecutable</key><string>Probe</string></dict></plist>",
-    );
+    const originalPlist =
+      "<plist><dict><key>CFBundleExecutable</key><string>Probe</string></dict></plist>";
+    await writeFile(join(contents, "Info.plist"), originalPlist);
     const nib = await readFile(
       join(process.cwd(), "tests/fixtures/interface-builder/UIKitOutlet.xml"),
       "utf8",
@@ -50,8 +49,12 @@ cliTest.for([
     const before = await call(operation, parameters);
     expect(before.isError).not.toBe(true);
     const initial = parseEvidence(before.structuredContent);
+    // inspect_plist observes the plist it read; the other resource tools
+    // observe the bundle through its open executable.
     expect(fileIdentity(initial.subject).sha256).toBe(
-      createHash("sha256").update(original).digest("hex"),
+      createHash("sha256")
+        .update(operation === "inspect_plist" ? originalPlist : original)
+        .digest("hex"),
     );
 
     const changed = Buffer.from(original);
@@ -65,20 +68,28 @@ cliTest.for([
     if (operation === "inspect_plist")
       await writeFile(join(contents, "Info.plist"), changedPlist);
     const stale = await call(operation, parameters);
-    expect(parseMcpToolError(stale).error).toMatchObject({
-      code:
-        operation === "inspect_plist"
-          ? "artifact_changed"
-          : "artifact_operation_failed",
+    // The open session keeps the admitted digest, so repeating this request
+    // cannot observe the replacement. Reopening is what acquires it.
+    const staleError = parseMcpToolError(stale).error;
+    expect(staleError).toMatchObject({
+      code: "artifact_operation_failed",
       category: "integrity_mismatch",
+      retryable: false,
+      details: {
+        reason: "integrity",
+        integrity_check: "admitted-identity",
+      },
     });
+    expect(staleError.retry_class).not.toBe("same_call");
 
     expect((await call("open_binary", { path: app })).isError).not.toBe(true);
     const after = await call(operation, parameters);
     expect(after.isError).not.toBe(true);
     const refreshed = parseEvidence(after.structuredContent);
     expect(fileIdentity(refreshed.subject).sha256).toBe(
-      createHash("sha256").update(changed).digest("hex"),
+      createHash("sha256")
+        .update(operation === "inspect_plist" ? changedPlist : changed)
+        .digest("hex"),
     );
     const nibHash = createHash("sha256").update(changedNib).digest("hex");
     if (operation === "inspect_plist") {

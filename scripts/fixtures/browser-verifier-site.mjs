@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 
 import { WebSocketServer } from "ws";
 
@@ -204,11 +205,7 @@ export async function startBrowserVerifierSite() {
     async close() {
       for (const client of webSockets.clients) client.terminate();
       await new Promise((resolve) => webSockets.close(resolve));
-      const serverClosed = new Promise((resolve, reject) =>
-        server.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      );
+      const serverClosed = promisify(server.close).call(server);
       server.closeAllConnections();
       await serverClosed;
     },

@@ -4,6 +4,11 @@ import { err, ok, type Result } from "../domain/result.js";
 import { byteToHex } from "../kernel/byteToHex.js";
 import { isRecord as object } from "../kernel/isRecord.js";
 
+const INVALID_NAME_ENCODING =
+  "DNS name encoding or compression pointer is invalid";
+const INVALID_MESSAGE_FRAMING =
+  "DNS raw bytes, message framing or header coordinates are unavailable or invalid";
+
 interface DnsWireFailure {
   readonly kind: "invalid_dns_wire";
   readonly reason: string;
@@ -24,6 +29,13 @@ export interface DnsMessageFacts {
   readonly incomplete_reasons?: readonly string[];
 }
 
+const DNS_FIELD_KEYS = new Set([
+  "dns.qry.name",
+  "dns.a",
+  "dns.aaaa",
+  "dns.id_raw",
+]);
+
 /** Read named producer fields, retaining occurrence order within one PDU. */
 const fields = (source: unknown): Map<string, unknown[]> => {
   const result = new Map<string, unknown[]>();
@@ -31,22 +43,30 @@ const fields = (source: unknown): Map<string, unknown[]> => {
   while (pending.length > 0) {
     const value = pending.pop();
     if (Array.isArray(value)) {
-      for (let index = value.length - 1; index >= 0; index -= 1)
-        pending.push(value[index]);
+      for (let index = value.length - 1; index >= 0; index -= 1) {
+        const item = value[index];
+        if (typeof item === "object" && item !== null) pending.push(item);
+      }
     } else if (object(value)) {
-      const entries = Object.entries(value);
-      for (const [key, field] of entries) {
-        if (!["dns.qry.name", "dns.a", "dns.aaaa", "dns.id_raw"].includes(key))
-          continue;
-        const values = result.get(key) ?? [];
+      const keys = Object.keys(value);
+      for (let i = 0; i < keys.length; i += 1) {
+        const key = keys[i]!;
+        if (!DNS_FIELD_KEYS.has(key)) continue;
+        const field = value[key];
+        let values = result.get(key);
+        if (values === undefined) {
+          values = [];
+          result.set(key, values);
+        }
         if (key === "dns.id_raw") values.push(field);
         else if (Array.isArray(field)) values.push(...field);
         else values.push(field);
-        result.set(key, values);
       }
-      for (let index = entries.length - 1; index >= 0; index -= 1) {
-        const [key, child] = entries[index]!;
-        if (!key.endsWith("_raw")) pending.push(child);
+      for (let index = keys.length - 1; index >= 0; index -= 1) {
+        const key = keys[index]!;
+        if (key.endsWith("_raw")) continue;
+        const child = value[key];
+        if (typeof child === "object" && child !== null) pending.push(child);
       }
     }
   }
@@ -95,40 +115,41 @@ const decodeName = (
     const length = message[at]!;
     if ((length & 0xc0) === 0xc0) {
       if (at + 2 > (end === null ? boundary : message.length))
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+        return invalidWire(INVALID_NAME_ENCODING);
       const pointer = ((length & 0x3f) << 8) | message[at + 1]!;
-      if (pointer >= at)
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+      if (pointer >= at) return invalidWire(INVALID_NAME_ENCODING);
       end ??= at + 2;
       at = pointer;
     } else {
-      if ((length & 0xc0) !== 0)
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+      if ((length & 0xc0) !== 0) return invalidWire(INVALID_NAME_ENCODING);
       if (at + 1 + length > (end === null ? boundary : message.length))
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+        return invalidWire(INVALID_NAME_ENCODING);
       at += 1;
       if (length === 0)
         return ok({ labels, key: folded.join("."), end: end ?? at });
       expanded += length + 1;
-      if (expanded > 255)
-        return invalidWire(
-          "DNS name encoding or compression pointer is invalid",
-        );
+      if (expanded > 255) return invalidWire(INVALID_NAME_ENCODING);
       const label = message.subarray(at, at + length);
-      labels.push(label.toString("hex"));
-      folded.push(
-        [...label]
-          .map((byte) => byteToHex(byte >= 65 && byte <= 90 ? byte + 32 : byte))
-          .join(""),
-      );
+      const hex = label.toString("hex");
+      labels.push(hex);
+      let hasUpper = false;
+      for (let i = 0; i < label.length; i += 1) {
+        const byte = label[i]!;
+        if (byte >= 65 && byte <= 90) {
+          hasUpper = true;
+          break;
+        }
+      }
+      if (!hasUpper) {
+        folded.push(hex);
+      } else {
+        let lower = "";
+        for (let i = 0; i < label.length; i += 1) {
+          const byte = label[i]!;
+          lower += byteToHex(byte >= 65 && byte <= 90 ? byte + 32 : byte);
+        }
+        folded.push(lower);
+      }
       at += length;
     }
   }
@@ -160,24 +181,14 @@ const decodeMessage = (
     !Array.isArray(ids[0]) ||
     !Number.isSafeInteger(ids[0][1])
   )
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+    return invalidWire(INVALID_MESSAGE_FRAMING);
   const header = (ids[0][1] as number) - (raw[1] as number);
-  if (header !== 0 && header !== 2)
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+  if (header !== 0 && header !== 2) return invalidWire(INVALID_MESSAGE_FRAMING);
   const bytes = Buffer.from(raw[0], "hex");
-  if (bytes.length < header + 12)
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+  if (bytes.length < header + 12) return invalidWire(INVALID_MESSAGE_FRAMING);
   const wire = new BinaryReader(bytes, false, "dns");
   if (header === 2 && wire.u16(0) !== bytes.length - 2)
-    return invalidWire(
-      "DNS raw bytes, message framing or header coordinates are unavailable or invalid",
-    );
+    return invalidWire(INVALID_MESSAGE_FRAMING);
   const reader =
     header === 0
       ? wire

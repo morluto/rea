@@ -10,10 +10,10 @@ import {
   androidJniViewItemsSchema,
   androidJniViewRequestSchema,
 } from "../android/androidJniQuery.js";
-import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import { boundedList } from "../boundedList.js";
 import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
@@ -21,16 +21,27 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
-  analysisViewInputError,
+  ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
+  analysisViewPageTooLarge,
+  invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   pageViewCoverage,
   analysisViewCoverageSchema,
 } from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickSourceOrderedFields,
+} from "./selectViewRows.js";
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 const reportSchema = androidResultSchemas.inspect_android_jni_bindings;
 const readReport = createAnalysisViewResultReader(reportSchema);
@@ -59,9 +70,101 @@ export const androidJniSummarySchema = reportSchema
     declarations: z.array(androidJniDeclarationSchema),
     candidates: z.array(androidJniCandidateSchema),
     libraries: z.array(androidJniLibrarySchema),
+    /** Libraries the summary lists; page collection libraries for the rest. */
+    library_coverage: analysisViewCoverageSchema,
     selected_declaration_ids: z.array(z.string()),
     declaration_coverage: analysisViewCoverageSchema,
   });
+
+/** Rows of each collection the summary previews at most. */
+const SUMMARY_PREVIEW = 16;
+/**
+ * Serialized bytes the previews may use, so a summary stays within the
+ * default agent result budget. A binding counts with the candidates and
+ * declarations it brings in: one registration candidate can name hundreds
+ * of same-signature declarations. Collection pages read the rest.
+ */
+const PREVIEW_BYTES = { relations: 16 * 1024, libraries: 8 * 1024 } as const;
+
+type JniReport = z.output<typeof reportSchema>;
+
+const rowBytes = (row: object): number =>
+  jsonValueByteLength(row as unknown as JsonValue);
+
+/** Keep the leading rows admitted within the summary preview limit. */
+const previewRows = <Row>(
+  rows: readonly Row[],
+  admit: (row: Row) => boolean,
+) => {
+  const preview: Row[] = [];
+  for (const row of boundedList(rows, SUMMARY_PREVIEW).items) {
+    if (!admit(row)) break;
+    preview.push(row);
+  }
+  return preview;
+};
+
+/**
+ * The selected declaration IDs and leading bindings the relation allowance
+ * admits, each with the declarations and candidates it adds to the closure.
+ */
+const previewRelations = (report: JniReport) => {
+  const declarations = new Map(
+    report.declarations.map((row) => [row.declaration_id, row]),
+  );
+  const candidates = new Map(
+    report.candidates.map((row) => [row.candidate_id, row]),
+  );
+  const declarationIds = new Set<string>();
+  const candidateIds = new Set<string>();
+  let used = 0;
+  /** Admit one row and its new relations, or report that it does not fit. */
+  const admit = (
+    row: object,
+    newCandidates: readonly string[],
+    newDeclarations: readonly string[],
+  ): boolean => {
+    let added = rowBytes(row);
+    const addedCandidates = newCandidates.filter((id) => !candidateIds.has(id));
+    for (const id of addedCandidates) {
+      const candidate = candidates.get(id);
+      if (candidate !== undefined) added += rowBytes(candidate);
+    }
+    const addedDeclarations = new Set(
+      [
+        ...newDeclarations,
+        ...addedCandidates.flatMap(
+          (id) => candidates.get(id)?.declaration_ids ?? [],
+        ),
+      ].filter((id) => !declarationIds.has(id)),
+    );
+    for (const id of addedDeclarations) {
+      const declaration = declarations.get(id);
+      if (declaration !== undefined) added += rowBytes(declaration);
+    }
+    if (used + added > PREVIEW_BYTES.relations) return false;
+    used += added;
+    for (const id of addedCandidates) candidateIds.add(id);
+    for (const id of addedDeclarations) declarationIds.add(id);
+    return true;
+  };
+  const selectedIds = previewRows(report.selected_declaration_ids, (id) =>
+    admit({ id }, [], [id]),
+  );
+  const bindings = previewRows(report.bindings, (binding) =>
+    admit(binding, binding.candidate_ids, [binding.declaration_id]),
+  );
+  return {
+    selectedIds,
+    bindings,
+    candidates: report.candidates.filter((row) =>
+      candidateIds.has(row.candidate_id),
+    ),
+    declarations: report.declarations.filter((row) =>
+      declarationIds.has(row.declaration_id),
+    ),
+  };
+};
 
 /** Source facts are already parsed; views never reopen the APK or rerun either reader. */
 export const projectAndroidJniView = (
@@ -72,15 +175,8 @@ export const projectAndroidJniView = (
     parent.operation !== "inspect_android_jni_bindings" ||
     (view.kind !== "summary" && view.kind !== "android-jni")
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "JNI Evidence supports summary or android-jni collection pages.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "JNI Evidence supports summary or android-jni collection pages.",
     );
   assertOwnedView<
     SummaryAnalysisView | z.output<typeof androidJniViewRequestSchema>
@@ -89,15 +185,9 @@ export const projectAndroidJniView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_operation: "inspect_android_jni_bindings" as const,
-    parent_evidence_id: parent.evidenceId,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     artifact: report.apk,
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
       report.unknowns,
       parent.evidenceId,
@@ -105,31 +195,21 @@ export const projectAndroidJniView = (
     ),
   };
   const overBudget = (value: object): boolean =>
-    jsonValueByteLength(value as unknown as JsonValue, 1024 * 1024 - 128) >
-    1024 * 1024 - 128;
+    jsonValueByteLength(value as unknown as JsonValue, PAGE_BYTES - 128) >
+    PAGE_BYTES - 128;
   const budgetError = () =>
-    err(
-      new AnalysisResourceConstraintError(
-        "inspect_analysis_view",
-        "transport",
-        "JNI view exceeds its 1 MiB serialized allowance.",
-        { parent_evidence_id: parent.evidenceId, limit_bytes: 1024 * 1024 },
-        ANALYSIS_VIEW_PAGE_BUDGET_RECOVERY,
-      ),
+    analysisViewPageTooLarge(
+      parent.evidenceId,
+      "JNI view exceeds its 1 MiB serialized allowance.",
     );
   if (view.kind === "summary") {
-    const bindings = report.bindings.slice(0, 64);
-    const candidateIds = new Set(
-      bindings.flatMap((binding) => binding.candidate_ids),
-    );
-    const candidates = report.candidates.filter((candidate) =>
-      candidateIds.has(candidate.candidate_id),
-    );
-    const declarationIds = new Set([
-      ...report.selected_declaration_ids.slice(0, 64),
-      ...bindings.map((binding) => binding.declaration_id),
-      ...candidates.flatMap((candidate) => candidate.declaration_ids),
-    ]);
+    const { selectedIds, bindings, candidates, declarations } =
+      previewRelations(report);
+    let libraryBytes = 0;
+    const libraries = previewRows(report.libraries, (row) => {
+      libraryBytes += rowBytes(row);
+      return libraryBytes <= PREVIEW_BYTES.libraries;
+    });
     const counts = {
       declarations: report.declarations.length,
       selected_declarations: report.selected_declaration_ids.length,
@@ -156,16 +236,17 @@ export const projectAndroidJniView = (
         counts,
         bindings,
         candidates,
-        declarations: report.declarations.filter((method) =>
-          declarationIds.has(method.declaration_id),
+        declarations,
+        libraries,
+        library_coverage: pageViewCoverage(
+          0,
+          libraries.length,
+          report.libraries.length,
         ),
-        // Absence, unsupported encoding and read failures have no positive
-        // candidate edge. Their selected library provenance is still essential.
-        libraries: report.libraries,
-        selected_declaration_ids: report.selected_declaration_ids.slice(0, 64),
+        selected_declaration_ids: selectedIds,
         declaration_coverage: pageViewCoverage(
           0,
-          Math.min(64, report.selected_declaration_ids.length),
+          selectedIds.length,
           report.selected_declaration_ids.length,
         ),
       },
@@ -173,65 +254,68 @@ export const projectAndroidJniView = (
     if (overBudget(summary)) return budgetError();
     return ok(summary);
   } else {
-    const indices =
-      view.indices === undefined ? undefined : new Set(view.indices);
-    const fields =
-      view.fields === undefined ? undefined : new Set<string>(view.fields);
-    const project = <Row extends object>(row: Row, index: number) =>
-      fields === undefined
-        ? { ...row, row_index: index }
-        : {
-            ...Object.fromEntries(
-              Object.entries(row).filter(([key]) => fields.has(key)),
-            ),
-            row_index: index,
-          };
+    const indices = filterSet(view.indices);
+    const fields = filterSet<string>(view.fields);
+    const project = <Row extends object>(row: Row, index: number) => ({
+      ...pickSourceOrderedFields(row, fields),
+      row_index: index,
+    });
+    const envelope = {
+      ...shared,
+      kind: "android-jni" as const,
+      view,
+      source: {
+        native_inventory: report.native_inventory,
+        library_inventory: report.library_inventory,
+        selection: report.selection,
+      },
+    };
     const pick = <Row extends object>(
-      rows: readonly Row[],
-      matches: (row: Row) => boolean,
-    ) =>
-      selectViewRows(
-        rows,
+      source: readonly Row[],
+      matches: ((row: Row) => boolean) | undefined,
+    ) => {
+      const selected = selectByteBoundedViewRows(
+        source,
         view,
-        (row, index) =>
-          (indices === undefined || indices.has(index)) && matches(row),
-        project,
+        {
+          matches,
+          project,
+          candidateIndices: indices,
+        },
+        itemsPageOwner(parent.evidenceId, `JNI ${view.collection}`, envelope),
       );
-    const set = (values: readonly string[] | undefined) =>
-      values === undefined ? undefined : new Set(values);
-    let selected: { rows: object[]; total: number };
+      if (!selected.ok) return selected;
+      const { rows, total } = selected.value;
+      return ok({
+        ...envelope,
+        items: androidJniViewItemsSchema.parse(rows),
+        coverage: pageViewCoverage(view.offset, rows.length, total),
+      });
+    };
     switch (view.collection) {
-      case "declarations": {
-        const classes = set(view.class_names),
-          names = set(view.method_names),
-          ids = set(view.declaration_ids),
-          descriptors = set(view.descriptors);
-        selected = pick(
+      case "declarations":
+        return pick(
           report.declarations,
-          (row) =>
-            (classes === undefined || classes.has(row.class_name)) &&
-            (names === undefined || names.has(row.method_name)) &&
-            (ids === undefined || ids.has(row.declaration_id)) &&
-            (descriptors === undefined || descriptors.has(row.descriptor)),
+          matchingViewFields([
+            ["class_name", view.class_names],
+            ["method_name", view.method_names],
+            ["declaration_id", view.declaration_ids],
+            ["descriptor", view.descriptors],
+          ]),
         );
-        break;
-      }
-      case "libraries": {
-        const ids = set(view.library_ids),
-          abis = set(view.abis);
-        selected = pick(
+      case "libraries":
+        return pick(
           report.libraries,
-          (row) =>
-            (ids === undefined || ids.has(row.library_id)) &&
-            (abis === undefined || abis.has(row.abi)),
+          matchingViewFields([
+            ["library_id", view.library_ids],
+            ["abi", view.abis],
+          ]),
         );
-        break;
-      }
       case "candidates": {
-        const ids = set(view.declaration_ids),
-          libs = set(view.library_ids),
-          candidates = set(view.candidate_ids);
-        selected = pick(
+        const ids = filterSet(view.declaration_ids),
+          libs = filterSet(view.library_ids),
+          candidates = filterSet(view.candidate_ids);
+        return pick(
           report.candidates,
           (row) =>
             (ids === undefined ||
@@ -239,40 +323,16 @@ export const projectAndroidJniView = (
             (libs === undefined || libs.has(row.library_id)) &&
             (candidates === undefined || candidates.has(row.candidate_id)),
         );
-        break;
       }
-      case "bindings": {
-        const ids = set(view.declaration_ids),
-          abis = set(view.abis),
-          statuses = set(view.statuses);
-        selected = pick(
+      case "bindings":
+        return pick(
           report.bindings,
-          (row) =>
-            (ids === undefined || ids.has(row.declaration_id)) &&
-            (abis === undefined || abis.has(row.abi)) &&
-            (statuses === undefined || statuses.has(row.status)),
+          matchingViewFields([
+            ["declaration_id", view.declaration_ids],
+            ["abi", view.abis],
+            ["status", view.statuses],
+          ]),
         );
-        break;
-      }
     }
-    const source = {
-      native_inventory: report.native_inventory,
-      library_inventory: report.library_inventory,
-      selection: report.selection,
-    };
-    const page = {
-      ...shared,
-      kind: "android-jni" as const,
-      view,
-      source,
-      items: androidJniViewItemsSchema.parse(selected.rows),
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
-    };
-    if (overBudget(page)) return budgetError();
-    return ok(page);
   }
 };

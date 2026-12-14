@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { browserScenarioSchema } from "../domain/browserScenario.js";
 import { BrowserScenarioSecrets } from "./BrowserScenarioSecrets.js";
 import { readResponseValues } from "./BrowserScenarioResponseValues.js";
@@ -37,26 +37,28 @@ it.each([
       secrets.save("save", entry.name, value, entry.secret);
     expect(secrets.savedValue("token")).toBe(token);
     const scalar = new TextDecoder().decode(new TextEncoder().encode(token));
+    const marker = /^\[REDACTED:[^\]]+\]$/u;
     for (const value of [token, scalar]) {
-      expect(secrets.redact(value)).not.toBe(value);
-      expect(secrets.redact(JSON.stringify(value))).not.toBe(
-        JSON.stringify(value),
-      );
+      // The whole value becomes one marker; no fragment of it survives.
+      expect(secrets.redact(value)).toMatch(marker);
+      const escaped = JSON.stringify(value);
+      const redactedJson = secrets.redact(escaped);
+      expect(redactedJson).not.toContain(escaped.slice(1, -1));
+      expect(JSON.parse(redactedJson)).toMatch(marker);
       expect(secrets.fingerprint(value)).toEqual({
         value_state: "redacted-secret",
         value_sha256: null,
       });
     }
     const rawBytes = Buffer.from(token);
-    expect(secrets.redactBytes(rawBytes).equals(rawBytes)).toBe(false);
+    expect(secrets.redactBytes(rawBytes).includes(rawBytes)).toBe(false);
     const destination = new URL("https://example.test/");
     destination.searchParams.set("value", token);
     expect(secrets.sanitizeUrl(destination.href)).toMatchObject({
       redacted: true,
     });
-    expect(secrets.sanitizeUrl(destination.href).url).not.toBe(
-      destination.href,
-    );
+    const sanitized = secrets.sanitizeUrl(destination.href).url;
+    expect(new URL(sanitized).searchParams.get("value")).toMatch(marker);
     const request = {};
     secrets.responseProtector("save", action.save)!(request);
     const protectedBody = secrets.admitResponseSecrets(
@@ -67,7 +69,155 @@ it.each([
     expect(JSON.parse(protectedBody.toString())).toMatchObject({
       other: "visible",
     });
-    expect(JSON.parse(protectedBody.toString()).token).not.toBe(token);
+    expect(JSON.parse(protectedBody.toString()).token).toMatch(marker);
     expect(secrets.redact("unrelated value")).toBe("unrelated value");
   },
 );
+
+describe("browser scenario cursor redaction", () => {
+  it("redacts multiple occurrences, longest-match overlaps, percent case escapes, and reconstructed secrets", () => {
+    const resolved = BrowserScenarioSecrets.resolve(
+      browserScenarioSchema.parse({
+        browser: { mode: "launch", executable_path: "/fixture/chrome" },
+        start_url: { url: "https://example.test/" },
+        secrets: [
+          { secret_id: "short", environment_variable: "SHORT_SECRET" },
+          { secret_id: "long", environment_variable: "LONG_SECRET" },
+          { secret_id: "pct", environment_variable: "PCT_SECRET" },
+          { secret_id: "outer", environment_variable: "OUTER_SECRET" },
+        ],
+        actions: [
+          {
+            step_id: "save",
+            action: "request",
+            method: "GET",
+            path: "/value",
+            save: [{ name: "token", json_pointer: "/token", secret: true }],
+          },
+        ],
+      }),
+      {
+        SHORT_SECRET: "alpha-secret",
+        LONG_SECRET: "alpha-secret-extended",
+        PCT_SECRET: "tok/en",
+        OUTER_SECRET: "pre[REDACTED:short]post",
+      },
+    );
+    if (!resolved.ok) throw resolved.error;
+    const secrets = resolved.value;
+
+    const clean = "nothing-sensitive-present&foo=bar";
+    expect(secrets.redact(clean)).toBe(clean);
+
+    const multi =
+      "first=alpha-secret&second=alpha-secret-extended&url=tok%2fen&upper=tok%2Fen";
+    const redactedMulti = secrets.redact(multi);
+    expect(redactedMulti).toBe(
+      "first=[REDACTED:short]&second=[REDACTED:long]&url=[REDACTED:pct]&upper=[REDACTED:pct]",
+    );
+
+    const sanitized = secrets.sanitizeUrl(
+      "https://example.test/?q=tok%2Fen&long=alpha-secret-extended",
+    );
+    expect(sanitized.redacted).toBe(true);
+    expect(sanitized.url).not.toContain("tok");
+    expect(sanitized.url).not.toContain("alpha-secret");
+
+    // When marker substitution forms another declared secret, the post-replacement check wipes the output.
+    expect(secrets.redact("prealpha-secretpost")).toBe("");
+  });
+});
+
+describe("browser scenario literal credentials", () => {
+  const literalScenario = (
+    retain: boolean,
+    authorization = "fixture-bearer-token",
+    prefix?: string,
+  ) =>
+    browserScenarioSchema.parse({
+      browser: { mode: "launch", executable_path: "/fixture/chrome" },
+      start_url: { url: "https://example.test/" },
+      retain_literal_credentials: retain,
+      actions: [
+        {
+          step_id: "call",
+          action: "request",
+          method: "GET",
+          path: "/api",
+          headers: [
+            {
+              name: "Authorization",
+              ...(prefix === undefined ? {} : { prefix }),
+              value: { source: "literal", value: authorization },
+            },
+          ],
+        },
+      ],
+      storage: {
+        cookies: [
+          {
+            name: "session",
+            value: { source: "literal", value: "fixture-session-value" },
+            destination: { url: "https://example.test/" },
+            http_only: true,
+            secure: true,
+            same_site: "Lax",
+          },
+        ],
+      },
+    });
+
+  it("redacts inline credentials from captured text like declared secrets", () => {
+    const resolved = BrowserScenarioSecrets.resolve(literalScenario(false), {});
+    if (!resolved.ok) throw resolved.error;
+    const echoed = "echo fixture-bearer-token and fixture-session-value";
+    const redacted = resolved.value.redact(echoed);
+    expect(redacted).not.toContain("fixture-bearer-token");
+    expect(redacted).not.toContain("fixture-session-value");
+    expect(redacted).toContain("[REDACTED:literal:call.authorization]");
+  });
+
+  it("redacts the trimmed spelling fetch sends for a padded inline credential", () => {
+    const resolved = BrowserScenarioSecrets.resolve(
+      literalScenario(false, " Bearer fixture-bearer-token\t"),
+      {},
+    );
+    if (!resolved.ok) throw resolved.error;
+    expect(resolved.value.redact("echo Bearer fixture-bearer-token.")).toBe(
+      "echo [REDACTED:literal:call.authorization].",
+    );
+  });
+
+  it("redacts a credential carried by the header prefix", () => {
+    const resolved = BrowserScenarioSecrets.resolve(
+      literalScenario(false, "", "Bearer fixture-prefix-token"),
+      {},
+    );
+    if (!resolved.ok) throw resolved.error;
+    expect(resolved.value.redact("echo Bearer fixture-prefix-token.")).toBe(
+      "echo [REDACTED:literal:call.authorization].",
+    );
+  });
+
+  it("redacts both the sent header and the bare token behind a prefix", () => {
+    const resolved = BrowserScenarioSecrets.resolve(
+      literalScenario(false, "fixture-bare-token", "Bearer "),
+      {},
+    );
+    if (!resolved.ok) throw resolved.error;
+    expect(
+      resolved.value.redact(
+        "header Bearer fixture-bare-token; body fixture-bare-token.",
+      ),
+    ).toBe(
+      "header [REDACTED:literal:call.authorization]; body [REDACTED:literal:call.authorization.value].",
+    );
+  });
+
+  it("leaves inline credentials visible when the caller retains them", () => {
+    const resolved = BrowserScenarioSecrets.resolve(literalScenario(true), {});
+    if (!resolved.ok) throw resolved.error;
+    const echoed = "echo fixture-bearer-token";
+    expect(resolved.value.redact(echoed)).toBe(echoed);
+  });
+});

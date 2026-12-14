@@ -26,10 +26,11 @@ it.each([
   },
 );
 
-it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl", string]>([
-  ["no value as TOON", null, "toon", ""],
+it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl" | "md", string]>([
+  ["no value as TOON", undefined, "toon", ""],
   ["no value as JSON", undefined, "json", ""],
-  ["no value as YAML", null, "yaml", ""],
+  ["no value as YAML", undefined, "yaml", ""],
+  ["no value as Markdown", undefined, "md", ""],
   ["a scalar as TOON", 12, "toon", "12"],
   ["text as TOON", "text", "toon", "text"],
   [
@@ -47,8 +48,6 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl", string]>([
     "toon",
     "[2]{id,name}:\n  1,a\n  2,b",
   ],
-  ["JSON object text as JSON", '  {"a":1}  ', "json", '{\n  "a": 1\n}'],
-  ["JSON array text as JSON", "[1,2]", "json", "[\n  1,\n  2\n]"],
   ["malformed JSON text as JSON", "{not json", "json", '"{not json"'],
   ["plain text as JSON", "plain", "json", '"plain"'],
   [
@@ -73,6 +72,13 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl", string]>([
 ])("formats %s", (_name, value, format, expected) => {
   expect(formatCliOutput(value, format)).toBe(expected);
 });
+
+it.each(['  {"a":9007199254740993}  ', "[1e400]"])(
+  "keeps top-level JSON-looking strings unchanged: %s",
+  (value) => {
+    expect(JSON.parse(formatCliOutput(value, "json"))).toBe(value);
+  },
+);
 
 const parseDelimited = (source: string, delimiter: string): string[][] => {
   const records: string[][] = [];

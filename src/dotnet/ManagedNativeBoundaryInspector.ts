@@ -10,7 +10,7 @@ import {
   readManagedResourceDirectory,
 } from "../domain/managed/managedMetadataInventory.js";
 import {
-  readManagedMetadataLayout,
+  readManagedCliMetadataLayout,
   type ManagedMetadataLayout,
 } from "../domain/managed/managedMetadataLayout.js";
 import { readTypeMemberListFacts } from "../domain/managed/managedTypeMemberLists.js";
@@ -30,10 +30,11 @@ import {
   cliNative,
   nativeBoundarySummary,
   nativeImplementations,
-  parseFields,
-  parseImplMaps,
-  parseMethods,
   parseModuleRefs,
+  readReferencedFieldNames,
+  resolveImplMapMemberNames,
+  scanImplMaps,
+  scanNativeMethods,
 } from "./ManagedNativeBoundaryHelpers.js";
 
 type Inventory = ReturnType<typeof readManagedMetadataInventory>;
@@ -110,15 +111,10 @@ const readBoundaryInventory = (
   readonly layout: ManagedMetadataLayout;
   readonly inventory: Inventory;
 } => {
-  const metadataOffset = pe.rvaToOffset(
-    cli.metadata.rva,
-    cli.metadata.size,
-    "cli.metadata",
-  );
-  const layout = readManagedMetadataLayout(
+  const layout = readManagedCliMetadataLayout(
     bytes,
-    metadataOffset,
-    cli.metadata.size,
+    pe,
+    cli.metadata,
     maxRepresentationBytes,
   );
   const memberLists = readTypeMemberListFacts(bytes, layout);
@@ -168,26 +164,31 @@ export const inspectManagedNativeBoundariesBytes = (
   try {
     appendManagedParseIssues(issues, inventory.issues);
     const moduleRefs = parseModuleRefs(bytes, layout, issues);
-    const members = new Map([
-      ...parseFields(bytes, layout, issues),
-      ...parseMethods(bytes, layout, issues),
-    ]);
-    const imports = parseImplMaps({
+    const implMaps = scanImplMaps(bytes, layout, moduleRefs);
+    const fieldNames = readReferencedFieldNames(
       bytes,
       layout,
-      modules: moduleRefs,
-      members,
+      implMaps.referencedFieldRows,
       issues,
-    });
+    );
+    const { methodNames, methods } = scanNativeMethods(
+      bytes,
+      layout,
+      implMaps.referencedMethodRows,
+      issues,
+    );
+    appendManagedParseIssues(issues, implMaps.issues);
+    const imports = resolveImplMapMemberNames(
+      implMaps.imports,
+      fieldNames,
+      methodNames,
+    );
     const pinvokeTokens = new Set(
       imports
         .map(({ member_token }) => member_token)
         .filter((token): token is string => token !== null),
     );
-    const implementations = nativeImplementations(
-      members.values(),
-      pinvokeTokens,
-    );
+    const implementations = nativeImplementations(methods, pinvokeTokens);
     return buildNativeBoundaryInspection({
       target,
       bytes,

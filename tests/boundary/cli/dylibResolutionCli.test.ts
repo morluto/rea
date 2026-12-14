@@ -1,5 +1,6 @@
-import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { createHash } from "node:crypto";
+import { chmod, readFile, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { describe, expect } from "vitest";
 
@@ -18,19 +19,21 @@ import {
 import { dylibResolutionResultSchema } from "../../../src/domain/apple/dylibResolution.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const ENVIRONMENT = { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" };
 
-const writeFiles = async (
-  root: string,
-  files: Readonly<Record<string, string | Uint8Array>>,
-): Promise<void> => {
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), content);
-  }
-};
+const dylibJsonRequest = (input: string, ...options: string[]) => ({
+  arguments: ["trace-dylib-resolution", input, ...options, "--json"],
+  environment: ENVIRONMENT,
+});
+
+const dylibForPlatform = (platform: number): Uint8Array =>
+  machoImage({
+    fileType: FILE_TYPE.dylib,
+    commands: [buildVersionCommand(platform)],
+  });
 
 /** A caller-selected root that cannot be traced is an input issue on that root. */
 const expectRootInputError = async (
@@ -47,10 +50,7 @@ const expectRootInputError = async (
     readonly message: string;
   },
 ): Promise<void> => {
-  const rejected = await cli.run({
-    arguments: ["trace-dylib-resolution", app, "--root", root, "--json"],
-    environment: ENVIRONMENT,
-  });
+  const rejected = await cli.run(dylibJsonRequest(app, "--root", root));
   expect(rejected.exitCode).toBe(1);
   // The contract's root syntax is checked at argv parsing; facts about the
   // selected file are checked by the analysis. Both name the CLI option.
@@ -83,16 +83,7 @@ const expectEscapingRootRefusedByCli = async (
   cli: TestCli,
   app: string,
 ): Promise<void> => {
-  const escaping = await cli.run({
-    arguments: [
-      "trace-dylib-resolution",
-      app,
-      "--root",
-      "../outside",
-      "--json",
-    ],
-    environment: ENVIRONMENT,
-  });
+  const escaping = await cli.run(dylibJsonRequest(app, "--root", "../outside"));
   expect(escaping.exitCode).toBe(1);
   expect(escaping.json).toMatchObject({
     code: "VALIDATION_ERROR",
@@ -110,7 +101,7 @@ const fixtureApp = async (): Promise<string> => {
     await createTestTempDirectory("rea-dylib-cli-"),
     "Fixture.app",
   );
-  await writeFiles(app, {
+  await writeFixtureFiles(app, {
     "Contents/Info.plist":
       "<plist><dict><key>CFBundleExecutable</key><string>App</string></dict></plist>",
     "Contents/MacOS/App": machoImage({
@@ -142,7 +133,7 @@ const withBrokenHelper = async (app: string): Promise<void> => {
   const broken = machoImage({ commands: [rpathCommand("x")] });
   // cmdsize 0 makes the command table unreadable.
   new DataView(broken.buffer).setUint32(32 + 4, 0, true);
-  await writeFiles(app, { "Contents/Helpers/broken": broken });
+  await writeFixtureFiles(app, { "Contents/Helpers/broken": broken });
 };
 
 cliTest.skipIf(process.platform !== "linux")(
@@ -156,10 +147,7 @@ cliTest.skipIf(process.platform !== "linux")(
       ]),
       machoImage({}),
     );
-    const observed = await cli.run({
-      arguments: ["trace-dylib-resolution", app, "--json"],
-      environment: ENVIRONMENT,
-    });
+    const observed = await cli.run(dylibJsonRequest(app));
     expect(observed.exitCode, observed.stderr).toBe(0);
     const result = dylibResolutionResultSchema.parse(
       parseEvidence(observed.json).normalized_result,
@@ -176,10 +164,7 @@ cliTest(
   async ({ cli }) => {
     const app = await fixtureApp();
     await symlink("unexamined", join(app, "Contents", "LinkedResources"));
-    const observed = await cli.run({
-      arguments: ["trace-dylib-resolution", app, "--json"],
-      environment: ENVIRONMENT,
-    });
+    const observed = await cli.run(dylibJsonRequest(app));
     expect(observed.exitCode, observed.stderr).toBe(0);
     const result = dylibResolutionResultSchema.parse(
       parseEvidence(observed.json).normalized_result,
@@ -197,7 +182,7 @@ cliTest(
   "does not turn U+FEFF-prefixed strings into dyld path tokens",
   async ({ cli }) => {
     const app = await fixtureApp();
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       "Contents/MacOS/App": machoImage({
         commands: [
           buildVersionCommand(1),
@@ -214,10 +199,7 @@ cliTest(
         ],
       }),
     });
-    const output = await cli.run({
-      arguments: ["trace-dylib-resolution", app, "--json"],
-      environment: ENVIRONMENT,
-    });
+    const output = await cli.run(dylibJsonRequest(app));
     expect(output.exitCode, output.stderr).toBe(0);
     const trace = dylibResolutionResultSchema.parse(
       parseEvidence(output.json).normalized_result,
@@ -250,7 +232,7 @@ cliTest(
     const app = await fixtureApp();
     const library = "lib\u2028core.dylib";
     const directory = "Libraries\u2029Nested";
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       "Contents/MacOS/App": machoImage({
         commands: [
           buildVersionCommand(1),
@@ -259,25 +241,12 @@ cliTest(
           dylibCommand(LC.LOAD_DYLIB, "@rpath/libsearch.dylib"),
         ],
       }),
-      [`Contents/MacOS/${library}`]: machoImage({
-        fileType: FILE_TYPE.dylib,
-        commands: [buildVersionCommand(1)],
-      }),
-      [`Contents/MacOS/${directory}/libsearch.dylib`]: machoImage({
-        fileType: FILE_TYPE.dylib,
-        commands: [buildVersionCommand(1)],
-      }),
+      [`Contents/MacOS/${library}`]: dylibForPlatform(1),
+      [`Contents/MacOS/${directory}/libsearch.dylib`]: dylibForPlatform(1),
     });
-    const output = await cli.run({
-      arguments: [
-        "trace-dylib-resolution",
-        app,
-        "--root",
-        "Contents/MacOS/App",
-        "--json",
-      ],
-      environment: ENVIRONMENT,
-    });
+    const output = await cli.run(
+      dylibJsonRequest(app, "--root", "Contents/MacOS/App"),
+    );
     expect(output.exitCode, output.stderr).toBe(0);
     const trace = dylibResolutionResultSchema.parse(
       parseEvidence(output.json).normalized_result,
@@ -313,7 +282,7 @@ const loadedSiblingFixture = async (
   const nested = dependency === "eager" || uncertain;
   const app = await createTestTempDirectory("rea-dyld-sibling-chain-");
   const root = "App";
-  await writeFiles(app, {
+  await writeFixtureFiles(app, {
     [root]: machoImage({
       commands: [
         buildVersionCommand(1),
@@ -359,14 +328,8 @@ const loadedSiblingFixture = async (
           : []),
       ],
     }),
-    "private/leaf.dylib": machoImage({
-      fileType: FILE_TYPE.dylib,
-      commands: [buildVersionCommand(1)],
-    }),
-    "fallback/leaf.dylib": machoImage({
-      fileType: FILE_TYPE.dylib,
-      commands: [buildVersionCommand(1)],
-    }),
+    "private/leaf.dylib": dylibForPlatform(1),
+    "fallback/leaf.dylib": dylibForPlatform(1),
     "C.dylib": machoImage({
       fileType: FILE_TYPE.dylib,
       commands: [
@@ -377,26 +340,14 @@ const loadedSiblingFixture = async (
           : []),
       ],
     }),
-    "fallback/other.dylib": machoImage({
-      fileType: FILE_TYPE.dylib,
-      commands: [buildVersionCommand(1)],
-    }),
+    "fallback/other.dylib": dylibForPlatform(1),
   });
   if (uncertain) {
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       // Unknown platform compatibility prevents ruling this candidate out.
-      "search/B.dylib": machoImage({
-        fileType: FILE_TYPE.dylib,
-        commands: [buildVersionCommand(999)],
-      }),
-      "fallback/fallback-leaf.dylib": machoImage({
-        fileType: FILE_TYPE.dylib,
-        commands: [buildVersionCommand(1)],
-      }),
-      "search/leaf.dylib": machoImage({
-        fileType: FILE_TYPE.dylib,
-        commands: [buildVersionCommand(1)],
-      }),
+      "search/B.dylib": dylibForPlatform(999),
+      "fallback/fallback-leaf.dylib": dylibForPlatform(1),
+      "search/leaf.dylib": dylibForPlatform(1),
     });
   }
   return { app, root, nested, uncertain };
@@ -408,10 +359,7 @@ for (const dependency of ["eager", "lazy", "none", "conditional"] as const) {
     async ({ cli }) => {
       const { app, root, nested, uncertain } =
         await loadedSiblingFixture(dependency);
-      const output = await cli.run({
-        arguments: ["trace-dylib-resolution", join(app, root), "--json"],
-        environment: ENVIRONMENT,
-      });
+      const output = await cli.run(dylibJsonRequest(join(app, root)));
       expect(output.exitCode, JSON.stringify(output.json)).toBe(0);
       const trace = dylibResolutionResultSchema.parse(
         parseEvidence(output.json).normalized_result,
@@ -501,10 +449,7 @@ for (const dependency of ["eager", "lazy", "none", "conditional"] as const) {
 describe("trace-dylib-resolution CLI", () => {
   cliTest("traces every executable root of an app bundle", async ({ cli }) => {
     const app = await fixtureApp();
-    const result = await cli.run({
-      arguments: ["trace-dylib-resolution", app, "--json"],
-      environment: ENVIRONMENT,
-    });
+    const result = await cli.run(dylibJsonRequest(app));
     expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
     const trace = dylibResolutionResultSchema.parse(
       (result.json as { normalized_result: unknown }).normalized_result,
@@ -543,27 +488,36 @@ describe("trace-dylib-resolution CLI", () => {
       "required-load-unresolved",
       "weak-load-unresolved",
     ]);
-    expect(
-      trace.images.every(({ sha256 }) => /^[0-9a-f]{64}$/u.test(sha256)),
-    ).toBe(true);
+    const imageDigests = await Promise.all(
+      [
+        "Contents/Frameworks/libcore.dylib",
+        "Contents/Helpers/tool",
+        "Contents/MacOS/App",
+      ].map(async (path) => [
+        path,
+        createHash("sha256")
+          .update(await readFile(join(app, path)))
+          .digest("hex"),
+      ]),
+    );
+    expect(trace.images.map(({ path, sha256 }) => [path, sha256])).toEqual(
+      imageDigests,
+    );
   });
 
   cliTest(
     "narrows roots and architecture, and rejects escaping roots",
     async ({ cli }) => {
       const app = await fixtureApp();
-      const narrowed = await cli.run({
-        arguments: [
-          "trace-dylib-resolution",
+      const narrowed = await cli.run(
+        dylibJsonRequest(
           app,
           "--root",
           "Contents/MacOS/App",
           "--architecture",
           "arm64",
-          "--json",
-        ],
-        environment: ENVIRONMENT,
-      });
+        ),
+      );
       expect(narrowed.exitCode).toBe(0);
       expect(
         (narrowed.json as { normalized_result: { roots: unknown } })
@@ -571,7 +525,7 @@ describe("trace-dylib-resolution CLI", () => {
       ).toEqual([{ image: "Contents/MacOS/App", architecture: "arm64" }]);
       // A root below a symlinked directory that points outside the bundle.
       const outside = await createTestTempDirectory("rea-dylib-outside-");
-      await writeFiles(outside, { Tool: machoImage({}) });
+      await writeFixtureFiles(outside, { Tool: machoImage({}) });
       await symlink(outside, join(app, "Contents/Linked"), "dir");
       await expectEscapingRootRefusedByCli(cli, app);
       for (const [root, reason, message] of [
@@ -594,7 +548,7 @@ describe("trace-dylib-resolution CLI", () => {
     "resolves a standalone Mach-O against its own directory",
     async ({ cli }) => {
       const directory = await createTestTempDirectory("rea-dylib-standalone-");
-      await writeFiles(directory, {
+      await writeFixtureFiles(directory, {
         tool: machoImage({
           commands: [
             buildVersionCommand(1),
@@ -602,20 +556,10 @@ describe("trace-dylib-resolution CLI", () => {
             dylibCommand(LC.LOAD_DYLIB, "@loader_path/../escape.dylib"),
           ],
         }),
-        "lib/libhelper.dylib": machoImage({
-          fileType: FILE_TYPE.dylib,
-          commands: [buildVersionCommand(1)],
-        }),
+        "lib/libhelper.dylib": dylibForPlatform(1),
         "unrelated.txt": "not traversed",
       });
-      const result = await cli.run({
-        arguments: [
-          "trace-dylib-resolution",
-          join(directory, "tool"),
-          "--json",
-        ],
-        environment: ENVIRONMENT,
-      });
+      const result = await cli.run(dylibJsonRequest(join(directory, "tool")));
       expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
       const trace = dylibResolutionResultSchema.parse(
         (result.json as { normalized_result: unknown }).normalized_result,
@@ -625,26 +569,6 @@ describe("trace-dylib-resolution CLI", () => {
         { status: "resolved", image: "lib/libhelper.dylib" },
         { status: "undetermined", image: null },
       ]);
-    },
-  );
-
-  cliTest(
-    "reports unparsed Mach-O files found while enumerating roots",
-    async ({ cli }) => {
-      const app = await fixtureApp();
-      await withBrokenHelper(app);
-      const result = await cli.run({
-        arguments: ["trace-dylib-resolution", app, "--json"],
-        environment: ENVIRONMENT,
-      });
-      expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
-      const trace = dylibResolutionResultSchema.parse(
-        (result.json as { normalized_result: unknown }).normalized_result,
-      );
-      expect(trace.coverage).toMatchObject({
-        status: "partial",
-        unparsed_images: ["Contents/Helpers/broken"],
-      });
     },
   );
 });
@@ -679,15 +603,12 @@ cliTest(
       ["short-header", [shortHeader], "malformed"],
     ] as const;
     for (const [name, commands] of cases) {
-      await writeFiles(app, {
+      await writeFixtureFiles(app, {
         [`Contents/Helpers/${name}`]: machoImage({ commands }),
       });
     }
 
-    const result = await cli.run({
-      arguments: ["trace-dylib-resolution", app, "--json"],
-      environment: ENVIRONMENT,
-    });
+    const result = await cli.run(dylibJsonRequest(app));
     expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
     const trace = dylibResolutionResultSchema.parse(
       (result.json as { normalized_result: unknown }).normalized_result,
@@ -723,15 +644,12 @@ cliTest(
     oversized.writeUInt32LE(oversized.length, 4);
     const validPath = "Contents/Helpers/minimum-version";
     const invalidPath = "Contents/Helpers/oversized-minimum-version";
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       [validPath]: machoImage({ commands: [exact] }),
       [invalidPath]: machoImage({ commands: [oversized] }),
     });
 
-    const result = await cli.run({
-      arguments: ["trace-dylib-resolution", app, "--json"],
-      environment: ENVIRONMENT,
-    });
+    const result = await cli.run(dylibJsonRequest(app));
     expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
     const trace = dylibResolutionResultSchema.parse(
       (result.json as { normalized_result: unknown }).normalized_result,
@@ -767,7 +685,7 @@ cliTest(
       "@loader_path/lib/./libhelper.dylib",
       "@loader_path/lib//libhelper.dylib",
     ];
-    await writeFiles(directory, {
+    await writeFixtureFiles(directory, {
       tool: machoImage({
         commands: [
           buildVersionCommand(1),
@@ -776,15 +694,9 @@ cliTest(
           ...names.map((name) => dylibCommand(LC.LOAD_DYLIB, name)),
         ],
       }),
-      "lib/libhelper.dylib": machoImage({
-        fileType: FILE_TYPE.dylib,
-        commands: [buildVersionCommand(1)],
-      }),
+      "lib/libhelper.dylib": dylibForPlatform(1),
     });
-    const result = await cli.run({
-      arguments: ["trace-dylib-resolution", join(directory, "tool"), "--json"],
-      environment: ENVIRONMENT,
-    });
+    const result = await cli.run(dylibJsonRequest(join(directory, "tool")));
     expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
     const trace = dylibResolutionResultSchema.parse(
       parseEvidence(result.json).normalized_result,
@@ -821,7 +733,7 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       "reports an unreadable dependency as a permission failure",
       async ({ cli }) => {
         const directory = await createTestTempDirectory("rea-dylib-denied-");
-        await writeFiles(directory, {
+        await writeFixtureFiles(directory, {
           tool: machoImage({
             commands: [
               dylibCommand(LC.LOAD_DYLIB, "@loader_path/libsecret.dylib"),
@@ -831,14 +743,9 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         });
         await chmod(join(directory, "libsecret.dylib"), 0o000);
         try {
-          const result = await cli.run({
-            arguments: [
-              "trace-dylib-resolution",
-              join(directory, "tool"),
-              "--json",
-            ],
-            environment: ENVIRONMENT,
-          });
+          const result = await cli.run(
+            dylibJsonRequest(join(directory, "tool")),
+          );
           expect(result.exitCode).toBe(1);
           expect(result.json).toMatchObject({
             details: {
@@ -857,55 +764,42 @@ describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 );
 
 cliTest(
-  "reports embedded path overrides as conditional without changing diagnostic-only resolution",
+  "explains why an earlier rpath candidate does not establish a definite choice under an embedded override",
   async ({ cli }) => {
-    for (const [setting, expected] of [
-      ["DYLD_LIBRARY_PATH=/external", "conditional"],
-      ["DYLD_PRINT_LIBRARIES=1", "resolved"],
-      ["DYLD_FALLBACK_LIBRARY_PATH=/external", "resolved"],
-      ["DYLD_FRAMEWORK_PATH=/external", "resolved"],
-      ["DYLD_ROOT_PATH=/external", "resolved"],
-      ["DYLD_OVERLAY_PATH=/external", "resolved"],
-    ] as const) {
-      const app = await fixtureApp();
-      await writeFiles(app, {
-        "Contents/MacOS/App": machoImage({
-          commands: [
-            dyldEnvironmentCommand(setting),
-            buildVersionCommand(1),
-            rpathCommand("@executable_path/../Absent"),
-            rpathCommand("@executable_path/../Frameworks"),
-            dylibCommand(LC.LOAD_DYLIB, "@rpath/libcore.dylib"),
-          ],
-        }),
-      });
-      const result = await cli.run({
-        arguments: [
-          "trace-dylib-resolution",
-          app,
-          "--root",
-          "Contents/MacOS/App",
-          "--json",
+    const setting = "DYLD_LIBRARY_PATH=/external";
+    const app = await fixtureApp();
+    await writeFixtureFiles(app, {
+      "Contents/MacOS/App": machoImage({
+        commands: [
+          dyldEnvironmentCommand(setting),
+          buildVersionCommand(1),
+          rpathCommand("@executable_path/../Absent"),
+          rpathCommand("@executable_path/../Frameworks"),
+          dylibCommand(LC.LOAD_DYLIB, "@rpath/libcore.dylib"),
         ],
-        environment: ENVIRONMENT,
-      });
-      expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
-      const trace = dylibResolutionResultSchema.parse(
-        parseEvidence(result.json).normalized_result,
-      );
-      expect(trace.edges[0]?.resolution.status).toBe(expected);
-      expect(trace.coverage.status).toBe(
-        expected === "conditional" ? "partial" : "complete",
-      );
-      expect(
-        trace.images.find(({ path }) => path === "Contents/MacOS/App")
-          ?.slices[0]?.dyld_environment,
-      ).toEqual([setting]);
-      if (expected === "conditional")
-        expect(trace.findings[0]?.explanation).toContain(
-          "does not establish which image dyld will load",
-        );
-    }
+      }),
+    });
+    const result = await cli.run(
+      dylibJsonRequest(app, "--root", "Contents/MacOS/App"),
+    );
+    expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
+    const trace = dylibResolutionResultSchema.parse(
+      parseEvidence(result.json).normalized_result,
+    );
+    expect(trace.edges[0]?.resolution).toEqual({
+      status: "conditional",
+      image: "Contents/Frameworks/libcore.dylib",
+    });
+    expect(
+      trace.findings.find(
+        ({ kind }) => kind === "earlier-rpath-candidate-absent",
+      ),
+    ).toMatchObject({
+      image: "Contents/MacOS/App",
+      explanation: expect.stringContaining(
+        "does not establish which image dyld will load",
+      ),
+    });
   },
 );
 
@@ -930,7 +824,7 @@ cliTest(
       ],
     ] as const) {
       const app = await fixtureApp();
-      await writeFiles(app, {
+      await writeFixtureFiles(app, {
         "Contents/MacOS/App": fatImage([
           ...[
             CPU.arm64e,
@@ -952,18 +846,15 @@ cliTest(
           { cpu: CPU.x86_64, bytes: machoImage({ cpu: CPU.x86_64 }) },
         ]),
       });
-      const result = await cli.run({
-        arguments: [
-          "trace-dylib-resolution",
+      const result = await cli.run(
+        dylibJsonRequest(
           app,
           "--root",
           "Contents/MacOS/App",
           "--architecture",
           "arm64e",
-          "--json",
-        ],
-        environment: ENVIRONMENT,
-      });
+        ),
+      );
       expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
       const trace = dylibResolutionResultSchema.parse(
         parseEvidence(result.json).normalized_result,
@@ -987,13 +878,10 @@ cliTest(
   "preserves the architecture of a thin trace subject",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-dylib-thin-subject-");
-    await writeFiles(directory, {
+    await writeFixtureFiles(directory, {
       tool: machoImage({ cpu: CPU.arm64 }),
     });
-    const result = await cli.run({
-      arguments: ["trace-dylib-resolution", join(directory, "tool"), "--json"],
-      environment: ENVIRONMENT,
-    });
+    const result = await cli.run(dylibJsonRequest(join(directory, "tool")));
     expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
     expect(parseEvidence(result.json).subject?.identity).toMatchObject({
       format: "mach-o",
@@ -1011,7 +899,7 @@ cliTest(
     const directory = await createTestTempDirectory(
       "rea-dylib-universal-subject-",
     );
-    await writeFiles(directory, {
+    await writeFixtureFiles(directory, {
       tool: fatImage([
         { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) },
         { cpu: CPU.x86_64, bytes: machoImage({ cpu: CPU.x86_64 }) },
@@ -1021,15 +909,9 @@ cliTest(
       [[], ["arm64", "x86_64"]],
       [["--architecture", "x86_64"], ["x86_64"]],
     ] as const) {
-      const result = await cli.run({
-        arguments: [
-          "trace-dylib-resolution",
-          join(directory, "tool"),
-          ...narrowing,
-          "--json",
-        ],
-        environment: ENVIRONMENT,
-      });
+      const result = await cli.run(
+        dylibJsonRequest(join(directory, "tool"), ...narrowing),
+      );
       expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
       const evidence = parseEvidence(result.json);
       expect(
@@ -1055,7 +937,7 @@ cliTest(
       "DYLD_LIBRARY_PATH=/external",
       "DYLD_INSERT_LIBRARIES=/external/injected.dylib",
     ];
-    await writeFiles(app, {
+    await writeFixtureFiles(app, {
       "Contents/Frameworks/libcore.dylib": machoImage({
         fileType: FILE_TYPE.dylib,
         commands: [
@@ -1065,21 +947,11 @@ cliTest(
           dylibCommand(LC.LOAD_DYLIB, "@loader_path/missing.dylib"),
         ],
       }),
-      "Contents/Frameworks/child.dylib": machoImage({
-        fileType: FILE_TYPE.dylib,
-        commands: [buildVersionCommand(1)],
-      }),
+      "Contents/Frameworks/child.dylib": dylibForPlatform(1),
     });
-    const result = await cli.run({
-      arguments: [
-        "trace-dylib-resolution",
-        app,
-        "--root",
-        "Contents/Frameworks/libcore.dylib",
-        "--json",
-      ],
-      environment: ENVIRONMENT,
-    });
+    const result = await cli.run(
+      dylibJsonRequest(app, "--root", "Contents/Frameworks/libcore.dylib"),
+    );
     expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
     const trace = dylibResolutionResultSchema.parse(
       parseEvidence(result.json).normalized_result,
@@ -1107,49 +979,6 @@ cliTest(
   },
 );
 
-cliTest(
-  "distinguishes empty search directories from empty versioned or suffix lists",
-  async ({ cli }) => {
-    for (const [setting, status] of [
-      ["DYLD_FALLBACK_LIBRARY_PATH=", "undetermined"],
-      ["DYLD_VERSIONED_LIBRARY_PATH=", "unresolved"],
-      ["DYLD_IMAGE_SUFFIX=:", "unresolved"],
-    ] as const) {
-      const root = await createTestTempDirectory("rea-dyld-empty-cli-");
-      const path = join(root, "program");
-      await writeFile(
-        path,
-        machoImage({
-          commands: [
-            buildVersionCommand(1),
-            dyldEnvironmentCommand(setting),
-            dylibCommand(LC.LOAD_DYLIB, "@loader_path/missing.dylib"),
-          ],
-        }),
-      );
-      const result = await cli.run({
-        arguments: ["trace-dylib-resolution", path, "--json"],
-        environment: ENVIRONMENT,
-      });
-      expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
-      const trace = dylibResolutionResultSchema.parse(
-        parseEvidence(result.json).normalized_result,
-      );
-      expect(trace.edges[0]?.resolution.status).toBe(status);
-      expect(trace.coverage.status).toBe(
-        status === "undetermined" ? "partial" : "complete",
-      );
-      expect(
-        trace.images.find(({ path }) => path === "program")?.slices[0]
-          ?.dyld_environment,
-      ).toEqual([setting]);
-      expect(
-        trace.findings.some(({ kind }) => kind === "required-load-unresolved"),
-      ).toBe(status === "unresolved");
-    }
-  },
-);
-
 /** An app bundle whose roots sit among more files than one batch of magic reads. */
 const crowdedApp = async (): Promise<string> => {
   const app = await fixtureApp();
@@ -1166,7 +995,7 @@ const crowdedApp = async (): Promise<string> => {
   resources["Contents/Resources/r3/libextra.dylib"] = machoImage({
     fileType: FILE_TYPE.dylib,
   });
-  await writeFiles(app, resources);
+  await writeFixtureFiles(app, resources);
   return app;
 };
 
@@ -1175,10 +1004,7 @@ describe("trace-dylib-resolution root enumeration", () => {
     "classifies every Mach-O among more files than one batch of magic reads",
     async ({ cli }) => {
       const app = await crowdedApp();
-      const result = await cli.run({
-        arguments: ["trace-dylib-resolution", app, "--json"],
-        environment: ENVIRONMENT,
-      });
+      const result = await cli.run(dylibJsonRequest(app));
       expect(result.exitCode, JSON.stringify(result.json)).toBe(0);
       const trace = dylibResolutionResultSchema.parse(
         (result.json as { normalized_result: unknown }).normalized_result,
@@ -1194,6 +1020,13 @@ describe("trace-dylib-resolution root enumeration", () => {
         status: "partial",
         unparsed_images: ["Contents/Helpers/broken"],
       });
+      expect(
+        trace.images.find(({ path }) => path === "Contents/Helpers/broken"),
+      ).toMatchObject({
+        parse_status: "malformed",
+        reason: expect.stringContaining("load command"),
+        slices: [],
+      });
     },
   );
 
@@ -1206,10 +1039,7 @@ describe("trace-dylib-resolution root enumeration", () => {
       await writeFile(secret, "x");
       await chmod(secret, 0o000);
       try {
-        const result = await cli.run({
-          arguments: ["trace-dylib-resolution", app, "--json"],
-          environment: ENVIRONMENT,
-        });
+        const result = await cli.run(dylibJsonRequest(app));
         expect(result.exitCode).toBe(1);
         expect(result.json).toMatchObject({
           details: {

@@ -59,11 +59,9 @@ export interface UnknownRegistryPort {
   updateUnknown(
     input: UpdateUnknownInput,
   ): Result<ResidualUnknown, AnalysisError>;
-  listUnknowns(filters?: {
-    readonly status?: UnknownStatus;
-    readonly severity?: ResidualUnknown["severity"];
-    readonly domain?: string;
-  }): ResidualUnknown[];
+  listUnknowns(
+    filters?: Pick<UnknownQuery, "status" | "severity" | "domain">,
+  ): ResidualUnknown[];
   listUnknownsPage(query?: UnknownQuery): UnknownPage;
   verifyUnknownResolution(unknownId: string): Result<
     {

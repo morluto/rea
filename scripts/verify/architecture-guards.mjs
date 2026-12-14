@@ -1,16 +1,20 @@
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { unmarkedAdapterTestPairs } from "./adapter-test-pair-guard.mjs";
 import { recordPredicateCounts } from "./record-predicate-guard.mjs";
+import { mapWithConcurrency } from "./bounded-file-reads.mjs";
 import {
   compareCountedBaseline,
   recordLoweredBaseline,
   reconcileBaselineFile,
 } from "./counted-baseline.mjs";
 import { localCompletenessEnumCount } from "./completeness-enum-guard.mjs";
+import { adhocCompletenessTernaryCount } from "./completeness-ternary-guard.mjs";
 import { countKeyedFirstMatches } from "./keyed-first-match.mjs";
 import { budgetArithmeticCount } from "./budget-arithmetic-guard.mjs";
 import { localLimitErrorClassCount } from "./limit-class-guard.mjs";
+import { usesRetiredTargetFailureVocabulary } from "./retired-target-failure-vocabulary.mjs";
 import { completedAbortReclassificationCount } from "./completed-abort-guard.mjs";
 import { countDefaultValidationClients } from "./mcp-client-validation.mjs";
 import {
@@ -19,6 +23,7 @@ import {
 } from "./optional-fact-default-guard.mjs";
 import { unmarkedMatchCount } from "./reason-marker.mjs";
 import { blankComments } from "./source-tokens.mjs";
+import { moduleReExportCount } from "./module-re-export-guard.mjs";
 import {
   cliTextGuardSelects,
   cliTextOutsideCliCount,
@@ -39,33 +44,40 @@ import { findTypedScriptSiblingDeclarations } from "./typed-script-declarations-
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-const listFiles = async (dir) => {
+// The source, test and vocabulary checks overlap within this invocation.
+const sourceTextByPath = new Map();
+const readSourceText = async (path) => {
+  const cached = sourceTextByPath.get(path);
+  if (cached !== undefined) return cached;
+  const source = await readFile(path, "utf8");
+  sourceTextByPath.set(path, source);
+  return source;
+};
+
+const isTestSource = (name) => /\.(?:test|spec|fixture)\.ts$/u.test(name);
+const isTypeScriptSource = (name) =>
+  name.endsWith(".ts") && !isTestSource(name);
+
+const listFiles = async (dir, acceptsName) => {
   const output = [];
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...(await listFiles(path)));
-    else if (
-      entry.name.endsWith(".ts") &&
-      !entry.name.endsWith(".test.ts") &&
-      !entry.name.endsWith(".spec.ts") &&
-      !entry.name.endsWith(".fixture.ts")
-    )
-      output.push(path);
+    if (entry.isDirectory())
+      output.push(...(await listFiles(path, acceptsName)));
+    else if (acceptsName(entry.name)) output.push(path);
   }
   return output;
 };
 
-const sources = await listFiles(join(root, "src"));
-const files = await Promise.all(
-  sources.map(async (path) => {
-    const source = await readFile(path, "utf8");
-    return {
-      path: relative(root, path).split(sep).join("/"),
-      content: blankComments(source),
-      source,
-    };
-  }),
-);
+const sources = await listFiles(join(root, "src"), isTypeScriptSource);
+const files = await mapWithConcurrency(sources, async (path) => {
+  const source = await readSourceText(path);
+  return {
+    path: relative(root, path).split(sep).join("/"),
+    content: blankComments(source),
+    source,
+  };
+});
 const failures = [];
 const check = (label, selected, pattern, allow = []) => {
   const offenders = selected.filter(
@@ -93,6 +105,32 @@ check(
 );
 
 check("NUL-joined list key (use compositeKey)", files, /\.join\(["']\\0["']\)/);
+
+// The error-algebra root depends on the algebra and the facts every error
+// carries, not on features: a producer's partial observation keeps its own
+// type in its own module.
+const ERROR_ROOT = "src/domain/analysisErrorBase.ts";
+const ERROR_ROOT_IMPORTS = new Set([
+  "./analysisErrorClassification.js",
+  "./analysisErrorProjection.js",
+  "./analysisErrorRecovery.js",
+  "./analysisSettings.js",
+  "./evidence.js",
+  "./jsonValue.js",
+  "./process/processCapture.js",
+  "./selectorRecovery.js",
+]);
+for (const { path, content } of files.filter(
+  (file) => file.path === ERROR_ROOT,
+)) {
+  const outside = [...content.matchAll(/\bfrom\s+"([^"]+)"/gu)]
+    .map((match) => match[1])
+    .filter((specifier) => !ERROR_ROOT_IMPORTS.has(specifier));
+  if (outside.length > 0)
+    failures.push(
+      `error-algebra root imports a feature module (type partial observations in their producer's module):\n${outside.map((specifier) => `  ${path}: ${specifier}`).join("\n")}`,
+    );
+}
 
 // Opaque-effect checks are private to javascriptSemanticEffectLog.ts, so the
 // compiler keeps readers on its questions, and only the log and its record
@@ -340,7 +378,6 @@ const checkedBaselineKeys = new Set();
 const shrinkBaselines = process.argv.includes("--shrink-baselines");
 let baselinesShrunk = false;
 const checkCounted = (label, key, selected, pattern, owners) => {
-  checkedBaselineKeys.add(key);
   const counts = new Map();
   for (const file of selected) {
     if (owners.includes(file.path)) continue;
@@ -350,6 +387,10 @@ const checkCounted = (label, key, selected, pattern, owners) => {
         : (file.content.match(pattern)?.length ?? 0);
     if (count > 0) counts.set(file.path, count);
   }
+  checkCounts(label, key, counts);
+};
+const checkCounts = (label, key, counts) => {
+  checkedBaselineKeys.add(key);
   const compared = compareCountedBaseline(
     counts,
     baselines[key] ?? {},
@@ -512,10 +553,10 @@ checkCounted(
   "slice to a named maximum (use boundedList or BoundedListCollector from src/domain/boundedList so the omitted count travels with the items, or mark a generation or sample cap with its reason)",
   "constant-maximum-slice",
   files,
-  (_content, file) =>
+  (content, file) =>
     unmarkedMatchCount(
       file.source,
-      /\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu,
+      content.matchAll(/\.slice\(\s*0\s*,\s*[A-Z][A-Z0-9_]*\s*\)/gu),
       ["generation-cap", "sample-cap"],
     ),
   ["src/domain/boundedList.ts"],
@@ -692,6 +733,27 @@ checkCounted(
   files,
   /\bcause instanceof ConfigurationError\b/gu,
   ["src/config/runtimeAnalysisSettings.ts"],
+);
+
+// A re-export leaves a second import path for a symbol, so moved code keeps a
+// shim and consumers never learn its owner. Import from the owning module.
+// The resource-scope entrypoint and the lazily loaded CLI bundle entries are
+// the only declared re-export boundaries.
+checkCounted(
+  "re-export from another module (import the symbol from its owning module)",
+  "module-re-export",
+  files.filter(({ path }) => path.startsWith("src/")),
+  (content, { source }) =>
+    /\bexport\s*(?:type\s*)?[*{]/u.test(content)
+      ? moduleReExportCount(source)
+      : 0,
+  [
+    "src/resources/index.ts",
+    // Loaded by src/cliLoader.ts through a dynamic import.
+    "src/cli.ts",
+    // Loaded by src/cliOneShot.ts through a dynamic import.
+    "src/cli/cliResultOutput.ts",
+  ],
 );
 
 // Byte-format parsers read untrusted input. Bounds, truncation and failure
@@ -903,25 +965,16 @@ checkCounted(
 // process.platform or process.arch stops exercising its branch once the module
 // under test takes the host from HostPlatform, and still passes. Each module
 // migration switches its tests to injection and lowers this baseline.
-const listTestFiles = async (dir) => {
-  const output = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...(await listTestFiles(path)));
-    else if (/\.(?:test|spec|fixture)\.ts$/u.test(entry.name))
-      output.push(path);
-  }
-  return output;
-};
-const testFiles = await Promise.all(
+const testFiles = await mapWithConcurrency(
   [
-    ...(await listTestFiles(join(root, "src"))),
-    ...(await listFiles(join(root, "tests"))),
-    ...(await listTestFiles(join(root, "tests"))),
-  ].map(async (path) => ({
+    ...(await listFiles(join(root, "src"), isTestSource)),
+    ...(await listFiles(join(root, "tests"), isTypeScriptSource)),
+    ...(await listFiles(join(root, "tests"), isTestSource)),
+  ],
+  async (path) => ({
     path: relative(root, path).split(sep).join("/"),
-    content: await readFile(path, "utf8"),
-  })),
+    content: await readSourceText(path),
+  }),
 );
 checkCounted(
   "test redefines process.platform or process.arch (inject the platform: pass it as a parameter or host option, or mock src/platform/HostPlatform)",
@@ -973,20 +1026,18 @@ checkCounted(
 // processes that may still use it confirm cleanup; otherwise it is retained
 // and named. scripts/lib/verifier-fixture.mjs owns that ordering on a
 // src/process PrivateRuntimeRoot, so verifiers allocate roots through it.
-const verifierScripts = await Promise.all(
+const verifierScripts = await mapWithConcurrency(
   (await readdir(join(root, "scripts"), { recursive: true }))
     .map((path) => path.split(sep).join("/"))
     .filter(
       (path) =>
         /^(?:verify-[^/]+|verify\/.+)\.mjs$/u.test(path) &&
         path !== "verify/architecture-guards.mjs",
-    )
-    .map(async (path) => ({
-      path: `scripts/${path}`,
-      content: blankComments(
-        await readFile(join(root, "scripts", path), "utf8"),
-      ),
-    })),
+    ),
+  async (path) => ({
+    path: `scripts/${path}`,
+    content: blankComments(await readSourceText(join(root, "scripts", path))),
+  }),
 );
 // The Windows native lane tests PrivateRuntimeRoot itself: it calls
 // PrivateRuntimeRoot.create under a parent whose DELETE lease forces a sharing
@@ -1013,6 +1064,15 @@ checkCounted(
   [],
 );
 
+const testsDirectoryFiles = testFiles.filter((file) =>
+  file.path.startsWith("tests/"),
+);
+checkCounts(
+  "paired CLI and MCP tests (keep one public workflow or explain the distinct coverage in either file with // distinct-adapter: <reason>)",
+  "adapter-test-pair",
+  unmarkedAdapterTestPairs(testsDirectoryFiles),
+);
+
 // The MCP SDK client compiles every listed tool's output schema on its first
 // tool call. With the default Ajv options, REA's catalog costs gigabytes of
 // allocation per client, so test clients take the lazy, reference-preserving
@@ -1022,18 +1082,46 @@ checkCounted(
 // client built inside a generated child script is string data, not a call, so
 // it is not read (such scripts run over compiled dist/ modules, which cannot
 // load the TypeScript fixture).
-const mcpClientTestFiles = testFiles.filter((file) =>
-  file.path.startsWith("tests/"),
-);
 checkCounted(
   "MCP SDK client without shared schema validation in tests (pass createMcpSchemaValidation from tests/fixtures/mcpSchemaValidation or use mcpTest)",
   "test-mcp-client-default-validation",
-  mcpClientTestFiles,
+  testsDirectoryFiles,
   countDefaultValidationClients,
   [
     // Checks the SDK default validator itself across catalog refreshes.
     "tests/boundary/mcp/outputValidatorReuse.test.ts",
   ],
+);
+
+// Application services load the analysis-view module only when a summary or
+// view is actually requested (await import), so one-shot CLI chunks do not
+// statically link it. The remaining static importers are the two synchronous
+// view-projection helpers and Frida's synchronous status path, counted here
+// so new static links cannot return silently (see #14112).
+checkCounted(
+  "static AnalysisViewService import in an application service (load it with await import on the summary branch, or shrink this baseline with its own change)",
+  "static-analysis-view-import",
+  files.filter(
+    (file) =>
+      file.path.startsWith("src/application/") &&
+      !file.path.startsWith("src/application/analysisView/") &&
+      !file.path.endsWith(".test.ts"),
+  ),
+  /from\s+["'][^"']*analysisView\/AnalysisViewService\.js["']/gu,
+  [],
+);
+
+// Completeness is a derived claim built monotonically from examined input.
+// Ad-hoc `? "complete" :` / `: "complete"` ternaries drop newly added omission
+// or trailing-byte checks; use CoverageAccumulator / joinCoverageStatus in
+// src/domain/coverageAccumulator.ts instead. Existing sites are ratcheted here
+// so the count can only shrink.
+checkCounted(
+  'ad-hoc "complete" ternary in src/domain (use CoverageAccumulator or joinCoverageStatus from src/domain/coverageAccumulator)',
+  "adhoc-completeness-ternary",
+  files.filter((file) => file.path.startsWith("src/domain/")),
+  adhocCompletenessTernaryCount,
+  ["src/domain/coverage.ts", "src/domain/coverageAccumulator.ts"],
 );
 
 // Scripts covered by tsconfig.scripts.json declare and check their types in
@@ -1043,6 +1131,49 @@ const siblingDeclarationFiles = await findTypedScriptSiblingDeclarations(root);
 if (siblingDeclarationFiles.length > 0)
   failures.push(
     `typed script in tsconfig.scripts.json has a sibling declaration file (inline JSDoc types in the .mjs source instead):\n${siblingDeclarationFiles.map((file) => `  ${file}`).join("\n")}`,
+  );
+
+const listVocabularyFiles = async (dir, extensions) => {
+  const output = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.name === "node_modules") continue;
+    if (entry.isDirectory())
+      output.push(...(await listVocabularyFiles(path, extensions)));
+    else if (extensions.some((extension) => entry.name.endsWith(extension)))
+      output.push(path);
+  }
+  return output;
+};
+const vocabularyGuardPath =
+  "scripts/verify/retired-target-failure-vocabulary.mjs";
+const vocabularyGuardTestPath =
+  "tests/evaluation/retiredTargetFailureVocabulary.test.ts";
+const vocabularyFiles = await mapWithConcurrency(
+  [
+    ...(await listVocabularyFiles(join(root, "src"), [".ts", ".mts", ".py"])),
+    ...(await listVocabularyFiles(join(root, "tests"), [".ts", ".mjs", ".py"])),
+    ...(await listVocabularyFiles(join(root, "scripts"), [
+      ".mjs",
+      ".ts",
+      ".py",
+    ])),
+    ...(await listVocabularyFiles(join(root, "bridge"), [".py"])),
+  ],
+  async (path) => ({
+    path: relative(root, path).split(sep).join("/"),
+    content: await readSourceText(path),
+  }),
+);
+const retiredVocabulary = vocabularyFiles.filter(
+  ({ path, content }) =>
+    path !== vocabularyGuardPath &&
+    path !== vocabularyGuardTestPath &&
+    usesRetiredTargetFailureVocabulary(content),
+);
+if (retiredVocabulary.length > 0)
+  failures.push(
+    `retired target-failure vocabulary (raise a TargetFailure kind instead; see docs/reference/target-failures.md):\n${retiredVocabulary.map(({ path }) => `  ${path}`).join("\n")}`,
   );
 
 for (const key of baselineTexts.keys())

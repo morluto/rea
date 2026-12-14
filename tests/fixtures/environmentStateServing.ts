@@ -8,6 +8,13 @@ import {
   environmentStateServeInputs,
 } from "./environmentServe.js";
 import { BOOK_ROWS } from "./environmentStateWrites.js";
+import { isObject } from "../../src/domain/analysisView/environmentStateRules.js";
+import type { JsonValue } from "../../src/domain/jsonValue.js";
+
+export const objectBody = (body: JsonValue | undefined) => {
+  if (!isObject(body)) throw new Error("Expected an object body");
+  return body;
+};
 
 /** A served environment over the state derived from a capture of `rows`, answering tool calls as the server does. */
 export const servedFrom = (rows: readonly TimedCaptureRow[] = BOOK_ROWS) => {
