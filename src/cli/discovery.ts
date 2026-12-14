@@ -9,7 +9,6 @@ import {
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import {
   CLI_DOCUMENT_OUTPUT_FORMATS,
-  CLI_OUTPUT_FORMATS,
   readCliOutputArguments,
   structuredOutputRequested,
   renderCliDocument,
@@ -39,8 +38,11 @@ import {
   type UpdateEnvironment,
 } from "./updateNotice.js";
 import {
+  CLI_CUSTOM_GLOBAL_OPTIONS,
+  commandGlobalOptions,
   formatCommandHelp,
   formatCommandListHelp,
+  formatRegisteredCommandHelp,
   type HelpCommandRow,
 } from "./help.js";
 import { MCP_SUBCOMMANDS } from "./mcpBuiltinCommands.js";
@@ -49,14 +51,6 @@ import type { CliInstance } from "./types.js";
 /** The root page's description of REA. */
 export const CLI_DESCRIPTION =
   "Reverse engineer anything from your terminal or agent.";
-
-/** Global options REA defines beyond the standard output controls. */
-export const CLI_CUSTOM_GLOBAL_OPTIONS = z.object({
-  timings: z
-    .boolean()
-    .default(false)
-    .describe("Write measured command timing to stderr."),
-});
 
 export const MCP_GROUP_DESCRIPTION = "Register as MCP server";
 export const COMPLETIONS_DESCRIPTION = "Generate shell completion script";
@@ -90,12 +84,6 @@ const completionsHint = (name: string): string => {
         `  ${shell.padEnd(shellWidth)}  ${command.padEnd(commandWidth)}  ${comment}`,
     )
     .join("\n")}`;
-};
-
-/** The global options block of a page for a command that renders results. */
-const commandGlobalOptions = {
-  formats: CLI_OUTPUT_FORMATS,
-  custom: CLI_CUSTOM_GLOBAL_OPTIONS,
 };
 
 const rootPage = (cli: CliInstance): string =>
@@ -483,16 +471,7 @@ const discoveryAnswer = (
   if (help) {
     const entry = cliCommands(cli).find(({ name }) => name === command[0]);
     if (entry === undefined) return answer(rootPage(cli));
-    const { definition } = entry;
-    return answer(
-      formatCommandHelp(`${cli.name} ${entry.name}`, {
-        description: definition.description,
-        args: definition.args,
-        options: definition.options,
-        alias: definition.alias,
-        globalOptions: commandGlobalOptions,
-      }),
-    );
+    return answer(formatRegisteredCommandHelp(cli.name, entry));
   }
   if (flags.has("--schema"))
     return schemaAnswer(

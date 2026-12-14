@@ -1,7 +1,12 @@
 import * as t from "@babel/types";
 import { ambientPathMayHaveChanged } from "./javascriptSemanticEffectLog.js";
 
-import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
+import {
+  javascriptBootstrapAt,
+  runsAtBootstrapStartup,
+  type WebpackLoaderMemberWrites,
+  type WebpackStartupLoader,
+} from "./javascriptBootstrap.js";
 import { javascriptBundlerFactoryRoles } from "./javascriptBundlerFactoryRoles.js";
 import { proveJavaScriptBootstrapIntegrity } from "./javascriptBootstrapIntegrity.js";
 import {
@@ -174,19 +179,17 @@ export const semanticWebpackExportGetterLoaders = (
 ): ReadonlySet<string> =>
   bootstrapExternals(call, state)?.exportGetterBindingIds ?? new Set();
 
-/** Prove the source-local n.n, d and o helpers and reject visible replacements. */
-const canonicalWebpackRuntimeHelpers = (
+/**
+ * Collect the writes that may select the loader's n, d, o, x and O members.
+ * The shared identity-write owner covers assignment, delete, destructuring,
+ * and Object/Reflect mutators; any write that may select a member counts.
+ */
+export const webpackLoaderMemberWrites = (
   loaderBindingIds: ReadonlySet<string>,
-  bootstrapBody: t.BlockStatement,
   state: JavaScriptSemanticAnalysisState,
-): Pick<
-  BootstrapExternals,
-  "interopGetterBindingIds" | "exportGetterBindingIds"
-> => {
-  // The shared identity-write owner covers assignment, delete, destructuring,
-  // and Object/Reflect mutators; any write that may select a helper counts.
+): WebpackLoaderMemberWrites => {
   const writes = new Map(
-    ["n", "d", "o"].map((helper) => [helper, new Set<t.Node>()]),
+    ["n", "d", "o", "x", "O"].map((member) => [member, new Set<t.Node>()]),
   );
   const interop = createSemanticModuleInterop(state);
   const excludesLoader = (node: t.Node): boolean =>
@@ -237,12 +240,25 @@ const canonicalWebpackRuntimeHelpers = (
       interop.staticString,
       interop.isFreshObject,
       (node, path) => {
-        for (const [helper, selected] of writes)
-          if (path.length < 2 || path[1] === helper || path[1] === null)
+        for (const [member, selected] of writes)
+          if (path.length < 2 || path[1] === member || path[1] === null)
             selected.add(node);
       },
     ),
   );
+  return writes;
+};
+
+/** Prove the source-local n.n, d and o helpers and reject visible replacements. */
+const canonicalWebpackRuntimeHelpers = (
+  loaderBindingIds: ReadonlySet<string>,
+  bootstrapBody: t.BlockStatement,
+  state: JavaScriptSemanticAnalysisState,
+): Pick<
+  BootstrapExternals,
+  "interopGetterBindingIds" | "exportGetterBindingIds"
+> => {
+  const writes = webpackLoaderMemberWrites(loaderBindingIds, state);
   const installed = (
     helper: string,
     canonical: (write: t.AssignmentExpression) => boolean,
@@ -254,7 +270,7 @@ const canonicalWebpackRuntimeHelpers = (
       isInstalledBeforeEntryDispatch(
         write,
         bootstrapBody,
-        loaderBindingIds,
+        { bindingIds: loaderBindingIds, selectingWrites: () => writes },
         state,
       ) &&
       canonical(write)
@@ -480,7 +496,7 @@ const isCanonicalGetter = (
 const isInstalledBeforeEntryDispatch = (
   write: t.AssignmentExpression,
   body: t.BlockStatement,
-  loaderBindingIds: ReadonlySet<string>,
+  loader: WebpackStartupLoader,
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
   const statement = state.parentsByNode.get(write);
@@ -497,8 +513,8 @@ const isInstalledBeforeEntryDispatch = (
           entryIndex < 0 &&
           t.isCallExpression(node) &&
           t.isIdentifier(node.callee) &&
-          ancestors().every((ancestor) => !t.isFunction(ancestor)) &&
-          loaderBindingIds.has(identifierBindingId(state, node.callee) ?? "")
+          runsAtBootstrapStartup(ancestors(), loader, state) &&
+          loader.bindingIds.has(identifierBindingId(state, node.callee) ?? "")
         )
           entryIndex = index;
       },

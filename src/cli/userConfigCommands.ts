@@ -2,13 +2,13 @@ import type { Logger } from "pino";
 import { z } from "zod";
 import { logCliCommand } from "../cliLogging.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { ConfigurationError } from "../domain/configurationErrors.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   PERSISTED_SETTINGS,
   type PersistedSetting,
 } from "../config/userConfig.js";
 import {
+  invalidUserConfigRequest,
   loadUserConfiguration,
   updateUserConfig,
 } from "../application/UserConfigurationStore.js";
@@ -45,9 +45,7 @@ export const registerUserConfigCommands = (
         const persistable = PERSISTED_SETTINGS as readonly string[];
         const supported = `is not a persistable REA setting; supported: ${persistable.join(", ")}`;
         const rejectSetting = (setting: string, constraint: string): never => {
-          throw new ConfigurationError("Invalid rea config request", {
-            settings: [{ setting, constraint }],
-          });
+          throw invalidUserConfigRequest([{ setting, constraint }]);
         };
         if (
           options.get !== undefined &&
