@@ -259,13 +259,15 @@ See [Android analysis](guides/android/android-analysis.md) for boundaries and re
 
 The **Real Android metadata bridge** workflow compiles the Java bridge and runs
 its metadata regressions against the same checksum-pinned engine and public APK.
-It runs on branch pushes affecting its bridge, fixture or engine inputs, and can
-also be dispatched manually or called by another workflow. It uses the runner's
-JDK with two active processors and a 512 MiB heap; it needs no npm dependency
-installation. This lane checks exact raw/display class selectors, raw member names and field
-DEX types used by mapping lookups, and the existing cold-metadata regressions. It does not establish CLI/MCP parity or application
-execution behavior. The broader `verify:android` lane checks CLI/MCP parity;
-neither lane runs the APK.
+CI selects it for changes to the bridge, fixtures, engine pin or workflow.
+It can also be dispatched manually. The matrix checks the architecture of Node
+and JDK 21 on Linux x64 and arm64, macOS arm64, Windows Server x64 and
+Windows 11 arm64. Each job uses two active processors and a 512 MiB heap
+without installing npm dependencies. A passing Windows arm64 bridge test
+covers the Java bridge alone. REA's Windows process controls still require x64.
+The tests check raw and displayed class selectors, raw member names, field
+DEX types used by mapping lookups and metadata before code generation.
+Use `verify:android` for CLI/MCP parity. Both lanes read the APK as data.
 
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project
