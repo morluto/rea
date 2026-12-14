@@ -1,3 +1,5 @@
+// distinct-adapter: verifies advertised MCP metadata, absolute-path admission,
+// and standalone inspection without activating a deep provider.
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
