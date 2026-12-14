@@ -1,3 +1,9 @@
+import { comparePngScreenshots } from "../domain/pngVisualDiff.js";
+import {
+  compareWebScreenshotsInputSchema,
+  createWebScreenshotArtifact,
+  webScreenshotDiffSchema,
+} from "../domain/webScreenshot.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
 import { describe, expect, it } from "vitest";
 
@@ -193,3 +199,38 @@ it("records only the caller-selected discovery deadline on target listing", () =
   expect(omitted.parameters).not.toHaveProperty("discovery_timeout_ms");
   expect(omitted.parameters).not.toHaveProperty("command_timeout_ms");
 });
+
+it.each([
+  {},
+  { region_cell_pixels: 4, max_regions: 1, include_diff_image: true },
+])(
+  "records effective automatic screenshot-region controls for %j",
+  (selection) => {
+    const image = createWebScreenshotArtifact(
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYGD4BwABAwD/Xb6bfwAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    );
+    const selected = compareWebScreenshotsInputSchema.parse({
+      before: image,
+      after: image,
+      ...selection,
+    });
+    const facts = comparePngScreenshots(selected);
+    const evidence = createBrowserEvidence(
+      "compare_web_screenshots",
+      selected,
+      { source: jsonValueSchema.parse(facts), facts },
+      provider,
+    );
+    expect(evidence.parameters).toMatchObject({
+      region_cell_pixels: selected.region_cell_pixels,
+      max_regions: selected.max_regions,
+      include_diff_image: selected.include_diff_image,
+    });
+    expect(
+      webScreenshotDiffSchema.safeParse(evidence.normalized_result).success,
+    ).toBe(true);
+  },
+);

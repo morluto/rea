@@ -1,4 +1,4 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 /** Launch seed for `producer.output_bytes`, shared with launch admission. */
 export const producerOutputBytesSchema = positiveDecimalIntegerSchema(

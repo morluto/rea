@@ -25,7 +25,6 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import type { NativeValueFlowLimits } from "../domain/native/nativeValueFlow.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
@@ -102,7 +101,10 @@ import {
   parseGhidraSessionInfo,
   type GhidraSessionInfo,
 } from "./GhidraSessionValues.js";
-import { createGhidraTargetSnapshot } from "./GhidraTargetSnapshot.js";
+import {
+  createGhidraTargetSnapshot,
+  type GhidraTargetSnapshot as GhidraStagedTarget,
+} from "./GhidraTargetSnapshot.js";
 import { attestGhidraDosSnapshot } from "./GhidraDosSnapshot.js";
 import {
   nativeLoadImagePartialObservationSchema,
@@ -148,12 +150,16 @@ import {
   GhidraRemoteError,
   type GhidraBridgeResponse,
 } from "./protocol.js";
-import { completeGhidraStartupHandshake } from "./GhidraClientStartup.js";
+import {
+  completeGhidraStartupHandshake,
+  ghidraStartupTimeout,
+} from "./GhidraClientStartup.js";
 import { ghidraSessionRoot } from "./GhidraSessionRoot.js";
 import {
   GhidraCheckpoint,
   GhidraCheckpointBusyError,
   GhidraCheckpointSupersededError,
+  ghidraCheckpointKey,
   type GhidraPackedProgram,
 } from "./GhidraCheckpoint.js";
 import {
@@ -177,6 +183,15 @@ type GhidraStartupAttempt = SharedStartupAttempt<GhidraStartResult>;
 export type GhidraOperation =
   | GhidraInventoryOperation
   | GhidraFunctionOperation;
+
+type GhidraToolCallOptions = Pick<
+  GhidraRequestOptions,
+  | "signal"
+  | "decompileTimeoutSeconds"
+  | "decompileMaxPayloadMiB"
+  | "decompileReadAhead"
+  | "valueFlowLimits"
+> & { readonly progress?: ProgressReporter };
 
 /** Owns an authenticated private Ghidra session with transport-bound mutation authority. */
 export class GhidraClient {
@@ -217,6 +232,8 @@ export class GhidraClient {
   /** Reported by every cleanup failure until a close releases everything. */
   #cleanupRelease = new AnalysisCleanupRelease();
   #targetAdmission: JsonValue | undefined;
+  #importedSha256: string | undefined;
+  #sourceSha256: string | undefined;
   #token: string | undefined;
   // Retain authentication identities for diagnostics from late request settlement.
   readonly #authenticationTokens = new Set<string>();
@@ -548,14 +565,7 @@ export class GhidraClient {
   async callTool(
     operation: GhidraOperation,
     parameters: Readonly<Record<string, JsonValue>>,
-    options: {
-      readonly signal?: AbortSignal;
-      readonly progress?: ProgressReporter;
-      readonly decompileTimeoutSeconds?: number | null;
-      readonly decompileMaxPayloadMiB?: number | null;
-      readonly decompileReadAhead?: readonly string[];
-      readonly valueFlowLimits?: NativeValueFlowLimits;
-    } = {},
+    options: GhidraToolCallOptions = {},
   ): Promise<Result<JsonValue, GhidraSessionError>> {
     const started = await this.start(options.signal, options.progress);
     if (!started.ok) return started;
@@ -592,14 +602,7 @@ export class GhidraClient {
   async #callTool(
     operation: GhidraOperation,
     parameters: Readonly<Record<string, JsonValue>>,
-    options: {
-      readonly signal?: AbortSignal;
-      readonly progress?: ProgressReporter;
-      readonly decompileTimeoutSeconds?: number | null;
-      readonly decompileMaxPayloadMiB?: number | null;
-      readonly decompileReadAhead?: readonly string[];
-      readonly valueFlowLimits?: NativeValueFlowLimits;
-    },
+    options: GhidraToolCallOptions,
   ): Promise<Result<JsonValue, GhidraSessionError>> {
     // One worker pool. Ownership changes only when the wire writes the
     // read-ahead frame, after its admission checks. A request rejected while
@@ -1141,8 +1144,14 @@ export class GhidraClient {
           : { remoteCode: primary.remoteCode }),
       },
     );
+    const { elapsed_ms: elapsedMs } = primary.diagnostics;
     primary = await this.#withMemoryCgroupEvidence(
-      primary.withDiagnostics(refreshed.diagnostics, refreshed.message),
+      primary.withDiagnostics(
+        elapsedMs === undefined
+          ? refreshed.diagnostics
+          : { ...refreshed.diagnostics, elapsed_ms: elapsedMs },
+        refreshed.message,
+      ),
     );
     try {
       await this.#cleanup();
@@ -1362,8 +1371,9 @@ export class GhidraClient {
       );
       return this.#startupFailure(failure, deadline);
     }
+    let snapshot: GhidraStagedTarget;
     try {
-      const snapshot = await createGhidraTargetSnapshot(
+      snapshot = await createGhidraTargetSnapshot(
         this.#options.targetPath,
         this.#runtimeRoot.path,
         this.#options.targetSha256,
@@ -1371,9 +1381,20 @@ export class GhidraClient {
           signal: deadline.signal,
           platform: this.#options.platform,
           resourceScope: this.#fileResources,
+          ...(this.#options.universalSlice === undefined
+            ? {}
+            : {
+                slice: this.#options.universalSlice,
+                keepContainer: this.#options.universalContainerImport === true,
+              }),
+          ...(this.#options.existingProject === true
+            ? { skipCompanionDsym: true }
+            : {}),
         },
       );
       this.#snapshotPath = snapshot.path;
+      this.#importedSha256 = snapshot.sha256;
+      this.#sourceSha256 = snapshot.sourceSha256;
       this.#targetAdmission = snapshot.admission;
     } catch (cause: unknown) {
       const failure =
@@ -1391,6 +1412,36 @@ export class GhidraClient {
       // its producer outcome rather than reclassifying from a later deadline.
       return this.#startupFailure(failure);
     }
+    // An existing-project session opens its saved Program with -process and
+    // never imports the snapshot, so its profile commits no companion digest;
+    // admitting a staged one would refuse every start of the same unchanged
+    // target with no reopen able to resolve it.
+    if (
+      this.#options.existingProject !== true &&
+      snapshot.companionDsymSha256 !==
+        (this.#options.companionDsymSha256 ?? null)
+    )
+      return this.#startupFailure(
+        this.#failure(
+          this.#checkpoint === undefined ? "start" : "checkpoint",
+          "The sibling dSYM changed after analysis profile selection; reopen the target to resolve its analysis profile",
+        ),
+        deadline,
+      );
+    if (
+      this.#checkpoint !== undefined &&
+      ghidraCheckpointKey(
+        this.#options.targetSha256,
+        this.#checkpoint.selection.base_profile_digest,
+      ) !== this.#checkpoint.selection.key
+    )
+      return this.#startupFailure(
+        this.#failure(
+          "checkpoint",
+          "The checkpoint selection does not match the committed analysis profile; reopen the target to select its checkpoint",
+        ),
+        deadline,
+      );
     if (deadline.signal.aborted) return this.#startupInterrupted(deadline);
     this.#token = randomBytes(32).toString("hex");
     this.#authenticationTokens.add(this.#token);
@@ -1406,7 +1457,16 @@ export class GhidraClient {
           token: this.#token,
           runId: this.#runId,
           targetPath: this.#snapshotPath,
-          targetSha256: this.#options.targetSha256,
+          // Ghidra digests the imported bytes, which are the slice for a
+          // thinned universal Mach-O; Evidence keeps the admitted container.
+          targetSha256: this.#importedSha256 ?? this.#options.targetSha256,
+          // The bridge reports and accepts universal-file offsets for the slice.
+          ...(this.#options.universalSlice === undefined
+            ? {}
+            : { targetFileOffsetBase: this.#options.universalSlice.offset }),
+          ...(this.#sourceSha256 === undefined
+            ? {}
+            : { targetSourceSha256: this.#sourceSha256 }),
           providerVersion: this.#options.providerVersion,
           profileDigest: this.#options.profileDigest,
           ...(packedProgram === undefined ? {} : { packedProgram }),
@@ -1669,7 +1729,6 @@ export class GhidraClient {
           this.#wire.request(method, params, requestOptions),
         parseSessionInfo: (value) => this.#parseSessionInfo(value),
         failure: this.#failure,
-        startupTimeoutMs: deadline.timeoutMs,
       });
       if (
         completed.ok ||
@@ -1700,7 +1759,6 @@ export class GhidraClient {
       failure: this.#failure,
       isClosed: () => this.#closing,
       processExited: () => this.#process?.observedExit() !== undefined,
-      startupTimeoutMs: deadline.timeoutMs,
       handlers: {
         data: this.#onSocketData,
         end: this.#onSocketEnd,
@@ -1726,7 +1784,7 @@ export class GhidraClient {
       expectedExistingProject: this.#options.existingProject === true,
       providerVersion: this.#options.providerVersion,
       profileDigest: this.#options.profileDigest,
-      targetSha256: this.#options.targetSha256,
+      targetSha256: this.#importedSha256 ?? this.#options.targetSha256,
       ...(this.#options.expectedLanguageId === undefined
         ? {}
         : { expectedLanguageId: this.#options.expectedLanguageId }),
@@ -2030,13 +2088,11 @@ export class GhidraClient {
         "Ghidra session closed during startup",
         cause,
       );
-    return deadline.interruption === "cancelled"
-      ? this.#failure("cancelled", "Ghidra startup was cancelled", cause, {
-          cancellation: { reason: deadline.signal.reason },
-        })
-      : this.#failure("timeout", GHIDRA_STARTUP_DEADLINE_ELAPSED, cause, {
-          timeoutMs: deadline.timeoutMs,
-        });
+    if (deadline.interruption === "cancelled")
+      return this.#failure("cancelled", "Ghidra startup was cancelled", cause, {
+        cancellation: { reason: deadline.signal.reason },
+      });
+    return ghidraStartupTimeout(deadline, this.#failure, cause);
   }
 
   #diagnostics(

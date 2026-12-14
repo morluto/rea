@@ -729,7 +729,7 @@ const HOST_FEATURES: Readonly<
     enabled: (policy) => policy.packetCaptureEnabled,
     remediation: toolSetupRemediation(
       "tshark",
-      "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit (REA_TSHARK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
+      "On Linux, supply TShark 4.x or 5.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit (REA_TSHARK_PRLIMIT_COMMAND, default /usr/bin/prlimit). No active binary target or hardware is required; the tool is checked at execution.",
     ),
   },
   signalRecording: {
@@ -1090,29 +1090,17 @@ const composedAvailabilityFor = (
   readonly availability: Availability;
   readonly missingOperations: readonly AnalysisOperation[];
 } => {
-  const unmet = requirements
-    .flatMap(stageSources)
-    .filter(
-      (source): source is RequiredCompositionSource => !optionalSource(source),
-    )
-    .map((requirement) => {
-      const operations = sourceOperations(requirement);
-      const observations = operations.map((operation) =>
-        descriptors.get(operation),
-      );
-      return {
-        requirement,
-        operations,
-        available: observations.some(
-          (descriptor) => descriptor?.available === true,
-        ),
-        unavailable: observations.find(
-          (descriptor): descriptor is UnavailableDescriptor =>
-            descriptor?.available === false,
-        ),
-      };
-    })
-    .filter((group) => !group.available);
+  const unmet = requirements.flatMap(stageSources).flatMap((requirement) => {
+    if (optionalSource(requirement)) return [];
+    const operations = sourceOperations(requirement);
+    let unavailable: UnavailableDescriptor | undefined;
+    for (const operation of operations) {
+      const descriptor = descriptors.get(operation);
+      if (descriptor?.available === true) return [];
+      if (descriptor?.available === false) unavailable ??= descriptor;
+    }
+    return [{ requirement, operations, unavailable }];
+  });
   const missingOperations = [
     ...new Set(unmet.flatMap((group) => group.operations)),
   ];

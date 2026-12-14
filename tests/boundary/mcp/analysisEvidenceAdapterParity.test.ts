@@ -1,5 +1,5 @@
 import { rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { expect, it } from "vitest";
 
@@ -24,8 +24,14 @@ import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolCont
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { ok } from "../../../src/domain/result.js";
+import { mixedAndroidSparseImage } from "../../../src/domain/firmware/androidSparseImage.fixture.js";
+import { sampleAndroidVbmeta } from "../../../src/domain/firmware/androidVbmeta.fixture.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
+import {
+  sampleAndroidDtboV0,
+  sampleAndroidDtboV1Mixed,
+} from "../../fixtures/androidDtbo.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
 import {
@@ -49,7 +55,7 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
  *
  * Simulated providers use authored results where the JSON Schema cannot
  * express the complete runtime contract. Archive cases use the production
- * artifact reader over a small ZIP fixture.
+ * artifact readers over ZIP, vbmeta, DTBO and Android sparse fixtures.
  */
 
 /** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
@@ -522,17 +528,47 @@ it("covers every recorded difference with an operation the CLI runs", () => {
     expect(names, name).toContain(name);
 });
 
-mcpTest.for(
-  OPERATIONS.map((operation) => [operation.contract.name, operation] as const),
-)(
+const fixtureImages = {
+  macho: () => minimalMachoImage(64),
+  vbmeta: sampleAndroidVbmeta,
+  "android-sparse": mixedAndroidSparseImage,
+  "dtbo-v0": () => sampleAndroidDtboV0().image,
+  "dtbo-v1": () => sampleAndroidDtboV1Mixed().image,
+};
+
+type ParityCase = readonly [
+  string,
+  (typeof OPERATIONS)[number],
+  "zip" | keyof typeof fixtureImages,
+];
+const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
+  const name = operation.contract.name;
+  if (name === "inspect_artifact" || name === "extract_artifact") {
+    const cases: ParityCase[] = [
+      [name, operation, "zip"],
+      [`${name} (vbmeta)`, operation, "vbmeta"],
+      [`${name} (android-sparse)`, operation, "android-sparse"],
+      [`${name} (dtbo-v0)`, operation, "dtbo-v0"],
+    ];
+    if (name === "inspect_artifact")
+      cases.push([`${name} (dtbo-v1)`, operation, "dtbo-v1"]);
+    return cases;
+  }
+  return [[name, operation, "macho"]] as const;
+});
+
+mcpTest.for(parityCases)(
   "%s returns the same Evidence through the CLI and MCP",
-  async ([name, { contract, description }], { mcp, onTestFinished }) => {
+  async (
+    [_label, { contract, description }, carrier],
+    { mcp, onTestFinished },
+  ) => {
+    const name = contract.name;
     const directory = await createTestTempDirectory("rea-adapter-parity-");
-    const realArtifact =
-      name === "inspect_artifact" || name === "extract_artifact";
-    if (realArtifact)
-      await writeOrderedZip(join(directory, "fixture"), ["member.txt"]);
-    else await writeFile(join(directory, "fixture"), minimalMachoImage(64));
+    const path = join(directory, "fixture");
+    const realArtifact = carrier !== "macho";
+    if (carrier === "zip") await writeOrderedZip(path, ["member.txt"]);
+    else await writeFile(path, fixtureImages[carrier]());
     // Both adapters select the same file through the same noncanonical spelling.
     const target = `${directory}/./fixture`;
     const input = {
@@ -554,13 +590,19 @@ mcpTest.for(
       target,
     );
     // Each adapter writes caller-selected outputs into a fresh location.
-    for (const value of Object.values(input))
+    for (const value of Object.values(input)) {
+      if (typeof value !== "string" || !isAbsolute(value)) continue;
+      const path = resolve(value);
+      const fromDirectory = relative(directory, path);
       if (
-        typeof value === "string" &&
-        value !== target &&
-        value.startsWith(`${directory}/`)
+        path !== resolve(target) &&
+        fromDirectory !== "" &&
+        fromDirectory !== ".." &&
+        !fromDirectory.startsWith(`..${sep}`) &&
+        !isAbsolute(fromDirectory)
       )
-        await rm(value, { recursive: true, force: true });
+        await rm(path, { recursive: true, force: true });
+    }
     const mcpSession = realArtifact
       ? await createArtifactBinarySession({})
       : session();

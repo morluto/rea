@@ -1,4 +1,5 @@
 import { carrySessionExecutionProvenance } from "./binary/SessionEvidenceReuse.js";
+import type { SelectorRecovery } from "../domain/selectorRecovery.js";
 import { permitsCapabilityFallback } from "./CapabilityFallback.js";
 import {
   listNamesFact,
@@ -206,22 +207,53 @@ const unresolvedNameError = (
   operation: NativeSymbolOperation,
   selector: string,
   candidates: readonly NativeSymbolCandidate[],
-): AnalysisInputError =>
-  new AnalysisInputError(
+): AnalysisInputError => {
+  // xrefs selects a code or data address; procedure search alone misleads
+  // agents looking for strings, globals, or other data names.
+  const xrefsInventory = operation === "xrefs";
+  const relatedOperations = xrefsInventory
+    ? (["list_names", "find_xrefs_to_name", "search_strings"] as const)
+    : (["search_procedures", "list_names"] as const);
+  const selectorRecovery: SelectorRecovery = [
+    {
+      kind: "operations",
+      names: relatedOperations,
+      prefix: xrefsInventory
+        ? "Find an observed code or data name with "
+        : "Find an observed name or address with ",
+      suffix: xrefsInventory ? ", " : ", then retry. ",
+    },
+    ...(xrefsInventory
+      ? [
+          {
+            kind: "operations" as const,
+            names: ["xrefs"],
+            prefix: "then retry ",
+            suffix: " with that exact name or its hexadecimal address. ",
+          },
+        ]
+      : []),
+    {
+      kind: "text",
+      text: "An inventory miss leaves the symbol's presence in the artifact unknown.",
+    },
+  ];
+  return new AnalysisInputError(
     operation,
     {
       conformsToInputContract: true,
       ...(candidates.length > 0
         ? {}
-        : { related: { operations: ["search_procedures", "list_names"] } }),
+        : { related: { operations: [...relatedOperations] } }),
       userMessage:
         candidates.length > 0
           ? `No observed name equals ${JSON.stringify(selector)}.`
           : `No analyzed symbol is named ${JSON.stringify(selector)}.`,
-      remediationAction:
-        candidates.length > 0
-          ? `Retry with one of the observed names or addresses: ${candidates.map(({ address, name }) => `${name} at ${address}`).join(", ")}. The provider does not report which library each name is imported from.`
-          : "Find an observed name or address with search_procedures or list_names, then retry. An inventory miss leaves the symbol's presence in the artifact unknown.",
+      ...(candidates.length > 0
+        ? {
+            remediationAction: `Retry with one of the observed names or addresses: ${candidates.map(({ address, name }) => `${name} at ${address}`).join(", ")}. The provider does not report which library each name is imported from.`,
+          }
+        : { selectorRecovery }),
     },
     [
       {
@@ -230,10 +262,13 @@ const unresolvedNameError = (
         message:
           candidates.length > 0
             ? `No observed name equals ${JSON.stringify(selector)}; the provider reports the imported name without its library.`
-            : `Unknown analyzed symbol name ${JSON.stringify(selector)}. Use an exact analyzed name or a hexadecimal address.`,
+            : xrefsInventory
+              ? `Unknown analyzed symbol name ${JSON.stringify(selector)}. Use an exact analyzed code or data name or a hexadecimal address.`
+              : `Unknown analyzed symbol name ${JSON.stringify(selector)}. Use an exact analyzed name or a hexadecimal address.`,
       },
     ],
   );
+};
 
 const refusesAddressFormatOnly = (error: AnalysisError): boolean =>
   error instanceof AnalysisInputError &&

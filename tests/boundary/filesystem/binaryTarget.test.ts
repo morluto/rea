@@ -74,7 +74,7 @@ import {
   withGzipExtraField,
   RELEASE_TAR_MEMBERS,
   tarFixture,
-} from "../../../src/artifacts/tar/tar.fixture.js";
+} from "../../fixtures/tar.js";
 import {
   ddsBc7Fixture,
   glbFixture,

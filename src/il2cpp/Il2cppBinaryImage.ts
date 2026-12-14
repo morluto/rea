@@ -4,8 +4,10 @@ import { binaryMetadataArchitecture } from "../domain/binaryMetadataArchitecture
 import {
   IL2CPP_SLICE_SELECTORS,
   type Il2cppBinaryArchitecture,
+  DEFAULT_IL2CPP_NATIVE_CANDIDATES,
   DEFAULT_IL2CPP_NATIVE_INDEX_BYTES,
 } from "../domain/il2cpp/il2cppMetadata.js";
+import { NATIVE_STRUCTURE_BYTES } from "../domain/native/nativeStructureBudget.js";
 import {
   BinaryFormatFailure,
   BinaryMappingFailure,
@@ -36,7 +38,10 @@ import {
   ElfPointerRelocationFailure,
   type ElfVirtualPointerWrites,
 } from "../domain/native/elfPointerRelocations.js";
-import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
+import {
+  IL2CPP_NATIVE_CANDIDATES_LIMIT,
+  Il2cppBinaryFormatFailure,
+} from "./Il2cppBinaryFormat.js";
 
 /** Selection failures name the binary's architecture input and IL2CPP's public spellings. */
 const IL2CPP_SLICE_SELECTION_INPUT: SliceSelectionInput = {
@@ -95,6 +100,7 @@ const rejectContainer = (cause: unknown): never => {
       cause.message,
       cause.failure.limit.maximum,
       "bytes",
+      cause.failure.limit.name,
     );
   // Bytes the native readers do not recognize, or recognize in a form they do
   // not decode, are outside IL2CPP's binary coverage; only a recognized
@@ -109,9 +115,12 @@ const rejectContainer = (cause: unknown): never => {
   throw cause;
 };
 
-const readContainer = (image: Buffer): BinaryContainer => {
+const readContainer = (
+  image: Buffer,
+  structureBytes?: number,
+): BinaryContainer => {
   try {
-    return readBinaryContainer(image, OPERATION);
+    return readBinaryContainer(image, OPERATION, structureBytes);
   } catch (cause) {
     return rejectContainer(cause);
   }
@@ -120,9 +129,15 @@ const readContainer = (image: Buffer): BinaryContainer => {
 export const readIl2cppBinaryContainerCooperative = async (
   image: Buffer,
   pause: () => Promise<void>,
+  structureBytes?: number,
 ): Promise<BinaryContainer> => {
   try {
-    return await readBinaryContainerCooperative(image, OPERATION, pause);
+    return await readBinaryContainerCooperative(
+      image,
+      OPERATION,
+      pause,
+      structureBytes,
+    );
   } catch (cause) {
     return rejectContainer(cause);
   }
@@ -136,8 +151,10 @@ export function* openImageSteps(
   image: Buffer,
   preparedContainer?: BinaryContainer,
   maximumIndexBytes: number = DEFAULT_IL2CPP_NATIVE_INDEX_BYTES,
+  structureBytes?: number,
+  maxNativeCandidates: number = DEFAULT_IL2CPP_NATIVE_CANDIDATES,
 ): Generator<void, NativeImage> {
-  const container = preparedContainer ?? readContainer(image);
+  const container = preparedContainer ?? readContainer(image, structureBytes);
   if (container.bits !== 64 || container.byte_order !== "little")
     throw new Il2cppBinaryFormatFailure(
       "unsupported-container",
@@ -155,9 +172,15 @@ export function* openImageSteps(
           dynamicSegments: container.elf.dynamicSegments,
           mappings: container.mappings,
           zeroFills: container.zero_fills,
+          structureBytes:
+            structureBytes ?? NATIVE_STRUCTURE_BYTES.default_value,
         },
         maximumIndexBytes,
-        { symbolResolution: "image-definitions" },
+        {
+          symbolResolution: "image-definitions",
+          maxUnresolvedOverlayEntries: maxNativeCandidates,
+          unresolvedOverlayLimitName: IL2CPP_NATIVE_CANDIDATES_LIMIT,
+        },
       );
   } catch (cause) {
     if (cause instanceof ElfPointerRelocationFailure) {
@@ -172,6 +195,7 @@ export function* openImageSteps(
       if (cause.reason !== "native-index-capacity")
         throw new Il2cppBinaryFormatFailure(cause.reason, cause.message);
     }
+    if (cause instanceof BinaryResourceFailure) return rejectContainer(cause);
     if (cause instanceof BinaryFormatFailure)
       throw new Il2cppBinaryFormatFailure("malformed-container", cause.message);
     throw cause;
@@ -362,14 +386,20 @@ export const isExecutable = (image: NativeImage, address: bigint): boolean => {
   }
 };
 
+/**
+ * A slot's loaded pointer: "imported" when the ELF loader binds it to another
+ * object's definition (never an address of this image), "unknown" when its
+ * loader value is otherwise unresolved, null when it is not mapped.
+ */
 export const readSlot = (
   image: NativeImage,
   address: bigint,
-): bigint | "unknown" | null => {
+): bigint | "unknown" | "imported" | null => {
   try {
     if (image.elfPointerOverlay !== undefined) {
       const value = image.elfPointerOverlay.unsignedAt(address, 8);
       if (value !== undefined) return value;
+      if (image.elfPointerOverlay.importedAt(address)) return "imported";
       if (image.elfPointerOverlay.hasWrites(address, 8)) return "unknown";
     }
     // A successful indexed read already excludes zero-fill aliases. Only a

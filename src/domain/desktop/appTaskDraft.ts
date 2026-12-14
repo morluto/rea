@@ -8,11 +8,11 @@ import {
   generatedRecordId,
   isLikeDefault,
   jsonCounts,
-  outermost,
   ownNamesUnreadOtherwise,
   positionalNotes,
   recordGuards,
 } from "./appTaskDraftJson.js";
+import { outermostBy } from "./appTaskDraftSteps.js";
 import {
   fileNotes,
   generatedReferenceNotes,
@@ -61,25 +61,22 @@ const versions = (baseline: Version, final: Version) => ({
 });
 
 /** A JSON value cut to a size an agent can read, and whether anything was cut. */
-const bounded = (
-  value: JsonValue | null,
-): { value: JsonValue | null; cut: boolean } => {
+const bounded = (value: JsonValue) => {
   let cut = false;
+  const keep = <Item>(items: readonly Item[]) => {
+    const kept = boundedList(items, MAX_ITEMS);
+    cut ||= kept.omitted > 0;
+    return kept.items;
+  };
   const visit = (node: JsonValue): JsonValue => {
     if (typeof node === "string" && node.length > MAX_CHARS) {
       cut = true;
       return ellipsisExcerpt(node, MAX_CHARS);
     }
-    if (Array.isArray(node)) {
-      const kept = boundedList(node, MAX_ITEMS);
-      cut ||= kept.omitted > 0;
-      return kept.items.map(visit);
-    }
+    if (Array.isArray(node)) return keep(node).map(visit);
     if (!isRecord(node)) return node;
-    const kept = boundedList(Object.entries(node), MAX_ITEMS);
-    cut ||= kept.omitted > 0;
     return Object.fromEntries(
-      kept.items.map(([key, item]) => [key, visit(item)]),
+      keep(Object.entries(node)).map(([key, item]) => [key, visit(item)]),
     );
   };
   return { value: value === null ? null : visit(value), cut };
@@ -200,11 +197,10 @@ const plainChange = (
 /** The values a JSON or key file's change holds; every pointer is the document's, and none is noise. */
 const plainValues = (
   change: ReturnType<typeof plainChange>,
-  baseline: Version,
-  final: Version,
+  ends: ReturnType<typeof versions>,
 ) =>
   draftValues(change, {
-    ends: versions(baseline, final),
+    ends,
     listed: () => true,
     noise: () => undefined,
     format: () => "json",
@@ -232,8 +228,7 @@ const presenceOnly = (
       : format === "json" || format === "keyfile"
         ? plainValues(
             oneEnd(plainChange(format, baseline, final), created),
-            baseline,
-            final,
+            versions(baseline, final),
           )
         : { values: [], cut: false };
   return { values: listed.values, valuesCut: listed.cut };
@@ -266,7 +261,7 @@ const valueSuggestions = (
   const leaves = (entries: readonly string[]) =>
     format === "keyfile" ? entries : innermost(entries);
   const wholes = (entries: readonly string[]) =>
-    format === "keyfile" ? entries : outermost(entries);
+    format === "keyfile" ? entries : outermostBy(entries, (pointer) => pointer);
   const edits: Suggestion[] = [];
   const ends = versions(baseline, final);
   const generatedId =
@@ -313,8 +308,7 @@ const valueSuggestions = (
   const suggestions = decisive(listed, ends);
   const { values, cut } = plainValues(
     plainChange(format, baseline, final),
-    baseline,
-    final,
+    ends,
   );
   if (format === "keyfile")
     return { suggested: suggestions, values, valuesCut: cut, guards: [] };
@@ -397,12 +391,8 @@ const netChange = (baseline: Version, final: Version) => {
   const difference = diffStateViews(final.format, baseline.view, final.view, {
     named: true,
   });
-  if (
-    difference.added_count +
-      difference.removed_count +
-      difference.changed_count ===
-    0
-  )
+  const { added_count, removed_count, changed_count } = difference;
+  if (added_count + removed_count + changed_count === 0)
     // Views that hold only part of their file can match while the rest changed.
     return difference.complete ? undefined : { kind: "content" };
   if (final.format !== "text") return difference;
@@ -444,13 +434,9 @@ export const changedStateFiles = (
     .flatMap(([home, path]) => {
       const baseline = versionAt(path, ends.seed);
       const final = versionAt(path, ends.end);
-      const change =
-        baseline === undefined || final === undefined
-          ? undefined
-          : netChange(baseline, final);
-      return change === undefined ||
-        baseline === undefined ||
-        final === undefined
+      if (baseline === undefined || final === undefined) return [];
+      const change = netChange(baseline, final);
+      return change === undefined
         ? []
         : [{ home, path, baseline, final, change }];
     })
