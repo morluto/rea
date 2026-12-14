@@ -700,3 +700,26 @@ async function createFixture() {
   await mkdir(fakeBin);
   return { directory, fakeBin };
 }
+
+it("matches mixed-case explicit head evidence without relaxing repository identity", () => {
+  const pull = validPull();
+  const match = (id: number) =>
+    matchRunToPullRequest({
+      pull,
+      identityCounts: new Map(),
+      run: run({
+        head_sha: mergeSha,
+        pull_requests: [
+          {
+            number: pull.number!,
+            head: { sha: headSha.toUpperCase(), repo: { id } },
+          },
+        ],
+      }),
+    });
+  expect(match(73)).toEqual({
+    kind: "match",
+    basis: "event_pr_number_and_head_sha",
+  });
+  expect(match(74)).toEqual({ kind: "none" });
+});
