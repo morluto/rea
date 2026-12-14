@@ -4,7 +4,7 @@
 
 ### Features
 
-- Inspect native build provenance from ELF, PE and Mach-O metadata, preserving malformed and unread source coverage and validating Rich-header structure. [#15061](https://github.com/morluto/rea/pull/15061). Thanks @EmirhanSyl. Make finding retention caller-adjustable with explicit recovery and independent paging. Keep the file allowance within the runtime's text capacity. Require a SQLite-specific label before attributing source revisions. Read every matching ELF metadata section, retain unknown CPU-profile values, and reuse the shared PE/Mach-O parse for provenance. Count shared ELF metadata ranges once and normalize covered intervals before catalog scanning.
+- Inspect native build provenance from ELF, PE and Mach-O with paged findings, caller-selected limits, explicit coverage and bounded string scans. Preserve exact source offsets, measured file-limit recovery, unknown CPU profiles, validated Rich headers and SQLite-specific attribution while counting shared metadata once. [#15061](https://github.com/morluto/rea/pull/15061). Thanks @EmirhanSyl.
 
 - Preserve unknown kernel export-CRC layouts as raw section evidence and honor cancellation during long symbol-name scans. [#14394](https://github.com/morluto/rea/pull/14394). Thanks @saariuslystoned. Bound section and long-name digest work between cancellation checks.
 
