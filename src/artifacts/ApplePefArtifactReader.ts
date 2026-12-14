@@ -44,7 +44,7 @@ export class ApplePefArtifactReader extends PositionalArtifactReader<ApplePefMet
     super(path, "Apple PEF", admitted);
   }
 
-  formatMetadata(): ApplePefMetadata | undefined {
+  override formatMetadata(): ApplePefMetadata | undefined {
     return this.snapshotMetadata(structuredClone);
   }
 
