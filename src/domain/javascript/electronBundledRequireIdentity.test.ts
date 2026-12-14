@@ -397,6 +397,12 @@ describe("Webpack loader alias uncertainty through indirect aliases", () => {
       label: "call-valued",
       setup: "const maybe=getLoader();const alias=maybe;alias.n=()=>0;",
     },
+    {
+      label: "saved before reassignment",
+      setup:
+        "let candidate=flag?n:{};const early=candidate;candidate={};" +
+        "const late=candidate;let alias=early;if(otherFlag)alias=late;alias.n=()=>0;",
+    },
   ])("keeps a write through an indirect $label alias unknown", ({ setup }) => {
     // Greptile P1 / Codex P2 on PR #13802: the write root aliases a
     // binding whose own initializer is uncertain (a conditional that may
@@ -418,6 +424,19 @@ describe("Webpack loader alias uncertainty through indirect aliases", () => {
 });
 
 describe("Webpack loader alias walk sharing", () => {
+  it("keeps the getter when both saved values are fresh objects", () => {
+    const analysis = analyzeJavaScriptStaticSource(
+      bootstrap(
+        EXTERNAL,
+        "const s=n.n(n(45840));new(s().BrowserWindow)({});",
+        "let candidate={};const early=candidate;candidate={};" +
+          "const late=candidate;let alias=early;if(otherFlag)alias=late;alias.n=()=>0;n(100);",
+      ),
+    );
+    expect(analysis.parse_error_count).toBe(0);
+    expect(analysis.electron.browser_windows).toHaveLength(1);
+  });
+
   it("reuses one shared chain across many writes without spending the alias budget", () => {
     // Greptile P1 / Codex P2 on PR #13802: the backward walk ran once per
     // member write, so 600 writes through the same 10-hop chain cost 600

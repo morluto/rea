@@ -263,23 +263,27 @@ const canonicalWebpackInteropBindings = (
     // binding; a versioned selection makes it depend on the read instead.
     let versioned = false;
     const mayOwn = ((): boolean => {
-      const visited = new Set<string>();
+      const visited = new Set<JavaScriptSemanticBindingState | t.Node>();
       const pending: {
         readonly binding: JavaScriptSemanticBindingState;
         readonly read: t.Node;
       }[] = [{ binding, read: first }];
       while (pending.length > 0) {
         const current = pending.pop();
-        if (current === undefined || visited.has(current.binding.bindingId))
-          continue;
-        visited.add(current.binding.bindingId);
+        if (current === undefined) continue;
         if (closure.aliases.has(current.binding.bindingId)) return true;
         const selected = semanticBindingAtRead(
           current.binding,
           current.read,
           state,
         ).binding;
-        if (selected !== current.binding) versioned = true;
+        const readSelectsVersion = selected !== current.binding;
+        // Reads of a reassigned binding can capture different values. The
+        // semantic selector makes a fresh view, so use the read's identity.
+        const identity = readSelectsVersion ? current.read : current.binding;
+        if (visited.has(identity)) continue;
+        visited.add(identity);
+        if (readSelectsVersion) versioned = true;
         for (const initializers of [
           selected.initializers,
           selected.referenceInitializers,
