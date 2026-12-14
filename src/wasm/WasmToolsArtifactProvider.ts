@@ -48,8 +48,6 @@ import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.j
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   wasmArtifactSchema,
-  WASM_TOOLS_COMMAND_ARGUMENTS,
-  WASM_TOOLS_FEATURES,
   WASM_TOOLS_RELEASE_LINE,
   WASM_TOOLS_SOURCE,
   WASM_TOOLS_SOURCE_COMMIT,
@@ -61,6 +59,10 @@ import {
   type WasmToolsProfile,
 } from "../domain/wasm/wasmArtifact.js";
 import { err, ok, type Result } from "../domain/result.js";
+import {
+  WASM_TOOLS_COMMAND_ARGUMENTS,
+  WASM_TOOLS_FEATURES,
+} from "./WasmToolsInvocation.js";
 import { runOwnedCommand } from "../process/OwnedCommand.js";
 import {
   mergeEnvironmentOverrides,

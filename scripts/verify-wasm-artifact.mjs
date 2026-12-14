@@ -12,11 +12,11 @@ import { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
-  WASM_TOOLS_COMMAND_ARGUMENTS,
   WASM_TOOLS_SOURCE,
   WASM_TOOLS_SOURCE_COMMIT,
   WASM_TOOLS_VERSION,
 } from "../dist/domain/wasm/wasmArtifact.js";
+import { WASM_TOOLS_COMMAND_ARGUMENTS } from "../dist/wasm/WasmToolsInvocation.js";
 import { selectWasmToolsCommand } from "../dist/process/wasmToolsCommand.js";
 import {
   requireMcpEvidenceBundle,
