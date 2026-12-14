@@ -48,7 +48,9 @@ or null without a decoded or stopped `PACKAGEINFO`.
 `flags`, `module_type` (`executable`, `package`, `library`), `producer`
 (`delphi`, `c++builder`, `pre-delphi-4`, `undefined`), the runtime packages
 in `requires`, every unit compiled into the module in `units`, and a
-package's `dcp_name`. A resource that does not decode is reported with
+package's `dcp_name`. Module flags 0 and 3 identify executables, 1 a package,
+and 2 a library. The 3 encoding also occurs in compiler-emitted executables;
+the original flags remain in the report. A resource that does not decode is reported with
 `status` `malformed` and its `reason`. `max_package_entries` (default 65536)
 bounds the `requires` and `units` entries together; when it runs out,
 `status` is `stopped` with `stop_reason` `max_package_entries`, the flags are
@@ -95,6 +97,10 @@ control.
 ## Forms
 
 Each RT_RCDATA resource that starts with `TPF0` is a binary form stream.
+Value tag 21 is decoded as a double only when PACKAGEINFO or validated VMTs
+establish Delphi/C++Builder structures. Otherwise it stops with
+`unknown_dialect`, preserving earlier properties: Lazarus uses that tag for a
+Unicode string. Shared value tags remain readable without a known producer.
 Each language of an entry is its own form. `forms.resources` lists each entry
 that holds a form once, by name or ID, and a form names its entry by
 `resource_index`, so an entry's name is not repeated for every language. A

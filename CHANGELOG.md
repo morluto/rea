@@ -4,6 +4,8 @@
 
 ### Features
 
+- Inspect Delphi and C++Builder classes, PACKAGEINFO metadata and form resources, preserving unresolved dialects and completed facts on read failures. [#16841](https://github.com/morluto/rea/pull/16841). Thanks @thehobbit85.
+
 - Cluster artifact inventories from inline or retained Evidence, preserve source coverage and unresolved uniqueness, and retrieve complete results behind compact summaries. [#4589](https://github.com/morluto/rea/pull/4589). Thanks @llevel and @nikhilsaxena04.
 
 - Analyze ARMv7-A ELF32 executables with Ghidra, preserving AEABI declarations and pinned ARM/Thumb decoding through CLI, MCP and snapshots. Accept valid padded ELF section headers without allocating their full table. [#1922](https://github.com/morluto/rea/pull/1922). Thanks @BaaRai.

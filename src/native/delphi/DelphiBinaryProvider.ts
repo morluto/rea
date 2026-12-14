@@ -218,41 +218,6 @@ const inspectSource = async (
   >[] = [];
   /** Each entry holding a form, stored once however many languages it has. */
   const formResources: DfmResourceKey[] = [];
-  for (const entry of rcdata) {
-    let resourceIndex: number | undefined;
-    for (const payload of entry.payloads) {
-      signal?.throwIfAborted();
-      const range = { offset: payload.offset, bytes: payload.bytes };
-      const name = entry.key.kind === "name" ? entry.key.name : undefined;
-      if (name === PACKAGEINFO_RESOURCE_NAME && packageInfo === null)
-        packageInfo = decodePackageInfo(
-          await source.readRange(range.offset, range.bytes),
-          range,
-          input.max_package_entries,
-        );
-      else if (name === DVCLAL_RESOURCE_NAME && dvclal === null)
-        dvclal = {
-          ...range,
-          sha256: sha256Hex(await source.readRange(range.offset, range.bytes)),
-        };
-      else if (
-        range.bytes >= DFM_SIGNATURE.length &&
-        (await source.readRange(range.offset, DFM_SIGNATURE.length)).equals(
-          DFM_SIGNATURE,
-        )
-      ) {
-        if (resourceIndex === undefined) {
-          resourceIndex = formResources.length;
-          formResources.push(entry.key);
-        }
-        formRanges.push({
-          resource_index: resourceIndex,
-          language: payload.language,
-          ...range,
-        });
-      }
-    }
-  }
 
   let scan: (DelphiVmtScan & { readonly sections: string[] }) | undefined;
   const budget: DfmBudget = {
@@ -260,6 +225,7 @@ const inspectSource = async (
     properties: input.max_form_properties,
   };
   const forms: DfmForm[] = [];
+  let resourceClassificationComplete = false;
   /**
    * The report for the stages finished so far. A scan or form the
    * inspection has not reached is reported as unfinished with
@@ -306,9 +272,11 @@ const inspectSource = async (
         resources: formResources,
         items,
         coverage: {
-          status: items.some((form) => form.stop_reason !== null)
-            ? ("partial" as const)
-            : ("complete" as const),
+          status:
+            !resourceClassificationComplete ||
+            items.some((form) => form.stop_reason !== null)
+              ? ("partial" as const)
+              : ("complete" as const),
           located: items.length,
           decoded: items.filter((form) => form.status === "decoded").length,
           objects: items.reduce(
@@ -335,6 +303,44 @@ const inspectSource = async (
     };
   };
   progress.assemble = assemble;
+
+  for (const entry of rcdata) {
+    let resourceIndex: number | undefined;
+    for (const payload of entry.payloads) {
+      signal?.throwIfAborted();
+      const range = { offset: payload.offset, bytes: payload.bytes };
+      const name = entry.key.kind === "name" ? entry.key.name : undefined;
+      if (name === PACKAGEINFO_RESOURCE_NAME && packageInfo === null)
+        packageInfo = decodePackageInfo(
+          await source.readRange(range.offset, range.bytes),
+          range,
+          input.max_package_entries,
+        );
+      else if (name === DVCLAL_RESOURCE_NAME && dvclal === null)
+        dvclal = {
+          ...range,
+          sha256: sha256Hex(await source.readRange(range.offset, range.bytes)),
+        };
+      else if (
+        range.bytes >= DFM_SIGNATURE.length &&
+        (await source.readRange(range.offset, DFM_SIGNATURE.length)).equals(
+          DFM_SIGNATURE,
+        )
+      ) {
+        if (resourceIndex === undefined) {
+          resourceIndex = formResources.length;
+          formResources.push(entry.key);
+        }
+        formRanges.push({
+          resource_index: resourceIndex,
+          language: payload.language,
+          ...range,
+        });
+      }
+    }
+  }
+
+  resourceClassificationComplete = true;
 
   // VMTs live in code and data sections; the resource section is not read
   // whole, only the resources decoded above.
@@ -385,6 +391,8 @@ const inspectSource = async (
       };
     unbound.length = 0;
   };
+  const dialect =
+    assemble().verdict.status === "identified" ? "delphi" : "unknown";
   let spent: DfmForm["stop_reason"] = null;
   for (const range of formRanges) {
     signal?.throwIfAborted();
@@ -408,6 +416,7 @@ const inspectSource = async (
       await source.readRange(range.offset, range.bytes),
       range.offset,
       budget,
+      dialect,
     );
     if (
       decoded.stop_reason === "max_form_objects" ||

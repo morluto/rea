@@ -6,6 +6,7 @@ import {
 } from "./delphiBinary.js";
 import {
   delphiPeFixture,
+  lazarusUnicodeDfm,
   dfmStream,
   FIXTURE_IMAGE_BASE,
   packageInfoPayload,
@@ -73,8 +74,23 @@ const form = dfmStream({
 });
 
 describe("binary DFM forms", () => {
+  it.each([false, true])(
+    "stops an ambiguous FPC string and preserves preceding facts (following %s)",
+    (following) => {
+      const decoded = decodeDfm(lazarusUnicodeDfm(following), 100, budget());
+      expect(decoded).toMatchObject({
+        status: "stopped",
+        stop_reason: "unknown_dialect",
+        error: { message: expect.stringContaining("Value type 21") },
+      });
+      expect(decoded.objects[0]?.properties).toEqual([
+        { name: "Before", value: { type: "integer", width: 8, value: 7 } },
+      ]);
+    },
+  );
+
   it("decodes the object tree with typed values, collections and flags", () => {
-    const decoded = decodeDfm(form, 1000, budget());
+    const decoded = decodeDfm(form, 1000, budget(), "delphi");
     expect(decoded).toMatchObject({
       status: "decoded",
       error: null,
@@ -146,7 +162,7 @@ describe("binary DFM forms", () => {
   });
 
   it("binds only idents that name a published method, case-insensitively", () => {
-    const decoded = decodeDfm(form, 0, budget());
+    const decoded = decodeDfm(form, 0, budget(), "delphi");
     expect(
       dfmEventHandlers(
         decoded,
@@ -176,6 +192,7 @@ describe("binary DFM forms", () => {
       form.subarray(0, form.indexOf("Glyph.Data") + 4),
       0,
       budget(),
+      "delphi",
     );
     expect(decoded.status).toBe("malformed");
     expect(decoded.error?.message).toMatch(/past the end/u);
@@ -186,14 +203,14 @@ describe("binary DFM forms", () => {
   });
 
   it("stops at the object and property budgets without losing earlier rows", () => {
-    const objects = decodeDfm(form, 0, budget(2));
+    const objects = decodeDfm(form, 0, budget(2), "delphi");
     expect(objects).toMatchObject({
       status: "stopped",
       stop_reason: "max_form_objects",
     });
     expect(objects.objects).toHaveLength(2);
     const shared = budget(1000, 3);
-    expect(decodeDfm(form, 0, shared)).toMatchObject({
+    expect(decodeDfm(form, 0, shared, "delphi")).toMatchObject({
       status: "stopped",
       stop_reason: "max_form_properties",
     });
@@ -277,9 +294,29 @@ describe("PACKAGEINFO", () => {
     });
   });
 
+  it.each([
+    [0x0c000000, "executable"],
+    [0xcc100000, "executable"],
+    [0x4c300003, "package"],
+    [0x8c000000, "library"],
+  ] as const)("classifies module flags %i as %s", (flags, moduleType) => {
+    const payload = Buffer.concat([
+      packageInfoPayload(flags, [], ["Unit1"]),
+      ...(moduleType === "package" ? [Buffer.from("\0Alcinoe_rio\0")] : []),
+    ]);
+    expect(
+      decodePackageInfo(payload, { offset: 0, bytes: payload.length }, 1000),
+    ).toMatchObject({
+      status: "decoded",
+      module_type: moduleType,
+      producer: "delphi",
+      dcp_name: moduleType === "package" ? "Alcinoe_rio" : null,
+    });
+  });
+
   it("reads a package's DCP name and the C++Builder producer", () => {
     const payload = Buffer.concat([
-      packageInfoPayload(0x08000000, [], ["Unit1"]),
+      packageInfoPayload(0x48000000, [], ["Unit1"]),
       Buffer.from("\0pkg.bpi\0"),
     ]);
     expect(
@@ -312,7 +349,7 @@ describe("PACKAGEINFO", () => {
 
   it("reports an unreadable DCP name as malformed", () => {
     const payload = Buffer.concat([
-      packageInfoPayload(0x08000000, [], ["Unit1"]),
+      packageInfoPayload(0x48000000, [], ["Unit1"]),
       Buffer.from("\0pkg.bpi"),
     ]);
     expect(

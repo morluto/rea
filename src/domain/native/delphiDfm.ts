@@ -149,6 +149,7 @@ export const DFM_STOP_REASONS = [
   "max_form_objects",
   "max_form_properties",
   "nesting_depth",
+  "unknown_dialect",
 ] as const;
 export type DfmStopReason = (typeof DFM_STOP_REASONS)[number];
 /** Forms left unread when a later read of the inspection failed. */
@@ -176,7 +177,7 @@ export const dfmFormSchema = z.strictObject({
   bytes: uint,
   /**
    * `decoded`: the whole stream; `malformed`: decoding failed at `error`;
-   * `stopped`: a budget in `stop_reason` ended decoding; `not_decoded`: a
+   * `stopped`: a budget or unresolved dialect in `stop_reason` ended decoding; `not_decoded`: a
    * budget was spent by earlier forms, or (`inspection_failed`) the
    * inspection failed before this form was read and the report is the
    * failure's partial observation. Objects read before a stop or failure are
@@ -236,7 +237,10 @@ class DfmMalformed extends Error {
   }
 }
 class DfmStop extends Error {
-  constructor(readonly reason: DfmStopReason) {
+  constructor(
+    readonly reason: DfmStopReason,
+    readonly at = 0,
+  ) {
     super(reason);
   }
 }
@@ -273,6 +277,7 @@ export const decodeDfm = (
   bytes: Buffer,
   fileOffset: number,
   budget: DfmBudget,
+  dialect: "delphi" | "unknown" = "unknown",
 ): DecodedDfm => {
   const objects: DfmObject[] = [];
   const items: DfmCollectionItem[] = [];
@@ -361,6 +366,8 @@ export const decodeDfm = (
       case VA.extended:
         return float("extended", 10);
       case VA.double:
+        // Lazarus uses this tag for a length-prefixed Unicode string.
+        if (dialect === "unknown") throw new DfmStop("unknown_dialect", start);
         return float("double", 8);
       case VA.single:
         return float("single", 4);
@@ -566,7 +573,18 @@ export const decodeDfm = (
         error: { offset: fileOffset + cause.at, message: cause.message },
       });
     if (cause instanceof DfmStop)
-      return result("stopped", { stop_reason: cause.reason });
+      return result("stopped", {
+        stop_reason: cause.reason,
+        ...(cause.reason === "unknown_dialect"
+          ? {
+              error: {
+                offset: fileOffset + cause.at,
+                message:
+                  "Value type 21 is ambiguous without Delphi/C++Builder structural evidence.",
+              },
+            }
+          : {}),
+      });
     throw cause;
   }
 };

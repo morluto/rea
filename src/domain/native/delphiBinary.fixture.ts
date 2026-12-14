@@ -264,6 +264,22 @@ const dfmObject = (object: FixtureDfmObject): Buffer =>
 export const dfmStream = (root: FixtureDfmObject): Buffer =>
   Buffer.concat([Buffer.from("TPF0", "latin1"), dfmObject(root)]);
 
+/** FPC tag 21 stores UTF-16 text where Delphi stores a double. */
+export const lazarusUnicodeDfm = (withFollowingProperty = true): Buffer =>
+  Buffer.concat([
+    Buffer.from("TPF0"),
+    shortString("TForm1"),
+    shortString("Form1"),
+    shortString("Before"),
+    Buffer.from([2, 7]),
+    shortString("Caption"),
+    Buffer.from([21, 2, 0, 0, 0, 65, 0, 66, 0]),
+    ...(withFollowingProperty
+      ? [shortString("After"), Buffer.from([2, 8])]
+      : []),
+    Buffer.from([0, 0]),
+  ]);
+
 /** A PACKAGEINFO payload: flags, required packages and contained units. */
 export const packageInfoPayload = (
   flags: number,
@@ -285,7 +301,7 @@ export const packageInfoPayload = (
   ]);
 };
 
-/** `pfExeModule | pfDelphi4Produced`: the flags Delphi writes in an executable. */
+/** Delphi4-produced executable flags using observed module encoding 3. */
 export const PF_DELPHI_EXE = 0xcc000000;
 
 /**

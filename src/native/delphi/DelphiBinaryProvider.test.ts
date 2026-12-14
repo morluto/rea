@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
@@ -8,6 +8,7 @@ import {
 } from "../../domain/native/delphiBinary.js";
 import {
   delphiPeFixture,
+  lazarusUnicodeDfm,
   dfmStream,
   packageInfoPayload,
   PF_DELPHI_EXE,
@@ -511,3 +512,112 @@ describe("Delphi binary provider", () => {
     expect(report.verdict.markers).not.toContain("vmt_tobject");
   });
 });
+
+it("does not report an FPC Unicode value as a Delphi double", async () => {
+  const image = delphiPeFixture({
+    resources: [{ name: "TFORM1", payload: lazarusUnicodeDfm() }],
+  });
+  const result = await inspect(image.bytes);
+  if (!result.ok) throw result.error;
+  expect(result.value.verdict.status).toBe("unknown");
+  expect(result.value.forms.coverage.status).toBe("partial");
+  const [form] = result.value.forms.items;
+  expect(form).toMatchObject({
+    status: "stopped",
+    stop_reason: "unknown_dialect",
+  });
+  expect(form?.objects[0]?.properties.map(({ name }) => name)).toEqual([
+    "Before",
+  ]);
+});
+
+it.each([false, true])(
+  "keeps PACKAGEINFO when a later form probe fails (close failure %s)",
+  async (failCleanup) => {
+    const info = packageInfoPayload(
+      PF_DELPHI_EXE,
+      [],
+      Array.from({ length: 600 }, (_, i) => "FixtureUnit" + String(i)),
+    );
+    const form = dfmStream({ className: "TForm1", name: "Form1" });
+    const image = delphiPeFixture({
+      resources: [
+        { name: "PACKAGEINFO", payload: info },
+        { name: "TFORM1", payload: form },
+      ],
+    });
+    const root = await createTestTempDirectory("rea-delphi-early-read-");
+    const path = join(root, "app.exe");
+    await writeFile(path, image.bytes);
+    const target = image.bytes.indexOf(form);
+    expect(target).toBeGreaterThan(4096);
+    const probe = await open(path, "r");
+    const prototype = Object.getPrototypeOf(probe) as FileHandle;
+    const originalRead = prototype.read;
+    await probe.close();
+    let injected = false;
+    const read = vi.spyOn(prototype, "read").mockImplementation(async function (
+      this: FileHandle,
+      ...args: unknown[]
+    ) {
+      if (args[3] === target && args[2] === 4) {
+        injected = true;
+        throw Object.assign(new Error("Fixture form-signature read failed"), {
+          code: "EIO",
+        });
+      }
+      return Reflect.apply(originalRead, this, args);
+    } as FileHandle["read"]);
+    const originalClose = OwnedFileHandle.prototype.close;
+    let failClose = failCleanup;
+    const close = failCleanup
+      ? vi
+          .spyOn(OwnedFileHandle.prototype, "close")
+          .mockImplementation(async function (this: OwnedFileHandle) {
+            if (failClose)
+              throw new Error("Fixture descriptor close unavailable");
+            return originalClose.call(this);
+          })
+      : undefined;
+    const provider = new DelphiBinaryProvider();
+    try {
+      const result = await provider.inspect(
+        inspectDelphiBinaryInputSchema.parse({ path }),
+      );
+      expect(injected).toBe(true);
+      if (result.ok) throw new Error("Expected the resource probe to fail");
+      const partial = delphiBinarySchema.parse(result.error.partialObservation);
+      expect(partial.package_info).toMatchObject({
+        status: "decoded",
+        units: expect.arrayContaining([{ name: "FixtureUnit0", flags: 0 }]),
+      });
+      expect(partial.vmt.coverage).toMatchObject({
+        status: "partial",
+        stop_reason: "inspection_failed",
+      });
+      expect(partial.vmt.classes).toEqual([]);
+      expect(partial.forms.items).toEqual([]);
+      expect(partial.forms.coverage.status).toBe("partial");
+      if (failCleanup) {
+        expect(result.error).toMatchObject({
+          cleanupIncomplete: true,
+          diagnostics: {
+            primary_error: {
+              message: expect.stringContaining(
+                "Fixture form-signature read failed",
+              ),
+            },
+          },
+        });
+      }
+    } finally {
+      read.mockRestore();
+      failClose = false;
+      try {
+        await provider.close();
+      } finally {
+        close?.mockRestore();
+      }
+    }
+  },
+);

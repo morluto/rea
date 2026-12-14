@@ -122,14 +122,20 @@ export type InspectDelphiBinaryInput = z.infer<
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
-/**
- * Module type from the PACKAGEINFO flags, indexed by `pfModuleTypeMask`
- * ($C0000000) shifted down: pfPackageModule $00000000, pfLibraryModule
- * $80000000 and pfExeModule $C0000000; $40000000 is not defined.
- */
+/** Known module types carried by the public report. */
 export const PACKAGE_MODULE_TYPES = [
   "package",
   "unknown",
+  "library",
+  "executable",
+] as const;
+/**
+ * SysUtils documents 0 as executable, 1 as package and 2 as library.
+ * Compiler-emitted executables such as Inno Setup also use 3.
+ */
+const PACKAGE_MODULE_TYPES_BY_FLAG = [
+  "executable",
+  "package",
   "library",
   "executable",
 ] as const;
@@ -422,7 +428,8 @@ export const decodePackageInfo = (
     ...range,
     flags,
     module_type:
-      PACKAGE_MODULE_TYPES[(flags >>> PF_MODULE_TYPE_SHIFT) & 3] ?? "unknown",
+      PACKAGE_MODULE_TYPES_BY_FLAG[(flags >>> PF_MODULE_TYPE_SHIFT) & 3] ??
+      "unknown",
     producer:
       PACKAGE_PRODUCERS[(flags >>> PF_PRODUCER_SHIFT) & 3] ?? "undefined",
   } as const;
@@ -463,8 +470,8 @@ export const decodePackageInfo = (
     units.push({ name: value, flags: unitFlags });
   }
   let dcpName: string | null = null;
-  // pfPackageModule is zero: a package's DCP name follows its units.
-  if ((flags & PF_MODULE_TYPE_MASK) === 0 && at < bytes.length) {
+  // pfPackageModule is $40000000: its DCP name follows the units.
+  if ((flags & PF_MODULE_TYPE_MASK) === 0x40000000 && at < bytes.length) {
     at += 1; // HashCode
     const value = name("DCP");
     if (value === undefined) return fail("DCP name is unreadable.");
