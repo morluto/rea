@@ -1855,6 +1855,33 @@ it.each(
   ).toMatchObject({ code: true, [scope]: true, runtime: false });
 });
 
+it.each([
+  "docs:check",
+  "docs:check:built",
+  "docs:build",
+  "predocs:build",
+  "docs:generate",
+  "docs:prepare",
+  "verify:docs:routes",
+  "postverify:docs:routes",
+])("selects documentation when only the %s script changes", async (script) => {
+  expect(
+    await classifyPackage(
+      JSON.stringify({ scripts: { [script]: "node before.mjs" } }),
+      JSON.stringify({ scripts: { [script]: "node after.mjs" } }),
+    ),
+  ).toMatchObject({ code: true, docs: true });
+});
+
+it("keeps documentation selected if a package metadata edit also removes a docs command", async () => {
+  expect(
+    await classifyPackage(
+      JSON.stringify({ scripts: { "docs:check": "node check.mjs" } }),
+      JSON.stringify({ description: "Updated", scripts: {} }),
+    ),
+  ).toMatchObject({ code: true, runtime: true, docs: true });
+});
+
 it("keeps unrelated test script changes off the SQLite runtime matrix", async () => {
   expect(
     await classifyPackage(
@@ -2195,6 +2222,7 @@ it.each(["knip:production", "lint:typed"])(
     ).toMatchObject({
       code: true,
       runtime: false,
+      docs: false,
       package: false,
       evm: false,
       browser: false,
