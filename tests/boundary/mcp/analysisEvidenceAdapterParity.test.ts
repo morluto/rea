@@ -24,6 +24,7 @@ import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolCont
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { ok } from "../../../src/domain/result.js";
+import { mixedAndroidSparseImage } from "../../../src/domain/firmware/androidSparseImage.fixture.js";
 import { sampleAndroidVbmeta } from "../../../src/domain/firmware/androidVbmeta.fixture.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -54,7 +55,7 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
  *
  * Simulated providers use authored results where the JSON Schema cannot
  * express the complete runtime contract. Archive cases use the production
- * artifact readers over ZIP, vbmeta and DTBO fixtures.
+ * artifact readers over ZIP, vbmeta, DTBO and Android sparse fixtures.
  */
 
 /** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
@@ -530,6 +531,7 @@ it("covers every recorded difference with an operation the CLI runs", () => {
 const fixtureImages = {
   macho: () => minimalMachoImage(64),
   vbmeta: sampleAndroidVbmeta,
+  "android-sparse": mixedAndroidSparseImage,
   "dtbo-v0": () => sampleAndroidDtboV0().image,
   "dtbo-v1": () => sampleAndroidDtboV1Mixed().image,
 };
@@ -545,6 +547,7 @@ const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
     const cases: ParityCase[] = [
       [name, operation, "zip"],
       [`${name} (vbmeta)`, operation, "vbmeta"],
+      [`${name} (android-sparse)`, operation, "android-sparse"],
       [`${name} (dtbo-v0)`, operation, "dtbo-v0"],
     ];
     if (name === "inspect_artifact")
