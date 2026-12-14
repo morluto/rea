@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **native:** give inspect_binary_hardening a per-call max_table_entries budget ([#14772](https://github.com/morluto/rea/issues/14772))
 * **elf:** inspect_elf_debug_link now accepts an optional max_candidate_bytes parameter (requiring candidate_path), widens candidate.bytes to safe integers, and refuses candidates exceeding max_candidate_bytes with resource_constraint and details.limit while retaining the decoded image linkage in partial_observation instead of degrading to candidate_unreadable.
 * **native:** inspect_plist Evidence names the plist file (format plist, its own sha256) instead of the open executable.
 * **release-exposure:** summary.no_exposure_observed_in_assessed_checks is now nullable. It is null when no check was assessed (previously true). A consumer that read the flag as a strict boolean must treat null as "unknown", not as "no exposure".
@@ -52,6 +53,7 @@
 * **artifacts:** read ESP8266 images when the caller names the chip ([#16662](https://github.com/morluto/rea/issues/16662)) ([639da1a](https://github.com/morluto/rea/commit/639da1a3cf8ec1bf573cc6908db5fc529191d1f7))
 * **artifacts:** read precompiled Lua chunks as lua-bytecode ([#18416](https://github.com/morluto/rea/issues/18416)) ([64251b3](https://github.com/morluto/rea/commit/64251b34a3831c9836170367739e376307f6390b))
 * **browser:** add screenshot bounds and region comparisons ([#2988](https://github.com/morluto/rea/issues/2988)) ([bb0941f](https://github.com/morluto/rea/commit/bb0941fcf3dd2f2dde9e1dfca1564a6359b7fe59))
+* **browser:** report changed regions and an optional diff image from screenshot comparison ([#17033](https://github.com/morluto/rea/issues/17033)) ([81a719f](https://github.com/morluto/rea/commit/81a719f7480abd3098e4c22d37eaae58335e25c5))
 * **build:** add non-turbo source-build path for freebsd ([#15247](https://github.com/morluto/rea/issues/15247)) ([cfaee2f](https://github.com/morluto/rea/commit/cfaee2f5f75e25d55f600a5e3647e580e82bd94f))
 * **config:** persist REA_WABT_BIN_DIRECTORY in the user config file ([30bac88](https://github.com/morluto/rea/commit/30bac88e18d3d79908e388c7c583dd3c4135a0ec))
 * **desktop:** suggest the resource, protobuf and UniFFI readers ([#17338](https://github.com/morluto/rea/issues/17338)) ([2827a32](https://github.com/morluto/rea/commit/2827a327d667bd6153e150278ed5a769e49ca7de))
@@ -82,11 +84,13 @@
 * **native:** add read-only Windows process sampling (sample_windows_process) ([#17483](https://github.com/morluto/rea/issues/17483)) ([a4cb2b3](https://github.com/morluto/rea/commit/a4cb2b386675ff538a4bc674ce4ed90cc0cd3a48))
 * **native:** add Windows UI Automation and PrintWindow backend for observe_native_ui ([#17457](https://github.com/morluto/rea/issues/17457)) ([db62a2b](https://github.com/morluto/rea/commit/db62a2b31b8035be90166d77c3804d021bbe8904))
 * **native:** attribute Cortex-M MMIO regions on Ghidra instruction references ([#17386](https://github.com/morluto/rea/issues/17386)) ([6fb9643](https://github.com/morluto/rea/commit/6fb9643cbed4796d48d25cfbe35dd40367a0128b))
+* **native:** give inspect_binary_hardening a per-call max_table_entries budget ([#14772](https://github.com/morluto/rea/issues/14772)) ([5fd5d43](https://github.com/morluto/rea/commit/5fd5d4396070f6782062f29ee00ef7eaa5432cf8))
 * **native:** identify Fortran toolchains ([#16822](https://github.com/morluto/rea/issues/16822)) ([16b46e4](https://github.com/morluto/rea/commit/16b46e44dbfdcc73bc0fcc065ca1bbb7222a4f1e))
 * **native:** identify Nim, Zig, GHC, OCaml and D toolchains ([#16252](https://github.com/morluto/rea/issues/16252)) ([73582aa](https://github.com/morluto/rea/commit/73582aa342a731361de9d0b7f4658f6629ccb6a8))
 * **native:** recover UniFFI library interfaces from exports ([#17215](https://github.com/morluto/rea/issues/17215)) ([e1b66df](https://github.com/morluto/rea/commit/e1b66df5bc61072b5a4a7a641b6a12ce6a61cabd))
 * **native:** search instructions by mnemonic, operand and immediate ([#17094](https://github.com/morluto/rea/issues/17094)) ([47bc1d7](https://github.com/morluto/rea/commit/47bc1d7a85b1ffb47f27a26490d6d32feebda32b))
 * **packaging:** prepare a Windows portable runtime ([#2136](https://github.com/morluto/rea/issues/2136)) ([8bc6dfb](https://github.com/morluto/rea/commit/8bc6dfbe2a88b905e41d0519a937d609a0ff1e81))
+* **pcap:** admit Wireshark 5.x tshark and capinfos ([#16699](https://github.com/morluto/rea/issues/16699)) ([8b94f73](https://github.com/morluto/rea/commit/8b94f7371ff4f4dac180cd08c0c3e3776ab31cbe))
 * **setup:** register Mistral Vibe CLI client ([#15278](https://github.com/morluto/rea/issues/15278)) ([07de725](https://github.com/morluto/rea/commit/07de725f17f2d6a1cf76a9c348cdc9a45bb41f0f))
 * **sqlite:** project a retained summary of SQLite inspection Evidence ([9a2b179](https://github.com/morluto/rea/commit/9a2b1794c6d36281f03a6999a6d764edb778102d))
 * **website:** add a beginner's guide, case-study pictures and FAQ answers ([#16987](https://github.com/morluto/rea/issues/16987)) ([1da3afc](https://github.com/morluto/rea/commit/1da3afc139b862599003ca63869a79e48d8f446d))
