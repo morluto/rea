@@ -1012,7 +1012,7 @@ it.each(
       kind === "unterminated"
         ? longName
         : Buffer.concat([longName, Buffer.from([0])]);
-    const bytes = kernelModuleFixture({
+    const fixtureInput = {
       modinfo: null,
       versions: null,
       ksymtab: null,
@@ -1033,7 +1033,22 @@ it.each(
             versionExtCrcs: crc32Array([0xdeadbeef], true),
           }),
       kcrctab: crc32Array([0x12345678], true),
+    };
+    const bytes = kernelModuleFixture(fixtureInput);
+    // Empty CRCs retain the names scan without entering per-entry hashing.
+    const scanBytes = kernelModuleFixture({
+      ...fixtureInput,
+      ...(sectionName === "__version_ext_names"
+        ? { versionExtCrcs: Buffer.alloc(0) }
+        : {}),
     });
+    const expectedDigest = createHash("sha256")
+      .update(
+        sectionName === "__ksymtab_strings"
+          ? fixtureInput.ksymtabStrings!
+          : fixtureInput.versionExtNames!,
+      )
+      .digest("hex");
 
     const runWithPause = async (abortAtCheckpoint: boolean) => {
       const controller = new AbortController();
@@ -1042,25 +1057,47 @@ it.each(
       const release = createDeferred<void>();
       let reads = 0;
       let checkpoints = 0;
+      let sectionHashed = false;
+      const hashing = new Set<Hash>();
+      const prototype = Object.getPrototypeOf(createHash("sha256")) as Hash;
+      const update = prototype.update;
+      const digest = prototype.digest;
+      const updateSpy = vi
+        .spyOn(prototype, "update")
+        .mockImplementation(function (this: Hash, data, encoding) {
+          hashing.add(this);
+          return update.call(this, data, encoding);
+        });
+      const digestSpy = vi
+        .spyOn(prototype, "digest")
+        .mockImplementation(function (this: Hash, encoding) {
+          const value =
+            encoding === undefined
+              ? digest.call(this)
+              : digest.call(this, encoding);
+          hashing.delete(this);
+          if (value === expectedDigest) sectionHashed = true;
+          return value;
+        });
       const pending = parseKernelModuleFromHandle(
         {
-          size: bytes.length,
-          prefix: bytes.subarray(0, 4096),
+          size: scanBytes.length,
+          prefix: scanBytes.subarray(0, 4096),
           readRange: async (offset, length) => {
             reads += 1;
-            return bytes.subarray(offset, offset + length);
+            return scanBytes.subarray(offset, offset + length);
           },
         },
         {
           path: artifactPath,
           sha256: "ab".repeat(32),
-          bytes: bytes.length,
+          bytes: scanBytes.length,
         },
         inspectKernelModuleInputSchema.parse({ path: artifactPath }),
         controller.signal,
         async () => {
-          checkpoints += 1;
-          if (checkpoints === 1) {
+          if (sectionHashed && hashing.size === 0) checkpoints += 1;
+          if (sectionHashed && hashing.size === 0 && checkpoints === 1) {
             checkpoint.resolve();
             await release.promise;
           }
@@ -1071,7 +1108,7 @@ it.each(
         await awaitAcknowledgement(
           checkpoint.promise,
           pending,
-          `${sectionName} padding checkpoint`,
+          `${sectionName} scan checkpoint`,
         );
         const pausedReads = reads;
         await expect(
@@ -1091,16 +1128,19 @@ it.each(
         }
         release.resolve();
         const report = kernelModuleSchema.parse(await pending);
-        expect(checkpoints).toBeGreaterThanOrEqual(kind === "padding" ? 2 : 1);
+        expect(checkpoints).toBe(kind === "unterminated" ? 1 : 2);
         return report;
       } finally {
         release.resolve();
         await pending.catch(() => undefined);
+        digestSpy.mockRestore();
+        updateSpy.mockRestore();
       }
     };
 
     await runWithPause(true);
-    const completed = await runWithPause(false);
+    await runWithPause(false);
+    const completed = await parse(bytes);
     expect(completed?.ksymtab?.kcrctab).toMatchObject({
       status: "unsupported",
       entry_bytes: null,
