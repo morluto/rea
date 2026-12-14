@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { byteBoundedList } from "../boundedList.js";
+import { byteBoundedList, byteBoundedMappedList } from "../boundedList.js";
 import {
   delphiBinaryFieldsSchema,
   delphiBinarySchema,
@@ -213,21 +213,18 @@ export const projectDelphiBinaryView = (
     forms: {
       coverage: report.forms.coverage,
       resources: byteBoundedList(report.forms.resources, RESOURCE_BYTES),
-      items: byteBoundedList(
-        report.forms.items.map((form) => ({
-          resource_index: form.resource_index,
-          offset: form.offset,
-          bytes: form.bytes,
-          status: form.status,
-          stop_reason: form.stop_reason,
-          root_class: form.root_class,
-          root_name: form.root_name,
-          root_class_vmt_rva: form.root_class_vmt_rva,
-          object_count: form.objects.length,
-          event_handler_count: form.event_handlers.length,
-        })),
-        FORM_BYTES,
-      ),
+      items: byteBoundedMappedList(report.forms.items, FORM_BYTES, (form) => ({
+        resource_index: form.resource_index,
+        offset: form.offset,
+        bytes: form.bytes,
+        status: form.status,
+        stop_reason: form.stop_reason,
+        root_class: form.root_class,
+        root_name: form.root_name,
+        root_class_vmt_rva: form.root_class_vmt_rva,
+        object_count: form.objects.length,
+        event_handler_count: form.event_handlers.length,
+      })),
     },
     limitation_count: report.limitations.length,
   };

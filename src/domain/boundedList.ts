@@ -29,22 +29,31 @@ export const boundedList = <T>(
  * `maximumBytes`, and count the rest. The first item that does not fit ends
  * the list, so a retained prefix keeps its source order.
  */
+export const byteBoundedMappedList = <Input, Output>(
+  items: readonly Input[],
+  maximumBytes: number,
+  project: (item: Input) => Output,
+): { items: Output[]; omitted: number } => {
+  let bytes = 2;
+  const kept: Output[] = [];
+  for (const input of items) {
+    const item = project(input);
+    const added =
+      jsonValueByteLength(item as JsonValue, maximumBytes - bytes) +
+      Number(kept.length > 0);
+    if (bytes + added > maximumBytes) break;
+    bytes += added;
+    kept.push(item);
+  }
+  return { items: kept, omitted: items.length - kept.length };
+};
+
+/** Bound existing rows through the same prefix-sizing owner. */
 export const byteBoundedList = <T>(
   items: readonly T[],
   maximumBytes: number,
-): { items: T[]; omitted: number } => {
-  let bytes = 2;
-  let kept = 0;
-  for (const item of items) {
-    const added =
-      jsonValueByteLength(item as JsonValue, maximumBytes - bytes) +
-      Number(kept > 0);
-    if (bytes + added > maximumBytes) break;
-    bytes += added;
-    kept += 1;
-  }
-  return { items: items.slice(0, kept), omitted: items.length - kept };
-};
+): { items: T[]; omitted: number } =>
+  byteBoundedMappedList(items, maximumBytes, (item) => item);
 
 /** Collects items up to a maximum and counts each item offered past it. */
 export class BoundedListCollector<T> {
