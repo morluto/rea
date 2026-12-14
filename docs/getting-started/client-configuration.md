@@ -1007,9 +1007,12 @@ registration policy.
 
 Ownership depends on launcher evidence, including for a hand-written `rea`
 entry. A launcher of another installed `rea-agents` package or runtime remains
-owned with a stale state, so setup can migrate it to the selected installation.
-Foreign or unresolved launchers remain unchanged. Verify the launcher before
-renaming or removing that entry; doctor's remediation names the file and entry.
+owned with a stale state, so setup can migrate it to the selected installation;
+setup backs the settings file up before replacing the entry. Foreign or
+unresolved launchers remain unchanged. For a missing launcher, follow the
+recovery guidance under [Launchers and PATH](#launchers-and-path). For a
+foreign entry, verify the launcher, then rename or remove the entry and rerun
+setup; doctor's remediation names the file and entry.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,
@@ -1381,6 +1384,22 @@ request still omitted that tool. Verify that an active task can call a newly
 listed tool before opting into hot/cold on another Harness version. To restore
 upfront advertisement, run `rea setup --client dsh --tool-catalog-profile full`
 and restart Harness.
+
+### If a new chat hits its token limit after adding REA
+
+If your [DSH MCP client supports on-demand tool loading](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/packages/mcp/mcp-client/README.md#model-experience),
+set `toolLoading: on-demand` under `config` for `id: rea-mcp` in the patch
+above, at the same indentation as `toolCallTimeoutMs`. Keep REA's `full`
+catalog. DSH uses short tool summaries and loads the definitions when an
+agent needs them. Fully restart DSH, start a new chat, and ask your agent
+to use one REA tool.
+
+If your DSH version does not support that option, run
+`npx rea-agents@latest setup --client dsh --tool-families session --no-skill`
+or ask your agent to run it for you. Review the setup plan before applying
+it, then fully restart DSH. This smaller catalog is suitable for testing
+session tools. Use the tool families your task needs, such as `artifact`
+for file identification.
 
 REA also advertises [tool-family metadata](../reference/mcp-contracts.md#identity-and-discovery)
 that a compatible client or gateway can use to group definitions. Those labels

@@ -83,6 +83,7 @@ import { traceCallPath } from "./CallPathTracing.js";
 import { resolveNativeSymbol } from "./NativeSymbolSelection.js";
 import {
   parseProcedureAddress,
+  remapProcedureAddressError,
   resolveProcedureAddress,
 } from "./ProcedureAddressResolution.js";
 import { traceLiteralFeature } from "./EnhancedLiteralTracing.js";
@@ -600,7 +601,11 @@ export class EnhancedTools {
       { procedure: input.address },
       signal,
     );
-    if (!resolved.ok) return resolved;
+    if (!resolved.ok) {
+      return err(
+        remapProcedureAddressError(resolved.error, "get_call_graph", "address"),
+      );
+    }
     for (const limitation of resolved.value.limitations)
       limitations.add(limitation);
     const parsedAddress = parseProcedureAddress(resolved.value.result);
