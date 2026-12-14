@@ -1,7 +1,6 @@
 import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import {
-  CLI_DOCUMENT_OUTPUT_FORMATS,
   renderCliDocument,
   structuredOutputRequested,
   type ParsedCliOutputArguments,
@@ -9,7 +8,7 @@ import {
 import { estimateTokenCount } from "tokenx";
 import type { CliArgvFailure, CliFieldError } from "./argvParser.js";
 import type { CliCommandEntry } from "./commandRegistry.js";
-import { formatCommandHelp } from "./help.js";
+import { formatRegisteredCommandHelp } from "./help.js";
 import { optionFlagName } from "./optionFields.js";
 import {
   cliFailurePresentation,
@@ -128,10 +127,7 @@ const validationUsage = (
     ...lines,
     "See below for usage.",
     "",
-    formatCommandHelp(`${cli} ${entry.name}`, {
-      ...entry.definition,
-      globalOptions: { formats: CLI_DOCUMENT_OUTPUT_FORMATS },
-    }),
+    formatRegisteredCommandHelp(cli, entry),
   ].join("\n");
 };
 
