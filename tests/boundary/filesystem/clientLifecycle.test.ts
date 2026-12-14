@@ -2371,3 +2371,17 @@ it.each(["empty", "peer", "owned"] as const)(
     expect(await readFile(path, "utf8")).toBe(saved);
   },
 );
+
+it("retains a shadowed foreign row in a Muse legacy table", async () => {
+  const home = await createTestTempDirectory("rea-muse-shadowed-row-");
+  const path = join(home, ".config", "muse", "settings.json");
+  await mkdir(dirname(path), { recursive: true });
+  const original =
+    '{"schema_version":1,"mcpServers":{},"mcp_servers":{"rea":{"command":"foreign"},"rea":{"command":"rea","args":["mcp"]}}}';
+  await writeFile(path, original);
+  const result = await runUninstall(false, systemUninstallHost(home));
+  expect(result.items).toContainEqual(
+    expect.objectContaining({ name: "muse", status: "failed" }),
+  );
+  expect(await readFile(path, "utf8")).toBe(original);
+});

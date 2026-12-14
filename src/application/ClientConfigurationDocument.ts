@@ -105,8 +105,8 @@ export interface ClientConfigurationDocument {
   /** Member holding explicit environment overrides in a server registration. */
   readonly environmentKey: "env" | "environment" | "envs";
   /**
-   * OpenCode V1 server members beside a native V2 `mcp.servers` table. OpenCode
-   * still loads them, and a native entry with the same name takes precedence.
+   * Rows in a separate legacy table. OpenCode can fall back to these rows;
+   * Muse retains them for ownership-only removal of ambiguous documents.
    */
   readonly legacyServers: Record<string, unknown>;
   /** Root table holding physically distinct legacy rows, when present. */
@@ -852,7 +852,7 @@ const effectiveJsonObject = (
  */
 export interface ShadowedClientServers {
   readonly servers: readonly unknown[];
-  /** Repeats among OpenCode V1 members beside a native V2 table. */
+  /** Repeats in the separately parsed legacy table. */
   readonly legacyServers: readonly unknown[];
 }
 
@@ -926,9 +926,10 @@ export const shadowedClientServers = (
       name,
     ),
     legacyServers:
-      parsed.dialect === "opencode_v2" && !OPENCODE_V2_MCP_SETTINGS.has(name)
+      parsed.legacyServersKey !== undefined &&
+      Object.hasOwn(parsed.legacyServers, name)
         ? shadowedJsonMembers(
-            effectiveJsonObject(root, parsed.serversPath.slice(0, 1)),
+            effectiveJsonObject(root, [parsed.legacyServersKey]),
             name,
           )
         : [],

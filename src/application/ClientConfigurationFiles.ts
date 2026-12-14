@@ -502,6 +502,7 @@ export const clientConfigurationForWrite = (
     serversPath: ["mcp", "servers"],
     servers: {},
     legacyServers: parsed.servers,
+    legacyServersKey: "mcp",
   });
 };
 

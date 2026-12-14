@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   clientRegistrationLauncherEntry,
   legacyClientServerPath,
+  shadowedClientServers,
   withClientServers,
   parseClientConfiguration,
 } from "./ClientConfigurationDocument.js";
@@ -208,4 +209,30 @@ it("does not present one legacy-spelled table as two physical tables", () => {
   expect(result.value.serversPath).toEqual(["mcp_servers"]);
   expect(result.value.legacyServers).toEqual({});
   expect(legacyClientServerPath(result.value, "rea")).toBeUndefined();
+});
+
+it("retains the legacy path when another OpenCode layer selects V2", () => {
+  const legacy = parseClientConfiguration(
+    '{"mcp":{"rea":{"type":"local","command":["rea","mcp"]}}}',
+    "opencode",
+  );
+  const native = parseClientConfiguration('{"mcp":{"servers":{}}}', "opencode");
+  if (!legacy.ok || !native.ok)
+    throw new Error("Expected both OpenCode layers");
+  const promoted = clientConfigurationForWrite(legacy.value, [
+    legacy.value,
+    native.value,
+  ]);
+  if (!promoted.ok) throw promoted.error;
+  expect(legacyClientServerPath(promoted.value, "rea")).toEqual(["mcp", "rea"]);
+});
+
+it("exposes shadowed Muse legacy rows to the ownership check", () => {
+  const raw =
+    '{"schema_version":1,"mcpServers":{},"mcp_servers":{"rea":{"command":"foreign"},"rea":{"command":"rea","args":["mcp"]}}}';
+  const result = parseClientConfiguration(raw, "muse", "preserve");
+  if (!result.ok) throw result.error;
+  expect(shadowedClientServers(raw, result.value, "rea").legacyServers).toEqual(
+    [{ command: "foreign" }],
+  );
 });
