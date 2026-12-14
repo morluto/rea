@@ -1,8 +1,30 @@
 import type { WebPageInspection } from "./browserObservationSchemas.js";
 import type {
+  JavaScriptSdkClientSummary,
+  JavaScriptSdkHttpMethod,
+} from "./javascript/javascriptClientSdkTypes.js";
+import type {
   WebBundleAnalysis,
   WebBundleCallSite,
 } from "./webBundleAnalysis.js";
+
+/** One deferred SDK call captured during per-script web bundle analysis. */
+export interface WebBundleDeferredSdkCall {
+  readonly profile: string;
+  readonly value: string;
+  readonly mechanism: string;
+  readonly method?: JavaScriptSdkHttpMethod;
+  readonly target_name: string;
+  readonly argument_keys?: readonly string[];
+  readonly receiver?: string;
+  readonly import_specifier?: string;
+  readonly imported_name?: string;
+  readonly location: {
+    readonly script_key: string;
+    readonly line: number | null;
+    readonly column: number | null;
+  };
+}
 
 type BundleObservations = WebBundleAnalysis["observations"];
 type BrowserScript = WebPageInspection["scripts"]["items"][number];
@@ -20,6 +42,8 @@ export interface AnalysisAccumulator {
   readonly endpoints: BundleObservations["endpoints"];
   /** Browser requests whose URL argument could not be resolved statically. */
   readonly unresolvedEndpoints: WebBundleCallSite[];
+  readonly sdkClients: JavaScriptSdkClientSummary[];
+  readonly deferredSdkCalls: WebBundleDeferredSdkCall[];
   readonly webMcp: BundleObservations["webmcp_declarations"];
   readonly inferences: WebBundleAnalysis["inferences"];
   readonly seen: Set<string>;
@@ -35,6 +59,8 @@ export const createWebBundleAnalysisAccumulator = (): AnalysisAccumulator => ({
   routes: [],
   endpoints: [],
   unresolvedEndpoints: [],
+  sdkClients: [],
+  deferredSdkCalls: [],
   webMcp: [],
   inferences: [],
   seen: new Set(),
