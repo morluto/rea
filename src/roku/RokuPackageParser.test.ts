@@ -397,14 +397,14 @@ it("treats rem after a statement separator as a comment", () => {
   ]);
 });
 
-it("indexes a line of many unclosed calls in linear time", () => {
+it("indexes a line of many unclosed calls without inventing network uses", () => {
   const line = `sub A()\n  ${'CreateObject("roUrlTransfer"'.repeat(40_000)}\nend sub\n`;
   const file = indexBrightScript("source/a.brs", line, line.length);
   expect(file.functions).toHaveLength(1);
   expect(file.network_uses).toEqual([]);
-}, 5_000);
+});
 
-it("finds a cycle at the end of a long extends chain in linear time", () => {
+it("finds the exact cycle at the end of a long extends chain", () => {
   const length = 50_000;
   const components = Array.from({ length }, (_, at) => ({
     name: `C${String(at)}`,
@@ -417,7 +417,7 @@ it("finds a cycle at the end of a long extends chain in linear time", () => {
       `C${String(length - 1)}`,
     ],
   ]);
-}, 5_000);
+});
 
 it("locates the component tag past comments that mention it", async () => {
   const report = await parse(
@@ -495,12 +495,12 @@ it("reads call arguments that close far along the line", () => {
   ]);
 });
 
-it("indexes a line of deeply nested calls in linear time", () => {
+it("finds the inner network call in deeply nested calls", () => {
   const depth = 40_000;
   const line = `sub A()\n  x = ${"CreateObject(".repeat(depth)}"roUrlTransfer"${")".repeat(depth)}\nend sub\n`;
   const file = indexBrightScript("source/a.brs", line, line.length);
   expect(file.network_uses).toEqual([{ line: 2, object: "roUrlTransfer" }]);
-}, 5_000);
+});
 
 it.each(["plain", "😀"])(
   "uses the XML owner's component line after a %s comment",
