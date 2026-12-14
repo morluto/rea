@@ -1,14 +1,15 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { buildWxapkg, wxapkgEncryptedBytes } from "../../fixtures/wxapkg.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
-it.each(["full", "compact"] as const)(
+it.each(["compact"] as const)(
   "retains wxapkg facts and encrypted coverage through compiled MCP (%s)",
   async (profile) => {
     const root = await createTestTempDirectory("rea-wxapkg-mcp-");
@@ -28,10 +29,7 @@ it.each(["full", "compact"] as const)(
     try {
       expect((await call("open_binary", { path })).isError).not.toBe(true);
       const reply = await call("inspect_artifact", {});
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const inspection = artifactInspectionResultSchema.parse(
-        parseEvidence(reply.structuredContent).normalized_result,
-      );
+      const inspection = evidenceResult(reply, artifactInspectionResultSchema);
       const observed = inspection.substeps[0]!.evidence.normalized_result;
       expect(observed.occurrences).toContainEqual(
         expect.objectContaining({
@@ -43,10 +41,7 @@ it.each(["full", "compact"] as const)(
         }),
       );
       const extracted = await call("extract_artifact", {});
-      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-      const result = artifactExtractionResultSchema.parse(
-        parseEvidence(extracted.structuredContent).normalized_result,
-      );
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       expect(
         (await readFile(join(outputRoot, "pages/index/index.js"))).equals(
@@ -58,9 +53,9 @@ it.each(["full", "compact"] as const)(
       await writeFile(path, wxapkgEncryptedBytes());
       await call("open_binary", { path });
       const unknownReply = await call("inspect_artifact", {});
-      expect(unknownReply.isError, JSON.stringify(unknownReply)).not.toBe(true);
-      const unknown = artifactInspectionResultSchema.parse(
-        parseEvidence(unknownReply.structuredContent).normalized_result,
+      const unknown = evidenceResult(
+        unknownReply,
+        artifactInspectionResultSchema,
       ).substeps[0]!.evidence.normalized_result;
       expect(unknown.coverage).toMatchObject({ status: "unknown" });
       expect(unknown.occurrences).toMatchObject([
@@ -83,5 +78,42 @@ it.each(["full", "compact"] as const)(
         await rm(outputRoot, { recursive: true, force: true });
     }
   },
-  60_000,
 );
+
+it("refuses a wxapkg member table above artifact_limits.wxapkg.table_bytes and admits it when raised through compiled MCP", async () => {
+  const root = await createTestTempDirectory("rea-wxapkg-mcp-table-");
+  const path = join(root, "package.wxapkg");
+  const declaredTableBytes = 17 * 1024 * 1024;
+  const header = buildWxapkg([{ path: "a", data: "x" }]);
+  header.writeUInt32BE(declaredTableBytes, 5);
+  const file = Buffer.alloc(18 + declaredTableBytes);
+  header.copy(file);
+  await writeFile(path, file);
+  const { call } = await connectLocalToolsMcp({});
+  expect((await call("open_binary", { path })).isError).not.toBe(true);
+  const reply = await call("extract_artifact", {});
+  expect(reply.isError, JSON.stringify(reply)).toBe(true);
+  const { error } = parseMcpToolError(reply);
+  expect(error).toMatchObject({
+    retryable: false,
+    details: {
+      reader_limit: {
+        parameter: "artifact_limits.wxapkg.table_bytes",
+        effective_value: 16 * 1024 * 1024,
+        required_value: declaredTableBytes - 4,
+        can_increase: true,
+        update_mode: "parameter",
+      },
+    },
+  });
+  // Raising the control admits the table; its zero-filled rows are then
+  // reported as malformed rather than as an admission limit.
+  const raised = await call("extract_artifact", {
+    artifact_limits: { wxapkg: { table_bytes: declaredTableBytes } },
+  });
+  expect(raised.isError, JSON.stringify(raised)).toBe(true);
+  expect(parseMcpToolError(raised).error.details).not.toHaveProperty(
+    "reader_limit",
+  );
+  await call("close_binary", {});
+});

@@ -1,8 +1,8 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import type {
   BuildSettle,
@@ -20,11 +20,11 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
   buildComputerFakes,
   bundleFolder,
-  callOk,
   connectBuildServer,
   expectNoToken,
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import {
   FAKE_SEGMENTS,
   type FakeApp,
@@ -33,6 +33,7 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { cancelDuringCommit } from "../../fixtures/outputTreeCommit.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { waitFor } from "../../support/testWait.js";
 
 const TASK = {
   name: "add-eggs",
@@ -156,6 +157,78 @@ const expectUndecided = (
   expect(error.code).toBe("invalid_request");
   for (const fact of [stage, ...facts]) expect(error.message).toContain(fact);
 };
+
+it.each([
+  { kind: "file_present", passed: true },
+  { kind: "file_absent", passed: false },
+] as const)(
+  "grades $kind against an own __proto__ state file over MCP",
+  async ({ kind, passed }) => {
+    const witness = await witnessed(
+      0,
+      {},
+      {
+        name: "selected-file",
+        prompt: "Check the selected file.",
+        checks: [{ kind, file: "__proto__" }],
+      },
+    );
+    witness.app.state = JSON.parse(
+      '{"__proto__":{"format":"json","view":{"count":7}}}',
+    );
+    const report = parsed(await witness.check({}));
+    expect(report).toMatchObject({
+      passed: passed ? 1 : 0,
+      failed: passed ? 0 : 1,
+      results: [{ id: "check-1", passed }],
+    });
+  },
+);
+
+it.each([false, true])(
+  "keeps own row conditions through MCP (only special column: %s)",
+  async (onlySpecial) => {
+    const where = onlySpecial
+      ? JSON.parse('{"__proto__":"other"}')
+      : JSON.parse('{"id":1,"__proto__":"wanted"}');
+    const common = { file: "db.sqlite", table: "rows", where };
+    const witness = await witnessed(
+      0,
+      {},
+      {
+        name: "find-row",
+        prompt: "Check every selected column of the row.",
+        checks: [
+          { kind: "row_present", ...common },
+          { kind: "row_absent", ...common },
+          { kind: "row_count", ...common, equals: onlySpecial ? 1 : 0 },
+        ],
+      },
+    );
+    witness.app.state = {
+      "db.sqlite": {
+        format: "sqlite",
+        view: {
+          tables: {
+            rows: {
+              columns: ["id", "__proto__"],
+              primary_key: ["id"],
+              rows: [[1, "other"]],
+              truncated: false,
+            },
+          },
+          tables_truncated: false,
+        },
+        truncated: false,
+      },
+    };
+    const report = parsed(await witness.check({}));
+    expect(report).toMatchObject({ passed: 2, failed: 1 });
+    expect(report.results.map(({ passed }) => passed)).toEqual(
+      onlySpecial ? [true, false, true] : [false, true, true],
+    );
+  },
+);
 
 it("witnesses a task: the seed fails, the edit passes, a near miss fails and so does the reset seed", async () => {
   const { app, computer, directory, check, act } = await witnessed();
@@ -478,10 +551,11 @@ it("takes the after_reset stage after a reset whose screenshot the computer refu
   const { app, check, client, computer, id } = witness;
   await throughNearMiss(witness);
   computer.refuseNext("computer_screenshot", "no display to capture");
-  await client.callTool({
+  const reset = await client.callTool({
     name: "act_on_build_computer",
     arguments: { computer_id: id, action: "reset", screenshot: true },
   });
+  expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
   expect(app.state).toEqual(app.seed);
   const checked = await check({ stage: "after_reset" });
   expect(checked.isError, JSON.stringify(checked)).not.toBe(true);
@@ -561,6 +635,39 @@ it("refuses a witness without a folder for its record, or one already holding fi
     parseMcpToolError(await check({ stage: "seed", directory: used })).error
       .message,
   ).toContain("not empty");
+});
+
+it("refuses an unusable witness folder before recording", async () => {
+  const { check, computer, directory } = await witnessed();
+  const root = await createTestTempDirectory("witness-unusable-");
+  const regularFile = join(root, "file");
+  await writeFile(regularFile, "occupied");
+  const candidates = [regularFile, join(regularFile, "out")];
+  if (process.platform !== "win32") {
+    const emptyFolder = join(root, "empty");
+    await mkdir(emptyFolder);
+    const emptyLink = join(root, "empty-link");
+    await symlink(emptyFolder, emptyLink);
+    const danglingLink = join(root, "dangling-link");
+    await symlink(join(root, "absent"), danglingLink);
+    candidates.push(emptyLink, danglingLink);
+  }
+  for (const candidate of candidates) {
+    const response = await check({ stage: "seed", directory: candidate });
+    const { error } = parseMcpToolError(response);
+    expect(error.code).toBe("invalid_request");
+    expect(error.message).not.toContain("not empty");
+    expect(error.details?.issues).toMatchObject([
+      { path: ["directory"], reason: "invalid_value" },
+    ]);
+  }
+  expect(computer.recordingRequests).toEqual([]);
+  const seed = parsed(await check({ stage: "seed", directory }));
+  expect(seed.witness).toMatchObject({
+    stage: "seed",
+    held: true,
+    next_stage: "after_edit",
+  });
 });
 
 it("retries a seed whose state read failed, with the recording it began", async () => {
@@ -772,7 +879,10 @@ it("returns a record saved as its check was cancelled when that check is asked a
       },
       { signal: caller.signal },
     ),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   const again = parsed(await witness.check({ stage: "after_reset" }));
   expect(again.witness?.record).toMatchObject({
     path: join(directory, "witness.json"),
@@ -823,13 +933,16 @@ it("keeps a completed reset when the screenshot after it is cancelled", async ()
     },
     { signal: controller.signal },
   );
-  await vi.waitFor(() => expect(witness.app.methods).toContain("data/reset"));
+  await waitFor(() => expect(witness.app.methods).toContain("data/reset"));
   controller.abort();
-  await expect(resetting).rejects.toThrow();
+  await expect(resetting).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   const near = parseMcpToolError(await witness.check({ stage: "near_miss" }));
   expect(near.error.message).toContain("put the seed back");
   expect(witness.app.state).toEqual(lines("milk"));
-}, 30_000);
+});
 
 it("checks after_reset once the reset sent before it has relaunched the app", async () => {
   const witness = await witnessed(4);
@@ -837,7 +950,7 @@ it("checks after_reset once the reset sent before it has relaunched the app", as
   await throughNearMiss(witness);
   const order: string[] = [];
   const reset = witness.act("reset").then(() => order.push("reset"));
-  await vi.waitFor(() => expect(app.methods.at(-1)).toBe("data/reset"));
+  await waitFor(() => expect(app.methods.at(-1)).toBe("data/reset"));
   const last = await check({ stage: "after_reset" });
   order.push("check");
   await reset;
@@ -853,7 +966,7 @@ it("checks after_reset once the reset sent before it has relaunched the app", as
     outcome: "applied",
   });
   expect(app.methods.slice(-2)).toEqual(["data/reset", "data/get"]);
-}, 30_000);
+});
 
 it("sends progress while a reset waits for the relaunched app", async () => {
   const witness = await witnessed(14);
@@ -867,7 +980,7 @@ it("sends progress while a reset waits for the relaunched app", async () => {
   );
   expect(reset.isError, JSON.stringify(reset)).not.toBe(true);
   expect(progress.length).toBeGreaterThan(0);
-}, 30_000);
+});
 
 /** The shipped timing scaled down a tenfold: a read every 50 ms, a 300 ms window, a 1.5 s bound. */
 const SETTLE: SettleTiming = { intervalMs: 50, windowMs: 300, boundMs: 1500 };

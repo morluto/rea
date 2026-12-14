@@ -1,7 +1,21 @@
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
+import { unescapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isNameLikeKey } from "./attributeRank.js";
 import { isXmlElement, resolvePointer } from "./viewPointer.js";
 import { selectorOf } from "./viewSelector.js";
+
+/** Keep entries that have no strict ancestor in the same list. */
+export const outermostBy = <Entry>(
+  entries: readonly Entry[],
+  pointerOf: (entry: Entry) => string,
+): Entry[] => {
+  const listed = new Set(entries.map(pointerOf));
+  return entries.filter(
+    (entry) =>
+      !slashPrefixes(pointerOf(entry)).some((part) => listed.has(part)),
+  );
+};
 
 /** Where a pointer steps into a list: the list, the member's segment and the rest of the pointer after it. */
 export interface ListStep {
@@ -32,35 +46,13 @@ export const listSteps = (pointer: string, positional = false): ListStep[] => {
 /** Whether a step's member is named as a field is, by a name-like attribute alone, as QElectroTech's `elementInformation[@name=label]`. */
 const namedAsField = ({ member }: ListStep) => {
   const [only, ...more] = (
-    selectorOf(member.replaceAll("~1", "/").replaceAll("~0", "~")) ?? []
+    selectorOf(unescapeJsonPointerToken(member)) ?? []
   ).filter(({ prefix }) => prefix !== "");
   return (
     only !== undefined &&
     more.length === 0 &&
     only.prefix === "@" &&
     isNameLikeKey(only.key)
-  );
-};
-
-/** Whether a like sibling of an outer step's member holds the field a step goes through, at the same path, as every component holds its `label`. */
-const sharedField = (
-  view: JsonValue | null,
-  step: ListStep,
-  outer: ListStep,
-) => {
-  const records = resolvePointer(view, outer.list, "xml");
-  const record = resolvePointer(view, `${outer.list}/${outer.member}`, "xml");
-  const inner = outer.rest.slice(0, outer.rest.length - step.rest.length);
-  return (
-    Array.isArray(records) &&
-    isXmlElement(record) &&
-    records.some(
-      (item) =>
-        item !== record &&
-        isXmlElement(item) &&
-        item.name === record.name &&
-        resolvePointer(item, `/${inner.join("/")}`, "xml") !== undefined,
-    )
   );
 };
 
@@ -75,7 +67,23 @@ export const recordOfField = (
   view: JsonValue | null,
   step: ListStep,
   outer: readonly ListStep[],
-): ListStep | undefined =>
-  namedAsField(step)
-    ? outer.find((candidate) => sharedField(view, step, candidate))
-    : undefined;
+): ListStep | undefined => {
+  if (!namedAsField(step)) return undefined;
+  return outer.find((candidate) => {
+    const records = resolvePointer(view, candidate.list, "xml");
+    const record = resolvePointer(
+      view,
+      `${candidate.list}/${candidate.member}`,
+      "xml",
+    );
+    if (!Array.isArray(records) || !isXmlElement(record)) return false;
+    const field = `/${candidate.rest.slice(0, candidate.rest.length - step.rest.length).join("/")}`;
+    return records.some(
+      (item) =>
+        item !== record &&
+        isXmlElement(item) &&
+        item.name === record.name &&
+        resolvePointer(item, field, "xml") !== undefined,
+    );
+  });
+};

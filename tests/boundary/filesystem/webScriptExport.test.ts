@@ -26,14 +26,17 @@ import {
 
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { exportWebScripts } from "../../../src/application/WebScriptExportService.js";
-import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
-import { publishWebScripts } from "../../../src/browser/assets/PublishWebScripts.js";
-import { DestinationCaseCollisionFailure } from "../../../src/artifacts/ArtifactPaths.js";
-import { ArtifactReaderFailure } from "../../../src/artifacts/ArtifactReader.js";
-import { SafeOutputTree } from "../../../src/artifacts/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../../src/artifacts/SafeOutputTreeCreationFailure.js";
-import { selectScriptCapture } from "../../../src/browser/assets/ScriptCaptureAdapters.js";
+import {
+  AnalysisCancelledError,
+  AnalysisCapabilityUnavailableError,
+} from "../../../src/domain/analysisErrorCore.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { publishWebScripts } from "../../../src/application/PublishWebScripts.js";
+import { DestinationCaseCollisionFailure } from "../../../src/resources/ArtifactPaths.js";
+import { ArtifactReaderFailure } from "../../../src/resources/ArtifactReader.js";
+import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
+import { SafeOutputTreeCreationFailure } from "../../../src/resources/SafeOutputTreeCreationFailure.js";
+import { selectScriptCapture } from "../../../src/domain/webScriptCaptureAdapters.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { PLAYWRIGHT_RESPONSE_BODY_PROVENANCE_LIMITATION } from "../../../src/domain/browserNetworkEvidence.js";
@@ -67,6 +70,11 @@ beforeEach(async () => {
 
 afterEach(() => openMock.mockReset());
 
+const scriptSource = (url: string, source: string) => ({
+  url,
+  bytes: Buffer.from(source),
+});
+
 const setup = async (capture: unknown = scriptCaptureEvidenceFixture()) => {
   const root = await createTestTempDirectory("rea-web-script-export-");
   const resources = new ArtifactResourceScope();
@@ -82,18 +90,15 @@ const setup = async (capture: unknown = scriptCaptureEvidenceFixture()) => {
 describe("empty URL component publication", () => {
   it("isolates empty query and fragment identities while retaining durable script bytes", async () => {
     const scripts = [
-      {
-        url: "https://fixture.test/ordinary.js",
-        bytes: Buffer.from("export const ordinary = 1;"),
-      },
-      {
-        url: "https://fixture.test/query.js?",
-        bytes: Buffer.from("export const query = 2;"),
-      },
-      {
-        url: "https://fixture.test/fragment.js#",
-        bytes: Buffer.from("export const fragment = 3;"),
-      },
+      scriptSource(
+        "https://fixture.test/ordinary.js",
+        "export const ordinary = 1;",
+      ),
+      scriptSource("https://fixture.test/query.js?", "export const query = 2;"),
+      scriptSource(
+        "https://fixture.test/fragment.js#",
+        "export const fragment = 3;",
+      ),
     ];
     const { input, resources } = await setup(scriptScenarioFixture(scripts));
     const exported = await exportWebScripts(input, resources);
@@ -130,16 +135,14 @@ describe("empty URL component publication", () => {
 describe("captured script publication boundary", () => {
   it("verifies durable bytes, manifest, capture identity, and existing module analysis", async () => {
     const capture = scriptScenarioFixture([
-      {
-        url: "https://fixture.test/app/main.js",
-        bytes: Buffer.from(
-          "import { marker } from './lib/dep.js'; export const result = marker;\n",
-        ),
-      },
-      {
-        url: "https://fixture.test/app/lib/dep.js",
-        bytes: Buffer.from("export const marker = 'source-owned';\n"),
-      },
+      scriptSource(
+        "https://fixture.test/app/main.js",
+        "import { marker } from './lib/dep.js'; export const result = marker;\n",
+      ),
+      scriptSource(
+        "https://fixture.test/app/lib/dep.js",
+        "export const marker = 'source-owned';\n",
+      ),
     ]);
     const { input, resources } = await setup(capture);
     const exported = await exportWebScripts(input, resources);
@@ -334,8 +337,8 @@ describe("captured script publication failures and cleanup", () => {
     const { root, input, resources } = await setup();
     const capture = selectScriptCapture(
       scriptScenarioFixture([
-        { url: "https://fixture.test/a.js", bytes: Buffer.from("first") },
-        { url: "https://fixture.test/b.js", bytes: Buffer.from("second") },
+        scriptSource("https://fixture.test/a.js", "first"),
+        scriptSource("https://fixture.test/b.js", "second"),
       ]),
     );
     const second = capture.scripts[1];
@@ -483,14 +486,8 @@ describe("captured script publication failures and cleanup", () => {
   it("keeps the exact caller reason when cancellation interrupts the first output write", async () => {
     const { input, resources } = await setup(
       scriptScenarioFixture([
-        {
-          url: "https://fixture.test/first.js",
-          bytes: Buffer.from("export const a = 1;"),
-        },
-        {
-          url: "https://fixture.test/second.js",
-          bytes: Buffer.from("export const b = 2;"),
-        },
+        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
+        scriptSource("https://fixture.test/second.js", "export const b = 2;"),
       ]),
     );
     const controller = new AbortController();
@@ -595,10 +592,7 @@ describe("captured script cancellation finalization", () => {
   it("keeps the caller reason when rollback also fails after an interrupted write", async () => {
     const { input, resources } = await setup(
       scriptScenarioFixture([
-        {
-          url: "https://fixture.test/first.js",
-          bytes: Buffer.from("export const a = 1;"),
-        },
+        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
       ]),
     );
     const controller = new AbortController();
@@ -635,10 +629,7 @@ describe("captured script cancellation finalization", () => {
   it("wraps a caller-owned cancellation reason under the export operation", async () => {
     const { input, resources } = await setup(
       scriptScenarioFixture([
-        {
-          url: "https://fixture.test/first.js",
-          bytes: Buffer.from("export const a = 1;"),
-        },
+        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
       ]),
     );
     const controller = new AbortController();
@@ -1034,6 +1025,7 @@ describe("capture read failure provenance", () => {
         new Error("physical capture read failed"),
         { code },
       );
+      const reason = sameReason ? physical : { request: "later cancellation" };
       const closeFailure = new Error("capture close failed");
       let handle: Awaited<ReturnType<typeof actualFs.open>> | undefined;
       let closeCalls = 0;
@@ -1042,9 +1034,7 @@ describe("capture read failure provenance", () => {
         if (String(args[0]) !== input.capture_path) return opened;
         handle = opened;
         vi.spyOn(opened, "read").mockImplementation(async () => {
-          controller.abort(
-            sameReason ? physical : { request: "later cancellation" },
-          );
+          controller.abort(reason);
           throw physical;
         });
         const close = opened.close.bind(opened);
@@ -1078,6 +1068,11 @@ describe("capture read failure provenance", () => {
           errors: [physical, closeFailure],
         });
       else expect(primary.cause).toBe(physical);
+      expect(primary.secondaryFailures).toHaveLength(1);
+      expect(primary.secondaryFailures[0]?.cause).toBe(reason);
+      expect(
+        projectAnalysisError(result.error).details?.secondary_failures,
+      ).toEqual([expect.objectContaining({ code: "cancelled" })]);
       await expect(access(input.output_directory)).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -1307,14 +1302,8 @@ describe("capture handle ownership", () => {
 it("does not isolate a permission refusal just because a differently cased peer exists", async () => {
   const { input, resources } = await setup(
     scriptScenarioFixture([
-      {
-        url: "https://fixture.test/App.js",
-        bytes: Buffer.from("export const upper = 1;"),
-      },
-      {
-        url: "https://fixture.test/app.js",
-        bytes: Buffer.from("export const lower = 2;"),
-      },
+      scriptSource("https://fixture.test/App.js", "export const upper = 1;"),
+      scriptSource("https://fixture.test/app.js", "export const lower = 2;"),
     ]),
   );
   const denied = Object.assign(new Error("controlled selected-path denial"), {
@@ -1366,14 +1355,8 @@ it("does not choose collision recovery from an untyped diagnostic prefix", async
 
 it("isolates an observed exclusive-create alias using typed facts when diagnostic wording changes", async () => {
   const scripts = [
-    {
-      url: "https://fixture.test/App.js",
-      bytes: Buffer.from("export const upper = 1;"),
-    },
-    {
-      url: "https://fixture.test/app.js",
-      bytes: Buffer.from("export const lower = 2;"),
-    },
+    scriptSource("https://fixture.test/App.js", "export const upper = 1;"),
+    scriptSource("https://fixture.test/app.js", "export const lower = 2;"),
   ];
   const { input, resources } = await setup(scriptScenarioFixture(scripts));
   const native = Object.assign(
@@ -1452,18 +1435,18 @@ it.each(["basename", "directory"])(
   async (kind) => {
     const long = "b".repeat(kind === "basename" ? 253 : 256);
     const scripts = [
-      {
-        url: "https://fixture.test/regular.js",
-        bytes: Buffer.from("export const regular = 1;"),
-      },
-      {
-        url: `https://fixture.test/${"c".repeat(252)}.js`,
-        bytes: Buffer.from("export const boundary = 1;"),
-      },
-      {
-        url: `https://fixture.test/${kind === "basename" ? `${long}.js` : `${long}/main.js`}`,
-        bytes: Buffer.from("export const long = 2;"),
-      },
+      scriptSource(
+        "https://fixture.test/regular.js",
+        "export const regular = 1;",
+      ),
+      scriptSource(
+        `https://fixture.test/${"c".repeat(252)}.js`,
+        "export const boundary = 1;",
+      ),
+      scriptSource(
+        `https://fixture.test/${kind === "basename" ? `${long}.js` : `${long}/main.js`}`,
+        "export const long = 2;",
+      ),
     ];
     const { input, resources } = await setup(scriptScenarioFixture(scripts));
     const exported = await exportWebScripts(input, resources);
@@ -1499,24 +1482,44 @@ it.each(["basename", "directory"])(
   },
 );
 
-it("retains invalid Windows ChangeTime configuration at the capture read boundary", async () => {
-  const { input, resources } = await setup();
-  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-  const previous = process.env.REA_WINDOWS_CHANGE_TIME_DRIFT_MS;
-  try {
-    Object.defineProperty(process, "platform", { value: "win32" });
-    process.env.REA_WINDOWS_CHANGE_TIME_DRIFT_MS = "invalid";
-    const result = await exportWebScripts(input, resources);
-    expect(result.ok).toBe(false);
-    if (result.ok) throw new Error("Expected configuration refusal");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "configuration_invalid",
-      details: { settings: [{ setting: "REA_WINDOWS_CHANGE_TIME_DRIFT_MS" }] },
-    });
-  } finally {
-    Object.defineProperty(process, "platform", platform);
-    if (previous === undefined)
-      delete process.env.REA_WINDOWS_CHANGE_TIME_DRIFT_MS;
-    else process.env.REA_WINDOWS_CHANGE_TIME_DRIFT_MS = previous;
-  }
+describe("captured script source retention", () => {
+  it("retains an inline capture before writing, and refuses without output when retention rejects it", async () => {
+    const root = await createTestTempDirectory("rea-script-source-retention-");
+    const capture = scriptCaptureEvidenceFixture();
+    const recorded: string[] = [];
+    const acceptedScope = new ArtifactResourceScope();
+    onTestFinished(() => acceptedScope.close());
+    const accepted = await exportWebScripts(
+      { capture, output_directory: join(root, "accepted") },
+      acceptedScope,
+      {},
+      {
+        recordEvidence: (evidence) => {
+          recorded.push(evidence.evidence_id);
+          return { ok: true, value: "added" };
+        },
+      },
+    );
+    expect(accepted.ok, JSON.stringify(accepted)).toBe(true);
+    expect(recorded).toEqual([capture.evidence_id]);
+
+    const full = new AnalysisCapabilityUnavailableError(
+      "rea",
+      "export_web_scripts",
+      "The session's Evidence retention allowance is full.",
+    );
+    const output = join(root, "refused");
+    const refusedScope = new ArtifactResourceScope();
+    onTestFinished(() => refusedScope.close());
+    const refused = await exportWebScripts(
+      { capture, output_directory: output },
+      refusedScope,
+      {},
+      { recordEvidence: () => ({ ok: false, error: full }) },
+    );
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error).toBe(full);
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  });
 });

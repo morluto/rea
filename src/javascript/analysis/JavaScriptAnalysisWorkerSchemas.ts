@@ -11,6 +11,7 @@ import {
   javaScriptSemanticEvidenceContextSchema,
 } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import { z } from "zod";
+import { knownCoverageStatusSchema } from "../../domain/coverage.js";
 import { digestSchema } from "../../domain/digests.js";
 import type { JavaScriptStaticAnalysis } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import { javaScriptRouteSourceFactsSchema } from "../../domain/javascript/javascriptRouteFacts.js";
@@ -32,6 +33,68 @@ const findingContext = {
   module_runtime: z.string().optional(),
   location: range,
 };
+const sdkHttpMethodSchema = z.enum([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+const sdkBindingEvidenceSchema = z.strictObject({
+  state: z.enum(["observed", "inferred"]),
+  basis: z.enum([
+    "client-factory-binding",
+    "imported-client-binding",
+    "sdk-call-shape",
+    "bundle-corroborated-receiver",
+  ]),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+  resolved_source: z.string().exactOptional(),
+  origin_source: z.enum(["literal-factory", "bundle-literal", "unknown"]),
+});
+const sdkClientSummarySchema = z.strictObject({
+  profile: z.string(),
+  origins: strings,
+  exported_clients: z.array(
+    z.strictObject({
+      export_name: z.string(),
+      binding_id: z.string().exactOptional(),
+      origin: z.string().nullable(),
+      base_url: z.string().nullable().exactOptional(),
+    }),
+  ),
+  reexported_clients: z
+    .array(
+      z.strictObject({
+        export_name: z.string(),
+        source_specifier: z.string(),
+        source_name: z.string(),
+      }),
+    )
+    .exactOptional(),
+  local_exports: strings.exactOptional(),
+  marker_export_candidates: strings.exactOptional(),
+  wildcard_reexports: strings.exactOptional(),
+  has_sdk_marker: z.boolean(),
+});
+const sdkDeferredCallSchema = z.strictObject({
+  module_key: z.string().nullable(),
+  module_runtime: z.string().exactOptional(),
+  location: range,
+  profile: z.string(),
+  value: z.string(),
+  mechanism: z.string(),
+  method: sdkHttpMethodSchema.exactOptional(),
+  target_name: z.string(),
+  argument_keys: strings.exactOptional(),
+  receiver: z.string().exactOptional(),
+  import_specifier: z.string().exactOptional(),
+  imported_name: z.string().exactOptional(),
+});
 const electronFindingContext = {
   ...findingContext,
   loader_authority: z.literal("candidate").exactOptional(),
@@ -76,6 +139,7 @@ const locatedHandler = {
     "dynamic-expression",
   ]),
   handler_location: range,
+  handler_source_sha256: digestSchema.exactOptional(),
 };
 const ipcReceiver = z
   .strictObject({
@@ -93,6 +157,7 @@ const ipcChannel = <Shape extends z.ZodRawShape>(shape: Shape) =>
       ...shape,
       channel: z.string(),
       channel_expression: z.null(),
+      channel_basis: z.literal("static-value").exactOptional(),
     }),
     z.strictObject({
       ...electronFindingContext,
@@ -372,6 +437,7 @@ const referenceShape = {
   loader: z
     .enum(["commonjs-loader", "factory-loader", "create-require"])
     .exactOptional(),
+  path_base: z.literal("source-directory").exactOptional(),
   kind: z.enum([
     "static-import",
     "dynamic-import",
@@ -384,8 +450,8 @@ const referenceShape = {
 /** Exact producer facts recoverable before a later semantic worker failure. */
 export const javaScriptWorkerStaticAnalysisSchema = z
   .strictObject({
-    parse_status: z.enum(["complete", "partial", "failed"]),
-    analysis_coverage: javaScriptStaticCoverageSchema.exactOptional(),
+    parse_status: z.enum([...knownCoverageStatusSchema.options, "failed"]),
+    analysis_coverage: javaScriptStaticCoverageSchema,
     routes: javaScriptRouteSourceFactsSchema.exactOptional(),
     parse_error_count: count,
     visited_ast_nodes: count,
@@ -415,6 +481,11 @@ export const javaScriptWorkerStaticAnalysisSchema = z
         mechanism: z.string(),
         interpretation: z.literal("candidate").exactOptional(),
         resolution: z.literal("partial").exactOptional(),
+        method: sdkHttpMethodSchema.exactOptional(),
+        sdk_profile: z.string().exactOptional(),
+        target_name: z.string().exactOptional(),
+        argument_keys: strings.exactOptional(),
+        binding_evidence: sdkBindingEvidenceSchema.exactOptional(),
       }),
     ),
     storage: z.array(
@@ -475,7 +546,10 @@ export const javaScriptWorkerStaticAnalysisSchema = z
       z.strictObject({ declared_url: z.string(), location: range }),
     ),
     vendors: strings,
+    sdk_clients: z.array(sdkClientSummarySchema).exactOptional(),
+    deferred_sdk_calls: z.array(sdkDeferredCallSchema).exactOptional(),
     electron,
+    loaderCondition: z.string().min(1).exactOptional(),
     limitations: strings,
   })
   .transform((analysis) => ({
@@ -682,21 +756,28 @@ const definitionKind = z.enum([
   "catch",
   "assignment",
 ]);
-const scope = z.strictObject({
-  scopeId: z.string(),
-  parentScopeId: z.string().nullable(),
-  kind: z.enum([
-    "program",
-    "function",
-    "block",
-    "static-block",
-    "class",
-    "catch",
-  ]),
-  location: range,
-  bindingsComplete: z.boolean(),
-  bindingIds: strings,
-});
+const scope = z
+  .strictObject({
+    scopeId: z.string(),
+    parentScopeId: z.string().nullable(),
+    namespaceExportScopeId: z.string().optional(),
+    kind: z.enum([
+      "program",
+      "function",
+      "block",
+      "static-block",
+      "class",
+      "catch",
+      "namespace",
+    ]),
+    location: range,
+    bindingsComplete: z.boolean(),
+    bindingIds: strings,
+  })
+  .transform(({ namespaceExportScopeId, ...rest }) => ({
+    ...rest,
+    ...(namespaceExportScopeId === undefined ? {} : { namespaceExportScopeId }),
+  }));
 const binding = z
   .strictObject({
     bindingId: z.string(),
@@ -734,7 +815,7 @@ const callable = z.strictObject({
   ),
   returnCoverage: z.strictObject({
     retainedCount: count,
-    status: z.enum(["complete", "partial"]),
+    status: knownCoverageStatusSchema,
     omittedCount: z.union([z.literal(0), z.null()]),
   }),
 });
@@ -756,6 +837,7 @@ export const javaScriptWorkerGraphRecordSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("unknown"),
     value: javaScriptSemanticUnknownSchema,
+    occurrences: z.int().min(2).exactOptional(),
   }),
   z.strictObject({
     kind: z.literal("fingerprint"),

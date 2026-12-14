@@ -11,18 +11,8 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
-
-const capturedSource = `
-  fetch("/api/orders");
-  navigator.modelContext.registerTool({
-    name: "search_orders",
-    description: "Search orders",
-    inputSchema: {
-      type: "object",
-      properties: { query: { type: "string" } }
-    }
-  });
-`;
+import { webBundleContainmentSource } from "../../fixtures/webBundleAnalysis.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 const browsers: Array<{ close(): Promise<unknown> }> = [];
@@ -34,10 +24,7 @@ afterEach(async () => {
 
 it("retains timeout Evidence and recovers on the same MCP server", async () => {
   const browser = await startFakeCdpBrowser({
-    commandResult: ({ method }) =>
-      method === "Debugger.getScriptSource"
-        ? { scriptSource: capturedSource }
-        : undefined,
+    scriptSource: webBundleContainmentSource,
   });
   browsers.push(browser);
   const session = createTestBinarySession(() => ({
@@ -54,10 +41,13 @@ it("retains timeout Evidence and recovers on the same MCP server", async () => {
       }),
     },
   );
-  const client = new Client({
-    name: "web-bundle-containment-test",
-    version: "1",
-  });
+  const client = new Client(
+    {
+      name: "web-bundle-containment-test",
+      version: "1",
+    },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   resources.push(client, server, session);
@@ -157,4 +147,4 @@ it("retains timeout Evidence and recovers on the same MCP server", async () => {
   });
   await client.ping();
   expect(browser.activeConnectionCount()).toBe(0);
-}, 60_000);
+});

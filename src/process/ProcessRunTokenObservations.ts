@@ -1,3 +1,5 @@
+import { PackagedDarwinHelperError } from "./packagedDarwinHelper.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { DarwinProcessOwnershipInspectionError } from "./DarwinProcessRunTokenReader.js";
 import {
   assertProcessOwnershipInspectionActive,
@@ -9,6 +11,19 @@ import type {
   ProcessTableEntry,
 } from "./ProcessOwnership.js";
 import { liveProcesses } from "./ProcessOwnershipProcessTree.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+
+/** Native preparation transfers its typed helper owner instead of an unavailable row. */
+export const rethrowInspectionFailure = (cause: unknown): void => {
+  // Failure to launch the shared helper is not a per-process unreadable row.
+  if (cause instanceof PackagedDarwinHelperError) throw cause;
+  if (
+    cause instanceof DarwinProcessOwnershipInspectionError &&
+    (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
+  )
+    throw cause;
+  rethrowProcessOwnershipInspectionFailure(cause);
+};
 
 /** Structured native token availability, distinct from failed reads and caller cancellation. */
 export class ProcessRunTokenReadError extends Error {
@@ -22,9 +37,6 @@ export class ProcessRunTokenReadError extends Error {
     this.name = "ProcessRunTokenReadError";
   }
 }
-
-const errorMessage = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
 
 /** Only a variable observed on this process supplies its run token. */
 export const processRunIdFromEnvironment = (
@@ -52,18 +64,8 @@ export const readProcessRunToken = async (
       runId: processRunIdFromEnvironment(environment),
     };
   } catch (cause: unknown) {
-    if (
-      cause instanceof DarwinProcessOwnershipInspectionError &&
-      (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
-    )
-      throw cause;
-    rethrowProcessOwnershipInspectionFailure(cause);
-    const code =
-      cause instanceof Error &&
-      "code" in cause &&
-      typeof cause.code === "string"
-        ? cause.code
-        : undefined;
+    rethrowInspectionFailure(cause);
+    const code = systemCodeFromError(cause);
     return {
       state: "unavailable",
       ...(code === undefined ? {} : { code }),
@@ -92,12 +94,7 @@ export async function* readProcessRunTokens(
           ? await host.runTokens(processes)
           : await host.runTokens(processes, signal);
     } catch (cause: unknown) {
-      if (
-        cause instanceof DarwinProcessOwnershipInspectionError &&
-        (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
-      )
-        throw cause;
-      rethrowProcessOwnershipInspectionFailure(cause);
+      rethrowInspectionFailure(cause);
       batchFailure = errorMessage(cause);
     }
   }

@@ -7,10 +7,9 @@ import {
   READER_RUNNER_SLACK_S,
   readerTimeout,
 } from "../../domain/desktop/appTaskReaders.js";
-import { BUILD_REA_TIMEOUT_S } from "../../desktop/BuildComputerController.js";
 import { BuildComputerLongRuns } from "../../desktop/BuildComputerLongRuns.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import { cancelledBy, carriedReason } from "../../domain/analysisErrorCore.js";
 import type { desktopTaskSchema } from "../../domain/desktop/appTask.js";
 import { counted } from "../../domain/desktop/appExportUnowned.js";
 import { END_CHECKPOINT } from "../../domain/desktop/buildCapture.js";
@@ -20,25 +19,21 @@ import {
   type BuildConsent,
 } from "../../domain/desktop/appWithheld.js";
 import {
-  gzipInside,
-  isUncheckedGzip,
-  MAX_GUNZIPPED_BYTES,
   redactSecrets,
   redactSecretsInJson,
-  secretsIn,
   type KnownSecret,
 } from "../../domain/desktop/buildSecrets.js";
 import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvComputerHelper.js";
+import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
 import {
+  BUILD_REA_TIMEOUT_S,
   fetchHomeFolder,
-  type ControlledComputer,
 } from "../../desktop/BuildComputerController.js";
+import type { ControlledComputer } from "../../ports/BuildComputerControl.js";
 import {
   adapterError,
   ENDS,
-  errorText,
   readOutput,
   refused,
   reportedFailure,
@@ -46,11 +41,18 @@ import {
   WORK,
 } from "./DesktopBuildCommands.js";
 import {
+  scanSeedFile,
+  uncheckedSeedText,
+  type UncheckedSeed,
+} from "./DesktopSeedSecretScan.js";
+import {
   planOutputTree,
   writeOutputTree,
   desktopOutputFailure,
   type DesktopOutputCompletion,
 } from "./DesktopOutputTree.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
+import { artifactReadCancelledBy } from "../../resources/index.js";
 
 const EXPORT = "export_build_environment";
 const exportResultSchema = z.looseObject({
@@ -118,32 +120,18 @@ interface BundleGuard {
   readonly secrets: readonly KnownSecret[];
 }
 
-/** Why a fetched file is held back: known secrets or an unchecked gzip. */
-const heldBack = (
-  file: { readonly path: string; readonly bytes: Buffer },
-  guard: BundleGuard,
-) => {
-  // A gzip file is decompressed once for the secret checks.
-  const inner = guard.secrets.length === 0 ? undefined : gzipInside(file.bytes);
-  return {
-    handles: [
-      ...new Set([
-        ...secretsIn(Buffer.from(file.path), guard.secrets),
-        ...secretsIn(file.bytes, guard.secrets, inner),
-      ]),
-    ],
-    unchecked: guard.secrets.length > 0 && isUncheckedGzip(file.bytes, inner),
-  };
-};
-
-/** The refusal of gzip files too large for REA to check for known secrets. */
+/** The refusal of a seed file the secret scan could not read. */
 const uncheckedRefusal = (
-  holding: readonly { readonly path: string }[],
+  holding: readonly {
+    readonly path: string;
+    readonly unchecked: UncheckedSeed;
+  }[],
   directory: string,
+  secrets: readonly KnownSecret[],
 ) =>
   refused(
     EXPORT,
-    `REA could not check inside ${counted(holding.map(({ path }) => path))}: each is a gzip file that expands past ${String(MAX_GUNZIPPED_BYTES / 1024 / 1024)} MiB, the most REA decompresses to look for known secrets, so REA wrote none of the bundle to ${directory}.`,
+    uncheckedSeedText(holding, directory, secrets),
     "Keep each such file out of the seed: delete it in the app before marking seed, or capture again on a new build computer without it, then export again.",
   );
 
@@ -184,7 +172,7 @@ const writeBundle = async (
   const holding: {
     path: string;
     handles: string[];
-    unchecked: boolean;
+    unchecked?: UncheckedSeed;
   }[] = [];
   const completion = await writeOutputTree(
     await planOutputTree(directory, { operation: EXPORT, field: "directory" }),
@@ -195,9 +183,15 @@ const writeBundle = async (
         {
           file: async (file) => {
             // Keep back known secrets and files REA could not check.
-            const held = heldBack(file, guard);
-            if (held.handles.length > 0 || held.unchecked) {
-              holding.push({ path: file.path, ...held });
+            const held = await scanSeedFile(file, guard.secrets, signal);
+            if (held.handles.length > 0 || held.unchecked !== undefined) {
+              holding.push({
+                path: file.path,
+                handles: [...held.handles],
+                ...(held.unchecked === undefined
+                  ? {}
+                  : { unchecked: held.unchecked }),
+              });
               return;
             }
             await tree.write(
@@ -213,8 +207,13 @@ const writeBundle = async (
       const secret = holding.filter(({ handles }) => handles.length > 0);
       if (secret.length > 0)
         throw secretsRefusal(secret, guard.secrets, directory);
-      const unchecked = holding.filter((held) => held.unchecked);
-      if (unchecked.length > 0) throw uncheckedRefusal(unchecked, directory);
+      const unchecked = holding.flatMap((held) =>
+        held.unchecked === undefined
+          ? []
+          : [{ path: held.path, unchecked: held.unchecked }],
+      );
+      if (unchecked.length > 0)
+        throw uncheckedRefusal(unchecked, directory, guard.secrets);
     },
     { operation: EXPORT, field: "directory" },
     signal,
@@ -372,6 +371,13 @@ export const exportBuild = async (
       }
     | undefined;
   try {
+    // Admit the host folder by the rule the bundle is written under before
+    // running anything in the computer, so an unusable folder is refused
+    // before the in-computer export runs rather than when its bundle returns.
+    await planOutputTree(request.directory, {
+      operation: EXPORT,
+      field: "directory",
+    });
     const argv = [
       "export-desktop-application",
       `${folder}/capture`,
@@ -474,11 +480,12 @@ export const exportBuild = async (
     const failure =
       cause instanceof AnalysisError
         ? cause
-        : signal.aborted && cause === signal.reason
-          ? new AnalysisCancelledError(EXPORT, { cause })
+        : signal.aborted &&
+            (cause === signal.reason || artifactReadCancelledBy(cause, signal))
+          ? cancelledBy(EXPORT, carriedReason(signal.reason))
           : adapterError(
               EXPORT,
-              redactSecrets(errorText(cause), capture.secrets),
+              redactSecrets(errorMessage(cause), capture.secrets),
               cause,
             );
     if (published !== undefined)

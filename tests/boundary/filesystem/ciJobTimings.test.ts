@@ -3,6 +3,8 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
+import { parse } from "yaml";
+import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -14,12 +16,20 @@ const reporter = fileURLToPath(
   new URL("../../../scripts/ci/job-timings.mjs", import.meta.url),
 );
 
+const attempt = { run_id: 42, run_attempt: 2 };
+
+const completedJobFixture = (name: string, details: Record<string, unknown>) =>
+  createFixture([
+    { jobs: [{ ...attempt, name, status: "completed", ...details }] },
+  ]);
+
 it("merges paginated jobs, reports elapsed metrics, and preserves raw responses", async () => {
   const fixture = await createFixture([
     {
       total_count: 4,
       jobs: [
         {
+          ...attempt,
           name: "Build package",
           workflow_name: "CI",
           status: "completed",
@@ -46,6 +56,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
       total_count: 4,
       jobs: [
         {
+          ...attempt,
           name: "Queued lane",
           status: "queued",
           created_at: "2026-10-13T00:00:00Z",
@@ -54,6 +65,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
           steps: [],
         },
         {
+          ...attempt,
           name: "Running lane",
           status: "in_progress",
           created_at: "2026-10-13T00:00:00Z",
@@ -68,6 +80,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
           ],
         },
         {
+          ...attempt,
           name: "Skipped lane",
           status: "completed",
           conclusion: "skipped",
@@ -147,21 +160,109 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
   ]);
 });
 
-it("marks invalid and out-of-order timestamps unknown instead of emitting negative durations", async () => {
-  const fixture = await createFixture([
-    {
-      jobs: [
-        {
-          name: "Invalid dates",
-          status: "completed",
-          created_at: "not-a-date",
-          started_at: "2026-10-13T00:00:10Z",
-          completed_at: "2026-10-13T00:00:05Z",
-          steps: [],
-        },
-      ],
-    },
+const workflowSteps = z.object({
+  jobs: z.record(
+    z.string(),
+    z.object({
+      steps: z
+        .array(
+          z.object({
+            name: z.string().optional(),
+            uses: z.string().optional(),
+          }),
+        )
+        .optional(),
+    }),
+  ),
+});
+
+it.each(["ci.yml", "release.yml"])(
+  "counts artifact actions from %s under their jobs API names",
+  async (filename) => {
+    const { jobs } = workflowSteps.parse(
+      parse(
+        await readFile(
+          new URL(`../../../.github/workflows/${filename}`, import.meta.url),
+          "utf8",
+        ),
+      ),
+    );
+    const steps = Object.values(jobs).flatMap(({ steps }) => steps ?? []);
+    const namesFor = (action: string) =>
+      steps
+        .filter(({ uses }) => uses?.startsWith(`actions/${action}-artifact@`))
+        .map(({ name, uses }) => name ?? `Run ${uses}`);
+    const uploads = namesFor("upload");
+    const downloads = namesFor("download");
+    expect(uploads.length + downloads.length).toBeGreaterThan(0);
+    const fixture = await completedJobFixture(filename, {
+      steps: [...uploads, ...downloads, "Cache npm package downloads"].map(
+        (name) => ({
+          name,
+          started_at: "2026-10-13T00:00:00Z",
+          completed_at: "2026-10-13T00:00:01Z",
+        }),
+      ),
+    });
+    await runReporter(fixture);
+    const report = JSON.parse(
+      await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+    );
+    expect(report.stepCosts).toMatchObject({
+      artifactUpload: uploads.map((name) => ({
+        name,
+        duration: { seconds: 1 },
+      })),
+      artifactDownload: downloads.map((name) => ({
+        name,
+        duration: { seconds: 1 },
+      })),
+    });
+  },
+);
+
+it("excludes skipped artifact steps even when GitHub supplies timestamps", async () => {
+  const at = "2026-10-13T00:00:10Z";
+  const fixture = await completedJobFixture("Portable tests", {
+    conclusion: "failure",
+    steps: [
+      {
+        name: "Publish successful timing history",
+        conclusion: "skipped",
+        started_at: at,
+        completed_at: at,
+      },
+      {
+        name: "Upload reports artifact",
+        conclusion: "success",
+        started_at: at,
+        completed_at: "2026-10-13T00:00:11Z",
+      },
+    ],
+  });
+  await runReporter(fixture);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.jobs[0].steps[0]).toMatchObject({
+    name: "Publish successful timing history",
+    duration: { seconds: null, reason: "step was skipped" },
+  });
+  expect(report.stepCosts.artifactUpload).toEqual([
+    expect.objectContaining({
+      name: "Upload reports artifact",
+      duration: { seconds: 1, reason: null },
+    }),
   ]);
+});
+
+it("marks invalid and out-of-order timestamps unknown instead of emitting negative durations", async () => {
+  const fixture = await completedJobFixture("Invalid dates", {
+    created_at: "not-a-date",
+    started_at: "2026-10-13T00:00:10Z",
+    completed_at: "2026-10-13T00:00:05Z",
+    steps: [],
+  });
   await runReporter(fixture);
   const report = JSON.parse(
     await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
@@ -184,13 +285,93 @@ it("marks invalid and out-of-order timestamps unknown instead of emitting negati
 
 it("fails on malformed pages or a failed GitHub API request", async () => {
   const malformed = await createFixture([{ jobs: "not-an-array" }]);
-  await expect(runReporter(malformed)).rejects.toThrow();
+  await expect(runReporter(malformed)).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      "GitHub jobs API page must contain a jobs array",
+    ),
+  });
   await expect(
     readFile(join(malformed.outputDirectory, "jobs.json"), "utf8"),
   ).resolves.toBe(malformed.raw);
 
   const failedApi = await createFixture([], { exitCode: 1 });
-  await expect(runReporter(failedApi)).rejects.toThrow();
+  await mkdir(failedApi.outputDirectory, { recursive: true });
+  const oldRaw = join(failedApi.outputDirectory, "jobs.json");
+  await writeFile(oldRaw, '{"prior":true}');
+  await expect(runReporter(failedApi)).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      "CI timing telemetry failed: Command failed: gh api",
+    ),
+  });
+  await expect(readFile(oldRaw, "utf8")).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it.each([
+  [
+    "jobs from a different run",
+    "belongs to a different workflow run or attempt",
+    [
+      {
+        jobs: [
+          { run_id: 43, run_attempt: 2, name: "test", status: "completed" },
+        ],
+      },
+    ],
+  ],
+  [
+    "jobs from a different attempt",
+    "belongs to a different workflow run or attempt",
+    [
+      {
+        jobs: [
+          { run_id: 42, run_attempt: 1, name: "test", status: "completed" },
+        ],
+      },
+    ],
+  ],
+  [
+    "incomplete jobs",
+    "total_count does not match",
+    [
+      {
+        total_count: 2,
+        jobs: [{ ...attempt, id: 1, name: "test", status: "completed" }],
+      },
+    ],
+  ],
+  [
+    "duplicate jobs",
+    "duplicate job IDs",
+    [
+      {
+        total_count: 2,
+        jobs: [{ ...attempt, id: 1, name: "test", status: "completed" }],
+      },
+      {
+        total_count: 2,
+        jobs: [{ ...attempt, id: 1, name: "test", status: "completed" }],
+      },
+    ],
+  ],
+])("keeps raw timing evidence and refuses %s", async (_label, error, pages) => {
+  const fixture = await createFixture(pages);
+  await mkdir(fixture.outputDirectory, { recursive: true });
+  const report = join(fixture.outputDirectory, "report.json");
+  await writeFile(report, '{"prior":true}');
+  await expect(runReporter(fixture)).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(error),
+  });
+  await expect(readFile(report, "utf8")).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  await expect(
+    readFile(join(fixture.outputDirectory, "jobs.json"), "utf8"),
+  ).resolves.toBe(fixture.raw);
 });
 
 async function createFixture(

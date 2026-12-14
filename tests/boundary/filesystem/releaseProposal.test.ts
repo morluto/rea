@@ -20,10 +20,12 @@ import {
   releaseProposalSearchDepth,
 } from "../../../scripts/lib/release-proposal.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
 let upstream: typeof import("release-please");
+let githubApi: typeof import("release-please/build/src/github-api.js");
 let githubRuntime: typeof import("release-please/build/src/github.js");
 const baseline = "a".repeat(40);
 const latest = "b".repeat(40);
@@ -35,6 +37,20 @@ const silent = {
   trace() {},
 };
 
+const createFixtureGitHub = (
+  fetch: (
+    input: string,
+    options: { method?: string; body?: string },
+  ) => Promise<Response>,
+) =>
+  upstream.GitHub.create({
+    owner: "fixture",
+    repo: "rea",
+    defaultBranch: "main",
+    logger: silent,
+    fetch,
+  });
+
 it("reports an HTTP status when a release proposal error has no message", () => {
   const failure = Object.assign(new Error(""), {
     name: "HttpError",
@@ -45,12 +61,28 @@ it("reports an HTTP status when a release proposal error has no message", () => 
   expect(describeReleaseProposalError(new Error("broken"))).toBe("broken");
 });
 
+it("reports a gateway error without logging the HTML response page", () => {
+  const failure = Object.assign(
+    new Error("<!DOCTYPE html>\n<html><title>Unicorn!</title></html>"),
+    {
+      status: 504,
+    },
+  );
+  expect(describeReleaseProposalError(failure)).toBe(
+    "GitHub returned an HTML error response (HTTP 504)",
+  );
+});
+
 beforeAll(async () => {
   upstream = await import("release-please");
+  githubApi = require("release-please/build/src/github-api.js");
   githubRuntime = require("release-please/build/src/github.js");
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+const spyOnReleaseSleep = () =>
+  vi.spyOn(githubRuntime, "sleepInMs").mockResolvedValue(undefined);
 
 it("preserves the existing overflow notes if their replacement fails", async () => {
   const write = vi
@@ -70,9 +102,9 @@ it("preserves the existing overflow notes if their replacement fails", async () 
     createNewBranch,
     forkBranch,
     octokit: { repos: { getContent, createOrUpdateFileContents: write } },
-  } as unknown as Awaited<ReturnType<typeof upstream.GitHub.create>>;
+  } as unknown as InstanceType<typeof githubApi.GitHubApi>;
   const update = () =>
-    upstream.GitHub.prototype.createFileOnNewBranch.call(
+    githubApi.GitHubApi.prototype.createFileOnNewBranch.call(
       github,
       "release-notes.md",
       "Notes: café",
@@ -114,9 +146,9 @@ it("creates overflow notes on a new branch without requiring an existing file", 
         createOrUpdateFileContents: write,
       },
     },
-  } as unknown as Awaited<ReturnType<typeof upstream.GitHub.create>>;
+  } as unknown as InstanceType<typeof githubApi.GitHubApi>;
   await expect(
-    upstream.GitHub.prototype.createFileOnNewBranch.call(
+    githubApi.GitHubApi.prototype.createFileOnNewBranch.call(
       github,
       "release-notes.md",
       "Notes",
@@ -136,6 +168,116 @@ function respond(value: unknown, status = 200) {
     headers: { "content-type": "application/json" },
   });
 }
+
+it.each([true, false])(
+  "handles an HTTP 200 Git blob without content (recovers: %s)",
+  async (recovers) => {
+    const sleep = spyOnReleaseSleep();
+    const path = "CHANGELOG.md";
+    const contents = "# Changelog\n";
+    let reads = 0;
+    const github = await createFixtureGitHub(async (input, options) => {
+      const { pathname } = new URL(input);
+      expect(options.method).toBe("GET");
+      if (pathname === "/repos/fixture/rea/git/trees/main")
+        return respond({ tree: [{ path, sha: baseline, type: "blob" }] });
+      expect(pathname).toBe(`/repos/fixture/rea/git/blobs/${baseline}`);
+      reads += 1;
+      return respond({
+        sha: baseline,
+        encoding: "base64",
+        ...(recovers && reads > 1
+          ? { content: Buffer.from(contents).toString("base64") }
+          : {}),
+      });
+    });
+    const result = github.getFileContentsOnBranch(path, "main");
+    if (recovers)
+      await expect(result).resolves.toMatchObject({ parsedContent: contents });
+    else
+      await expect(result).rejects.toThrow(
+        "GitHub returned an incomplete Git blob for CHANGELOG.md on main",
+      );
+    expect(reads).toBe(recovers ? 2 : 3);
+    expect(sleep.mock.calls).toEqual(recovers ? [[1000]] : [[1000], [2000]]);
+  },
+);
+
+it.each([0, 12])(
+  "checks an empty Git blob response declaring size %s",
+  async (size) => {
+    const sleep = spyOnReleaseSleep();
+    let reads = 0;
+    const github = await createFixtureGitHub(async (input) => {
+      const { pathname } = new URL(input);
+      if (pathname === "/repos/fixture/rea/git/trees/main")
+        return respond({
+          tree: [{ path: "CHANGELOG.md", sha: baseline, type: "blob" }],
+        });
+      expect(pathname).toBe(`/repos/fixture/rea/git/blobs/${baseline}`);
+      reads += 1;
+      return respond({
+        sha: baseline,
+        encoding: "base64",
+        content: "",
+        size,
+      });
+    });
+    const result = github.getFileContentsOnBranch("CHANGELOG.md", "main");
+    if (size === 0) {
+      await expect(result).resolves.toMatchObject({ parsedContent: "" });
+      expect(reads).toBe(1);
+      expect(sleep).not.toHaveBeenCalled();
+    } else {
+      await expect(result).rejects.toThrow(
+        "GitHub returned an incomplete Git blob",
+      );
+      expect(reads).toBe(3);
+      expect(sleep.mock.calls).toEqual([[1000], [2000]]);
+    }
+  },
+);
+
+it.each([
+  { statuses: [504, 200], expectedReads: 2, status: null },
+  { statuses: [504, 504, 504], expectedReads: 3, status: 504 },
+  { statuses: [403], expectedReads: 1, status: 403 },
+])(
+  "retries release note reads with HTTP responses $statuses",
+  async ({ statuses, expectedReads, status }) => {
+    const sleep = spyOnReleaseSleep();
+    const branch = "proposal--release-notes";
+    const path = "release-notes.md";
+    const notes = "Existing release notes";
+    const reads: string[] = [];
+    const github = await createFixtureGitHub(async (input, options) => {
+      const { pathname } = new URL(input);
+      expect(options.method).toBe("GET");
+      if (pathname === `/repos/fixture/rea/git/trees/${branch}`) {
+        reads.push(pathname);
+        const responseStatus = statuses[reads.length - 1];
+        if (responseStatus !== 200) return respond({}, responseStatus);
+        return respond({ tree: [{ path, sha: baseline, type: "blob" }] });
+      }
+      expect(pathname).toBe(`/repos/fixture/rea/git/blobs/${baseline}`);
+      return respond({
+        sha: baseline,
+        content: Buffer.from(notes).toString("base64"),
+        encoding: "base64",
+      });
+    });
+    const result = github.getFileContentsOnBranch(path, branch);
+    if (status === null) {
+      await expect(result).resolves.toMatchObject({ parsedContent: notes });
+    } else {
+      await expect(result).rejects.toMatchObject({ status });
+    }
+    expect(reads).toHaveLength(expectedReads);
+    expect(sleep.mock.calls).toEqual(
+      [[1000], [2000]].slice(0, expectedReads - 1),
+    );
+  },
+);
 
 function associatedPullRequest(number = 42, mergeCommit = latest) {
   return {
@@ -168,6 +310,8 @@ type HistoryFailure = {
   cursor?: string;
   errors: { message: string; type?: string }[];
   status?: number;
+  html?: string;
+  disconnect?: boolean;
 };
 const internalError = {
   message:
@@ -305,98 +449,98 @@ async function releaseFixture({
   const releaseErrors = [...releaseFailures];
   const configuration = { ...defaultConfiguration, ...config };
   const entries = releaseFileEntries(configuration, releasedVersions);
-  const github = await upstream.GitHub.create({
-    owner: "fixture",
-    repo: "rea",
-    defaultBranch: "main",
-    logger: silent,
-    fetch: async (
-      input: string,
-      options: { method?: string; body?: string },
-    ) => {
-      const url = new URL(input);
-      requests.push({
-        method: options.method ?? "GET",
-        pathname: url.pathname,
+  const github = await createFixtureGitHub(async (input, options) => {
+    const url = new URL(input);
+    requests.push({
+      method: options.method ?? "GET",
+      pathname: url.pathname,
+    });
+    if (url.pathname === "/repos/fixture/rea/tags") return respond(tags);
+    if (url.pathname === "/repos/fixture/rea/releases/generate-notes") {
+      return respond({ body: "Generated release notes" });
+    }
+    if (url.pathname === "/graphql") {
+      const query = z
+        .object({
+          query: z.string(),
+          variables: z.object({
+            num: z.number(),
+            cursor: z.string().optional(),
+            includeFiles: z.boolean().optional(),
+          }),
+        })
+        .parse(JSON.parse(options.body ?? ""));
+      if (query.query.includes("query releases(")) {
+        const errors = releaseErrors.shift();
+        if (errors) return respond({ errors });
+        return respond(releasePage(releases));
+      }
+      if (!query.query.includes("query pullRequestsSince(")) {
+        throw new Error(`Unexpected GraphQL operation: ${query.query}`);
+      }
+      pages.push(query.variables);
+      historyQueries.push(query.query);
+      const failure = failures[0];
+      if (failure && failure.cursor === query.variables.cursor) {
+        failures.shift();
+        if (failure.disconnect)
+          throw new TypeError("fetch failed", {
+            cause: new Error("other side closed"),
+          });
+        if (failure.html !== undefined)
+          return new Response(failure.html, {
+            status: failure.status ?? 504,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          });
+        return respond(
+          {
+            ...historyPage(commits, query.variables, pullRequest),
+            errors: failure.errors,
+          },
+          failure.status,
+        );
+      }
+      return respond(historyPage(commits, query.variables, pullRequest));
+    }
+    if (url.pathname === "/repos/fixture/rea/git/trees/main") {
+      return respond({
+        truncated: false,
+        sha: baseline,
+        tree: entries.map(({ path, sha, text }) => ({
+          path,
+          sha,
+          type: "blob",
+          mode: "100644",
+          size: text.length,
+        })),
       });
-      if (url.pathname === "/repos/fixture/rea/tags") return respond(tags);
-      if (url.pathname === "/repos/fixture/rea/releases/generate-notes") {
-        return respond({ body: "Generated release notes" });
-      }
-      if (url.pathname === "/graphql") {
-        const query = z
-          .object({
-            query: z.string(),
-            variables: z.object({
-              num: z.number(),
-              cursor: z.string().optional(),
-              includeFiles: z.boolean().optional(),
-            }),
-          })
-          .parse(JSON.parse(options.body ?? ""));
-        if (query.query.includes("query releases(")) {
-          const errors = releaseErrors.shift();
-          if (errors) return respond({ errors });
-          return respond(releasePage(releases));
-        }
-        if (!query.query.includes("query pullRequestsSince(")) {
-          throw new Error(`Unexpected GraphQL operation: ${query.query}`);
-        }
-        pages.push(query.variables);
-        historyQueries.push(query.query);
-        const failure = failures[0];
-        if (failure && failure.cursor === query.variables.cursor) {
-          failures.shift();
-          return respond(
-            {
-              ...historyPage(commits, query.variables, pullRequest),
-              errors: failure.errors,
-            },
-            failure.status,
-          );
-        }
-        return respond(historyPage(commits, query.variables, pullRequest));
-      }
-      if (url.pathname === "/repos/fixture/rea/git/trees/main") {
-        return respond({
-          truncated: false,
-          sha: baseline,
-          tree: entries.map(({ path, sha, text }) => ({
-            path,
-            sha,
-            type: "blob",
-            mode: "100644",
-            size: text.length,
-          })),
-        });
-      }
-      const blobPrefix = "/repos/fixture/rea/git/blobs/";
-      if (url.pathname.startsWith(blobPrefix)) {
-        const entry = entries.find(
-          (item) => item.sha === url.pathname.slice(blobPrefix.length),
-        );
-        if (!entry) throw new Error("Unexpected blob read");
-        return respond({
-          content: Buffer.from(entry.text).toString("base64"),
-          encoding: "base64",
-          sha: entry.sha,
-          size: entry.text.length,
-        });
-      }
-      const commitPath = "/repos/fixture/rea/commits/";
-      if (url.pathname.startsWith(commitPath)) {
-        const commit = commits.find(
-          (item) => item.sha === url.pathname.slice(commitPath.length),
-        );
-        if (!commit) throw new Error("Unexpected commit lookup");
-        return respond({
-          files: commit.files.map((filename) => ({ filename })),
-        });
-      }
-      throw new Error(
-        `Unexpected HTTP request: ${options.method} ${url.pathname}`,
+    }
+    const blobPrefix = "/repos/fixture/rea/git/blobs/";
+    if (url.pathname.startsWith(blobPrefix)) {
+      const entry = entries.find(
+        (item) => item.sha === url.pathname.slice(blobPrefix.length),
       );
-    },
+      if (!entry) throw new Error("Unexpected blob read");
+      return respond({
+        content: Buffer.from(entry.text).toString("base64"),
+        encoding: "base64",
+        sha: entry.sha,
+        size: entry.text.length,
+      });
+    }
+    const commitPath = "/repos/fixture/rea/commits/";
+    if (url.pathname.startsWith(commitPath)) {
+      const commit = commits.find(
+        (item) => item.sha === url.pathname.slice(commitPath.length),
+      );
+      if (!commit) throw new Error("Unexpected commit lookup");
+      return respond({
+        files: commit.files.map((filename) => ({ filename })),
+      });
+    }
+    throw new Error(
+      `Unexpected HTTP request: ${options.method} ${url.pathname}`,
+    );
   });
   const manifest = await upstream.Manifest.fromManifest(
     github,
@@ -517,23 +661,46 @@ it.each(["workflow_dispatch", undefined])(
         async () => fixture.manifest,
       ),
     ).rejects.toThrow("no matching release or tag found");
+    expect(run).toHaveBeenCalled();
     expect(run.mock.calls.every(([command]) => command === "git")).toBe(true);
   },
 );
 
 it.each([
-  { name: "malformed API response", pages: { message: "unavailable" } },
+  {
+    name: "malformed API response",
+    pages: { message: "unavailable" },
+    refusal: expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          code: "invalid_type",
+          expected: "array",
+          path: [],
+        }),
+      ],
+    }),
+  },
   {
     name: "ambiguous release identity",
     pages: [[mergedRelease, { ...mergedRelease, number: 7105 }]],
+    refusal: expect.objectContaining({
+      message: "Multiple merged Release Please PRs match the source",
+    }),
   },
-])("fails closed on $name before preparing a proposal", async ({ pages }) => {
-  const loadManifest = vi.fn();
-  await expect(
-    createReleaseProposal(proposalReads(pages), proposalContext, loadManifest),
-  ).rejects.toThrow();
-  expect(loadManifest).not.toHaveBeenCalled();
-});
+])(
+  "fails closed on $name before preparing a proposal",
+  async ({ pages, refusal }) => {
+    const loadManifest = vi.fn();
+    await expect(
+      createReleaseProposal(
+        proposalReads(pages),
+        proposalContext,
+        loadManifest,
+      ),
+    ).rejects.toThrow(refusal);
+    expect(loadManifest).not.toHaveBeenCalled();
+  },
+);
 
 it("preserves an API failure instead of treating the push as ordinary", async () => {
   const failure = new Error("GitHub lookup unavailable");
@@ -719,6 +886,7 @@ it.each([
       request.pathname.includes("/commits/"),
     ),
   ).toHaveLength(2);
+  expect(fixture.pages.length).toBeGreaterThan(0);
   expect(fixture.pages.every((page) => page.includeFiles === true)).toBe(true);
   expect(candidates).toHaveLength(excluded ? 0 : 1);
 });
@@ -821,6 +989,44 @@ it("uses a tag-only manifest release and excludes older version overrides", asyn
   ).toBe(true);
 });
 
+it("recuts the abandoned patch from the last published manifest version", async () => {
+  const fixture = await releaseFixture({
+    releasedVersions: { ".": "6.10.0" },
+    releases: [releaseRecord("6.10.0")],
+    commits: [
+      {
+        sha: latest,
+        message:
+          "fix(release): restore the previous manifest\n\nRelease-As: 6.10.1",
+        files: [".release-please-manifest.json"],
+      },
+      {
+        sha: "b".repeat(40),
+        message: "fix: correct candidate regression",
+        files: ["src/change.ts"],
+      },
+      {
+        sha: "c".repeat(40),
+        message: "chore(main): release rea-agents 6.10.1",
+        files: [".release-please-manifest.json"],
+      },
+      {
+        sha: baseline,
+        message: "chore(main): release rea-agents 6.10.0",
+        files: [".release-please-manifest.json"],
+      },
+    ],
+  });
+  const [candidate] = await fixture.manifest.buildPullRequests();
+  expect(candidate?.body.toString()).toContain("correct candidate regression");
+  const version = candidate?.updates.find(
+    (update) => update.path === "version.txt",
+  );
+  expect(
+    version?.updater.updateContent("6.10.0 // x-release-please-version"),
+  ).toContain("6.10.1");
+});
+
 it.each(["omitted", "0.0.0"])(
   "preserves initial bootstrap with an %s manifest version",
   async (version) => {
@@ -863,12 +1069,17 @@ it.each([
     status: 200,
   },
   { name: "HTTP 502 error", error: internalError, status: 502 },
+  { name: "transport disconnect", error: internalError, disconnect: true },
+  {
+    name: "HTTP 504 HTML error",
+    error: internalError,
+    status: 504,
+    html: "<!DOCTYPE html><html><title>Unicorn!</title></html>",
+  },
 ])(
   "retries the same history cursor after $name and discards partial data",
-  async ({ error, status }) => {
-    const sleep = vi
-      .spyOn(githubRuntime, "sleepInMs")
-      .mockResolvedValue(undefined);
+  async ({ error, status, html, disconnect }) => {
+    const sleep = spyOnReleaseSleep();
     const commits = Array.from({ length: 11 }, (_, index) => ({
       sha: index.toString(16).padStart(40, "0"),
       message: `fix: unreleased change ${index}`,
@@ -877,7 +1088,15 @@ it.each([
     commits.push({ sha: baseline, message: "chore: release 6.7.0", files: [] });
     const fixture = await releaseFixture({
       commits,
-      historyFailures: [{ cursor: "10", errors: [error], status }],
+      historyFailures: [
+        {
+          cursor: "10",
+          errors: [error],
+          ...(status === undefined ? {} : { status }),
+          ...(disconnect === undefined ? {} : { disconnect }),
+          ...(html === undefined ? {} : { html }),
+        },
+      ],
     });
     const candidates = await fixture.manifest.buildPullRequests();
     const body = candidates[0]?.body.toString();
@@ -887,16 +1106,14 @@ it.each([
       "10",
       "10",
     ]);
-    expect(fixture.pages[1]).toEqual(fixture.pages[2]);
+    expect(fixture.pages[2]).toEqual({ ...fixture.pages[1], num: 5 });
     expect(fixture.historyQueries[1]).toBe(fixture.historyQueries[2]);
     expect(sleep.mock.calls).toEqual([[1000]]);
   },
 );
 
 it("does not retry canonical internal errors outside commit-history reads", async () => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({ releaseFailures: [[internalError]] });
   await expect(fixture.manifest.createPullRequests()).rejects.toMatchObject({
     name: "GraphqlResponseError",
@@ -933,9 +1150,7 @@ it.each([
   },
   { name: "empty errors", errors: [] },
 ])("does not retry $name GraphQL failures", async ({ errors }) => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({ historyFailures: [{ errors }] });
   await expect(fixture.manifest.createPullRequests()).rejects.toMatchObject({
     name: "GraphqlResponseError",
@@ -950,10 +1165,21 @@ it.each([
   ).toBe(true);
 });
 
+it("does not mistake an HTTP 500 response for a history transport disconnect", async () => {
+  const sleep = spyOnReleaseSleep();
+  const fixture = await releaseFixture({
+    historyFailures: [{ errors: [], html: "other side closed", status: 500 }],
+  });
+  await expect(fixture.manifest.buildPullRequests()).rejects.toMatchObject({
+    status: 500,
+    message: "other side closed",
+  });
+  expect(fixture.pages).toHaveLength(1);
+  expect(sleep).not.toHaveBeenCalled();
+});
+
 it("exhausts bounded history retries without creating a partial proposal", async () => {
-  const sleep = vi
-    .spyOn(githubRuntime, "sleepInMs")
-    .mockResolvedValue(undefined);
+  const sleep = spyOnReleaseSleep();
   const fixture = await releaseFixture({
     historyFailures: Array.from({ length: 6 }, () => ({
       errors: [internalError],
@@ -1019,18 +1245,20 @@ it("requires complete local history when sizing the upstream search", async () =
   );
 });
 
-const releasePatchFixture = async () => {
+const releasePatchFixture = async (outsideProject = false) => {
   const root = await createTestTempDirectory("rea-release-git-patch-");
   const project = join(root, "project space Ω");
-  const dependencyPath = "node_modules/release dependency space Ω";
-  const directory = join(project, dependencyPath);
+  const dependencies = join(project, "node_modules");
+  const directory = outsideProject
+    ? join(root, "release dependency space Ω")
+    : join(dependencies, "release-please");
   const upstreamDirectory = dirname(
     require.resolve("release-please/package.json"),
   );
   const source = fileURLToPath(new URL("../../../", import.meta.url));
-  const patchPath = join(project, "patches/release-please+17.3.0.patch");
+  const patchPath = join(project, "patches/release-please+17.11.2.patch");
   const patch = await readFile(
-    join(source, "patches/release-please+17.3.0.patch"),
+    join(source, "patches/release-please+17.11.2.patch"),
     "utf8",
   );
   const members = [...patch.matchAll(/^\+\+\+ b\/(.+)$/gmu)].map((match) => {
@@ -1038,24 +1266,22 @@ const releasePatchFixture = async () => {
     if (member === undefined) throw new Error("Patch header omitted its path");
     return member;
   });
-  await mkdir(join(project, "scripts/lib"), { recursive: true });
   await mkdir(dirname(patchPath), { recursive: true });
+  await mkdir(dependencies, { recursive: true });
   await mkdir(directory, { recursive: true });
+  if (outsideProject)
+    await symlink(directory, join(dependencies, "release-please"), "junction");
   await writeFile(join(project, "package.json"), '{"type":"module"}');
   await writeFile(patchPath, patch);
-  for (const script of [
-    "release-proposal.mjs",
-    "release-notes.mjs",
-    "release-pull-request.mjs",
-  ])
-    await copyFile(
-      join(source, "scripts/lib", script),
-      join(project, "scripts/lib", script),
-    );
-  for (const dependency of ["semver", "zod"])
+  await copyScriptsWithImports(
+    ["scripts/lib/release-proposal.mjs"],
+    project,
+    source,
+  );
+  for (const dependency of ["markdown-it", "semver", "zod"])
     await symlink(
       dirname(require.resolve(`${dependency}/package.json`)),
-      join(project, "node_modules", dependency),
+      join(dependencies, dependency),
       "junction",
     );
   for (const member of ["package.json", ...members]) {
@@ -1069,17 +1295,17 @@ const releasePatchFixture = async () => {
     GIT_CONFIG_VALUE_0: "true",
   };
   const git = (...args: string[]) =>
-    execute("git", args, { cwd: project, env: environment });
+    execute("git", args, { cwd: directory, env: environment });
   // Installation owns the patched dependency. Reverse only the private copy
   // to obtain the exact upstream input for the fresh-application control.
-  await git("apply", "--reverse", "--directory", dependencyPath, patchPath);
+  await git("apply", "--reverse", patchPath);
   const apply = () =>
     execute(
       process.execPath,
       [
         "--input-type=module",
         "-e",
-        `import { applyReleasePleasePatch } from ${JSON.stringify(pathToFileURL(join(project, "scripts/lib/release-proposal.mjs")).href)}; await applyReleasePleasePatch(${JSON.stringify(directory)});`,
+        `import { applyReleasePleasePatch } from ${JSON.stringify(pathToFileURL(join(project, "scripts/lib/release-proposal.mjs")).href)}; await applyReleasePleasePatch();`,
       ],
       { cwd: project, env: environment, timeout: 10_000 },
     );
@@ -1087,27 +1313,26 @@ const releasePatchFixture = async () => {
     Promise.all(
       members.map((member) => readFile(join(directory, member), "utf8")),
     );
-  return { directory, apply, contents, git, dependencyPath, patchPath };
+  return { directory, apply, contents, git, patchPath };
 };
 
-it("applies the private dependency patch with protected Git paths and is idempotent", async () => {
-  const fixture = await releasePatchFixture();
-  const original = await fixture.contents();
-  await fixture.apply();
-  const patched = await fixture.contents();
-  expect(patched).not.toEqual(original);
-  expect(patched.join("\n")).toContain("const rootOnlyNode =");
-  await fixture.git(
-    "apply",
-    "--check",
-    "--reverse",
-    "--directory",
-    fixture.dependencyPath,
-    fixture.patchPath,
-  );
-  await fixture.apply();
-  expect(await fixture.contents()).toEqual(patched);
-});
+it.each([
+  { location: "inside the checkout", outsideProject: false },
+  { location: "outside the checkout", outsideProject: true },
+])(
+  "applies the private dependency patch $location and is idempotent",
+  async ({ outsideProject }) => {
+    const fixture = await releasePatchFixture(outsideProject);
+    const original = await fixture.contents();
+    await fixture.apply();
+    const patched = await fixture.contents();
+    expect(patched).not.toEqual(original);
+    expect(patched.join("\n")).toContain("const rootOnlyNode =");
+    await fixture.git("apply", "--check", "--reverse", fixture.patchPath);
+    await fixture.apply();
+    expect(await fixture.contents()).toEqual(patched);
+  },
+);
 
 it("rejects a different dependency version before patching", async () => {
   const fixture = await createTestTempDirectory("rea-release-patch-");
@@ -1116,7 +1341,7 @@ it("rejects a different dependency version before patching", async () => {
     JSON.stringify({ version: "17.4.0" }),
   );
   await expect(applyReleasePleasePatch(fixture)).rejects.toThrow(
-    "requires release-please 17.3.0",
+    "requires release-please 17.11.2",
   );
 });
 

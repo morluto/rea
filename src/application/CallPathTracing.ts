@@ -1,3 +1,4 @@
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import type { CallRelationshipDirection } from "../contracts/enhancedInputs.js";
 import {
   CALL_RELATIONSHIP_TRAVERSALS,
@@ -8,9 +9,9 @@ import {
 import type {
   AnalysisOperation,
   ExecutionOptions,
-} from "./AnalysisProvider.js";
+} from "../ports/AnalysisProvider.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { isAborted, cancelledBy } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -18,9 +19,13 @@ import {
   failedWithPartialResult,
   type EnhancedResult,
 } from "./EnhancedToolTypes.js";
-import { resolveProcedureAddress } from "./ProcedureAddressResolution.js";
+import {
+  remapProcedureAddressError,
+  resolveProcedureAddress,
+} from "./ProcedureAddressResolution.js";
 import {
   combineRelationshipDiscovery,
+  withRequiredLimitedDirections,
   type RelationshipCoverage,
   type RelationshipDiscoveryStatus,
 } from "../domain/relationshipCoverage.js";
@@ -36,6 +41,8 @@ export interface CallPathTraceInput {
   readonly start: string;
   readonly goal?: string | undefined;
   readonly direction: CallRelationshipDirection;
+  readonly max_depth?: number | undefined;
+  readonly max_nodes?: number | undefined;
 }
 
 interface TraceNode {
@@ -89,37 +96,65 @@ export const traceCallPath = async (
   signal?: AbortSignal,
 ): EnhancedResult => {
   const start = await resolveProcedureAddress(call, input.start, signal);
-  if (!start.ok) return start;
+  if (!start.ok) {
+    return err(
+      remapProcedureAddressError(start.error, "trace_call_path", "start"),
+    );
+  }
   let goal: string | undefined;
   if (input.goal !== undefined) {
     const resolved = await resolveProcedureAddress(call, input.goal, signal);
-    if (!resolved.ok) return resolved;
+    if (!resolved.ok) {
+      return err(
+        remapProcedureAddressError(resolved.error, "trace_call_path", "goal"),
+      );
+    }
     goal = resolved.value;
   }
-  const resolvedInput = {
+  const resolvedInput: CallPathTraceInput = {
     start: start.value,
     ...(goal === undefined ? {} : { goal }),
     direction: input.direction,
+    ...(input.max_depth === undefined ? {} : { max_depth: input.max_depth }),
+    ...(input.max_nodes === undefined ? {} : { max_nodes: input.max_nodes }),
   };
-  if (isAborted(signal))
-    return err(
-      new AnalysisCancelledError("trace_call_path", { cause: signal?.reason }),
-    );
+  if (isAborted(signal)) return err(cancelledBy("trace_call_path", signal));
   const state = createTraceState(resolvedInput);
+  let expandedNodes = 0;
+  let depthLimited = false;
   while (
     state.queueIndex < state.queue.length &&
     state.traversalPath.length === 0
   ) {
-    if (isAborted(signal))
-      return err(
-        new AnalysisCancelledError("trace_call_path", {
-          cause: signal?.reason,
-        }),
-      );
-    const address = state.queue[state.queueIndex++];
+    if (isAborted(signal)) return err(cancelledBy("trace_call_path", signal));
+    const address = state.queue[state.queueIndex];
     if (address === undefined) break;
     const current = state.visited.get(address);
-    if (current === undefined) continue;
+    if (current === undefined) {
+      state.queueIndex += 1;
+      continue;
+    }
+    if (
+      resolvedInput.max_depth !== undefined &&
+      current.depth >= resolvedInput.max_depth
+    ) {
+      depthLimited = true;
+      state.queueIndex += 1;
+      continue;
+    }
+    if (
+      resolvedInput.max_nodes !== undefined &&
+      expandedNodes >= resolvedInput.max_nodes
+    ) {
+      const remaining = state.queue.length - state.queueIndex;
+      state.discovery = "partial";
+      state.residual.add(
+        `Call path traversal stopped at caller-selected max_nodes ${String(resolvedInput.max_nodes)} with ${String(remaining)} queued procedure(s) unexpanded. Raise or omit max_nodes to search further.`,
+      );
+      break;
+    }
+    state.queueIndex += 1;
+    expandedNodes += 1;
     const expanded = await expandAddress(callRelationship, {
       input: resolvedInput,
       state,
@@ -139,10 +174,17 @@ export const traceCallPath = async (
     }
     if (expanded.value) break;
   }
-  if (isAborted(signal))
-    return err(
-      new AnalysisCancelledError("trace_call_path", { cause: signal?.reason }),
+  if (
+    depthLimited &&
+    state.traversalPath.length === 0 &&
+    resolvedInput.max_depth !== undefined
+  ) {
+    state.discovery = "partial";
+    state.residual.add(
+      `Call path traversal stopped at caller-selected max_depth ${String(resolvedInput.max_depth)}; deeper call relationships were not expanded. Raise or omit max_depth to search further.`,
     );
+  }
+  if (isAborted(signal)) return err(cancelledBy("trace_call_path", signal));
   return ok(projectTrace(resolvedInput, state));
 };
 
@@ -186,10 +228,7 @@ const expandAddress = async (
     (read.status === "unavailable" && isAborted(signal))
   )
     return err(read.error);
-  if (isAborted(signal))
-    return err(
-      new AnalysisCancelledError("trace_call_path", { cause: signal?.reason }),
-    );
+  if (isAborted(signal)) return err(cancelledBy("trace_call_path", signal));
   if (read.status !== "observed") {
     state.failures.push({
       address,
@@ -203,10 +242,18 @@ const expandAddress = async (
   const { execution, related } = read;
   for (const limitation of execution.limitations)
     state.limitations.add(limitation);
-  const coverage = execution.relationshipCoverage ?? {
-    status: "unknown",
-    reason: "Provider did not report relationship coverage.",
-  };
+  const directionFallback =
+    relation === "callers" ? (["callers"] as const) : (["callees"] as const);
+  const coverage: RelationshipCoverage =
+    execution.relationshipCoverage === undefined
+      ? {
+          status: "unknown",
+          reason: "Provider did not report relationship coverage.",
+          limited_directions: [...directionFallback],
+        }
+      : withRequiredLimitedDirections(execution.relationshipCoverage, [
+          ...directionFallback,
+        ]);
   state.relationshipCoverage.set(address, coverage);
   state.discovery = combineRelationshipDiscovery(
     state.discovery,
@@ -302,13 +349,13 @@ const projectTrace = (input: CallPathTraceInput, state: TraceState) => {
       .sort(
         (left, right) =>
           left.depth - right.depth ||
-          compareAddress(left.address, right.address),
+          compareUtf16Strings(left.address, right.address),
       ),
     edges: [...state.edges.values()].sort(
       (left, right) =>
         left.discovery_depth - right.discovery_depth ||
-        compareAddress(left.source_address, right.source_address) ||
-        compareAddress(left.target_address, right.target_address),
+        compareUtf16Strings(left.source_address, right.source_address) ||
+        compareUtf16Strings(left.target_address, right.target_address),
     ),
     traversal_path: state.traversalPath,
     failures: state.failures,
@@ -317,7 +364,7 @@ const projectTrace = (input: CallPathTraceInput, state: TraceState) => {
     },
     relationship_coverage: Object.fromEntries(
       [...state.relationshipCoverage.entries()].sort(([left], [right]) =>
-        compareAddress(left, right),
+        compareUtf16Strings(left, right),
       ),
     ),
     truncated: state.residual.size > 0,
@@ -329,11 +376,5 @@ const projectTrace = (input: CallPathTraceInput, state: TraceState) => {
   };
 };
 
-const compareAddress = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 const sortedUniqueAddresses = (addresses: readonly string[]): string[] =>
-  [...new Set(addresses)].sort(compareAddress);
-
-const isAborted = (signal: AbortSignal | undefined): boolean =>
-  signal?.aborted === true;
+  [...new Set(addresses)].sort(compareUtf16Strings);

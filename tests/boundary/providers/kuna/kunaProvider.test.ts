@@ -11,6 +11,8 @@ import {
 import { join } from "node:path";
 
 import { expect, it as test, vi } from "vitest";
+import { phaseGate } from "../../../support/lifecycleHarness.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
@@ -92,8 +94,15 @@ it("discovers configuration without probing and admits only verified targets", a
     configured.inspectTargetSupport(executable("mach-o", "arm64")).status,
   ).toBe("supported");
   expect(
-    configured.inspectTargetSupport(executable("pe", "x86_64")),
-  ).toMatchObject({ status: "unsupported", code: "target_format_unsupported" });
+    configured.inspectTargetSupport(executable("pe", "x86_64")).status,
+  ).toBe("supported");
+  expect(
+    configured.inspectTargetSupport(executable("pe", "arm64")),
+  ).toMatchObject({
+    status: "unsupported",
+    code: "architecture_unsupported",
+    diagnostics: { target_format: "pe", architecture: "arm64" },
+  });
   expect(
     configured.inspectTargetSupport(executable("mach-o-universal", "arm64")),
   ).toMatchObject({ code: "target_format_unsupported" });
@@ -111,21 +120,13 @@ it("waits for an aborted pre-session hash before retrying its late close owner",
   );
   const nativeClose = OwnedFileHandle.prototype.close;
   let closeCalls = 0;
-  let enteredClose!: () => void;
-  let releaseClose!: () => void;
-  const closeEntered = new Promise<void>((resolve) => {
-    enteredClose = resolve;
-  });
-  const closeGate = new Promise<void>((resolve) => {
-    releaseClose = resolve;
-  });
+  const hashClose = phaseGate();
   const close = vi
     .spyOn(OwnedFileHandle.prototype, "close")
     .mockImplementation(async function (this: OwnedFileHandle) {
       closeCalls += 1;
       if (closeCalls === 1) {
-        enteredClose();
-        await closeGate;
+        await hashClose.hold();
       }
       if (closeCalls <= 2)
         throw new Error("injected Kuna profile close failure");
@@ -142,7 +143,7 @@ it("waits for an aborted pre-session hash before retrying its late close owner",
         previewSettled = true;
         return result;
       });
-    await closeEntered;
+    await hashClose.reached(previewWork, "Kuna profile hash close");
     controller.abort();
     let closeSettled = false;
     const closing = binary.close().then((result) => {
@@ -153,7 +154,7 @@ it("waits for an aborted pre-session hash before retrying its late close owner",
     expect(previewSettled).toBe(false);
     expect(closeSettled).toBe(false);
     expect(await binary.status()).toMatchObject({ cleanup_pending: true });
-    releaseClose();
+    hashClose.release();
     const preview = await previewWork;
     expect(preview).toMatchObject({
       ok: false,
@@ -178,7 +179,7 @@ it("waits for an aborted pre-session hash before retrying its late close owner",
     expect(preview.error.cleanupIncomplete).toBe(false);
     expect(firstClose.error.cleanupIncomplete).toBe(false);
   } finally {
-    releaseClose();
+    hashClose.release();
     close.mockRestore();
     await binary.close();
   }
@@ -186,13 +187,13 @@ it("waits for an aborted pre-session hash before retrying its late close owner",
 
 it("commits the observed Kuna release and digest to the analysis profile", async () => {
   const { profile, kuna } = await session("rea-kuna-profile-", {
-    version: { stdout: "kuna 1.990\n" },
+    version: { stdout: "kuna 1.1000\n" },
   });
 
   expect(profile).toMatchObject({
-    provider: { id: "kuna", name: "Kuna", version: "1.990" },
+    provider: { id: "kuna", name: "Kuna", version: "1.1000" },
     parameters: {
-      kuna_version: "1.990",
+      kuna_version: "1.1000",
       kuna_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
       kuna_command: kuna,
       jobs: 1,
@@ -203,16 +204,16 @@ it("commits the observed Kuna release and digest to the analysis profile", async
 
 it("reports an unverified release on observations without binding policy into the profile", async () => {
   const { profile, open } = await session("rea-kuna-policy-", {
-    version: { stdout: "kuna 1.988\n" },
+    version: { stdout: "kuna 1.990\n" },
   });
   expect(profile.parameters).not.toHaveProperty("verified_release");
   expect(profile.parameters).toMatchObject({
-    kuna_version: "1.988",
+    kuna_version: "1.990",
     kuna_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
   });
   const client = open();
   const inventory = await run(client, "list_procedures");
-  const warning = "Kuna 1.988 is not REA's verified 1.990 release";
+  const warning = "Kuna 1.990 is not REA's verified 1.1000 release";
   expect(inventory.limitations.join("\n")).toContain(warning);
   const dossier = await run(client, "analyze_function", { procedure: "main" });
   expect(dossier.limitations.join("\n")).toContain(warning);
@@ -558,12 +559,28 @@ it("rejects oversized cached text before buffering while retaining its full expo
     ] as const) {
       const result = await client.execute(operation, { procedure: "main" });
       expect(result.ok).toBe(false);
-      if (!result.ok)
+      if (!result.ok) {
         expect(result.error).toMatchObject({
           _tag: "AnalysisResourceConstraintError",
           resource: "capacity",
           reportedLimits: { limit_bytes: KUNA_FUNCTION_TEXT_BYTES },
         });
+        // A fixed ceiling is not occupied capacity: waiting cannot admit it.
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          retryable: false,
+          remediation: {
+            action: expect.stringContaining("Read the complete export locally"),
+          },
+          details: {
+            refusal: {
+              kind: "fixed_ceiling",
+              operation,
+              limit: KUNA_FUNCTION_TEXT_BYTES,
+              unit: "bytes",
+            },
+          },
+        });
+      }
     }
     const [key] = await readdir(join(cacheRoot, "projects"));
     const bytes = await readFile(
@@ -596,6 +613,12 @@ it("can recover a standalone output overflow from a completed project", async ()
       remediation: { action: expect.stringContaining("reopen the target") },
       details: {
         reported_limits: { output_limit_bytes: KUNA_FUNCTION_TEXT_BYTES },
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "procedure_pseudo_code",
+          limit: KUNA_FUNCTION_TEXT_BYTES,
+          unit: "bytes",
+        },
       },
     });
     const invocation = projectAnalysisError(failure.error, "invocation");
@@ -718,10 +741,7 @@ it("keeps answering pseudocode one function at a time when the export fails", as
 });
 
 it("keeps an overflow as the primary failure when cancellation arrives during final cleanup", async () => {
-  let enteredCleanup!: () => void;
-  let releaseCleanup!: () => void;
-  const entered = new Promise<void>((resolve) => (enteredCleanup = resolve));
-  const released = new Promise<void>((resolve) => (releaseCleanup = resolve));
+  const finalCleanup = phaseGate();
   const launcher: KunaProcessLauncher = async (options) => {
     const spawned = await spawnOwnedProviderProcess(options);
     if (options.arguments[0] !== "decompile") return spawned;
@@ -729,8 +749,7 @@ it("keeps an overflow as the primary failure when cancellation arrives during fi
       ...spawned,
       cleanup: async () => {
         const result = await cleanupOwnedProcessGroup(spawned.ownership);
-        enteredCleanup();
-        await released;
+        await finalCleanup.hold();
         return result;
       },
     };
@@ -749,9 +768,9 @@ it("keeps an overflow as the primary failure when cancellation arrives during fi
     { signal: caller.signal },
   );
   try {
-    await entered;
+    await finalCleanup.reached(pending, "Kuna overflow cleanup");
     caller.abort("cancel during overflow cleanup");
-    releaseCleanup();
+    finalCleanup.release();
     const result = await pending;
     expect(result.ok).toBe(false);
     if (!result.ok)
@@ -762,7 +781,7 @@ it("keeps an overflow as the primary failure when cancellation arrives during fi
         },
       });
   } finally {
-    releaseCleanup();
+    finalCleanup.release();
     caller.abort();
     await pending;
     expect(await client.close()).toEqual({ ok: true, value: null });
@@ -798,11 +817,12 @@ it("stops the export it alone wanted before reporting itself closed", async () =
   const client = open();
   await run(client, "procedure_pseudo_code", { procedure: "main" });
   await expect.poll(() => exportsOf(kuna)).toHaveLength(1);
-  const pid = (await exportsOf(kuna))[0]?.pid ?? 0;
+  const pid = (await exportsOf(kuna))[0]?.pid;
+  expect(pid).toBeTypeOf("number");
 
   expect(await client.close()).toEqual({ ok: true, value: null });
 
-  expect(() => process.kill(pid, 0)).toThrow();
+  expect(await processHasStopped(pid!)).toBe(true);
   expect(await readdir(join(cacheRoot, "staging"))).toEqual([]);
   expect(await client.close()).toEqual({ ok: true, value: null });
   expect(
@@ -832,8 +852,9 @@ it.each([false, true])(
       const call = (await fakeKunaCalls(kuna)).find(
         ({ argv }) => argv[0] === "decompile",
       );
+      expect(call?.pid).toBeTypeOf("number");
       expect(await client.close()).toEqual({ ok: true, value: null });
-      expect(() => process.kill(call?.pid ?? 0, 0)).toThrow();
+      expect(await processHasStopped(call!.pid)).toBe(true);
       expect(await request).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisCancelledError" },
@@ -1082,47 +1103,51 @@ it("reports an abandoned export's unproven cleanup from close", async () => {
   expect(await client.close()).toEqual({ ok: true, value: null });
 });
 
-it("retries the abandoned export's file cleanup before reporting close success", async () => {
-  const launcher: KunaProcessLauncher = async (options) => {
-    const spawned = await spawnOwnedProviderProcess(options);
-    if (options.arguments[0] !== "decompile-project") return spawned;
-    return {
-      ...spawned,
-      cleanup: async () => {
-        const stopped = await cleanupOwnedProcessGroup(spawned.ownership);
-        // The child is stopped, but its private input cannot yet be removed.
-        await chmod(options.cwd ?? "", 0o500);
-        return stopped;
-      },
+// Root ignores the read-only export directory, so the cleanup failure this case needs never happens.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "retries the abandoned export's file cleanup before reporting close success",
+  async () => {
+    const launcher: KunaProcessLauncher = async (options) => {
+      const spawned = await spawnOwnedProviderProcess(options);
+      if (options.arguments[0] !== "decompile-project") return spawned;
+      return {
+        ...spawned,
+        cleanup: async () => {
+          const stopped = await cleanupOwnedProcessGroup(spawned.ownership);
+          // The child is stopped, but its private input cannot yet be removed.
+          await chmod(options.cwd ?? "", 0o500);
+          return stopped;
+        },
+      };
     };
-  };
-  const { kuna, cacheRoot, open } = await session(
-    "rea-kuna-close-export-files-",
-    { project: "hang" },
-    {},
-    launcher,
-  );
-  const client = open();
-  try {
-    await run(client, "procedure_pseudo_code", { procedure: "main" });
-    await expect.poll(() => exportsOf(kuna)).toHaveLength(1);
-    expect(await client.close()).toMatchObject({
-      ok: false,
-      error: { cleanupIncomplete: true },
-    });
-    expect((await client.close()).ok).toBe(false);
-  } finally {
-    const restore = async (directory: string): Promise<void> => {
-      await chmod(directory, 0o700);
-      for (const entry of await readdir(directory, { withFileTypes: true }))
-        if (entry.isDirectory()) await restore(join(directory, entry.name));
-    };
-    await restore(cacheRoot);
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
-  expect(await readdir(join(cacheRoot, "staging"))).toEqual([]);
-  expect(await readdir(join(cacheRoot, "trash"))).toEqual([]);
-});
+    const { kuna, cacheRoot, open } = await session(
+      "rea-kuna-close-export-files-",
+      { project: "hang" },
+      {},
+      launcher,
+    );
+    const client = open();
+    try {
+      await run(client, "procedure_pseudo_code", { procedure: "main" });
+      await expect.poll(() => exportsOf(kuna)).toHaveLength(1);
+      expect(await client.close()).toMatchObject({
+        ok: false,
+        error: { cleanupIncomplete: true },
+      });
+      expect((await client.close()).ok).toBe(false);
+    } finally {
+      const restore = async (directory: string): Promise<void> => {
+        await chmod(directory, 0o700);
+        for (const entry of await readdir(directory, { withFileTypes: true }))
+          if (entry.isDirectory()) await restore(join(directory, entry.name));
+      };
+      await restore(cacheRoot);
+      expect(await client.close()).toEqual({ ok: true, value: null });
+    }
+    expect(await readdir(join(cacheRoot, "staging"))).toEqual([]);
+    expect(await readdir(join(cacheRoot, "trash"))).toEqual([]);
+  },
+);
 
 it("refuses to launch an executable replaced after the target was opened", async () => {
   const { kuna, open } = await session("rea-kuna-swapped-", {
@@ -1211,10 +1236,11 @@ it.each([
     behavior: { project: "noisy" } as const,
     environment: {},
     cause: "AnalysisResourceConstraintError",
-    next: "REA buffers at most 8388608 bytes of kuna decompile-project output, so repeating this request for this target fails the same way. Use another provider for it.",
+    next: "Use another provider for this target.",
     details: {
       resource: "memory",
       reported_limits: { output_limit_bytes: 8 * 1024 ** 2 },
+      refusal: { kind: "fixed_ceiling", limit: 8 * 1024 ** 2, unit: "bytes" },
     },
   },
 ])(

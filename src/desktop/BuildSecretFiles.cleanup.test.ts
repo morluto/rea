@@ -1,7 +1,7 @@
 import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -10,7 +10,6 @@ import { DesktopBuildSecrets } from "../application/desktop/DesktopBuildSecrets.
 
 // Made-up values, never real credentials.
 const FIRST = "e-Plum7-Kite-Throwaway-42";
-const SECOND = "e-Quince3-Lantern-Throwaway-77";
 
 const injection = vi.hoisted(() => ({
   path: "",
@@ -119,6 +118,9 @@ it("preserves an earlier permission refusal when the secret close fails", async 
   if (read.ok || !(read.error instanceof AnalysisError))
     throw new Error("expected cleanup failure");
   expect(read.error.userMessage).toContain("chmod 600");
+  // The failed close stays retained on the permission refusal until close.
+  expect(read.error.cleanupIncomplete).toBe(true);
+  expect(read.error.cleanupResources).toEqual([join(directory, "master")]);
   expect(JSON.stringify(projectAnalysisError(read.error))).not.toContain(FIRST);
   await secrets.close();
   expect(read.error.cleanupIncomplete).toBe(false);

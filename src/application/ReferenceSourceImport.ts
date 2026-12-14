@@ -1,17 +1,18 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { uniqueSortedBy } from "../domain/canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import {
   createHistoricalSourceGraph,
   historicalSourceInventoryHasPartialFacts,
-  historicalSourceLanguages,
-  historicalSourceManifests,
+  historicalSourceIndexes,
   historicalSourceParseFailureKey,
   historicalSourceRelationshipKey,
   type HistoricalSourceGraph,
   type HistoricalSourceGraphInput,
 } from "../domain/referenceSourceGraph.js";
 import { err, ok, type Result } from "../domain/result.js";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import type { AnalysisCleanupObservation } from "../domain/analysisErrorBase.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
+import { appendCleanupObservation } from "../domain/analysisErrorBase.js";
 import { readReferenceSource } from "../reference/ReferenceSourceReader.js";
 import type {
   ReferenceSourceExclusionKind,
@@ -20,69 +21,22 @@ import type {
 } from "../reference/ReferenceSourceReaderTypes.js";
 import { parseReferenceSourceEntries } from "./ReferenceSourceImportEntries.js";
 import { readReferenceSourceVcs } from "./ReferenceSourceVcsAdapter.js";
-import type {
-  ReferenceSourceImportError,
-  ReferenceSourceImportOptions,
+import {
+  cancelledReferenceSourceImport,
+  referenceSourceImportFailure,
+  type ReferenceSourceImportError,
+  type ReferenceSourceImportOptions,
 } from "./ReferenceSourceImportTypes.js";
 import {
   prepareReferenceSourceImport,
   type PreparedReferenceSourceImport,
 } from "./ReferenceSourceImportPolicy.js";
 
-const failure = (
-  code: ReferenceSourceImportError["code"],
-  message: string,
-): ReferenceSourceImportError => ({
-  tag: "reference-source-import",
-  code,
-  message,
-});
-
-const cancelled = (
-  signal: AbortSignal | undefined,
-  partial?: ReferenceSourceRead,
-): ReferenceSourceImportError => ({
-  ...failure("cancelled", "Reference source import cancelled"),
-  ...(signal?.aborted === true ? { cause: signal.reason } : {}),
-  ...(partial === undefined ? {} : { partial }),
-});
-
-const isAborted = (signal?: AbortSignal): boolean => signal?.aborted === true;
-
-const deduplicateRelationships = (
-  relationships: HistoricalSourceGraphInput["relationships"],
-): HistoricalSourceGraphInput["relationships"] => {
-  const seen = new Set<string>();
-  const result: HistoricalSourceGraphInput["relationships"] = [];
-  for (const relationship of relationships) {
-    const key = historicalSourceRelationshipKey(relationship);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(relationship);
-  }
-  return result;
-};
-
 /** Sort parse failures deterministically while retaining distinct reasons. */
 export const normalizeHistoricalSourceParseFailures = (
   failures: HistoricalSourceGraphInput["parse_failures"],
 ): HistoricalSourceGraphInput["parse_failures"] =>
-  [...failures]
-    .sort((left, right) =>
-      compareUnicodeCodePoints(
-        historicalSourceParseFailureKey(left),
-        historicalSourceParseFailureKey(right),
-      ),
-    )
-    .filter((value, index, array) => {
-      if (index === 0) return true;
-      const previous = array[index - 1];
-      return (
-        previous === undefined ||
-        historicalSourceParseFailureKey(value) !==
-          historicalSourceParseFailureKey(previous)
-      );
-    });
+  uniqueSortedBy(failures, historicalSourceParseFailureKey, "first");
 
 const buildProvenance = (
   options: ReferenceSourceImportOptions,
@@ -170,11 +124,13 @@ export const importReferenceSource = async (
   options: ReferenceSourceImportOptions,
   resources: ArtifactResourceScope,
 ): Promise<Result<HistoricalSourceGraph, ReferenceSourceImportError>> => {
-  if (isAborted(options.signal)) return err(cancelled(options.signal));
+  if (isAborted(options.signal))
+    return err(cancelledReferenceSourceImport(options.signal.reason));
   const prepared = await prepareReferenceSourceImport(options, resources);
   if (!prepared.ok) return prepared;
   const { ignored, root, secrets } = prepared.value;
-  if (isAborted(options.signal)) return err(cancelled(options.signal));
+  if (isAborted(options.signal))
+    return err(cancelledReferenceSourceImport(options.signal.reason));
 
   const exclusions: HistoricalSourceGraphInput["exclusions"] = [];
   const shouldExclude = createShouldExclude(exclusions, secrets, ignored);
@@ -204,21 +160,37 @@ export const importReferenceSource = async (
   const vcs = vcsResult.value;
 
   if (isAborted(options.signal))
-    return err(cancelled(options.signal, readResult.value));
+    return err(
+      cancelledReferenceSourceImport(options.signal.reason, readResult.value),
+    );
 
   const read = readResult.value;
   const { entries, relationships, parseFailures, limitations } =
-    parseReferenceSourceEntries(read, exclusions, options.signal);
+    parseReferenceSourceEntries(
+      read,
+      exclusions,
+      options.signal,
+      options.memberMutationAllowance,
+    );
 
-  if (isAborted(options.signal)) return err(cancelled(options.signal, read));
+  if (isAborted(options.signal))
+    return err(cancelledReferenceSourceImport(options.signal.reason, read));
 
-  const uniqueRelationships = deduplicateRelationships(relationships);
+  const uniqueRelationships = uniqueSortedBy(
+    relationships,
+    historicalSourceRelationshipKey,
+    "first",
+  );
   const uniqueFailures = normalizeHistoricalSourceParseFailures(parseFailures);
 
-  const sortedEntries = [...entries].sort((left, right) =>
-    compareUnicodeCodePoints(left.path, right.path),
-  );
-  const sortedExclusions = sortExclusions(exclusions);
+  const inventory = {
+    entries: [...entries].sort((left, right) =>
+      compareUnicodeCodePoints(left.path, right.path),
+    ),
+    relationships: uniqueRelationships,
+    parse_failures: uniqueFailures,
+    exclusions: sortExclusions(exclusions),
+  };
   const sortedLimitations = [...limitations].sort(compareUnicodeCodePoints);
 
   const input: HistoricalSourceGraphInput = {
@@ -226,25 +198,13 @@ export const importReferenceSource = async (
     authority: "historical-reference",
     root_alias: "$REFERENCE_ROOT",
     inventory_state: historicalSourceInventoryHasPartialFacts({
-      entries: sortedEntries,
-      relationships: uniqueRelationships,
-      parse_failures: uniqueFailures,
-      exclusions: sortedExclusions,
+      ...inventory,
       limitations: sortedLimitations,
     })
       ? "partial"
       : "complete",
-    entries: sortedEntries,
-    relationships: uniqueRelationships.sort((left, right) =>
-      compareUnicodeCodePoints(
-        historicalSourceRelationshipKey(left),
-        historicalSourceRelationshipKey(right),
-      ),
-    ),
-    parse_failures: uniqueFailures,
-    exclusions: sortedExclusions,
-    languages: historicalSourceLanguages(sortedEntries),
-    manifests: historicalSourceManifests(sortedEntries),
+    ...inventory,
+    ...historicalSourceIndexes(inventory.entries),
     vcs,
     provenance: buildProvenance(options),
     limitations: sortedLimitations,
@@ -254,7 +214,7 @@ export const importReferenceSource = async (
     return ok(createHistoricalSourceGraph(input));
   } catch (cause: unknown) {
     return err(
-      failure(
+      referenceSourceImportFailure(
         "parse",
         cause instanceof Error ? cause.message : "Graph failed validation",
       ),
@@ -274,7 +234,10 @@ const combineReadFailures = (
       ? metadata
       : inventory;
   const other = primary === inventory ? metadata : inventory;
-  const cleanup = mergeCleanup(primary.cleanup, other?.cleanup);
+  const cleanup =
+    other?.cleanup === undefined
+      ? primary.cleanup
+      : appendCleanupObservation(primary.cleanup, other.cleanup);
   const message =
     other === undefined || other.code === "cancelled"
       ? primary.message
@@ -294,7 +257,7 @@ const combineReadFailures = (
       ? { cause: other.cause }
       : undefined);
   return {
-    ...failure(primary.code, message),
+    ...referenceSourceImportFailure(primary.code, message),
     ...(primary.remediationAction === undefined
       ? {}
       : { remediationAction: primary.remediationAction }),
@@ -302,17 +265,5 @@ const combineReadFailures = (
     ...(secondaryCancellation === undefined ? {} : { secondaryCancellation }),
     ...(partial === undefined ? {} : { partial }),
     ...(cause === undefined ? {} : { cause }),
-  };
-};
-
-const mergeCleanup = (
-  first: AnalysisCleanupObservation | undefined,
-  second: AnalysisCleanupObservation | undefined,
-): AnalysisCleanupObservation | undefined => {
-  if (first === undefined) return second;
-  if (second === undefined) return first;
-  return {
-    reason: `${first.reason}; ${second.reason}`,
-    resources: [...new Set([...first.resources, ...second.resources])],
   };
 };

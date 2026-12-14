@@ -1,3 +1,4 @@
+import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import { assertNotCancelled } from "./ProcessScenarioRuntimeValidation.js";
 import { observedSymlinkTarget } from "../../domain/symlinkTarget.js";
 import { createHash } from "node:crypto";
@@ -20,7 +21,7 @@ import type {
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../../artifacts/AnalysisCleanupLease.js";
+} from "../../resources/index.js";
 import {
   normalizeCaptureFailure,
   describeProcessCaptureExecutionFailure,
@@ -33,7 +34,7 @@ import {
   type ProcessCaptureCleanupRetainer,
 } from "./ProcessCaptureRead.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 
 const hasSameIdentity = (
   before: Stats,
@@ -43,12 +44,6 @@ const hasSameIdentity = (
   before.dev === after.dev &&
   before.ino === after.ino &&
   (expected === "directory" ? after.isDirectory() : after.isSymbolicLink());
-
-const filesystemSystemCode = (cause: unknown): string | undefined => {
-  if (!(cause instanceof Error) || !("code" in cause)) return undefined;
-  const code = cause.code;
-  return typeof code === "string" ? code : undefined;
-};
 
 const unavailableSystemCodes = new Set([
   "EACCES",
@@ -61,7 +56,7 @@ const unavailableSystemCodes = new Set([
 ]);
 
 const fileUnavailableSystemCode = (cause: unknown): string | undefined => {
-  const code = filesystemSystemCode(cause);
+  const code = systemCodeFromError(cause);
   return code !== undefined && unavailableSystemCodes.has(code)
     ? code
     : undefined;
@@ -81,7 +76,7 @@ const readEntryObservation = async <T>(
   try {
     value = await read();
   } catch (cause: unknown) {
-    const code = filesystemSystemCode(cause);
+    const code = systemCodeFromError(cause);
     // readlink reports EINVAL if the observed symlink was replaced by a file.
     if (
       code === undefined ||
@@ -280,14 +275,15 @@ export class ProcessCaptureSnapshotFailure extends ProcessCaptureError {
     const primary = this.cleanupPrimary;
     if (!(primary instanceof AnalysisAccessDeniedError)) return this;
     return this.cleanupIncomplete
-      ? analysisErrorWithCleanupFailure(
-          primary,
-          this,
-          "capture_process",
-        ).bindCleanupDependencies([primary, this])
+      ? analysisErrorWithCleanupDependencies(primary, this, "capture_process")
       : primary;
   }
 }
+
+const omittedFileHash = (
+  reason: Extract<FileHashOutcome, { state: "omitted" }>["reason"],
+  systemCode: string | null = null,
+): FileHashOutcome => ({ state: "omitted", reason, system_code: systemCode });
 
 /** Hash a file only when its opened descriptor still matches the captured path state. */
 export const hashFile = async (
@@ -312,11 +308,7 @@ export const hashFile = async (
     const systemCode = fileUnavailableSystemCode(cause);
     if (systemCode === undefined) throw cause;
     assertNotCancelled(signal);
-    return {
-      state: "omitted",
-      reason: "file_unavailable",
-      system_code: systemCode,
-    };
+    return omittedFileHash("file_unavailable", systemCode);
   }
   return await withProcessCaptureFile(
     path,
@@ -332,11 +324,7 @@ export const hashFile = async (
           const named = await lstat(path);
           assertNotCancelled(signal);
           if (!expected.isFile() || !sameRegularFileState(expected, named))
-            return {
-              state: "omitted",
-              reason: "file_changed_or_short_read",
-              system_code: null,
-            };
+            return omittedFileHash("file_changed_or_short_read");
         }
         const stats = await ownedHandle.stat();
         assertNotCancelled(signal);
@@ -345,11 +333,7 @@ export const hashFile = async (
           !sameRegularFileState(expected, stats) ||
           stats.size > maxBytes
         )
-          return {
-            state: "omitted",
-            reason: "file_changed_or_short_read",
-            system_code: null,
-          };
+          return omittedFileHash("file_changed_or_short_read");
         const hash = createHash("sha256");
         const buffer = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes));
         let position = 0;
@@ -362,11 +346,7 @@ export const hashFile = async (
             position,
           );
           if (bytesRead === 0)
-            return {
-              state: "omitted",
-              reason: "file_changed_or_short_read",
-              system_code: null,
-            };
+            return omittedFileHash("file_changed_or_short_read");
           hash.update(buffer.subarray(0, bytesRead));
           position += bytesRead;
         }
@@ -378,22 +358,13 @@ export const hashFile = async (
           assertNotCancelled(signal);
           unchanged = sameRegularFileState(after, namedAfter);
         }
-        if (!unchanged)
-          return {
-            state: "omitted",
-            reason: "file_changed_or_short_read",
-            system_code: null,
-          };
+        if (!unchanged) return omittedFileHash("file_changed_or_short_read");
         return { state: "hashed", sha256: hash.digest("hex") };
       } catch (cause: unknown) {
         const systemCode = fileUnavailableSystemCode(cause);
         if (systemCode === undefined) throw cause;
         assertNotCancelled(signal);
-        return {
-          state: "omitted",
-          reason: "file_unavailable",
-          system_code: systemCode,
-        };
+        return omittedFileHash("file_unavailable", systemCode);
       }
     },
   );
@@ -435,8 +406,19 @@ export const snapshotRoots = async (
   const unobservedSubtrees: NonNullable<
     FilesystemCoverage["unobserved_subtrees"]
   > = [];
+  const resolvedObserverPaths = await Promise.all(
+    observerPaths.map(async (path) => {
+      try {
+        return await realpath(path);
+      } catch (cause: unknown) {
+        const code = systemCodeFromError(cause);
+        if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+        throw cause;
+      }
+    }),
+  );
   const observerRoots = new Set(
-    await Promise.all(observerPaths.map((path) => realpath(path))),
+    resolvedObserverPaths.filter((path): path is string => path !== undefined),
   );
   const observerNames = new Set(
     [...observerRoots].map((path) => basename(path)),

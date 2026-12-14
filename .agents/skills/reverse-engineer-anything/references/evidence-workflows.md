@@ -96,6 +96,15 @@ or absence:
   `{kind: "retained-evidence", evidence_id}` (an `inspect_artifact` result,
   its nested inventory or its summary) or
   `{kind: "evidence-file", path, evidence_id?}` instead of resending Evidence.
+- `cluster_artifacts` accepts labelled inline inventory/inspection Evidence
+  or `{label, evidence: {kind: "retained-evidence", evidence_id}}`. Summaries
+  resolve to their complete retained parent. Exact root bytes establish
+  families; byte-identified children establish shared content. Directory nodes
+  do not establish byte identity, but eligible children can. Incomplete,
+  contradicted or incompatible-scope inventories remain unplaced with reasons.
+  Singletons remain unresolved unless all inventories can establish absence.
+  Compact summaries retain the complete clustering and source closure; use
+  `detail: "complete"` or an `evidence-json` view for rows.
 - `compare_functions` compares explicit function Evidence, not fuzzy
   whole-binary matches. It rejects an `analyze_function` summary reply; pass
   the summary's `parent_evidence_id` as a `retained-evidence` reference or
@@ -174,3 +183,20 @@ coverage describes selected retained rows; `summary.coverage` or `exports.covera
 still describes the source table, so an empty partial page does not prove absence.
 CLI `inspect-native-exports --detail summary --evidence_output PATH` saves the
 complete bundle for later `inspect-analysis-view --evidence-bundle PATH` requests.
+
+For an ELF load-time dependency question, `inspect_elf_dependencies` accepts
+`detail: "summary"` and retains the complete inventory. Query
+`inspect_analysis_view` with `view: {kind: "elf-dependencies", collection:
+"needed" | "versions" | "definitions" | "maxima" | "imports", names:
+["selected_name"], fields: ["name"], offset: 0, limit: 32}` and the reported
+parent Evidence ID. Collection `"maxima"` matches `names` against namespaces
+such as `GLIBC` and selects `fields` from `namespace`, `maximum`, and
+`evidence_kind`, for example `fields: ["namespace", "maximum"]`. Collection
+`"issues"` takes only `indices`, `offset`, and `limit`.
+Duplicate `DT_NEEDED` names survive; use `source_index` with the parent ID for
+stable identity. Page coverage describes selected retained rows;
+`summary.coverage` or `dependencies.coverage` still describes the source
+tables, so an empty partial page does not prove absence. CLI
+`inspect-elf-dependencies --detail summary --evidence_output PATH` saves the
+complete bundle for later `inspect-analysis-view --evidence-bundle PATH`
+requests.

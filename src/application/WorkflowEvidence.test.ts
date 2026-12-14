@@ -1,3 +1,5 @@
+import type { WorkflowAnalysisPort } from "./WorkflowEvidence.js";
+import { unknownTarget } from "../domain/targetIdentity.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -15,7 +17,7 @@ import { err, ok } from "../domain/result.js";
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
-} from "./AnalysisProvider.js";
+} from "../ports/AnalysisProvider.js";
 import {
   AnalysisCancelledError,
   AnalysisResourceConstraintError,
@@ -73,7 +75,7 @@ it.each([0, 1, 100])(
   "admits enough recovery representation for %i completed batch items",
   (count) => {
     const provider = { id: "fixture", name: "Fixture", version: "1" };
-    const source = createEvidence(undefined, provider, {
+    const source = createEvidence(unknownTarget("not-observed"), provider, {
       operation: "health",
       parameters: {},
       result: "source",
@@ -149,7 +151,7 @@ it.each([0, 1, 100])(
 
 it("links shared provider source Evidence once without copying its payload into the workflow", async () => {
   const source = createEvidence(
-    undefined,
+    unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       operation: "health",
@@ -238,7 +240,7 @@ it.each([false, true])(
 const provider = { id: "fixture", name: "Fixture", version: "1" };
 
 it("retains requested live observations and links their original producer sources", async () => {
-  const upstream = createEvidence(undefined, provider, {
+  const upstream = createEvidence(unknownTarget("not-observed"), provider, {
     operation: "health",
     parameters: {},
     result: "source",
@@ -276,7 +278,7 @@ it("retains requested live observations and links their original producer source
 });
 
 it("keeps an existing session-issued source identity on replay", async () => {
-  const original = createEvidence(undefined, provider, {
+  const original = createEvidence(unknownTarget("not-observed"), provider, {
     operation: "analyze_function",
     parameters: { procedure: "0x1" },
     result: "original",
@@ -475,26 +477,40 @@ it("deduplicates exact source caveats without merging providers or operations", 
   );
 });
 
+const useItem = async (
+  observed: WorkflowAnalysisPort,
+  operation: "procedure_info" | "procedure_pseudo_code",
+  procedure: string,
+) => {
+  const result = await observed.execute(operation, { procedure });
+  if (!result.ok) throw result.error;
+  observed.recordItemLimitations?.(operation, result.value);
+};
+
+const analysisWithLimitations = (
+  limitations: (
+    ...args: Parameters<WorkflowAnalysisPort["execute"]>
+  ) => readonly string[],
+): WorkflowAnalysisPort => ({
+  execute: async (...args) =>
+    ok(
+      createAnalysisExecution(null, provider, {
+        limitations: limitations(...args),
+      }),
+    ),
+});
+
 it("bounds per-item caveat retention while preserving inventory caveats", async () => {
   const result = await executeComposedWorkflow(
-    {
-      execute: async (operation, parameters) =>
-        ok(
-          createAnalysisExecution(null, provider, {
-            limitations:
-              operation === "list_procedures"
-                ? ["inventory caveat"]
-                : [
-                    "shared caveat",
-                    `caveat at ${String(parameters.procedure)}`,
-                  ],
-          }),
-        ),
-    },
+    analysisWithLimitations((operation, parameters) =>
+      operation === "list_procedures"
+        ? ["inventory caveat"]
+        : ["shared caveat", `caveat at ${String(parameters.procedure)}`],
+    ),
     async (observed) => {
       await observed.execute("list_procedures", {});
       for (const procedure of ["0x1", "0x2", "0x3"])
-        await observed.execute("procedure_pseudo_code", { procedure });
+        await useItem(observed, "procedure_pseudo_code", procedure);
       return ok({ count: 3 });
     },
     {
@@ -518,20 +534,13 @@ it("bounds per-item caveat retention while preserving inventory caveats", async 
 
 it("spends one budget slot on a caveat that two per-item operations share", async () => {
   const result = await executeComposedWorkflow(
-    {
-      execute: async (operation, parameters) =>
-        ok(
-          createAnalysisExecution(null, provider, {
-            limitations: [
-              "shared caveat",
-              `${operation} at ${String(parameters.procedure)}`,
-            ],
-          }),
-        ),
-    },
+    analysisWithLimitations((operation, parameters) => [
+      "shared caveat",
+      `${operation} at ${String(parameters.procedure)}`,
+    ]),
     async (observed) => {
-      await observed.execute("procedure_info", { procedure: "0x1" });
-      await observed.execute("procedure_pseudo_code", { procedure: "0x1" });
+      await useItem(observed, "procedure_info", "0x1");
+      await useItem(observed, "procedure_pseudo_code", "0x1");
       return ok(null);
     },
     {
@@ -554,22 +563,13 @@ it("spends one budget slot on a caveat that two per-item operations share", asyn
 
 it("counts repeated omitted observations without retaining their text for ranking", async () => {
   const result = await executeComposedWorkflow(
-    {
-      execute: async (_operation, parameters) =>
-        ok(
-          createAnalysisExecution(null, provider, {
-            limitations: [
-              parameters.procedure === "first"
-                ? "first caveat"
-                : "later caveat",
-            ],
-          }),
-        ),
-    },
+    analysisWithLimitations((_operation, parameters) => [
+      parameters.procedure === "first" ? "first caveat" : "later caveat",
+    ]),
     async (observed) => {
-      await observed.execute("procedure_pseudo_code", { procedure: "first" });
+      await useItem(observed, "procedure_pseudo_code", "first");
       for (let index = 0; index < 30; index += 1)
-        await observed.execute("procedure_pseudo_code", { procedure: "later" });
+        await useItem(observed, "procedure_pseudo_code", "later");
       return ok(null);
     },
     {
@@ -591,22 +591,15 @@ it("counts repeated omitted observations without retaining their text for rankin
 
 it("bounds retained caveat text while preserving smaller later observations", async () => {
   const result = await executeComposedWorkflow(
-    {
-      execute: async () =>
-        ok(
-          createAnalysisExecution(null, provider, {
-            limitations: [
-              "x".repeat(9_000),
-              "first",
-              "second",
-              "x".repeat(9_000),
-              "ok",
-            ],
-          }),
-        ),
-    },
+    analysisWithLimitations(() => [
+      "x".repeat(9_000),
+      "first",
+      "second",
+      "x".repeat(9_000),
+      "ok",
+    ]),
     async (observed) => {
-      await observed.execute("procedure_pseudo_code", {});
+      await useItem(observed, "procedure_pseudo_code", "0x1");
       return ok(null);
     },
     {
@@ -751,7 +744,7 @@ describe("workflow residual question retention", () => {
   });
 
   it("preserves registry failures rather than presenting a completed workflow", () => {
-    const error = new UnknownRegistryError("limit");
+    const error = new UnknownRegistryError("integrity");
     expect(
       recordWorkflowUnknowns({
         name: "trace_feature",
@@ -875,7 +868,9 @@ it.each([
 it("shares temporary provider state only within a single completed workflow", async () => {
   const owner = {};
   const scopes: Array<
-    NonNullable<import("./AnalysisProvider.js").ExecutionOptions["workScope"]>
+    NonNullable<
+      import("../ports/AnalysisProvider.js").ExecutionOptions["workScope"]
+    >
   > = [];
   const provider = { id: "fixture", name: "Fixture", version: "1" };
   const analysis: AnalysisOperationPort = {
@@ -906,7 +901,7 @@ it("shares temporary provider state only within a single completed workflow", as
 
 it("clears workflow state when its callback throws", async () => {
   const owner = {};
-  let captured: import("./AnalysisProvider.js").ExecutionOptions["workScope"];
+  let captured: import("../ports/AnalysisProvider.js").ExecutionOptions["workScope"];
   const analysis: AnalysisOperationPort = {
     execute: async (_operation, _parameters, options) => {
       captured = options?.workScope;

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { constants, type Stats } from "node:fs";
 import {
   chmod,
@@ -18,12 +18,15 @@ import { dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { withOwnedRegularFile } from "../filesystem/OwnedRegularFile.js";
 import { readStableFileBytes } from "../filesystem/readStableFileBytes.js";
 import { execFileOutput } from "./ExecFileOutput.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 /** Bumped when the entry layout or the key material changes meaning. */
 const CACHE_FORMAT = 2;
@@ -44,9 +47,6 @@ const manifestSchema = z.strictObject({
 
 // Sticky directories let only an entry's owner rename or remove it.
 const STICKY = 0o1000;
-
-const sha256 = (value: string | Uint8Array): string =>
-  createHash("sha256").update(value).digest("hex");
 
 /** Per-user namespace REA owns for the compiled Darwin ownership helper. */
 export const defaultDarwinHelperCacheDirectory = (home: string): string =>
@@ -134,9 +134,6 @@ export const aclListingGrantsWrite = (listing: string): boolean =>
     );
   });
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
-
 /** Identity of a file whose bytes shape the compiled helper. */
 const fileIdentity = async (path: string) => {
   const real = await realpath(path);
@@ -169,8 +166,8 @@ export const createDarwinHelperCache = (options: {
   const uid = process.getuid?.();
   // Failed closes and removals stay owned until close() retries them.
   const retained = new Map<string | OwnedFileHandle, () => Promise<void>>();
-  // The first unresolved close failure; later ones depend on it.
-  let cleanupAnchor: ProviderCleanupError | undefined;
+  // Every close failure reports this release until a retry releases them all.
+  let cleanupRelease: AnalysisCleanupRelease | undefined;
   let key: Promise<string> | undefined;
 
   const xcrun = async (
@@ -204,7 +201,9 @@ export const createDarwinHelperCache = (options: {
       [string[], string, string]
     >([
       Promise.all(
-        options.sources.map(async (source) => sha256(await readFile(source))),
+        options.sources.map(async (source) =>
+          sha256Hex(await readFile(source)),
+        ),
       ),
       xcrun(["--find", "swiftc"], signal),
       xcrun(["--show-sdk-path"], signal),
@@ -218,13 +217,13 @@ export const createDarwinHelperCache = (options: {
       fileIdentity(compilerPath),
       fileIdentity(join(sdkPath, "SDKSettings.json")),
     ]);
-    return sha256(
+    return sha256Hex(
       JSON.stringify({
         format: CACHE_FORMAT,
         sources,
         compiler,
         sdk,
-        architecture: process.arch,
+        architecture: HOST_PLATFORM.architecture,
         os_release: release(),
       }),
     );
@@ -246,7 +245,7 @@ export const createDarwinHelperCache = (options: {
     paths: readonly string[],
     signal: AbortSignal | undefined,
   ): Promise<boolean> => {
-    if (process.platform !== "darwin") return true;
+    if (HOST_PLATFORM.platform !== "darwin") return true;
     const { stdout } = await execFileOutput(
       "/bin/ls",
       ["-lde", "--", ...paths],
@@ -325,7 +324,7 @@ export const createDarwinHelperCache = (options: {
     );
     return helper !== undefined &&
       helper.byteLength === manifest.data.size &&
-      sha256(helper) === manifest.data.sha256
+      sha256Hex(helper) === manifest.data.sha256
       ? executable
       : undefined;
   };
@@ -341,7 +340,8 @@ export const createDarwinHelperCache = (options: {
       try {
         entryStats = await lstat(entry);
       } catch (cause: unknown) {
-        if (isMissing(cause)) return { kind: "miss", key: entryKey };
+        if (systemCodeFromError(cause) === "ENOENT")
+          return { kind: "miss", key: entryKey };
         throw cause;
       }
       // An invalid entry is left in place: removing it could race another
@@ -405,7 +405,7 @@ export const createDarwinHelperCache = (options: {
         JSON.stringify({
           format: CACHE_FORMAT,
           key: entryKey,
-          sha256: sha256(helper),
+          sha256: sha256Hex(helper),
           size: helper.byteLength,
         }),
         { mode: 0o600, flag: "wx" },
@@ -462,13 +462,10 @@ export const createDarwinHelperCache = (options: {
           operation: "prepare_owned_process",
         },
       );
-      // Every returned failure clears once a later retry releases them all.
-      if (cleanupAnchor === undefined) cleanupAnchor = failure;
-      else failure.bindCleanupDependencies([cleanupAnchor]);
-      throw failure;
+      throw (cleanupRelease ??= new AnalysisCleanupRelease()).bind(failure);
     }
-    cleanupAnchor?.resolveCleanup();
-    cleanupAnchor = undefined;
+    cleanupRelease?.confirm();
+    cleanupRelease = undefined;
   };
 
   return { lookup, publish, close };

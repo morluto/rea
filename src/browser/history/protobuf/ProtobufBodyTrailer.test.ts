@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { decodeProtobufBody } from "./ProtobufBody.js";
 import { ProtobufBudget } from "./ProtobufWire.js";
+import { protobufFrame } from "../../../../tests/fixtures/protobufCapture.js";
 
 const source = {
   pointer: "/response/content/text",
@@ -8,22 +9,8 @@ const source = {
   body_sha256: "a".repeat(64),
 };
 const same = (value: string) => value;
-const trailerFrame = (text: string) => {
-  return trailerFrameBytes(Buffer.from(text, "utf8"));
-};
-const trailerFrameBytes = (payload: Uint8Array) => {
-  const frame = Buffer.alloc(5 + payload.length);
-  frame[0] = 128;
-  frame.writeUInt32BE(payload.length, 1);
-  frame.set(payload, 5);
-  return frame;
-};
-const dataFrame = (payload: Uint8Array) => {
-  const frame = Buffer.alloc(5 + payload.length);
-  frame.writeUInt32BE(payload.length, 1);
-  frame.set(payload, 5);
-  return frame;
-};
+const trailerFrame = (text: string) =>
+  protobufFrame(Buffer.from(text, "utf8"), 128);
 
 it("does not interpret fields after a blank trailer line", async () => {
   const result = await decodeProtobufBody(
@@ -72,25 +59,9 @@ it("rejects forbidden trailer controls while retaining valid earlier trailers", 
   }
 });
 
-it("retains allowed whitespace, visible text, and valid UTF-8 obs-text", async () => {
-  const text = "grpc-message: alpha\tbeta \u00e9\r\n";
-  const result = await decodeProtobufBody(
-    trailerFrame(text),
-    "grpc-web",
-    source,
-    same,
-    new ProtobufBudget(),
-  );
-  expect(result.status).toBe("complete");
-  expect(result.frames[0]?.trailers).toEqual([
-    { name: "grpc-message", value: "alpha\tbeta \u00e9" },
-  ]);
-  expect(result.examined_bytes).toBe(5 + Buffer.byteLength(text));
-});
-
-it("excludes trailing whitespace from trailer field values", async () => {
+it("keeps internal whitespace and UTF-8 while trimming trailer field boundaries", async () => {
   const text =
-    "grpc-status: 0 \r\ngrpc-message: alpha\tbeta \t\r\nx-empty: \t\r\n";
+    "grpc-status: 0 \r\ngrpc-message: alpha\tbeta \u00e9 \t\r\nx-empty: \t\r\n";
   const result = await decodeProtobufBody(
     trailerFrame(text),
     "grpc-web",
@@ -101,7 +72,7 @@ it("excludes trailing whitespace from trailer field values", async () => {
   expect(result.status).toBe("complete");
   expect(result.frames[0]?.trailers).toEqual([
     { name: "grpc-status", value: "0" },
-    { name: "grpc-message", value: "alpha\tbeta" },
+    { name: "grpc-message", value: "alpha\tbeta \u00e9" },
     { name: "x-empty", value: "" },
   ]);
   expect(result.examined_bytes).toBe(5 + Buffer.byteLength(text));
@@ -116,8 +87,8 @@ it.each(["grpc-web", "grpc-web-text"] as const)(
       Buffer.from("\r\nx-after: kept\r\n", "ascii"),
     ]);
     const binary = Buffer.concat([
-      dataFrame(Buffer.from([0x08, 0x01])),
-      trailerFrameBytes(trailer),
+      protobufFrame(Buffer.from([0x08, 0x01])),
+      protobufFrame(trailer, 128),
     ]);
     const input =
       framing === "grpc-web-text"

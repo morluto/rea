@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type {
   CapabilityDescriptor,
   ProviderIdentity,
-} from "../AnalysisProvider.js";
+} from "../../ports/AnalysisProvider.js";
 import { z } from "zod";
 import {
   analysisProviderCandidate,
@@ -252,6 +252,18 @@ const expectedRouteCapabilities: ProviderCapabilitySet[] = [
     ],
   },
 ];
+const expectedAvailableCapability = (
+  operation: CapabilityDescriptor["operation"],
+  limitations: string[],
+) => ({
+  provider: providerA,
+  operation,
+  available: true,
+  reason: null,
+  availability_code: null,
+  effects: MUTATING_EFFECTS,
+  limitations,
+});
 const expectedExpandedRouteCapabilities = [
   {
     provider: providerA,
@@ -263,24 +275,11 @@ const expectedExpandedRouteCapabilities = [
     effects: MUTATING_EFFECTS,
     limitations: ["Shared limitation"],
   },
-  {
-    provider: providerA,
-    operation: "read_bytes",
-    available: true,
-    reason: null,
-    availability_code: null,
-    effects: MUTATING_EFFECTS,
-    limitations: ["Shared limitation", "beta detail"],
-  },
-  {
-    provider: providerA,
-    operation: "xrefs",
-    available: true,
-    reason: null,
-    availability_code: null,
-    effects: MUTATING_EFFECTS,
-    limitations: ["Shared limitation"],
-  },
+  expectedAvailableCapability("read_bytes", [
+    "Shared limitation",
+    "beta detail",
+  ]),
+  expectedAvailableCapability("xrefs", ["Shared limitation"]),
 ];
 const expectedCandidateCapabilities: ProviderCapabilitySet[] = [
   {
@@ -338,33 +337,12 @@ const expectedCandidateStatusFacts = [
 ];
 const expectedExpandedCandidateCapabilities = [
   [
-    {
-      provider: providerA,
-      operation: "procedure_info",
-      available: true,
-      reason: null,
-      availability_code: null,
-      effects: MUTATING_EFFECTS,
-      limitations: ["Shared limitation"],
-    },
-    {
-      provider: providerA,
-      operation: "read_bytes",
-      available: true,
-      reason: null,
-      availability_code: null,
-      effects: MUTATING_EFFECTS,
-      limitations: ["Shared limitation", "beta detail"],
-    },
-    {
-      provider: providerA,
-      operation: "xrefs",
-      available: true,
-      reason: null,
-      availability_code: null,
-      effects: MUTATING_EFFECTS,
-      limitations: ["Shared limitation"],
-    },
+    expectedAvailableCapability("procedure_info", ["Shared limitation"]),
+    expectedAvailableCapability("read_bytes", [
+      "Shared limitation",
+      "beta detail",
+    ]),
+    expectedAvailableCapability("xrefs", ["Shared limitation"]),
   ],
   [
     {
@@ -1056,4 +1034,27 @@ it("preserves an unsupported resolver host alongside unavailable value flow", as
   expect(item).toMatchObject({ available: false, reason: "unsupported_host" });
   expect(item?.remediation).toContain("No value flow.");
   expect(item?.remediation).toContain("Use a supported resolver host.");
+});
+
+it("carries the recovery instruction the refusing owner published", async () => {
+  // A runtime refusal states its observed reason; the repair instruction is a
+  // separate field the owner publishes, so it must not be folded into reason.
+  const remediation = "Restart Ghidra from a host that provides Java 21.";
+  const status = await project(
+    selectedCapabilities,
+    [candidate(providerA, selectedCapabilities)],
+    new Map([
+      ["procedure_info", { reason: "Runtime operation failure", remediation }],
+    ]),
+  );
+  const observed = expandCanonicalCapabilities(status.capabilities).find(
+    ({ operation }) => operation === "procedure_info",
+  );
+  expect(observed).toMatchObject({
+    available: false,
+    reason: "Runtime operation failure",
+    remediation,
+    runtime_unavailable: true,
+  });
+  expect(observed?.reason).not.toContain(remediation);
 });

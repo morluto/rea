@@ -1,3 +1,4 @@
+import { countValues } from "../valueCounts.js";
 import { xmlAttributeQuoteRanges } from "../xmlDocument.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import {
@@ -47,13 +48,6 @@ const kindOf = (lines: readonly string[], index: number) => {
         : `keyword\u0000${keyword}`;
 };
 
-/** How many times each line occurs. */
-const tally = (lines: readonly string[]) => {
-  const counts = new Map<string, number>();
-  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
-  return counts;
-};
-
 /**
  * A `lines_present` guard of a text file's unchanged lines beside the first
  * line an edit added, for an author to add by choice: the nearest lines of
@@ -71,7 +65,7 @@ export const lineGuards = (
   before: readonly string[],
   after: readonly string[],
 ): DesktopTaskCheckInput[] => {
-  const [seed, end] = [tally(before), tally(after)];
+  const [seed, end] = [countValues(before), countValues(after)];
   const at = after.findIndex((line) => !seed.has(line));
   if (at < 0) return [];
   const kind = kindOf(after, at);
@@ -98,6 +92,7 @@ export const lineGuards = (
     ({ index }) => Math.abs(index - at) <= NEIGHBOURHOOD,
   );
   const lines = (siblings.length > 0 ? siblings : near)
+    // generation-cap: suggested line guards
     .slice(0, MAX_GUARD_LINES)
     .toSorted((left, right) => left.index - right.index)
     .map(({ line }) => line);
@@ -217,18 +212,16 @@ export const addedLineChecks = (
     }
     lineStart = lineEnd + 1;
   }
-  const classified = added
-    .filter((line) => !unexamined.has(line))
-    .map((line) => ({
-      line,
-      at: classifications.get(line) ?? -1,
-    }));
-  const whole = classified.filter(({ at }) => at < 0).map(({ line }) => line);
+  const whole: string[] = [];
   const prefixes = new Set<string>();
   let unnamed = 0;
-  for (const { line, at } of classified.filter(
-    ({ at }) => counted && at >= 0,
-  )) {
+  for (const line of added.filter((value) => !unexamined.has(value))) {
+    const at = classifications.get(line) ?? -1;
+    if (at < 0) {
+      whole.push(line);
+      continue;
+    }
+    if (!counted) continue;
     const prefix = line.slice(0, at).trimStart();
     const equals = holding(lines.after, prefix);
     if (

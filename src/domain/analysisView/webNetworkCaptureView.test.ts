@@ -1,12 +1,15 @@
 import { expect, it, vi } from "vitest";
+import {
+  changedEvidenceSubject,
+  UNKNOWN_EVIDENCE_SUBJECT,
+} from "../../../tests/fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
 import { createEvidence } from "../evidence.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import { webNetworkCaptureSchema } from "../webNetworkCapture.js";
-import {
-  projectAnalysisView,
-  analysisViewRequestSchema,
-} from "./analysisView.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
+import { projectAnalysisView } from "./analysisView.js";
+import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
 
 const capture = () => {
@@ -83,6 +86,90 @@ const capture = () => {
   };
 };
 
+it("continues byte-limited complete capture pages in retained record order", () => {
+  const { parent, report } = capture();
+  const records = Array.from({ length: 12 }, (_, index) => ({
+    ...report.records[0]!,
+    ordinal: 32 - index,
+    reported: {
+      response: { content: { text: `${String(index)}:${"é".repeat(60_000)}` } },
+    },
+    binary_fields: [],
+    numeric_literals: [],
+  }));
+  const source = {
+    ...parent,
+    normalizedResult: { ...report, records, total_records: 40 },
+  };
+  const read = (offset: number) => {
+    const result = projectAnalysisView(source, {
+      kind: "capture",
+      detail: "complete",
+      offset,
+      limit: records.length,
+    });
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "capture")
+      throw new Error("Expected capture page");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = read(0);
+  expect(first.coverage.total).toBe(records.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected capture continuation");
+  expect(next).toBe(first.items.length);
+  const second = read(next);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.items, ...second.items]).toEqual(records);
+});
+
+it("returns a complete oversized capture record alone and continues in retained order", () => {
+  const { parent, report } = capture();
+  const record = {
+    ...report.records[0]!,
+    reported: {
+      response: { content: { text: "x".repeat(ANALYSIS_VIEW_PAGE_BYTES) } },
+    },
+    binary_fields: [],
+    numeric_literals: [],
+  };
+  const later = { ...report.records[0]!, ordinal: record.ordinal + 1 };
+  const source = {
+    ...parent,
+    normalizedResult: { ...report, records: [record, later] },
+  };
+  const selection = {
+    kind: "capture",
+    detail: "complete",
+    offset: 0,
+    limit: 2,
+  } as const;
+  const first = projectAnalysisView(source, selection);
+  if (!first.ok) throw first.error;
+  if (first.value.kind !== "capture") throw new Error("Expected capture view");
+  expect(first.value.items).toEqual([record]);
+  expect(first.value.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  const next = first.value.coverage.next_offset;
+  if (next === null) throw new Error("Expected capture continuation");
+  const second = projectAnalysisView(source, {
+    ...selection,
+    offset: next,
+  });
+  if (!second.ok) throw second.error;
+  if (second.value.kind !== "capture") throw new Error("Expected capture view");
+  expect(second.value.items).toEqual([later]);
+  expect(second.value.coverage.next_offset).toBeNull();
+  expect(
+    projectAnalysisView(source, { ...selection, detail: "preview", limit: 1 }),
+  ).toMatchObject({
+    ok: true,
+    value: { items: [{ ordinal: record.ordinal }] },
+  });
+});
+
 it("uses qlog event headlines without promoting HTTP-shaped extensions", () => {
   const { report } = capture();
   const first = report.records[0];
@@ -154,14 +241,20 @@ it("checks each parent's subject even after its immutable capture has been valid
   };
   expect(projectAnalysisView(source, { kind: "summary" }).ok).toBe(true);
   expect(
-    projectAnalysisView({ ...source, subject: null }, { kind: "summary" }).ok,
+    projectAnalysisView(
+      { ...source, subject: UNKNOWN_EVIDENCE_SUBJECT },
+      { kind: "summary" },
+    ).ok,
   ).toBe(false);
-  if (source.subject === null) throw new Error("Expected fixture subject");
+  if (source.subject.identity.kind !== "file")
+    throw new Error("Expected fixture subject");
   expect(
     projectAnalysisView(
       {
         ...source,
-        subject: { ...source.subject, digest: { sha256: "e".repeat(64) } },
+        subject: changedEvidenceSubject(source.subject, {
+          sha256: "e".repeat(64),
+        }),
       },
       { kind: "summary" },
     ).ok,
@@ -227,7 +320,7 @@ it("retains explicitly unknown digests and rejects a different subject digest", 
   const unknown = projectAnalysisView(
     {
       ...parent,
-      subject: null,
+      subject: UNKNOWN_EVIDENCE_SUBJECT,
       normalizedResult: {
         ...report,
         artifact: { ...report.artifact, sha256: null },
@@ -241,11 +334,14 @@ it("retains explicitly unknown digests and rejects a different subject digest", 
   expect(unknown.ok && unknown.value.unknowns.join(" ")).toContain(
     "excluded artifact digest",
   );
-  if (parent.subject === null) throw new Error("Expected fixture subject");
+  if (parent.subject.identity.kind !== "file")
+    throw new Error("Expected fixture subject");
   const mismatched = projectAnalysisView(
     {
       ...parent,
-      subject: { ...parent.subject, digest: { sha256: "e".repeat(64) } },
+      subject: changedEvidenceSubject(parent.subject, {
+        sha256: "e".repeat(64),
+      }),
     },
     { kind: "summary" },
   );
@@ -1140,3 +1236,89 @@ it.each([
     ).toBe(true);
   },
 );
+
+it("continues qlog contribution pages at the next retained frame", () => {
+  const { parent, report } = capture();
+  const contributions = Array.from({ length: 16_000 }, (_, ordinal) => ({
+    record_ordinal: ordinal,
+    frame_index: 0,
+    offset: String(ordinal * 1200),
+    length: "1200",
+    fin: null,
+  }));
+  const qlogParent = {
+    ...parent,
+    normalizedResult: {
+      ...report,
+      format: "qlog",
+      qlog: {
+        profile: "aioquic-1.5.0-json-0.3",
+        scope: "all-recorded-events-before-selection",
+        body_bytes: "not-reported",
+        clock: {
+          unit: "milliseconds",
+          domain: "unix-epoch",
+          basis: "selected-aioquic-profile-not-producer-authentication",
+        },
+        traces: [
+          {
+            trace_index: 0,
+            location: { kind: "json-pointer", pointer: "/traces/0" },
+            event_count: contributions.length,
+            odcid: null,
+            vantage_point: "client",
+            incomplete_fact_records: [],
+            loss_declarations: [],
+            streams: [
+              {
+                stream_id: "0",
+                direction: "sent",
+                confidence: "derived",
+                scope: "observed-stream-frame-ranges",
+                contributions,
+                covered_ranges: [{ start: "0", end: "19200000" }],
+                unique_bytes: "19200000",
+                frame_length_sum: "19200000",
+                repeated_bytes: "0",
+                reported_final_sizes: [],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const read = (offset: number) => {
+    const result = projectAnalysisView(qlogParent, {
+      kind: "qlog",
+      facet: "contributions",
+      trace_index: 0,
+      stream_id: "0",
+      direction: "sent",
+      offset,
+      limit: contributions.length,
+    });
+    if (!result.ok) throw result.error;
+    if (
+      result.value.kind !== "qlog" ||
+      result.value.page.facet !== "contributions"
+    )
+      throw new Error("Expected qlog contributions");
+    return {
+      items: result.value.page.items,
+      coverage: result.value.coverage,
+      bytes: Buffer.byteLength(JSON.stringify(result.value)),
+    };
+  };
+  const first = read(0);
+  expect(first.bytes).toBeLessThanOrEqual(1024 * 1024);
+  expect(first.coverage.total).toBe(contributions.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected qlog continuation");
+  expect(next).toBe(first.items.length);
+  expect(next).toBeGreaterThan(0);
+  const second = read(next);
+  expect(second.bytes).toBeLessThanOrEqual(1024 * 1024);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.items, ...second.items]).toEqual(contributions);
+});

@@ -1,8 +1,8 @@
 # Kuna provider
 
-[Kuna](https://github.com/Noelo-Lab/kuna) is an Apache-2.0 decompiler distributed as one `kuna` executable. For a new installation, use Kuna 1.990, REA's recommended verified release. REA uses a `kuna` you supply; it does not download, install, update or bundle Kuna. REA accepts other releases; `rea doctor` and analysis Evidence report them as unverified. Verification compares the reported version; it does not authenticate the executable. Analysis profiles retain the observed version and executable digest, independently of REA's current verified-release policy. The 1.990 real-provider checks ran on macOS arm64; Linux and other hosts have not been verified with that release.
+[Kuna](https://github.com/Noelo-Lab/kuna) is an Apache-2.0 decompiler distributed as one `kuna` executable. For a new installation, use Kuna 1.1000, REA's recommended verified release. REA uses a `kuna` you supply; it does not download, install, update or bundle Kuna. REA accepts other releases; `rea doctor` and analysis Evidence report them as unverified. Verification compares the reported version; it does not authenticate the executable. Analysis profiles retain the observed version and executable digest, independently of REA's current verified-release policy. The 1.1000 real-provider checks ran on macOS arm64 and on Ubuntu 24.04.1 LTS under WSL2 (x86_64). Native Windows and native Linux hosts outside WSL2 have not been verified with that release.
 
-Kuna is static: it reads the selected image and never executes it.
+Kuna is static: it reads the selected image and never executes it. A source-built kuna needs its compiled specifications, which it finds through `KUNA_SPECS` or `SLEIGHHOME`. REA forwards each variable from the provider's selected environment when that environment sets it, and does not read the ambient process environment. The selected path and a content digest of that tree are part of the analysis profile and the export cache key. A relative path is resolved to an absolute path from REA's working directory when the configuration is read; the identity scan and the child both use that absolute path. A path that cannot be resolved is a configuration error. An unidentifiable tree gets one `reuse_fence` minted with the resolved profile and reused for later inspection and launch, so the export key matches the committed profile. Installation reads each selected tree under the function timeout (`REA_KUNA_TIMEOUT_MS`), or under the version-probe deadline when that timeout cannot be read. Each child spawn re-reads the tree under its own deadline, cancellation and cleanup owner, and is refused when the tree differs; a timed-out installation read is retried under the next accepted `kuna.function_timeout_ms`. A request that does not spawn a child does not read the tree. A release kuna carries its specifications and needs neither variable.
 
 This profile change makes earlier Kuna analysis snapshots and resumable directory
 exports incompatible, even with the same Kuna executable. Keep the old files:
@@ -36,7 +36,29 @@ export REA_KUNA_COMMAND=/absolute/path/to/kuna
 rea doctor --provider kuna
 ```
 
+Doctor and runtime share one readiness decision: valid Kuna settings and a
+`REA_KUNA_COMMAND` that is an executable regular file. Doctor reports it as the
+`installation` check, and the provider is available when it passes. Doctor also
+reports two health checks beside it that do not decide availability: `version`
+runs `kuna --version` and fingerprints the executable, and `cache` inspects the
+cache root without creating it. Runtime does not run these probes when it
+reports availability; opening a target runs the version probe. `rea setup`
+lists Kuna as a ready provider only when every Kuna check passes. Setup copies an explicit `KUNA_SPECS` or `SLEIGHHOME` into that client's registration with the other Kuna settings.
+
 Select it explicitly with `--provider kuna`, MCP's `open_binary.provider_id: "kuna"`, or `REA_ANALYSIS_PROVIDER=kuna`. With Kuna and another provider configured for the same target, `auto` reports `ambiguous` instead of choosing one.
+
+## Windows with WSL2
+
+Kuna is a Linux or macOS executable, and REA refuses a native Windows host before opening a target. Windows users can run REA and Kuna inside WSL2 instead:
+
+1. Install WSL2 with a Linux distribution and a Node.js release supported by REA inside that distribution.
+2. Download the Kuna 1.1000 Linux x86_64 release inside WSL2. Do not use the Windows Kuna archive.
+3. Set `REA_KUNA_COMMAND` to the Linux absolute path of that executable, for example `/home/<user>/.local/bin/kuna`.
+4. Run `rea doctor --provider kuna` and the MCP client inside WSL2, not from a native Windows shell.
+
+Do not point `REA_KUNA_COMMAND` at a `C:\` path from WSL2; that is a Windows executable path, not a Linux host path. Native Windows remains unsupported even when the file is reachable through `/mnt/c`.
+
+The WSL2 checks used Ubuntu 24.04.1 LTS (WSL2 kernel 5.15.167.4), Linux Node.js 24.22.1, and Kuna 1.1000 for x86_64. Doctor reported the installation, version, and cache checks healthy; `list-procedures` read a PE inventory; `decompile` returned pseudocode; and a forced function timeout left no Kuna process behind.
 
 Ordinary readiness cancellation returns `cancelled` (CLI SIGINT/SIGTERM exits
 130/143); an earlier recorded timeout or physical failure keeps its diagnostic.
@@ -61,7 +83,7 @@ workflows. Early single-function results have their own source limitation.
 
 A single-function decompile, inventory, string, graph or xref run that exceeds its deadline fails as `provider_timeout`, naming the setting that owns the deadline. Change the reported budget for newly accepted operations with `update_analysis_settings` using `kuna.function_timeout_ms` or `kuna.project_timeout_ms`. A project export that exceeds `REA_KUNA_PROJECT_TIMEOUT_MS` is an export failure instead: requests that need the export report `capability_unavailable` with the export's own retry guidance.
 
-Windows is not supported yet. Supported targets are ELF and thin Mach-O executables for x86-64, AArch64 and ARM; PE and universal Mach-O are rejected with a typed reason.
+PE/COFF (x86-64) is admitted beside ELF and thin Mach-O executables for x86-64, AArch64 and ARM; universal Mach-O is still rejected with a typed reason. A PE opens at its own header image base and `.pdata` bounds are kuna's, not REA's. Kuna still runs only on Linux and macOS: a native Windows host is refused before any target is opened. See [Windows with WSL2](#windows-with-wsl2) for running REA and Kuna inside WSL2.
 
 ## What Kuna answers
 
@@ -82,7 +104,7 @@ Typed procedure references, basic blocks, raw-memory tools, annotations and type
 
 ## How answers are produced
 
-The first text or assembly request in a session looks for this target's export in the cache. `list_documents` reads the selected path without initializing analysis. Inventory, function lookup, string queries, call relationships and xrefs do not start a C export. A data-name lookup starts it only when the address is absent from the function inventory. The export is keyed by the target's SHA-256, the Kuna executable's SHA-256, its version and `--jobs`.
+The first text or assembly request in a session looks for this target's export in the cache. `list_documents` reads the selected path without initializing analysis. Inventory, function lookup, string queries, call relationships and xrefs do not start a C export. A data-name lookup starts it only when the address is absent from the function inventory. The export is keyed by the target's SHA-256, the Kuna executable's SHA-256, its version, `--jobs`, and any selected `KUNA_SPECS` or `SLEIGHHOME` path together with the content digest committed in the analysis profile. No selected specification keeps the key used when those variables are unset.
 
 - **Warm cache:** analysis reads reuse the verified export. A fresh server verifies its file digests once, even for concurrent first requests; that cost scales with export size.
 - **Cold cache:**
@@ -158,6 +180,7 @@ rollback permits another setup attempt.
 
 ## Provenance and limitations
 
+- For arm64 Mach-O, `procedure_pseudo_code` with `analysis: "call_destination"` or `rea decompile --analysis call_destination` accepts an exact hexadecimal address outside the procedure inventory. REA requires file-backed executable section bytes and an exact direct call from a procedure Kuna already reports. The Evidence includes the call site and the incoming-reference reply digest. The body comes from a standalone Kuna run and does not establish function boundaries or add an inventory or project-export entry. If the call cannot be established, REA refuses the attempt. The mode is advertised as `call_destination_decompile` in `binary_session`.
 - If a completed project export reports a failed function, `procedure_pseudo_code` with `analysis: "independent_fresh"` or `rea decompile --analysis independent_fresh` requests a new single-function attempt. It bypasses the project result and prior single-function and snapshot results; it does not replace the original observation. On a cold session it obtains an inventory without starting a project export. The independent attempt can use different analysis context and may also fail. Identical results can share an Evidence ID because Evidence is content-addressed.
 - Addresses and bytes are Kuna's observations of the image. Procedure entries and extents are its derivations: extents are upper bounds clipped at the next entry, and Kuna can split one function at an entry its own analysis infers. Pseudocode is its reconstruction, never original source.
 - Pseudocode and assembly are exact Kuna text; text from Kuna and from another provider is not comparable as equal or different.
@@ -174,8 +197,9 @@ REA writes Kuna's exports only inside `REA_KUNA_CACHE_DIR`:
 
 The cache key includes the selected launcher and resolved executable paths, plus
 the target's native basename: that name determines the export filenames and
-appears in generated source. REA accepts one current manifest layout. Older
-exports are rebuilt on demand and retired through normal owned-cache cleanup;
+appears in generated source. The key and manifest also name the REA release
+that wrote the entry, and REA accepts only entries from its own release. Exports
+from other releases are rebuilt on demand and retired through normal owned-cache cleanup;
 no manual deletion or migration is needed. Manifests must name the producer's
 exact flat file layout, with matching basenames and producing inputs. Replaced
 entry, project or manifest symlinks are refused before their targets are read;
@@ -221,7 +245,7 @@ REA_KUNA_COMMAND=/absolute/path/to/kuna GHIDRA_INSTALL_DIR=/absolute/path/to/ghi
   npm run verify:kuna -- --targets DIR --functions inflate,crc32 --compare-ghidra
 ```
 
-The lane compiles a small source-owned fixture with the host C compiler and verifies the MCP workflow end to end. `--targets DIR --functions a,b` adds caller-built binaries. `--compare-ghidra` (with `GHIDRA_INSTALL_DIR`) runs those same functions through Ghidra; it requires `--targets` and `--functions` and refuses empty matrices or requested function names missing from every target. The report lists examined caller binaries and their matching requested symbols, including inputs omitted from analysis. See [testing](development/testing.md#kuna-lane) for coverage.
+The lane compiles a small source-owned fixture with the host C compiler and verifies the MCP workflow end to end. `--targets DIR --functions a,b` adds caller-built binaries. `--compare-ghidra` (with `GHIDRA_INSTALL_DIR`) runs those same functions through Ghidra; it requires `--targets` and `--functions` and refuses empty matrices or requested function names missing from every target. The report lists examined caller binaries and their matching requested symbols, including inputs omitted from analysis. See [testing](testing-lanes.md#kuna-lane) for coverage.
 
 Failed runs also report process-lineage evidence and exit unsuccessfully. If provider or transport cleanup is unconfirmed, the report says `cleanup: "incomplete"` and records `retained_workspace`; that directory is preserved for investigation and cleanup retries.
 

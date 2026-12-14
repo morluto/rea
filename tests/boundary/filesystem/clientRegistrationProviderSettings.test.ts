@@ -1,8 +1,10 @@
+import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { supportedClientRegistrationProfile } from "../../../src/application/SupportedClients.js";
+import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import type { ClientConfigurationDocument } from "../../../src/application/ClientConfigurationDocument.js";
 import { recordedProviderSettings } from "../../../src/application/ClientRegistrationEnvironment.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
@@ -13,6 +15,17 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 beforeEach(clearClientLocationEnvironment);
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+const jsonRegistrationDocument = (
+  servers: ClientConfigurationDocument["servers"],
+): ClientConfigurationDocument => ({
+  document: { mcpServers: servers },
+  servers,
+  serversPath: ["mcpServers"],
+  dialect: "json",
+  environmentKey: "env",
+  legacyServers: {},
 });
 
 const selected = {
@@ -35,7 +48,11 @@ const readClaudeCode = async (env: unknown) => {
   const [status] = await readClientRegistrationStatuses(
     home,
     CURRENT_ENTRYPOINT_PATH,
-    { environment: {}, providerSettings: selected },
+    {
+      platform: HOST_PLATFORM.platform,
+      environment: {},
+      providerSettings: selected,
+    },
   );
   return status;
 };
@@ -99,7 +116,7 @@ it("does not read the comparison for callers that did not ask", async () => {
   const [status] = await readClientRegistrationStatuses(
     home,
     CURRENT_ENTRYPOINT_PATH,
-    { environment: {} },
+    { platform: HOST_PLATFORM.platform, environment: {} },
   );
   expect(status).not.toHaveProperty("provider_settings");
 });
@@ -118,6 +135,7 @@ it("retains the comparison on a stale launcher, which setup can still repair", a
     }),
   );
   const [status] = await readClientRegistrationStatuses(home, "/current/rea", {
+    platform: HOST_PLATFORM.platform,
     environment: {},
     providerSettings: selected,
   });
@@ -137,7 +155,11 @@ it("reads Codex's environment table", async () => {
   const [status] = await readClientRegistrationStatuses(
     home,
     CURRENT_ENTRYPOINT_PATH,
-    { environment: {}, providerSettings: selected },
+    {
+      platform: HOST_PLATFORM.platform,
+      environment: {},
+      providerSettings: selected,
+    },
   );
   expect(status).toMatchObject({
     client: "codex",
@@ -167,7 +189,11 @@ it("reads OpenCode's differently named environment member", async () => {
   const [status] = await readClientRegistrationStatuses(
     home,
     CURRENT_ENTRYPOINT_PATH,
-    { environment: {}, providerSettings: selected },
+    {
+      platform: HOST_PLATFORM.platform,
+      environment: {},
+      providerSettings: selected,
+    },
   );
   expect(status).toMatchObject({
     client: "opencode",
@@ -202,6 +228,7 @@ it("reads the effective view of layered OpenCode files", async () => {
     home,
     CURRENT_ENTRYPOINT_PATH,
     {
+      platform: HOST_PLATFORM.platform,
       environment: { OPENCODE_CONFIG: override },
       providerSettings: selected,
     },
@@ -247,14 +274,7 @@ it("folds recorded environment names on Windows", () => {
   const servers = {
     rea: { env: { java_home: "/opt/jdk" } },
   };
-  const parsed = {
-    document: { mcpServers: servers },
-    servers,
-    serversPath: ["mcpServers"],
-    dialect: "json",
-    environmentKey: "env",
-    legacyServers: {},
-  } as const;
+  const parsed = jsonRegistrationDocument(servers);
   expect(
     recordedProviderSettings(parsed, undefined, selected, "win32"),
   ).toEqual({
@@ -280,14 +300,7 @@ it("compares selected Windows aliases once using the winning caller spelling", (
   const owned: [string, string][] = [];
   expect(
     recordedProviderSettings(
-      {
-        document: { mcpServers: servers },
-        servers,
-        serversPath: ["mcpServers"],
-        dialect: "json",
-        environmentKey: "env",
-        legacyServers: {},
-      },
+      jsonRegistrationDocument(servers),
       undefined,
       { JAVA_HOME: "/overridden", java_home: "/opt/jdk" },
       "win32",
@@ -311,14 +324,7 @@ it("does not treat a map it could not read as absent", () => {
   const servers = { rea: { env: { GHIDRA_INSTALL_DIR: 1 } } };
   expect(
     recordedProviderSettings(
-      {
-        document: { mcpServers: servers },
-        servers,
-        serversPath: ["mcpServers"],
-        dialect: "json",
-        environmentKey: "env",
-        legacyServers: {},
-      },
+      jsonRegistrationDocument(servers),
       undefined,
       selected,
       "linux",
@@ -332,14 +338,7 @@ it("does not treat a map it could not read as absent", () => {
 
 it("does not classify an unresolved Qwen expression as a differing literal", () => {
   const servers = { rea: { env: { REA_KUNA_COMMAND: "${KUNA}" } } };
-  const parsed = {
-    document: { mcpServers: servers },
-    servers,
-    serversPath: ["mcpServers"],
-    dialect: "json",
-    environmentKey: "env",
-    legacyServers: {},
-  } as const;
+  const parsed = jsonRegistrationDocument(servers);
   expect(
     recordedProviderSettings(
       parsed,

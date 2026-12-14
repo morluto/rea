@@ -1,4 +1,5 @@
-import type { ExecutionOptions } from "../AnalysisProvider.js";
+import { absolutePathStyle } from "../../domain/javascript/javascriptRuntimeStaticCandidates.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { resolve } from "node:path";
 import type { z } from "zod";
 import {
@@ -18,6 +19,7 @@ import {
 import { runtimeReconciliationIdentitiesSchema } from "../../domain/javascript/javascriptRuntimeReconciliationSchemas.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { createJavaScriptRuntimeReconciliationEvidence } from "./JavaScriptRuntimeReconciliationEvidence.js";
+import { applicationGraphSummaryProducers } from "./JavaScriptApplicationEvidenceGraph.js";
 
 const OPERATION = "reconcile_javascript_runtime" as const;
 
@@ -32,7 +34,7 @@ export const reconcileJavaScriptRuntimeEvidence = (
     rawInput,
     reconcileJavaScriptRuntimeRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!selected.ok) return selected;
   const parsed = readRuntimeReconciliationInput(
@@ -81,16 +83,12 @@ const normalizeRuntimeMappingRoots = (
       mapping.kind === "file-root"
         ? {
             ...mapping,
-            root: isPortableAbsolutePath(mapping.root)
-              ? mapping.root
-              : resolve(mapping.root),
+            root:
+              absolutePathStyle(mapping.root) !== null
+                ? mapping.root
+                : resolve(mapping.root),
           }
         : mapping,
     ),
   })),
 });
-
-const isPortableAbsolutePath = (path: string): boolean =>
-  path.startsWith("/") ||
-  /^[a-z]:[\\/]/iu.test(path) ||
-  /^(?:\\\\|\/\/)[^\\/]+[\\/][^\\/]+(?:[\\/]|$)/u.test(path);

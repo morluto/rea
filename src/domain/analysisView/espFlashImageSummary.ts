@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import type { ArtifactFormatMetadata } from "../artifactFormatMetadata.js";
 import {
   espAppDescriptorSchema,
   espBootloaderDescriptorSchema,
@@ -7,10 +8,12 @@ import {
   espFlashImageMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
-  uint8,
-  uint32,
-  type ArtifactFormatMetadata,
-} from "../artifactFormatMetadata.js";
+} from "../formatMetadata/firmwareMetadata.js";
+import { uint8, uint32 } from "../formatMetadata/primitives.js";
+import { summarizeAndroidOtaPayload } from "./androidOtaPayloadSummary.js";
+import { summarizeAndroidVbmeta } from "./androidVbmetaSummary.js";
+import { summarizeMcuboot } from "./mcubootSummary.js";
+import { summarizeUbiImage } from "./ubiImageSummary.js";
 
 type EspFlashImageFacts = z.infer<typeof espFlashImageFactsSchema>;
 
@@ -124,28 +127,36 @@ const summarizeImage = (
   limitations: [...facts.limitations],
 });
 
-/** Root facts for the summary view: compact for an ESP flash layout. */
+const summarizeSlot = <Slot extends { facts: EspFlashImageFacts }>({
+  facts,
+  ...slot
+}: Slot) => ({ ...slot, summary: summarizeImage(facts) });
+
+/**
+ * Root facts for the summary view: compact for an ESP flash layout, an
+ * Android OTA payload, an Android vbmeta image, and a UBI image.
+ */
 export const summaryRootMetadata = (
   metadata: ArtifactFormatMetadata,
-): ArtifactFormatMetadata | EspFlashImageSummaryMetadata => {
+):
+  | ArtifactFormatMetadata
+  | EspFlashImageSummaryMetadata
+  | ReturnType<typeof summarizeAndroidOtaPayload>
+  | ReturnType<typeof summarizeAndroidVbmeta>
+  | ReturnType<typeof summarizeMcuboot>
+  | ReturnType<typeof summarizeUbiImage> => {
+  if (metadata.kind === "android-ota-payload")
+    return summarizeAndroidOtaPayload(metadata);
+  if (metadata.kind === "android-vbmeta")
+    return summarizeAndroidVbmeta(metadata);
+  if (metadata.kind === "mcuboot") return summarizeMcuboot(metadata);
+  if (metadata.kind === "ubi-image") return summarizeUbiImage(metadata);
   if (metadata.kind !== "esp-flash-image") return metadata;
   const { bootloader, apps, ...rest } = metadata;
   return {
     ...rest,
     kind: "esp-flash-image-summary",
-    bootloader:
-      bootloader === null
-        ? null
-        : {
-            path: bootloader.path,
-            flash_address: bootloader.flash_address,
-            region_size: bootloader.region_size,
-            summary: summarizeImage(bootloader.facts),
-          },
-    apps: apps.map(({ path, partition_index, facts }) => ({
-      path,
-      partition_index,
-      summary: summarizeImage(facts),
-    })),
+    bootloader: bootloader === null ? null : summarizeSlot(bootloader),
+    apps: apps.map(summarizeSlot),
   };
 };

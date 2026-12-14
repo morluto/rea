@@ -3,13 +3,13 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { analysisErrorProjectionSchema } from "../../../src/contracts/errorSchemas.js";
+import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { adbDisplayPartialObservationSchema } from "../../../src/domain/adb/adbDeviceAnalysis.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest, runFileCli } from "../../support/cli/cliFixture.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
 
 const SERIAL = "numeric-declarations-device";
 const PACKAGE = "com.example.numeric";
@@ -27,6 +27,7 @@ const createNumericAdbFixture = async () => {
     binary,
     `#!${process.execPath}
 const args = process.argv.slice(2);
+if (args.length === 1 && args[0] === 'start-server') process.exit(0);
 if (args.length === 1 && args[0] === 'version') {
   console.log('Android Debug Bridge version 1.0.41\\nVersion 34.0.5-fixture\\nInstalled as ' + process.argv[1]);
   process.exit(0);
@@ -224,9 +225,10 @@ cliTest.skipIf(process.platform === "win32")(
         arguments: ["inspect-adb-display", SERIAL, "--json"],
         environment: fixture.environment,
       };
-      const output = await (scenario === displayScenarios[0]
-        ? cli.run(invocation)
-        : runFileCli(cli, invocation));
+      const output = await cli.run({
+        ...invocation,
+        freshProcess: scenario === displayScenarios[0],
+      });
       expect(output.exitCode, `${scenario.name}: ${output.stderr}`).toBe(0);
       const evidence = contract.outputSchema.parse(output.json);
       expect(evidence.parameters).toEqual({ serial: SERIAL });
@@ -281,9 +283,10 @@ cliTest.skipIf(process.platform === "win32")(
         arguments: ["inspect-adb-display", SERIAL, "--json"],
         environment: fixture.environment,
       };
-      const output = await (value === null
-        ? cli.run(invocation)
-        : runFileCli(cli, invocation));
+      const output = await cli.run({
+        ...invocation,
+        freshProcess: value === null,
+      });
       expect(output.exitCode, output.stderr).toBe(1);
       const projected = analysisErrorProjectionSchema.parse(output.json);
       expect(projected.code).toBe("unreadable_output");
@@ -336,12 +339,24 @@ const malformedUser = " \tuserId=unknown  \t";
 const unsafeApp = ` \tappId=${UNSAFE}  \t`;
 const overflowUser = ` \tuserId=${OVERFLOW}  \t`;
 const malformedApp = " \tappId=-1  \t";
-const cappedPackageIssues = Array.from({ length: 12 }, (_, index) => ({
+const attachedUser = "  userId=10123abc";
+const attachedApp = "  appId=20002abc";
+const packageUserIdIssue = (
+  reason: "invalid_format" | "unsafe_integer",
+  rawLine: string,
+) => ({
   command: "dumpsys package",
   field: "user_id",
-  reason: "invalid_format",
-  raw_line: ` \t${index % 2 === 0 ? "userId" : "appId"}=bad-${String(index)}  \t`,
-}));
+  reason,
+  raw_line: rawLine,
+});
+
+const cappedPackageIssues = Array.from({ length: 12 }, (_, index) =>
+  packageUserIdIssue(
+    "invalid_format",
+    ` \t${index % 2 === 0 ? "userId" : "appId"}=bad-${String(index)}  \t`,
+  ),
+);
 const packageScenarios = [
   {
     name: "absent user id before a hidden package",
@@ -373,30 +388,10 @@ const packageScenarios = [
     ],
     userId: 10001,
     issues: [
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "invalid_format",
-        raw_line: malformedUser,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: unsafeApp,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: overflowUser,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "invalid_format",
-        raw_line: malformedApp,
-      },
+      packageUserIdIssue("invalid_format", malformedUser),
+      packageUserIdIssue("unsafe_integer", unsafeApp),
+      packageUserIdIssue("unsafe_integer", overflowUser),
+      packageUserIdIssue("invalid_format", malformedApp),
     ],
   },
   {
@@ -404,18 +399,8 @@ const packageScenarios = [
     lines: [unsafeApp, overflowUser],
     userId: null,
     issues: [
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: unsafeApp,
-      },
-      {
-        command: "dumpsys package",
-        field: "user_id",
-        reason: "unsafe_integer",
-        raw_line: overflowUser,
-      },
+      packageUserIdIssue("unsafe_integer", unsafeApp),
+      packageUserIdIssue("unsafe_integer", overflowUser),
     ],
   },
   {
@@ -426,6 +411,20 @@ const packageScenarios = [
     ],
     userId: 0,
     issues: cappedPackageIssues,
+  },
+  {
+    name: "attached text leaves the only declaration unknown",
+    lines: [attachedUser],
+    userId: null,
+    issues: [packageUserIdIssue("invalid_format", attachedUser)],
+  },
+  {
+    name: "attached text before and after a valid declaration",
+    lines: [attachedUser, "  userId=10456", attachedApp],
+    userId: 10456,
+    issues: [attachedUser, attachedApp].map((raw_line) =>
+      packageUserIdIssue("invalid_format", raw_line),
+    ),
   },
 ];
 
@@ -454,9 +453,10 @@ cliTest.skipIf(process.platform === "win32")(
         arguments: ["inspect-adb-package", SERIAL, PACKAGE, "--json"],
         environment: fixture.environment,
       };
-      const output = await (scenario === packageScenarios[0]
-        ? cli.run(invocation)
-        : runFileCli(cli, invocation));
+      const output = await cli.run({
+        ...invocation,
+        freshProcess: scenario === packageScenarios[0],
+      });
       expect(output.exitCode, `${scenario.name}: ${output.stderr}`).toBe(0);
       const evidence = contract.outputSchema.parse(output.json);
       expect(evidence.parameters).toEqual({ serial: SERIAL, package: PACKAGE });
@@ -482,5 +482,79 @@ cliTest.skipIf(process.platform === "win32")(
       expect(structured.normalized_result).toEqual(evidence.normalized_result);
       expect(structured.limitations).toEqual(evidence.limitations);
     }
+  },
+);
+
+cliTest.skipIf(process.platform === "win32")(
+  "retains malformed version declarations through CLI and MCP",
+  async ({ cli }) => {
+    const fixture = await createNumericAdbFixture();
+    await writeFile(
+      fixture.packageDetails,
+      [
+        `Package [${PACKAGE}]:`,
+        `  pkg=Package{fixture ${PACKAGE}}`,
+        "  versionCode=45abc minSdk=24",
+        `  versionCode=-${UNSAFE} targetSdk=34`,
+        "  versionCode=77x",
+        "",
+      ].join("\n"),
+    );
+    const result = await cli.run({
+      arguments: ["inspect-adb-package", SERIAL, PACKAGE, "--json"],
+      environment: fixture.environment,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const schema = toolContract("inspect_adb_package").outputSchema;
+    const evidence = schema.parse(result.json);
+    expect(evidence.normalized_result).toMatchObject({
+      version_code: `-${UNSAFE}`,
+      coverage: "partial",
+      numeric_issues: {
+        total: 2,
+        sample: [
+          {
+            field: "version_code",
+            reason: "invalid_format",
+            raw_line: "  versionCode=45abc minSdk=24",
+          },
+          {
+            field: "version_code",
+            reason: "invalid_format",
+            raw_line: "  versionCode=77x",
+          },
+        ],
+      },
+    });
+    const reply = await fixture.call("inspect_adb_package", {
+      serial: SERIAL,
+      package: PACKAGE,
+    });
+    expect(reply.isError).not.toBe(true);
+    expect(schema.parse(reply.structuredContent).normalized_result).toEqual(
+      evidence.normalized_result,
+    );
+    await writeFile(
+      fixture.packageDetails,
+      [
+        `Package [${PACKAGE}]:`,
+        `  pkg=Package{fixture ${PACKAGE}}`,
+        "  versionName=observed",
+        "  versionCode=45abc minSdk=24",
+        "",
+      ].join("\n"),
+    );
+    const malformedOnly = await fixture.call("inspect_adb_package", {
+      serial: SERIAL,
+      package: PACKAGE,
+    });
+    expect(malformedOnly.isError).not.toBe(true);
+    expect(
+      schema.parse(malformedOnly.structuredContent).normalized_result,
+    ).toMatchObject({
+      version_code: null,
+      coverage: "partial",
+      numeric_issues: { total: 1 },
+    });
   },
 );

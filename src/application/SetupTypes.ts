@@ -1,3 +1,4 @@
+import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
 import type { McpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
 import type { DoctorReport, DoctorScope, runDoctor } from "./Doctor.js";
@@ -15,7 +16,7 @@ import type {
   AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import type { SetupClient } from "./SupportedClients.js";
-import type { DesktopBuildSetupHost } from "./SetupDesktopBuild.js";
+import type { DesktopBuildSetupHost } from "../ports/DesktopBuildHost.js";
 import type {
   SetupFailureCode,
   SetupHopperInstallResult,
@@ -39,7 +40,13 @@ export interface SetupInitialState {
 export type ClientConfigurationResult =
   | {
       readonly status: "failed";
-      readonly reason: "registration_ownership";
+      readonly reason: "registration_ownership" | "invalid_configuration";
+      readonly detail: string;
+    }
+  | {
+      readonly status: "failed";
+      /** A read-only layer above the write target overrides REA's entry. */
+      readonly reason: "read_only_override";
       readonly detail: string;
     }
   | {
@@ -95,10 +102,14 @@ export type ClientConfigurationResult =
 
 /** Read-only state used to block unsafe setup plans before any mutation. */
 export type ClientConfigurationInspection =
-  | { readonly status: "already_current" }
+  | {
+      readonly status: "already_current";
+      readonly targetClient?: SetupClient;
+    }
   | {
       readonly status: "create" | "update";
       readonly backupPath?: string;
+      readonly targetClient?: SetupClient;
     }
   | {
       readonly status: "invalid";
@@ -167,6 +178,8 @@ export interface SetupResult {
   /** Supported-client discovery state captured before setup mutations. */
   readonly clientStates: readonly SetupClientState[];
   readonly remediation?: string;
+  /** Present when setup is ready: what the person does next. */
+  readonly nextStep?: SetupNextStep;
   readonly code?: SetupFailureCode;
   /** The Hopper vendor request (stage, URL and observed outcome) whose failure stopped installation. */
   readonly download?: HopperRequestFailure;
@@ -217,9 +230,14 @@ export interface SetupClientState {
     | "configured"
     | "missing"
     | "needs_configuration"
+    /** Its "rea" entry launches another program; setup will not replace it. */
+    | "foreign"
     | "invalid"
     | "unknown";
 }
+
+/** Hopper's Linux install target: packages, not a single path. */
+export const SYSTEM_PACKAGE_MANAGER_TARGET = "system package manager";
 
 /** One concrete setup mutation disclosed before approval. */
 export interface SetupAction {
@@ -239,6 +257,8 @@ export interface SetupAction {
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
   readonly integrity?: string;
+  /** A short action the person must take before approving. */
+  readonly prerequisite?: string;
 }
 
 /** Explicit authorization supplied by an interactive or unattended CLI adapter. */
@@ -288,6 +308,8 @@ export interface SetupConfirmationContext {
   readonly clientStates: readonly SetupClientState[];
   readonly selectedClientIds: readonly string[];
   readonly clientSelectionAllowed: boolean;
+  /** Known manual completion required after the approved local changes. */
+  readonly remediation?: string;
 }
 
 /** Adapter-owned selection and confirmation for the setup workflow. */
