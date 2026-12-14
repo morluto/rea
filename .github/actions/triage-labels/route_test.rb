@@ -43,4 +43,37 @@ class TriageLabelsTest < Minitest::Test
     assert_equal ["area: tests", "area: evidence", "area: cli", "area: mcp"], labels
     assert_empty TriageLabels.for_pr(@config, "main-fix", ["src/hopperExtra/hopper.ts", "notes/ghidra.txt"], [])
   end
+
+  def test_closed_items_and_already_labeled_issues_do_not_write
+    ["closed", "open"].each do |state|
+      request = lambda do |*args|
+        assert_equal ["repos/example/rea/issues/12"], args
+        JSON.generate(state: state, title: "[Bug] parser fails", body: nil, labels: [{name: "bug"}])
+      end
+      TriageLabels.apply(repo: "example/rea", number: 12, is_pr: state == "closed", request: request)
+    end
+  end
+
+  def test_pr_adds_only_missing_labels_from_all_pages_and_local_closing_issues
+    calls = []
+    replies = [
+      JSON.generate(state: "open", title: "fix: correct the observations", labels: [{name: "bug"}, {name: "P1: high"}]),
+      [JSON.generate(["src/hopper/queue.ts"]), JSON.generate(["src/ghidra/reader.ts"])].join("\n"),
+      [JSON.generate(repo: "example/rea", labels: ["area: evidence", "false completeness"]),
+       JSON.generate(repo: "elsewhere/project", labels: ["area: native"])].join("\n"),
+      "[]"
+    ]
+    request = lambda do |*args|
+      calls << args
+      replies.shift || flunk("unexpected request")
+    end
+    capture_io { TriageLabels.apply(repo: "example/rea", number: 12, is_pr: true, request: request) }
+    assert_empty replies
+    assert_equal ["repos/example/rea/issues/12"], calls[0]
+    assert_includes calls[1], "--paginate"
+    assert_includes calls[2], "--paginate"
+    assert_equal ["repos/example/rea/issues/12/labels", "--method", "POST",
+                  "-f", "labels[]=provider: hopper", "-f", "labels[]=provider: ghidra",
+                  "-f", "labels[]=area: evidence"], calls.last
+  end
 end

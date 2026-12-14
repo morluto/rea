@@ -47,7 +47,7 @@ module TriageLabels
     output
   end
 
-  def self.closing_issue_labels(repo, number)
+  def self.closing_issue_labels(repo, number, request)
     owner, name = repo.split("/", 2)
     query = <<~GRAPHQL
       query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
@@ -61,7 +61,7 @@ module TriageLabels
         }
       }
     GRAPHQL
-    rows = api("graphql", "-f", "query=#{query}", "-f", "owner=#{owner}", "-f", "name=#{name}",
+    rows = request.call("graphql", "-f", "query=#{query}", "-f", "owner=#{owner}", "-f", "name=#{name}",
                "-F", "number=#{number}", "--paginate", "--jq",
                ".data.repository.pullRequest.closingIssuesReferences.nodes[] | {repo:.repository.nameWithOwner,labels:[.labels.nodes[].name]} | @json")
     rows.each_line.flat_map do |line|
@@ -70,21 +70,17 @@ module TriageLabels
     end
   end
 
-  def self.apply
+  def self.apply(repo:, number:, is_pr:, request: method(:api))
     config = YAML.safe_load_file(CONFIG)
-    repo = ENV.fetch("GITHUB_REPOSITORY")
-    event = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH")))
-    is_pr = ENV.fetch("GITHUB_EVENT_NAME") == "pull_request_target"
-    number = Integer(event.fetch(is_pr ? "pull_request" : "issue").fetch("number"))
     issue_path = "repos/#{repo}/issues/#{number}"
-    item = JSON.parse(api(issue_path))
+    item = JSON.parse(request.call(issue_path))
     return unless item.fetch("state") == "open"
 
     labels = if is_pr
-      pages = api("repos/#{repo}/pulls/#{number}/files?per_page=100", "--paginate",
+      pages = request.call("repos/#{repo}/pulls/#{number}/files?per_page=100", "--paginate",
                   "--jq", "[.[].filename] | @json")
       files = pages.each_line.flat_map { |page| JSON.parse(page) }
-      for_pr(config, item.fetch("title"), files, closing_issue_labels(repo, number))
+      for_pr(config, item.fetch("title"), files, closing_issue_labels(repo, number, request))
     else
       for_issue(config, item.fetch("title"), item["body"])
     end
@@ -92,9 +88,14 @@ module TriageLabels
     return if missing.empty?
 
     # The additive endpoint preserves labels written concurrently by maintainers or other automation.
-    api("#{issue_path}/labels", "--method", "POST", *missing.flat_map { |label| ["-f", "labels[]=#{label}"] })
+    request.call("#{issue_path}/labels", "--method", "POST", *missing.flat_map { |label| ["-f", "labels[]=#{label}"] })
     puts "Added labels to ##{number}: #{missing.join(", ")}"
   end
 end
 
-TriageLabels.apply if $PROGRAM_NAME == __FILE__
+if $PROGRAM_NAME == __FILE__
+  event = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH")))
+  is_pr = ENV.fetch("GITHUB_EVENT_NAME") == "pull_request_target"
+  number = Integer(event.fetch(is_pr ? "pull_request" : "issue").fetch("number"))
+  TriageLabels.apply(repo: ENV.fetch("GITHUB_REPOSITORY"), number: number, is_pr: is_pr)
+end
