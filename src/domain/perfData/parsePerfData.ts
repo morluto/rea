@@ -9,7 +9,6 @@ import {
   PERF_DATA_DEFAULT_MAX_IDENTIFIERS,
   PERF_DATA_MAX_IDENTIFIERS,
   PERF_DATA_MAX_EVENTS,
-  PERF_DATA_MAX_DIAGNOSTICS,
   type PerfData,
   type PerfDataArtifact,
   type PerfEvent,
@@ -72,7 +71,6 @@ interface DecodeState {
   readonly maxIdentifiers: number;
   identifierLimitReported: boolean;
   eventLimitReported: boolean;
-  diagnosticsSuppressed: boolean;
   /** Some input was left unexamined; an informational diagnostic is not that. */
   incomplete: boolean;
   /** Identifiers read so far; an unusable section leaves a group's count unknown. */
@@ -84,22 +82,20 @@ interface DecodeState {
 const digest = (prefix: string, ...parts: (string | number)[]) =>
   `${prefix}_${sha256Hex(parts.join("\u0000"))}`;
 
-const withinFile = (fileBytes: number, offset: number, size: number): boolean =>
-  offset + size <= fileBytes;
+// A section can own in-file bytes even when its size is too large to report.
+// Keep exact half-open ranges for ownership, including the end of a u64 extent.
+interface Extent {
+  readonly start: bigint;
+  readonly end: bigint;
+}
 
-/**
- * Whether [offset, offset + size) overlaps any byte another section owns. An
- * empty extent owns nothing, so it can be shared without conflict.
- */
-const overlapsOwned = (section: Section, owners: readonly Section[]): boolean =>
-  exact(section) &&
-  section.size > 0 &&
+const overlapsOwned = (section: Extent, owners: readonly Extent[]): boolean =>
+  section.start < section.end &&
   owners.some(
     (owner) =>
-      exact(owner) &&
-      owner.size > 0 &&
-      section.offset < owner.offset + owner.size &&
-      owner.offset < section.offset + section.size,
+      owner.start < owner.end &&
+      section.start < owner.end &&
+      owner.start < section.end,
   );
 
 const diagnose = (
@@ -110,10 +106,8 @@ const diagnose = (
   limit?: Diagnostic["limit"],
 ): void => {
   if (code !== "empty-attribute-section") state.incomplete = true;
-  if (state.diagnostics.length >= PERF_DATA_MAX_DIAGNOSTICS) {
-    state.diagnosticsSuppressed = true;
-    return;
-  }
+  // Each admitted event produces at most one ID diagnostic. The header, its
+  // 256 feature bits and a single stop reason bound the remaining diagnostics.
   state.diagnostics.push({
     ordinal,
     code,
@@ -122,41 +116,8 @@ const diagnose = (
   });
 };
 
-/** Endianness-aware fixed-width field readers over the whole file. */
-interface Reader {
-  readonly little: boolean;
-  u64(bytes: Buffer, offset: number): number | null;
-  /** Keep all bits when a field can exceed the safe integer range. */
-  u64Bits(bytes: Buffer, offset: number): bigint | null;
-  u32(bytes: Buffer, offset: number): number;
-}
-
-const safeInteger = (value: bigint | null): number | null =>
-  value === null || value > BigInt(Number.MAX_SAFE_INTEGER)
-    ? null
-    : Number(value);
-
-const readerFor = (little: boolean, bytes: Buffer): Reader => {
-  // One reader for the recording; every field below shares its bounds check.
-  const reader = new BinaryReader(bytes, little, PERF_DATA_READER_FORMAT);
-  // The facts below sit at fixed offsets and the walk already decides which
-  // extents are in the file, so a field past the end stays an unknown fact
-  // rather than the range failure BinaryReader raises for a decode it owns.
-  const wordAt = (offset: number): bigint | null =>
-    offset + 8 > bytes.length ? null : reader.word(offset, 64);
-  return {
-    little,
-    u64(_bytes, offset) {
-      return safeInteger(wordAt(offset));
-    },
-    u64Bits(_bytes, offset) {
-      return wordAt(offset);
-    },
-    u32(_bytes, offset) {
-      return offset + 4 > bytes.length ? 0 : reader.u32(offset);
-    },
-  };
-};
+const safeInteger = (value: bigint): number | null =>
+  value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);
 
 /**
  * `perf_event_attr` stores `freq` and its siblings in a C bitfield. A
@@ -183,49 +144,50 @@ const INERT_SECTION: Section = { offset: 0, size: 0, within_file: false };
 type Section = PerfData["data_section"];
 type InFileSection = Extract<Section, { within_file: true }>;
 type ExactSection = Section & { offset: number; size: number };
-const exact = (section: Section | null): section is ExactSection =>
-  section !== null && section.offset !== null && section.size !== null;
+const exact = (section: Section): section is ExactSection =>
+  section.offset !== null && section.size !== null;
 
-// A partial descriptor is safe to retain only when it provably owns no
-// in-file bytes. Otherwise null stops consumers from trusting its range.
+// The complete descriptor lies in an admitted header, entry or feature table.
 const sectionAt = (
-  bytes: Buffer,
-  read: Reader,
+  read: BinaryReader,
   field: number,
-): Section | null => {
-  const rawOffset = read.u64Bits(bytes, field);
-  const offset = safeInteger(rawOffset);
-  const size = read.u64(bytes, field + 8);
-  if (offset === null || size === null) {
-    const noInFileBytes =
-      size === 0 || (rawOffset !== null && rawOffset >= BigInt(bytes.length));
-    return noInFileBytes ? { offset, size, within_file: false } : null;
-  }
+): Extent & { report: Section } => {
+  const start = read.word(field, 64);
+  const size = read.word(field + 8, 64);
+  const end = start + size;
   return {
-    offset,
-    size,
-    within_file: withinFile(bytes.length, offset, size),
+    start,
+    end,
+    report:
+      end <= BigInt(read.bytes.length)
+        ? { offset: Number(start), size: Number(size), within_file: true }
+        : {
+            offset: safeInteger(start),
+            size: safeInteger(size),
+            within_file: false,
+          },
   };
 };
 
 /** Reserve the descriptor table and its payload extents without reading payloads. */
 const featureSections = (
-  bytes: Buffer,
-  read: Reader,
-  data: Section,
+  read: BinaryReader,
+  data: Extent,
   state: DecodeState,
-): readonly Section[] | undefined => {
+): readonly Extent[] | undefined => {
   let count = 0;
-  for (const byte of bytes.subarray(
+  for (const byte of read.bytes.subarray(
     HEADER_BYTES_WITHOUT_FEATURES,
     HEADER_BYTES_WITH_FEATURES,
   ))
     for (let bits = byte; bits !== 0; bits &= bits - 1) count++;
   if (count === 0) return [];
   // A nonempty descriptor table still needs the end of the data section.
-  const offset = exact(data) ? data.offset + data.size : null;
-  const size = count * PERF_FILE_SECTION_BYTES;
-  if (offset === null || !withinFile(bytes.length, offset, size)) {
+  const table = {
+    start: data.end,
+    end: data.end + BigInt(count * PERF_FILE_SECTION_BYTES),
+  };
+  if (table.end > BigInt(read.bytes.length)) {
     diagnose(
       state,
       null,
@@ -234,23 +196,14 @@ const featureSections = (
     );
     return undefined;
   }
-  const owners: Section[] = [{ offset, size, within_file: true }];
+  const owners: Extent[] = [table];
   for (
-    let field = offset;
-    field < offset + size;
+    let field = Number(table.start);
+    field < Number(table.end);
     field += PERF_FILE_SECTION_BYTES
   ) {
-    const section = sectionAt(bytes, read, field);
-    if (section === null) {
-      diagnose(
-        state,
-        null,
-        "invalid-feature-section",
-        "A feature payload extent is not representable; its ownership could not be established.",
-      );
-      return undefined;
-    }
-    if (!section.within_file)
+    const section = sectionAt(read, field);
+    if (!section.report.within_file)
       diagnose(
         state,
         null,
@@ -267,14 +220,13 @@ const featureSections = (
  * `perf_event_attr` followed by the `perf_file_section` locating its ids.
  */
 const readEvents = (
-  bytes: Buffer,
-  read: Reader,
+  read: BinaryReader,
   state: DecodeState,
   section: InFileSection,
   stride: number,
   // Ranges the header already owns. An ids extent inside one of them would
   // decode those bytes as identifiers, so it is rejected instead.
-  ownedSections: readonly Section[],
+  ownedSections: readonly Extent[],
 ): void => {
   const end = section.offset + section.size;
   let cursor = section.offset;
@@ -317,7 +269,7 @@ const readEvents = (
       state.identifiersPresent = false;
       return;
     }
-    const declared = read.u32(bytes, cursor + ATTR_SIZE_OFFSET);
+    const declared = read.u32(cursor + ATTR_SIZE_OFFSET);
     if (
       declared < ATTR_SIZE_MIN ||
       declared + PERF_FILE_SECTION_BYTES > stride
@@ -334,11 +286,11 @@ const readEvents = (
       return;
     }
     const ordinal = state.events.length;
-    const ids = sectionAt(
-      bytes,
+    const idsExtent = sectionAt(
       read,
       cursor + stride - PERF_FILE_SECTION_BYTES,
     );
+    const ids = idsExtent.report;
     const idsList: number[] = [];
     let idsTruncated = false;
     if (!exact(ids)) {
@@ -348,11 +300,11 @@ const readEvents = (
         "invalid-ids-section",
         `The ids section at entry ${cursor} has an offset or size exceeding Number.MAX_SAFE_INTEGER.`,
       );
-      if (ids?.size !== 0) state.identifiersPresent = false;
+      if (ids.size !== 0) state.identifiersPresent = false;
     } else {
       // The writer places the id arrays outside the attribute entries, so an
       // offset inside the entry is not required; containment in the file is.
-      const overlaps = overlapsOwned(ids, ownedSections);
+      const overlaps = overlapsOwned(idsExtent, ownedSections);
       const invalidExtent = ids.size % 8 !== 0 || !ids.within_file;
       if (overlaps) {
         // Entries may share one ids extent, which stays legitimate, but bytes
@@ -399,7 +351,7 @@ const readEvents = (
             }
             break;
           }
-          const id = read.u64(bytes, at);
+          const id = safeInteger(read.word(at, 64));
           // An identifier above a safe integer is still an identifier; stopping
           // here silently would publish a shorter extent as the whole one.
           if (id === null) {
@@ -423,25 +375,18 @@ const readEvents = (
       if (ids.size > 0 && (invalidExtent || overlaps))
         state.identifiersPresent = false;
     }
-    const flags = read.u64Bits(bytes, cursor + ATTR_FLAGS_OFFSET);
+    const flags = read.word(cursor + ATTR_FLAGS_OFFSET, 64);
     state.events.push({
       event_id: digest("perf_event", state.recording, section.offset, cursor),
       ordinal,
-      type: read.u32(bytes, cursor + ATTR_TYPE_OFFSET),
-      config: read.u64(bytes, cursor + ATTR_CONFIG_OFFSET),
-      sample_type:
-        stride >= ATTR_SAMPLE_TYPE_OFFSET + 8
-          ? read.u64(bytes, cursor + ATTR_SAMPLE_TYPE_OFFSET)
-          : null,
-      read_format:
-        stride >= ATTR_READ_FORMAT_OFFSET + 8
-          ? read.u64(bytes, cursor + ATTR_READ_FORMAT_OFFSET)
-          : null,
-      sample_period:
-        stride >= ATTR_SAMPLE_PERIOD_OFFSET + 8
-          ? read.u64(bytes, cursor + ATTR_SAMPLE_PERIOD_OFFSET)
-          : null,
-      sample_freq: flags === null ? null : flagBitSet(flags, read.little),
+      type: read.u32(cursor + ATTR_TYPE_OFFSET),
+      config: safeInteger(read.word(cursor + ATTR_CONFIG_OFFSET, 64)),
+      sample_type: safeInteger(read.word(cursor + ATTR_SAMPLE_TYPE_OFFSET, 64)),
+      read_format: safeInteger(read.word(cursor + ATTR_READ_FORMAT_OFFSET, 64)),
+      sample_period: safeInteger(
+        read.word(cursor + ATTR_SAMPLE_PERIOD_OFFSET, 64),
+      ),
+      sample_freq: flagBitSet(flags, read.little),
       attr_bytes: declared,
       ids_section: ids,
       ids: idsList,
@@ -562,7 +507,6 @@ export const parsePerfData = (
     maxIdentifiers: options.maxIdentifiers,
     identifierLimitReported: false,
     eventLimitReported: false,
-    diagnosticsSuppressed: false,
     incomplete: false,
     identifiers: 0,
     identifiersPresent: true,
@@ -583,15 +527,12 @@ export const parsePerfData = (
     );
     return ok(noHeaderRecording(artifact, state.diagnostics));
   }
-  const read = readerFor(little, bytes);
+  const read = new BinaryReader(bytes, little, PERF_DATA_READER_FORMAT);
   const order = little ? "little-endian" : "big-endian";
-  const headerBytes = read.u64(bytes, HEADER_SIZE_FIELD);
-  // A present-but-unrepresentable size is not a truncation: every byte the
-  // field occupies is there, so the file is reported as an unsupported layout
-  // instead of claiming it ended before a field it actually carries. A field
-  // that is not there at all is a truncation, and `u64` cannot say which it
-  // saw because both cases return null, so test presence on the raw field.
-  const headerSizePresent = read.u64Bits(bytes, HEADER_SIZE_FIELD) !== null;
+  const headerSizePresent = bytes.length >= HEADER_SIZE_FIELD + 8;
+  const headerBytes = headerSizePresent
+    ? safeInteger(read.word(HEADER_SIZE_FIELD, 64))
+    : null;
   const headerUnrepresentable = headerSizePresent && headerBytes === null;
   const headerTruncated =
     !headerSizePresent || (headerBytes !== null && bytes.length < headerBytes);
@@ -614,7 +555,7 @@ export const parsePerfData = (
     );
     return ok(emptyRecording(artifact, state.diagnostics, order));
   }
-  const rawStride = read.u64(bytes, ATTR_SIZE_FIELD);
+  const rawStride = safeInteger(read.word(ATTR_SIZE_FIELD, 64));
   // A present-but-unrepresentable field stays unknown instead of becoming the
   // zero-byte stride a different diagnostic would report.
   const stride = rawStride ?? 0;
@@ -641,43 +582,33 @@ export const parsePerfData = (
       "unsupported-attribute-size",
       `The attribute entry stride is ${stride} bytes, which cannot hold an attribute and its ids section.`,
     );
-  const attributeSection = sectionAt(bytes, read, ATTRS_SECTION_FIELD);
-  const dataSection = sectionAt(bytes, read, DATA_SECTION_FIELD);
-  if (!exact(attributeSection) || !exact(dataSection)) {
+  const attributes = sectionAt(read, ATTRS_SECTION_FIELD);
+  const attributeSection = attributes.report;
+  const data = sectionAt(read, DATA_SECTION_FIELD);
+  if (!exact(attributeSection) || !exact(data.report))
     diagnose(
       state,
       null,
       "unsafe-section-extent",
       "An attribute or data section field exceeds Number.MAX_SAFE_INTEGER.",
     );
-    if (attributeSection === null || dataSection === null)
-      return ok(emptyRecording(artifact, state.diagnostics, order));
-  }
-  // `event_types` is its own header section; bytes it owns are not attribute
-  // entries, so an attribute walk over them would publish event-type bytes as
-  // events. Only a readable, nonempty extent can conflict.
-  const eventTypes = sectionAt(bytes, read, EVENT_TYPES_SECTION_FIELD);
-  if (!exact(eventTypes)) {
+  const eventTypes = sectionAt(read, EVENT_TYPES_SECTION_FIELD);
+  if (!exact(eventTypes.report))
     diagnose(
       state,
       null,
       "unsafe-section-extent",
-      eventTypes !== null
-        ? "The event-types section extent exceeds Number.MAX_SAFE_INTEGER and owns no in-file bytes."
-        : "The event-types section extent exceeds Number.MAX_SAFE_INTEGER, so its range cannot be compared with the attribute section.",
+      "The event-types section extent exceeds Number.MAX_SAFE_INTEGER.",
     );
-    if (eventTypes === null)
-      return ok(emptyRecording(artifact, state.diagnostics, order));
-  }
   const features =
     headerBytes === HEADER_BYTES_WITH_FEATURES
-      ? featureSections(bytes, read, dataSection, state)
+      ? featureSections(read, data, state)
       : [];
   const attributeConflicts = [
-    { kind: "event-types", ranges: eventTypes === null ? [] : [eventTypes] },
-    { kind: "data", ranges: [dataSection] },
+    { kind: "event-types", ranges: [eventTypes] },
+    { kind: "data", ranges: [data] },
     { kind: "feature", ranges: features ?? [] },
-  ].find(({ ranges }) => overlapsOwned(attributeSection, ranges));
+  ].find(({ ranges }) => overlapsOwned(attributes, ranges));
   // Do not publish events whose bytes are assigned to another section or whose
   // feature ownership is undecidable. An empty extent owns no bytes.
   if (!exact(attributeSection)) {
@@ -694,7 +625,7 @@ export const parsePerfData = (
       state,
       null,
       "invalid-attribute-section",
-      `The attribute section declares bytes ${attributeSection.offset}..${attributeSection.offset + attributeSection.size}, past the ${bytes.length}-byte file.`,
+      `The attribute section declares bytes ${attributes.start}..${attributes.end}, past the ${bytes.length}-byte file.`,
     );
     if (attributeSection.size > 0) state.identifiersPresent = false;
   } else if (attributeSection.offset < headerBytes) {
@@ -702,7 +633,7 @@ export const parsePerfData = (
       state,
       null,
       "header-attribute-overlap",
-      `The attribute section declares bytes ${attributeSection.offset}..${attributeSection.offset + attributeSection.size} inside the ${String(headerBytes)}-byte file header, so the attribute extent is not trusted.`,
+      `The attribute section declares bytes ${attributes.start}..${attributes.end} inside the ${String(headerBytes)}-byte file header, so the attribute extent is not trusted.`,
     );
     state.identifiersPresent = false;
   } else if (attributeConflicts !== undefined) {
@@ -714,20 +645,14 @@ export const parsePerfData = (
     );
     state.identifiersPresent = false;
   } else if (features !== undefined && strideFitsEntry) {
-    readEvents(bytes, read, state, attributeSection, stride, [
-      { offset: 0, size: headerBytes, within_file: true },
-      attributeSection,
-      dataSection,
-      ...(eventTypes === null ? [] : [eventTypes]),
+    readEvents(read, state, attributeSection, stride, [
+      { start: 0n, end: BigInt(headerBytes) },
+      attributes,
+      data,
+      eventTypes,
       ...features,
     ]);
   } else state.identifiersPresent = false;
-  if (state.diagnosticsSuppressed)
-    state.diagnostics.push({
-      ordinal: null,
-      code: "diagnostic-limit-reached",
-      message: `More than ${PERF_DATA_MAX_DIAGNOSTICS} diagnostics; the rest were summarised.`,
-    });
   return ok({
     recording_id: digest("perf_data", artifact.sha256),
     format: "perf-data",
@@ -741,7 +666,7 @@ export const parsePerfData = (
         headerBytes === HEADER_BYTES_WITH_FEATURES ? "present" : "absent",
     },
     attribute_section: attributeSection,
-    data_section: dataSection,
+    data_section: data.report,
     events: state.events,
     diagnostics: withIds(
       state.diagnostics,

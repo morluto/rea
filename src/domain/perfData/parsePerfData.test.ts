@@ -326,6 +326,33 @@ describe("parsePerfData rejection diagnostics", () => {
     ]);
   });
 
+  it("keeps every admitted event diagnostic and the reason the walk stopped", () => {
+    const maxEvents = 10_001;
+    const bytes = buildPerfRecording({
+      entries: Array.from({ length: maxEvents + 1 }, () => perfEntry()),
+    });
+    for (let i = 0; i < maxEvents; i++)
+      bytes.writeBigUInt64LE(
+        7n,
+        PERF_HEADER_BYTES + i * PERF_STRIDE + PERF_ATTR_BYTES + 8,
+      );
+
+    const archive = parsed(bytes, { maxEvents });
+    expect(archive.summary).toMatchObject({
+      events: maxEvents,
+      diagnostics: maxEvents + 1,
+      identifiers_present: false,
+    });
+    expect(archive.diagnostics.at(-2)).toMatchObject({
+      code: "invalid-ids-section",
+      ordinal: maxEvents - 1,
+    });
+    expect(archive.diagnostics.at(-1)).toMatchObject({
+      code: "event-limit-reached",
+      limit: { parameter: "max_events", effective_value: maxEvents },
+    });
+  });
+
   it("reports ids declared past the end of the file", () => {
     const bytes = buildPerfRecording();
     bytes.writeBigUInt64LE(
@@ -663,18 +690,51 @@ describe("parsePerfData section accounting", () => {
     expect(parsed(bytes).events).toEqual([]);
   });
 
-  it("reports an unrepresentable section extent as its own fact", () => {
+  it.each([
+    ["data", 0x28],
+    ["event-types", 0x38],
+    ["feature", null],
+  ] as const)(
+    "keeps the event when an oversized %s range only overlaps its IDs",
+    (_, headerField) => {
+      const recording = buildPerfRecording();
+      // The feature descriptor follows data, after the original recording.
+      const field = headerField ?? recording.length;
+      const bytes =
+        headerField === null
+          ? Buffer.concat([recording, Buffer.alloc(16)])
+          : recording;
+      if (headerField === null)
+        bytes.writeUInt8(1, PERF_HEADER_BYTES_WITHOUT_FEATURES);
+      bytes.writeBigUInt64LE(BigInt(PERF_HEADER_BYTES + PERF_STRIDE), field);
+      bytes.writeBigUInt64LE(2n ** 53n, field + 8);
+
+      const archive = parsed(bytes);
+      expect(archive.events[0]?.ids).toEqual([]);
+      expect(archive.summary.identifiers_present).toBe(false);
+      expect(archive.diagnostics.at(-1)).toMatchObject({
+        code: "invalid-ids-section",
+        ordinal: 0,
+      });
+    },
+  );
+
+  it("retains disjoint events and identifiers when the data size exceeds a safe integer", () => {
     const bytes = buildPerfRecording();
     bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x30);
     const archive = parsed(bytes);
-    // The field was present and read; nothing is missing from the file, so this
-    // must not be reported as a truncated header.
+    expect(archive.events[0]?.ids).toEqual([7]);
+    expect(archive.summary.identifiers_present).toBe(true);
+    expect(archive.data_section).toEqual({
+      offset: PERF_HEADER_BYTES + PERF_STRIDE + 8,
+      size: null,
+      within_file: false,
+    });
+    expect(archive.source_coverage.status).toBe("partial");
+    expect(perfDataSchema.safeParse(archive).success).toBe(true);
     expect(archive.diagnostics).toEqual([
       expect.objectContaining({ code: "unsafe-section-extent" }),
     ]);
-    expect(archive.diagnostics.map(({ code }) => code)).not.toContain(
-      "truncated-header",
-    );
   });
 
   it("applies and reports a caller-selected total for identifiers across groups", () => {
