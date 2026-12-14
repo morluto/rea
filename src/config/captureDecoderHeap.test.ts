@@ -156,7 +156,14 @@ it("reports the heap the selected adapter launches when decoder environment diff
     capture_path: capturePath,
     format: "har",
   });
-  const decoder = new HistoricalCaptureDecoder([launched, other], {});
+  const decoder = new HistoricalCaptureDecoder(
+    [launched, other],
+    // Node's Windows CSPRNG initialization requires SystemRoot; this test's
+    // empty settings environment intentionally omits unrelated host variables.
+    process.platform === "win32" && process.env.SystemRoot !== undefined
+      ? { SystemRoot: process.env.SystemRoot }
+      : {},
+  );
   try {
     vi.spyOn(launched, "command").mockImplementation(async (requestPath) => {
       const runtimePath = join(requestPath, "..");
