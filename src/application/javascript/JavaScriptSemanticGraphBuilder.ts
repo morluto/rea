@@ -1,3 +1,4 @@
+import type { JavaScriptSourceProjectionLimits } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import { appendToMapList } from "../../domain/appendToMapList.js";
 import type { AnalysisParameterLimit } from "../../domain/analysisSettings.js";
 import {
@@ -8,6 +9,7 @@ import {
 import type {
   JavaScriptSemanticFingerprint,
   JavaScriptSemanticGraphNode,
+  JavaScriptSemanticGraphUnknown,
 } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import {
   JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
@@ -81,7 +83,7 @@ import {
   addSemanticFallbackRoot as addFallbackRoot,
   addSemanticGraphUnknown,
   recordSemanticUnknownOmission,
-  retainFittedSemanticUnknowns,
+  prepareFittedSemanticUnknowns,
   retainSemanticGraphNode as retainNode,
   addSemanticGraphRelation as addRelation,
   createSemanticGraphProjectionState as emptyState,
@@ -115,6 +117,13 @@ interface FileContext extends SemanticFlowProjectionContext {
   >;
 }
 
+/** One prepared application fit; adopting it is the only mutation. */
+export interface PreparedJavaScriptSemanticFileProjection {
+  readonly trimmed: boolean;
+  readonly retainedProjection: JavaScriptSemanticFileProjection | null;
+  readonly adopt: () => void;
+}
+
 /** File-local semantic projection that does not retain consumed source IR. */
 export interface JavaScriptSemanticGraphProjection {
   /** Node capacity offered to the next independently analyzed source file. */
@@ -125,6 +134,10 @@ export interface JavaScriptSemanticGraphProjection {
   readonly adoptFileProjection: (
     projection: JavaScriptSemanticFileProjection,
   ) => void;
+  readonly prepareFileProjection: (
+    projection: JavaScriptSemanticFileProjection,
+    sourceLimits?: JavaScriptSourceProjectionLimits,
+  ) => PreparedJavaScriptSemanticFileProjection;
   /** Fit a per-file-bounded projection into remaining application capacity deterministically. */
   readonly fitAndAdoptFileProjection: (
     projection: JavaScriptSemanticFileProjection,
@@ -195,6 +208,105 @@ const semanticUnknownOccurrences = (
   let count = 0;
   for (const omission of omissions.values()) count += omission.occurrences;
   return count;
+};
+
+/** Fit already-produced facts identically in the worker and application realm. */
+export const fitJavaScriptSemanticFileProjection = (
+  projection: JavaScriptSemanticFileProjection,
+  capacity: JavaScriptSemanticProjectionCapacity,
+  existingNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode> = new Map(),
+  existingUnknowns: ReadonlyMap<
+    string,
+    JavaScriptSemanticGraphUnknown
+  > = new Map(),
+): {
+  readonly projection: JavaScriptSemanticFileProjection;
+  readonly nodesDropped: boolean;
+  readonly unknownsDropped: boolean;
+  readonly trimmed: boolean;
+} => {
+  const newNodes = projection.nodes.filter(
+    ({ node_id }) => !existingNodes.has(node_id),
+  );
+  const newUnknowns = projection.unknowns.filter(
+    ({ unknown_id }) => !existingUnknowns.has(unknown_id),
+  );
+  if (
+    newNodes.length <= capacity.nodes &&
+    newUnknowns.length <= capacity.unknowns
+  )
+    return {
+      projection,
+      nodesDropped: false,
+      unknownsDropped: false,
+      trimmed: false,
+    };
+  const candidates = newNodes.slice(0, capacity.nodes);
+  const candidateKinds = new Map(
+    candidates.map((node) => [node.node_id, node.kind] as const),
+  );
+  const keptNodes = candidates.filter(
+    (node) =>
+      node.function_node_id === null ||
+      existingNodes.get(node.function_node_id)?.kind === "function" ||
+      candidateKinds.get(node.function_node_id) === "function",
+  );
+  const keptIds = new Set(keptNodes.map((node) => node.node_id));
+  const hasNode = (id: string) => keptIds.has(id) || existingNodes.has(id);
+  const nodesDroppedByApp = keptNodes.length < newNodes.length;
+  const keptRoots = projection.roots.filter(hasNode);
+  const keptRelations = projection.relations.filter(
+    (relation) =>
+      hasNode(relation.source_node_id) && hasNode(relation.target_node_id),
+  );
+  const keptFingerprints = projection.fingerprints.filter(
+    (fingerprint) =>
+      (candidateKinds.get(fingerprint.function_node_id) ??
+        existingNodes.get(fingerprint.function_node_id)?.kind) === "function" &&
+      hasNode(fingerprint.function_node_id),
+  );
+  const unknownPlan = prepareFittedSemanticUnknowns(
+    { has: hasNode },
+    existingUnknowns,
+    projection,
+    capacity.unknowns,
+  );
+  const omissions = [
+    ...unknownPlan.omissions,
+    ...(projection.omittedUnknownOccurrences ?? []),
+  ];
+  const contextIds = new Set<string>();
+  for (const items of [
+    keptNodes,
+    keptRelations,
+    unknownPlan.retained,
+    keptFingerprints,
+  ])
+    for (const item of items) contextIds.add(item.evidence.context_id);
+  const keptContexts = projection.evidenceContexts.filter((context) =>
+    contextIds.has(context.context_id),
+  );
+
+  return {
+    trimmed: true,
+    nodesDropped: nodesDroppedByApp,
+    unknownsDropped: unknownPlan.dropped,
+    projection: {
+      roots: keptRoots,
+      nodesTruncated: projection.nodesTruncated || nodesDroppedByApp,
+      ...(omissions.length === 0
+        ? {}
+        : { omittedUnknownOccurrences: omissions }),
+      ...(Object.keys(unknownPlan.emissionCounts).length === 0
+        ? {}
+        : { unknownEmissionCounts: unknownPlan.emissionCounts }),
+      evidenceContexts: keptContexts,
+      nodes: keptNodes,
+      relations: keptRelations,
+      unknowns: unknownPlan.retained,
+      fingerprints: keptFingerprints,
+    },
+  };
 };
 
 /** Accumulate semantic nodes while each source IR is still file-local. */
@@ -408,6 +520,94 @@ export const createJavaScriptSemanticGraphProjection = (
     fingerprints.length = 0;
     return graph;
   };
+  const prepareFileProjection = (
+    projection: JavaScriptSemanticFileProjection,
+    sourceLimits?: JavaScriptSourceProjectionLimits,
+  ): PreparedJavaScriptSemanticFileProjection => {
+    const remainingNodes = Math.max(0, nodeCeiling - state.nodes.size);
+    const remainingUnknowns = Math.max(0, unknownCeiling - state.unknowns.size);
+    if (
+      projection.nodes.filter(({ node_id }) => !state.nodes.has(node_id))
+        .length > fileNodeCeiling
+    )
+      throw new RangeError(
+        "Transferred semantic nodes exceed the offered tree capacity",
+      );
+    if (
+      projection.unknowns.filter(
+        ({ unknown_id }) => !state.unknowns.has(unknown_id),
+      ).length > fileUnknownCeiling
+    )
+      throw new RangeError(
+        "Transferred semantic unknowns exceed the offered tree capacity",
+      );
+    const fitted = fitJavaScriptSemanticFileProjection(
+      projection,
+      { nodes: remainingNodes, unknowns: remainingUnknowns },
+      state.nodes,
+      state.unknowns,
+    );
+    const result = fitted.projection;
+    const omissions = result.omittedUnknownOccurrences ?? [];
+    const totals = new Map<string, number>();
+    for (const omission of omissions) {
+      const key = omission.family + ":" + omission.reason;
+      const total =
+        (totals.get(key) ?? state.unknownOmissions.get(key)?.occurrences ?? 0) +
+        omission.occurrences;
+      if (!Number.isSafeInteger(total))
+        throw new RangeError("Semantic unknown omission count overflow");
+      totals.set(key, total);
+    }
+    const sourceNodes = sourceLimits?.nodes ?? projection.nodesTruncated;
+    const sourceUnknowns =
+      sourceLimits?.unknowns ??
+      (projection.omittedUnknownOccurrences?.length ?? 0) > 0;
+    const applicationNodes =
+      fitted.nodesDropped ||
+      (sourceLimits?.applicationNodes ??
+        (sourceNodes && remainingNodes <= fileNodeCeiling));
+    const applicationUnknowns =
+      fitted.unknownsDropped ||
+      (sourceLimits?.applicationUnknowns ??
+        (sourceUnknowns && remainingUnknowns <= fileUnknownCeiling));
+    const empty =
+      result.nodes.length === 0 &&
+      result.relations.length === 0 &&
+      result.unknowns.length === 0 &&
+      result.fingerprints.length === 0 &&
+      result.evidenceContexts.length === 0;
+    let adopted = false;
+    return {
+      trimmed: fitted.trimmed,
+      retainedProjection: empty ? null : result,
+      adopt: () => {
+        if (adopted)
+          throw new TypeError("Semantic projection was already adopted");
+        adopted = true;
+        for (const context of result.evidenceContexts)
+          state.evidenceContexts.adopt(context);
+        for (const node of result.nodes) {
+          state.nodes.set(node.node_id, node);
+          state.nodesByLookupKey.set(semanticNodeIdentityLookupKey(node), node);
+        }
+        for (const root of result.roots) state.roots.add(root);
+        for (const relation of result.relations)
+          state.relations.set(relation.relation_id, relation);
+        for (const fingerprint of result.fingerprints)
+          fingerprints.push(fingerprint);
+        for (const unknown of result.unknowns)
+          state.unknowns.set(unknown.unknown_id, unknown);
+        for (const omission of omissions)
+          recordSemanticUnknownOmission(state, omission);
+        if (sourceNodes || applicationNodes) truncatedFiles += 1;
+        if (sourceNodes) nodeCeilingsReached.perFile = true;
+        if (applicationNodes) nodeCeilingsReached.total = true;
+        if (sourceUnknowns) unknownCeilingsReached.perFile = true;
+        if (applicationUnknowns) unknownCeilingsReached.total = true;
+      },
+    };
+  };
   return {
     remainingFileCapacity: () => ({
       nodes: Math.min(
@@ -478,161 +678,11 @@ export const createJavaScriptSemanticGraphProjection = (
           fileUnknownCeiling,
         );
     },
+    prepareFileProjection,
     fitAndAdoptFileProjection: (projection) => {
-      const remainingNodes = Math.max(0, nodeCeiling - state.nodes.size);
-      const remainingUnknowns = Math.max(
-        0,
-        unknownCeiling - state.unknowns.size,
-      );
-      const newNodes = projection.nodes.filter(
-        ({ node_id }) => !state.nodes.has(node_id),
-      );
-      if (newNodes.length > fileNodeCeiling)
-        throw new RangeError(
-          "Transferred semantic nodes exceed the offered tree capacity",
-        );
-      const newUnknowns = projection.unknowns.filter(
-        ({ unknown_id }) => !state.unknowns.has(unknown_id),
-      );
-      if (newUnknowns.length > fileUnknownCeiling)
-        throw new RangeError(
-          "Transferred semantic unknowns exceed the offered tree capacity",
-        );
-      if (
-        newNodes.length <= remainingNodes &&
-        newUnknowns.length <= remainingUnknowns
-      ) {
-        for (const omission of projection.omittedUnknownOccurrences ?? [])
-          recordSemanticUnknownOmission(state, omission);
-        for (const context of projection.evidenceContexts)
-          state.evidenceContexts.adopt(context);
-        for (const node of newNodes) {
-          state.nodes.set(node.node_id, node);
-          state.nodesByLookupKey.set(semanticNodeIdentityLookupKey(node), node);
-        }
-        for (const relation of projection.relations)
-          state.relations.set(relation.relation_id, relation);
-        for (const unknown of newUnknowns)
-          state.unknowns.set(unknown.unknown_id, unknown);
-        for (const root of projection.roots) state.roots.add(root);
-        for (const fingerprint of projection.fingerprints)
-          fingerprints.push(fingerprint);
-        if (projection.nodesTruncated) {
-          truncatedFiles += 1;
-          nodeCeilingsReached.perFile = true;
-          if (remainingNodes <= fileNodeCeiling)
-            nodeCeilingsReached.total = true;
-        }
-        if ((projection.omittedUnknownOccurrences?.length ?? 0) > 0) {
-          unknownCeilingsReached.perFile = true;
-          if (remainingUnknowns <= fileUnknownCeiling)
-            unknownCeilingsReached.total = true;
-        }
-        return { trimmed: false, retainedProjection: projection };
-      }
-      const candidateKept: JavaScriptSemanticGraphNode[] = [];
-      for (const node of newNodes) {
-        if (candidateKept.length >= remainingNodes) break;
-        candidateKept.push(node);
-      }
-      const candidateIds = new Set(candidateKept.map(({ node_id }) => node_id));
-      const candidateKinds = new Map(
-        candidateKept.map((node) => [node.node_id, node.kind] as const),
-      );
-      const keptNodes: JavaScriptSemanticGraphNode[] = [];
-      for (const node of candidateKept) {
-        if (node.function_node_id === null) {
-          keptNodes.push(node);
-          continue;
-        }
-        const existingKind = state.nodes.get(node.function_node_id)?.kind;
-        const candidateKind = candidateKinds.get(node.function_node_id);
-        if (
-          existingKind === "function" ||
-          (candidateIds.has(node.function_node_id) &&
-            candidateKind === "function")
-        )
-          keptNodes.push(node);
-      }
-      const nodesDroppedByApp = keptNodes.length < newNodes.length;
-      for (const node of keptNodes) {
-        state.nodes.set(node.node_id, node);
-        state.nodesByLookupKey.set(semanticNodeIdentityLookupKey(node), node);
-      }
-      const keptRoots: string[] = [];
-      for (const root of projection.roots) {
-        if (state.nodes.has(root)) {
-          state.roots.add(root);
-          keptRoots.push(root);
-        }
-      }
-      const keptRelations = projection.relations.filter(
-        (relation) =>
-          state.nodes.has(relation.source_node_id) &&
-          state.nodes.has(relation.target_node_id),
-      );
-      for (const relation of keptRelations)
-        state.relations.set(relation.relation_id, relation);
-      const keptFingerprints = projection.fingerprints.filter(
-        (fingerprint) =>
-          state.nodes.get(fingerprint.function_node_id)?.kind === "function",
-      );
-      for (const fingerprint of keptFingerprints)
-        fingerprints.push(fingerprint);
-      const { retained: keptUnknowns, dropped: unknownsDroppedByApp } =
-        retainFittedSemanticUnknowns(state, projection, remainingUnknowns);
-      for (const omission of projection.omittedUnknownOccurrences ?? [])
-        recordSemanticUnknownOmission(state, omission);
-      const referencedContextIds = new Set<string>();
-      for (const node of keptNodes)
-        referencedContextIds.add(node.evidence.context_id);
-      for (const relation of keptRelations)
-        referencedContextIds.add(relation.evidence.context_id);
-      for (const unknown of keptUnknowns)
-        referencedContextIds.add(unknown.evidence.context_id);
-      for (const fingerprint of keptFingerprints)
-        referencedContextIds.add(fingerprint.evidence.context_id);
-      const keptContexts: JavaScriptSemanticFileProjection["evidenceContexts"][number][] =
-        [];
-      for (const context of projection.evidenceContexts) {
-        if (referencedContextIds.has(context.context_id)) {
-          state.evidenceContexts.adopt(context);
-          keptContexts.push(context);
-        }
-      }
-      if (nodesDroppedByApp || projection.nodesTruncated) {
-        truncatedFiles += 1;
-        if (nodesDroppedByApp) nodeCeilingsReached.total = true;
-        if (projection.nodesTruncated) nodeCeilingsReached.perFile = true;
-      }
-      if (unknownsDroppedByApp) unknownCeilingsReached.total = true;
-      if ((projection.omittedUnknownOccurrences?.length ?? 0) > 0)
-        unknownCeilingsReached.perFile = true;
-      if (
-        keptNodes.length === 0 &&
-        keptRelations.length === 0 &&
-        keptUnknowns.length === 0 &&
-        keptFingerprints.length === 0 &&
-        keptContexts.length === 0
-      )
-        return { trimmed: true, retainedProjection: null };
-      return {
-        trimmed: true,
-        retainedProjection: {
-          roots: keptRoots,
-          nodesTruncated: projection.nodesTruncated,
-          ...(projection.omittedUnknownOccurrences === undefined
-            ? {}
-            : {
-                omittedUnknownOccurrences: projection.omittedUnknownOccurrences,
-              }),
-          evidenceContexts: keptContexts,
-          nodes: keptNodes,
-          relations: keptRelations,
-          unknowns: keptUnknowns,
-          fingerprints: keptFingerprints,
-        },
-      };
+      const plan = prepareFileProjection(projection);
+      plan.adopt();
+      return plan;
     },
     recordUnavailableFile: (file, reason, limits, unknownReason) => {
       // Both full and incremental construction enter here. Metadata/native

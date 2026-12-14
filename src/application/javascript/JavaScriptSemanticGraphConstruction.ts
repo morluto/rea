@@ -316,8 +316,9 @@ export const addSemanticGraphUnknown = (
 };
 
 /** Count all emissions of file-local frontiers dropped at the application ceiling. */
-export const retainFittedSemanticUnknowns = (
-  state: SemanticGraphProjectionState,
+export const prepareFittedSemanticUnknowns = (
+  nodes: { has(id: string): boolean },
+  existingUnknowns: { has(id: string): boolean },
   projection: Pick<
     JavaScriptSemanticFileProjection,
     "unknowns" | "unknownEmissionCounts"
@@ -325,6 +326,8 @@ export const retainFittedSemanticUnknowns = (
   capacity: number,
 ): {
   readonly retained: JavaScriptSemanticGraphUnknown[];
+  readonly omissions: JavaScriptSemanticUnknownOmission[];
+  readonly emissionCounts: Readonly<Record<string, number>>;
   readonly dropped: boolean;
 } => {
   const eligible = new Map<
@@ -332,29 +335,42 @@ export const retainFittedSemanticUnknowns = (
     { readonly unknown: JavaScriptSemanticGraphUnknown; occurrences: number }
   >();
   for (const unknown of projection.unknowns) {
-    const rebound = rebindJavaScriptSemanticGraphUnknown(unknown, state.nodes);
-    if (state.unknowns.has(rebound.unknown_id)) continue;
+    const rebound = rebindJavaScriptSemanticGraphUnknown(unknown, nodes);
+    if (existingUnknowns.has(rebound.unknown_id)) continue;
     const occurrences =
       projection.unknownEmissionCounts?.[unknown.unknown_id] ?? 1;
     const existing = eligible.get(rebound.unknown_id);
+    const total = occurrences + (existing?.occurrences ?? 0);
+    if (!Number.isSafeInteger(total))
+      throw new RangeError("Semantic unknown occurrence count overflow");
     if (existing === undefined)
-      eligible.set(rebound.unknown_id, { unknown: rebound, occurrences });
-    else existing.occurrences += occurrences;
+      eligible.set(rebound.unknown_id, {
+        unknown: rebound,
+        occurrences: total,
+      });
+    else existing.occurrences = total;
   }
   const retained: JavaScriptSemanticGraphUnknown[] = [];
+  const omissions: JavaScriptSemanticUnknownOmission[] = [];
+  const emissionCounts: Record<string, number> = {};
   for (const { unknown, occurrences } of eligible.values()) {
     if (retained.length < capacity) {
-      state.unknowns.set(unknown.unknown_id, unknown);
       retained.push(unknown);
+      if (occurrences > 1) emissionCounts[unknown.unknown_id] = occurrences;
     } else {
-      recordSemanticUnknownOmission(state, {
+      omissions.push({
         family: unknown.family,
         reason: unknown.reason,
         occurrences,
       });
     }
   }
-  return { retained, dropped: retained.length < eligible.size };
+  return {
+    retained,
+    omissions,
+    emissionCounts,
+    dropped: retained.length < eligible.size,
+  };
 };
 
 /** Add a truthful root when no source file could produce semantic IR. */

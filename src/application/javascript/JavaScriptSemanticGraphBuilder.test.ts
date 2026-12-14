@@ -1,3 +1,5 @@
+import { fitJavaScriptSemanticFileProjection } from "./JavaScriptSemanticGraphBuilder.js";
+import { prepareFittedSemanticUnknowns } from "./JavaScriptSemanticGraphConstruction.js";
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS } from "../../domain/javascript/javascriptAnalysisResourceControls.js";
 import {
@@ -1731,6 +1733,171 @@ describe("fitAndAdoptFileProjection", () => {
     expect(
       graph.evidence_contexts.every((ctx) => contextIds.has(ctx.context_id)),
     ).toBe(true);
+  });
+
+  it.each([false, true])(
+    "preserves source omissions through a worker fit (no node room: %s)",
+    (fillNodes) => {
+      const code = Array.from(
+        { length: 8 },
+        (_, i) =>
+          "export function f" + i + "(x) { return eval(x) + " + i + "; }",
+      ).join("\n");
+      const file = makeSource("fitted.mjs", SHA256_B, code);
+      const full = completeSteps(
+        projectJavaScriptSemanticFileSteps(
+          file,
+          analyzeJavaScriptSemantics(code),
+          { nodes: 100, unknowns: 2 },
+        ),
+      );
+      expect(full.omittedUnknownOccurrences?.length).toBeGreaterThan(0);
+      const options = {
+        totalNodes: fillNodes ? 1 : 3,
+        fileNodes: 100,
+        totalUnknowns: 1,
+        fileUnknowns: 2,
+      };
+      const warm = createJavaScriptSemanticGraphProjection(options);
+      const cold = createJavaScriptSemanticGraphProjection(options);
+      if (fillNodes) {
+        const prefixCode = "export const prefix = 1;";
+        const prefix = completeSteps(
+          projectJavaScriptSemanticFileSteps(
+            makeSource("prefix.mjs", SHA256, prefixCode),
+            analyzeJavaScriptSemantics(prefixCode),
+            { nodes: 1, unknowns: 1 },
+          ),
+        );
+        warm.fitAndAdoptFileProjection(prefix);
+        cold.fitAndAdoptFileProjection(prefix);
+      }
+      const fit = fitJavaScriptSemanticFileProjection(
+        full,
+        cold.remainingFileCapacity(),
+      );
+      if (fillNodes) expect(fit.projection.nodes).toHaveLength(0);
+      warm.prepareFileProjection(full).adopt();
+      cold
+        .prepareFileProjection(fit.projection, {
+          nodes: full.nodesTruncated,
+          unknowns: (full.omittedUnknownOccurrences?.length ?? 0) > 0,
+          applicationNodes: fit.nodesDropped,
+          applicationUnknowns: fit.unknownsDropped,
+        })
+        .adopt();
+      expect(cold.finish(SHA256, APPLICATION)).toEqual(
+        warm.finish(SHA256, APPLICATION),
+      );
+    },
+  );
+
+  it("prepares repeatable fits without mutation and adopts a plan once", () => {
+    const a = "export function a(x) { return x + 1; }";
+    const b = "export function b(x) { return eval(x); }";
+    const fileA = makeSource("a.mjs", SHA256, a);
+    const fileB = makeSource("b.mjs", SHA256_B, b);
+    const capacity = { nodes: 100, unknowns: 100 };
+    const first = completeSteps(
+      projectJavaScriptSemanticFileSteps(
+        fileA,
+        analyzeJavaScriptSemantics(a),
+        capacity,
+      ),
+    );
+    const second = completeSteps(
+      projectJavaScriptSemanticFileSteps(
+        fileB,
+        analyzeJavaScriptSemantics(b),
+        capacity,
+      ),
+    );
+    const options = {
+      totalNodes: first.nodes.length + 3,
+      fileNodes: 100,
+      totalUnknowns: first.unknowns.length + 1,
+      fileUnknowns: 100,
+    };
+    const expected = createJavaScriptSemanticGraphProjection(options);
+    expected.fitAndAdoptFileProjection(first);
+    expected.fitAndAdoptFileProjection(second);
+    const staged = createJavaScriptSemanticGraphProjection(options);
+    staged.fitAndAdoptFileProjection(first);
+    const discarded = staged.prepareFileProjection(second);
+    const retained = staged.prepareFileProjection(second);
+    expect(retained.retainedProjection).toEqual(discarded.retainedProjection);
+    const unknown = second.unknowns[0]!;
+    expect(unknown).toBeDefined();
+    expect(() =>
+      staged.prepareFileProjection({
+        ...second,
+        omittedUnknownOccurrences: [
+          {
+            family: unknown.family,
+            reason: unknown.reason,
+            occurrences: Number.MAX_SAFE_INTEGER,
+          },
+          { family: unknown.family, reason: unknown.reason, occurrences: 1 },
+        ],
+      }),
+    ).toThrow("overflow");
+    retained.adopt();
+    expect(() => retained.adopt()).toThrow("already adopted");
+    expect(staged.finish(SHA256, APPLICATION)).toEqual(
+      expected.finish(SHA256, APPLICATION),
+    );
+  });
+
+  it("counts collapsed unknown emissions once when preparing a fit", () => {
+    const code = "export function read(value) { return eval(value); }";
+    const file = makeSource("unknown.mjs", SHA256, code);
+    const projected = completeSteps(
+      projectJavaScriptSemanticFileSteps(
+        file,
+        analyzeJavaScriptSemantics(code),
+        { nodes: 100, unknowns: 100 },
+      ),
+    );
+    const unknown = projected.unknowns[0]!;
+    expect(unknown).toBeDefined();
+    const firstId = "jsrg_unknown_" + "1".repeat(64);
+    const secondId = "jsrg_unknown_" + "2".repeat(64);
+    const input = {
+      unknowns: [
+        {
+          ...unknown,
+          unknown_id: firstId,
+          node_id: "jsrg_node_" + "a".repeat(64),
+          candidate_node_ids: [],
+        },
+        {
+          ...unknown,
+          unknown_id: secondId,
+          node_id: "jsrg_node_" + "b".repeat(64),
+          candidate_node_ids: [],
+        },
+      ],
+      unknownEmissionCounts: { [firstId]: 2, [secondId]: 3 },
+    };
+    const noNodes = { has: () => false };
+    const kept = prepareFittedSemanticUnknowns(noNodes, noNodes, input, 1);
+    expect(kept.retained).toHaveLength(1);
+    expect(Object.values(kept.emissionCounts)).toEqual([5]);
+    expect(kept.omissions).toEqual([]);
+    const dropped = prepareFittedSemanticUnknowns(noNodes, noNodes, input, 0);
+    expect(dropped.omissions).toEqual([
+      { family: unknown.family, reason: unknown.reason, occurrences: 5 },
+    ]);
+    const existing = prepareFittedSemanticUnknowns(
+      noNodes,
+      {
+        has: (id) => id === kept.retained[0]!.unknown_id,
+      },
+      input,
+      0,
+    );
+    expect(existing.retained).toEqual([]);
+    expect(existing.omissions).toEqual([]);
   });
 
   it("still throws RangeError when a projection exceeds per-file capacity", () => {

@@ -45,6 +45,7 @@ import { estimateJavaScriptStaticApplicationProjection } from "../../domain/java
 import type { JavaScriptModuleSemanticIr } from "../../domain/javascript/javascriptModuleSemanticIr.js";
 import type {
   JavaScriptAnalyzedSource,
+  JavaScriptSourceProjectionFit,
   JavaScriptSourceAnalysisFailure,
   JavaScriptSourceAnalysisLimits,
   JavaScriptRevokedStaticProjection,
@@ -360,6 +361,13 @@ export class JavaScriptAnalysisWorker {
   }
 
   /** Keep the limit and usage in one V8 observation for every admission path. */
+  #remainingJsonDecodeBytes(): number {
+    return Math.max(
+      0,
+      Math.floor((this.#remainingParentHeapBytes() - 68 * MIB) / 16),
+    );
+  }
+
   #remainingParentHeapBytes(): number {
     const { heap_size_limit, used_heap_size } = getHeapStatistics();
     return heap_size_limit - used_heap_size;
@@ -395,6 +403,7 @@ export class JavaScriptAnalysisWorker {
     onPhase?: (phase: string) => Promise<void>,
     packageType: JavaScriptPackageType = "unknown",
     purpose: "analysis" | "preload-discovery" | "structure-only" = "analysis",
+    prepareProjection?: JavaScriptSourceProjectionFit,
   ): Promise<
     Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>
   > {
@@ -541,6 +550,14 @@ export class JavaScriptAnalysisWorker {
           const admission = javaScriptWorkerAdmissionSchema.parse({
             id,
             semantic_result_budget_bytes: offeredResultBudget,
+            ...(prepareProjection === undefined
+              ? {}
+              : {
+                  projection_fit: {
+                    capacity: prepareProjection.capacity,
+                    maximum_transfer_bytes: this.#remainingJsonDecodeBytes(),
+                  },
+                }),
           });
           await new Promise<void>((resolve, reject) =>
             stdin.write(`${JSON.stringify(admission)}\n`, (error) =>
@@ -611,21 +628,46 @@ export class JavaScriptAnalysisWorker {
           });
           break;
         }
-        const retainGraph = moduleEstimate + graphEstimate <= remaining;
+        const canDecodeGraph =
+          moduleEstimate + graphEstimate <= remaining ||
+          (prepareProjection !== undefined &&
+            descriptor.bytes <= this.#remainingJsonDecodeBytes());
         this.#phase = "result-admission";
         const decoded = await readJavaScriptAnalysisTransfer(
-          join(rootPath, `${id}.records`),
+          join(rootPath, String(id) + ".records"),
           descriptor,
           file,
           deadline.signal,
-          retainGraph ? capacity : null,
+          canDecodeGraph ? capacity : null,
         );
         module = decoded.module;
-        projection = decoded.projection;
+        const prepared =
+          decoded.projection === null
+            ? undefined
+            : prepareProjection?.prepare(
+                decoded.projection,
+                response.source_projection_limits,
+              );
+        const candidate =
+          prepared === undefined ? decoded.projection : prepared.projection;
+        const fitted =
+          prepared === undefined
+            ? undefined
+            : measureJavaScriptAnalysisTransfer(null, candidate);
+        const retainedGraphEstimate =
+          fitted === undefined
+            ? graphEstimate
+            : javaScriptTransferRetentionBytes(
+                fitted.graphBytes,
+                fitted.graphRecords,
+              );
+        const retainGraph =
+          canDecodeGraph && moduleEstimate + retainedGraphEstimate <= remaining;
+        projection = retainGraph ? candidate : null;
         this.#retained.chargeOverCommitting(
-          moduleEstimate + (retainGraph ? graphEstimate : 0),
+          moduleEstimate + (retainGraph ? retainedGraphEstimate : 0),
         );
-        this.#lastGraphCharge = retainGraph ? graphEstimate : 0;
+        this.#lastGraphCharge = retainGraph ? retainedGraphEstimate : 0;
         if (retainGraph) {
           this.#lastTransferMetrics = {
             staticBytes,
@@ -634,20 +676,21 @@ export class JavaScriptAnalysisWorker {
             graphBytes: descriptor.graph_bytes,
             graphRecords: descriptor.graph_records,
           };
+          prepared?.admitted();
         }
         result = retainGraph
-          ? ok({ javascript, module, projection: decoded.projection })
+          ? ok({ javascript, module, projection })
           : err({
               javascript,
               module,
-              projection,
+              projection: null,
               error: this.#graphBudgetError(
                 file.path,
                 remaining,
                 moduleEstimate,
-                graphEstimate,
-                descriptor.graph_bytes,
-                descriptor.graph_records,
+                retainedGraphEstimate,
+                fitted?.graphBytes ?? descriptor.graph_bytes,
+                fitted?.graphRecords ?? descriptor.graph_records,
               ),
             });
         break;
@@ -750,6 +793,7 @@ export class JavaScriptAnalysisWorker {
     meta: JavaScriptSourceCacheEntryMetadata,
     loadCached: () => Promise<JavaScriptAnalyzedSource | undefined>,
     signal?: AbortSignal,
+    prepareProjection?: JavaScriptSourceProjectionFit,
   ): Promise<
     | Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>
     | undefined
@@ -768,8 +812,8 @@ export class JavaScriptAnalysisWorker {
         projection: null,
       });
     }
-    const heapLimit = this.#remainingParentHeapBytes() - 64 * MIB;
-    if (meta.staticBytes * 16 + 4 * MIB > heapLimit) {
+    const decodeBytes = this.#remainingJsonDecodeBytes();
+    if (meta.staticBytes > decodeBytes) {
       this.#nextSourceIndex++;
       this.#applicationProjectionFailure = undefined;
       this.#parentCapacityExhaustion = undefined;
@@ -785,7 +829,7 @@ export class JavaScriptAnalysisWorker {
         projection: null,
       });
     }
-    if (meta.bytes * 16 + 4 * MIB > heapLimit) return undefined;
+    if (meta.bytes > decodeBytes) return undefined;
 
     const cached = await loadCached();
     if (isAbortedSignal(signal)) {
@@ -840,12 +884,22 @@ export class JavaScriptAnalysisWorker {
         meta.moduleBytes,
         meta.moduleRecords,
       );
-      const graphEstimate =
+      const prepared =
         cached.projection === null
+          ? undefined
+          : prepareProjection?.prepare(cached.projection);
+      const candidate =
+        prepared === undefined ? cached.projection : prepared.projection;
+      const fitted =
+        prepared === undefined
+          ? undefined
+          : measureJavaScriptAnalysisTransfer(null, candidate);
+      const graphEstimate =
+        candidate === null
           ? 0
           : javaScriptTransferRetentionBytes(
-              meta.graphBytes,
-              meta.graphRecords,
+              fitted?.graphBytes ?? meta.graphBytes,
+              fitted?.graphRecords ?? meta.graphRecords,
             );
       const remaining = Math.min(
         offeredResultBudget,
@@ -864,19 +918,18 @@ export class JavaScriptAnalysisWorker {
           ),
         });
       } else {
-        const retainGraph =
-          cached.projection !== null &&
-          moduleEstimate + graphEstimate <= remaining;
+        const retainGraph = moduleEstimate + graphEstimate <= remaining;
         this.#retained.chargeOverCommitting(
           moduleEstimate + (retainGraph ? graphEstimate : 0),
         );
         this.#lastGraphCharge = retainGraph ? graphEstimate : 0;
+        if (retainGraph) prepared?.admitted();
         result =
           cached.projection === null || retainGraph
             ? ok({
                 javascript,
                 module: cached.module,
-                projection: cached.projection,
+                projection: candidate,
               })
             : err({
                 javascript,

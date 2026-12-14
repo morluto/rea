@@ -4,6 +4,8 @@ import { cancelledBy } from "../../domain/analysisErrorCore.js";
 import { err, ok } from "../../domain/result.js";
 import type {
   JavaScriptSourceAnalysisLimits,
+  JavaScriptAnalyzedSource,
+  JavaScriptSourceProjectionLimits,
   JavaScriptSourceAnalysisPort,
 } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import {
@@ -224,7 +226,15 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
   async analyze(
     ...args: Parameters<JavaScriptSourceAnalysisPort["analyze"]>
   ): ReturnType<JavaScriptSourceAnalysisPort["analyze"]> {
-    const [file, capacity, signal, _onPhase, packageType, purpose] = args;
+    const [
+      file,
+      capacity,
+      signal,
+      onPhase,
+      packageType,
+      purpose,
+      prepareProjection,
+    ] = args;
     const resolvedPurpose = purpose ?? "analysis";
     const cacheable =
       this.cache !== undefined &&
@@ -259,6 +269,7 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
           meta,
           () => cache.get(key, signal),
           signal,
+          prepareProjection,
         );
         if (admitted !== undefined) {
           if (
@@ -271,7 +282,31 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
       }
     }
 
-    const result = await this.worker.analyze(...args);
+    let canonicalProjection: JavaScriptAnalyzedSource["projection"] | undefined;
+    let reusableProjection = true;
+    const prepare =
+      prepareProjection === undefined
+        ? undefined
+        : {
+            capacity: prepareProjection.capacity,
+            prepare: (
+              projection: NonNullable<JavaScriptAnalyzedSource["projection"]>,
+              sourceLimits?: JavaScriptSourceProjectionLimits,
+            ) => {
+              if (sourceLimits === undefined) canonicalProjection = projection;
+              else reusableProjection = false;
+              return prepareProjection.prepare(projection, sourceLimits);
+            },
+          };
+    const result = await this.worker.analyze(
+      file,
+      capacity,
+      signal,
+      onPhase,
+      packageType,
+      purpose,
+      prepare,
+    );
     // canReuse still checks the process before parking.
     if (
       !result.ok &&
@@ -282,6 +317,7 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
     if (
       result.ok &&
       cacheable &&
+      reusableProjection &&
       cacheKey !== undefined &&
       this.cache !== undefined &&
       result.value.applicationProjectionFailure === undefined &&
@@ -289,7 +325,9 @@ class ScopeJavaScriptSourceAnalysis implements JavaScriptSourceAnalysisPort {
     )
       await this.cache.set(
         cacheKey,
-        result.value,
+        canonicalProjection === undefined
+          ? result.value
+          : { ...result.value, projection: canonicalProjection },
         this.worker.lastTransferMetrics,
       );
     return result;
