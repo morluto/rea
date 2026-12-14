@@ -1,3 +1,5 @@
+import { nativeByteReadSummaryViewResultSchema } from "./summarySchemas/nativeByteReadSummarySchema.js";
+import { fileStringsSummaryViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
 import { z } from "zod";
 import {
   NATIVE_INVENTORY_OPERATIONS,
@@ -192,6 +194,8 @@ const retainedSummaryViewResultSchemas = {
   inspect_squirrel_package: squirrelPackageSummaryViewResultSchema,
   // Instruction references are paged only; the parent has no summary view.
   inspect_native_instruction: null,
+  read_bytes: nativeByteReadSummaryViewResultSchema,
+  inspect_file_strings: fileStringsSummaryViewResultSchema,
 } as const satisfies {
   readonly [Operation in RetainedViewOperationName]: z.ZodType | null;
 };

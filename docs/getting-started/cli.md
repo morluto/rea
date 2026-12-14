@@ -579,6 +579,17 @@ rea extract-artifact ./busybox.bflt --json
 See [uClinux bFLT flat executables](../bflt-executables.md) for header facts,
 segments, gzip and gzdata bodies, and the limitations kept beside the facts.
 
+Inventory and extract an AmigaOS Hunk load file or object file:
+
+```sh
+rea inspect-artifact ./program.hunk --json
+rea extract-artifact ./program.hunk --json
+```
+
+See [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md) for
+hunk memory flags, relocation counts, and opening an extracted code hunk as
+raw big-endian m68k.
+
 Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
 
 ```sh
@@ -785,7 +796,7 @@ only, and a declared section that could not be decoded is partial coverage. Pass
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
 
-Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
+Identify a Nim, Zig, GHC, OCaml, D or Fortran toolchain, including in a stripped image:
 
 ```bash
 rea identify-native-toolchain /absolute/path/to/program --json
@@ -879,10 +890,13 @@ rea inspect-kernel-module /absolute/path/to/module.ko --json
 ```
 
 The workflow reports ordered `.modinfo` keys (duplicate `alias` and `parm`
-entries preserved), `__versions` symbol CRCs, presence of
-`.gnu.linkonce.this_module` and `__ksymtab` sections, observed `.init.text`
-and `.exit.text` sizes, and an appended signature trailer. `struct module` is
-not decoded and the signature is not validated. Other ELF types are not
+entries preserved), `__versions` and `CONFIG_EXTENDED_MODVERSIONS`
+(`__version_ext_names` and `__version_ext_crcs`) symbol CRCs, presence of
+`.gnu.linkonce.this_module` and `__ksymtab*` sections, decoded
+__ksymtab_strings and raw __kcrctab / __kcrctab_gpl section ranges and digests, observed
+`.init.text` and `.exit.text` sizes, and an appended signature trailer.
+`struct module` is not decoded, `struct kernel_symbol` PREL32/pointer relocations
+are not resolved, and the signature is not validated. Other ELF types are not
 applicable. gzip, xz, and zstd containers are unsupported and name
 `external_decompression` as the next probe: decompress with an external
 utility, then inspect the decompressed file. See

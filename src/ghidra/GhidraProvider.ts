@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { resolveGhidraCheckpoint } from "./GhidraCheckpoint.js";
+import { ghidraCompanionDsymDigest } from "./GhidraCompanionDsym.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -572,7 +573,19 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       options?.signal,
     );
     if (!seeds.ok) return seeds;
+    const universalSlice =
+      "universalSlice" in target ? target.universalSlice : undefined;
+    const companionDsymSha256 =
+      installation.platform === "win32"
+        ? null
+        : await ghidraCompanionDsymDigest(
+            target.path,
+            this.#inspectionResources,
+            options?.signal,
+            universalSlice,
+          );
     if (
+      companionDsymSha256 === null &&
       extensions.value.length === 0 &&
       seeds.value === undefined &&
       this.config.ghidraCheckpointDirectory === undefined
@@ -580,6 +593,9 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       return resolved;
     const baseProfile = createAnalysisProfile(resolved.value.profile.provider, {
       ...resolved.value.profile.parameters,
+      ...(companionDsymSha256 === null
+        ? {}
+        : { companion_dsym_sha256: companionDsymSha256 }),
       ...(extensions.value.length === 0
         ? {}
         : { analysis_extensions: jsonValueSchema.parse(extensions.value) }),
@@ -824,6 +840,14 @@ const inspectWindowsP0TargetSupport = (
   target: BinaryTarget,
   diagnostics: Readonly<Record<string, JsonValue>>,
 ): ProviderTargetSupport => {
+  if (target.format === "elf")
+    return {
+      status: "unsupported",
+      code: "target_format_unsupported",
+      reason:
+        "Windows Ghidra P0 does not admit ELF targets. For a Linux import, run REA and Ghidra inside WSL2 or on a supported Linux host. See https://github.com/morluto/rea/blob/main/docs/providers/windows-ghidra-p0.md#elf-targets-on-windows.",
+      diagnostics,
+    };
   // The raw 6502 lane uses the same immutable snapshot and native ownership boundary.
   if (target.format === "raw-binary" && target.architecture === "6502")
     return { status: "supported", code: null, reason: null, diagnostics };
