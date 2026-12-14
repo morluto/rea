@@ -336,15 +336,43 @@ it("checks RELEASES entries against the package files beside it", async () => {
   });
 });
 
+/**
+ * Runs `run` while counting the elements that array searches may visit. Unlike
+ * elapsed time, the count does not depend on how loaded the host is, and a
+ * merge that searches the growing list once per warning multiplies it.
+ */
+const elementsSearchedDuring = async <T>(run: () => Promise<T>) => {
+  let searched = 0;
+  const counted = (original: (...args: never[]) => unknown) =>
+    function (this: readonly unknown[], ...args: never[]) {
+      searched += this.length;
+      return original.apply(this, args);
+    } as never;
+  const { includes, indexOf, some, find, findIndex } = Array.prototype;
+  const spies = [
+    vi.spyOn(Array.prototype, "includes").mockImplementation(counted(includes)),
+    vi.spyOn(Array.prototype, "indexOf").mockImplementation(counted(indexOf)),
+    vi.spyOn(Array.prototype, "some").mockImplementation(counted(some)),
+    vi.spyOn(Array.prototype, "find").mockImplementation(counted(find)),
+    vi
+      .spyOn(Array.prototype, "findIndex")
+      .mockImplementation(counted(findIndex)),
+  ];
+  try {
+    return { result: await run(), searched };
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+};
+
 it("merges thousands of distinct package warnings in linear time", async () => {
-  // Each CP437-named member yields its own warning carrying the raw name, and
-  // the long shared prefix makes every string comparison expensive.
+  // Each CP437-named member yields its own warning carrying the raw name.
   const prefix = `lib/net45/${"p".repeat(240)}`;
   const writer = new ZipWriter(new Uint8ArrayWriter(), {
     useUnicodeFileNames: false,
     encodeText: (text) => Uint8Array.from(text, (char) => char.charCodeAt(0)),
   });
-  // Below the 16384 default max_entries; the quadratic merge took ~5 s here.
+  // Below the 16384 default max_entries.
   const members = 14_000;
   for (let index = 0; index < members; index += 1)
     await writer.add(
@@ -353,15 +381,16 @@ it("merges thousands of distinct package warnings in linear time", async () => {
       { level: 0 },
     );
   const pkg = await writer.close();
-  const started = performance.now();
-  const report = reportOf(await inspectFile("DemoApp-1.0.0-full.nupkg", pkg));
-  const elapsed = performance.now() - started;
+  const { result: report, searched } = await elementsSearchedDuring(async () =>
+    reportOf(await inspectFile("DemoApp-1.0.0-full.nupkg", pkg)),
+  );
   expect(
     report.limitations.filter((limitation) =>
       limitation.includes("CP437 fallback"),
     ),
   ).toHaveLength(members);
-  expect(elapsed).toBeLessThan(2_000);
+  // About 4 per member; searching the growing list instead takes about 7,000.
+  expect(searched).toBeLessThan(members * 20);
 });
 
 it("keeps the raw name and encoding caveat of a CP437-named bundle member", async () => {
