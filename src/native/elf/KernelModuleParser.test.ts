@@ -1044,9 +1044,9 @@ it.each(
     });
     const expectedDigest = createHash("sha256")
       .update(
-        sectionName === "__ksymtab_strings"
-          ? fixtureInput.ksymtabStrings!
-          : fixtureInput.versionExtNames!,
+        "ksymtabStrings" in fixtureInput
+          ? fixtureInput.ksymtabStrings
+          : fixtureInput.versionExtNames,
       )
       .digest("hex");
 
