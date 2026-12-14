@@ -17,7 +17,7 @@ counts, top-level names, coverage, and counts of requirements, entry points,
 native extensions, contents and limitations. MCP `detail: "summary"` returns
 the same summary and retains the complete Evidence in the session. With
 `detail` omitted, complete Evidence is returned when it fits the
-[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
 and the summary otherwise; `detail: "complete"` always returns everything.
 
 The CLI resolves relative paths against the caller's working directory. MCP
@@ -79,14 +79,22 @@ Each member's `record` state compares it with its `RECORD` row:
 | `no-hash`               | The row has an empty hash field, as `RECORD` has for itself                       |
 | `unsupported-algorithm` | The row names an algorithm other than SHA-256, SHA-384 or SHA-512                 |
 | `not-listed`            | `RECORD` has no row for the member                                                |
+| `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design     |
 | `not-verified`          | Nothing was compared: no usable `RECORD`, an encrypted member, or the hash budget |
+
+A row names a member by its stored ZIP name or by its logical path, so a member
+stored as `./demo/a.py` matches a row spelled either way. Rows are read as
+Python's `csv.reader` reads them: a quote opens a quoted field only at the start
+of a field.
 
 `record_states` counts members by state. `record` reports the `RECORD` path,
 its decoded byte length, its row count, `rows_without_member` (row paths that
 name no file member), and any `RECORD.jws` or `RECORD.p7s` members, which are
-listed and not verified. Rows without exactly a path, an empty or
-`algorithm=digest` hash, and a size are counted in a limitation and omitted.
-When a path has more than one row, members are compared with the first.
+listed and not verified. `rows_without_member` holds at most `max_entries`
+paths; `rows_without_member_omitted` counts the rest. Rows without exactly a
+path, an empty or `algorithm=digest` hash, and a size are counted in a
+limitation and omitted. When a path has more than one row, members are compared
+with the first.
 
 A `verified` member matches the digest the wheel itself declares. That does not
 establish who built the wheel or that it is the file a package index published;

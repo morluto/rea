@@ -96,6 +96,7 @@ it("reads name components, metadata, tags, entry points and a fully verified REC
     source: { path: `${DIST_INFO}/RECORD` },
     rows: 7,
     rows_without_member: [],
+    rows_without_member_omitted: 0,
     signature_members: [],
   });
   expect(report.record_states).toEqual({
@@ -105,6 +106,7 @@ it("reads name components, metadata, tags, entry points and a fully verified REC
     no_hash: 1,
     unsupported_algorithm: 0,
     not_listed: 0,
+    record_signature: 0,
     not_verified: 0,
   });
   expect(stateOf(report, `${DIST_INFO}/RECORD`)).toBe("no-hash");
@@ -184,6 +186,7 @@ it("reports each way a member can disagree with RECORD", async () => {
     no_hash: 2,
     unsupported_algorithm: 1,
     not_listed: 1,
+    record_signature: 0,
     not_verified: 0,
   });
   // Every listed digest that could be checked was checked.
@@ -336,10 +339,43 @@ it("reports file name tags that differ from WHEEL and a name that is not a wheel
   expect(renamed.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
 });
 
-it("lists RECORD signatures as present and unverified, and counts malformed and repeated rows", async () => {
+it("gives RECORD signature members their own state, since RECORD does not list them", async () => {
+  const signatures = [`${DIST_INFO}/RECORD.jws`, `${DIST_INFO}/RECORD.p7s`];
   const report = await parse(
     await pythonWheelFixture({
-      members: { [`${DIST_INFO}/RECORD.jws`]: "{}" },
+      members: Object.fromEntries(signatures.map((path) => [path, "{}"])),
+      // A signed wheel's RECORD has no row for its own signature files.
+      editRecord: (rows) => rows.filter(([path]) => !signatures.includes(path)),
+    }),
+  );
+  expect(report.record?.signature_members).toEqual(signatures);
+  expect(signatures.map((path) => stateOf(report, path))).toEqual([
+    "record-signature",
+    "record-signature",
+  ]);
+  expect(report.record_states).toMatchObject({
+    verified: 6,
+    not_listed: 0,
+    record_signature: 2,
+  });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.signatures(signatures),
+  );
+  // A same-named file elsewhere is an ordinary unlisted member.
+  const elsewhere = await parse(
+    await pythonWheelFixture({
+      members: { "demo_pkg/RECORD.jws": "{}" },
+      editRecord: (rows) =>
+        rows.filter(([path]) => path !== "demo_pkg/RECORD.jws"),
+    }),
+  );
+  expect(stateOf(elsewhere, "demo_pkg/RECORD.jws")).toBe("not-listed");
+  expect(elsewhere.record?.signature_members).toEqual([]);
+});
+
+it("counts malformed and repeated RECORD rows", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
       editRecord: (rows) => [
         ...rows,
         rows[0]!,
@@ -350,12 +386,63 @@ it("lists RECORD signatures as present and unverified, and counts malformed and 
       ],
     }),
   );
-  expect(report.record?.signature_members).toEqual([`${DIST_INFO}/RECORD.jws`]);
-  expect(report.record?.rows).toBe(9);
+  expect(report.record?.rows).toBe(8);
+  expect(report.record_states.verified).toBe(6);
   expect(report.limitations).toEqual(
     expect.arrayContaining([
-      WHEEL_LIMITATIONS.signatures([`${DIST_INFO}/RECORD.jws`]),
       WHEEL_LIMITATIONS.malformedRecordRows(1),
+      WHEEL_LIMITATIONS.duplicateRecordRows(1),
+    ]),
+  );
+});
+
+it("matches a RECORD row against the stored member name or its logical path", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        // Stored and recorded with the same leading ./ spelling.
+        "./demo_pkg/dotted.py": "a = 1\n",
+        // Stored with ./ and recorded by logical path, as installers resolve it.
+        "./demo_pkg/logical.py": "b = 2\n",
+      },
+      editRecord: (rows) =>
+        rows.map((row) =>
+          row[0] === "./demo_pkg/logical.py"
+            ? (["demo_pkg/logical.py", row[1], row[2]] as const)
+            : row,
+        ),
+    }),
+  );
+  expect(
+    report.contents
+      .filter(({ path }) => /dotted|logical/u.test(path))
+      .map(({ name, path, record }) => [name, path, record]),
+  ).toEqual([
+    ["./demo_pkg/dotted.py", "demo_pkg/dotted.py", "verified"],
+    ["./demo_pkg/logical.py", "demo_pkg/logical.py", "verified"],
+  ]);
+  expect(report.record?.rows_without_member).toEqual([]);
+  expect(report.record_states.not_listed).toBe(0);
+});
+
+it("bounds the rows that name no member by max_entries and counts the rest", async () => {
+  const stale = Array.from(
+    { length: 40 },
+    (_, index) => [`gone/${String(index)}.py`, "", ""] as const,
+  );
+  const bytes = await pythonWheelFixture({
+    editRecord: (rows) => [...rows, ...stale, stale[0]!],
+  });
+  const report = await parse(bytes, { max_entries: 16 });
+  expect(report.record).toMatchObject({
+    rows: 7 + 41,
+    rows_without_member: stale.slice(0, 16).map(([path]) => path),
+    rows_without_member_omitted: 24,
+  });
+  expect(report.record_states.verified).toBe(6);
+  expect(report.limitations).toEqual(
+    expect.arrayContaining([
+      WHEEL_LIMITATIONS.rowsWithoutMemberOmitted(24, 16),
       WHEEL_LIMITATIONS.duplicateRecordRows(1),
     ]),
   );

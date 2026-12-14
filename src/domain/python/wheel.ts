@@ -82,6 +82,7 @@ export const PYTHON_WHEEL_RECORD_STATES = [
   "no-hash",
   "unsupported-algorithm",
   "not-listed",
+  "record-signature",
   "not-verified",
 ] as const;
 export type PythonWheelRecordState =
@@ -218,7 +219,7 @@ const memberSourceSchema = z.strictObject({
 const contentSchema = z.strictObject({
   /** ZIP member name as stored in the archive. */
   name: text,
-  /** Name with separators normalized and leading `./` removed; drives role and RECORD lookup. */
+  /** Name with separators normalized and leading `./` removed; drives role. A RECORD row matches `name` or `path`. */
   path: text,
   uncompressed_size: z.number().int().nonnegative().nullable(),
   compressed_size: z.number().int().nonnegative().nullable(),
@@ -285,6 +286,8 @@ export const pythonWheelSchema = z.strictObject({
       rows: recordStateCount,
       /** RECORD paths that name no file member of the archive. */
       rows_without_member: z.array(text),
+      /** Further rows naming no member, past the max_entries bound on the list. */
+      rows_without_member_omitted: recordStateCount,
       signature_members: z
         .array(text)
         .describe("RECORD.jws or RECORD.p7s members present; not verified"),
@@ -298,6 +301,7 @@ export const pythonWheelSchema = z.strictObject({
       no_hash: recordStateCount,
       unsupported_algorithm: recordStateCount,
       not_listed: recordStateCount,
+      record_signature: recordStateCount,
       not_verified: recordStateCount,
     })
     .describe("Members counted by their contents[].record state"),

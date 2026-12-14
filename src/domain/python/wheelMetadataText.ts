@@ -24,14 +24,16 @@ export type PythonWheelHeaders = Keyed<PythonWheelHeaderField>;
 export const parsePythonWheelHeaders = (
   text: string,
 ): { fields: PythonWheelHeaders; unparsedLines: number } => {
-  const fields: { name: string; value: string }[] = [];
+  // Folded lines are collected and joined once, so a field with many
+  // continuation lines is not copied again for each of them.
+  const folded: { name: string; lines: string[] }[] = [];
   let unparsedLines = 0;
   for (const line of text.split(/\r\n|\r|\n/u)) {
     if (line === "") break;
-    const last = fields.at(-1);
+    const last = folded.at(-1);
     if (line.startsWith(" ") || line.startsWith("\t")) {
       if (last === undefined) unparsedLines += 1;
-      else last.value = `${last.value}\n${line.trim()}`.trim();
+      else last.lines.push(line.trim());
       continue;
     }
     const colon = line.indexOf(":");
@@ -41,11 +43,15 @@ export const parsePythonWheelHeaders = (
       unparsedLines += 1;
       continue;
     }
-    fields.push({
+    folded.push({
       name: name.toLowerCase(),
-      value: line.slice(colon + 1).trim(),
+      lines: [line.slice(colon + 1).trim()],
     });
   }
+  const fields = folded.map(({ name, lines }) => ({
+    name,
+    value: lines.join("\n").trim(),
+  }));
   return { fields: keyedBy(fields, ({ name }) => name), unparsedLines };
 };
 
@@ -124,18 +130,30 @@ export interface PythonWheelRecordRow {
   readonly size: number | null;
 }
 
-/** Split CSV text into rows of fields, honoring quoted fields and `""`. */
-const csvRows = (text: string): string[][] => {
-  const rows: string[][] = [];
-  let row: string[] = [];
+/** Fields a RECORD row has; a row keeps no more than these while it is read. */
+const RECORD_FIELDS = 3;
+
+/**
+ * Split CSV text into rows as Python's `csv.reader` does with its default
+ * dialect, which is what installers read RECORD with. A quote opens a quoted
+ * field only at the start of a field; elsewhere it is an ordinary character.
+ * Inside a quoted field `""` is one quote. Each row yields its first three
+ * fields and its field count, so a row of many fields is not retained.
+ */
+function* csvRows(
+  text: string,
+): Generator<{ readonly fields: string[]; readonly count: number }, void> {
+  let fields: string[] = [];
+  let count = 0;
   let field = "";
   let quoted = false;
-  let started = false;
-  const endRow = () => {
-    if (started || row.length > 0) rows.push([...row, field]);
-    row = [];
+  let fieldStarted = false;
+  let rowStarted = false;
+  const endField = () => {
+    if (count < RECORD_FIELDS) fields.push(field);
+    count += 1;
     field = "";
-    started = false;
+    fieldStarted = false;
   };
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index]!;
@@ -147,56 +165,62 @@ const csvRows = (text: string): string[][] => {
       } else quoted = false;
       continue;
     }
-    if (char === '"') {
-      quoted = true;
-      started = true;
-    } else if (char === ",") {
-      row.push(field);
-      field = "";
-      started = true;
-    } else if (char === "\n" || char === "\r") {
+    if (char === "\n" || char === "\r") {
       if (char === "\r" && text[index + 1] === "\n") index += 1;
-      endRow();
+      if (rowStarted) {
+        endField();
+        yield { fields, count };
+      }
+      fields = [];
+      count = 0;
+      rowStarted = false;
+      continue;
+    }
+    rowStarted = true;
+    if (char === ",") endField();
+    else if (char === '"' && !fieldStarted) {
+      quoted = true;
+      fieldStarted = true;
     } else {
       field += char;
-      started = true;
+      fieldStarted = true;
     }
   }
-  endRow();
-  return rows;
-};
+  if (rowStarted) {
+    endField();
+    yield { fields, count };
+  }
+}
 
 /**
- * Read RECORD rows. A row needs exactly three fields and a nonempty path;
- * other rows are counted as malformed and omitted. A hash field that is
- * neither empty nor `algorithm=digest` is also malformed.
+ * Read RECORD rows one at a time, so a caller accounts for each row it keeps
+ * before the next is built. A row needs exactly three fields and a nonempty
+ * path; a hash field that is neither empty nor `algorithm=digest` is also
+ * malformed. A malformed row yields undefined.
  */
-export const parsePythonWheelRecord = (
+export function* pythonWheelRecordRows(
   text: string,
-): { rows: PythonWheelRecordRow[]; malformedRows: number } => {
-  const rows: PythonWheelRecordRow[] = [];
-  let malformedRows = 0;
-  for (const fields of csvRows(text)) {
+): Generator<PythonWheelRecordRow | undefined, void> {
+  for (const { fields, count } of csvRows(text)) {
     const [path, hash, size] = fields;
     const equals = hash?.indexOf("=") ?? -1;
     if (
-      fields.length !== 3 ||
+      count !== RECORD_FIELDS ||
       path === undefined ||
       path === "" ||
       hash === undefined ||
       size === undefined ||
       (hash !== "" && (equals <= 0 || equals === hash.length - 1))
     ) {
-      malformedRows += 1;
+      yield undefined;
       continue;
     }
-    rows.push({
+    yield {
       path,
       algorithm: hash === "" ? null : hash.slice(0, equals).toLowerCase(),
       // Some writers keep base64 padding; the digest text itself is unpadded.
       digest: hash === "" ? null : hash.slice(equals + 1).replace(/=+$/u, ""),
       size: /^\d{1,15}$/u.test(size) ? Number(size) : null,
-    });
+    };
   }
-  return { rows, malformedRows };
-};
+}

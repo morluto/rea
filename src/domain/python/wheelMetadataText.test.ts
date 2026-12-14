@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import {
   parsePythonWheelEntryPoints,
   parsePythonWheelHeaders,
-  parsePythonWheelRecord,
+  pythonWheelRecordRows,
   pythonWheelHeaderValue,
   pythonWheelHeaderValues,
 } from "./wheelMetadataText.js";
@@ -82,9 +82,31 @@ it("reads entry point groups as declared text", () => {
   });
 });
 
+const readRecord = (text: string) => {
+  const rows = [...pythonWheelRecordRows(text)];
+  return {
+    rows: rows.filter((row) => row !== undefined),
+    malformedRows: rows.filter((row) => row === undefined).length,
+  };
+};
+
+it("joins a field folded over many lines without copying it per line", () => {
+  const continuations = 200_000;
+  const started = performance.now();
+  const { fields } = parsePythonWheelHeaders(
+    `Summary: first\n${" x\n".repeat(continuations)}Name: demo\n`,
+  );
+  const repeated: string[] = [];
+  const summary = pythonWheelHeaderValue(fields, "summary", repeated);
+  expect(summary?.split("\n")).toHaveLength(continuations + 1);
+  expect(pythonWheelHeaderValue(fields, "name", repeated)).toBe("demo");
+  // Quadratic copying took tens of seconds at this size.
+  expect(performance.now() - started).toBeLessThan(5000);
+});
+
 it("reads RECORD rows with quoted paths, empty hashes and padded digests", () => {
   expect(
-    parsePythonWheelRecord(
+    readRecord(
       [
         "demo/__init__.py,sha256=AAAA,12",
         '"demo/a,b ""c"".py",SHA256=BBBB==,3',
@@ -131,16 +153,35 @@ it("reads RECORD rows with quoted paths, empty hashes and padded digests", () =>
   });
 });
 
+// Each expected path is what Python 3.14's csv.reader returns for the row
+// with its default dialect, which is how installers read RECORD.
+it.each([
+  ['demo/a"b".py,sha256=AAAA,1', 'demo/a"b".py'],
+  ['"demo/a,b ""c"".py",sha256=AAAA,1', 'demo/a,b "c".py'],
+  ['"ab"c,sha256=AAAA,1', "abc"],
+  ['"q"x"y",sha256=AAAA,1', 'qx"y"'],
+  ["a b,sha256=AAAA,1", "a b"],
+])("reads the path of %s as Python's csv.reader does", (row, path) => {
+  expect(readRecord(`${row}\n`)).toMatchObject({
+    rows: [{ path }],
+    malformedRows: 0,
+  });
+});
+
 it.each([
   ["too few fields", "demo/a.py,sha256=AAAA"],
   ["too many fields", "demo/a.py,sha256=AAAA,1,extra"],
+  ["very many fields", `demo/a.py${",".repeat(100_000)}`],
   ["an empty path", ",sha256=AAAA,1"],
   ["a hash without an algorithm", "demo/a.py,=AAAA,1"],
   ["a hash without a digest", "demo/a.py,sha256=,1"],
   ["a hash without a separator", "demo/a.py,AAAA,1"],
 ])("omits and counts a RECORD row with %s", (_label, row) => {
-  expect(parsePythonWheelRecord(`${row}\n`)).toEqual({
-    rows: [],
-    malformedRows: 1,
-  });
+  expect(readRecord(`${row}\n`)).toEqual({ rows: [], malformedRows: 1 });
+});
+
+it("yields rows one at a time, so a caller can stop before the rest are built", () => {
+  const rows = pythonWheelRecordRows("x,,\n".repeat(1_000_000));
+  expect(rows.next().value).toMatchObject({ path: "x" });
+  expect(rows.next().done).toBe(false);
 });

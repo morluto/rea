@@ -40,6 +40,7 @@ const report = {
     source: { path: "demo_pkg-1.0.dist-info/RECORD", bytes: 12 },
     rows: 4,
     rows_without_member: ["demo_pkg/removed.py"],
+    rows_without_member_omitted: 2,
     signature_members: [],
   },
   record_states: {
@@ -49,6 +50,7 @@ const report = {
     no_hash: 1,
     unsupported_algorithm: 0,
     not_listed: 0,
+    record_signature: 0,
     not_verified: 0,
   },
   top_level: ["demo_pkg"],
@@ -115,7 +117,8 @@ it("keeps source coverage and both limitation owners in the retained summary", (
     requires_python: ">=3.9",
     requires_dist_count: 2,
     entry_point_count: 1,
-    record_rows_without_member_count: 1,
+    // One listed row and two counted past the list bound.
+    record_rows_without_member_count: 3,
     native_extension_count: 1,
     content_count: 3,
     limitation_count: 1,

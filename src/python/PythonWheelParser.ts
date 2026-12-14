@@ -25,7 +25,7 @@ import {
 import {
   parsePythonWheelEntryPoints,
   parsePythonWheelHeaders,
-  parsePythonWheelRecord,
+  pythonWheelRecordRows,
   pythonWheelHeaderValue,
   pythonWheelHeaderValues,
   type PythonWheelRecordRow,
@@ -77,7 +77,9 @@ export const WHEEL_LIMITATIONS = {
   malformedRecordRows: (count: number): string =>
     `${String(count)} RECORD row(s) do not have a path, an empty or algorithm=digest hash, and a size; they were omitted.`,
   duplicateRecordRows: (count: number): string =>
-    `${String(count)} RECORD path(s) appear in more than one row; each member was compared with the first row for its path.`,
+    `${String(count)} RECORD row(s) repeat an earlier row's path; each member was compared with the first row for its path.`,
+  rowsWithoutMemberOmitted: (omitted: number, kept: number): string =>
+    `${String(omitted)} further RECORD row(s) name no member; rows_without_member lists the first ${String(kept)}, bounded by max_entries.`,
   duplicatePath: (path: string): string =>
     `More than one ZIP member has the logical path ${JSON.stringify(path)}; each was compared with the RECORD row for that path.`,
   tagMismatch:
@@ -114,6 +116,8 @@ const wrapZipFailure = (cause: unknown, compressionMethod?: number): never =>
 
 interface InventoriedMember {
   readonly entry: FileEntry;
+  /** ZIP member name as stored; RECORD rows are matched against it first. */
+  readonly name: string;
   readonly path: string;
   readonly index: number;
 }
@@ -128,6 +132,7 @@ const RECORD_STATE_COUNTS: Readonly<
   "no-hash": "no_hash",
   "unsupported-algorithm": "unsupported_algorithm",
   "not-listed": "not_listed",
+  "record-signature": "record_signature",
   "not-verified": "not_verified",
 };
 
@@ -258,6 +263,8 @@ export const parsePythonWheel = async (
     const files: InventoriedMember[] = [];
     const contents: PythonWheel["contents"] = [];
     const membersByPath = new Map<string, InventoriedMember[]>();
+    // A RECORD row names a member as stored or by its logical path.
+    const recordNames = new Set<string>();
     for (const entry of entries) {
       if (!isZipFileEntry(entry)) continue;
       const sourceName = zipEntryPath(entry);
@@ -267,8 +274,9 @@ export const parsePythonWheel = async (
         limitations.push(
           `ZIP member ${JSON.stringify(sourceName)}: ${limitation}`,
         );
-      const member = { entry, path, index: contents.length };
+      const member = { entry, name: sourceName, path, index: contents.length };
       files.push(member);
+      recordNames.add(sourceName).add(path);
       const sharing = membersByPath.get(path);
       if (sharing === undefined) membersByPath.set(path, [member]);
       else sharing.push(member);
@@ -438,32 +446,59 @@ export const parsePythonWheel = async (
       entryPoints = declared;
     }
 
+    // RECORD.jws and RECORD.p7s sign RECORD and are not listed in it.
+    const signatureMembers =
+      distInfo === null
+        ? []
+        : ["RECORD.jws", "RECORD.p7s"]
+            .map((name) => `${distInfo}/${name}`)
+            .filter((path) => membersByPath.has(path));
+    if (signatureMembers.length > 0)
+      limitations.push(WHEEL_LIMITATIONS.signatures(signatureMembers));
+
     let record: PythonWheel["record"] = null;
     let recordRows: ReadonlyMap<string, PythonWheelRecordRow> | undefined;
     const recordText = await readText("RECORD", true);
     if (recordText?.text !== undefined) {
-      const { rows, malformedRows } = parsePythonWheelRecord(recordText.text);
+      // Rows are read one at a time. A row is kept only when it names a
+      // member, so kept rows are bounded by the inventory; rows naming no
+      // member are kept up to max_entries and counted past it.
+      const firstRows = new Map<string, PythonWheelRecordRow>();
+      const withoutMember = new Set<string>();
+      let rows = 0;
+      let malformedRows = 0;
+      let repeatedRows = 0;
+      let withoutMemberOmitted = 0;
+      for (const row of pythonWheelRecordRows(recordText.text)) {
+        if (row === undefined) {
+          malformedRows += 1;
+          continue;
+        }
+        rows += 1;
+        if (firstRows.has(row.path)) repeatedRows += 1;
+        else if (recordNames.has(row.path)) firstRows.set(row.path, row);
+        else if (withoutMember.has(row.path)) repeatedRows += 1;
+        else if (withoutMember.size < input.max_entries)
+          withoutMember.add(row.path);
+        else withoutMemberOmitted += 1;
+      }
       if (malformedRows > 0)
         limitations.push(WHEEL_LIMITATIONS.malformedRecordRows(malformedRows));
-      const firstRows = new Map<string, PythonWheelRecordRow>();
-      const repeated = new Set<string>();
-      for (const row of rows)
-        if (firstRows.has(row.path)) repeated.add(row.path);
-        else firstRows.set(row.path, row);
-      if (repeated.size > 0)
-        limitations.push(WHEEL_LIMITATIONS.duplicateRecordRows(repeated.size));
+      if (repeatedRows > 0)
+        limitations.push(WHEEL_LIMITATIONS.duplicateRecordRows(repeatedRows));
+      if (withoutMemberOmitted > 0)
+        limitations.push(
+          WHEEL_LIMITATIONS.rowsWithoutMemberOmitted(
+            withoutMemberOmitted,
+            withoutMember.size,
+          ),
+        );
       recordRows = firstRows;
-      const signatureMembers = ["RECORD.jws", "RECORD.p7s"]
-        .map((name) => `${distInfo ?? ""}/${name}`)
-        .filter((path) => membersByPath.has(path));
-      if (signatureMembers.length > 0)
-        limitations.push(WHEEL_LIMITATIONS.signatures(signatureMembers));
       record = {
         source: { path: recordText.path, bytes: recordText.bytes },
-        rows: rows.length,
-        rows_without_member: [...firstRows.keys()].filter(
-          (path) => !membersByPath.has(path),
-        ),
+        rows,
+        rows_without_member: [...withoutMember],
+        rows_without_member_omitted: withoutMemberOmitted,
         signature_members: signatureMembers,
       };
     } else limitations.push(WHEEL_LIMITATIONS.noRecord);
@@ -478,8 +513,11 @@ export const parsePythonWheel = async (
       member: InventoriedMember,
     ): Promise<PythonWheelRecordState> => {
       if (recordRows === undefined) return "not-verified";
-      const row = recordRows.get(member.path);
-      if (row === undefined) return "not-listed";
+      const row = recordRows.get(member.name) ?? recordRows.get(member.path);
+      if (row === undefined)
+        return signatureMembers.includes(member.path)
+          ? "record-signature"
+          : "not-listed";
       if (row.algorithm === null || row.digest === null) return "no-hash";
       if (!isRecordAlgorithm(row.algorithm)) return "unsupported-algorithm";
       if (member.entry.encrypted) {
@@ -516,6 +554,7 @@ export const parsePythonWheel = async (
       no_hash: 0,
       unsupported_algorithm: 0,
       not_listed: 0,
+      record_signature: 0,
       not_verified: 0,
     };
     for (const member of files) {
@@ -524,7 +563,12 @@ export const parsePythonWheel = async (
       recordStates[RECORD_STATE_COUNTS[state]] += 1;
     }
     for (const [path, members] of membersByPath)
-      if (members.length > 1 && recordRows?.has(path) === true)
+      if (
+        members.length > 1 &&
+        members.some(
+          ({ name }) => recordRows?.has(name) === true || recordRows?.has(path),
+        )
+      )
         limitations.push(WHEEL_LIMITATIONS.duplicatePath(path));
     const skipped = recordRows !== undefined && input.max_verified_bytes === 0;
     if (skipped) limitations.push(WHEEL_LIMITATIONS.verificationSkipped);

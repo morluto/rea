@@ -32,6 +32,7 @@ const report: PythonWheel = {
     source: { path: "demo_pkg-1.0.dist-info/RECORD", bytes: 12 },
     rows: 1,
     rows_without_member: [],
+    rows_without_member_omitted: 0,
     signature_members: [],
   },
   record_states: {
@@ -41,6 +42,7 @@ const report: PythonWheel = {
     no_hash: 1,
     unsupported_algorithm: 0,
     not_listed: 0,
+    record_signature: 0,
     not_verified: 0,
   },
   top_level: [],

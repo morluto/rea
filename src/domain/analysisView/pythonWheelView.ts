@@ -45,7 +45,10 @@ export const projectPythonWheelView = createSummaryReportProjector(
       requires_dist_count: report.metadata?.requires_dist.length ?? 0,
       entry_point_count: report.entry_points.length,
       record_rows_without_member_count:
-        report.record?.rows_without_member.length ?? null,
+        report.record === null
+          ? null
+          : report.record.rows_without_member.length +
+            report.record.rows_without_member_omitted,
       native_extension_count: report.contents.filter(
         ({ role }) => role === "native-extension",
       ).length,
