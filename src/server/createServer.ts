@@ -30,6 +30,7 @@ import { promptsForToolFamilies } from "../contracts/promptToolFamilyScope.js";
 import { retainedDebuggerDiagnostics } from "../process/ownedDebuggerCleanupError.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
+import { createRawBytesService } from "../composition/binaryDiagnostics/rawBytes.js";
 import { createFileStringsService } from "../composition/binaryDiagnostics/fileStrings.js";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
@@ -424,6 +425,7 @@ export const createServer = (
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
         fileStrings: createFileStringsService(artifactResources),
+        rawBytes: createRawBytesService(artifactResources),
         peResources,
         uniffiLibrary,
         labviewArtifact,

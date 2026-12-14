@@ -36,7 +36,10 @@ import {
 } from "../../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { sameRegularFileState } from "../../filesystem/RegularFile.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+import {
+  completeProviderEvidence,
+  retainProjectedArtifactObservation,
+} from "../ProviderOperationExecution.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
 import {
@@ -69,7 +72,10 @@ interface RawBytesObservation<
   readonly path: string;
   readonly parameters: Record<string, unknown>;
   readonly schema: z.ZodType<Report>;
-  readonly read: (admitted: AdmittedFile) => Promise<Report>;
+  readonly read: (
+    admitted: AdmittedFile,
+    retainPartial: (observe: () => Report | undefined) => void,
+  ) => Promise<Report>;
 }
 
 /** Offline raw file-offset observations shared by CLI and MCP. */
@@ -165,43 +171,67 @@ export class RawBytesService {
             context_lines: input.context_lines,
           },
           schema: searchRawBytesSchema,
-          read: async (admitted): Promise<SearchRawBytes> => {
+          read: async (admitted, retainPartial): Promise<SearchRawBytes> => {
             if (input.start_offset > admitted.size)
               throw admitted.invalid(
                 "start_offset",
                 "Search start lies beyond the end of the file.",
               );
-            const found = await scanForPattern(admitted, input);
             const matches: SearchRawBytes["matches"] = [];
-            for (const offset of found.offsets)
-              matches.push({
-                offset,
-                context: await matchContext(
-                  admitted,
-                  offset,
-                  found.patternBytes,
-                  input.context_lines,
-                ),
-              });
-            return {
+            let patternBytes = 0;
+            let nextOffset: number | null = input.start_offset;
+            let complete = false;
+            const report = (): SearchRawBytes => ({
               artifact: { path: input.path, bytes: admitted.size },
-              pattern_bytes: found.patternBytes,
+              pattern_bytes: patternBytes,
               start_offset: input.start_offset,
               matches,
-              complete: found.nextOffset === null,
-              next_offset: found.nextOffset,
+              complete,
+              next_offset: nextOffset,
               limitations: [
                 OFFSET_LIMITATION,
                 "Overlapping matches are all reported; a match is reported at the offset of its first byte.",
                 "There is no total output budget: a page of 1000 matches with context_lines 8 can return about 1 MB; lower max_matches or context_lines to keep replies small.",
-                ...(found.nextOffset === null
+                ...(nextOffset === null
                   ? []
                   : [
-                      "The match limit was reached before the end of the file; repeat with start_offset set to next_offset to continue.",
+                      "The scan stopped before all matching positions were examined; repeat with start_offset set to next_offset to continue.",
                     ]),
+                ...(matches.some((match) => match.context === null)
+                  ? [
+                      "Some observed matches have no retained context because reading stopped; null context does not mean the match is absent.",
+                    ]
+                  : []),
                 ...(admitted.size === 0 ? [ZERO_SIZE_LIMITATION] : []),
               ],
-            };
+            });
+            // Offset observations outlive later scan/context reads and final cleanup.
+            retainPartial(() => (matches.length === 0 ? undefined : report()));
+            const found = await scanForPattern(
+              admitted,
+              input,
+              (offset, length) => {
+                patternBytes = length;
+                nextOffset = offset + 1;
+                matches.push({ offset, context: null });
+              },
+            );
+            patternBytes = found.patternBytes;
+            nextOffset = found.nextOffset;
+            complete = found.nextOffset === null;
+            for (let index = 0; index < matches.length; index++) {
+              const offset = matches[index]!.offset;
+              matches[index] = {
+                offset,
+                context: await matchContext(
+                  admitted,
+                  offset,
+                  patternBytes,
+                  input.context_lines,
+                ),
+              };
+            }
+            return report();
           },
         },
         options,
@@ -269,6 +299,19 @@ export class RawBytesService {
       return report.success && report.data.artifact.path === path
         ? evidenceFromReport(report.data)
         : undefined;
+    };
+    let observePartial: (() => Report | undefined) | undefined;
+    const partialObservation = (): Evidence | undefined => {
+      const report = observePartial?.();
+      return report === undefined ? undefined : completedObservation(report);
+    };
+    const failed = (
+      failure: AnalysisError,
+    ): Result<Evidence, AnalysisError> => {
+      const observation = partialObservation();
+      if (observation !== undefined)
+        retainProjectedArtifactObservation(failure, undefined, observation);
+      return err(failure);
     };
     let admitted = false;
     const readFailure = (rawCause: unknown) =>
@@ -349,26 +392,31 @@ export class RawBytesService {
               "path",
               "File size exceeds exact numeric offset representation.",
             );
-          const result = await observation.read({
-            file,
-            size,
-            signal: options?.signal,
-            invalid,
-            readExactly: async (buffer, bufferOffset, length, position) => {
-              let filled = 0;
-              while (filled < length) {
-                assertArtifactReadActive(options?.signal);
-                const { bytesRead } = await file.read(
-                  buffer,
-                  bufferOffset + filled,
-                  length - filled,
-                  position + filled,
-                );
-                if (bytesRead === 0) throw changed();
-                filled += bytesRead;
-              }
+          const result = await observation.read(
+            {
+              file,
+              size,
+              signal: options?.signal,
+              invalid,
+              readExactly: async (buffer, bufferOffset, length, position) => {
+                let filled = 0;
+                while (filled < length) {
+                  assertArtifactReadActive(options?.signal);
+                  const { bytesRead } = await file.read(
+                    buffer,
+                    bufferOffset + filled,
+                    length - filled,
+                    position + filled,
+                  );
+                  if (bytesRead === 0) throw changed();
+                  filled += bytesRead;
+                }
+              },
             },
-          });
+            (observe) => {
+              observePartial = observe;
+            },
+          );
           if (
             !sameRegularFileState(initial, await file.stat({ bigint: true })) ||
             !sameRegularFileState(
@@ -387,6 +435,10 @@ export class RawBytesService {
       );
     } catch (cause) {
       const completion = artifactFileCompletion(cause);
+      const partial =
+        completion === undefined
+          ? partialObservation()
+          : (completedObservation(completion.value) ?? partialObservation());
       if (cause instanceof ArtifactFileCleanupFailure) {
         const outcome = cause.fileCleanupFailure.outcome;
         const cleanup = new AnalysisOutputError(
@@ -395,9 +447,7 @@ export class RawBytesService {
           {
             cause,
             cleanup: cause.cleanup,
-            ...(completion === undefined
-              ? {}
-              : { partialObservation: completedObservation(completion.value) }),
+            ...(partial === undefined ? {} : { partialObservation: partial }),
           },
         );
         bindArtifactFileCleanup(cause, cleanup);
@@ -414,7 +464,7 @@ export class RawBytesService {
             },
           ).retainSecondaryFailure(cleanup);
           bindArtifactFileCleanup(cause, cancelled);
-          return err(cancelled);
+          return failed(cancelled);
         }
         const cancellation = completion?.cancellation;
         if (cancellation !== undefined) {
@@ -427,15 +477,15 @@ export class RawBytesService {
             },
           ).retainSecondaryFailure(cleanup);
           bindArtifactFileCleanup(cause, cancelled);
-          return err(cancelled);
+          return failed(cancelled);
         }
         if (outcome.kind === "failed") {
           const primary = readFailure(outcome.cause);
-          return err(
+          return failed(
             analysisErrorWithCleanupDependencies(primary, cleanup, operation),
           );
         }
-        return err(cleanup);
+        return failed(cleanup);
       }
       if (cause instanceof ArtifactReaderFailure) {
         if (cause.reason === "cancelled") {
@@ -449,7 +499,7 @@ export class RawBytesService {
                 },
           );
           bindArtifactFileCleanup(cause, cancelled);
-          return err(cancelled);
+          return failed(cancelled);
         }
         const retry = new AnalysisOutputError(
           operation,
@@ -460,9 +510,9 @@ export class RawBytesService {
           },
         );
         bindArtifactFileCleanup(cause, retry);
-        return err(retry);
+        return failed(retry);
       }
-      return err(readFailure(cause));
+      return failed(readFailure(cause));
     }
   }
 }

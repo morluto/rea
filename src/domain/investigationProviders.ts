@@ -312,3 +312,10 @@ export const FIRMWARE_VECTOR_TABLE_PROVIDER = Object.freeze({
   name: "REA firmware vector table decoder",
   version: "1",
 } as const);
+
+/** Provider identity for execution-free reads and searches of raw file bytes. */
+export const RAW_BYTES_PROVIDER = Object.freeze({
+  id: "raw-bytes",
+  name: "REA raw file bytes",
+  version: "1",
+} as const);

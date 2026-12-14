@@ -42,6 +42,7 @@ export interface PatternScan {
 export const scanForPattern = async (
   admitted: AdmittedFile,
   input: z.infer<typeof searchRawBytesInputSchema>,
+  onMatch?: (offset: number, patternBytes: number) => void,
 ): Promise<PatternScan> => {
   const { value, mask } = decodeBytePattern(input);
   const length = value.length;
@@ -90,6 +91,7 @@ export const scanForPattern = async (
         return { offsets, patternBytes: length, nextOffset };
       }
       offsets.push(offset);
+      onMatch?.(offset, length);
     }
     const keep = Math.min(length - 1, filled);
     buffer.copyWithin(0, filled - keep, filled);

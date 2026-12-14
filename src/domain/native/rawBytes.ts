@@ -108,7 +108,9 @@ export const searchRawBytesSchema = z.strictObject({
   pattern_bytes: z.int().min(1).max(MAX_RAW_BYTE_PATTERN_BYTES),
   start_offset: offsetSchema,
   matches: z
-    .array(z.strictObject({ offset: offsetSchema, context: z.string() }))
+    .array(
+      z.strictObject({ offset: offsetSchema, context: z.string().nullable() }),
+    )
     .max(MAX_RAW_BYTE_MATCHES),
   complete: z.boolean(),
   next_offset: offsetSchema.nullable(),

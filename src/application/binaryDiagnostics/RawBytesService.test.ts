@@ -1,3 +1,4 @@
+import { parseEvidence } from "../../domain/evidence.js";
 import { open, stat, writeFile, appendFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -759,3 +760,90 @@ describe.each([
     await service.close();
   });
 });
+
+describe.each(["read-failure", "cancel", "context-failure"] as const)(
+  "retained matches after %s",
+  (mode) => {
+    it.each([false, true])(
+      "keeps earlier matches through cleanup (close fails: %s)",
+      async (closeFails) => {
+        const path = await fileWith(
+          "rea-raw-partial-",
+          RAW_BYTES_SCAN_CHUNK_BYTES * 2,
+          [
+            [17, PE_SIGNATURE],
+            [RAW_BYTES_SCAN_CHUNK_BYTES + 17, PE_SIGNATURE],
+          ],
+        );
+        const controller = new AbortController();
+        const reason = { request: "stop after first read" };
+        const readFailure = new Error("later read failed");
+        let failClose = closeFails;
+        let reads = 0;
+        const service = new RawBytesService({
+          stat,
+          open: async (...args) => {
+            const file = await open(...args);
+            const read = file.read.bind(file);
+            const close = file.close.bind(file);
+            vi.spyOn(file, "read").mockImplementation(async (...readArgs) => {
+              reads++;
+              if (
+                (mode === "read-failure" && reads === 2) ||
+                (mode === "context-failure" && reads === 4)
+              )
+                throw readFailure;
+              const result = await read(...readArgs);
+              if (mode === "cancel" && reads === 1)
+                queueMicrotask(() => controller.abort(reason));
+              return result;
+            });
+            vi.spyOn(file, "close").mockImplementation(async () => {
+              if (failClose) throw new Error("close still owned");
+              await close();
+            });
+            return file;
+          },
+        });
+        try {
+          const result = await service.search(
+            { path, pattern: "50 45 00 00", max_matches: 10 },
+            { signal: controller.signal },
+          );
+          if (result.ok) throw new Error("Expected interrupted search");
+          const evidence = result.error.partialObservation;
+          const report = searchRawBytesSchema.parse(
+            parseEvidence(evidence).normalized_result,
+          );
+          expect(report.matches.map(({ offset }) => offset)).toEqual(
+            mode === "context-failure"
+              ? [17, RAW_BYTES_SCAN_CHUNK_BYTES + 17]
+              : [17],
+          );
+          expect(report.matches.at(-1)?.context).toBeNull();
+          if (mode === "context-failure")
+            expect(report.matches[0]?.context).toEqual(expect.any(String));
+          expect(report.complete).toBe(mode === "context-failure");
+          expect(report.next_offset).toBe(
+            mode === "context-failure" ? null : 18,
+          );
+          expect(report.limitations).toContain(
+            "Some observed matches have no retained context because reading stopped; null context does not mean the match is absent.",
+          );
+          expect(result.error.cleanupIncomplete).toBe(closeFails);
+          if (mode === "cancel") {
+            expect(result.error._tag).toBe("AnalysisCancelledError");
+            expect(result.error.cause).toBe(reason);
+          }
+          failClose = false;
+          await service.close();
+          expect(result.error.cleanupIncomplete).toBe(false);
+          expect(result.error.partialObservation).toBe(evidence);
+        } finally {
+          failClose = false;
+          await service.close();
+        }
+      },
+    );
+  },
+);
