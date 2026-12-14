@@ -1,0 +1,101 @@
+# frozen_string_literal: true
+
+require "json"
+require "open3"
+require "yaml"
+
+module TriageLabels
+  CONFIG = File.expand_path("../../labeler.yml", __dir__)
+
+  def self.for_issue(config, title, body)
+    type = title[/\A\[([a-z]+)\]/i, 1]&.downcase
+    # GitHub renders a dropdown as a level-three heading and one answer line.
+    area = body.to_s[/^### Area[ \t]*\r?\n(?:[ \t]*\r?\n)*([^\r\n]+)/, 1]&.strip
+    labels = [config.fetch("issue_types")[type], config.fetch("issue_areas")[area]].compact
+    # Only the leading subject (e.g. "[Perf] Ghidra ...") identifies a provider.
+    provider = title[/\A(?:\[[^\]]+\]\s*)?([a-z0-9]+)\b/i, 1]&.downcase
+    labels << "provider: #{provider}" if config.fetch("providers").include?(provider)
+    labels
+  end
+
+  def self.for_pr(config, title, files, linked_labels)
+    conventional = /\A([a-z]+)(?:\(([a-z0-9._\/-]+)\))?!?: .+/.match(title)
+    type, scope = conventional&.captures
+    labels = [config.fetch("pr_types")[type], config.fetch("pr_scopes")[scope]].compact
+    providers = config.fetch("providers")
+    labels << "provider: #{scope}" if providers.include?(scope)
+
+    config.fetch("paths").each do |label, patterns|
+      matches = patterns.any? do |pattern|
+        files.any? do |path|
+          pattern.end_with?("/") ? path.start_with?(pattern) : File.fnmatch?(pattern, path, File::FNM_PATHNAME)
+        end
+      end
+      labels << label if matches
+    end
+    files.each do |path|
+      provider = path[%r{\A(?:src|bridge|tests/boundary(?:/providers)?)/([^/]+)/}, 1]
+      labels << "provider: #{provider}" if providers.include?(provider)
+    end
+    # Closing issue links can identify the product area of a parser-only fix.
+    labels.concat(linked_labels.grep(/\A(?:area|provider): /)).uniq
+  end
+
+  def self.api(*args)
+    output, status = Open3.capture2("gh", "api", *args)
+    raise "GitHub API request failed (exit #{status.exitstatus})" unless status.success?
+    output
+  end
+
+  def self.closing_issue_labels(repo, number, request)
+    owner, name = repo.split("/", 2)
+    query = <<~GRAPHQL
+      query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) {
+            closingIssuesReferences(first: 100, after: $endCursor) {
+              nodes { repository { nameWithOwner } labels(first: 100) { nodes { name } } }
+              pageInfo { endCursor hasNextPage }
+            }
+          }
+        }
+      }
+    GRAPHQL
+    rows = request.call("graphql", "-f", "query=#{query}", "-f", "owner=#{owner}", "-f", "name=#{name}",
+               "-F", "number=#{number}", "--paginate", "--jq",
+               ".data.repository.pullRequest.closingIssuesReferences.nodes[] | {repo:.repository.nameWithOwner,labels:[.labels.nodes[].name]} | @json")
+    rows.each_line.flat_map do |line|
+      issue = JSON.parse(line)
+      issue.fetch("repo").casecmp?(repo) ? issue.fetch("labels") : []
+    end
+  end
+
+  def self.apply(repo:, number:, is_pr:, request: method(:api))
+    config = YAML.safe_load_file(CONFIG)
+    issue_path = "repos/#{repo}/issues/#{number}"
+    item = JSON.parse(request.call(issue_path))
+    return unless item.fetch("state") == "open"
+
+    labels = if is_pr
+      pages = request.call("repos/#{repo}/pulls/#{number}/files?per_page=100", "--paginate",
+                  "--jq", "[.[].filename] | @json")
+      files = pages.each_line.flat_map { |page| JSON.parse(page) }
+      for_pr(config, item.fetch("title"), files, closing_issue_labels(repo, number, request))
+    else
+      for_issue(config, item.fetch("title"), item["body"])
+    end
+    missing = labels - item.fetch("labels").map { |label| label.fetch("name") }
+    return if missing.empty?
+
+    # The additive endpoint preserves labels written concurrently by maintainers or other automation.
+    request.call("#{issue_path}/labels", "--method", "POST", *missing.flat_map { |label| ["-f", "labels[]=#{label}"] })
+    puts "Added labels to ##{number}: #{missing.join(", ")}"
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  event = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH")))
+  is_pr = ENV.fetch("GITHUB_EVENT_NAME") == "pull_request_target"
+  number = Integer(event.fetch(is_pr ? "pull_request" : "issue").fetch("number"))
+  TriageLabels.apply(repo: ENV.fetch("GITHUB_REPOSITORY"), number: number, is_pr: is_pr)
+end

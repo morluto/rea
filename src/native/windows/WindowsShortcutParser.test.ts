@@ -1799,3 +1799,166 @@ it.each([
     });
   },
 );
+
+/**
+ * Win32 strips trailing spaces and periods from a name before it opens the file, so
+ * `app.exe.` reaches `app.exe`. Only a source with Win32 path semantics takes that
+ * pass: a URL keeps its own reading, and a device path or an unexpanded variable can
+ * expand either way, so those keep the stored text.
+ */
+const extensionForRelativePath = async (relativePath: string) => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath,
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  return found?.kind === "target_extension" ? found.extension : undefined;
+};
+
+it.each([
+  ["C:\\Tools\\app.exe.", ".exe"],
+  ["C:\\Tools\\app.exe ", ".exe"],
+  ["C:\\Tools\\report.", null],
+  ["%ROOT%\\app.exe ", null],
+  ["https://example.test/app.exe.", null],
+  ["mailto:launcher.exe.", null],
+  ["x://example.test/launcher.exe.", null],
+  ["//example.test/app.exe.", null],
+  ["C:.profile.", null],
+  ["C:Tools\\app.exe ", null],
+  ["C:/Tools/app.exe ", null],
+  ["C:Tools\\app.exe", ".exe"],
+  ["C:/Tools/app.exe", ".exe"],
+  ["//example.test/app.exe ", null],
+  ["//example.test/app.exe", ".exe"],
+] as const)("reads %s as the Win32 name pass does", async (path, expected) => {
+  expect(await extensionForRelativePath(path)).toBe(expected);
+});
+
+/**
+ * A producer may spell the device prefix with forward slashes. Both forms reach
+ * Windows verbatim, so the mode is fixed and the stored name is read as written.
+ */
+it("reads a device prefix spelled with forward slashes", async () => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath: "//?/C:/%DIR%/app.exe ",
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+    ".exe ",
+  );
+});
+
+/**
+ * A source that never takes the Win32 pass has no normalization ambiguity, so an
+ * unexpanded variable plus a trailing space there stays the stored name.
+ */
+it("keeps a URL's variable name as written", async () => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath: "https://example.test/%DIR%/app.exe ",
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+    ".exe ",
+  );
+});
+
+/**
+ * The name pass handles the longest name the format can record. The field's
+ * character count is 16-bit, so 65 535 is the ceiling a crafted shortcut can reach;
+ * the pass is linear after this change, which is why the case costs milliseconds
+ * rather than the seconds the end-anchored character class needed at this length.
+ * No time assertion: this suite runs beside other workers and a bound tight enough to
+ * separate the two implementations would fail on a loaded machine.
+ */
+it("trims the longest name the format can record", async () => {
+  const padding = `${".".repeat(65_000)}x`;
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath: `C:\\Tools\\${padding}`,
+      idList: null,
+      iconLocation: "",
+    }),
+    { max_string_bytes: 1_000_000 },
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+    ".x",
+  );
+});
+
+it.each(
+  ([false, true] as const).flatMap((unicode) =>
+    [
+      { field: "localBasePath", base: "C:\\café", verbatim: false },
+      { field: "localBasePath", base: "\\\\?\\C:\\café", verbatim: true },
+      { field: "localBasePath", base: "\\\\.\\C:\\café", verbatim: true },
+      { field: "netName", base: "\\\\server\\café", verbatim: false },
+      { field: "netName", base: "\\\\?\\UNC\\server\\café", verbatim: true },
+    ].flatMap(({ field, base, verbatim }) =>
+      [
+        { suffix: "app.exe.", expected: verbatim ? null : ".exe" },
+        { suffix: "app.exe ", expected: verbatim ? ".exe " : ".exe" },
+      ].map(({ suffix, expected }) => ({
+        unicode,
+        field,
+        base,
+        suffix,
+        expected,
+      })),
+    ),
+  ),
+)(
+  "derives the $field suffix with its base's namespace ($unicode, $base, $suffix)",
+  async ({ unicode, field, base, suffix, expected }) => {
+    const report = await parse(
+      windowsShortcutBytes({
+        unicode,
+        idList: null,
+        relativePath: "",
+        iconLocation: "",
+        extraData: [],
+        linkInfo: { unicode, [field]: base, commonPathSuffix: suffix },
+      }),
+    );
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: expected,
+    });
+    const recordedBase =
+      field === "localBasePath"
+        ? (report.link_info?.local_base_path_unicode ??
+          report.link_info?.local_base_path)
+        : (report.link_info?.common_network_relative_link?.net_name_unicode ??
+          report.link_info?.common_network_relative_link?.net_name);
+    expect(recordedBase).toBe(base);
+    expect(
+      report.link_info?.common_path_suffix_unicode ??
+        report.link_info?.common_path_suffix,
+    ).toBe(suffix);
+  },
+);
