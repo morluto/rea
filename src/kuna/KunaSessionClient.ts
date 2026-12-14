@@ -1301,8 +1301,8 @@ export class KunaSessionClient implements AnalysisClient {
         if (
           failure instanceof AnalysisResourceConstraintError &&
           failure.resource === "memory" &&
-          failure.reportedLimits?.output_limit_bytes ===
-            KUNA_FUNCTION_TEXT_BYTES &&
+          failure.fixedAllowance?.kind === "capture" &&
+          failure.fixedAllowance.limit === KUNA_FUNCTION_TEXT_BYTES &&
           !failure.cleanupIncomplete &&
           this.#exportFailure === undefined &&
           this.#project !== undefined
@@ -1319,8 +1319,12 @@ export class KunaSessionClient implements AnalysisClient {
                 diagnostics: failure.diagnostics,
                 partialObservation: failure.partialObservation,
                 retryable: true,
-                remediationAction:
-                  "The standalone output exceeds REA's fixed buffer. Run rea function for this target with Kuna to build the project, then retry this function. If the project cannot supply pseudocode, consider another provider.",
+                fixedAllowance: {
+                  ...failure.fixedAllowance,
+                  name: failure.fixedAllowance.name,
+                  narrowing:
+                    "Run rea function for this target with Kuna to build the project, then retry this function. If the project cannot supply pseudocode, consider another provider.",
+                },
                 continuingCallerGuidance: {
                   remediationAction:
                     "The standalone output exceeds REA's fixed buffer. If the original session is open, wait for its project export, for example by requesting procedure_assembly. Otherwise reopen the target and wait for its project. Then retry the function. If the project cannot supply pseudocode, consider another provider.",

@@ -86,6 +86,7 @@ import {
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
+import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
 import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
@@ -117,7 +118,7 @@ const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
 /** Leading bytes reported with a format refusal: enough for common magics. */
 const UNRECOGNIZED_LEADING_BYTES = 16;
 const UNRECOGNIZED_FORMAT_REMEDIATION =
-  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
 /** Options for resolving a local binary target and its stable identity. */
 export interface BinaryTargetResolverOptions {
@@ -840,7 +841,7 @@ const detectArtifactFormat = async (
     () => throwIfTargetResolutionCancelled(signal),
   );
   const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
-  const recognitionPrefix =
+  let recognitionPrefix =
     gzipProbeBytes > magic.length
       ? Buffer.concat([
           magic,
@@ -890,7 +891,27 @@ const detectArtifactFormat = async (
         ISO9660_SIGNATURE_BYTES,
         signal,
       );
-    else if (recognition.format === "kubernetes-audit-log") {
+    else if (recognition.format === "amiga-hunk") {
+      const before = recognitionPrefix.length;
+      const limit = amigaHunkPrefixGrowth(
+        before,
+        recognition.neededPrefixBytes,
+        initial.size,
+      );
+      if (limit > before) {
+        const extra = await readCachedRange(before, limit - before);
+        if (extra.byteLength > 0)
+          recognitionPrefix = Buffer.concat([recognitionPrefix, extra]);
+      }
+      // An exhausted prefix cannot answer this claim; continue with the next format.
+      if (recognitionPrefix.length === before) {
+        recognition = recognizeArtifactFormat(
+          recognitionInput(),
+          recognition.index + 1,
+        );
+        continue;
+      }
+    } else if (recognition.format === "kubernetes-audit-log") {
       const probe = new KubernetesAuditEventProbe();
       probe.write(recognitionPrefix);
       let offset = recognitionPrefix.length;

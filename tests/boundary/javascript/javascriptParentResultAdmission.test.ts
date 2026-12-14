@@ -76,6 +76,7 @@ async function verifyParentAdmission(reclaimedBytes: number) {
     expect(error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
       resource: "memory",
+      recovery: { measuredExhaustion: true },
       reason: expect.stringMatching(
         /a-large\.mjs.*result budget.*static and module facts were retained/i,
       ),
@@ -152,6 +153,7 @@ it("keeps parent-budget recovery when capacity is exhausted after a static check
     expect(result.error.error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
       reportedLimits: { parent_result_budget_exhausted: true },
+      recovery: { measuredExhaustion: true },
     });
     expect(
       projectAnalysisError(result.error.error).remediation.action,

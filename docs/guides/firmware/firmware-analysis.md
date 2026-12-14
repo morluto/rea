@@ -224,9 +224,10 @@ with an existing parent. Review `coverage`, `limitations`, and
 `extraction_gaps` before relying on completeness.
 
 The separate `open_binary` flash admission path requires a signature in the
-first MiB and an aligned, structurally plausible FFS2 or FFS3 volume in the
-bounded scan. Flash admission provides an artifact inventory. For executable
-analysis, pass the returned path of an extracted PE32 payload to
+first MiB and an aligned, structurally plausible firmware volume in the
+bounded scan. Any file-system GUID qualifies, so an NVRAM variable-store
+volume is admitted. Flash admission provides an artifact inventory. For
+executable analysis, pass the returned path of an extracted PE32 payload to
 `open_binary` and choose a provider that supports its format and architecture.
 Runtime addresses remain unknown.
 
