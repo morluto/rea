@@ -1,9 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { NativeBuildProvenancePort } from "../../ports/binaryDiagnostics/NativeBuildProvenancePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import {
-  NATIVE_BUILD_PROVENANCE_LIMITATIONS,
+  nativeBuildProvenanceFindingLimit,
+  nativeBuildProvenanceLimitations,
   NATIVE_BUILD_PROVENANCE_SOURCES,
   nativeBuildProvenanceCoverage,
   inspectNativeBuildProvenanceInputSchema,
@@ -91,10 +93,14 @@ const validReport = (
 ): boolean =>
   report.artifact.bytes <= input.max_file_bytes &&
   validPage(report, input) &&
-  report.limitations.length === NATIVE_BUILD_PROVENANCE_LIMITATIONS.length &&
-  report.limitations.every(
-    (entry, index) => entry === NATIVE_BUILD_PROVENANCE_LIMITATIONS[index],
+  isDeepStrictEqual(
+    report.limitations,
+    nativeBuildProvenanceLimitations(
+      input.max_findings,
+      report.omitted_findings,
+    ),
   ) &&
+  validCollection(report, input) &&
   report.sources.every(
     (entry, index) => entry.source === NATIVE_BUILD_PROVENANCE_SOURCES[index],
   ) &&
@@ -119,3 +125,16 @@ const validPage = (
       Math.min(input.limit, coverage.total_findings - input.offset),
     ) &&
   coverage.status === nativeBuildProvenanceCoverage(sources, omitted_findings);
+
+/** Retained collection facts and recovery describe the caller's actual allowance. */
+const validCollection = (
+  { coverage, omitted_findings }: NativeBuildProvenance,
+  input: InspectNativeBuildProvenanceInput,
+): boolean =>
+  coverage.total_findings <= input.max_findings &&
+  (omitted_findings === 0
+    ? coverage.omission_limits === undefined
+    : coverage.total_findings === input.max_findings &&
+      isDeepStrictEqual(coverage.omission_limits, [
+        nativeBuildProvenanceFindingLimit(input.max_findings),
+      ]));

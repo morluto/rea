@@ -37,31 +37,57 @@ const readLinkerVersion = (
   return provenanceStatus("pe_linker_version", "read");
 };
 
-/** Select the last structurally valid header in one pass over the DOS stub. */
+/** Select the last valid header with a compact, size-bounded offset index. */
 const findRichHeader = (reader: BinaryReader, end: number) => {
-  const starts = [
-    new Map<number, number>(),
-    new Map<number, number>(),
-  ] as const;
+  const validStart = (at: number): boolean => {
+    const key = (reader.u32(at) ^ DANS) >>> 0;
+    return (
+      reader.u32(at + 4) === key &&
+      reader.u32(at + 8) === key &&
+      reader.u32(at + 12) === key
+    );
+  };
+  const counts = [0, 0];
   let sawRich = false;
-  let header: { dans: number; rich: number; key: number } | undefined;
   for (let at = 0x40; at + 8 <= end; at += 4) {
-    // Register only starts whose complete padding precedes this candidate.
-    const dans = at - 16;
-    if (dans >= 0x40) {
-      const key = (reader.u32(dans) ^ DANS) >>> 0;
-      if (
-        reader.u32(dans + 4) === key &&
-        reader.u32(dans + 8) === key &&
-        reader.u32(dans + 12) === key
-      )
-        starts[(dans & 4) >>> 2]!.set(key, dans);
-    }
-    if (reader.u32(at) !== RICH) continue;
-    sawRich = true;
+    if (reader.u32(at) === RICH) sawRich = true;
+    if (at + 16 <= end && validStart(at)) counts[(at & 4) >>> 2]!++;
+  }
+  let header: { dans: number; rich: number; key: number } | undefined;
+  if (!sawRich || counts[0]! + counts[1]! === 0) return { sawRich, header };
+
+  // Valid 16-byte starts cannot overlap. Eight bytes per start bounds the
+  // index to half the stub size, avoiding one heap object per candidate.
+  // Separate alignment lanes keep the intervening records eight-byte aligned.
+  const starts = [
+    new BigUint64Array(counts[0]!),
+    new BigUint64Array(counts[1]!),
+  ];
+  const cursors = [0, 0];
+  for (let at = 0x40; at + 16 <= end; at += 4) {
+    if (!validStart(at)) continue;
+    const lane = (at & 4) >>> 2;
+    const key = (reader.u32(at) ^ DANS) >>> 0;
+    starts[lane]![cursors[lane]!++] = (BigInt(key) << 32n) | BigInt(at);
+  }
+  starts[0]!.sort();
+  starts[1]!.sort();
+  for (let at = 0x40; at + 8 <= end; at += 4) {
+    if (reader.u32(at) !== RICH || at < 0x50) continue;
     const key = reader.u32(at + 4);
-    const dansStart = starts[(at & 4) >>> 2]!.get(key);
-    if (dansStart !== undefined) header = { dans: dansStart, rich: at, key };
+    const index = starts[(at & 4) >>> 2]!;
+    const last = (BigInt(key) << 32n) | BigInt(at - 16);
+    let lo = 0;
+    let hi = index.length;
+    while (lo < hi) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (index[mid]! <= last) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === 0) continue;
+    const match = index[lo - 1]!;
+    if (Number(match >> 32n) === key)
+      header = { dans: Number(match & 0xffffffffn), rich: at, key };
   }
   return { sawRich, header };
 };

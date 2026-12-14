@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
+import { analysisParameterLimitSchema } from "../analysisSettingDefinitions.js";
 
 import {
   BINARY_ARCHITECTURES,
@@ -31,11 +32,21 @@ export const nativeBuildProvenanceFileLimit = (effectiveValue: number) =>
     NATIVE_BUILD_PROVENANCE_FILE_BYTES,
     effectiveValue,
   );
-/**
- * Distinct findings collected from one image. Findings past it, repeats
- * included, are counted in `omitted_findings` and make coverage partial.
- */
-export const MAX_NATIVE_BUILD_PROVENANCE_FINDINGS = 16384;
+/** Caller-selected collection allowance; delivery pages remain independent. */
+export const NATIVE_BUILD_PROVENANCE_FINDINGS = {
+  minimum: 1,
+  maximum: Number.MAX_SAFE_INTEGER,
+  default_value: 16_384,
+  unit: "count",
+} as const satisfies ParameterBudget;
+
+export const nativeBuildProvenanceFindingLimit = (effectiveValue: number) =>
+  parameterBudgetLimit(
+    "max_findings",
+    NATIVE_BUILD_PROVENANCE_FINDINGS,
+    effectiveValue,
+  );
+
 /** Default number of findings returned in one page. */
 const DEFAULT_NATIVE_BUILD_PROVENANCE_PAGE = 512;
 /** Upper bound on one returned page. */
@@ -52,11 +63,16 @@ export const inspectNativeBuildProvenanceInputSchema = z.strictObject({
     NATIVE_BUILD_PROVENANCE_FILE_BYTES,
   ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
   max_structure_bytes: maxStructureBytesSchema,
+  max_findings: parameterBudgetSchema(
+    NATIVE_BUILD_PROVENANCE_FINDINGS,
+  ).describe(
+    "Maximum distinct findings to retain before paging (default 16384); raise and repeat inspection to recover omitted findings",
+  ),
   offset: z
     .number()
     .int()
     .min(0)
-    .max(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS)
+    .max(Number.MAX_SAFE_INTEGER)
     .default(0)
     .describe("Zero-based index of the first returned finding"),
   limit: z
@@ -169,13 +185,30 @@ export const nativeBuildProvenanceCoverage = (
  * Facts this inspection does not establish. Absence of a string is never
  * evidence that a toolchain or library was not used.
  */
-export const NATIVE_BUILD_PROVENANCE_LIMITATIONS = [
+const NATIVE_BUILD_PROVENANCE_LIMITATIONS = [
   "This inspection reads headers, the ELF .comment and .ARM.attributes sections, the PE Rich header and linker version, Mach-O build-version load commands, and a fixed catalog of version-string formats. It does not execute or disassemble the image.",
   "Compiler identification names the toolchains that built some objects. An image may combine objects from several compilers, versions, or prebuilt libraries.",
   "A library row is an inference from embedded version text. The text may be copied as data, patched, or belong to an unused object; absence of catalog text does not establish that a library is absent.",
   "Optimization level, preprocessor configuration, and library build options are not inferred.",
   "PE Rich header product ids and build numbers are reported raw and are not mapped to tool releases; the Rich header checksum is not validated.",
 ] as const;
+
+/** Fixed caveats plus recovery owned by the collection that omitted findings. */
+export const nativeBuildProvenanceLimitations = (
+  maxFindings: number,
+  omittedFindings: number,
+): string[] => [
+  ...NATIVE_BUILD_PROVENANCE_LIMITATIONS,
+  ...(omittedFindings === 0
+    ? []
+    : [
+        "The max_findings allowance (" +
+          String(maxFindings) +
+          ") omitted " +
+          String(omittedFindings) +
+          " finding occurrence(s). Raise max_findings and repeat inspection, then page with offset and limit.",
+      ]),
+];
 
 const artifactSchema = z.strictObject({
   path: absoluteLocalPathStringSchema,
@@ -191,18 +224,18 @@ const coverageSchema = z.strictObject({
   /** Partial when a source or finding could not be fully examined or retained. */
   status: knownCoverageStatusSchema,
   /** Distinct findings collected; pages index into this list. */
-  total_findings: z
-    .number()
-    .int()
-    .min(0)
-    .max(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS),
+  total_findings: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   returned_findings: z
     .number()
     .int()
     .min(0)
     .max(MAX_NATIVE_BUILD_PROVENANCE_PAGE),
-  offset: z.number().int().min(0).max(MAX_NATIVE_BUILD_PROVENANCE_FINDINGS),
+  offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   limit: z.number().int().min(1).max(MAX_NATIVE_BUILD_PROVENANCE_PAGE),
+  omission_limits: z
+    .array(analysisParameterLimitSchema)
+    .length(1)
+    .exactOptional(),
 });
 
 /** One file, its examined sources, and the toolchain facts they carry. */

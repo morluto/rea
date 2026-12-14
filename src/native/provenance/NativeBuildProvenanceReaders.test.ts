@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
+  NATIVE_BUILD_PROVENANCE_FINDINGS,
   nativeBuildProvenanceSchema,
   type NativeBuildProvenance,
 } from "../../domain/native/nativeBuildProvenance.js";
@@ -208,7 +208,7 @@ describe("ELF build provenance failures and limits", () => {
 
   it("collects distinct findings up to the collection bound and counts the rest", () => {
     const strings = Array.from(
-      { length: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS + 7 },
+      { length: NATIVE_BUILD_PROVENANCE_FINDINGS.default_value + 7 },
       (_, index) => `libcurl/7.${String(index)}.0`,
     );
     const report = read(
@@ -223,7 +223,7 @@ describe("ELF build provenance failures and limits", () => {
     expect(report.findings).toHaveLength(512);
     expect(report.coverage).toEqual({
       status: "partial",
-      total_findings: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
+      total_findings: NATIVE_BUILD_PROVENANCE_FINDINGS.default_value,
       returned_findings: 512,
       offset: 0,
       limit: 512,

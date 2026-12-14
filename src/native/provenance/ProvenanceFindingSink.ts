@@ -1,7 +1,7 @@
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { ellipsisExcerpt } from "../../domain/excerpt.js";
 import {
-  MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
+  NATIVE_BUILD_PROVENANCE_FINDINGS,
   MAX_NATIVE_BUILD_PROVENANCE_VALUE_CHARS,
   type NativeBuildProvenanceFinding,
   type NativeBuildProvenanceSource,
@@ -34,6 +34,10 @@ const identity = (text: string): string =>
  * are indexed, and findings past the bound are counted, not remembered.
  */
 export class ProvenanceFindingSink {
+  constructor(
+    readonly maxFindings: number = NATIVE_BUILD_PROVENANCE_FINDINGS.default_value,
+  ) {}
+
   readonly rows: ProvenanceFinding[] = [];
   omitted = 0;
   readonly #index = new Map<string, ProvenanceFinding>();
@@ -52,7 +56,7 @@ export class ProvenanceFindingSink {
       existing.occurrences += 1;
       return;
     }
-    if (this.rows.length >= MAX_NATIVE_BUILD_PROVENANCE_FINDINGS) {
+    if (this.rows.length >= this.maxFindings) {
       this.omitted += 1;
       return;
     }

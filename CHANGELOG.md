@@ -4,7 +4,7 @@
 
 ### Features
 
-- Inspect native build provenance from ELF, PE and Mach-O metadata, preserving malformed and unread source coverage and validating Rich-header structure. [#15061](https://github.com/morluto/rea/pull/15061). Thanks @EmirhanSyl.
+- Inspect native build provenance from ELF, PE and Mach-O metadata, preserving malformed and unread source coverage and validating Rich-header structure. [#15061](https://github.com/morluto/rea/pull/15061). Thanks @EmirhanSyl. Make finding retention caller-adjustable with explicit recovery and independent paging.
 
 - Identify Fortran toolchains from corroborating GNU, Intel and LLVM Flang markers, preserving unknown versions and ambiguous language evidence. [#16822](https://github.com/morluto/rea/pull/16822). Thanks @thehobbit85.
 

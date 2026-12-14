@@ -113,3 +113,67 @@ cliTest(
   },
   60_000,
 );
+
+cliTest(
+  "recovers native provenance findings through CLI and MCP collection allowances",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-build-provenance-recovery-",
+    );
+    const path = join(root, "image");
+    await writeFile(
+      path,
+      elfProvenanceFixture([
+        {
+          name: ".comment",
+          type: 1,
+          data: Buffer.from("first\0second\0third\0first\0", "latin1"),
+        },
+      ]),
+    );
+    const call = await cli.sharedMcpCall!();
+    for (const allowance of [2, 3]) {
+      const direct = await cli.run({
+        arguments: [
+          "inspect-native-build-provenance",
+          path,
+          "--max-findings",
+          String(allowance),
+          "--json",
+        ],
+      });
+      expect(direct.exitCode, direct.stderr).toBe(0);
+      const response = await call("inspect_native_build_provenance", {
+        path,
+        max_findings: allowance,
+      });
+      expect(response.isError).not.toBe(true);
+      for (const value of [direct.json, response.structuredContent]) {
+        const report = contract().outputSchema.parse(value).normalized_result;
+        expect(report.coverage.status).toBe(
+          allowance === 2 ? "partial" : "complete",
+        );
+        expect(report.coverage.total_findings).toBe(allowance);
+        expect(report.omitted_findings).toBe(allowance === 2 ? 1 : 0);
+        expect(report.findings[0]?.occurrences).toBe(2);
+        if (allowance === 2)
+          expect(report.coverage.omission_limits).toEqual([
+            expect.objectContaining({
+              parameter: "max_findings",
+              effective_value: 2,
+            }),
+          ]);
+      }
+    }
+    const page = await call("inspect_native_build_provenance", {
+      path,
+      max_findings: 3,
+      offset: 2,
+    });
+    expect(
+      contract()
+        .outputSchema.parse(page.structuredContent)
+        .normalized_result.findings.map((row) => row.value),
+    ).toEqual(["third"]);
+  },
+);

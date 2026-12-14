@@ -1,7 +1,9 @@
 import { assertArtifactReadActive } from "../../resources/index.js";
 import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
-  NATIVE_BUILD_PROVENANCE_LIMITATIONS,
+  NATIVE_BUILD_PROVENANCE_FINDINGS,
+  nativeBuildProvenanceFindingLimit,
+  nativeBuildProvenanceLimitations,
   NATIVE_BUILD_PROVENANCE_SOURCES,
   nativeBuildProvenanceCoverage,
   type NativeBuildProvenance,
@@ -79,6 +81,8 @@ export interface NativeBuildProvenanceReadOptions {
   readonly offset?: number | undefined;
   /** Findings returned in this page (default 512). */
   readonly limit?: number | undefined;
+  /** Maximum distinct findings retained before delivery paging. */
+  readonly maxFindings?: number | undefined;
 }
 
 /** Read every provenance source of one ELF, PE, or thin Mach-O image. */
@@ -90,13 +94,14 @@ export const readNativeBuildProvenance = (
     structureBytes,
     offset = 0,
     limit = DEFAULT_PAGE,
+    maxFindings = NATIVE_BUILD_PROVENANCE_FINDINGS.default_value,
   }: NativeBuildProvenanceReadOptions = {},
 ): NativeBuildProvenance => {
   assertArtifactReadActive(signal);
   // The shared container parser owns format identity: malformed headers fail
   // the report; universal Mach-O and other containers are typed unsupported.
   const container = readBinaryContainer(bytes, OPERATION, structureBytes);
-  const sink = new ProvenanceFindingSink();
+  const sink = new ProvenanceFindingSink(maxFindings);
   const covered: FileRange[] = [];
   const statuses = new Map<NativeBuildProvenanceSource, ProvenanceStatus>();
   const set = (entry: ProvenanceStatus) => statuses.set(entry.source, entry);
@@ -129,8 +134,11 @@ export const readNativeBuildProvenance = (
       returned_findings: page.length,
       offset,
       limit,
+      ...(sink.omitted > 0
+        ? { omission_limits: [nativeBuildProvenanceFindingLimit(maxFindings)] }
+        : {}),
     },
     omitted_findings: sink.omitted,
-    limitations: [...NATIVE_BUILD_PROVENANCE_LIMITATIONS],
+    limitations: nativeBuildProvenanceLimitations(maxFindings, sink.omitted),
   };
 };

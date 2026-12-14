@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
 import {
-  MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
+  NATIVE_BUILD_PROVENANCE_FINDINGS,
   nativeBuildProvenanceSchema,
   type NativeBuildProvenance,
 } from "../../domain/native/nativeBuildProvenance.js";
@@ -60,7 +60,7 @@ describe("build provenance finding budget", () => {
 
   it("counts findings past the collection bound, repeats included", () => {
     const distinct = Array.from(
-      { length: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS + 3 },
+      { length: NATIVE_BUILD_PROVENANCE_FINDINGS.default_value + 3 },
       (_, index) => `ident ${String(index)}`,
     );
     const late = distinct.at(-1) ?? "";
@@ -71,7 +71,7 @@ describe("build provenance finding budget", () => {
     );
     expect(report.coverage).toMatchObject({
       status: "partial",
-      total_findings: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
+      total_findings: NATIVE_BUILD_PROVENANCE_FINDINGS.default_value,
     });
     expect(report.omitted_findings).toBe(4);
   });
@@ -459,4 +459,60 @@ it.each([
   );
   expect(source(report, "elf_comment")?.status).toBe("absent");
   expect(report.coverage.status).toBe("complete");
+});
+
+it("recovers distinct findings by raising the collection allowance before paging", () => {
+  const bytes = elfProvenanceFixture([
+    {
+      name: ".comment",
+      type: 1,
+      data: strings(["first", "second", "third", "first"]),
+    },
+  ]);
+  const limited = readNativeBuildProvenance(bytes, artifact(bytes), {
+    maxFindings: 2,
+  });
+  expect(limited.coverage).toMatchObject({
+    status: "partial",
+    total_findings: 2,
+    omission_limits: [
+      {
+        control_kind: "parameter",
+        parameter: "max_findings",
+        effective_value: 2,
+      },
+    ],
+  });
+  expect(limited.findings[0]?.occurrences).toBe(2);
+  expect(limited.omitted_findings).toBe(1);
+  const recovered = readNativeBuildProvenance(bytes, artifact(bytes), {
+    maxFindings: 3,
+    offset: 2,
+  });
+  expect(recovered.coverage.status).toBe("complete");
+  expect(recovered.coverage.omission_limits).toBeUndefined();
+  expect(recovered.findings.map((row) => row.value)).toEqual(["third"]);
+});
+
+it("handles many distinct valid prefixes without requiring a Rich marker", () => {
+  const stub = Buffer.alloc(65_536);
+  for (let at = 0; at + 16 <= stub.length; at += 16) {
+    const key = at + 1;
+    stub.writeUInt32LE((0x536e6144 ^ key) >>> 0, at);
+    for (const offset of [4, 8, 12]) stub.writeUInt32LE(key, at + offset);
+  }
+  expect(
+    source(read(peProvenanceFixture({ stub })), "pe_rich_header")?.status,
+  ).toBe("absent");
+  const valid = read(
+    peProvenanceFixture({
+      stub,
+      rich: [{ product: 0x0104, build: 33145, count: 3 }],
+    }),
+  );
+  expect(
+    valid.findings
+      .filter((row) => row.kind === "toolchain_record")
+      .map((row) => row.value),
+  ).toEqual(["product_id=0x0104 build=33145 count=3"]);
 });

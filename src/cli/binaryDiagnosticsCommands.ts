@@ -321,6 +321,10 @@ export const registerBinaryDiagnosticsCommands = (
       callerPaths: ["path"],
       fields: {
         path: { description: "Local ELF, PE, or thin Mach-O image" },
+        max_findings: {
+          description:
+            "Maximum distinct findings retained before paging (default 16384)",
+        },
       },
     },
     inspectWithService(
