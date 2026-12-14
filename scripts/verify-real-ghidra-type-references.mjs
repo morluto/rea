@@ -109,6 +109,12 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     type: bitType.id,
     field: "low",
   });
+  assert.ok(lows.references.every((row) => /^0x[0-9a-f]+$/u.test(row.address)));
+  const listingCodeUses = lows.references.filter(
+    (row) => row.source === "listing-typed-data" && row.procedure !== null,
+  );
+  assert.ok(listingCodeUses.length > 0);
+  assert.ok(listingCodeUses.every((row) => row.access !== "declaration"));
   assert.ok(
     lows.coverage.candidate_functions >= 3,
     "DWARF function types were not recovered",
@@ -148,6 +154,7 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
   );
   Object.assign(report, {
     enumMatch,
+    listingCodeUses: listingCodeUses.length,
     enumFalsePositive,
     fieldRead,
     fieldWrite,

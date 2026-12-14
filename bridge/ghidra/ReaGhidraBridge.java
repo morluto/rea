@@ -2355,11 +2355,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
         for (LocationReference reference : listing) {
             monitor.checkCancelled();
             Address address = reference.getLocationOfUse();
+            if (Address.NO_ADDRESS.equals(address)) continue;
             Function containing = currentProgram.getFunctionManager().getFunctionContaining(address);
             if (scope != null && !scope.getBody().contains(address)) continue;
             String matched = reference.getFieldName() != null && !reference.getFieldName().isEmpty()
                 ? reference.getFieldName() : fieldName != null ? fieldName : selected.getName();
-            addTypeReference(rows, new TypeReferenceRow(address, containing, "declaration", matched, "listing-typed-data"));
+            addTypeReference(rows, new TypeReferenceRow(address, containing, listingTypeReferenceAccess(reference), matched, "listing-typed-data"));
         }
 
         // Functions whose applied signature or variables use the type.
@@ -2510,6 +2511,17 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 " with Ghidra's reason. For decompile_timed_out raise ghidra.decompile_timeout_seconds; for decompile_failed follow the reported payload recovery.");
         result.add("limitations", GSON.toJsonTree(limitations));
         return result;
+    }
+
+    /** Defined data is a declaration; incoming references retain their observed access flags. */
+    private static String listingTypeReferenceAccess(LocationReference location) {
+        Reference reference = location.getReference();
+        if (reference == null) return "declaration";
+        RefType type = reference.getReferenceType();
+        if (type.isRead() && type.isWrite()) return "read-write";
+        if (type.isWrite()) return "write";
+        if (type.isRead()) return "read";
+        return "unknown";
     }
 
     private static void addTypeReference(Map<String, TypeReferenceRow> rows, TypeReferenceRow row) {

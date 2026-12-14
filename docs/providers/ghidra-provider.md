@@ -227,7 +227,10 @@ behavior. Enum members match constant tokens the decompiler typed as the enum.
 Switch case labels on an operand typed as the enum also count. Defined enum
 values are searched for the selected member, including values stored outside
 functions. Signed and unsigned bit-field extractions are reads; memory and
-register bit-field insertions are writes.
+register bit-field insertions are writes. Incoming listing references use
+Ghidra's read/write flags; an unclassified reference is unknown access, while
+the defined data itself is a declaration. Entry-point metadata without a
+concrete source address is not a reference row.
 
 Run `npm run verify:ghidra:type-references` for real-Ghidra member, typed-data,
 budget and paging controls over a self-built fixture.
