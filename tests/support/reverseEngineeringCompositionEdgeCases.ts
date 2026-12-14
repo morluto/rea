@@ -1,6 +1,8 @@
-import { rm, truncate, writeFile } from "node:fs/promises";
+import { rm, stat, writeFile } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
+import { digestFile } from "../../src/application/reverse/ReverseEngineeringService.js";
+import { phaseGate } from "./lifecycleHarness.js";
 
 import { TestReverseEngineeringService as ReverseEngineeringService } from "./reverseEngineeringService.js";
 import {
@@ -277,23 +279,34 @@ const registerSharedReverseEngineeringEdgeCasesPart3 = (): void => {
 
   it("maps the artifact digest deadline to a timeout error", async () => {
     const { directory, path } = await createArtifact();
-    await truncate(path, 64 * 1024 * 1024);
-    const service = new ReverseEngineeringService();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const metadata = await stat(path);
+    const digestStat = phaseGate<void, typeof metadata>();
+    const runOwned = vi.fn(async () => ownedOutput());
+    const service = new ReverseEngineeringService({
+      digest: (file, bounds) =>
+        digestFile(file, { ...bounds, stat: () => digestStat.hold() }),
+      runOwned,
+    });
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
 
     try {
       const resultPromise = service.inspectWithObjdump({
         path,
         operation: "file_headers",
       });
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await digestStat.reached(
+        resultPromise,
+        "waiting for artifact digest stat",
+      );
       await vi.advanceTimersByTimeAsync(120_000);
       const result = await resultPromise;
       expect(result).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisTimeoutError" },
       });
+      expect(runOwned).not.toHaveBeenCalled();
     } finally {
+      digestStat.release(metadata);
       vi.useRealTimers();
       await rm(directory, { recursive: true, force: true });
     }

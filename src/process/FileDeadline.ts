@@ -1,3 +1,5 @@
+import { Deadline } from "../domain/deadline.js";
+
 /** How a wait for one file-system step ended. */
 export type FileStepOutcome<Value> =
   | { readonly status: "fulfilled"; readonly value: Value }
@@ -26,6 +28,8 @@ export const fileDeadline = (
   signal: AbortSignal | undefined,
   timeoutMs: number | undefined,
 ): FileDeadline => {
+  const budget =
+    timeoutMs === undefined ? undefined : Deadline.after(timeoutMs);
   let ended: "cancellation" | "deadline" | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let interrupt: ((by: "cancellation" | "deadline") => void) | undefined;
@@ -39,21 +43,31 @@ export const fileDeadline = (
       resolve(by);
     };
   });
-  const cancel = (): void => interrupt?.("cancellation");
+  const checkDeadline = () => {
+    if (ended === undefined && budget?.expired()) interrupt?.("deadline");
+    return ended;
+  };
+  const arm = (): void => {
+    if (budget !== undefined && checkDeadline() === undefined)
+      timer = setTimeout(arm, budget.remainingMs());
+  };
+  const cancel = (): void => {
+    if (checkDeadline() === undefined) interrupt?.("cancellation");
+  };
   if (signal?.aborted === true) {
-    cancel();
+    interrupt?.("cancellation");
   } else {
-    if (timeoutMs !== undefined)
-      timer = setTimeout(() => interrupt?.("deadline"), timeoutMs);
+    arm();
     signal?.addEventListener("abort", cancel, { once: true });
   }
   return {
     get ended() {
-      return ended;
+      return checkDeadline();
     },
     run: async <Value>(start: () => Promise<Value>) => {
-      if (ended !== undefined)
-        return { status: "interrupted", by: ended } as const;
+      const stopped = checkDeadline();
+      if (stopped !== undefined)
+        return { status: "interrupted", by: stopped } as const;
       let step: Promise<Value>;
       try {
         step = start();
@@ -62,7 +76,12 @@ export const fileDeadline = (
       }
       return Promise.race([
         step.then(
-          (value): FileStepOutcome<Value> => ({ status: "fulfilled", value }),
+          (value): FileStepOutcome<Value> => {
+            const by = checkDeadline();
+            return by === undefined
+              ? { status: "fulfilled", value }
+              : { status: "interrupted", by };
+          },
           (cause: unknown): FileStepOutcome<Value> => ({
             status: "rejected",
             cause,

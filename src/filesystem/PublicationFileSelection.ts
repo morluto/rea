@@ -1,7 +1,7 @@
 import type { Stats } from "node:fs";
 import { lstat } from "node:fs/promises";
-import { sameRegularFileState } from "../filesystem/RegularFile.js";
-import { isEnoentError } from "./ClientConfigPath.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
+import { sameRegularFileState } from "./RegularFile.js";
 
 /** Check the selected entry at its name without following a replacement symlink. */
 export const publicationPathMatchesSelection = async (
@@ -12,7 +12,7 @@ export const publicationPathMatchesSelection = async (
   try {
     named = await lstat(path);
   } catch (cause: unknown) {
-    if (isEnoentError(cause)) return selected === undefined;
+    if (systemCodeFromError(cause) === "ENOENT") return selected === undefined;
     throw cause;
   }
   return (

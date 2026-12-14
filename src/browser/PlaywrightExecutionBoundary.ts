@@ -48,6 +48,11 @@ export const withPlaywrightExecutionBoundary = <Value>(
     };
     const succeed = (value: Value): void => {
       if (settled) return;
+      // A promise continuation can run before an overdue timer callback.
+      if (deadline !== undefined && performance.now() >= deadline) {
+        fail(timeoutError());
+        return;
+      }
       settled = true;
       cleanup();
       resolve(value);
