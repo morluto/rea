@@ -445,6 +445,12 @@
     "@stryker-mutator/core": {
       "minimatch": "11.0.10"
     },
+    "css-select": {
+      "css-what": "8.1.0"
+    },
+    "frida": {
+      "minimatch": "11.0.10"
+    },
     "typed-rest-client": {
       "qs": "6.17.1"
     },
