@@ -24,6 +24,7 @@ it.each([
   "missing",
   "path-limit",
   "storage-limit",
+  "hardlink-publication-refused",
   "symlink-traversal",
   "io",
 ] as const)(

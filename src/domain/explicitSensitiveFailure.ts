@@ -267,6 +267,11 @@ const redactFailure = (
         ? {}
         : { systemCode: error.systemCode }),
       ...(retainedPath === undefined ? {} : { path: retainedPath }),
+      ...(error.overwriteRecovery === undefined ||
+      text(error.overwriteRecovery.operation) !==
+        error.overwriteRecovery.operation
+        ? {}
+        : { overwriteRecovery: error.overwriteRecovery }),
       ...(error.detectedKind === undefined
         ? {}
         : { detectedKind: error.detectedKind }),

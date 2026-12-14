@@ -102,6 +102,21 @@ export class EvidenceReferenceError extends EvidenceIntegrityError {
 /** A recognized file kind supplied where a different Evidence input is required. */
 export type EvidenceFileDetectedKind = "analysis-snapshot" | "evidence-record";
 
+/** Recovery offered by a caller that exposes an explicit overwrite choice. */
+export interface EvidencePublicationRecovery {
+  readonly operation: string;
+}
+
+export type EvidenceFileSystemCode =
+  | "EFBIG"
+  | "ENOSPC"
+  | "EDQUOT"
+  | "EPERM"
+  | "ENOTSUP"
+  | "EOPNOTSUPP"
+  | "ENOSYS"
+  | "EXDEV";
+
 export class EvidenceFileError extends AnalysisError {
   readonly _tag = "EvidenceFileError";
   override readonly userMessage: string | undefined;
@@ -112,7 +127,8 @@ export class EvidenceFileError extends AnalysisError {
   readonly published: PublishedEvidenceFileObservation | undefined;
   /** Schema issues relative to the selected file's JSON root, never the request envelope. */
   readonly contentIssues: readonly AnalysisInputIssue[] | undefined;
-  readonly systemCode: "EFBIG" | "ENOSPC" | "EDQUOT" | undefined;
+  readonly systemCode: EvidenceFileSystemCode | undefined;
+  readonly overwriteRecovery: EvidencePublicationRecovery | undefined;
   /** For `wrong-kind`: the recognized kind the file holds instead, when known. */
   readonly detectedKind: EvidenceFileDetectedKind | undefined;
 
@@ -127,6 +143,7 @@ export class EvidenceFileError extends AnalysisError {
       | "missing"
       | "path-limit"
       | "storage-limit"
+      | "hardlink-publication-refused"
       | "symlink-traversal"
       | "io",
     options?: AnalysisErrorOptions & {
@@ -134,7 +151,8 @@ export class EvidenceFileError extends AnalysisError {
       readonly published?: PublishedEvidenceFileObservation;
       readonly userMessage?: string;
       readonly contentIssues?: readonly AnalysisInputIssue[];
-      readonly systemCode?: "EFBIG" | "ENOSPC" | "EDQUOT";
+      readonly systemCode?: EvidenceFileSystemCode;
+      readonly overwriteRecovery?: EvidencePublicationRecovery;
       readonly detectedKind?: EvidenceFileDetectedKind;
     },
   ) {
@@ -144,6 +162,7 @@ export class EvidenceFileError extends AnalysisError {
     this.userMessage = options?.userMessage;
     this.contentIssues = options?.contentIssues;
     this.systemCode = options?.systemCode;
+    this.overwriteRecovery = options?.overwriteRecovery;
     this.detectedKind = options?.detectedKind;
   }
 }

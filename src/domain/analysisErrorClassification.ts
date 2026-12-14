@@ -240,6 +240,11 @@ const EVIDENCE_FILE_CLASSIFICATIONS = {
     "resource_constraint",
     "change_first",
   ),
+  "hardlink-publication-refused": classified(
+    "resource_constraint",
+    "resource_constraint",
+    "change_first",
+  ),
   io: classified("execution_failure", "execution_failure", "never"),
 } as const satisfies Readonly<
   Record<EvidenceFileError["reason"], AnalysisErrorClassification>
