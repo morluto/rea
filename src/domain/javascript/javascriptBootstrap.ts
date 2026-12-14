@@ -104,19 +104,33 @@ export const javascriptBootstrapAt = (
   return undefined;
 };
 
-/** Return a directly evaluated value from a startup statement. */
-const startupStatementValue = (
-  statement: t.Node | undefined,
-): t.Expression | undefined => {
-  if (t.isVariableDeclaration(statement) && statement.declarations.length === 1)
-    return statement.declarations[0]?.init ?? undefined;
-  if (!t.isExpressionStatement(statement)) return undefined;
-  const expression = statement.expression;
-  return t.isAssignmentExpression(expression, { operator: "=" }) &&
+/** Yield directly evaluated values in statement order without entering branches or calls. */
+function* startupExpressionValues(
+  expression: t.Expression,
+): Generator<t.Expression> {
+  if (t.isSequenceExpression(expression)) {
+    for (const value of expression.expressions)
+      yield* startupExpressionValues(value);
+  } else if (
+    t.isAssignmentExpression(expression, { operator: "=" }) &&
     t.isIdentifier(expression.left)
-    ? expression.right
-    : expression;
-};
+  ) {
+    yield* startupExpressionValues(expression.right);
+  } else {
+    yield expression;
+  }
+}
+
+function* startupStatementValues(
+  statement: t.Statement,
+): Generator<t.Expression> {
+  if (t.isExpressionStatement(statement)) {
+    yield* startupExpressionValues(statement.expression);
+  } else if (t.isVariableDeclaration(statement)) {
+    for (const { init } of statement.declarations)
+      if (init != null) yield* startupExpressionValues(init);
+  }
+}
 
 const startupMemberBinding = (
   member: t.Node,
@@ -236,22 +250,31 @@ const hasStartupDispatch = (
   let statement: t.Node | undefined = wrapper;
   while (statement !== undefined && !t.isStatement(statement))
     statement = state.parentsByNode.get(statement);
-  if (statement === undefined || startupStatementValue(statement) !== wrapper)
-    return false;
+  if (!t.isStatement(statement)) return false;
   const block = state.parentsByNode.get(statement);
-  if (!t.isBlockStatement(block) || !t.isStatement(statement)) return false;
+  if (!t.isBlockStatement(block)) return false;
   const index = block.body.indexOf(statement);
   if (index < 0) return false;
-  // Webpack installs runtime helpers before the startup call and queues every
-  // entry before one onChunksLoaded drain.
-  const dispatched = block.body.slice(index + 1).some((later) => {
-    const dispatch = startupStatementValue(later);
-    return (
-      t.isCallExpression(dispatch) &&
-      startupMemberBinding(dispatch.callee, key, state) === binding &&
-      (key === "x" || dispatch.arguments.length <= 1)
-    );
-  });
+  const values = [...startupStatementValues(statement)];
+  const wrapperIndex = values.indexOf(wrapper);
+  if (wrapperIndex < 0) return false;
+  const hasDispatch = (values: Iterable<t.Expression>): boolean => {
+    for (const value of values)
+      if (
+        t.isCallExpression(value) &&
+        startupMemberBinding(value.callee, key, state) === binding &&
+        (key === "x" || value.arguments.length <= 1)
+      )
+        return true;
+    return false;
+  };
+  // A minifier can join the registration and dispatch in one statement.
+  // Later statements may install helpers or queue other startup entries.
+  const dispatched =
+    hasDispatch(values.slice(wrapperIndex + 1)) ||
+    block.body
+      .slice(index + 1)
+      .some((later) => hasDispatch(startupStatementValues(later)));
   return (
     dispatched &&
     keepsStartupMember(

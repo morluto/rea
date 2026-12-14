@@ -361,6 +361,37 @@ it.each([
     __webpack_exports__ = __webpack_require__.O(__webpack_exports__);`,
     true,
   ],
+  [
+    "a startup function assigned and dispatched in a comma expression",
+    "__webpack_require__.x = () => __webpack_require__(17), __webpack_require__.x();",
+    true,
+  ],
+  [
+    "an onChunksLoaded result drained within a comma expression",
+    `${queuedWebpackEntry}
+    __webpack_exports__ = __webpack_require__.O(__webpack_exports__), globalThis.result = __webpack_exports__;`,
+    true,
+  ],
+  [
+    "an onChunksLoaded registration and drain in separate initializers",
+    'var queued = __webpack_require__.O(undefined, ["vendors"], () => __webpack_require__(17)), drained = __webpack_require__.O(queued);',
+    true,
+  ],
+  [
+    "a comma expression dispatch before assignment",
+    "__webpack_require__.x(), __webpack_require__.x = () => __webpack_require__(17);",
+    false,
+  ],
+  [
+    "a conditional dispatch after startup assignment",
+    "__webpack_require__.x = () => __webpack_require__(17), flag && __webpack_require__.x();",
+    false,
+  ],
+  [
+    "a comma expression replacement before dispatch",
+    '__webpack_require__.x = () => __webpack_require__(17), Reflect.set(__webpack_require__, "x", () => {}), __webpack_require__.x();',
+    false,
+  ],
   ["registration without a drain", queuedWebpackEntry, false],
   ["a startup function without dispatch", webpackStartupFunction, false],
   [

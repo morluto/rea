@@ -71,6 +71,14 @@ describe("Electron identity through Webpack externals", () => {
     ["a top-level entry", "n(100);"],
     // Webpack runs an entry that waits for split chunks in this callback.
     ["an onChunksLoaded entry", "var r=n.O(void 0,[736],()=>n(100));r=n.O(r);"],
+    [
+      "an onChunksLoaded entry drained in a comma expression",
+      "var r=n.O(void 0,[736],()=>n(100));r=n.O(r),globalThis.result=r;",
+    ],
+    [
+      "a startup assigned and dispatched in a comma expression",
+      "n.x=()=>n(100),n.x();",
+    ],
   ])("follows the n.n default-export getter from %s", (_name, entry) => {
     const source = bootstrap(
       EXTERNAL,
