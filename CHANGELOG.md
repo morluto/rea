@@ -64,6 +64,8 @@
 
 - Bound retained analysis-view text pages by serialized size across unbounded text views while keeping UTF-16 offsets, surrogate-pair boundaries, single-character continuation on oversized envelopes, and complete text reconstruction. [#19375](https://github.com/morluto/rea/pull/19375). Thanks @xu91102.
 
+- Honor cancellation during provider startup and polling even when another abort listener stops event propagation. [#19491](https://github.com/morluto/rea/pull/19491). Thanks @ShuaixinHuang.
+
 - Keep cleanup attribution accurate by collecting each live owner's resource labels once per report. [#19426](https://github.com/morluto/rea/pull/19426). Thanks @ShuaixinHuang.
 
 - Track CommonJS module-wrapper exposure through getter reads and external property stores while preserving local member-write precision. [#15021](https://github.com/morluto/rea/pull/15021). Thanks @cyanseek.
