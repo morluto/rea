@@ -2,6 +2,7 @@ import { copyOwnRecord } from "../../kernel/isRecord.js";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   artifactFixedLimitFailure,
   artifactReaderLimitFailure,
   normalizeArtifactPath,
@@ -479,9 +480,8 @@ const readRange = (
   )
     return undefined;
   if (BigInt(offset) + BigInt(length) > BigInt(fileDataLength))
-    throw malformedArtifact(
-      "deno-standalone",
-      `Deno compile section is malformed: vfs ${label} region overruns vfs file data`,
+    throw malformedArtifactFor("deno-standalone", "Deno compile section")(
+      `vfs ${label} region overruns vfs file data`,
       { field: `vfs.${label}` },
     );
   return { offset, length };
