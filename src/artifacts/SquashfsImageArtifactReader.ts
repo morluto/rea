@@ -8,6 +8,7 @@ import type {
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { observedSymlinkTarget } from "../domain/symlinkTarget.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import {
   parseSquashfsImage,
   squashfsFileChunks,
@@ -45,6 +46,8 @@ import {
   decodedArtifactMemberSource,
   ownArtifactStream,
 } from "./OwnedArtifactStream.js";
+
+type FragmentExtent = { readonly offset: number; readonly size: number };
 
 const FORMAT = "squashfs";
 const LABEL = "SquashFS image";
@@ -88,8 +91,8 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
   #budget = 0;
   /** Recently decoded fragment blocks, least recently used first. */
   readonly #fragmentCache = new Map<string, Buffer>();
-  /** Declared file tails already charged, available once per physical fragment. */
-  #fragmentReservations = new Map<string, number>();
+  /** Distinct declared tail extents, credited once per physical fragment. */
+  #fragmentReservations = new Map<string, FragmentExtent[]>();
 
   constructor(
     path: string,
@@ -258,11 +261,18 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     const data = await decode();
     // The format decoder bounds each allocation. Account its exact output
     // before caching or yielding; declared tails are credited only once.
-    const reserved = this.#fragmentReservations.get(key) ?? 0;
+    const reserved = this.#fragmentReservations.get(key) ?? [];
     this.#fragmentReservations.delete(key);
+    // Alias names are charged separately at admission, but only the union of
+    // their actual decoded ranges can account for this physical block.
+    const extents = reserved.map(({ offset, size }) => ({
+      offset: Math.min(offset, data.length),
+      size: Math.max(0, Math.min(size, data.length - offset)),
+    }));
+    const extra = unaccountedBytes(0, data.length, extents).bytes;
     this.#workBytes = Math.min(
       Number.MAX_SAFE_INTEGER,
-      this.#workBytes + Math.max(0, data.length - reserved),
+      this.#workBytes + extra,
     );
     this.#assertExpansionBudget();
     this.#fragmentCache.set(key, data);
@@ -315,7 +325,7 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     // reached by several hard links counts once per name.
     const budget = this.#expandedBytes ?? artifactExpansionBudgetBytes(size);
     let declaredBytes = 0;
-    const fragmentReservations = new Map<string, number>();
+    const fragmentRanges = new Map<string, Map<number, number>>();
     for (const inode of image.entries) {
       const { size: declared } = inode;
       if (inode.kind !== "file" || declared === null) continue;
@@ -327,11 +337,16 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
       const tail = inode.content?.fragment;
       if (tail !== undefined && tail !== null) {
         const key = fragmentKey(tail);
-        fragmentReservations.set(
-          key,
-          Math.min(
-            Number.MAX_SAFE_INTEGER,
-            (fragmentReservations.get(key) ?? 0) + tail.size,
+        let ranges = fragmentRanges.get(key);
+        if (ranges === undefined) {
+          ranges = new Map();
+          fragmentRanges.set(key, ranges);
+        }
+        ranges.set(
+          tail.dataOffset,
+          Math.max(
+            ranges.get(tail.dataOffset) ?? 0,
+            tail.dataOffset + tail.size,
           ),
         );
       }
@@ -344,6 +359,16 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
         declaredBytes,
         "capacity",
       );
+    const fragmentReservations = new Map<string, FragmentExtent[]>();
+    for (const [key, ranges] of fragmentRanges) {
+      fragmentReservations.set(
+        key,
+        [...ranges].map(([offset, end]) => ({
+          offset,
+          size: end - offset,
+        })),
+      );
+    }
     this.#image = image;
     this.#budget = budget;
     this.#workBytes = declaredBytes;

@@ -327,6 +327,110 @@ describe("SquashFS image expansion budget", () => {
     ).toBe(true);
   });
 
+  it("reserves hard-linked fragment bytes once while charging each name", async () => {
+    const shared: SquashfsFixtureFile = {
+      kind: "file",
+      name: "a",
+      data: Buffer.alloc(4000, 65),
+    };
+    const bytes = plain(shared, { kind: "hardlink", name: "b", file: shared });
+    // Extended file inode: common header, start block, then file size.
+    bytes.writeBigUInt64LE(1n, squashfsPlainLayout(bytes).inodeData + 24);
+    // Two declared bytes plus 3,999 unreferenced physical bytes.
+    await expect(read(bytes, 4000)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        required_value: 4001,
+      },
+    });
+    const { contents } = await read(bytes, 4001);
+    expect(contents.get("a")?.equals(Buffer.from("A"))).toBe(true);
+    expect(contents.get("b")?.equals(Buffer.from("A"))).toBe(true);
+  });
+
+  it.each([
+    { offset: 0, required: 6000 },
+    { offset: 1000, required: 5000 },
+    { offset: 2000, required: 4000 },
+  ])(
+    "counts a shared fragment union with offset $offset",
+    async ({ offset, required }) => {
+      const bytes = plain(
+        { kind: "file", name: "a", data: Buffer.alloc(2000, 65) },
+        { kind: "file", name: "b", data: Buffer.alloc(2000, 66) },
+      );
+      // The second basic inode follows the first 32-byte inode. Change its
+      // tail offset to cover identical, partially overlapping and disjoint ranges.
+      bytes.writeUInt32LE(
+        offset,
+        squashfsPlainLayout(bytes).inodeData + 32 + 24,
+      );
+      await expect(read(bytes, required - 1)).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: {
+          parameter: "artifact_limits.expanded_bytes",
+          required_value: required,
+        },
+      });
+      const { contents } = await read(bytes, required);
+      expect(contents.get("a")?.equals(Buffer.alloc(2000, 65))).toBe(true);
+      expect(
+        contents
+          .get("b")
+          ?.equals(
+            Buffer.concat([
+              Buffer.alloc(2000 - offset, 65),
+              Buffer.alloc(offset, 66),
+            ]),
+          ),
+      ).toBe(true);
+    },
+  );
+
+  it("does not credit fragment extents beyond the actual decoded block", async () => {
+    const bytes = buildSquashfsImage(
+      [
+        { kind: "file", name: "a", data: Buffer.alloc(3000, 65) },
+        { kind: "file", name: "b", data: Buffer.alloc(1000, 66) },
+      ],
+      { uncompressedMetadata: true, blockSize: 8192 },
+    );
+    const { inodeData } = squashfsPlainLayout(bytes);
+    bytes.writeUInt32LE(1, inodeData + 28);
+    bytes.writeUInt32LE(5000, inodeData + 32 + 24);
+    await expect(read(bytes, 4999)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        required_value: 5000,
+      },
+    });
+    const reader = new SquashfsImageArtifactReader(
+      await createTestTempFile(
+        "rea-squashfs-tail-range-",
+        "rootfs.sqfs",
+        bytes,
+      ),
+      undefined,
+      5000,
+    );
+    try {
+      const entries: ArtifactEntry[] = [];
+      for await (const entry of reader.entries()) entries.push(entry);
+      expect(
+        (await buffer(await reader.open(entries[0]!))).equals(Buffer.from("A")),
+      ).toBe(true);
+      await expect(
+        buffer(await reader.open(entries[1]!)),
+      ).rejects.toMatchObject({
+        reason: "malformed",
+      });
+    } finally {
+      await reader.close();
+    }
+  });
+
   it.each([false, true])(
     "reuses fragment reservations and cache hits (hard link: %s)",
     async (hardLink) => {

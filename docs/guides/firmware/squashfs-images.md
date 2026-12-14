@@ -93,7 +93,9 @@ symlink targets (each target as read, and four bytes per target byte for the
 text and hex spellings of each name that reaches it). The declared size of
 every regular-file name, hard links counted once per name and sparse zeros
 included, is admitted against `artifact_limits.expanded_bytes` before the
-first entry is published. Directory listings are
+first entry is published. Fragment reservations cover the union of referenced
+physical byte ranges, so hard links and overlapping tails do not hide unused
+decoded bytes. Directory listings are
 read one entry at a time as the walk reaches them. A Zstandard
 block may request at most a 128 MiB decoder window. Each refusal reports the
 named allowance. File bytes are streamed one block at a time when a member is
