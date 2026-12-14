@@ -29,6 +29,7 @@ import {
 export type { ClientRegistrationScope };
 import {
   effectiveClientServer,
+  clientConfigurationHasRequiredVersion,
   type ClientConfigurationDocument,
 } from "./ClientConfigurationDocument.js";
 import { lstat, stat } from "node:fs/promises";
@@ -701,6 +702,7 @@ export const readClientRegistrationInspections = async (
           ampApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
+                clientConfigurationHasRequiredVersion(parsed) &&
                 !packageVersionDrift &&
                 alignment === "aligned" &&
                 effectiveIdentity === "owned" &&

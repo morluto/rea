@@ -481,6 +481,7 @@ export const clientConfigurationForWrite = (
   )
     return ok({
       ...parsed,
+      requiresRewrite: true,
       document: {
         ...parsed.document,
         schema_version: MUSE_SETTINGS_SCHEMA_VERSION,

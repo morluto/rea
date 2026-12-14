@@ -94,8 +94,8 @@ export const clientServerRowsReplace = (
 /** Validated client document and its server table, preserving unrelated settings. */
 export interface ClientConfigurationDocument {
   readonly document: Record<string, unknown>;
-  /** A repairable source syntax is admitted for preservation but must be rewritten
-   * before this client's strict reader can load the published registration. */
+  /** Source syntax or required document metadata needs repair before this
+   * client's strict reader can load the published registration. */
   readonly requiresRewrite?: true;
   /** Server table that registrations are written to. */
   readonly servers: Record<string, unknown>;
@@ -119,6 +119,14 @@ export interface ClientConfigurationDocument {
    */
   readonly duplicateServers?: Readonly<Record<string, readonly unknown[]>>;
 }
+
+/** Required document version metadata is separate from registration ownership. */
+export const clientConfigurationHasRequiredVersion = ({
+  dialect,
+  document,
+}: ClientConfigurationDocument): boolean =>
+  dialect !== "muse" ||
+  document.schema_version === MUSE_SETTINGS_SCHEMA_VERSION;
 
 /**
  * A client's highest-precedence layer, which REA never writes: configuration
