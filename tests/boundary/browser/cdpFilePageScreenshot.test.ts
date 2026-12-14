@@ -500,3 +500,79 @@ it("retries retained page files before admitting another capture", async () => {
     }
   }
 });
+
+it.each([false, true])(
+  "keeps cancellation during retained file cleanup (retry fails: %s)",
+  async (retryFails) => {
+    const page = await pageFile();
+    const browser = await fakeWithFilePage(page.url);
+    const identity = await stat(page.path);
+    const provider = new CdpBrowserProvider();
+    const controller = new AbortController();
+    const reason = new Error("cancel during retained page cleanup");
+    const retry = phaseGate();
+    const close = OwnedFileHandle.prototype.close;
+    let closes = 0;
+    let releaseCleanup = false;
+    const spy = vi
+      .spyOn(OwnedFileHandle.prototype, "close")
+      .mockImplementation(async function (this: OwnedFileHandle) {
+        if (await sameFile(this.handle, identity)) {
+          closes += 1;
+          if (closes === 1) throw new Error("initial close failed");
+          if (closes === 2) {
+            await retry.hold();
+            if (retryFails && !releaseCleanup)
+              throw new Error("retry close failed");
+          }
+        }
+        await close.call(this);
+      });
+    let pending: ReturnType<typeof capture> | undefined;
+    try {
+      const first = await capture(browser.endpoint, [page.path], {}, provider);
+      expect(first.ok).toBe(true);
+      const commandsBefore = browser.commands.length;
+      pending = capture(
+        browser.endpoint,
+        [page.path],
+        { signal: controller.signal },
+        provider,
+      );
+      await retry.reached(pending, "retained page cleanup retry");
+      controller.abort(reason);
+      retry.release();
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      if (result.ok)
+        throw new Error("Expected cancellation or cleanup failure");
+      expect(browser.commands).toHaveLength(commandsBefore);
+      if (retryFails) {
+        expect(result.error.cleanupIncomplete).toBe(true);
+        expect(result.error.secondaryFailures).toContainEqual(
+          expect.objectContaining({
+            _tag: "AnalysisCancelledError",
+            cause: reason,
+          }),
+        );
+        releaseCleanup = true;
+        await provider.close();
+        expect(result.error.cleanupIncomplete).toBe(false);
+      } else {
+        expect(result.error).toMatchObject({
+          _tag: "AnalysisCancelledError",
+          cause: reason,
+        });
+      }
+    } finally {
+      releaseCleanup = true;
+      retry.release();
+      await pending?.catch(() => undefined);
+      try {
+        await provider.close();
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  },
+);

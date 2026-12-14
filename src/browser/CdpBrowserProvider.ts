@@ -52,8 +52,13 @@ import {
   AnalysisError,
   type AnalysisPartialObservation,
 } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  carriedReason,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -457,15 +462,21 @@ export class CdpBrowserProvider implements BrowserObservationPort {
           this.#captureScreenshot(input, options),
         );
       } catch (cause: unknown) {
-        return err(
-          classifyProviderFailure(
-            cause,
-            artifactCloseFailureDialect(
-              CDP_BROWSER_PROVIDER_IDENTITY.id,
-              "capture_web_screenshot",
-              "retained browser page files",
-            ),
+        const failure = classifyProviderFailure(
+          cause,
+          artifactCloseFailureDialect(
+            CDP_BROWSER_PROVIDER_IDENTITY.id,
+            "capture_web_screenshot",
+            "retained browser page files",
           ),
+        );
+        return err(
+          isAborted(options.signal)
+            ? analysisErrorWithCancellation(
+                failure,
+                cancelledBy("capture_web_screenshot", options.signal),
+              )
+            : failure,
         );
       }
     });
