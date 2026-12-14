@@ -1,12 +1,7 @@
-import { isZeroBlock } from "../domain/tarFormat.js";
+import { trimTrailing } from "../kernel/trimEdges.js";
 import { matchesMagic } from "../domain/binaryContainer.js";
-import { Budget } from "../domain/budget.js";
 import { readArHeader, arInlineName, ArNameTable } from "../domain/arFormat.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
-import {
-  parseTar as parseSharedTar,
-  logicalTarPath,
-} from "../domain/tarArchive.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
   AnalysisCancelledError,
@@ -15,6 +10,18 @@ import {
 } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { redactRecordedTransportUrl } from "../domain/recordedTransportUrl.js";
+import {
+  isTarDirectoryHeader,
+  isZeroBlock,
+  parseTarNumber,
+  TAR_BLOCK_BYTES,
+  TAR_TYPEFLAGS,
+  tarHeaderChecksumMatches,
+  tarHeaderDialect,
+  tarPaddedSize,
+  tarStoredDataBytes,
+  walkPaxRecords,
+} from "../domain/tarFormat.js";
 import { constants, zstdDecompressSync } from "node:zlib";
 
 import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
@@ -43,7 +50,7 @@ import {
   DebPackageCapacityFailure,
   DebPackageFormatFailure,
 } from "./DebPackage.errors.js";
-import { decodeXz, hasXzMagic } from "../compression/xzDecoder.js";
+import { decodeXz, hasXzMagic } from "./xzDecoder.js";
 
 /** A refusal a member walk returns with the facts it read before stopping. */
 type DebPackageReadFailure =
@@ -96,10 +103,42 @@ const throwIfAborted = (signal: AbortSignal | undefined): void => {
   if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
 };
 
+const ascii = (bytes: Uint8Array): string =>
+  Buffer.from(bytes).toString("ascii");
+
+/**
+ * A fixed-width ar or tar header field: text up to the first NUL, trimmed.
+ * A single `indexOf` keeps this linear for any input.
+ */
+const trimField = (value: string): string => {
+  const nul = value.indexOf("\0");
+  return (nul === -1 ? value : value.slice(0, nul)).trim();
+};
+
 const nonempty = (value: string | undefined): string | null => {
   if (value === undefined) return null;
   const trimmed = value.trim();
   return trimmed.length === 0 ? null : trimmed;
+};
+
+const UTF8_LENIENT = new TextDecoder("utf-8", { ignoreBOM: true });
+
+/** Decode all bytes of a tar text value, retaining undecodable-name reporting. */
+const tarValueText = (
+  bytes: Uint8Array,
+): { readonly text: string; readonly undecodable: boolean } => {
+  const strict = decodeUtf8PreservingBomOrNull(bytes);
+  return strict === null
+    ? { text: UTF8_LENIENT.decode(bytes), undecodable: true }
+    : { text: strict, undecodable: false };
+};
+
+/** Fixed header and GNU long-name fields end at NUL; PAX values do not. */
+const tarText = (
+  bytes: Uint8Array,
+): { readonly text: string; readonly undecodable: boolean } => {
+  const end = bytes.indexOf(0);
+  return tarValueText(end === -1 ? bytes : bytes.subarray(0, end));
 };
 
 /** Decimal text such as a control field value; NUL is not a terminator. */
@@ -108,6 +147,37 @@ const parseDecimal = (text: string): number | null => {
   if (!/^\d+$/u.test(trimmed)) return null;
   const value = Number(trimmed);
   return Number.isSafeInteger(value) ? value : null;
+};
+
+const MAX_SAFE_TAR_NUMBER = BigInt(Number.MAX_SAFE_INTEGER);
+
+/** Convert a tar numeric field to a safe non-negative integer, or null. */
+const nonNegativeTarNumber = (bytes: Uint8Array): number | null => {
+  const value = parseTarNumber(bytes);
+  if (value === undefined || value < 0n || value > MAX_SAFE_TAR_NUMBER)
+    return null;
+  return Number(value);
+};
+
+const tarType = (flag: number): DebTarEntry["type"] => {
+  if ((TAR_TYPEFLAGS.regular as readonly number[]).includes(flag))
+    return "file";
+  switch (flag) {
+    case TAR_TYPEFLAGS.hardLink:
+      return "hardlink";
+    case TAR_TYPEFLAGS.symlink:
+      return "symlink";
+    case TAR_TYPEFLAGS.characterDevice:
+      return "character";
+    case TAR_TYPEFLAGS.blockDevice:
+      return "block";
+    case TAR_TYPEFLAGS.directory:
+      return "directory";
+    case TAR_TYPEFLAGS.fifo:
+      return "fifo";
+    default:
+      return "unknown";
+  }
 };
 
 /** The issue detail for a relationship field with unreadable alternatives. */
@@ -122,6 +192,41 @@ export const unreadableRelationshipsDetail = (
 export const undecodableTarNamesLimitation = (count: number): string =>
   `${String(count)} tar entry names or link targets are not UTF-8; they are shown with U+FFFD replacements and may not match md5sums.`;
 
+/**
+ * GNU long name/link and PAX headers that may precede one tar entry. Real
+ * archives use at most a few; a longer run is refused before it costs work.
+ */
+const MAX_TAR_EXTENSION_HEADERS = 8;
+
+/** The PAX record keys this reader applies to the following entry. */
+const PAX_KEYS = [
+  "path",
+  "linkpath",
+  "size",
+  "uid",
+  "gid",
+  "uname",
+  "gname",
+] as const;
+
+/**
+ * PAX text values a global record can repeat into every later row. Numeric
+ * keys are parsed to numbers and do not repeat text.
+ */
+const GLOBAL_PAX_TEXT_KEYS = ["path", "linkpath", "uname", "gname"] as const;
+
+const paxId = (value: string | undefined): number | undefined => {
+  if (value === undefined || !/^[0-9]+$/u.test(value)) return undefined;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : undefined;
+};
+
+const logicalTarPath = (name: string): string =>
+  trimTrailing(
+    name.replace(/^(?:\.\/)+/u, ""),
+    (character) => character === "/",
+  );
+
 type ParsedArMember = DebArMember & { readonly bytes: Uint8Array };
 
 type ArParse = {
@@ -130,7 +235,10 @@ type ArParse = {
 };
 
 const parseArMembers = (bytes: Uint8Array, maxMembers: number): ArParse => {
-  if (!matchesMagic(bytes, AR_MAGIC))
+  if (
+    bytes.length < AR_MAGIC.length ||
+    !bytes.subarray(0, AR_MAGIC.length).every((byte, i) => byte === AR_MAGIC[i])
+  )
     throw new DebPackageFormatFailure(
       "malformed",
       "File does not begin with Debian ar magic !<arch>\\n.",
@@ -273,7 +381,21 @@ type TarParse = {
   readonly error?: DebPackageReadFailure;
   /** Entry names or link targets that are not UTF-8. */
   readonly undecodableNames: number;
+  /** Non-zero bytes after the end-of-archive marker, never inventoried. */
+  readonly trailingNonZeroBytes: number;
 };
+
+type PaxKey = (typeof PAX_KEYS)[number];
+
+const PAX_KEY_SET: ReadonlySet<string> = new Set(PAX_KEYS);
+
+const isPaxKey = (key: string): key is PaxKey => PAX_KEY_SET.has(key);
+
+const sparseTarFailure = (memberName: string, offset: number) =>
+  new DebPackageFormatFailure(
+    "unsupported",
+    `${memberName} has a GNU sparse entry at offset ${String(offset)}; this reader does not expand sparse files.`,
+  );
 
 const parseTar = (
   bytes: Uint8Array,
@@ -284,43 +406,323 @@ const parseTar = (
     readonly maximum: number;
   },
 ): TarParse => {
-  const { resource, maximum } = byteBudget;
-  const budget = new Budget(maximum);
-  budget.charge(
-    bytes.length,
-    () =>
-      new DebPackageCapacityFailure(
-        resource,
-        maximum,
-        `${memberName} exceeds the selected ${resource} budget of ${String(maximum)}.`,
+  const entries: DebTarEntry[] = [];
+  const files = new Map<string, Uint8Array>();
+  const result = {
+    entries,
+    files,
+    undecodableNames: 0,
+    trailingNonZeroBytes: 0,
+  };
+  let offset = 0;
+  let longname: ReturnType<typeof tarText> | undefined;
+  let longlink: ReturnType<typeof tarText> | undefined;
+  // Only the PAX keys this reader uses are kept, so a run of headers with
+  // fresh keys cannot grow or repeatedly copy an object.
+  const pax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
+  let extensionHeaders = 0;
+  let pendingMemberHeader: number | undefined;
+  const finish = (): TarParse =>
+    pendingMemberHeader === undefined
+      ? result
+      : {
+          ...result,
+          error: new DebPackageFormatFailure(
+            "malformed",
+            `Tar per-file extension at offset ${String(pendingMemberHeader)} in ${memberName} has no following member.`,
+          ),
+        };
+  const paxUndecodable = new Set<string>();
+  // Global (g) records apply to every later entry; per-file (x) records only
+  // to the next one, and override global values for it.
+  const globalPax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
+  const globalUndecodable = new Set<string>();
+  // An empty local record suppresses the inherited value for this entry.
+  const paxText = (key: PaxKey): string | undefined => {
+    const local = pax[key];
+    return local === "" ? undefined : (local ?? globalPax[key]);
+  };
+  // Global numeric fields are parsed once per global record, not per entry:
+  // a long global value would otherwise be rescanned for every later row.
+  let globalUid: number | undefined;
+  let globalGid: number | undefined;
+  let globalSize: { readonly value: number } | "invalid" | undefined;
+  // A global value is stored once but copied into every later row, so each
+  // reuse is charged to the member's byte budget alongside its expanded bytes.
+  let charged = bytes.length;
+  while (offset + TAR_BLOCK_BYTES <= bytes.length) {
+    const header = bytes.subarray(offset, offset + TAR_BLOCK_BYTES);
+    if (isZeroBlock(header)) {
+      for (const byte of bytes.subarray(offset + TAR_BLOCK_BYTES))
+        if (byte !== 0) result.trailingNonZeroBytes += 1;
+      return finish();
+    }
+    if (!tarHeaderChecksumMatches(header))
+      return {
+        ...result,
+        error: new DebPackageFormatFailure(
+          "malformed",
+          `tar header checksum failed in ${memberName} at offset ${String(offset)}.`,
+        ),
+      };
+    const typeFlag = header[156] ?? 0;
+    // Old GNU sparse entries ('S') carry a sparse map and may be followed by
+    // extension blocks their size field does not count.
+    if (typeFlag === TAR_TYPEFLAGS.gnuSparse)
+      return {
+        ...result,
+        error: sparseTarFailure(memberName, offset),
+      };
+    const extension =
+      typeFlag === TAR_TYPEFLAGS.gnuLongName ||
+      typeFlag === TAR_TYPEFLAGS.gnuLongLink ||
+      typeFlag === TAR_TYPEFLAGS.paxLocal ||
+      typeFlag === TAR_TYPEFLAGS.paxGlobal;
+    // A PAX size record (local `x` overriding inherited global `g`) overrides
+    // the following entry's header size field; reading or skipping by the
+    // header field would desynchronize the stream. An empty local record
+    // masks the global size for this member and restores the header field.
+    const localSize = pax.size;
+    let size: number | null;
+    if (!extension && localSize !== undefined && localSize !== "") {
+      const parsedSize = paxId(localSize);
+      if (parsedSize === undefined)
+        return {
+          ...result,
+          error: new DebPackageFormatFailure(
+            "malformed",
+            `PAX size record is not a decimal byte count in ${memberName} at offset ${String(offset)}.`,
+          ),
+        };
+      size = parsedSize;
+    } else if (
+      !extension &&
+      localSize === undefined &&
+      globalSize !== undefined
+    ) {
+      if (globalSize === "invalid")
+        return {
+          ...result,
+          error: new DebPackageFormatFailure(
+            "malformed",
+            `PAX size record is not a decimal byte count in ${memberName} at offset ${String(offset)}.`,
+          ),
+        };
+      size = globalSize.value;
+    } else {
+      size = nonNegativeTarNumber(header.subarray(124, 136));
+    }
+    if (size === null)
+      return {
+        ...result,
+        error: new DebPackageFormatFailure(
+          "malformed",
+          `tar size field is unreadable in ${memberName} at offset ${String(offset)}.`,
+        ),
+      };
+    // Only POSIX ustar headers carry a path prefix at 345. GNU headers
+    // ("ustar  \0") keep atime, ctime and sparse data there instead.
+    const prefix =
+      tarHeaderDialect(header) === "ustar"
+        ? tarText(header.subarray(345, 500))
+        : { text: "", undecodable: false };
+    const rawName = tarText(header.subarray(0, 100));
+    const headerName =
+      prefix.text.length > 0 ? `${prefix.text}/${rawName.text}` : rawName.text;
+    const paxPath = paxText("path");
+    const rawPath = paxPath ?? longname?.text ?? headerName;
+    const storedSize = extension
+      ? size
+      : tarStoredDataBytes(typeFlag, rawPath, size);
+    const dataStart = offset + TAR_BLOCK_BYTES;
+    if (dataStart + storedSize > bytes.length)
+      return {
+        ...result,
+        error: new DebPackageFormatFailure(
+          "truncated",
+          `tar member in ${memberName} extends past the end of the archive.`,
+        ),
+      };
+    const payload = bytes.subarray(dataStart, dataStart + storedSize);
+    if (extension) {
+      if (typeFlag !== TAR_TYPEFLAGS.paxGlobal) pendingMemberHeader = offset;
+      extensionHeaders += 1;
+      if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
+        return {
+          ...result,
+          error: new DebPackageAllowanceFailure(
+            "tar_extension_headers",
+            MAX_TAR_EXTENSION_HEADERS,
+            `${memberName} has more than ${String(MAX_TAR_EXTENSION_HEADERS)} extension headers before an entry at offset ${String(offset)}.`,
+          ),
+        };
+    }
+    if (
+      typeFlag === TAR_TYPEFLAGS.gnuLongName ||
+      typeFlag === TAR_TYPEFLAGS.gnuLongLink
+    ) {
+      const decoded = tarText(payload);
+      if (typeFlag === TAR_TYPEFLAGS.gnuLongName) longname = decoded;
+      else longlink = decoded;
+      offset = dataStart + tarPaddedSize(size);
+      continue;
+    }
+    if (
+      typeFlag === TAR_TYPEFLAGS.paxLocal ||
+      typeFlag === TAR_TYPEFLAGS.paxGlobal
+    ) {
+      // Only the keys this reader applies are kept: a header of many short
+      // records with distinct keys would otherwise grow one entry per record.
+      const fields: Partial<Record<PaxKey, string>> = {};
+      const undecodable = new Set<string>();
+      let sparse = false;
+      const paxError = walkPaxRecords(payload, (keyBytes, valueBytes) => {
+        const key = Buffer.from(keyBytes).toString("utf8");
+        if (key.startsWith("GNU.sparse.")) sparse = true;
+        if (!isPaxKey(key)) return;
+        const decoded = tarValueText(valueBytes);
+        fields[key] = decoded.text;
+        if (decoded.undecodable) undecodable.add(key);
+        else undecodable.delete(key);
+      });
+      if (paxError !== undefined)
+        return {
+          ...result,
+          error: new DebPackageFormatFailure(
+            "malformed",
+            `PAX extended header in ${memberName} at offset ${String(offset)} has an unreadable record at byte ${String(paxError.offset)}.`,
+          ),
+        };
+      // GNU PAX sparse formats rename the entry and store only the mapped
+      // segments, so its name, size and bytes would all be wrong as a file.
+      if (sparse)
+        return {
+          ...result,
+          error: sparseTarFailure(memberName, offset),
+        };
+      const isGlobal = typeFlag === TAR_TYPEFLAGS.paxGlobal;
+      const target = isGlobal ? globalPax : pax;
+      const targetUndecodable = isGlobal ? globalUndecodable : paxUndecodable;
+      for (const key of PAX_KEYS) {
+        const value = fields[key];
+        if (value === undefined) continue;
+        // An empty global value deletes the earlier global override, so later
+        // entries read their own header fields again.
+        if (isGlobal && value.length === 0) {
+          delete target[key];
+          targetUndecodable.delete(key);
+          continue;
+        }
+        target[key] = value;
+        if (undecodable.has(key)) targetUndecodable.add(key);
+        else targetUndecodable.delete(key);
+      }
+      if (isGlobal) {
+        globalUid = paxId(globalPax.uid);
+        globalGid = paxId(globalPax.gid);
+        if (globalPax.size === undefined) globalSize = undefined;
+        else {
+          const parsedSize = paxId(globalPax.size);
+          globalSize =
+            parsedSize === undefined ? "invalid" : { value: parsedSize };
+        }
+      }
+      offset = dataStart + tarPaddedSize(size);
+      continue;
+    }
+    if (entries.length >= maxEntries)
+      return {
+        ...result,
+        error: new DebPackageCapacityFailure(
+          memberName.startsWith("control")
+            ? "max_control_entries"
+            : "max_data_entries",
+          maxEntries,
+          `tar entry count in ${memberName} exceeds the selected budget of ${String(maxEntries)}.`,
+        ),
+      };
+    for (const key of GLOBAL_PAX_TEXT_KEYS) {
+      const inherited = pax[key] === undefined ? globalPax[key] : undefined;
+      if (inherited !== undefined) charged += inherited.length;
+    }
+    if (charged > byteBudget.maximum)
+      return {
+        ...result,
+        error: new DebPackageCapacityFailure(
+          byteBudget.resource,
+          byteBudget.maximum,
+          `global PAX text repeated into ${memberName} entries exceeds the selected ${byteBudget.resource} budget of ${String(byteBudget.maximum)} at offset ${String(offset)}.`,
+        ),
+      };
+    const undecodableField = (key: PaxKey) =>
+      pax[key] !== undefined
+        ? paxUndecodable.has(key)
+        : globalUndecodable.has(key);
+    const path = logicalTarPath(rawPath);
+    const headerLink = tarText(header.subarray(157, 257));
+    const paxLink = paxText("linkpath");
+    const linkText = paxLink ?? longlink?.text ?? headerLink.text;
+    const link = linkText.length === 0 ? null : linkText;
+    const nameUndecodable =
+      paxPath !== undefined
+        ? undecodableField("path")
+        : (longname?.undecodable ??
+          (rawName.undecodable || prefix.undecodable));
+    const linkUndecodable =
+      paxLink !== undefined
+        ? undecodableField("linkpath")
+        : (longlink?.undecodable ?? headerLink.undecodable);
+    if (nameUndecodable || linkUndecodable) result.undecodableNames += 1;
+    const mode = nonNegativeTarNumber(header.subarray(100, 108));
+    // PAX owner records override the fixed fields, which can hold shortened
+    // or fallback values.
+    const uid =
+      (pax.uid === undefined ? globalUid : paxId(pax.uid)) ??
+      nonNegativeTarNumber(header.subarray(108, 116));
+    const gid =
+      (pax.gid === undefined ? globalGid : paxId(pax.gid)) ??
+      nonNegativeTarNumber(header.subarray(116, 124));
+    const user = nonempty(
+      paxText("uname") ?? trimField(ascii(header.subarray(265, 297))),
+    );
+    const group = nonempty(
+      paxText("gname") ?? trimField(ascii(header.subarray(297, 329))),
+    );
+    const type = isTarDirectoryHeader(typeFlag, rawPath)
+      ? "directory"
+      : tarType(typeFlag);
+    entries.push({
+      path: path.length === 0 ? "." : path,
+      type,
+      // An unreadable mode stays unknown rather than reading as 0000.
+      mode: mode === null ? null : mode.toString(8).padStart(4, "0"),
+      size: storedSize,
+      uid,
+      gid,
+      user,
+      group,
+      link_target: type === "symlink" || type === "hardlink" ? link : null,
+    });
+    if (type === "file") files.set(path.length === 0 ? "." : path, payload);
+    longname = undefined;
+    longlink = undefined;
+    for (const key of PAX_KEYS) delete pax[key];
+    extensionHeaders = 0;
+    pendingMemberHeader = undefined;
+    paxUndecodable.clear();
+    offset = dataStart + tarPaddedSize(storedSize);
+  }
+  // Without an end-of-archive block the stream must stop exactly on a block
+  // boundary; a partial header or missing member padding means it was cut off.
+  if (offset !== bytes.length)
+    return {
+      ...result,
+      error: new DebPackageFormatFailure(
+        "truncated",
+        `${memberName} ends inside a tar block at offset ${String(Math.min(offset, bytes.length))}.`,
       ),
-  );
-  return parseSharedTar<DebPackageReadFailure>(
-    bytes,
-    maxEntries,
-    memberName,
-    { resource, budget },
-    {
-      formatFailure: (kind, message) =>
-        new DebPackageFormatFailure(kind, message),
-      capacityFailure: (resource, maximum, message) =>
-        new DebPackageCapacityFailure(
-          resource as
-            | "max_control_entries"
-            | "max_data_entries"
-            | "max_control_bytes"
-            | "max_data_bytes",
-          maximum,
-          message,
-        ),
-      allowanceFailure: (_resource, maximum, message) =>
-        new DebPackageAllowanceFailure(
-          "tar_extension_headers",
-          maximum,
-          message,
-        ),
-    },
-  );
+    };
+  return finish();
 };
 
 const detectCompression = (
@@ -804,6 +1206,13 @@ export const parseDebPackage = async (
     };
   };
   if (parsedAr.error !== undefined) attachPartial(parsedAr.error, report());
+  // Recorded per member so a later member's failure keeps it in the partial.
+  const noteTrailingBytes = (tar: TarParse, memberName: string): void => {
+    if (tar.trailingNonZeroBytes > 0)
+      limitations.push(
+        `${String(tar.trailingNonZeroBytes)} non-zero byte(s) follow the tar end-of-archive marker in ${memberName}; they were not inventoried.`,
+      );
+  };
   try {
     if (controlMember !== undefined) {
       const expanded = await expandArchive(
@@ -818,6 +1227,7 @@ export const parseDebPackage = async (
         controlMember.name,
         { resource: "max_control_bytes", maximum: input.max_control_bytes },
       );
+      noteTrailingBytes(controlTar, controlMember.name);
       if (controlTar.entries.length > 0 || controlTar.files.size > 0) {
         const parsedControl = parseControl(controlTar, issues, limitations);
         control = parsedControl.control;
@@ -838,6 +1248,7 @@ export const parseDebPackage = async (
         resource: "max_data_bytes",
         maximum: input.max_data_bytes,
       });
+      noteTrailingBytes(dataTar, dataMember.name);
       if (dataTar.error !== undefined) attachPartial(dataTar.error, report());
     }
   } catch (cause: unknown) {
@@ -914,7 +1325,9 @@ export const parseDebPackage = async (
     extra_member_names.length === 0 &&
     format_version !== null &&
     controlFilePresent &&
-    dataMember !== undefined
+    dataMember !== undefined &&
+    (controlTar?.trailingNonZeroBytes ?? 0) === 0 &&
+    (dataTar?.trailingNonZeroBytes ?? 0) === 0
       ? "complete"
       : "partial";
   return report(status, md5sums_cross_check);
