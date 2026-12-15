@@ -40,6 +40,7 @@ import {
   minimalContractResult,
 } from "../../fixtures/minimalContractResult.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
+import { gzipTarFixture, RELEASE_TAR_MEMBERS } from "../../fixtures/tar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { buildMultiPayload, buildUImage } from "../../fixtures/uimage.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
@@ -57,8 +58,8 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
  *
  * Simulated providers use authored results where the JSON Schema cannot
  * express the complete runtime contract. Archive cases use the production
- * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage and UBI
- * fixtures.
+ * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage, UBI and
+ * gzip tar fixtures.
  */
 
 /** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
@@ -549,6 +550,7 @@ const fixtureImages = {
     }),
   "dtbo-v0": () => sampleAndroidDtboV0().image,
   "dtbo-v1": () => sampleAndroidDtboV1Mixed().image,
+  tar: () => gzipTarFixture(RELEASE_TAR_MEMBERS),
 };
 
 type ParityCase = readonly [
@@ -566,6 +568,7 @@ const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
       [`${name} (ubi-image)`, operation, "ubi-image"],
       [`${name} (uimage)`, operation, "uimage"],
       [`${name} (dtbo-v0)`, operation, "dtbo-v0"],
+      [`${name} (tar)`, operation, "tar"],
     ];
     if (name === "inspect_artifact")
       cases.push([`${name} (dtbo-v1)`, operation, "dtbo-v1"]);
