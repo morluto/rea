@@ -455,6 +455,24 @@ describe("Ogg Opus headers", () => {
 });
 
 describe("RIFF XMA2 headers", () => {
+  it.each([
+    [2, 0, "zero channels"],
+    [4, 0, "zero sample rate"],
+    [18, 0, "zero streams"],
+    [18, 3, "one or two channels"],
+    [2, 3, "one or two channels"],
+    [32, 32_769, "playback starts beyond"],
+    [36, 32_769, "playback ends beyond"],
+  ] as const)("reports fmt offset %i value %i (%s)", async (at, value, reason) => {
+    const bytes = riffXma2Fixture();
+    if (at === 2 || at === 18) bytes.writeUInt16LE(value, 20 + at);
+    else bytes.writeUInt32LE(value, 20 + at);
+    const result = await read("riff-xma2", bytes);
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(result.contents.get("chunks/1.data")).toEqual(bytes.subarray(80));
+  });
+
   it("reports fmt tag 0x166 fields, XMA2 extras and chunk regions", async () => {
     const result = await read("riff-xma2", riffXma2Fixture());
     expect(result.metadata).toMatchObject({

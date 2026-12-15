@@ -731,6 +731,24 @@ export const riffXma2Layout = async (
       }
     : null;
 
+  // Keep the original fmt fields and byte coverage independent of whether
+  // the declared stream geometry and playback interval are usable.
+  if (channels === 0) limitations.push("WAVE fmt declares zero channels.");
+  if (samplesPerSec === 0)
+    limitations.push("WAVE fmt declares a zero sample rate.");
+  if (xma2 !== null) {
+    const streams = xma2.num_streams;
+    if (streams === 0) limitations.push("XMA2 declares zero streams.");
+    else if (channels < streams || channels > 2 * streams)
+      limitations.push(
+        `XMA2 declares ${String(channels)} channels across ${String(streams)} streams, each carrying one or two channels.`,
+      );
+    if (xma2.play_begin > xma2.samples_encoded)
+      limitations.push("XMA2 playback starts beyond the encoded samples.");
+    else if (xma2.play_begin + xma2.play_length > xma2.samples_encoded)
+      limitations.push("XMA2 playback ends beyond the encoded samples.");
+  }
+
   const fitted = fitRegions("riff-xma2", regions, fileSize, declaredEnd);
   const allLimitations = [...limitations, ...fitted.limitations];
   const extent: AssetExtent = incompleteFraming ? "truncated" : fitted.extent;
