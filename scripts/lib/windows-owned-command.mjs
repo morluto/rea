@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 
 const require = createRequire(import.meta.url);
 const sourceWindowsProcess = new URL(
@@ -58,6 +58,20 @@ export function createWindowsOwnedCommand(options) {
   // For a cmd shim the parser selects the shell. Otherwise its resolved file
   // identifies the native executable, including a shebang's interpreter.
   const verbatim = parsed.options.windowsVerbatimArguments === true;
+  // The parser leaves a command that resolves to no file unchanged so that
+  // Node's spawn reports ENOENT. The native owner starts only absolute paths,
+  // so that refusal is raised here with the code, syscall and path of Node's.
+  if (
+    !verbatim &&
+    typeof parsed.executableFile !== "string" &&
+    !win32.isAbsolute(parsed.command)
+  )
+    throw Object.assign(new Error(`spawn ${parsed.command} ENOENT`), {
+      code: "ENOENT",
+      syscall: `spawn ${parsed.command}`,
+      path: parsed.command,
+      spawnargs: parsed.args,
+    });
   const executable =
     verbatim || typeof parsed.executableFile !== "string"
       ? parsed.command

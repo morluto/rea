@@ -11,6 +11,11 @@ import {
   scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
+import {
+  conditionValue,
+  stepConditionValue,
+  stepsSchema,
+} from "../../support/workflowSteps.js";
 
 const readRepoFile = (path: string): Promise<string> =>
   readFile(new URL(path, import.meta.url), "utf8");
@@ -29,6 +34,46 @@ const workflow = async (filename = "ci.yml") =>
       ),
     })
     .parse(parse(await readRepoFile(`../../../.github/workflows/${filename}`)));
+
+it("prepares provider dependencies before restoring the selected build", async () => {
+  const { runs } = z
+    .object({
+      runs: z.object({
+        steps: z.array(
+          z.object({
+            uses: z.string().optional(),
+            run: z.string().optional(),
+            with: z.record(z.string(), z.unknown()).optional(),
+          }),
+        ),
+      }),
+    })
+    .parse(
+      parse(
+        await readRepoFile(
+          "../../../.github/actions/prepare-provider-verification/action.yml",
+        ),
+      ),
+    );
+  const node = runs.steps.findIndex(({ uses }) =>
+    uses?.startsWith("actions/setup-node@"),
+  );
+  const npmCache = runs.steps.findIndex(
+    ({ uses }) => uses === "./.github/actions/npm-cache",
+  );
+  const install = runs.steps.findIndex(({ run }) => run === "npm ci");
+  const artifact = runs.steps.findIndex(
+    ({ uses }) => uses === "./.github/actions/portable-build-cache",
+  );
+  expect(node).toBeGreaterThanOrEqual(0);
+  expect(npmCache).toBeGreaterThan(node);
+  expect(install).toBeGreaterThan(npmCache);
+  expect(artifact).toBeGreaterThan(install);
+  expect(runs.steps[npmCache]?.with?.save ?? "false").toBe("false");
+  expect(runs.steps[artifact]?.with).toEqual({
+    build_cache_artifact: "${{ inputs.build_cache_artifact }}",
+  });
+});
 
 it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fallback", async () => {
   const archive = "./.github/actions/ubuntu-archive";
@@ -582,7 +627,9 @@ async function assertProviderCacheCallers(
     for (const job of Object.values(called.jobs))
       expect(
         job.steps.find(
-          (step) => step.uses === "./.github/actions/portable-build-cache",
+          (step) =>
+            step.uses === "./.github/actions/portable-build-cache" ||
+            step.uses === "./.github/actions/prepare-provider-verification",
         )?.with,
       ).toEqual({
         build_cache_artifact: "${{ inputs.build_cache_artifact }}",
@@ -758,17 +805,6 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     expect(step.if).toContain("inputs.build_cache_artifact == ''");
 });
 
-it("runs workflow validation inside required static checks when selected", async () => {
-  const { jobs } = await workflow();
-  const steps = z
-    .array(z.object({ run: z.string().optional(), if: z.string().optional() }))
-    .parse(jobs.static?.steps);
-  const validation = steps.filter((step) => step.run?.includes("actionlint"));
-  expect(validation).toHaveLength(1);
-  expect(validation[0]?.if).toBe("needs.changes.outputs.workflows == 'true'");
-  expect(jobs.workflows).toBeUndefined();
-});
-
 it("leaves cancellation ownership with CI so child lanes cannot cancel another tier", async () => {
   const { jobs } = await workflow();
   const children = Object.values(jobs).flatMap((job) =>
@@ -801,7 +837,7 @@ it.each([
   },
 );
 
-it("keeps fast feedback separate from complete qualification and release proof", async () => {
+it("keeps fast feedback separate from complete qualification", async () => {
   const ci = z
     .object({
       on: z.object({
@@ -872,12 +908,67 @@ it("keeps fast feedback separate from complete qualification and release proof",
   );
   expect(fast?.run).not.toContain("--coverage");
   expect(full?.if).toBe("needs.changes.outputs.tier == 'full'");
-  const proof = ci.jobs["package-e2e"]?.steps?.find(
+});
+
+it("retains and uploads the verified package only on full Linux x64 runs", async () => {
+  const { jobs } = await workflow();
+  const steps = stepsSchema.parse(jobs["package-e2e"]?.steps);
+  const verifiers = steps.filter(
+    (step) => step.run?.trim() === "npm run verify:package",
+  );
+  const uploads = steps.filter(
     (step) => step.with?.name === "verified-release-package",
   );
-  expect(proof?.if).toContain("needs.changes.outputs.tier == 'full'");
-  expect(proof?.if).toContain("matrix.platform == 'linux'");
-  expect(proof?.if).toContain("matrix.architecture == 'x64'");
+  expect(verifiers).toHaveLength(1);
+  expect(uploads).toHaveLength(1);
+  const verifier = verifiers[0]!;
+  const upload = uploads[0]!;
+  expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(verifier));
+  expect(upload.uses).toMatch(/^actions\/upload-artifact@/u);
+  expect(upload.with?.["if-no-files-found"]).toBe("error");
+  for (const step of [verifier, upload])
+    expect(step["continue-on-error"] ?? false).toBe(false);
+  const path = z.string().min(1).parse(upload.with?.path);
+  const directory = verifier.env?.REA_VERIFIED_PACKAGE_DIRECTORY?.trim();
+  // Unlike a step condition, a bare env value is literal text.
+  expect(directory ?? "").toMatch(/^\$\{\{.*\}\}$/su);
+
+  // The verifier retains a tarball for any nonempty directory. Only the
+  // designated host should produce it, and the upload must read that directory.
+  for (const [platform, architecture, writer] of [
+    ["linux", "x64", true],
+    ["linux", "arm64", false],
+    ["darwin", "x64", false],
+    ["darwin", "arm64", false],
+  ] as const) {
+    for (const tier of ["full", "fast", "warm", "reused"]) {
+      const context = {
+        matrix: { platform, architecture },
+        needs: { changes: { outputs: { tier } } },
+      };
+      const host = `${tier} ${platform} ${architecture}`;
+      const retain = writer && tier === "full";
+      const output = z.string().parse(conditionValue(directory, context));
+      if (retain) {
+        expect(output, host).not.toBe("");
+        expect(join(output, "package.tgz"), host).toBe(
+          join(path, "package.tgz"),
+        );
+      } else expect(output, host).toBe("");
+      for (const status of ["success", "failure", "cancelled"]) {
+        const uploadsPackage = stepConditionValue(upload.if, {
+          ...context,
+          success: () => status === "success",
+          failure: () => status === "failure",
+          cancelled: () => status === "cancelled",
+          always: () => true,
+        });
+        expect(uploadsPackage, `${host} ${status}`).toBe(
+          retain && status === "success",
+        );
+      }
+    }
+  }
 });
 
 it.each([

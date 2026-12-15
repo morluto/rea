@@ -14,6 +14,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { waitFor } from "../../support/testWait.js";
 import {
   negativeColumnScript,
   runtimeSourceA,
@@ -339,6 +340,128 @@ cliTest(
           },
         ],
       });
+  },
+);
+
+const startRuntimeMcp = async (name: string) => {
+  const provider = new CdpWebRuntimeProvider();
+  const session = createTestBinarySession(() => {
+    throw new Error("Binary provider must not start");
+  });
+  const server = createServer(
+    { kind: "session", session },
+    { webRuntime: new WebRuntimeService(provider) },
+  );
+  const client = new Client(
+    { name, version: "1" },
+    { jsonSchemaValidator: schemaValidation },
+  );
+  onTestFinished(async () => {
+    await client.close();
+    await server.close();
+    await provider.close();
+    await session.close();
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return { client, session };
+};
+
+const runtimeToolArgs = {
+  observe_web_execution: { observation_ms: 1 },
+  inspect_web_event_listeners: { selector: "#selected" },
+} as const;
+
+it("observes a page through a browser socket and records the endpoint redacted", async () => {
+  const browser = await startRuntimeBrowser();
+  onTestFinished(() => browser.close());
+  const { client, session } = await startRuntimeMcp("runtime-browser-socket");
+  const redacted = browser.browserWebSocketUrl.replace(
+    /\/devtools\/browser\/[^/]+$/u,
+    "/devtools/browser/[REDACTED]",
+  );
+  for (const name of [
+    "observe_web_execution",
+    "inspect_web_event_listeners",
+  ] as const) {
+    const commandsBefore = browser.commands.length;
+    const response = await client.callTool({
+      name,
+      arguments: {
+        cdp_endpoint: browser.browserWebSocketUrl,
+        target_id: "allowed-page",
+        ...runtimeToolArgs[name],
+      },
+    });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    const evidence = parseEvidence(
+      toolContract(name).outputSchema.parse(response.structuredContent),
+    );
+    expect(evidence.normalized_result).toMatchObject({
+      target: { target_id: "allowed-page", origin: browser.allowedOrigin },
+    });
+    expect(evidence.parameters).toMatchObject({ cdp_endpoint: redacted });
+    expect(
+      JSON.stringify(session.evidenceById(evidence.evidence_id)),
+    ).not.toContain(browser.browserWebSocketUrl);
+    // The socket that answered discovery carries the target session.
+    expect(
+      browser.commands
+        .slice(commandsBefore, commandsBefore + 3)
+        .map(({ method, params }) => ({ method, params })),
+    ).toEqual([
+      { method: "Browser.getVersion", params: {} },
+      { method: "Target.getTargets", params: {} },
+      {
+        method: "Target.attachToTarget",
+        params: { targetId: "allowed-page", flatten: true },
+      },
+    ]);
+    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+  }
+  expect(browser.openedConnectionCount()).toBe(2);
+  expect(browser.httpRequests).toEqual([]);
+});
+
+it.each([
+  {
+    failure: "an unknown target",
+    targetId: "missing-page",
+    options: {},
+    reason: "target_not_found",
+  },
+  {
+    failure: "a rejected attach",
+    targetId: "allowed-page",
+    options: {
+      commandError: ({ method }: { readonly method: string }) =>
+        method === "Target.attachToTarget"
+          ? { code: -32000, message: "No target with given id found" }
+          : undefined,
+    },
+    reason: "protocol_error",
+  },
+])(
+  "closes the browser socket when runtime setup meets $failure",
+  async ({ targetId, options, reason }) => {
+    const browser = await startRuntimeBrowser(options);
+    onTestFinished(() => browser.close());
+    const { client } = await startRuntimeMcp("runtime-browser-socket-failure");
+    const response = await client.callTool({
+      name: "observe_web_execution",
+      arguments: {
+        cdp_endpoint: browser.browserWebSocketUrl,
+        target_id: targetId,
+        observation_ms: 1,
+      },
+    });
+    expect(parseMcpToolError(response).error).toMatchObject({
+      details: { operation: "observe_web_execution", reason },
+    });
+    await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
+    expect(browser.openedConnectionCount()).toBe(1);
   },
 );
 

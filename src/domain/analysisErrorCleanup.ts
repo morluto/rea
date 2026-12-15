@@ -68,12 +68,26 @@ export const analysisErrorWithCleanupFailure = (
  * has no cleanup record of its own: it completes once the primary's and the
  * cleanup's records both report release, each read from its owner.
  */
-export const analysisErrorWithCleanupDependencies = (
+export function analysisErrorWithCleanupDependencies<
+  Failure extends AnalysisError,
+>(
+  primary: AnalysisError,
+  cleanup: AnalysisError,
+  operation: string,
+  compose: (primary: AnalysisError, cleanup: AnalysisError) => Failure,
+): Failure;
+export function analysisErrorWithCleanupDependencies(
+  primary: AnalysisError,
+  cleanup: AnalysisError,
+  operation?: string,
+  compose?: (primary: AnalysisError, cleanup: AnalysisError) => AnalysisError,
+): AnalysisError;
+export function analysisErrorWithCleanupDependencies(
   primary: AnalysisError,
   cleanup: AnalysisError,
   operation = "close_binary",
   compose?: (primary: AnalysisError, cleanup: AnalysisError) => AnalysisError,
-): AnalysisError => {
+): AnalysisError {
   const failure =
     compose?.(primary, cleanup) ??
     analysisErrorWithCleanupFailure(primary, cleanup, operation);
@@ -82,7 +96,7 @@ export const analysisErrorWithCleanupDependencies = (
   return failure === cleanup || failure === primary
     ? failure
     : failure.bindCleanupDependencies([primary, cleanup]);
-};
+}
 
 /**
  * Compose a failure with a close rejection whose completion may be unknown. A

@@ -215,6 +215,12 @@ export const paginateToolsList = (
   )
     return message;
   const tools = message.result.tools as readonly unknown[];
+  // A complete first page needs no catalog identity for a continuation.
+  if (
+    cursor === undefined &&
+    measureMcpResultWithinBudget(message, budget.bytes).ok
+  )
+    return message;
   const digest = toolListDigest(tools);
   let offset = 0;
   if (cursor !== undefined) {
@@ -236,7 +242,7 @@ export const paginateToolsList = (
       );
     offset = parsed.offset;
   }
-  if (offset === 0) {
+  if (cursor !== undefined && offset === 0) {
     const fits = measureMcpResultWithinBudget(message, budget.bytes);
     if (fits.ok) return message;
   }

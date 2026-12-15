@@ -160,9 +160,58 @@ describe("UTF-8 NDJSON line buffer", () => {
   );
 });
 
+it("owns unread lines and partial bytes when the consumer returns the input slab", () => {
+  const lines = new Utf8NdjsonLineBuffer(() => 128);
+  const chunk = Buffer.from("1\n2\n3");
+  const iterator = lines.pushRaw(chunk);
+  expect(iterator.next().value).toEqual(ok("1"));
+  iterator.return(undefined);
+  chunk.fill(0x39);
+  expect(texts(lines.pushRaw(Buffer.from("4\n")))).toEqual(["2", "34"]);
+});
+it("releases a large slab after early return with a short unread line", () => {
+  const lines = new Utf8NdjsonLineBuffer(() => Buffer.poolSize * 4);
+  const chunk = Buffer.alloc(Buffer.poolSize * 4, 0x61);
+  chunk.write("\nx\n", chunk.length - 3);
+  const iterator = lines.push(chunk);
+  iterator.next();
+  iterator.return(undefined);
+  expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(
+    Buffer.poolSize,
+  );
+  expect(texts(lines.push(Buffer.alloc(0)))).toEqual(["x"]);
+});
+
+it.each(["exact", "trimmed"] as const)(
+  "preserves the next frame while a malformed %s frame is yielded",
+  (mode) => {
+    const lines = new Utf8NdjsonLineBuffer(() => 128);
+    const chunk = Buffer.from([0xff, 10, 0x32, 10]);
+    const iterator =
+      mode === "exact" ? lines.pushRaw(chunk) : lines.push(chunk);
+    expect(iterator.next().value).toMatchObject({ ok: false });
+    chunk.fill(0);
+    expect(iterator.next().done).toBe(true);
+    expect(texts(lines.pushRaw(Buffer.alloc(0)))).toEqual(["2"]);
+  },
+);
+
 it("releases the backing allocation of an empty input view", () => {
   const lines = new Utf8NdjsonLineBuffer(() => 128);
   const empty = Buffer.allocUnsafeSlow(65536).subarray(0, 0);
   expect(texts(lines.push(empty))).toEqual([]);
   expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
+});
+
+it("releases a large backing store while awaiting a split character", () => {
+  const bytes = Buffer.alloc(Buffer.poolSize * 4);
+  const encoded = Buffer.from("界\n");
+  encoded.copy(bytes, 0, 0, 2);
+  const lines = new Utf8NdjsonLineBuffer(() => 4);
+  expect([...lines.push(bytes.subarray(0, 2))]).toEqual([]);
+  expect(lines.retainedTail().pendingBytes).toBe(2);
+  expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(
+    Buffer.poolSize,
+  );
+  expect(texts(lines.push(encoded.subarray(2)))).toEqual(["界"]);
 });
