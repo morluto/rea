@@ -52,6 +52,8 @@
 
 ### Fixes
 
+- Reject Mach-O build-version commands whose size disagrees with the declared tool count. [#10243](https://github.com/morluto/rea/pull/10243). Thanks @wunianze666-netizen.
+
 - Preserve captured binary stdout when a producer reuses its write buffer. [#19462](https://github.com/morluto/rea/pull/19462). Thanks @ShuaixinHuang.
 
 - Derive Windows shortcut target extensions with the recorded path's Win32 or verbatim namespace, preserving opaque ANSI path evidence and uncertainty for ambiguous drive/URI spellings. [#10280](https://github.com/morluto/rea/pull/10280). Thanks @XiaoBinGan.
