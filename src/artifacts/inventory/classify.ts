@@ -125,6 +125,7 @@ export const classifyAndHashRootForInventory = async (
     ArtifactInventoryOptions,
     | "resourceScope"
     | "signal"
+    | "environment"
     | "asarHeaderAdmission"
     | "selectedPath"
     | "expectedRootSha256"
@@ -167,6 +168,7 @@ export const classifyAndHashRootForInventory = async (
     path,
     options.resourceScope,
     options.signal,
+    options.environment,
   );
   const { handle, initial } = source;
   let outcome:
