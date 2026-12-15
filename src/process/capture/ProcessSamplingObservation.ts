@@ -138,7 +138,7 @@ export const readSamplingSource = async <T>(
       signal.aborted &&
       isProcessOwnershipInspectionCancellation(cancellation) &&
       processInspectionCancellations(cancellation).every(
-        (fact) => fact.reason === signal.reason,
+        (fact) => Object.is(fact.reason, signal.reason),
       )
     )
       return err({ kind: "cancelled", reason: signal.reason });
