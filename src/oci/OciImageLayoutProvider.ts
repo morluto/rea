@@ -5,7 +5,7 @@ import {
   bindArtifactFileCleanup,
   DirectoryArtifactReader,
   DirectoryArtifactRootFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   translateArtifactFailure,
   translateArtifactOperationFailure,
   type ArtifactResourceOwner,
@@ -121,6 +121,7 @@ const layoutFailureDialect = (
       const parameter = (
         Object.keys(OCI_IMAGE_LAYOUT_BUDGETS) as OciImageLayoutBudget[]
       ).find((name) => name === limit.name);
+      const { limit: _ignoredLimit, ...restOptions } = options ?? {};
       return parseLimitConstraint(
         OPERATION,
         limit.name === "max_entries" || limit.name === "max_descriptors"
@@ -130,9 +131,9 @@ const layoutFailureDialect = (
         {
           path: input.path,
           retryable: false,
-          ...options,
+          ...restOptions,
           ...(parameter === undefined
-            ? {}
+            ? { limit: undefined }
             : {
                 limit: {
                   ...ociImageLayoutBudgetLimit(parameter, limit.maximum),
@@ -202,8 +203,8 @@ export class OciImageLayoutProvider {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY,
       OPERATION,
     );

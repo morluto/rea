@@ -16,6 +16,7 @@ import {
   EvidenceFileError,
   EvidenceIntegrityError,
   type PublishedEvidenceFile,
+  type EvidencePublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -55,6 +56,13 @@ export const evidenceBundleExportReceipt = (
   records: bundle.records.length,
   unknowns: bundle.unknowns.length,
 });
+
+/** Preserve the write failure or return the receipt for its published file. */
+export const evidenceBundleExportResult = <Failure>(
+  bundle: EvidenceBundle,
+  written: Result<PublishedEvidenceFile, Failure>,
+): Result<EvidenceBundleExportReceipt, Failure> =>
+  written.ok ? ok(evidenceBundleExportReceipt(bundle, written.value)) : written;
 
 /** Read and validate an evidence bundle at the caller-supplied path. */
 export const readEvidenceBundle = (
@@ -204,6 +212,7 @@ export const writeEvidenceBundle = async (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
   operation = "export_evidence_bundle",
+  recovery?: EvidencePublicationRecovery,
 ): Promise<
   Result<
     { readonly path: string; readonly bytes: number },
@@ -243,5 +252,6 @@ export const writeEvidenceBundle = async (
     overwrite,
     resources,
     signal === undefined ? undefined : { signal, operation },
+    recovery,
   );
 };

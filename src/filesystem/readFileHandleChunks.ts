@@ -92,7 +92,14 @@ export const readFileHandleChunks = (
         assertActive();
         if (bytesRead === 0) return;
         position += BigInt(bytesRead);
-        yield chunk.subarray(0, bytesRead);
+        // A retained short read should not pin the full descriptor buffer.
+        if (bytesRead <= chunk.length / 2) {
+          const compact = Buffer.allocUnsafeSlow(bytesRead);
+          chunk.copy(compact, 0, 0, bytesRead);
+          yield compact;
+        } else {
+          yield chunk.subarray(0, bytesRead);
+        }
       }
     })(),
     {

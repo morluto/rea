@@ -4,7 +4,11 @@ import { expect, it, vi } from "vitest";
 
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
-import { OwnedCommandFailure, runOwnedCommand } from "./OwnedCommand.js";
+import {
+  OwnedCommandFailure,
+  OwnedCommandStdoutBytes,
+  runOwnedCommand,
+} from "./OwnedCommand.js";
 import type { ProcessCleanupResult } from "./ProcessOwnership.js";
 
 class CommandChild extends EventEmitter {
@@ -558,3 +562,14 @@ it.each([
     }
   },
 );
+
+it("retains binary stdout after the producer reuses its write buffer", async () => {
+  const output = new OwnedCommandStdoutBytes();
+  const chunk = Buffer.from([0, 255]);
+  await new Promise<void>((resolve, reject) => {
+    output.write(chunk, (error) => (error ? reject(error) : resolve()));
+  });
+  chunk.fill(42);
+  output.end(chunk);
+  expect(output.bytes.equals(Buffer.from([0, 255, 42, 42]))).toBe(true);
+});

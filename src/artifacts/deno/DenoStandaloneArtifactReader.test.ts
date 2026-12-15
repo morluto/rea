@@ -6,6 +6,7 @@ import { open } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
+import { writeMinimalElfHeader } from "../../../tests/fixtures/nativeHeaders.js";
 
 import {
   elfNote,
@@ -952,15 +953,8 @@ it("classifies repeated ELF note headers within the note ceiling's read budget",
   const phoff = headerSize;
   const noteOff = phoff + count * phent;
   const bytes = Buffer.alloc(noteOff + note.length);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = 2;
-  bytes[5] = 1;
-  bytes[6] = 1;
-  bytes.writeUInt16LE(2, 16);
-  bytes.writeUInt16LE(62, 18);
-  bytes.writeUInt32LE(1, 20);
+  writeMinimalElfHeader(bytes);
   bytes.writeBigUInt64LE(BigInt(phoff), 32);
-  bytes.writeUInt16LE(headerSize, 52);
   bytes.writeUInt16LE(phent, 54);
   bytes.writeUInt16LE(count, 56);
   bytes.writeUInt16LE(64, 58);

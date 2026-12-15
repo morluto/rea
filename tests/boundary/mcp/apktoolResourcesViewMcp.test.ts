@@ -200,6 +200,21 @@ it("ends a strings page at the view bytes and continues after it", async () => {
     byte_limited: true,
     coverage: { total: 10, next_offset: 2 },
   });
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: page.evidence_links[0],
+  };
+  for (const offset of [2, 4, 6, 8]) {
+    const next = await call("inspect_analysis_view", {
+      source,
+      view: { kind: "android-resources", facet: "strings", offset },
+    });
+    expect(next.normalized_result).toMatchObject({
+      items: [{ name: `name_${offset}` }, { name: `name_${offset + 1}` }],
+      byte_limited: offset < 8,
+      coverage: { total: 10, next_offset: offset < 8 ? offset + 2 : null },
+    });
+  }
 });
 
 it("refuses a strings view of a decode that read no strings", async () => {

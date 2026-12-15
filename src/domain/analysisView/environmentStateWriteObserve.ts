@@ -1,5 +1,8 @@
 import type { JsonValue } from "../jsonValue.js";
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import {
   succeeded,
   ownMember,
@@ -14,7 +17,6 @@ import {
   scalarText,
   type JsonObject,
   type StateEntity,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import { queryValues, replayReason } from "./environmentStateVariants.js";

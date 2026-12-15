@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { validateRepository } from "./github-api.mjs";
+import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
 import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -257,29 +257,28 @@ function normalizeStep(step) {
     typeof step.name !== "string"
   )
     throw new Error("GitHub jobs API contains a malformed job step");
-  if (step.conclusion === "skipped")
-    return {
-      name: step.name,
-      conclusion: "skipped",
-      costKey: null,
-      duration: unknownDuration("step was skipped"),
-    };
-  const cost = STEP_COSTS.find(
-    ({ pattern, names }) => names?.has(step.name) || pattern.test(step.name),
-  );
+  const skipped = step.conclusion === "skipped";
+  const cost = skipped
+    ? undefined
+    : STEP_COSTS.find(
+        ({ pattern, names }) =>
+          names?.has(step.name) || pattern.test(step.name),
+      );
   return {
     name: step.name,
-    conclusion: stringOrNull(step.conclusion),
+    conclusion: skipped ? "skipped" : stringOrNull(step.conclusion),
     costKey: cost?.key ?? null,
-    duration: duration(step.started_at, step.completed_at),
+    duration: skipped
+      ? unknownDuration("step was skipped")
+      : duration(step.started_at, step.completed_at),
   };
 }
 
 function duration(startValue, endValue) {
   if (typeof startValue !== "string" || typeof endValue !== "string")
     return unknownDuration("timestamp unavailable");
-  const start = Date.parse(startValue);
-  const end = Date.parse(endValue);
+  const start = parseGitHubTimestamp(startValue);
+  const end = parseGitHubTimestamp(endValue);
   if (!Number.isFinite(start) || !Number.isFinite(end))
     return unknownDuration("invalid timestamp");
   const milliseconds = end - start;

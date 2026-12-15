@@ -67,7 +67,7 @@ const SOURCES = [
   // Advertised before projection (input and output catalogs).
   ["^-?\\d+$", "-27"],
   ["^[^\\s\\x5b\\x5d]+$", "name:"],
-  ["^[^\\x00\\s\"']+$", "multipart/mixed"],
+  ["^[^\\x00\\s\"']+(?: +[^\\x00\\s\"']+)*$", "adb-A1 (2)._adb._tcp"],
   ["^(?:....)*$", "aZ07"],
   ["^1\\.0\\.\\d+$", "1.0.22"],
   ["^\\x2F(?:[^\\x2F\\x5C]|$)", "/example"],

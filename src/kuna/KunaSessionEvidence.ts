@@ -16,11 +16,13 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { Evidence, EvidenceLocation } from "../domain/evidence.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { PseudocodeAbsence } from "../domain/native/pseudocodeAbsence.js";
+import type { PseudocodeRepresentation } from "../domain/native/pseudocodeRepresentation.js";
 import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
 import { err, type Result } from "../domain/result.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
+import { sourceReadCleanupFailure } from "../providers/sourceReadCleanupError.js";
 import {
   ArtifactReaderFailure,
   bindArtifactFileCleanup,
@@ -40,6 +42,7 @@ export type KunaAnswerSource =
 export interface KunaAnswer {
   readonly result: JsonValue;
   readonly pseudocodeAbsence?: PseudocodeAbsence;
+  readonly pseudocodeRepresentation?: PseudocodeRepresentation;
   readonly source: KunaAnswerSource | null;
   readonly files?: readonly KunaProjectFileSpan[];
   readonly locations: readonly EvidenceLocation[];
@@ -83,6 +86,10 @@ export const kunaSessionDialect = (
 ): ProviderFailureDialect => ({
   providerId: KUNA_PROVIDER_ID,
   operation,
+  // A read that left its descriptor open reports its outcome, such as the
+  // caller's cancellation, with the cleanup this session still owns.
+  readCleanup: (read, primary) =>
+    sourceReadCleanupFailure(KUNA_PROVIDER_ID, read, primary, operation),
   unclassified: (cause, details) =>
     new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
       ...details,
@@ -152,10 +159,12 @@ export const exportUnavailable = (
     failure instanceof AnalysisTimeoutError
       ? `To retry, set kuna.project_timeout_ms above ${String(failure.timeoutMs)} ms with update_analysis_settings. It can be changed at runtime. The launch seed is REA_KUNA_PROJECT_TIMEOUT_MS. Then reopen the target so the export runs again.`
       : failure instanceof AnalysisResourceConstraintError &&
-          failure.remediationAction !== undefined
-        ? // A fixed buffer (`memory`) is no setting, so a restart cannot help.
-          `${failure.remediationAction.replace(/\.?$/u, ".")}${failure.resource === "memory" ? "" : ` ${restart}`}`
-        : "To retry, resolve the reported failure, then reopen the target.";
+          failure.fixedAllowance !== undefined
+        ? exported.remediation.action
+        : failure instanceof AnalysisResourceConstraintError &&
+            failure.remediationAction !== undefined
+          ? `${failure.remediationAction.replace(/\.?$/u, ".")}${failure.resource === "memory" ? "" : ` ${restart}`}`
+          : "To retry, resolve the reported failure, then reopen the target.";
   const userMessage = exportUnavailableMessage(operation, reason, next);
   const siblingReasons = Object.freeze(
     Object.fromEntries(
@@ -263,10 +272,14 @@ export const buildKunaExecution = (
       ...(answer.pseudocodeAbsence === undefined
         ? {}
         : { pseudocodeAbsence: answer.pseudocodeAbsence }),
+      ...(answer.pseudocodeRepresentation === undefined
+        ? {}
+        : { pseudocodeRepresentation: answer.pseudocodeRepresentation }),
       // Kuna's identity is in the analysis profile; the raw result records
       // only where file-backed text came from.
       ...(source === null &&
       answer.pseudocodeAbsence === undefined &&
+      answer.pseudocodeRepresentation === undefined &&
       answer.referenceSource === undefined &&
       answer.stringSource === undefined
         ? {}
@@ -275,6 +288,11 @@ export const buildKunaExecution = (
               ...(answer.pseudocodeAbsence === undefined
                 ? {}
                 : { pseudocode_absence: answer.pseudocodeAbsence }),
+              ...(answer.pseudocodeRepresentation === undefined
+                ? {}
+                : {
+                    pseudocode_representation: answer.pseudocodeRepresentation,
+                  }),
               ...(source === null
                 ? {}
                 : {

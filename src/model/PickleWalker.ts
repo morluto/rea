@@ -9,7 +9,7 @@ import { Budget } from "../domain/budget.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { decodeStrictUtf8, isStrictUtf8 } from "../domain/strictUtf8.js";
 import { byteToHex } from "../kernel/byteToHex.js";
-import { MODEL_FORMAT } from "./ModelFormat.js";
+import { MODEL_FORMAT, ModelReportBudget } from "./ModelFormat.js";
 
 /**
  * A static model of the values a pickle stream would build. Nothing here is
@@ -25,7 +25,7 @@ export type PickleNode =
       readonly kind: "str";
       /** Display text; Python surrogate code points may pair into one astral character here. */
       readonly value: string;
-      /** Set when `value` holds Python surrogate code points: their exact sequence, for key equality. */
+      /** Exact Python key identity when display text alone loses string provenance. */
       readonly identity?: string;
     }
   | { readonly kind: "bytes"; readonly length: number }
@@ -45,10 +45,22 @@ export interface PickleCall {
   readonly kind: "call";
   readonly callable: PickleNode;
   readonly args: PickleNode;
+  /** A statically recognized OrderedDict constructor; entries include its initial pairs. */
+  readonly mapping: boolean;
   readonly offset: number;
   readonly items: PickleNode[];
   readonly entries: [PickleNode, PickleNode][];
   readonly states: PickleNode[];
+}
+
+interface OrderedDictState {
+  checked: number;
+  built: number;
+  invalid: boolean;
+  readonly mapping: {
+    readonly kind: "dict";
+    readonly entries: [PickleNode, PickleNode][];
+  };
 }
 
 export interface PickleReference {
@@ -74,7 +86,10 @@ export interface PickleStreamSite {
 export class PickleWork {
   readonly opcodes: Budget;
   readonly memo: Budget;
-  constructor(readonly budgets: PickleBudgets) {
+  constructor(
+    readonly budgets: PickleBudgets,
+    readonly reportBudget = new ModelReportBudget(),
+  ) {
     this.opcodes = new Budget(budgets.max_pickle_opcodes);
     this.memo = new Budget(budgets.max_pickle_memo_entries);
   }
@@ -223,6 +238,8 @@ export class PickleWalker {
   readonly #memo = new Map<number, PickleNode>();
   /** Entry positions by key identity, for keys whose equality the stream states exactly. */
   readonly #entryKeys = new WeakMap<object, Map<string, number>>();
+  readonly #orderedPairs = new WeakMap<PickleNode, OrderedDictState>();
+  readonly #pairOwners = new WeakMap<PickleNode, Set<OrderedDictState>>();
   #buffer: Buffer = Buffer.alloc(0);
   #reader = new BinaryReader(this.#buffer, true, MODEL_FORMAT);
   #end = 0;
@@ -361,6 +378,13 @@ export class PickleWalker {
     if (decoded === undefined)
       throw this.malformed(`Pickle ${what} is not valid UTF-8`);
     return { kind: "str", ...decoded };
+  }
+
+  #legacyString(value: string): PickleNode {
+    // Python 2's default ASCII coercion does not equate non-ASCII bytes with Unicode.
+    return /[^\x00-\x7f]/u.test(value)
+      ? { kind: "str", value, identity: `b${value}` }
+      : { kind: "str", value };
   }
 
   /** Protocol 0 UNICODE: raw-unicode-escape, where only an odd backslash run before u or U escapes. */
@@ -531,26 +555,105 @@ export class PickleWalker {
 
   #call(opcode: string, callable: PickleNode, args: PickleNode): PickleCall {
     this.#reference(opcode, callable);
-    return {
+    const orderedDict = calleeName(callable) === "collections.OrderedDict";
+    const pairs =
+      orderedDict &&
+      opcode === "REDUCE" &&
+      args.kind === "tuple" &&
+      args.items.length === 1
+        ? this.#constructorEntries(args.items[0]!)
+        : undefined;
+    const mapping =
+      orderedDict &&
+      args.kind === "tuple" &&
+      (args.items.length === 0 || pairs !== undefined);
+    const call: PickleCall = {
       kind: "call",
       callable,
       args,
+      mapping,
       offset: this.#at(this.#opcodeStart),
       items: [],
       entries: [],
       states: [],
     };
+    // Capture constructor entries now, before later opcodes can mutate the argument lists.
+    if (pairs !== undefined) {
+      for (const pair of pairs) {
+        this.#entries(call, pair, opcode, true);
+      }
+    }
+    return call;
+  }
+
+  #constructorEntries(
+    node: PickleNode,
+  ): [PickleNode, PickleNode][] | undefined {
+    if (node.kind !== "list") return undefined;
+    let state = this.#orderedPairs.get(node);
+    if (state === undefined) {
+      this.work.reportBudget.charge(64);
+      state = {
+        checked: 0,
+        built: 0,
+        invalid: false,
+        mapping: { kind: "dict", entries: [] },
+      };
+      this.#orderedPairs.set(node, state);
+    }
+    if (state.invalid) return undefined;
+    while (state.checked < node.items.length) {
+      const pair = node.items[state.checked]!;
+      if (
+        (pair.kind !== "list" && pair.kind !== "tuple") ||
+        pair.items.length !== 2 ||
+        (pair.items[0]?.kind !== "str" && exactInt(pair.items[0]) === undefined)
+      ) {
+        return undefined;
+      }
+      if (pair.kind === "list") {
+        let owners = this.#pairOwners.get(pair);
+        if (owners === undefined) {
+          owners = new Set();
+          this.#pairOwners.set(pair, owners);
+        }
+        if (!owners.has(state)) {
+          this.work.reportBudget.charge(64);
+          owners.add(state);
+        }
+      }
+      state.checked++;
+    }
+    // Previously checked mutable pairs invalidate their owners in #items.
+    const pairs = node.items as (PickleNode & {
+      readonly items: PickleNode[];
+    })[];
+    while (state.built < pairs.length) {
+      this.#entries(state.mapping, pairs[state.built]!.items, "REDUCE", true);
+      state.built++;
+    }
+    return state.mapping.entries;
   }
 
   #items(target: PickleNode, items: PickleNode[], opcode: string): void {
     // A loop, not a spread: one APPENDS may carry more values than a call accepts.
-    if (target.kind === "list" || target.kind === "call")
+    if (target.kind === "list" || target.kind === "call") {
       for (const item of items) target.items.push(item);
-    else
+      if (items.length > 0) {
+        for (const state of this.#pairOwners.get(target) ?? [])
+          state.invalid = true;
+        this.#pairOwners.delete(target);
+      }
+    } else
       throw this.malformed(`Pickle ${opcode} target is not a list or object`);
   }
 
-  #entries(target: PickleNode, items: PickleNode[], opcode: string): void {
+  #entries(
+    target: PickleNode,
+    items: PickleNode[],
+    opcode: string,
+    chargeNew = false,
+  ): void {
     if (items.length % 2 !== 0)
       throw this.malformed(`Pickle ${opcode} has an unpaired key`);
     if (target.kind !== "dict" && target.kind !== "call")
@@ -572,6 +675,7 @@ export class PickleWalker {
       if (existing !== undefined)
         target.entries[existing] = [target.entries[existing]![0], entry[1]];
       else {
+        if (chargeNew) this.work.reportBudget.charge(128);
         if (identity !== undefined) keys.set(identity, target.entries.length);
         target.entries.push(entry);
       }
@@ -708,24 +812,17 @@ export class PickleWalker {
       case 0x89:
         return push({ kind: "bool", value: false });
       case 0x53:
-        return push({
-          kind: "str",
-          value: this.#quoted(this.#line()),
-        });
+        return push(this.#legacyString(this.#quoted(this.#line())));
       case 0x54: {
         const length = this.#reader.i32(this.#need(4));
         if (length < 0)
           throw this.malformed("Pickle BINSTRING length is negative");
-        return push({
-          kind: "str",
-          value: this.#bytes(length).toString("latin1"),
-        });
+        return push(this.#legacyString(this.#bytes(length).toString("latin1")));
       }
       case 0x55:
-        return push({
-          kind: "str",
-          value: this.#bytes(this.#u8()).toString("latin1"),
-        });
+        return push(
+          this.#legacyString(this.#bytes(this.#u8()).toString("latin1")),
+        );
       case 0x56:
         return push(this.#rawUnicode(this.#line()));
       case 0x58:
@@ -928,6 +1025,9 @@ export class PickleWalker {
             kind: "call",
             callable: cls,
             args: { kind: "tuple", items },
+            mapping:
+              calleeName(cls) === "collections.OrderedDict" &&
+              items.length === 0,
             offset: this.#at(this.#opcodeStart),
             items: [],
             entries: [],
