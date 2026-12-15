@@ -1,0 +1,6 @@
+self-hosted-runner:
+  labels:
+    - hoppar
+    - hopper
+    - reideroma
+    - ghidra-14-6-5
