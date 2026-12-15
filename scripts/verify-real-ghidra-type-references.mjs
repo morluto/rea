@@ -553,6 +553,80 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
   }
   await call("close_binary");
   assert.equal(await sha256File(target), digest);
+  // Discovery adds callers of signature users. A caller in an ELF -fPIC
+  // shared library reaches its typed callee through a PLT thunk, which
+  // getCallingFunctions omits; discovery must still examine it.
+  const thunkSource = join(root, "thunk-members.c"),
+    thunkTarget = join(root, "libthunk-members.so");
+  await writeFile(
+    thunkSource,
+    `struct ThunkTyped { unsigned value; };
+struct ThunkTyped rea_thunk_typed = { 5 };
+__attribute__((noinline, visibility("default"))) unsigned rea_thunk_typed_leaf(struct ThunkTyped *p) { return p->value + 1; }
+__attribute__((noinline, visibility("default"))) unsigned rea_thunk_untyped_caller(void *p) { return rea_thunk_typed_leaf(p) + 2; }
+`,
+  );
+  await commands.exec(
+    "cc",
+    [
+      "-shared",
+      "-fPIC",
+      "-O0",
+      "-g",
+      "-fno-inline",
+      thunkSource,
+      "-o",
+      thunkTarget,
+    ],
+    { timeout: 120000, maxBuffer: 16777216 },
+  );
+  const thunkDigest = await sha256File(thunkTarget);
+  await call("open_binary", { path: thunkTarget, provider_id: "ghidra" });
+  const thunkProcedures = await call("list_procedures");
+  const thunkNamed = (name) =>
+    thunkProcedures.filter(({ value }) => value === name);
+  const typedLeaf = thunkNamed("rea_thunk_typed_leaf").find(
+    ({ procedure }) => !procedure.thunk && !procedure.external,
+  );
+  const typedLeafThunk = thunkNamed("rea_thunk_typed_leaf").find(
+    ({ procedure }) =>
+      procedure.thunk && procedure.thunk_target === typedLeaf?.address,
+  );
+  assert.ok(
+    typedLeaf && typedLeafThunk,
+    `The fixture has no PLT thunk for its typed leaf; the compiler may have bound the call directly: ${JSON.stringify(thunkNamed("rea_thunk_typed_leaf"))}`,
+  );
+  const thunkNames = await call("list_names");
+  const thunkTyped = thunkNames.find((row) => row.value === "rea_thunk_typed");
+  assert.ok(thunkTyped, "Missing fixture symbol rea_thunk_typed");
+  const thunkType = await call("inspect_native_data_type", {
+    address: thunkTyped.address,
+  });
+  const thunkWithoutDiscovery = await call("find_native_type_references", {
+    type: thunkType.id,
+    field: "value",
+  });
+  assert.equal(
+    thunkWithoutDiscovery.coverage.candidate_functions,
+    1,
+    "only the typed leaf's signature uses the type",
+  );
+  const thunkWithDiscovery = await call("find_native_type_references", {
+    type: thunkType.id,
+    field: "value",
+    discover_types: true,
+  });
+  assert.equal(
+    thunkWithDiscovery.coverage.candidate_functions,
+    2,
+    "discovery examines the caller that reaches the typed leaf through its PLT thunk",
+  );
+  assert.equal(thunkWithDiscovery.coverage.functions_examined, 2);
+  assert.equal(thunkWithDiscovery.coverage.functions_failed, 0);
+  assert.equal(thunkWithDiscovery.coverage.functions_skipped_budget, 0);
+  await call("close_binary");
+  assert.equal(await sha256File(thunkTarget), thunkDigest);
+  report.thunkCallerDiscovery = true;
   await owner.close();
   assert.deepEqual(await readdir(env.TMPDIR), []);
   const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));

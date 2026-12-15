@@ -2394,7 +2394,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 TreeSet<Function> discovered = new TreeSet<>(Comparator.comparing(Function::getEntryPoint));
                 for (Function function : progress.signatureFunctions) {
                     monitor.checkCancelled();
-                    for (Function caller : function.getCallingFunctions(monitor))
+                    for (Function caller : callingFunctions(function))
                         if (!caller.isThunk() && !caller.isExternal()) discovered.add(caller);
                 }
                 for (TypeReferenceRow row : progress.rows.values()) {

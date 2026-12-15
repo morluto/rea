@@ -239,7 +239,8 @@ Run `npm run verify:ghidra:type-references` for real-Ghidra member, typed-data,
 budget and paging controls over a self-built fixture.
 
 Candidate functions are those whose applied signature or variables use the
-type. `discover_types: true` adds their callers and functions that hold typed
+type. `discover_types: true` adds their callers, including callers that reach
+them through a thunk such as an ELF PLT entry, and functions that hold typed
 data of the type, the same lineage Ghidra's own data type reference finder
 decompiles. `max_functions` (default 64, at most 1024) bounds decompilation;
 candidates past it are counted in `coverage.functions_skipped_budget`, failed
