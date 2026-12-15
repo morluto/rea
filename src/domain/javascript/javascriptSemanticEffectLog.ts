@@ -36,6 +36,7 @@ import {
   semanticDefiniteEffectPrecedesReference,
   semanticEffectTiming,
   semanticBindingEffectFollowsRead,
+  semanticBindingPrecedesInvocation,
   semanticReadPrecedesEffectWithinActivation,
   semanticTopLevelEffectFollowsCapture,
 } from "./javascriptSemanticMutationInitializers.js";
@@ -1299,18 +1300,45 @@ export const applySemanticBindingReferenceEffects = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
   capturePoint: t.Node | undefined,
+  beforeInvocation?: t.CallExpression | t.OptionalCallExpression,
 ): JavaScriptSemanticValue => {
+  const beforeCall =
+    beforeInvocation !== undefined &&
+    semanticBindingPrecedesInvocation(
+      binding,
+      beforeInvocation,
+      state.parentsByNode,
+    );
   let projected = invalidateSemanticMutationPaths(
     value,
     binding.memberWrites
       .filter(({ node }) =>
-        observesCapturedWrite(binding, capturePoint, node, state),
+        beforeCall && node !== undefined
+          ? !semanticBindingEffectFollowsRead(
+              binding,
+              beforeInvocation!,
+              node,
+              state.parentsByNode,
+            )
+          : observesCapturedWrite(binding, capturePoint, node, state),
       )
       .map(({ path }) => path),
   );
   for (const escape of binding.escapedPaths) {
     // Escapes only invalidate object references; other lattice values survive.
     if (projected.status !== "object" && projected.status !== "array") break;
+    if (
+      beforeCall &&
+      (escape.node === beforeInvocation ||
+        (escape.node !== undefined &&
+          semanticBindingEffectFollowsRead(
+            binding,
+            beforeInvocation!,
+            escape.node,
+            state.parentsByNode,
+          )))
+    )
+      continue;
     if (
       !observesCapturedEscape(
         binding,
@@ -1406,6 +1434,7 @@ const visitSemanticReferenceEffectsAtSite = (
   referenceNode: t.Node,
   visit: (
     effect: JavaScriptSemanticReferenceEffectsAtSite["effects"][number],
+    node: t.Node | undefined,
   ) => boolean,
   requestedPath?: JavaScriptSemanticPropertyPath,
   effectTiming: typeof semanticEffectTiming = semanticEffectTiming,
@@ -1436,11 +1465,14 @@ const visitSemanticReferenceEffectsAtSite = (
   ): boolean => {
     if (effectPath !== undefined && !semanticPathsOverlap(path, effectPath))
       return true;
-    return visit({
-      kind,
-      ...(effectPath === undefined ? {} : { path: effectPath }),
-      timing: effectTiming(site, node, state),
-    });
+    return visit(
+      {
+        kind,
+        ...(effectPath === undefined ? {} : { path: effectPath }),
+        timing: effectTiming(site, node, state),
+      },
+      node,
+    );
   };
   if (binding !== undefined) {
     for (const { kind, node } of semanticOpaqueReferenceEffects(binding, state))
@@ -1494,6 +1526,43 @@ export const semanticReferenceEffectsMayHaveChanged = (
       return !changed;
     },
     propertyPath,
+  );
+  return metadata.resolution !== "resolved" || changed;
+};
+
+/**
+ * Whether the effects on a resolved reference may have changed the object by
+ * `site`, other than those inside `declaration`, the expression that created
+ * it. Unindexed member facts cannot rule out a change.
+ */
+export const semanticReferenceChangedSinceDeclaration = (
+  state: JavaScriptSemanticAnalysisState,
+  ambientPaths: SemanticAmbientRootPaths,
+  site: t.Node,
+  referenceNode: t.Node,
+  declaration: t.Node,
+): boolean => {
+  if (!state.memberMutationFactsComplete) return true;
+  const inDeclaration = (node: t.Node | undefined): boolean => {
+    for (
+      let current = node;
+      current !== undefined;
+      current = state.parentsByNode.get(current)
+    )
+      if (current === declaration) return true;
+    return false;
+  };
+  let changed = false;
+  const metadata = visitSemanticReferenceEffectsAtSite(
+    state,
+    ambientPaths,
+    site,
+    referenceNode,
+    (effect, node) => {
+      if (inDeclaration(node)) return true;
+      changed = effect.timing !== "after";
+      return !changed;
+    },
   );
   return metadata.resolution !== "resolved" || changed;
 };

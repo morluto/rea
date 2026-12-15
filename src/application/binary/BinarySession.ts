@@ -1040,6 +1040,7 @@ export class BinarySession
           this.fileResources,
           options.signal,
           "reset_investigation",
+          { operation: "reset_investigation" },
         );
         if (!written.ok) return written;
         saved = evidenceBundleExportReceipt(bundle, written.value);

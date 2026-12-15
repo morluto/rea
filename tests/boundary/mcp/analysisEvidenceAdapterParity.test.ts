@@ -24,9 +24,15 @@ import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolCont
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { ok } from "../../../src/domain/result.js";
+import { mixedAndroidSparseImage } from "../../../src/domain/firmware/androidSparseImage.fixture.js";
 import { sampleAndroidVbmeta } from "../../../src/domain/firmware/androidVbmeta.fixture.js";
+import { twoVolumeUbiImage } from "../../../src/domain/firmware/ubiImage.fixture.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
+import {
+  sampleAndroidDtboV0,
+  sampleAndroidDtboV1Mixed,
+} from "../../fixtures/androidDtbo.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
 import {
@@ -35,6 +41,7 @@ import {
 } from "../../fixtures/minimalContractResult.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { buildMultiPayload, buildUImage } from "../../fixtures/uimage.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
@@ -50,7 +57,8 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
  *
  * Simulated providers use authored results where the JSON Schema cannot
  * express the complete runtime contract. Archive cases use the production
- * artifact readers over ZIP and standalone vbmeta fixtures.
+ * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage and UBI
+ * fixtures.
  */
 
 /** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
@@ -523,18 +531,46 @@ it("covers every recorded difference with an operation the CLI runs", () => {
     expect(names, name).toContain(name);
 });
 
+const fixtureImages = {
+  macho: () => minimalMachoImage(64),
+  vbmeta: sampleAndroidVbmeta,
+  "android-sparse": mixedAndroidSparseImage,
+  "ubi-image": twoVolumeUbiImage,
+  uimage: () =>
+    buildUImage({
+      arch: 22,
+      os: 14,
+      type: 4,
+      name: "multi-test",
+      payload: buildMultiPayload([
+        Buffer.from("first-part"),
+        Buffer.from("second-part"),
+      ]),
+    }),
+  "dtbo-v0": () => sampleAndroidDtboV0().image,
+  "dtbo-v1": () => sampleAndroidDtboV1Mixed().image,
+};
+
 type ParityCase = readonly [
   string,
   (typeof OPERATIONS)[number],
-  "zip" | "vbmeta" | "macho",
+  "zip" | keyof typeof fixtureImages,
 ];
 const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
   const name = operation.contract.name;
-  if (name === "inspect_artifact" || name === "extract_artifact")
-    return [
+  if (name === "inspect_artifact" || name === "extract_artifact") {
+    const cases: ParityCase[] = [
       [name, operation, "zip"],
       [`${name} (vbmeta)`, operation, "vbmeta"],
-    ] as const;
+      [`${name} (android-sparse)`, operation, "android-sparse"],
+      [`${name} (ubi-image)`, operation, "ubi-image"],
+      [`${name} (uimage)`, operation, "uimage"],
+      [`${name} (dtbo-v0)`, operation, "dtbo-v0"],
+    ];
+    if (name === "inspect_artifact")
+      cases.push([`${name} (dtbo-v1)`, operation, "dtbo-v1"]);
+    return cases;
+  }
   return [[name, operation, "macho"]] as const;
 });
 
@@ -549,11 +585,7 @@ mcpTest.for(parityCases)(
     const path = join(directory, "fixture");
     const realArtifact = carrier !== "macho";
     if (carrier === "zip") await writeOrderedZip(path, ["member.txt"]);
-    else
-      await writeFile(
-        path,
-        carrier === "vbmeta" ? sampleAndroidVbmeta() : minimalMachoImage(64),
-      );
+    else await writeFile(path, fixtureImages[carrier]());
     // Both adapters select the same file through the same noncanonical spelling.
     const target = `${directory}/./fixture`;
     const input = {

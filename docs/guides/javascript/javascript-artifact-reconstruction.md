@@ -755,7 +755,16 @@ export written through such an alias do not see that write. Recovered Electron
 paths retain source ranges, module identities, literal channels and branch
 conditions as static candidates. A channel the IPC call site itself
 determines, such as a local constant, resolves that call's observation rather
-than adding a second one. A channel or registration handler supplied through
+than adding a second one. A member of a compiled TypeScript enum counts as such
+a constant when the binding's only definition is the enum initializer that tsc,
+Babel or esbuild emits: one function call that assigns string or number
+literals to fixed keys of a fresh object. Any other write to the enum or
+through an alias of it, a call that receives the enum before the read or at an
+unordered point such as a closure body, a computed key or value, or a read
+before that call keeps the member unknown. So does an `export enum` compiled
+to CommonJS: its initializer stores the object on an export receiver, where a
+setter could change the members.
+A channel or registration handler supplied through
 a wrapper argument is a candidate beside the call's own unresolved
 observation, because callers outside the traced paths may pass other values.
 A member that a function writes, deletes or redefines through a parameter
@@ -891,11 +900,12 @@ symbol verification remains a separate deep-analysis claim.
 
 Exact endpoint values preserve useful local diagnostics, including query values
 and fragments, while removing URL username/password credentials when the value
-parses as a URL. When a recognized request target cannot be resolved exactly,
-the endpoint's partial resolution retains the original source expression with
-its call-site provenance. This does not establish that the request executed.
-Artifact paths, digests, parse locations, and analysis metadata remain
-actionable because REA is local-only.
+parses as a URL, including a scheme-relative `//user:password@host/path` that a
+page resolves against its own base URL. REA preserves the written authority and port. When it cannot remove userinfo without guessing the endpoint, it reports that reference as unresolved. When a recognized request target cannot
+be resolved exactly, the endpoint's partial resolution retains the original
+source expression with its call-site provenance. This does not establish that
+the request executed. Artifact paths, digests, parse locations, and analysis
+metadata remain actionable because REA is local-only.
 
 ## Safety boundary
 
