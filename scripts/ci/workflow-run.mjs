@@ -5,8 +5,9 @@ export const isGitHubId = (value) =>
 
 /** Check the caller's age window against the original GitHub creation time. */
 export function isRecent(createdAt, now, maxAgeMs) {
+  if (typeof createdAt !== "string") return false;
   const age = now - Date.parse(createdAt);
-  return typeof createdAt === "string" && age >= 0 && age < maxAgeMs;
+  return age >= 0 && age < maxAgeMs;
 }
 
 /** Keep the API path as evidence and parse its optional ref at the boundary. */

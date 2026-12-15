@@ -5,7 +5,7 @@ import type { LinuxPackageFamily } from "./HopperReleaseFeed.js";
 import {
   hopperSetupSupport,
   linuxHopperInstallDisclosure,
-  type LinuxDistribution,
+  type HopperSetupSupport,
 } from "./LinuxHopper.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
 import { macHopperUserApplicationPath } from "../hopperPaths/MacHopperPaths.js";
@@ -28,22 +28,11 @@ import type { DoctorReport } from "./Doctor.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
 
-/**
- * Whether automated Hopper installation can run on this host, and why not.
- * `unknown`: the host meets REA's own prerequisites, but the selected release
- * declares its minimum macOS version only in metadata the installer reads
- * after approval, so planning cannot claim the release supports this host.
- */
-export type HopperInstallEligibility =
-  | { readonly supported: true }
-  | { readonly supported: "unknown" }
-  | { readonly supported: false; readonly remediation: string };
-
 /** Read-only setup facts shared by client selection and preflight. */
 export interface SetupDiscovery {
   readonly initialDoctor: Awaited<ReturnType<SetupHost["doctor"]>>;
   readonly installHopper: boolean;
-  readonly hopperInstall: HopperInstallEligibility;
+  readonly hopperInstall: HopperSetupSupport;
   readonly clients: readonly SetupClient[];
   readonly detectedClientIds: readonly string[];
   readonly defaultClientIds: readonly string[];
@@ -76,8 +65,8 @@ export const discoverSetupState = async (input: {
     input.host.platform === "linux"
       ? await input.host.linuxDistribution()
       : undefined;
-  const hopperInstall = hopperInstallEligibility(
-    input.host.platform,
+  const hopperInstall = hopperSetupSupport(
+    input.host,
     input.host.platform === "darwin"
       ? await input.host.macosVersion()
       : undefined,
@@ -440,24 +429,6 @@ export const hopperInstallRefusal = (
   discovery.installHopper && discovery.hopperInstall.supported === false
     ? discovery.hopperInstall.remediation
     : undefined;
-
-/**
- * The setup-planning view of the shared Hopper install decision. Discovery
- * already read the platform facts; this collapses the macOS release-minimum
- * check into the `unknown` state setup planning carries.
- */
-const hopperInstallEligibility = (
-  platform: NodeJS.Platform,
-  macosVersion: string | undefined,
-  linuxDistribution: LinuxDistribution | undefined,
-): HopperInstallEligibility => {
-  const support = hopperSetupSupport(platform, macosVersion, linuxDistribution);
-  return support.supported === "unknown"
-    ? { supported: "unknown" }
-    : support.supported === true
-      ? { supported: true }
-      : { supported: false, remediation: support.remediation };
-};
 
 const clientConfigurationDetail = (
   client: SetupClient,

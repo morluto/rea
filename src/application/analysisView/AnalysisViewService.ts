@@ -219,10 +219,27 @@ const inspectFileView = async (
   budgetBytes: number,
   options: EvidenceFileReadOptions,
 ): Promise<Result<Evidence, AnalysisError>> => {
+  // A selected summary's parent may sit in the same bundle without being
+  // retained, so resolve it while the file's records are still in scope.
   const loaded = await readEvidenceFileSource(
     input.source.path,
     options,
     input.source.evidence_id,
+    {
+      operation: INSPECT_ANALYSIS_VIEW_OPERATION,
+      path: ["source"],
+      resolveSelected: (selected, records) => {
+        if (input.view.kind === "evidence-json") return ok(selected);
+        const parent = resolveSummaryParent(
+          selected,
+          isRetainedViewOperation,
+          (evidenceId) => records(evidenceId) ?? lookup?.(evidenceId),
+        );
+        if (!parent.ok)
+          parent.error.retainDiagnostics({ input_path: ["source"] });
+        return parent;
+      },
+    },
   );
   // Authentication and projection are synchronous; dispatch queued callbacks and
   // the signal notifications they enqueue before accepting either result.

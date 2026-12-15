@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import {
   succeeded,
   ownMember,
@@ -9,7 +10,6 @@ import {
   type JsonObject,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import type {

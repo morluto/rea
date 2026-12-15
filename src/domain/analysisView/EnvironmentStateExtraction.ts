@@ -1,5 +1,9 @@
 import { appendToMapList } from "../appendToMapList.js";
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+  type StateTimeline,
+} from "../environment/StateRecordChronology.js";
 import { jsonByteLength } from "../jsonSerialization.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
@@ -41,8 +45,6 @@ import {
   requestJson,
   type StateDocument,
   type StateEntity,
-  type StateRecordFacts,
-  type StateTimeline,
   type StateToolFacts,
   type StateType,
   type StateView,
