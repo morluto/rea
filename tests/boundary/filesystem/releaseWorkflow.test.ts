@@ -8,6 +8,10 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  conditionValue,
+  stepConditionValue,
+} from "../../support/workflowSteps.js";
 
 const execFileAsync = promisify(execFile);
 const stepSchema = z.object({
@@ -394,63 +398,90 @@ it("keeps frozen candidate preparation and publication explicit", async () => {
 });
 
 it.skipIf(process.platform === "win32").each([
-  { phase: "prepare", customToken: "" },
-  { phase: "publish", customToken: "" },
-  { phase: "prepare", customToken: "fixture-custom-token" },
-  { phase: "publish", customToken: "fixture-custom-token" },
+  { phase: "prepare", customToken: "", moved: true },
+  { phase: "prepare", customToken: "fixture-custom-token", moved: false },
+  { phase: "publish", customToken: "", moved: false },
+  { phase: "publish", customToken: "fixture-custom-token", moved: false },
+  { phase: "publish", customToken: "", moved: true },
 ])(
-  "accepts $phase with optional custom credentials: $customToken",
-  async ({ phase, customToken }) => {
-    const workflow = await readReleaseWorkflow();
-    const steps = workflow.jobs["release-please"].steps;
-    const commands = steps
-      .filter((step) =>
-        [
-          "Validate release selection",
-          "Resolve release branch tip",
-          "Require the publish dispatch to match the branch tip",
-        ].includes(step.name ?? ""),
-      )
-      .filter(
-        (step) =>
-          step.if === undefined ||
-          (phase === "publish" && step.if === "inputs.phase == 'publish'"),
-      )
-      .map((step) => z.string().parse(step.run));
-    const directory = await createTestTempDirectory("rea-release-credential-");
+  "checks the $phase dispatch against the branch tip (moved=$moved, token='$customToken')",
+  async ({ phase, customToken, moved }) => {
+    const dispatchSha = "1".repeat(40);
+    const tip = moved ? "2".repeat(40) : dispatchSha;
+    const steps = (await readReleaseWorkflow()).jobs["release-please"].steps;
+    const names = [
+      "Validate release selection",
+      "Resolve release branch tip",
+      "Require the publish dispatch to match the branch tip",
+    ];
+    const preflight = steps.filter((step) => names.includes(step.name ?? ""));
+    expect(preflight.map((step) => step.name)).toEqual(names);
+    const [, resolver, compare] = preflight;
+    const directory = await createTestTempDirectory("rea-release-dispatch-");
     const output = join(directory, "github-output");
+    const branch = "release/5.0.0";
     await writeFile(
       join(directory, "gh"),
-      '#!/bin/sh\nprintf "%s\\n" "$GITHUB_SHA"\n',
+      `#!/bin/sh
+[ "$1" = api ] && [ -n "$GH_TOKEN" ] || exit 1
+printf '%s\\n' "$@" > gh-args
+printf '%s\\n' '${tip}'
+`,
       { mode: 0o755 },
     );
-    await expect(
-      execFileAsync(
+    const resolved: Record<string, { outputs: { sha: string } }> = {};
+    const context = {
+      inputs: { phase, release_branch: branch },
+      github: { sha: dispatchSha, token: "fixture-built-in-token" },
+      steps: resolved,
+    };
+    for (const step of preflight) {
+      const enabled = stepConditionValue(step.if ?? "true", context);
+      expect(enabled, step.name).toBe(step !== compare || phase === "publish");
+      if (!enabled) continue;
+      expect(step["continue-on-error"] ?? false).toBe(false);
+      const env: NodeJS.ProcessEnv = {
+        HOME: directory,
+        PATH: `${directory}${delimiter}${process.env.PATH ?? ""}`,
+        RELEASE_PLEASE_TOKEN: customToken,
+        GITHUB_REF:
+          phase === "prepare" ? "refs/heads/main" : `refs/heads/${branch}`,
+        GITHUB_REPOSITORY: "fixture/rea",
+        GITHUB_SHA: dispatchSha,
+        GITHUB_OUTPUT: output,
+      };
+      for (const [key, raw] of Object.entries(step.env ?? {})) {
+        const value = z.string().parse(raw);
+        env[key] = value.startsWith("${{")
+          ? z.string().parse(conditionValue(value, context))
+          : value;
+      }
+      const result = execFileAsync(
         "bash",
-        ["-e", "-o", "pipefail", "-c", commands.join("\n")],
-        {
-          env: {
-            ...process.env,
-            PATH: `${directory}${delimiter}${process.env.PATH ?? ""}`,
-            RELEASE_PLEASE_TOKEN: customToken,
-            GH_TOKEN: customToken || "fixture-built-in-token",
-            RELEASE_PHASE: phase,
-            RELEASE_BRANCH: "release/5.0.0",
-            GITHUB_REF:
-              phase === "prepare"
-                ? "refs/heads/main"
-                : "refs/heads/release/5.0.0",
-            GITHUB_REPOSITORY: "fixture/fixture",
-            GITHUB_SHA: "1111111111111111111111111111111111111111",
-            BRANCH_SHA: "1111111111111111111111111111111111111111",
-            GITHUB_OUTPUT: output,
-          },
-        },
-      ),
-    ).resolves.toMatchObject({ stderr: "" });
-    expect(await readFile(output, "utf8")).toBe(
-      "sha=1111111111111111111111111111111111111111\n",
-    );
+        ["-e", "-o", "pipefail", "-c", z.string().parse(step.run)],
+        { cwd: directory, env },
+      );
+      if (step === compare && moved) {
+        await expect(result).rejects.toMatchObject({
+          code: 1,
+          stderr: expect.stringContaining(
+            "refusing to create a release for a moved source",
+          ),
+        });
+      } else {
+        await expect(result).resolves.toMatchObject({ stderr: "" });
+      }
+      if (step === resolver) {
+        const args = await readFile(join(directory, "gh-args"), "utf8");
+        expect(args.split("\n")).toContain(
+          `repos/fixture/rea/git/ref/heads/${branch}`,
+        );
+        const emitted = await readFile(output, "utf8");
+        const sha = z.string().parse(/^sha=(.+)\n$/u.exec(emitted)?.[1]);
+        expect(sha).toBe(tip);
+        resolved[z.string().parse(step.id)] = { outputs: { sha } };
+      }
+    }
   },
 );
 
@@ -767,13 +798,11 @@ it.skipIf(process.platform === "win32").each([
 );
 
 it.skipIf(process.platform === "win32")(
-  "checks the checkpoint locally and resolves the branch tip separately",
+  "checks the checkpoint locally for stable and prerelease branches",
   async () => {
     const workflow = await readReleaseWorkflow();
     const validate = releaseStepCommand(workflow, "Validate release selection");
     expect(validate).not.toMatch(/\bgh\b/u);
-    const resolve = releaseStepCommand(workflow, "Resolve release branch tip");
-    expect(resolve).toContain("gh api");
     for (const releaseBranch of ["release/5.0.0", "release/5.0.0-rc.1"]) {
       await expect(
         execFileAsync("bash", ["-e", "-o", "pipefail", "-c", validate], {
@@ -809,40 +838,6 @@ it
       code: 1,
       stderr: expect.stringContaining("phase must be prepare or publish"),
     });
-  },
-);
-
-it.skipIf(process.platform === "win32").each([true, false])(
-  "creates a release only when the branch tip is the dispatched checkpoint (match: %s)",
-  async (match) => {
-    const workflow = await readReleaseWorkflow();
-    const command = releaseStepCommand(
-      workflow,
-      "Require the publish dispatch to match the branch tip",
-    );
-    const result = execFileAsync(
-      "bash",
-      ["-e", "-o", "pipefail", "-c", command],
-      {
-        env: {
-          ...process.env,
-          GITHUB_SHA: "1111111111111111111111111111111111111111",
-          BRANCH_SHA: match
-            ? "1111111111111111111111111111111111111111"
-            : "2222222222222222222222222222222222222222",
-        },
-      },
-    );
-    if (match) {
-      await expect(result).resolves.toMatchObject({ stderr: "" });
-    } else {
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          "refusing to create a release for a moved source",
-        ),
-      });
-    }
   },
 );
 
