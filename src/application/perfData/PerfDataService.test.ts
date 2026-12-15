@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { perfDataSchema } from "../../domain/perfData/perfData.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -93,12 +94,14 @@ it("refuses a recording larger than the selected file allowance", async () => {
     expect(result.error).toMatchObject({
       reportedLimits: { boundary: "max_file_bytes", maximum: 16 },
       limit: { parameter: "max_file_bytes", effective_value: 16 },
-      recovery: {
-        remediationAction: expect.stringContaining(
-          "Increase max_file_bytes above 16",
-        ),
-      },
+      recovery: { retryable: false },
     });
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details?.refusal).toMatchObject({
+      kind: "adjustable_budget",
+      control: "max_file_bytes",
+    });
+    expect(projected.remediation.action).toContain("max_file_bytes");
   } finally {
     await resources.close();
   }

@@ -84,7 +84,6 @@ const readFailure = (failure: unknown, input: InspectPerfDataInput) => {
                   default_value: PERF_DATA_MAX_FILE_BYTES,
                   applies_at: "next_call",
                 },
-                remediationAction: `Increase max_file_bytes above ${input.max_file_bytes}, up to ${PERF_DATA_MAX_FILE_BYTES}, and retry with the same file if it fits.`,
               },
             ),
     }),
