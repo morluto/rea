@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
 
 /** Timeout and cancellation projections for one correlated operation. */
@@ -13,8 +14,7 @@ interface PendingOperation<Value> {
   readonly reject: (cause: unknown) => void;
   readonly resolve: (value: Value) => void;
   readonly timer: NodeJS.Timeout | undefined;
-  readonly signal: AbortSignal | undefined;
-  readonly onAbort: (() => void) | undefined;
+  readonly listener: Disposable | undefined;
 }
 
 /**
@@ -44,10 +44,6 @@ export class PendingOperations<Key, Value> {
       return new Promise((resolve) => resolve(options.cancelledValue()));
 
     return new Promise((resolve, reject) => {
-      const onAbort =
-        options.signal === undefined
-          ? undefined
-          : () => this.#finish(key, options.cancelledValue);
       const timer =
         options.timeoutMs === undefined
           ? undefined
@@ -59,11 +55,13 @@ export class PendingOperations<Key, Value> {
         resolve,
         reject,
         timer,
-        signal: options.signal,
-        onAbort,
+        listener:
+          options.signal === undefined
+            ? undefined
+            : addAbortListener(options.signal, () => {
+                this.#finish(key, options.cancelledValue);
+              }),
       });
-      if (onAbort !== undefined)
-        options.signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 
@@ -86,8 +84,7 @@ export class PendingOperations<Key, Value> {
     if (pending === undefined) return false;
     this.#pending.delete(key);
     if (pending.timer !== undefined) clearTimeout(pending.timer);
-    if (pending.signal !== undefined && pending.onAbort !== undefined)
-      pending.signal.removeEventListener("abort", pending.onAbort);
+    pending.listener?.[Symbol.dispose]();
     try {
       pending.resolve(project());
     } catch (cause) {
