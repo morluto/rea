@@ -9,6 +9,10 @@ import {
   compactToolAvailability,
 } from "./CapabilityInventory.js";
 import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
+import { CUTTER_TOOL_CONTRACTS } from "../contracts/cutterToolContracts.js";
+import { GDB_TOOL_CONTRACTS } from "../contracts/gdbToolContracts.js";
+import { RIZIN_DEBUG_TOOL_CONTRACTS } from "../contracts/rizinDebugToolContracts.js";
+import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "../contracts/reverseEngineeringToolContracts.js";
 import { cleanupRetryRemediation } from "../domain/analysisErrorRecovery.js";
 import {
   expandToolAvailability,
@@ -77,17 +81,19 @@ it("adds the retaining close owner's prerequisite without guessing from a pendin
   expect(unknownOwner?.reason).toBe("target_required");
 });
 
+type FixtureCapability = {
+  readonly operation: string;
+  readonly available: boolean;
+  readonly reason: string | null;
+  readonly availability_code?: "unsupported_host";
+};
+
 const status = (
   options: {
     readonly open?: boolean;
     readonly kind?: "executable" | "database" | "archive" | "artifact";
     readonly format?: string;
-    readonly capabilities?: readonly {
-      readonly operation: string;
-      readonly available: boolean;
-      readonly reason: string | null;
-      readonly availability_code?: "unsupported_host";
-    }[];
+    readonly capabilities?: readonly FixtureCapability[];
   } = {},
 ) => ({
   open: options.open ?? false,
@@ -113,6 +119,9 @@ const status = (
           },
         ],
 });
+
+const openExecutableStatus = (capabilities: readonly FixtureCapability[]) =>
+  status({ open: true, kind: "executable", capabilities });
 
 const entry = (
   name: string,
@@ -212,17 +221,13 @@ it("derives closed-session address and explicit-path APK availability from their
   expect(
     entry(
       "inspect_address_context",
-      status({
-        open: true,
-        kind: "executable",
-        capabilities: [
-          {
-            operation: "inspect_address_context",
-            available: true,
-            reason: null,
-          },
-        ],
-      }),
+      openExecutableStatus([
+        {
+          operation: "inspect_address_context",
+          available: true,
+          reason: null,
+        },
+      ]),
     ),
   ).toMatchObject({ available: true, reason: "available" });
   expect(entry("inspect_apk_signature", status({ open: true }))).toMatchObject({
@@ -357,52 +362,40 @@ describe("capability failure reasons", () => {
     {
       label: "distinguishes an unsupported host",
       name: "current_address",
-      sessionStatus: status({
-        open: true,
-        kind: "executable",
-        capabilities: [
-          {
-            operation: "current_address",
-            available: false,
-            availability_code: "unsupported_host",
-            reason: "Operation requires macOS",
-          },
-        ],
-      }),
+      sessionStatus: openExecutableStatus([
+        {
+          operation: "current_address",
+          available: false,
+          availability_code: "unsupported_host",
+          reason: "Operation requires macOS",
+        },
+      ]),
       reason: "unsupported_host",
       remediation: "macOS",
     },
     {
       label: "retains a provider failure",
       name: "current_address",
-      sessionStatus: status({
-        open: true,
-        kind: "executable",
-        capabilities: [
-          {
-            operation: "current_address",
-            available: false,
-            reason: "Provider session is unhealthy",
-          },
-        ],
-      }),
+      sessionStatus: openExecutableStatus([
+        {
+          operation: "current_address",
+          available: false,
+          reason: "Provider session is unhealthy",
+        },
+      ]),
       reason: "provider_unavailable",
       remediation: "unhealthy",
     },
     {
       label: "reports an available provider operation",
       name: "current_address",
-      sessionStatus: status({
-        open: true,
-        kind: "executable",
-        capabilities: [
-          {
-            operation: "current_address",
-            available: true,
-            reason: null,
-          },
-        ],
-      }),
+      sessionStatus: openExecutableStatus([
+        {
+          operation: "current_address",
+          available: true,
+          reason: null,
+        },
+      ]),
       reason: "available",
       remediation: null,
     },
@@ -616,10 +609,7 @@ describe("partial navigation availability", () => {
       reason: null,
     }));
     expect(
-      entry(
-        "get_navigation_context",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("get_navigation_context", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: true,
       reason: "available",
@@ -632,11 +622,7 @@ describe("partial navigation availability", () => {
     expect(
       entry(
         "get_navigation_context",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities.slice(1),
-        }),
+        openExecutableStatus(capabilities.slice(1)),
       ),
     ).toMatchObject({
       available: true,
@@ -650,11 +636,7 @@ describe("partial navigation availability", () => {
     expect(
       entry(
         "get_navigation_context",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities.slice(1, 2),
-        }),
+        openExecutableStatus(capabilities.slice(1, 2)),
       ),
     ).toMatchObject({
       available: false,
@@ -667,23 +649,19 @@ describe("partial navigation availability", () => {
     expect(
       entry(
         "get_navigation_context",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: [
-            {
-              operation: "current_address",
-              available: false,
-              availability_code: "unsupported_host",
-              reason: "Navigation requires macOS.",
-            },
-            {
-              operation: "resolve_containing_procedure",
-              available: true,
-              reason: null,
-            },
-          ],
-        }),
+        openExecutableStatus([
+          {
+            operation: "current_address",
+            available: false,
+            availability_code: "unsupported_host",
+            reason: "Navigation requires macOS.",
+          },
+          {
+            operation: "resolve_containing_procedure",
+            available: true,
+            reason: null,
+          },
+        ]),
       ),
     ).toMatchObject({
       available: false,
@@ -764,17 +742,13 @@ describe("binary_overview capability requirements", () => {
     expect(
       entry(
         "binary_overview",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: [
-            {
-              operation: "read_binary_inventory_summary",
-              available: true,
-              reason: null,
-            },
-          ],
-        }),
+        openExecutableStatus([
+          {
+            operation: "read_binary_inventory_summary",
+            available: true,
+            reason: null,
+          },
+        ]),
       ),
     ).toMatchObject({ available: true, reason: "available" });
   });
@@ -785,10 +759,7 @@ describe("binary_overview capability requirements", () => {
       "list_strings",
     ].map((operation) => ({ operation, available: true, reason: null }));
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: true,
       reason: "available",
@@ -803,10 +774,7 @@ describe("binary_overview capability requirements", () => {
       "list_strings",
     ].map((operation) => ({ operation, available: true, reason: null }));
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: true,
       reason: "available",
@@ -821,10 +789,7 @@ describe("binary_overview capability requirements", () => {
       "list_strings",
     ].map((operation) => ({ operation, available: true, reason: null }));
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: false,
       reason: "provider_missing",
@@ -846,10 +811,7 @@ describe("binary_overview capability requirements", () => {
       { operation: "list_strings", available: true, reason: null },
     ];
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({ available: true, reason: "available" });
   });
 
@@ -865,10 +827,7 @@ describe("binary_overview capability requirements", () => {
       { operation: "list_strings", available: true, reason: null },
     ];
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: false,
       reason: "provider_unavailable",
@@ -889,15 +848,9 @@ describe("trace_feature requirements", () => {
     expect(
       entry(
         "trace_feature",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities([
-            "search_strings",
-            "search_procedures",
-            "xrefs",
-          ]),
-        }),
+        openExecutableStatus(
+          capabilities(["search_strings", "search_procedures", "xrefs"]),
+        ),
       ),
     ).toMatchObject({ available: true, reason: "available" });
   });
@@ -906,16 +859,14 @@ describe("trace_feature requirements", () => {
     expect(
       entry(
         "trace_feature",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities([
+        openExecutableStatus(
+          capabilities([
             "search_strings",
             "search_procedures",
             "xrefs",
             "resolve_containing_procedure",
           ]),
-        }),
+        ),
       ),
     ).toMatchObject({ available: true, reason: "available" });
   });
@@ -931,14 +882,7 @@ describe("trace_feature requirements", () => {
       ].filter((operation) => operation !== missing);
 
       expect(
-        entry(
-          "trace_feature",
-          status({
-            open: true,
-            kind: "executable",
-            capabilities: capabilities(operations),
-          }),
-        ),
+        entry("trace_feature", openExecutableStatus(capabilities(operations))),
       ).toMatchObject({ available: false, reason: "provider_missing" });
     },
   );
@@ -947,16 +891,14 @@ describe("trace_feature requirements", () => {
     expect(
       entry(
         "trace_feature",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities([
+        openExecutableStatus(
+          capabilities([
             "list_strings",
             "list_procedures",
             "xrefs",
             "resolve_containing_procedure",
           ]),
-        }),
+        ),
       ),
     ).toMatchObject({ available: false, reason: "provider_missing" });
   });
@@ -1100,19 +1042,11 @@ it.each(["darwin", "linux", "win32"])(
 
 it("keeps independent native sessions discoverable without an unrelated binary target", () => {
   const entries = buildCapabilityInventory(status(), enabledPolicy);
-  for (const name of [
-    "list_cutter_sessions",
-    "cutter_command",
-    "start_gdb_session",
-    "gdb_console",
-    "gdb_session_status",
-    "close_gdb_session",
-    "start_rizin_debug_session",
-    "rizin_debug_command",
-    "rizin_debug_session_status",
-    "close_rizin_debug_session",
-    "inspect_with_objdump",
-    "execute_rizin_command",
+  for (const { name } of [
+    ...CUTTER_TOOL_CONTRACTS,
+    ...GDB_TOOL_CONTRACTS,
+    ...RIZIN_DEBUG_TOOL_CONTRACTS,
+    ...REVERSE_ENGINEERING_TOOL_CONTRACTS,
   ]) {
     expect(
       entries.find((entry) => entry.name === name),

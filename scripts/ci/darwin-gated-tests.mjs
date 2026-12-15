@@ -38,13 +38,17 @@ const moduleConstants = (program) => {
   return constants;
 };
 
-const isProcessPlatform = (node) =>
+const directMemberName = (node) =>
   node.type === "MemberExpression" &&
   !node.computed &&
+  node.property.type === "Identifier"
+    ? node.property.name
+    : undefined;
+
+const isProcessPlatform = (node) =>
+  directMemberName(node) === "platform" &&
   node.object.type === "Identifier" &&
-  node.object.name === "process" &&
-  node.property.type === "Identifier" &&
-  node.property.name === "platform";
+  node.object.name === "process";
 
 /** Evaluate `node` on `platform`, returning UNKNOWN where syntax cannot decide. */
 const evaluate = (node, platform, constants, resolving = new Set()) => {
@@ -99,10 +103,7 @@ const evaluate = (node, platform, constants, resolving = new Set()) => {
       // `["darwin", "linux"].includes(process.platform)`
       const { callee } = node;
       if (
-        callee.type !== "MemberExpression" ||
-        callee.computed ||
-        callee.property.type !== "Identifier" ||
-        callee.property.name !== "includes" ||
+        directMemberName(callee) !== "includes" ||
         callee.object.type !== "ArrayExpression" ||
         node.arguments.length !== 1
       )
@@ -129,12 +130,7 @@ const isEmptyArray = (node) =>
   node.type === "ArrayExpression" && node.elements.length === 0;
 
 const calleeMethod = (node) =>
-  node.type === "CallExpression" &&
-  node.callee.type === "MemberExpression" &&
-  !node.callee.computed &&
-  node.callee.property.type === "Identifier"
-    ? node.callee.property.name
-    : undefined;
+  node.type === "CallExpression" ? directMemberName(node.callee) : undefined;
 
 /**
  * Whether one test module has a test that runs on macOS but never on Linux.

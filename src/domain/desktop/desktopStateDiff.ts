@@ -71,38 +71,32 @@ export const diffDesktopStates = (
 } => {
   const differences: DesktopPathDifference[] = [];
   let unconfirmed = 0;
-  for (const [path, previous] of before.entries) {
-    const next = after.entries.get(path);
-    if (next === undefined) {
-      if (covers(after, path))
-        differences.push({
-          path,
-          kind: "deleted",
-          before: previous,
-          after: null,
-        });
-      else unconfirmed += 1;
-    } else if (next.type !== previous.type)
-      differences.push({
-        path,
-        kind: "type_changed",
-        before: previous,
-        after: next,
-      });
-    else if (!sameContentIdentity(previous, next))
-      differences.push({
-        path,
-        kind: "modified",
-        before: previous,
-        after: next,
-      });
-  }
+  const record = (
+    path: string,
+    previous: DesktopPathState | undefined,
+    next: DesktopPathState | undefined,
+  ) => {
+    let kind: DesktopPathDifference["kind"];
+    if (previous === undefined || next === undefined) {
+      if (!covers(previous === undefined ? before : after, path)) {
+        unconfirmed += 1;
+        return;
+      }
+      kind = previous === undefined ? "created" : "deleted";
+    } else if (next.type !== previous.type) kind = "type_changed";
+    else if (!sameContentIdentity(previous, next)) kind = "modified";
+    else return;
+    differences.push({
+      path,
+      kind,
+      before: previous ?? null,
+      after: next ?? null,
+    });
+  };
+  for (const [path, previous] of before.entries)
+    record(path, previous, after.entries.get(path));
   for (const [path, next] of after.entries)
-    if (!before.entries.has(path)) {
-      if (covers(before, path))
-        differences.push({ path, kind: "created", before: null, after: next });
-      else unconfirmed += 1;
-    }
+    if (!before.entries.has(path)) record(path, undefined, next);
   return {
     differences: differences.sort((left, right) =>
       compareUnicodeCodePoints(left.path, right.path),

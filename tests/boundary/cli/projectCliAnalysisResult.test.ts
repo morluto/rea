@@ -17,11 +17,19 @@ import {
   renderTargetFailureRecovery,
 } from "../../../src/domain/targetFailure.js";
 import { runWithAnalysisRefusalSpelling } from "../../../src/domain/analysisRefusalSpelling.js";
+import { providerAlternativeRemediation } from "../../../src/domain/providerAlternativeRecovery.js";
 import {
   cliRefusalSpelling,
   projectCliCommandOutput,
   projectCliInputFields,
 } from "../../../src/cli/projectCliAnalysisResult.js";
+
+const commandProjectionContext = (name: string) => {
+  const cli = createCli();
+  const entry = cliCommand(cli, name);
+  if (entry === undefined) throw new Error(`Expected ${name}`);
+  return { operations: entry.operations, commands: cliCommands(cli) };
+};
 
 const binding = {
   operation: "inspect_keyed_archive",
@@ -134,14 +142,9 @@ it("passes through successful data, unbound operations and unknown error values"
 });
 
 it("renders a generated per-call budget recovery in the command's spelling and keeps authored recovery", () => {
-  const cli = createCli();
-  const entry = cliCommand(cli, "inspect-pe-resources");
-  if (entry === undefined) throw new Error("Expected inspect-pe-resources");
-  const spelling = cliRefusalSpelling({
-    operations: entry.operations,
-    commands: cliCommands(cli),
-  });
-  const refusal = (remediationAction?: string) =>
+  const context = commandProjectionContext("inspect-pe-resources");
+  const spelling = cliRefusalSpelling(context);
+  const refusal = () =>
     new AnalysisResourceConstraintError(
       "inspect_pe_resources",
       "capacity",
@@ -160,7 +163,6 @@ it("renders a generated per-call budget recovery in the command's spelling and k
           applies_at: "next_call",
           required_value: 5000,
         },
-        ...(remediationAction === undefined ? {} : { remediationAction }),
       },
     );
   const action = (error: AnalysisResourceConstraintError) =>
@@ -178,23 +180,29 @@ it("renders a generated per-call budget recovery in the command's spelling and k
   );
   const authored =
     "Producer note. Pass a larger max_file_bytes on the next inspect_pe_resources call.";
-  expect(action(refusal(authored))).toBe(authored);
+  expect(
+    action(
+      new AnalysisResourceConstraintError(
+        "inspect_pe_resources",
+        "capacity",
+        "Reads exceed max_file_bytes.",
+        null,
+        { retryable: false, remediationAction: authored },
+      ),
+    ),
+  ).toBe(authored);
 });
 
 it("spells an input refusal with the CLI command and drops the MCP catalog clause", () => {
-  const cli = createCli();
-  const entries = cliCommands(cli);
-  const entry = cliCommand(cli, "inspect-pe-resources");
-  if (entry === undefined) throw new Error("Expected inspect-pe-resources");
+  const context = commandProjectionContext("inspect-pe-resources");
   const projected = projectAnalysisError(
     new AnalysisInputError("inspect_pe_resources", undefined, [
       { path: ["path"], reason: "invalid_value" },
     ]),
   );
-  const cliProjected = projectCliCommandOutput(projected, {
-    operations: entry.operations,
-    commands: entries,
-  }) as { remediation: { action: string } };
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
   expect(cliProjected.remediation.action).toContain("rea inspect-pe-resources");
   expect(cliProjected.remediation.action).not.toContain("inspect_pe_resources");
   expect(cliProjected.remediation.action).not.toContain("tools/list");
@@ -238,7 +246,7 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
   });
 
   // Operation references resolve canonical contract commands and aliased direct
-  // commands while omitting MCP-only operations such as list_procedures and open_binary.
+  // commands while omitting MCP-only operations such as open_binary.
   const operationRefs = projectAnalysisError(
     new AnalysisInputError("procedure_pseudo_code", {
       related: {
@@ -288,7 +296,7 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
     ),
   ).toMatchObject({
     error: {
-      details: { related_cli_flags: { record_pairs: "--record_pairs" } },
+      details: { related_cli_flags: { record_pairs: "--record-pairs" } },
     },
   });
 });
@@ -352,10 +360,7 @@ it("names a flattened member flag or the JSON flag for its containing group", ()
 });
 
 it("names a target failure's alternative operations and providers in each adapter's spelling", () => {
-  const cli = createCli();
-  const entries = cliCommands(cli);
-  const entry = cliCommand(cli, "inspect-artifact");
-  if (entry === undefined) throw new Error("Expected inspect-artifact");
+  const context = commandProjectionContext("inspect-artifact");
   const projected = projectAnalysisError(
     new AnalysisTargetFailureError(
       "inspect_artifact",
@@ -399,10 +404,9 @@ it("names a target failure's alternative operations and providers in each adapte
     'open_binary with provider_id "ghidra"',
   );
   // The CLI renders the same table entry with its commands and option.
-  const cliProjected = projectCliCommandOutput(projected, {
-    operations: entry.operations,
-    commands: entries,
-  }) as { remediation: { action: string } };
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
   expect(cliProjected).toMatchObject({
     remediation: {
       action: renderTargetFailureRecovery(facts, {
@@ -422,10 +426,7 @@ it("names a target failure's alternative operations and providers in each adapte
 });
 
 it("rewrites target recovery when cleanup drops the retry hint", () => {
-  const cli = createCli();
-  const entries = cliCommands(cli);
-  const entry = cliCommand(cli, "inspect-artifact");
-  if (entry === undefined) throw new Error("Expected inspect-artifact");
+  const context = commandProjectionContext("inspect-artifact");
   const projected = projectAnalysisError(
     new AnalysisTargetFailureError(
       "inspect_artifact",
@@ -444,19 +445,15 @@ it("rewrites target recovery when cleanup drops the retry hint", () => {
   });
   expect(projected.retry_class).not.toBe("same_call");
   expect(projected.remediation.action).toContain("inspect_artifact");
-  const cliProjected = projectCliCommandOutput(projected, {
-    operations: entry.operations,
-    commands: entries,
-  }) as { remediation: { action: string } };
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
   expect(cliProjected.remediation.action).toContain("rea inspect-artifact");
   expect(cliProjected.remediation.action).not.toContain("inspect_artifact");
 });
 
 it("omits MCP-only alternative operations from CLI target failure recovery", () => {
-  const cli = createCli();
-  const entries = cliCommands(cli);
-  const entry = cliCommand(cli, "inspect-analysis-view");
-  if (entry === undefined) throw new Error("Expected inspect-analysis-view");
+  const context = commandProjectionContext("inspect-analysis-view");
   const projected = projectAnalysisError(
     new AnalysisTargetFailureError(
       "inspect_analysis_view",
@@ -470,15 +467,14 @@ it("omits MCP-only alternative operations from CLI target failure recovery", () 
       },
       {
         related: {
-          operations: ["get_evidence_bundle", "export_evidence_bundle"],
+          operations: ["get_evidence_bundle"],
         },
       },
     ),
   );
-  const cliProjected = projectCliCommandOutput(projected, {
-    operations: entry.operations,
-    commands: entries,
-  }) as { remediation: { action: string } };
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
   expect(cliProjected.remediation.action).toBe(
     renderTargetFailureRecovery(
       {
@@ -501,11 +497,46 @@ it("omits MCP-only alternative operations from CLI target failure recovery", () 
   );
 });
 
+it("retains mapped CLI alternatives beside MCP-only target recovery operations", () => {
+  const context = commandProjectionContext("inspect-analysis-view");
+  const projected = projectAnalysisError(
+    new AnalysisTargetFailureError(
+      "inspect_analysis_view",
+      "/selected/evidence.json",
+      {
+        kind: "unsupported",
+        format: "evidence",
+        detail:
+          "inspect_recorded_crash Evidence does not expose analysis views",
+        undecodedContent: false,
+      },
+      {
+        related: {
+          operations: ["get_evidence_bundle", "export_evidence_bundle"],
+        },
+      },
+    ),
+  );
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
+  expect(cliProjected.remediation.action).toContain(
+    "Use rea evidence-export for this target.",
+  );
+  expect(cliProjected.remediation.action).not.toContain(
+    "Choose another operation or provider",
+  );
+  expect(cliProjected.remediation.action).toContain(
+    "rea inspect-analysis-view",
+  );
+  expect(cliProjected.remediation.action).not.toContain("get_evidence_bundle");
+  expect(cliProjected.remediation.action).not.toContain(
+    "export_evidence_bundle",
+  );
+});
+
 it("rewrites conflict recovery input names to CLI flags even after renaming details.inputs", () => {
-  const cli = createCli();
-  const entries = cliCommands(cli);
-  const entry = cliCommand(cli, "inspect-il2cpp-metadata");
-  if (entry === undefined) throw new Error("Expected inspect-il2cpp-metadata");
+  const context = commandProjectionContext("inspect-il2cpp-metadata");
   const projected = projectAnalysisError(
     new AnalysisTargetFailureError(
       "inspect_il2cpp_metadata",
@@ -528,12 +559,9 @@ it("rewrites conflict recovery input names to CLI flags even after renaming deta
     operation: "inspect_il2cpp_metadata",
     fields: { binary_path: "binary" },
     flags: { binary_path: "--binary" },
-    operations: entry.operations,
+    operations: context.operations,
   });
-  const cliProjected = projectCliCommandOutput(fieldProjected, {
-    operations: entry.operations,
-    commands: entries,
-  });
+  const cliProjected = projectCliCommandOutput(fieldProjected, context);
   expect(cliProjected).toMatchObject({
     details: {
       inputs: [
@@ -546,10 +574,76 @@ it("rewrites conflict recovery input names to CLI flags even after renaming deta
   expect(cliProjected.remediation.action).not.toContain("binary_path");
 
   // Direct command-output projection without prior field renaming also maps flags.
-  const directProjected = projectCliCommandOutput(projected, {
-    operations: entry.operations,
-    commands: entries,
-  });
+  const directProjected = projectCliCommandOutput(projected, context);
   expect(directProjected.remediation.action).toContain("(path, --binary)");
   expect(directProjected.remediation.action).not.toContain("binary_path");
+});
+
+it.each([
+  {
+    label: "selected COM",
+    selection: { format: "dos-com" },
+    flags: ['--target-format "dos-com"'],
+  },
+  {
+    label: "vector-derived raw image",
+    selection: {
+      format: "raw-binary",
+      architecture: "arm",
+      base_address: "0x8000000",
+      architecture_variant: "armv7-m",
+      vector_table_address: "0x8000000",
+    },
+    flags: [
+      '--target-format "raw-binary"',
+      '--architecture "arm"',
+      '--base-address "0x8000000"',
+      '--architecture-variant "armv7-m"',
+      '--vector-table-address "0x8000000"',
+    ],
+  },
+  {
+    label: "explicit raw entry",
+    selection: {
+      format: "raw-binary",
+      architecture: "6502",
+      entry_point: "0x8000",
+    },
+    flags: [
+      '--target-format "raw-binary"',
+      '--architecture "6502"',
+      '--entry-point "0x8000"',
+    ],
+  },
+])(
+  "spells a provider alternative for $label with CLI commands and flags",
+  ({ selection, flags }) => {
+    const context = commandProjectionContext("search-bytes");
+    const spelling = cliRefusalSpelling(context);
+    const action = runWithAnalysisRefusalSpelling(spelling, () =>
+      providerAlternativeRemediation({
+        operation: "search_bytes",
+        providerId: "ghidra",
+        targetPath: "/selected/target",
+        selection,
+      }),
+    );
+    expect(action).not.toContain("open_binary");
+    expect(action).toContain("--provider ghidra");
+    expect(action).toContain('select path "/selected/target"');
+    for (const flag of flags) expect(action).toContain(flag);
+    expect(action).toContain("then retry the next rea search-bytes run");
+    expect(action).not.toContain("search_bytes");
+  },
+);
+
+it("leaves the MCP provider alternative as the open_binary call", () => {
+  const action = providerAlternativeRemediation({
+    operation: "search_bytes",
+    providerId: "ghidra",
+    targetPath: "/tmp/sample.com",
+    selection: {},
+  });
+  expect(action).toContain('open_binary with provider_id "ghidra"');
+  expect(action).toContain('path "/tmp/sample.com"');
 });

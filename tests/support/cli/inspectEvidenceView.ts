@@ -4,6 +4,14 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import type { TestCli } from "./cliFixture.js";
 
+export const inspectViewBundleArgs = (request: object, bundle: string) => [
+  "inspect-analysis-view",
+  JSON.stringify(request),
+  "--evidence-bundle",
+  bundle,
+  "--json",
+];
+
 export const inspectEvidenceView =
   (cli: TestCli, evidencePath: string, queryPath: string) =>
   async (view: Record<string, unknown>) => {

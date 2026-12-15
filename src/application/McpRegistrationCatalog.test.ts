@@ -694,13 +694,22 @@ it.each([
   expect(client?.configPathError).toContain("FX_HOME");
 });
 
+const linuxKiroDefault = (name: string, env: NodeJS.ProcessEnv) => ({
+  name,
+  env,
+  configPath: "/home/alice/.kiro/settings/mcp.json",
+  markerPath: "/home/alice/.kiro",
+});
+
+const windowsKiroDefault = (name: string, env: NodeJS.ProcessEnv) => ({
+  name,
+  env,
+  configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
+  markerPath: "C:\\Users\\alice\\.kiro",
+});
+
 it.each([
-  {
-    name: "unset",
-    env: {},
-    configPath: "/home/alice/.kiro/settings/mcp.json",
-    markerPath: "/home/alice/.kiro",
-  },
+  linuxKiroDefault("unset", {}),
   {
     name: "absolute KIRO_HOME",
     env: { KIRO_HOME: "/work/kiro-profile" },
@@ -725,36 +734,11 @@ it.each([
     configPath: "/home/al/settings/mcp.json",
     markerPath: "/home/al",
   },
-  {
-    name: "empty",
-    env: { KIRO_HOME: "" },
-    configPath: "/home/alice/.kiro/settings/mcp.json",
-    markerPath: "/home/alice/.kiro",
-  },
-  {
-    name: "relative",
-    env: { KIRO_HOME: "relative/kiro" },
-    configPath: "/home/alice/.kiro/settings/mcp.json",
-    markerPath: "/home/alice/.kiro",
-  },
-  {
-    name: "filesystem root",
-    env: { KIRO_HOME: "/" },
-    configPath: "/home/alice/.kiro/settings/mcp.json",
-    markerPath: "/home/alice/.kiro",
-  },
-  {
-    name: "home folder",
-    env: { KIRO_HOME: "/home/alice" },
-    configPath: "/home/alice/.kiro/settings/mcp.json",
-    markerPath: "/home/alice/.kiro",
-  },
-  {
-    name: "ancestor of home",
-    env: { KIRO_HOME: "/home" },
-    configPath: "/home/alice/.kiro/settings/mcp.json",
-    markerPath: "/home/alice/.kiro",
-  },
+  linuxKiroDefault("empty", { KIRO_HOME: "" }),
+  linuxKiroDefault("relative", { KIRO_HOME: "relative/kiro" }),
+  linuxKiroDefault("filesystem root", { KIRO_HOME: "/" }),
+  linuxKiroDefault("home folder", { KIRO_HOME: "/home/alice" }),
+  linuxKiroDefault("ancestor of home", { KIRO_HOME: "/home" }),
 ])(
   "resolves the Kiro root Kiro reads ($name)",
   ({ env, configPath, markerPath }) => {
@@ -783,72 +767,33 @@ it.each([
     configPath: "D:\\kiro\\settings\\mcp.json",
     markerPath: "D:\\kiro",
   },
-  {
-    name: "drive root",
-    env: { KIRO_HOME: "C:\\" },
-    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
-    markerPath: "C:\\Users\\alice\\.kiro",
-  },
-  {
-    name: "root of another drive",
-    env: { KIRO_HOME: "D:\\" },
-    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
-    markerPath: "C:\\Users\\alice\\.kiro",
-  },
-  {
-    name: "UNC share root",
-    env: { KIRO_HOME: "\\\\server\\share\\" },
-    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
-    markerPath: "C:\\Users\\alice\\.kiro",
-  },
+  windowsKiroDefault("drive root", { KIRO_HOME: "C:\\" }),
+  windowsKiroDefault("root of another drive", { KIRO_HOME: "D:\\" }),
+  windowsKiroDefault("UNC share root", { KIRO_HOME: "\\\\server\\share\\" }),
   {
     name: "folder under a UNC share",
     env: { KIRO_HOME: "\\\\server\\share\\kiro" },
     configPath: "\\\\server\\share\\kiro\\settings\\mcp.json",
     markerPath: "\\\\server\\share\\kiro",
   },
-  {
-    name: "verbatim UNC share root",
-    env: { KIRO_HOME: "\\\\?\\UNC\\server\\share\\" },
-    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
-    markerPath: "C:\\Users\\alice\\.kiro",
-  },
-  {
-    name: "verbatim UNC share root without a trailing separator",
-    env: { KIRO_HOME: "\\\\?\\unc\\server\\share" },
-    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
-    markerPath: "C:\\Users\\alice\\.kiro",
-  },
+  windowsKiroDefault("verbatim UNC share root", {
+    KIRO_HOME: "\\\\?\\UNC\\server\\share\\",
+  }),
+  windowsKiroDefault("verbatim UNC share root without a trailing separator", {
+    KIRO_HOME: "\\\\?\\unc\\server\\share",
+  }),
   {
     name: "folder under a verbatim UNC share",
     env: { KIRO_HOME: "\\\\?\\UNC\\server\\share\\kiro" },
     configPath: "\\\\?\\UNC\\server\\share\\kiro\\settings\\mcp.json",
     markerPath: "\\\\?\\UNC\\server\\share\\kiro",
   },
-  {
-    name: "home folder in another case",
-    env: { KIRO_HOME: "c:\\users\\ALICE" },
-    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
-    markerPath: "C:\\Users\\alice\\.kiro",
-  },
-  {
-    name: "ancestor of home",
-    env: { KIRO_HOME: "C:\\Users" },
-    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
-    markerPath: "C:\\Users\\alice\\.kiro",
-  },
-  {
-    name: "drive-less rooted path",
-    env: { KIRO_HOME: "\\kiro" },
-    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
-    markerPath: "C:\\Users\\alice\\.kiro",
-  },
-  {
-    name: "drive-relative path",
-    env: { KIRO_HOME: "C:kiro" },
-    configPath: "C:\\Users\\alice\\.kiro\\settings\\mcp.json",
-    markerPath: "C:\\Users\\alice\\.kiro",
-  },
+  windowsKiroDefault("home folder in another case", {
+    KIRO_HOME: "c:\\users\\ALICE",
+  }),
+  windowsKiroDefault("ancestor of home", { KIRO_HOME: "C:\\Users" }),
+  windowsKiroDefault("drive-less rooted path", { KIRO_HOME: "\\kiro" }),
+  windowsKiroDefault("drive-relative path", { KIRO_HOME: "C:kiro" }),
 ])(
   "resolves the Windows Kiro root Kiro reads ($name)",
   ({ env, configPath, markerPath }) => {

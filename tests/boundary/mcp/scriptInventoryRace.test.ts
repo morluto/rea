@@ -28,10 +28,7 @@ const startScriptRaceBrowser = (race: ScriptRace) => {
       "Storage.getUsageAndQuota",
       "Page.getFrameTree",
     ],
-    commandResult: ({ method }) =>
-      method === "Debugger.getScriptSource"
-        ? { scriptSource: source }
-        : undefined,
+    scriptSource: source,
     commandEvents: (command, origin) => {
       const sessionId = command.sessionId;
       if (command.method === "Runtime.enable")
