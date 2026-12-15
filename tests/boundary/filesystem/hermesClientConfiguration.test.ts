@@ -273,6 +273,50 @@ describe("Hermes inherited registration removal", () => {
   );
 });
 
+describe("Hermes Windows Local AppData root", () => {
+  it.each([
+    ["unset", {}],
+    ["empty", { LOCALAPPDATA: "" }],
+  ])(
+    "uses the profile Local AppData root on Windows when LOCALAPPDATA is %s",
+    (_, env) => {
+      expect(hermesPath(env, "win32")?.markerPath).toBe(
+        join("/home/a", "AppData", "Local", "hermes"),
+      );
+    },
+  );
+
+  it("keeps a selected Windows Local AppData root exactly as set", () => {
+    // `Local ` (trailing space) is a directory distinct from `Local`. Hermes
+    // takes the root from windowsAppDataRoots, like MSIX package storage, so a
+    // padded or whitespace-only value is used literally, never trimmed.
+    for (const root of [
+      "C:\\Users\\a\\AppData\\Local ",
+      " C:\\Users\\a\\AppData\\Local",
+      "  ",
+    ]) {
+      expect(hermesPath({ LOCALAPPDATA: root }, "win32")?.configPath).toBe(
+        join(root, "hermes", "config.yaml"),
+      );
+      expect(
+        hermesPath(
+          { LOCALAPPDATA: root, HERMES_DATA_DIR_SUFFIX: "-work" },
+          "win32",
+        )?.markerPath,
+      ).toBe(join(root, "hermes-work"));
+    }
+    expect(
+      hermesPath(
+        {
+          LOCALAPPDATA: "C:\\Users\\a\\AppData\\Local ",
+          HERMES_HOME: join("/home/a", "custom-hermes"),
+        },
+        "win32",
+      )?.markerPath,
+    ).toBe(join("/home/a", "custom-hermes"));
+  });
+});
+
 describe("Hermes configuration paths", () => {
   it("preserves unrelated distinct timestamp keys during registration", async () => {
     const home = await createTestTempDirectory("rea-hermes-timestamp-keys-");
@@ -371,9 +415,6 @@ describe("Hermes configuration paths", () => {
         PROFILE_ROOT: "/custom",
       })?.markerPath,
     ).toBe(join("/custom", "agent"));
-    expect(hermesPath({ LOCALAPPDATA: "  " }, "win32")?.markerPath).toBe(
-      join("/home/a", "AppData", "Local", "hermes"),
-    );
   });
 
   it.skipIf(process.platform === "win32")(
