@@ -1,12 +1,14 @@
 import {
   chmod,
+  lstat,
   mkdir,
   readFile,
   realpath,
   symlink,
+  unlink,
   writeFile,
 } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it, onTestFinished } from "vitest";
@@ -110,6 +112,97 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       });
       expect(await readFile(keep, "utf8")).toBe("retained");
     }
+  },
+);
+
+it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
+  "replaces generated files without changing their former symlink targets",
+  async () => {
+    const { commands, root } = await ownedFixture("rea-fixture-replacement-");
+    for (const source of [
+      "c/fixture.c",
+      "versions/v1.c",
+      "versions/v2.c",
+      "objc/fixture.m",
+      "napi/fixture.c",
+      "swift/fixture.swift",
+    ]) {
+      const path = join(root, "tests", "conformance", source);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, "fixture source\n");
+    }
+
+    const compiler = join(root, "fixture-compiler");
+    await writeFile(
+      compiler,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "--version" ]; then',
+        "  printf 'fixture compiler\\n'",
+        "  exit 0",
+        "fi",
+        'while [ "$#" -gt 1 ]; do shift; done',
+        'printf "%s\\n" "$REA_FIXTURE_PAYLOAD" > "$1"',
+        "",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+    await writeFile(
+      join(root, "xcrun"),
+      [
+        "#!/bin/sh",
+        'if [ "$1" = "--find" ]; then',
+        '  printf "%s\\n" "$REA_FIXTURE_COMPILER"',
+        "else",
+        "  printf '/fixture-sdk\\n'",
+        "fi",
+        "",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+
+    const output = join(root, "fixtures");
+    const build = (payload: string) =>
+      commands.exec(process.execPath, [builder], {
+        cwd: root,
+        env: {
+          ...process.env,
+          PATH: [root, process.env.PATH].filter(Boolean).join(delimiter),
+          CC: compiler,
+          REA_FIXTURE_COMPILER: compiler,
+          REA_FIXTURE_PAYLOAD: payload,
+          REA_CONFORMANCE_BUILD: output,
+        },
+        timeout: runningTestDeadline(),
+      });
+    await build("first build");
+    const artifact = join(output, "c");
+    const generatedSource = join(output, "large.c");
+    expect(await readFile(artifact, "utf8")).toBe("first build\n");
+    const kept = join(output, "notes.txt");
+    const target = join(root, "caller-file.txt");
+    await writeFile(kept, "unrelated file in output");
+    await writeFile(target, "unchanged symlink target");
+    for (const path of [artifact, generatedSource]) {
+      await unlink(path);
+      await symlink(target, path);
+    }
+
+    await build("second build");
+
+    expect(await readFile(kept, "utf8")).toBe("unrelated file in output");
+    expect(await readFile(target, "utf8")).toBe("unchanged symlink target");
+    expect((await lstat(artifact)).isFile()).toBe(true);
+    expect((await lstat(generatedSource)).isFile()).toBe(true);
+    expect(await readFile(artifact, "utf8")).toBe("second build\n");
+    const manifest = parseConformanceFixtureManifest(
+      JSON.parse(await readFile(join(output, "manifest.json"), "utf8")),
+    );
+    expect(manifest.fixtures.map((fixture) => fixture.name)).toContain("c");
+    for (const fixture of manifest.fixtures)
+      expect(fixture.artifactSha256).toBe(
+        sha256(await readFile(join(output, fixture.artifact))),
+      );
   },
 );
 
