@@ -1,7 +1,7 @@
-import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
+import { waitForAbortableDelay } from "../process/ProviderDeadline.js";
 import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
 import { createWebTextArtifact } from "../domain/webContentArtifact.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -93,20 +93,8 @@ export const delayWithCancellation = async (
   while (remaining > 0) {
     if (signal?.aborted === true) throw cancelledBy(operation, signal);
     const delay = Math.min(remaining, MAX_NODE_TIMER_DELAY_MS);
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        listener?.[Symbol.dispose]();
-        resolve();
-      }, delay);
-      const onAbort = (): void => {
-        clearTimeout(timer);
-        listener?.[Symbol.dispose]();
-        reject(cancelledBy(operation, carriedReason(signal?.reason)));
-      };
-      const listener =
-        signal === undefined ? undefined : addAbortListener(signal, onAbort);
-      if (signal?.aborted === true) onAbort();
-    });
+    if ((await waitForAbortableDelay(delay, signal)) === "aborted")
+      throw cancelledBy(operation, carriedReason(signal?.reason));
     remaining -= delay;
   }
 };
