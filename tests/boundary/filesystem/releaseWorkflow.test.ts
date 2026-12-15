@@ -385,7 +385,9 @@ it.each([
 
 it("validates the reviewed merge before creating its release", async () => {
   const workflow = await readReleaseWorkflow();
-  const steps = workflow.jobs["merged-release"].steps;
+  const job = workflow.jobs["merged-release"];
+  expect(job["continue-on-error"] ?? false).toBe(false);
+  const { steps } = job;
   const checkout = steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
@@ -396,8 +398,9 @@ it("validates the reviewed merge before creating its release", async () => {
   const checkpoint = steps.find((step) =>
     step.run?.includes("verify-release-checkpoint.mjs"),
   );
-  expect(checkpoint?.run).toContain("--phase publish --release-branch main");
-  expect(checkpoint?.run).toContain('--source-sha "$SOURCE_SHA"');
+  expect(checkpoint?.env?.SOURCE_SHA).toBe(checkout?.with?.ref);
+  expect(checkpoint?.["continue-on-error"] ?? false).toBe(false);
+  expect(stepConditionValue(checkpoint?.if ?? "true", {})).toBe(true);
 });
 
 it("keeps frozen candidate preparation and publication explicit", async () => {
