@@ -85,6 +85,14 @@ Feature and design proposals can start with a problem and desired outcome.
 Examples, prior art, and measurements help when available; ideas without them
 are welcome. Maintainers can investigate reports and help resolve open questions.
 
+Issues receive routing labels from the selected area and recognized title prefix.
+PRs receive labels from the Conventional Commit title, changed paths, and area
+or provider labels on REA issues they close. The workflow adds matches on open,
+edit, reopen, and PR updates. Maintainers can remove obsolete labels after a scope
+change. Apply `needs fixture` when a sample or command is missing, and clear it
+once supplied. Apply `false completeness` when analysis claims complete coverage
+despite omitted input. Priority and CI controls stay with maintainers.
+
 ## Pull request ownership and readiness
 
 AI-assisted contributions are welcome. Every PR must have a human owner who

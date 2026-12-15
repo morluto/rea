@@ -1,10 +1,12 @@
 import { posix } from "node:path";
+import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
+  hostRangeErrorKind,
   malformedInput,
   unrecognizedInput,
   ParseFailureError,
@@ -22,6 +24,7 @@ import {
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
   ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
   zipListingCoverage,
@@ -172,6 +175,14 @@ const readMemberBytes = async (
 };
 
 const DEFAULT_COMMAND_TITLES_PATH = "extension/package.nls.json";
+const CATALOG_JSONC_OPTIONS = { allowTrailingComma: true };
+
+class InvalidCommandTitleCatalog extends SyntaxError {}
+
+// VS Code checks the first and last characters of the original title for '%'.
+const commandTitleText = (value: unknown): string | null =>
+  typeof value === "string" && value.trim() !== "" ? value : null;
+
 const commandTitleKey = (title: string | null): string | undefined =>
   title !== null &&
   title.length > 2 &&
@@ -188,13 +199,41 @@ const addDefaultCommandTitles = (
 ): VsixPackage["contributes"] => {
   let messages: unknown;
   if (
-    countJsonValues(text, MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES) <=
-    MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+    countJsonValues(
+      stripComments(text, " "),
+      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+    ) <= MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
   ) {
     try {
       messages = JSON.parse(text) as unknown;
-    } catch {
-      // Preserve the declared command rows if the optional defaults are malformed.
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      try {
+        // Validate before allocating a tree or collecting recovery diagnostics.
+        visit(
+          text,
+          {
+            onError: () => {
+              throw new InvalidCommandTitleCatalog();
+            },
+          },
+          CATALOG_JSONC_OPTIONS,
+        );
+        const root = parseTree(text, undefined, CATALOG_JSONC_OPTIONS);
+        if (root?.type === "object") messages = getNodeValue(root);
+      } catch (cause) {
+        if (cause instanceof InvalidCommandTitleCatalog) {
+          limitations.push(
+            `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: invalid JSONC.`,
+          );
+          return contributes;
+        }
+        if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
+        limitations.push(
+          `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
+        );
+        return contributes;
+      }
     }
   }
   if (!isRecord(messages)) {
@@ -209,8 +248,10 @@ const addDefaultCommandTitles = (
     const key = commandTitleKey(row.title);
     if (key === undefined || !Object.hasOwn(messages, key)) return row;
     const translated = messages[key];
-    const value = isRecord(translated) ? translated.message : translated;
-    if (typeof value !== "string" || value.trim() === "") return row;
+    const value = commandTitleText(
+      isRecord(translated) ? translated.message : translated,
+    );
+    if (value === null) return row;
     // Repeated references can expand one manifest string into many output rows.
     if (!budget.tryCharge(jsonStringByteLength(value, budget.remaining))) {
       omitted = true;
@@ -695,7 +736,7 @@ const parsePackageJsonDocument = (
         typeof command.command === "string" && command.command !== ""
           ? command.command
           : null,
-      title: nonempty(command.title),
+      title: commandTitleText(command.title),
     };
   });
   const capabilities = isRecord(record.capabilities)
@@ -802,7 +843,10 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
-  const reader = new ZipReader(new Uint8ArrayReader(bytes), ZIP_READER_OPTIONS);
+  const reader = new ZipReader(
+    new Zip64TailReader(new Uint8ArrayReader(bytes)),
+    ZIP_READER_OPTIONS,
+  );
   const limitations: string[] = [...BASE_LIMITATIONS];
   try {
     const entries: Entry[] = [];
@@ -1155,13 +1199,11 @@ export const parseVsixPackage = async (
           "max_manifest_bytes",
         );
       } catch (cause: unknown) {
-        if (
-          !(
-            cause instanceof ParseFailureError &&
-            cause.failure.kind === "limit" &&
-            cause.failure.limit?.name === "max_manifest_bytes"
-          )
-        )
+        if (!(
+          cause instanceof ParseFailureError &&
+          cause.failure.kind === "limit" &&
+          cause.failure.limit?.name === "max_manifest_bytes"
+        ))
           throw cause;
         mainDirectoryMain = { kind: "unread" };
         limitations.push(

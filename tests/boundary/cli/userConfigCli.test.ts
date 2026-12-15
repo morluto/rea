@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { expect } from "vitest";
+import { describe, expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -535,3 +535,95 @@ cliTest.runIf(process.platform === "darwin")(
     });
   },
 );
+
+describe("rea config request recovery", () => {
+  const refusal = {
+    code: "configuration_invalid",
+    retry_class: "change_first",
+    remediation: { action: expect.stringContaining("rea config --help") },
+  };
+
+  cliTest("points conflicting options back to the request", async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-config-options-");
+    const run = (...args: string[]) =>
+      cli.run({
+        arguments: ["config", ...args, "--unset", "JAVA_HOME", "--json"],
+        cwd: home,
+        environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home },
+        freshProcess: true,
+      });
+    const get = await run("--get", "JAVA_HOME");
+    expect(get.exitCode).toBe(1);
+    expect(get.json).toMatchObject({
+      ...refusal,
+      details: { settings: [{ setting: "--get" }] },
+    });
+    const set = await run("--set", `JAVA_HOME=${home}`);
+    expect(set.exitCode).toBe(1);
+    expect(set.json).toMatchObject({
+      ...refusal,
+      details: { settings: [{ setting: "JAVA_HOME" }] },
+    });
+  });
+
+  cliTest(
+    "distinguishes an invalid edit from environment and file errors",
+    async ({ cli }) => {
+      const home = await createTestTempDirectory("rea-config-origin-");
+      const run = (args: string[], java?: string) =>
+        cli.run({
+          arguments: [...args, "--json"],
+          cwd: home,
+          environment: {
+            HOME: home,
+            USERPROFILE: home,
+            XDG_CONFIG_HOME: home,
+            JAVA_HOME: java,
+          },
+          freshProcess: true,
+        });
+      const invalid = await run(
+        ["config", "--set", "JAVA_HOME=relative"],
+        home,
+      );
+      expect(invalid.exitCode).toBe(1);
+      expect(invalid.json).toMatchObject({
+        ...refusal,
+        details: {
+          settings: [
+            {
+              setting: "JAVA_HOME",
+              constraint: expect.stringContaining("absolute"),
+            },
+          ],
+        },
+      });
+      const retry = await run(["config", "--set", `JAVA_HOME=${home}`], home);
+      expect(retry.exitCode, retry.stderr).toBe(0);
+      const get = ["config", "--get", "JAVA_HOME"];
+      expect((await run(get)).json).toMatchObject({
+        value: home,
+        source: "config",
+      });
+
+      const environment = await run(["providers"], "relative");
+      expect(environment.exitCode).toBe(1);
+      expect(environment.json).toMatchObject({
+        error: {
+          code: "configuration_invalid",
+          remediation: { action: expect.stringContaining("environment") },
+          details: { settings: [{ setting: "JAVA_HOME" }] },
+        },
+      });
+      const path = join(home, "rea", "rea.json");
+      await writeFile(path, "{");
+      const file = await run(get);
+      expect(file.exitCode).toBe(1);
+      expect(file.json).toMatchObject({
+        code: "configuration_invalid",
+        remediation: { action: expect.stringContaining("file") },
+        details: { settings: [{ setting: path }] },
+      });
+    },
+  );
+});

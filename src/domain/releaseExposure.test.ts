@@ -5,6 +5,7 @@ import {
   exposureMeetsFailOn,
   PACKAGED_NATIVE_IMAGES,
   releaseExposureReportSchema,
+  summarizeReleaseExposureChecks,
   type ReleaseExposureCheckId,
   type ReleaseExposureOwnerFacts,
   type ReleaseExposureScan,
@@ -883,6 +884,61 @@ describe("release exposure gate and undecided checks", () => {
     expect(report.summary.by_status.not_assessed).toBe(1);
     expect(exposureMeetsFailOn(report, "low")).toBe(false);
     expect(report.summary.no_exposure_observed_in_assessed_checks).toBe(true);
+  });
+
+  it("keeps absence of exposure unknown when no check was assessed", () => {
+    const unassessed = reportFor().checks.map((check) => ({
+      ...check,
+      status: "unknown" as const,
+      severity: null,
+    }));
+    const summary = summarizeReleaseExposureChecks(unassessed);
+    expect(summary.by_status.not_observed).toBe(0);
+    expect(summary.no_exposure_observed_in_assessed_checks).toBeNull();
+    expect(
+      summarizeReleaseExposureChecks([
+        ...unassessed,
+        { ...unassessed[0]!, status: "not_observed" },
+      ]).no_exposure_observed_in_assessed_checks,
+    ).toBe(true);
+    const exposed = reportFor(
+      scan({
+        source_maps: {
+          embedded: 1,
+          without_sources: 0,
+          unparsed: 0,
+          skipped: 0,
+          samples: ["app.js.map"],
+        },
+      }),
+    ).checks.find(({ id }) => id === "javascript.source_map_sources")!;
+    expect(exposed).toMatchObject({ status: "exposed", severity: "high" });
+    expect(
+      summarizeReleaseExposureChecks(
+        unassessed.map((check) => (check.id === exposed.id ? exposed : check)),
+      ).no_exposure_observed_in_assessed_checks,
+    ).toBe(false);
+  });
+
+  it("rejects a report that claims absence of exposure without an assessed check", () => {
+    const report = reportFor();
+    const checks = report.checks.map((check) => ({
+      ...check,
+      status: "unknown" as const,
+      severity: null,
+    }));
+    const summary = summarizeReleaseExposureChecks(checks);
+    expect(
+      releaseExposureReportSchema.safeParse({ ...report, checks, summary })
+        .success,
+    ).toBe(true);
+    expect(
+      releaseExposureReportSchema.safeParse({
+        ...report,
+        checks,
+        summary: { ...summary, no_exposure_observed_in_assessed_checks: true },
+      }).success,
+    ).toBe(false);
   });
 
   it("does not treat an unscanned text member as an absent credential", () => {

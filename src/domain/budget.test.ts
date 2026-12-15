@@ -94,3 +94,13 @@ describe("Budget", () => {
     expect(() => new Budget(-1)).toThrow(/maximum/u);
   });
 });
+
+it("refuses cumulative overcommit outside exact integer accounting without losing the prior charge", () => {
+  const budget = new Budget(1);
+  budget.chargeOverCommitting(Number.MAX_SAFE_INTEGER);
+  expect(() => budget.chargeOverCommitting(2)).toThrow(/safe integer/u);
+  expect(budget.used).toBe(Number.MAX_SAFE_INTEGER);
+  expect(budget.restore(1)).toBe(Number.MAX_SAFE_INTEGER - 1);
+  budget.refund(1);
+  expect(budget.tryCharge(1)).toBe(true);
+});
