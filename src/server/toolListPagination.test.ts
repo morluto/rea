@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import {
   isJSONRPCResultResponse,
@@ -18,6 +18,7 @@ import { createToolResultDelivery } from "./toolResult.js";
 import { paginateToolsList } from "./toolListPagination.js";
 import { createMcpSchemaValidation } from "../../tests/fixtures/mcpSchemaValidation.js";
 import { canonicalJson } from "../domain/comparisonSemantics.js";
+import * as canonicalDigest from "../domain/canonicalDigest.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
 /**
@@ -163,13 +164,19 @@ describe("tools/list pagination", () => {
   it("returns a small catalog in one response without a cursor", async () => {
     const { server } = createCatalogServer(3);
     const { client, replies, close } = await connect(server);
+    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
     try {
       const listed = await client.listTools();
       expect(listed.tools).toHaveLength(3);
       const pages = replies.filter(isToolsListReply);
       expect(pages).toHaveLength(1);
       expect(pages[0]?.result.nextCursor).toBeUndefined();
+      expect(
+        digest.mock.calls.filter(([, context]) => context === "tools/list")
+          .length,
+      ).toBe(0);
     } finally {
+      digest.mockRestore();
       await close();
     }
   });

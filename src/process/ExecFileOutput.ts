@@ -8,6 +8,7 @@ import {
   spawn,
   type ExecFileOptionsWithBufferEncoding,
 } from "node:child_process";
+import { addAbortListener } from "node:events";
 import { isAbortOf } from "./SignalAbort.js";
 
 type ExecFileOutputOptions = Omit<
@@ -415,8 +416,10 @@ const startStoppableCommand = (
     // its pipes. Finalization cancellation cannot replace that failure.
     rootFailed = code !== 0 || exitSignal !== null;
   });
+  const abortListener =
+    signal === undefined ? undefined : addAbortListener(signal, onAbort);
   child.on("close", (code, exitSignal) => {
-    signal?.removeEventListener("abort", onAbort);
+    abortListener?.[Symbol.dispose]();
     clearTimeout(deadline);
     clearTimeout(grace);
     const out = stdout();
@@ -444,7 +447,6 @@ const startStoppableCommand = (
       Reflect.set(failure, "outputTruncated", true);
     complete(failure, out, diagnostic);
   });
-  signal?.addEventListener("abort", onAbort, { once: true });
   if (timeout !== undefined && timeout > 0)
     deadline = setTimeout(() => {
       stop("timeout");

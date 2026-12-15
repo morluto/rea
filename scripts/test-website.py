@@ -709,6 +709,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             site = Path(directory)
             (site / "guide").mkdir()
             (site / "guide/index.html").write_text("<h1>Guide</h1>")
+            (site / "index.html").write_text("<h1>Home</h1>")
             (site / "asset.css").write_text("body { color: black; }")
             comment = b"\xff\x80\r\n"
             archive = bytes.fromhex("504b0506" + "00" * 16) + len(comment).to_bytes(2, "little") + comment
@@ -731,6 +732,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                         with contextlib.closing(error.exception) as response:
                             self.assertEqual(response.code, 404)
                         if prefix != "/":
+                            with urlopen(base + prefix.rstrip("/") + "?test=1") as response:
+                                self.assertEqual(response.url, base + prefix + "?test=1")
+                                self.assertEqual(response.read(), b"<h1>Home</h1>")
                             with self.assertRaises(HTTPError) as error:
                                 urlopen(base + "/guide/")
                             with contextlib.closing(error.exception) as response:
