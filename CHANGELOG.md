@@ -52,9 +52,9 @@
 
 ### Fixes
 
-- Keep file-deadline waits cancellable when another listener stops abort propagation and dispose abort listeners on deadline expiry.
-
 - Derive Windows shortcut target extensions with the recorded path's Win32 or verbatim namespace, preserving opaque ANSI path evidence and uncertainty for ambiguous drive/URI spellings. [#10280](https://github.com/morluto/rea/pull/10280). Thanks @XiaoBinGan.
+
+- Keep file-deadline waits cancellable when another listener stops abort propagation and dispose abort listeners on deadline expiry.
 
 - Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting. [#19504](https://github.com/morluto/rea/pull/19504).
 
