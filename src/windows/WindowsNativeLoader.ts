@@ -1,3 +1,4 @@
+import { windowsNativeHostSupported } from "../domain/windowsNativeArtifactHost.js";
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -160,7 +161,7 @@ const readPackagedWindowsNativeFile = <T>(file: string, read: () => T): T => {
 export const loadWindowsNativeAuthority = (
   host: WindowsNativeLoadHost,
 ): WindowsNativeLoadResult => {
-  if (host.platform !== "win32" || host.architecture !== "x64")
+  if (!windowsNativeHostSupported(host))
     return {
       available: false,
       failureStage: "host",

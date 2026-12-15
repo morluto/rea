@@ -125,3 +125,25 @@ describe("bounded output ring buffer", () => {
     expect(replaced.text).toBe("12345 … [output omitted] … GHIJK");
   });
 });
+
+it.each([
+  { bytes: [0x41, 0x80, 0x80, 0x80], tail: "���" },
+  { bytes: [0xed, 0xa0, 0x80, 0x42], tail: "��B" },
+  { bytes: [0xc2, 0x80, 0x80, 0x42], tail: "�B" },
+  { bytes: [0xf0, 0x90, 0x80, 0x80], tail: "" },
+  { bytes: [0xf0, 0x90, 0x80, 0x42], tail: "��B" },
+])("preserves malformed bytes at the tail cut in $bytes", ({ bytes, tail }) => {
+  const input = Buffer.concat([Buffer.from("abcdefghijk"), Buffer.from(bytes)]);
+  for (let size = 1; size <= input.length; size++) {
+    const excerpt = new BoundedOutputExcerpt(6);
+    for (let i = 0; i < input.length; i += size)
+      excerpt.append(input.subarray(i, i + size));
+    expect(excerpt.text).toBe(`abc … [output omitted] … ${tail}`);
+  }
+});
+
+it("recognizes a character spanning both cuts", () => {
+  const excerpt = new BoundedOutputExcerpt(2);
+  excerpt.append(Buffer.from("🙂"));
+  expect(excerpt.text).toBe(" … [output omitted] … ");
+});
