@@ -6,7 +6,10 @@ import {
   stat,
   type FileHandle,
 } from "node:fs/promises";
+import type { Dirent } from "node:fs";
 import { posix, win32 } from "node:path";
+
+import { OwnedDirectoryHandle } from "../filesystem/OwnedDirectoryHandle.js";
 
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 
@@ -16,6 +19,7 @@ import {
 } from "./CapaProviderIdentity.js";
 import { parseCapaResult, type CapaParsedResult } from "./CapaOutput.js";
 import {
+  AnalysisCleanupLease,
   ArtifactReaderFailure,
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
@@ -64,6 +68,8 @@ import {
 } from "../domain/analysisErrorBase.js";
 import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
@@ -280,6 +286,70 @@ const underRulesPath = (
 };
 
 /**
+ * Read one rules directory a few entries at a time through an owned handle.
+ * The handle is closed before the walk descends; a close that fails stays
+ * owned by the scan's resource scope, which retries it before the snapshot
+ * is removed and on provider close, and is reported beside any walk refusal
+ * or cancellation that ended the read.
+ */
+const readRuleDirectory = async (
+  path: string,
+  resources: ArtifactResourceScope,
+  signal: AbortSignal | undefined,
+  visit: (entry: Dirent) => Promise<void>,
+): Promise<void> => {
+  assertArtifactReadActive(signal);
+  const owner = new OwnedDirectoryHandle(
+    await opendir(path, { bufferSize: 32 }),
+  );
+  let outcome:
+    | { readonly kind: "completed" }
+    | { readonly kind: "failed"; readonly cause: unknown };
+  try {
+    for (;;) {
+      assertArtifactReadActive(signal);
+      const entry = await owner.handle.read();
+      if (entry === null) break;
+      await visit(entry);
+    }
+    outcome = { kind: "completed" };
+  } catch (cause: unknown) {
+    outcome = { kind: "failed", cause };
+  }
+  const lease = new AnalysisCleanupLease(() => owner.close(), [path]);
+  const attempt = await resources.release({
+    kind: "lease",
+    resource: path,
+    lease,
+  });
+  if (attempt.kind === "failed") {
+    // A walk refusal stays the primary failure, with the retained handle
+    // close as its cleanup dependency; any other cause is composed by the
+    // scope as the primary of the cleanup failure.
+    if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError) {
+      const cleanup = new ProviderCleanupError(
+        PROVIDER_ID,
+        [path],
+        {
+          reason: ArtifactReaderFailure.cleanupObservation(attempt.cause, path)
+            .reason,
+        },
+        { operation: OPERATION, cause: attempt.cause },
+      );
+      cleanup.bindCleanupResourceOwner(lease);
+      lease.bindCleanupError(cleanup);
+      throw analysisErrorWithCleanupDependencies(
+        outcome.cause,
+        cleanup,
+        OPERATION,
+      );
+    }
+    throw resources.cleanupFailure(outcome, [attempt]);
+  }
+  if (outcome.kind === "failed") throw outcome.cause;
+};
+
+/**
  * The rule files capa loads from a rules directory, or undefined when
  * rules_path is not a directory. capa walks the directory without following
  * directory links, skips any directory whose path contains `.git`, and loads
@@ -290,6 +360,7 @@ const listRuleDirectory = async (
   rulesPath: string,
   pathApi: typeof posix,
   maxRuleFiles: number,
+  resources: ArtifactResourceScope,
   signal: AbortSignal | undefined,
 ): Promise<readonly ListedRuleFile[] | undefined> => {
   try {
@@ -306,41 +377,42 @@ const listRuleDirectory = async (
   const maxEntries = capaRuleWalkEntries(maxRuleFiles);
   let examined = 0;
   for (let parts = pending.pop(); parts !== undefined; parts = pending.pop()) {
-    assertArtifactReadActive(signal);
-    const directory = await opendir(underRulesPath(rulesPath, parts, pathApi), {
-      bufferSize: 32,
-    });
-    for await (const entry of directory) {
-      assertArtifactReadActive(signal);
-      examined += 1;
-      if (examined > maxEntries) throw ruleWalkRefusal(rulesPath, maxRuleFiles);
-      const relative = [...parts, entry.name];
-      if (entry.isDirectory()) {
-        if (!entry.name.includes(".git")) pending.push(relative);
-        continue;
-      }
-      if (!entry.name.endsWith(CAPA_RULE_EXTENSION)) continue;
-      const entryPath = underRulesPath(rulesPath, relative, pathApi);
-      let sourcePath = entryPath;
-      if (entry.isSymbolicLink()) {
-        // capa reads a linked file but does not descend into a linked
-        // directory. A linked file is read from its resolved regular target
-        // and staged under the link's own name; a link that cannot be
-        // resolved to a regular file is staged as is, so its read is refused
-        // and reported on rules_path.
-        const target = await realpath(entryPath).catch(() => undefined);
-        const linked =
-          target === undefined
-            ? undefined
-            : await stat(target).catch(() => undefined);
-        if (linked?.isDirectory() === true) continue;
-        if (target !== undefined && linked?.isFile() === true)
-          sourcePath = target;
-      } else if (!entry.isFile()) continue;
-      found.push({ parts: relative, sourcePath });
-      if (found.length > maxRuleFiles)
-        throw ruleCountRefusal(rulesPath, maxRuleFiles);
-    }
+    await readRuleDirectory(
+      underRulesPath(rulesPath, parts, pathApi),
+      resources,
+      signal,
+      async (entry) => {
+        examined += 1;
+        if (examined > maxEntries)
+          throw ruleWalkRefusal(rulesPath, maxRuleFiles);
+        const relative = [...parts, entry.name];
+        if (entry.isDirectory()) {
+          if (!entry.name.includes(".git")) pending.push(relative);
+          return;
+        }
+        if (!entry.name.endsWith(CAPA_RULE_EXTENSION)) return;
+        const entryPath = underRulesPath(rulesPath, relative, pathApi);
+        let sourcePath = entryPath;
+        if (entry.isSymbolicLink()) {
+          // capa reads a linked file but does not descend into a linked
+          // directory. A linked file is read from its resolved regular target
+          // and staged under the link's own name; a link that cannot be
+          // resolved to a regular file is staged as is, so its read is refused
+          // and reported on rules_path.
+          const target = await realpath(entryPath).catch(() => undefined);
+          const linked =
+            target === undefined
+              ? undefined
+              : await stat(target).catch(() => undefined);
+          if (linked?.isDirectory() === true) return;
+          if (target !== undefined && linked?.isFile() === true)
+            sourcePath = target;
+        } else if (!entry.isFile()) return;
+        found.push({ parts: relative, sourcePath });
+        if (found.length > maxRuleFiles)
+          throw ruleCountRefusal(rulesPath, maxRuleFiles);
+      },
+    );
   }
   return found;
 };
@@ -755,6 +827,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       rulesPath,
       pathApi,
       maxRuleFiles,
+      snapshot.files,
       signal,
     );
     const isDirectory = listed !== undefined;

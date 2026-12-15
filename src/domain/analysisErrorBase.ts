@@ -403,6 +403,8 @@ export abstract class AnalysisError extends Error {
   readonly executionFailure: string | undefined = undefined;
   partialObservation: AnalysisPartialObservation | undefined;
   #argumentObservations: AnalysisArgumentObservation[] = [];
+  /** Arguments already kept, so retaining each one stays constant time. */
+  readonly #retainedArguments = new Set<string>();
   /** Completed argument observations of a composite request, in retention order. */
   get argumentObservations(): readonly AnalysisArgumentObservation[] {
     return this.#argumentObservations;
@@ -635,8 +637,9 @@ export abstract class AnalysisError extends Error {
     argument: string,
     observation: AnalysisPartialObservation,
   ): this {
-    if (!this.#argumentObservations.some((kept) => kept.argument === argument))
-      this.#argumentObservations.push(Object.freeze({ argument, observation }));
+    if (this.#retainedArguments.has(argument)) return this;
+    this.#retainedArguments.add(argument);
+    this.#argumentObservations.push(Object.freeze({ argument, observation }));
     return this;
   }
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { Dir, type Dirent } from "node:fs";
 import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 import { describe, expect, test, vi } from "vitest";
@@ -19,6 +20,7 @@ import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { ok } from "../../../src/domain/result.js";
+import { OwnedDirectoryHandle } from "../../../src/filesystem/OwnedDirectoryHandle.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
@@ -593,6 +595,111 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     if (!admitted.ok) return;
     const report = capaMatchesSchema.parse(admitted.value.normalized_result);
     expect(report.rule_set).toMatchObject({ files: 1 });
+  });
+
+  it.each([
+    { name: "a completed walk", maxRuleFiles: undefined },
+    { name: "a walk refused by max_rule_files", maxRuleFiles: 1 },
+  ])(
+    "keeps a rules directory handle whose close fails after $name and retries it on close",
+    async ({ maxRuleFiles }) => {
+      const { root, sample, service } = await fixture("match");
+      const rules = join(root, "rules");
+      await mkdir(rules, { recursive: true });
+      await writeFile(join(rules, "one.yml"), RULE);
+      await writeFile(join(rules, "two.yml"), RULE);
+      let closeAttempts = 0;
+      const nativeClose = OwnedDirectoryHandle.prototype.close;
+      const closeSpy = vi
+        .spyOn(OwnedDirectoryHandle.prototype, "close")
+        .mockImplementation(function (this: OwnedDirectoryHandle) {
+          closeAttempts += 1;
+          if (closeAttempts === 1)
+            return Promise.reject(
+              new Error("injected rules directory close failure"),
+            );
+          return nativeClose.call(this);
+        });
+      try {
+        const result = await service.inspect({
+          path: sample,
+          rules_path: rules,
+          ...(maxRuleFiles === undefined
+            ? {}
+            : { max_rule_files: maxRuleFiles }),
+        });
+        expect(result.ok, JSON.stringify(result)).toBe(false);
+        if (result.ok) return;
+        expect(result.error.cleanupIncomplete).toBe(true);
+        expect(result.error.cleanupResources).toContain(rules);
+        if (maxRuleFiles !== undefined) {
+          // The walk refusal stays the primary failure beside the cleanup.
+          const primary = primaryAnalysisError(result.error);
+          expect(primary._tag).toBe("AnalysisInputError");
+          expect(projectAnalysisError(result.error).details).toMatchObject({
+            limit: { parameter: "max_rule_files", effective_value: 1 },
+          });
+        }
+        await expect(service.close()).resolves.toBeUndefined();
+        expect(closeAttempts).toBe(2);
+        expect(result.error.cleanupIncomplete).toBe(false);
+      } finally {
+        closeSpy.mockRestore();
+        await service.close();
+      }
+    },
+  );
+
+  it("keeps a cancellation primary beside a rules directory handle whose close fails", async () => {
+    const { root, sample, service } = await fixture("match");
+    const rules = join(root, "rules");
+    await mkdir(rules, { recursive: true });
+    await writeFile(join(rules, "one.yml"), RULE);
+    await writeFile(join(rules, "two.yml"), RULE);
+    const controller = new AbortController();
+    const nativeRead = Dir.prototype.read;
+    const readSpy = vi
+      .spyOn(Dir.prototype, "read")
+      .mockImplementation(function (this: Dir) {
+        // Cancel while the walk holds the directory open.
+        controller.abort("cancelled during the rules walk");
+        return (nativeRead as (this: Dir) => Promise<Dirent | null>).call(this);
+      } as typeof Dir.prototype.read);
+    let closeAttempts = 0;
+    const nativeClose = OwnedDirectoryHandle.prototype.close;
+    const closeSpy = vi
+      .spyOn(OwnedDirectoryHandle.prototype, "close")
+      .mockImplementation(function (this: OwnedDirectoryHandle) {
+        closeAttempts += 1;
+        if (closeAttempts === 1)
+          return Promise.reject(
+            new Error("injected rules directory close failure"),
+          );
+        return nativeClose.call(this);
+      });
+    try {
+      const result = await service.inspect(
+        { path: sample, rules_path: rules },
+        { signal: controller.signal },
+      );
+      expect(result.ok, JSON.stringify(result)).toBe(false);
+      if (result.ok) return;
+      // The cancellation stays primary beside the retained handle close.
+      expect(primaryAnalysisError(result.error)._tag).toBe(
+        "AnalysisCancelledError",
+      );
+      expect(projectAnalysisError(result.error).category).toBe("cancelled");
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(result.error.cleanupResources).toContain(rules);
+      readSpy.mockRestore();
+      await expect(service.close()).resolves.toBeUndefined();
+      expect(closeAttempts).toBe(2);
+      expect(result.error.cleanupIncomplete).toBe(false);
+    } finally {
+      readSpy.mockRestore();
+      closeSpy.mockRestore();
+      await service.close();
+    }
   });
 
   it("omits max_rule_bytes required_value when rule files remain unmeasured", async () => {
