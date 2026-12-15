@@ -1910,8 +1910,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-managed-feature-inventory": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/managedFeatureInventoryMcp.test.ts",
-        "advertises inventory_managed_features and inventories the assembly",
+        "tests/acceptance/managedFeatureInventoryCli.test.ts",
+        "compares managed feature Evidence across CLI and MCP before and after row limit refusals",
       ),
     ),
     covered(
