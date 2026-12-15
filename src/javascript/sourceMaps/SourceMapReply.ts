@@ -103,12 +103,9 @@ const codecFailure = (
           "limit",
           undefined,
           `${path}: ${detail}`,
-          {
-            ...(limit === undefined
-              ? {}
-              : { limit: sourceMapBudgetLimit(limit.field, limit.maximum) }),
-            remediationAction: detail,
-          },
+          limit === undefined
+            ? { remediationAction: detail }
+            : { limit: sourceMapBudgetLimit(limit.field, limit.maximum) },
         )
       : reason === "unsupported"
         ? new AnalysisCapabilityUnavailableError(

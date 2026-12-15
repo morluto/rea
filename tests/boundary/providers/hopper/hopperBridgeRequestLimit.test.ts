@@ -7,6 +7,7 @@ import { bridgeMaxRequestBytesRecovery } from "../../../../src/config/bridgeMaxR
 import { expect, it, vi } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../../../../src/domain/analysisErrorCore.js";
+import { ConfigurationError } from "../../../../src/domain/configurationErrors.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
 import { waitFor } from "../../../support/testWait.js";
@@ -27,13 +28,13 @@ it("reports a Hopper ceiling mismatch and releases the fixture", async () => {
   const started = await client.start();
   expect(started.ok).toBe(false);
   if (started.ok) return;
-  expect(started.error).toBeInstanceOf(AnalysisResourceConstraintError);
-  if (!(started.error instanceof AnalysisResourceConstraintError)) return;
-  expect(started.error.reportedLimits).toMatchObject({
+  expect(started.error).toBeInstanceOf(ConfigurationError);
+  if (!(started.error instanceof ConfigurationError)) return;
+  expect(started.error.diagnostics?.reported_limits).toMatchObject({
     bridge_max_request_bytes: 16777216,
     client_max_request_bytes: 1048576,
   });
-  expect(started.error.remediationAction).toBe(
+  expect(started.error.remediationAction).toContain(
     bridgeMaxRequestBytesRecovery(limit(1048576), "Hopper"),
   );
   const process = launcher.processes[0];
@@ -75,8 +76,12 @@ it("refuses an oversized Hopper request before the fixture receives it", async (
     resource: "transport",
     request_sent: false,
   });
-  expect(refused.error.remediationAction).toBe(
-    bridgeMaxRequestBytesRecovery(limit(8192), "Hopper"),
+  expect(projectAnalysisError(refused.error).details).toMatchObject({
+    limit: { setting: "bridge.max_request_bytes", effective_value: 8192 },
+    refusal: { kind: "adjustable_budget" },
+  });
+  expect(projectAnalysisError(refused.error).remediation.action).toContain(
+    "update_analysis_settings",
   );
   expect(launcher.requests.map(({ method }) => method)).not.toContain(
     "set_address_name",
@@ -115,8 +120,12 @@ it("refuses a Hopper payload whose JSON expansion exceeds the ceiling before ser
     expect(refused.error.reportedLimits).toMatchObject({
       max_request_bytes: 8192,
     });
-    expect(refused.error.remediationAction).toBe(
-      bridgeMaxRequestBytesRecovery(limit(8192), "Hopper"),
+    expect(projectAnalysisError(refused.error).details).toMatchObject({
+      limit: { setting: "bridge.max_request_bytes", effective_value: 8192 },
+      refusal: { kind: "adjustable_budget" },
+    });
+    expect(projectAnalysisError(refused.error).remediation.action).toContain(
+      "update_analysis_settings",
     );
     expect(launcher.requests.map(({ method }) => method)).not.toContain(
       "set_address_name",

@@ -1347,7 +1347,35 @@ try {
           assert.equal(error.details.reported_limits, null);
           assert.ok(JSON.stringify(error).includes("limit report unavailable"));
         }
-        assert.ok(error.remediation.action.includes("file-size"));
+        const selectedLimit = error.details.limit;
+        if (selectedLimit !== undefined) {
+          assert.equal(selectedLimit.control_kind, "parameter");
+          assert.equal(selectedLimit.parameter, "producer_limits.file_bytes");
+          assert.equal(selectedLimit.applies_at, "next_call");
+          assert.ok(
+            error.remediation.action.includes(
+              selectedLimit.cli_flag ?? selectedLimit.parameter,
+            ),
+          );
+        } else {
+          assert.ok(error.remediation.action.includes("file-size"));
+          const outcome = error.details.captured_output;
+          if (outcome?.signal === "SIGXFSZ") {
+            assert.ok(error.remediation.action.includes("signal alone"));
+            assert.ok(error.message.includes("SIGXFSZ"));
+          } else {
+            assert.equal(outcome?.signal, null, JSON.stringify(error));
+            assert.equal(outcome?.exit_code, 76, JSON.stringify(error));
+            assert.ok(error.message.includes("EFBIG"));
+            assert.ok(error.remediation.action.includes("write failure"));
+            assert.ok(
+              Number.isSafeInteger(
+                error.details.diagnostics?.configured_file_bytes,
+              ),
+            );
+            assert.ok(error.details.diagnostics.configured_file_bytes > 0);
+          }
+        }
         cases++;
       }
       assert.deepEqual(await readFile(sectionHeavyPath), sectionHeavy);
