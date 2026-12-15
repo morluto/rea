@@ -46,7 +46,7 @@ import {
   renamedBook,
   type Book,
 } from "../../../tests/fixtures/environmentStateWrites.js";
-import { seededUuid } from "../../domain/analysisView/environmentStateWriteValues.js";
+import { seededUuid } from "../../domain/environment/environmentStateWriteValues.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { ReplayArguments } from "./environmentReplay.js";
 import { servedCatalog } from "./environmentState.js";

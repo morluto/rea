@@ -7,7 +7,7 @@ import {
   type StateEntity,
   type StateType,
 } from "../../domain/analysisView/environmentStateRules.js";
-import { nextSequence } from "../../domain/analysisView/environmentStateWriteValues.js";
+import { nextSequence } from "../../domain/environment/environmentStateWriteValues.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,

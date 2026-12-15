@@ -13,12 +13,12 @@ import {
   sortedStrings,
   type Ampersand,
   type ClockFormat,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 import {
   showsFixedWidth,
   trimmedLike,
   type ClockPattern,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 
 /** What a write tool does to the state, by method and the target its path names. */
 export type WriteEffect = "create" | "update" | "delete" | "document" | "none";

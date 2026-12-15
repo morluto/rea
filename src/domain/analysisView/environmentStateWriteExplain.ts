@@ -33,7 +33,7 @@ import {
   sortedStrings,
   type ClockFormat,
   type ClockReading,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 import {
   composedValue,
   createdComposer,
@@ -42,7 +42,7 @@ import { referenceRule } from "./environmentStateWriteReferences.js";
 import {
   fittedClockFormat,
   showsFixedWidth,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 import {
   COPY_MIN_LENGTH,
   instantMembers,
