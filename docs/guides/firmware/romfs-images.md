@@ -66,7 +66,7 @@ coverage `unknown`.
   `7`): omitted via traversal omissions (`block-device`, `character-device`,
   `socket`, `fifo`) and counted in `special_node_count`.
 
-Unsafe filenames (empty, `.`, `..`, containing `/`, `\`, or a control
+Unsafe filenames (empty, containing `/`, `\`, or a control
 character, or a root directory such as `C:` that Windows reads as a drive) are
 renamed to `entry-<index>`, and sibling collisions gain a numeric suffix.
 Percent escapes such as `%2e` are literal filename text. `source_path` and
