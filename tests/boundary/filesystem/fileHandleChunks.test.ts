@@ -89,6 +89,28 @@ it.each([false, true])(
   },
 );
 
+it("interrupts an idle stream despite stopped abort propagation", async () => {
+  const owner = new AbortController();
+  owner.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const read = vi.fn() as unknown as FileHandle["read"];
+  const stream = readFileHandleChunks({ read }, { signal: owner.signal });
+  const closed = new Promise<void>((resolve) => stream.once("close", resolve));
+  stream.on("error", () => {});
+  try {
+    owner.abort("idle cancellation");
+    expect(stream.destroyed).toBe(true);
+    expect(stream.errored).toMatchObject({ reason: "idle cancellation" });
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    stream.destroy();
+    await closed;
+  }
+});
+
 it("removes cancellation observation after normal stream completion", async () => {
   const controller = new AbortController();
 
@@ -183,25 +205,3 @@ it.each(["range", "eof"])(
     expect(calls).toBe(boundary === "range" ? 1 : 2);
   },
 );
-
-it("interrupts an idle stream despite stopped abort propagation", async () => {
-  const owner = new AbortController();
-  owner.signal.addEventListener(
-    "abort",
-    (event) => event.stopImmediatePropagation(),
-    { once: true },
-  );
-  const read = vi.fn() as unknown as FileHandle["read"];
-  const stream = readFileHandleChunks({ read }, { signal: owner.signal });
-  const closed = new Promise<void>((resolve) => stream.once("close", resolve));
-  stream.on("error", () => {});
-  try {
-    owner.abort("idle cancellation");
-    expect(stream.destroyed).toBe(true);
-    expect(stream.errored).toMatchObject({ reason: "idle cancellation" });
-    expect(read).not.toHaveBeenCalled();
-  } finally {
-    stream.destroy();
-    await closed;
-  }
-});
