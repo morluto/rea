@@ -1,3 +1,4 @@
+import { stringOrNull as string } from "../../../domain/stringOrNull.js";
 import type { JsonValue } from "../../../domain/jsonValue.js";
 import type { TraceEvent } from "../../../domain/playwrightTrace/playwrightTrace.js";
 import { CaptureRedaction, captureObject } from "../CaptureRedaction.js";
@@ -5,8 +6,6 @@ import { projectRecordedHarEntry } from "../HarCapture.js";
 import { captureBudgets, withCaptureBudgets } from "../CaptureBudgets.js";
 import { readRecordedResponseDeclaration } from "../../../domain/analysisView/recordedResponseBody.js";
 
-const string = (value: unknown): string | null =>
-  typeof value === "string" ? value : null;
 const number = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 const object = (value: unknown) => (captureObject(value) ? value : {});

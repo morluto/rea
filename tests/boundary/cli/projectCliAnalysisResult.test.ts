@@ -144,7 +144,7 @@ it("passes through successful data, unbound operations and unknown error values"
 it("renders a generated per-call budget recovery in the command's spelling and keeps authored recovery", () => {
   const context = commandProjectionContext("inspect-pe-resources");
   const spelling = cliRefusalSpelling(context);
-  const refusal = (remediationAction?: string) =>
+  const refusal = () =>
     new AnalysisResourceConstraintError(
       "inspect_pe_resources",
       "capacity",
@@ -163,7 +163,6 @@ it("renders a generated per-call budget recovery in the command's spelling and k
           applies_at: "next_call",
           required_value: 5000,
         },
-        ...(remediationAction === undefined ? {} : { remediationAction }),
       },
     );
   const action = (error: AnalysisResourceConstraintError) =>
@@ -181,7 +180,17 @@ it("renders a generated per-call budget recovery in the command's spelling and k
   );
   const authored =
     "Producer note. Pass a larger max_file_bytes on the next inspect_pe_resources call.";
-  expect(action(refusal(authored))).toBe(authored);
+  expect(
+    action(
+      new AnalysisResourceConstraintError(
+        "inspect_pe_resources",
+        "capacity",
+        "Reads exceed max_file_bytes.",
+        null,
+        { retryable: false, remediationAction: authored },
+      ),
+    ),
+  ).toBe(authored);
 });
 
 it("spells an input refusal with the CLI command and drops the MCP catalog clause", () => {
@@ -458,7 +467,7 @@ it("omits MCP-only alternative operations from CLI target failure recovery", () 
       },
       {
         related: {
-          operations: ["get_evidence_bundle", "export_evidence_bundle"],
+          operations: ["get_evidence_bundle"],
         },
       },
     ),
@@ -478,6 +487,44 @@ it("omits MCP-only alternative operations from CLI target failure recovery", () 
         provider: (providerId) => `--provider ${providerId}`,
       },
     ),
+  );
+  expect(cliProjected.remediation.action).toContain(
+    "rea inspect-analysis-view",
+  );
+  expect(cliProjected.remediation.action).not.toContain("get_evidence_bundle");
+  expect(cliProjected.remediation.action).not.toContain(
+    "export_evidence_bundle",
+  );
+});
+
+it("retains mapped CLI alternatives beside MCP-only target recovery operations", () => {
+  const context = commandProjectionContext("inspect-analysis-view");
+  const projected = projectAnalysisError(
+    new AnalysisTargetFailureError(
+      "inspect_analysis_view",
+      "/selected/evidence.json",
+      {
+        kind: "unsupported",
+        format: "evidence",
+        detail:
+          "inspect_recorded_crash Evidence does not expose analysis views",
+        undecodedContent: false,
+      },
+      {
+        related: {
+          operations: ["get_evidence_bundle", "export_evidence_bundle"],
+        },
+      },
+    ),
+  );
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
+  expect(cliProjected.remediation.action).toContain(
+    "Use rea evidence-export for this target.",
+  );
+  expect(cliProjected.remediation.action).not.toContain(
+    "Choose another operation or provider",
   );
   expect(cliProjected.remediation.action).toContain(
     "rea inspect-analysis-view",

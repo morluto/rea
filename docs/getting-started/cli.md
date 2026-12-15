@@ -590,6 +590,17 @@ See [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md) for
 hunk memory flags, relocation counts, and opening an extracted code hunk as
 raw big-endian m68k.
 
+Inventory and extract a Linux romfs filesystem image without mounting it:
+
+```sh
+rea inspect-artifact ./rootfs.romfs --detail summary --evidence_output rootfs.json --json
+rea extract-artifact ./rootfs.romfs --json
+```
+
+See [Linux romfs images](../guides/firmware/romfs-images.md) for superblock and
+header checksum verification, symlink handling, special-node omissions, and
+traversal bounds.
+
 Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
 
 ```sh
@@ -1949,9 +1960,10 @@ breaks as `<br>`. Underscores between letters or digits, as in `source_index`,
 cannot form emphasis and stay unescaped. These are presentation changes; retained
 Evidence and JSON output keep the original values. Nested objects and arrays
 use JSON inside their owning Markdown cells, retaining the field names and
-values instead of replacing them with an object label. Table widths are measured
-iteratively, so an admitted row page is not limited by the JavaScript function
-argument count.
+values. A column skips alignment padding when a long value would more than
+quadruple its text length. If more than three quarters of the cells would be
+missing, the table shows one JSON object per row in a single `Record` column.
+Both layouts keep the original row order and values.
 
 Markdown refuses selected NUL characters and unpaired UTF-16 surrogates because
 renderers or UTF-8 output would substitute them. TOON refuses selected unpaired

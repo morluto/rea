@@ -502,17 +502,23 @@ const writeRegistrationConnection = (
       }
     : { ...retained, ...fields };
 
-/** Whether a rea setup repair for this target preserves the row's
- * `enable: false` instead of dropping it. Shared registration doubles as
- * ZCode's fallback, so the activation fact belongs to every reader; a repair
- * preserves it instead of silently re-enabling a row it does not own. A
- * client's own native storage has a single reader, so an explicitly selected
- * setup may still repair it. Doctor's remediation reads this same rule so a
- * preserved disable never points at an ineffective setup run. */
-export const setupPreservesDisabledActivation = (
+/** Activation fields that setup leaves under the client's control. */
+export const setupPreservedActivation = (
   client: Pick<SetupClient, "sharedRegistration">,
-  format: string | undefined,
-): boolean => client.sharedRegistration === true || format === "zcode_fallback";
+  dialect: string | undefined,
+  registration: Readonly<Record<string, unknown>>,
+):
+  | { readonly key: "enable" | "enabled"; readonly value: boolean }
+  | undefined => {
+  if (dialect === "pi" && typeof registration.enabled === "boolean")
+    return { key: "enabled", value: registration.enabled };
+  if (
+    registration.enable === false &&
+    (client.sharedRegistration === true || dialect === "zcode_fallback")
+  )
+    return { key: "enable", value: false };
+  return undefined;
+};
 
 /** Patch a source fragment, retaining client-owned settings rather than rebuilding it. */
 export const refreshClientRegistration = (
@@ -571,11 +577,8 @@ export const refreshClientRegistration = (
     },
     fields,
   );
-  if (
-    setupPreservesDisabledActivation(client, dialect) &&
-    existing.enable === false
-  )
-    registration.enable = false;
+  const activation = setupPreservedActivation(client, dialect, existing);
+  if (activation !== undefined) registration[activation.key] = activation.value;
   for (const { write } of planClientDeadlines(
     clientDeadlines(client),
     existing,

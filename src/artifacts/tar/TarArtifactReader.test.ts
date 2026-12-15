@@ -25,7 +25,11 @@ import type {
 import { TarArtifactReader } from "./TarArtifactReader.js";
 import { walkTar } from "./TarWalk.js";
 import { DEFAULT_TAR_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
-import { GzipTarStream, TarStreamEnded } from "./TarByteStream.js";
+import {
+  GzipTarStream,
+  PlainTarStream,
+  TarStreamEnded,
+} from "./TarByteStream.js";
 import {
   gzipTarFixture,
   paxRecords,
@@ -33,6 +37,8 @@ import {
   tarFixture,
   tarHeader,
   tarMembers,
+  withGzipComment,
+  withGzipExtraField,
   writeTarChecksum,
   type TarFixtureMember,
 } from "../../../tests/fixtures/tar.js";
@@ -625,6 +631,48 @@ describe("tar root inventory", () => {
       format_metadata: { kind: "tar-entry", mode: 0o644 },
     });
   });
+
+  // Each header outgrows the first classification prefix, so the probe grows.
+  it.each([
+    [
+      "an extra field",
+      withGzipExtraField(gzipTarFixture(RELEASE_TAR_MEMBERS), 9000),
+    ],
+    [
+      "a comment",
+      withGzipComment(gzipTarFixture(RELEASE_TAR_MEMBERS), "C".repeat(14000)),
+    ],
+    [
+      "an extra field and a comment",
+      withGzipComment(
+        withGzipExtraField(gzipTarFixture(RELEASE_TAR_MEMBERS), 9000),
+        "C".repeat(3200),
+      ),
+    ],
+  ])(
+    "inventories a gzip tar root whose header carries %s",
+    async (_name, bytes) => {
+      const graph = await inventoryArtifact(await write("release", bytes));
+      expect(graph.manifest.root_format).toBe("tar");
+      expect(graph.coverage.status).toBe("complete");
+      expect(
+        graph.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      ).toMatchObject({
+        kind: "tar",
+        compression: "gzip",
+        end_state: "end-marker",
+      });
+      expect(
+        graph.occurrences
+          .filter(
+            (row) => row.entry_kind === "file" && row.logical_path !== ".",
+          )
+          .map((row) => row.logical_path)
+          .sort(),
+      ).toEqual(["app/data.pck", "app/run.x86_64"]);
+    },
+  );
 });
 
 describe("tar extraction", () => {
@@ -1378,3 +1426,38 @@ describe("tar header edge cases", () => {
     ]);
   });
 });
+
+it.each([
+  ["plain", "skip"],
+  ["gzip", "skip"],
+  ["gzip", "read"],
+] as const)(
+  "keeps the %s tar cursor in place on a cancelled %s",
+  async (kind, operation) => {
+    const bytes = Buffer.from("abcd");
+    const carrier = kind === "gzip" ? gzipSync(bytes) : bytes;
+    const handle = await open(
+      await write("cancelled-cursor.tar", carrier),
+      "r",
+    );
+    const stream =
+      kind === "gzip"
+        ? new GzipTarStream(handle, carrier.length, () => {})
+        : new PlainTarStream(handle, carrier.length);
+    const reason = new Error("caller cancelled");
+    try {
+      expect((await stream.read(1)).equals(Buffer.from("a"))).toBe(true);
+      await expect(
+        stream[operation](1, AbortSignal.abort(reason)),
+      ).rejects.toMatchObject({
+        reason: "cancelled",
+        cause: reason,
+      });
+      expect(stream.position).toBe(1);
+      expect((await stream.read(1)).equals(Buffer.from("b"))).toBe(true);
+    } finally {
+      stream.close();
+      await handle.close();
+    }
+  },
+);

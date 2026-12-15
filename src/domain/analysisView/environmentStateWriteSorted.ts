@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import {
@@ -13,7 +14,6 @@ import {
   type StateEntity,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import {
