@@ -901,6 +901,32 @@ const repeatedVariantModule = () =>
 
 it.each([
   {
+    boundary: "rejected_versions",
+    source: JSON.stringify({
+      formatVersion: "1.1",
+      variants: [
+        {
+          dependencies: [
+            {
+              group: "g",
+              module: "a",
+              version: { rejects: Array(32_768).fill("1") },
+            },
+          ],
+          dependencyConstraints: [
+            {
+              group: "g",
+              module: "b",
+              version: { rejects: Array(32_769).fill("2") },
+            },
+          ],
+        },
+      ],
+    }),
+    maximum: 65_536,
+    required: 65_537,
+  },
+  {
     boundary: "repeated_variant_name_chars",
     source: repeatedVariantModule(),
     maximum: 4_194_304,
@@ -1225,4 +1251,32 @@ it("distinguishes omitted Gradle coordinates from malformed declarations", () =>
     artifact_id: null,
     version: "1",
   });
+});
+
+it("rejects malformed decoded Gradle text without restricting unrelated variant attributes", () => {
+  const moduleText = (variant: object, gradle: object = {}) =>
+    JSON.stringify({
+      formatVersion: "1.1",
+      createdBy: { gradle },
+      variants: [{ name: "api", ...variant }],
+    });
+  for (const value of [null, 42, false, {}, []]) {
+    expectFailure(moduleText({}, { version: value }), "malformed");
+    expectFailure(moduleText({ "available-at": { url: value } }), "malformed");
+    for (const key of ["org.gradle.category", "org.gradle.usage"])
+      expectFailure(moduleText({ attributes: { [key]: value } }), "malformed");
+  }
+  const result = parse(
+    moduleText(
+      {
+        attributes: {
+          "org.gradle.jvm.version": 17,
+          "org.gradle.usage": "java-api",
+        },
+      },
+      { version: "8.8" },
+    ),
+  );
+  expect(result.gradle?.created_by_gradle).toBe("8.8");
+  expect(result.gradle?.variants[0]?.usage).toBe("java-api");
 });

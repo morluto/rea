@@ -22,10 +22,15 @@ const mocks = vi.hoisted(() => ({
         initialize: Mock<PlaywrightScenarioStorage["initialize"]>;
         settle: Mock<PlaywrightScenarioStorage["settle"]>;
         limitations: Mock<PlaywrightScenarioStorage["limitations"]>;
+        recordDiscoveredPopup: Mock<
+          PlaywrightScenarioStorage["recordDiscoveredPopup"]
+        >;
         close: Mock<PlaywrightScenarioStorage["close"]>;
       }
     | undefined,
   finishEvents: vi.fn(),
+  hasDiscoveredPopup: vi.fn<() => boolean>(),
+  onPopupDiscovered: undefined as ((page: Page) => void) | undefined,
   policySend: vi.fn(),
   policyTransportClose: vi.fn(),
   policyBeginCleanupGrace: vi.fn(),
@@ -82,8 +87,16 @@ vi.mock("./PlaywrightScenarioStorage.js", () => ({
 
 vi.mock("./PlaywrightScenarioEvents.js", () => ({
   PlaywrightScenarioEvents: class {
+    constructor(options: { readonly onPopupDiscovered?: (page: Page) => void }) {
+      mocks.onPopupDiscovered = options.onPopupDiscovered;
+    }
+
     finish() {
       return mocks.finishEvents();
+    }
+
+    hasDiscoveredPopup() {
+      return mocks.hasDiscoveredPopup();
     }
 
     // This stub does not prove selected event content and privacy have settled.
@@ -236,6 +249,9 @@ const fixture = () => {
     ),
     settle: vi.fn<PlaywrightScenarioStorage["settle"]>(async () => undefined),
     limitations: vi.fn<PlaywrightScenarioStorage["limitations"]>(() => []),
+    recordDiscoveredPopup: vi.fn<
+      PlaywrightScenarioStorage["recordDiscoveredPopup"]
+    >(),
     close: vi.fn<PlaywrightScenarioStorage["close"]>(
       async (stopLoading = false) => ({
         loadingStopped: stopLoading,
@@ -332,6 +348,7 @@ beforeEach(() => {
   mocks.policySend.mockReset();
   mocks.policyTransportClose.mockReset();
   mocks.policyEvent = undefined;
+  mocks.onPopupDiscovered = undefined;
   mocks.policySend.mockImplementation(async (method: string) =>
     policyResponse(method),
   );
@@ -376,6 +393,52 @@ it.each(["abort signal", "explicit stop"])(
     ).toHaveLength(request === "abort signal" ? 1 : 2);
     expect(page.evaluate).not.toHaveBeenCalledWith("globalThis.stop()");
     expect(cleanup.close).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([
+  { mode: "connect" as const, seeded: true },
+  { mode: "connect" as const, seeded: false },
+  { mode: "launch" as const, seeded: true },
+  { mode: "launch" as const, seeded: false },
+])(
+  "assesses late popup storage coverage in $mode mode with seeds configured: $seeded",
+  async ({ mode, seeded }) => {
+    const { storage } = fixture();
+    let launchPopupUnknown = false;
+    if (!seeded) mocks.storage = undefined;
+    storage.limitations.mockImplementation(() =>
+      launchPopupUnknown
+        ? [
+            "Declared non-cookie storage seeds were controlled for browser-intercepted pages and frames; initialization before the first script is unknown for at least one discovered popup top-level context.",
+          ]
+        : [],
+    );
+    storage.recordDiscoveredPopup.mockImplementation(() => {
+      launchPopupUnknown = true;
+    });
+    mocks.hasDiscoveredPopup.mockReturnValue(false);
+    mocks.finishEvents.mockImplementationOnce(async () => {
+      if (seeded) expect(storage?.close).toHaveBeenCalledTimes(1);
+      mocks.hasDiscoveredPopup.mockReturnValue(true);
+      mocks.onPopupDiscovered?.({} as Page);
+    });
+    const base = mode === "connect" ? connectedScenario("block") : scenario;
+    const input = seeded
+      ? base
+      : browserScenarioSchema.parse({ ...base, storage: {} });
+    const session = await PlaywrightScenarioSession.open(input, {}, {});
+    expect(session.storageLimitations()).toEqual([]);
+    await session.close();
+    expect(session.storageLimitations()).toEqual(
+      seeded
+        ? [
+            expect.stringContaining(
+              "unknown for",
+            ),
+          ]
+        : [],
+    );
   },
 );
 

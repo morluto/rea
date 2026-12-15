@@ -15,6 +15,7 @@ import {
   type CdpCommandResult,
 } from "./protocol/CdpCommands.js";
 import { receiveCdpEvent, type CdpReceivedEvent } from "./CdpConnection.js";
+import type { BrowserStartupCoordinator } from "./PlaywrightScenarioStartupProxy.js";
 import {
   PlaywrightScenarioStorage,
   type StorageBrowserConnection,
@@ -459,7 +460,6 @@ it("retains unknown popup seed coverage in connect mode without claiming root fa
   expect(contextApi.listenerCount("page")).toBe(0);
   expect(page.listenerCount("popup")).toBe(0);
 });
-
 it("retries the owning CDP detach after a failed attempt", async () => {
   const cdp = new FakeCdp();
   const { page, contextApi } = fixture(cdp);
@@ -752,56 +752,26 @@ class FakeBrowserCdp implements StorageBrowserConnection {
       });
     }
     if (
-      method === "Page.addScriptToEvaluateOnNewDocument" &&
+      method === "Runtime.enable" &&
       sessionId !== undefined &&
       this.initialContextSessions.has(sessionId)
     ) {
-      const worldName = (params as { readonly worldName: string }).worldName;
       this.emitEvent(
         "Runtime.executionContextCreated",
         {
           context: {
-            id: 9,
+            id: 2,
             origin: "",
-            name: worldName,
+            name: "",
             auxData: { frameId: `${sessionId}-frame` },
           },
         },
         sessionId,
       );
     }
-    if (
-      method === "Page.addScriptToEvaluateOnNewDocument" &&
-      sessionId !== undefined &&
-      this.initialContextSessions.has(sessionId) &&
-      (params as { readonly runImmediately?: boolean }).runImmediately === true
-    ) {
-      const worldName = (params as { readonly worldName: string }).worldName;
-      this.emitEvent(
-        "Debugger.scriptParsed",
-        {
-          scriptId: "initial-seed-script",
-          executionContextId: 9,
-          url: worldName,
-        },
-        sessionId,
-      );
-      this.emitEvent(
-        "Debugger.paused",
-        {
-          callFrames: [
-            {
-              callFrameId: "initial-seed-frame",
-              location: { scriptId: "initial-seed-script" },
-            },
-          ],
-        },
-        sessionId,
-      );
-    }
     const result = admitCdpReply(
       method,
-      this.resultFor(method),
+      this.resultFor(method, params),
       "capture_browser_scenario",
     );
     if (method === this.holdMethod) {
@@ -812,22 +782,36 @@ class FakeBrowserCdp implements StorageBrowserConnection {
     return result;
   }
 
-  private resultFor(method: CdpCommand): unknown {
+  private resultFor(method: CdpCommand, params?: unknown): unknown {
     if (method === "Page.addScriptToEvaluateOnNewDocument")
       return { identifier: "script" };
+    if (method === "Page.createIsolatedWorld")
+      return { executionContextId: 9 };
     if (method === "Storage.getStorageKey")
       return { storageKey: this.storageKey };
     if (method === "Page.getFrameTree") return { frameTree: this.frameTree };
     if (
       method === "Debugger.evaluateOnCallFrame" ||
       method === "Runtime.evaluate"
-    )
+    ) {
+      const expression =
+        params !== undefined &&
+        params !== null &&
+        typeof params === "object" &&
+        "expression" in params
+          ? String((params as { readonly expression: unknown }).expression)
+          : "";
+      const isStorageWrite =
+        method === "Debugger.evaluateOnCallFrame" ||
+        expression.includes("localStorage.setItem") ||
+        expression.includes("sessionStorage.setItem");
       return {
         result: { type: "undefined" },
-        ...(this.evaluateException === undefined
-          ? {}
-          : { exceptionDetails: this.evaluateException }),
+        ...(isStorageWrite && this.evaluateException !== undefined
+          ? { exceptionDetails: this.evaluateException }
+          : {}),
       };
+    }
     return {};
   }
 
@@ -907,6 +891,7 @@ const createLaunchedStorage = async (
     readonly signal?: AbortSignal;
     readonly retainCleanup?: (lease: never) => void;
     readonly endpoint?: string | undefined;
+    readonly coordinator?: BrowserStartupCoordinator | undefined;
     readonly resolveCdp?: (page: EventEmitter) => Promise<FakeCdp>;
   } = {},
 ) => {
@@ -920,6 +905,9 @@ const createLaunchedStorage = async (
       context: contextApi as never,
       page: page as never,
       storageCdpEndpoint: endpoint,
+      ...(options.coordinator === undefined
+        ? {}
+        : { storageStartupCoordinator: options.coordinator }),
     },
     input,
     resolveScenarioSecrets(input, {}),
@@ -1411,7 +1399,7 @@ it("fails closed in launch mode if storageCdpEndpoint is missing", async () => {
 });
 
 it.each([false, true])(
-  "seeds opener contexts through the private pause while setup is blocked (early context: %s)",
+  "seeds canAccessOpener initial about:blank via isolated world before coordinator release and supports later navigation pauses (early context: %s)",
   async (earlyContext) => {
     const origin = "https://storage.example.test";
     const browserCdp = new FakeBrowserCdp();
@@ -1420,10 +1408,22 @@ it.each([false, true])(
     browserCdp.frameTree = {
       frame: { id: "wopen-popup-session-frame", securityOrigin: origin },
     };
-    const { owner, contextApi } = await createLaunchedStorage(browserCdp);
+    const eventsOrder: string[] = [];
+    const coordinator: BrowserStartupCoordinator = {
+      enable: vi.fn(() => eventsOrder.push("enable")),
+      releaseTarget: vi.fn((targetId) => {
+        eventsOrder.push(`releaseTarget:${targetId}`);
+      }),
+      releaseAll: vi.fn(() => eventsOrder.push("releaseAll")),
+    };
+    const { owner, contextApi } = await createLaunchedStorage(
+      browserCdp,
+      launchScenario(),
+      { coordinator },
+    );
     if (owner === undefined) throw new Error("Expected storage owner");
+    expect(coordinator.enable).toHaveBeenCalledOnce();
 
-    browserCdp.holdMethod = "Page.enable";
     browserCdp.emitEvent("Target.attachedToTarget", {
       sessionId: "wopen-popup-session",
       waitingForDebugger: true,
@@ -1435,37 +1435,94 @@ it.each([false, true])(
       },
     });
     contextApi.emit("page", new FakePage("wopen-popup-target"));
-    expect(
-      browserCdp.calls.some(
-        (call) =>
-          call.sessionId === "wopen-popup-session" &&
-          call.method === "Runtime.runIfWaitingForDebugger",
-      ),
-    ).toBe(true);
-    if (!earlyContext) emitFlatSeedPause(browserCdp, "wopen-popup-session", "");
-    browserCdp.releaseHeldReplies();
     await owner.settle();
 
     const popupMethods = browserCdp.calls
       .filter((c) => c.sessionId === "wopen-popup-session")
       .map((c) => c.method);
-    expect(popupMethods).toContain("Debugger.evaluateOnCallFrame");
+    expect(popupMethods).toContain("Page.createIsolatedWorld");
+    expect(popupMethods).toContain("Runtime.evaluate");
     expect(
-      popupMethods.indexOf("Runtime.runIfWaitingForDebugger"),
-    ).toBeLessThan(popupMethods.indexOf("Debugger.evaluateOnCallFrame"));
-    expect(popupMethods.indexOf("Debugger.evaluateOnCallFrame")).toBeLessThan(
-      popupMethods.indexOf("Debugger.resume"),
+      popupMethods.indexOf("Page.createIsolatedWorld"),
+    ).toBeLessThan(popupMethods.indexOf("Runtime.evaluate"));
+    expect(popupMethods.indexOf("Runtime.evaluate")).toBeLessThan(
+      popupMethods.indexOf("Page.addScriptToEvaluateOnNewDocument"),
+    );
+    expect(
+      popupMethods.indexOf("Page.addScriptToEvaluateOnNewDocument"),
+    ).toBeLessThan(popupMethods.indexOf("Runtime.runIfWaitingForDebugger"));
+    expect(coordinator.releaseTarget).toHaveBeenCalledWith(
+      "wopen-popup-target",
     );
     expect(owner.limitations()).toEqual([]);
+
+    // Reusing the same named window across origins triggers the installed new-document script.
+    const secondOrigin = "https://reused-opener.example.test";
+    const reusedInput = browserScenarioSchema.parse({
+      browser: { mode: "launch", executable_path: process.execPath },
+      start_url: { url: `${secondOrigin}/` },
+      actions: [{ step_id: "wait", action: "wait_for_timeout", duration_ms: 1 }],
+      storage: {
+        session_storage: [
+          {
+            origin: secondOrigin,
+            entries: [
+              { name: "probe", value: { source: "literal", value: "reused" } },
+            ],
+          },
+        ],
+      },
+    });
+    const reusedCdp = new FakeBrowserCdp();
+    reusedCdp.initialContextSessions.add("reused-popup");
+    reusedCdp.frameTree = {
+      frame: { id: "reused-popup-frame", securityOrigin: origin },
+    };
+    const { owner: reusedOwner } = await createLaunchedStorage(
+      reusedCdp,
+      reusedInput,
+    );
+    reusedCdp.emitEvent("Target.attachedToTarget", {
+      sessionId: "reused-popup",
+      waitingForDebugger: true,
+      targetInfo: {
+        targetId: "reused-popup-target",
+        type: "page",
+        browserContextId: "ctx-1",
+        canAccessOpener: true,
+      },
+    });
+    await reusedOwner?.settle();
+    reusedCdp.storageKey = secondOrigin;
+    emitFlatSeedPause(reusedCdp, "reused-popup", secondOrigin);
+    await reusedOwner?.settle();
+    expect(
+      reusedCdp.calls.some(
+        (c) =>
+          c.sessionId === "reused-popup" &&
+          c.method === "Debugger.evaluateOnCallFrame",
+      ),
+    ).toBe(true);
+    await reusedOwner?.close();
     await owner.close();
 
     const deniedCdp = new FakeBrowserCdp();
-    deniedCdp.initialContextSessions.add("denied-wopen-session");
+    if (earlyContext)
+      deniedCdp.initialContextSessions.add("denied-wopen-session");
     deniedCdp.frameTree = {
       frame: { id: "denied-wopen-session-frame", securityOrigin: origin },
     };
     deniedCdp.evaluateException = { text: "SecurityError: storage denied" };
-    const { owner: deniedOwner } = await createLaunchedStorage(deniedCdp);
+    const deniedCoordinator: BrowserStartupCoordinator = {
+      enable: vi.fn(),
+      releaseTarget: vi.fn(),
+      releaseAll: vi.fn(),
+    };
+    const { owner: deniedOwner } = await createLaunchedStorage(
+      deniedCdp,
+      launchScenario(),
+      { coordinator: deniedCoordinator },
+    );
     deniedCdp.emitEvent("Target.attachedToTarget", {
       sessionId: "denied-wopen-session",
       waitingForDebugger: true,
@@ -1482,19 +1539,19 @@ it.each([false, true])(
       reason: "protocol_error",
       diagnostics: {
         browser_storage: {
-          stage: "private_seed",
+          stage: "initial_opener_seed",
           session_id: "denied-wopen-session",
-          script_id: "initial-seed-script",
           execution_context_id: 9,
           frame_id: "denied-wopen-session-frame",
-          script_known: true,
-          context_known: true,
         },
       },
     });
     if (!(denied instanceof BrowserObservationError)) throw denied;
     expect(projectAnalysisError(denied).details?.diagnostics).toEqual(
       denied.diagnostics,
+    );
+    expect(deniedCoordinator.releaseTarget).toHaveBeenCalledWith(
+      "denied-wopen-target",
     );
     expect(
       deniedCdp.calls.some(
@@ -1503,16 +1560,24 @@ it.each([false, true])(
           c.method === "Runtime.runIfWaitingForDebugger",
       ),
     ).toBe(true);
-    expect(
-      deniedCdp.calls.some(
-        (call) =>
-          call.sessionId === "denied-wopen-session" &&
-          call.method === "Debugger.resume",
-      ),
-    ).toBe(true);
     await deniedOwner?.close();
+    expect(deniedCoordinator.releaseAll).toHaveBeenCalled();
   },
 );
+
+it("keeps popup coverage marked unknown when a popup is discovered after close begins", async () => {
+  const browserCdp = new FakeBrowserCdp();
+  browserCdp.holdClose = true;
+  const { owner } = await createLaunchedStorage(browserCdp);
+  if (owner === undefined) throw new Error("Expected storage owner");
+  const closing = owner.close();
+  owner.recordDiscoveredPopup(new FakePage("late-drain-popup") as never);
+  browserCdp.releaseClose();
+  await closing;
+  expect(owner.limitations()).toEqual([
+    expect.stringContaining("unknown for at least one discovered popup"),
+  ]);
+});
 
 it("releases a popup identity session that closes itself during lookup", async () => {
   const browserCdp = new FakeBrowserCdp();

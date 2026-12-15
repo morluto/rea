@@ -1,0 +1,341 @@
+import { once } from "node:events";
+import { createServer, request as httpRequest } from "node:http";
+
+import WebSocket, { WebSocketServer } from "ws";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  createPlaywrightScenarioStartupProxy,
+  parseDevToolsActivePort,
+  type PlaywrightScenarioStartupProxy,
+} from "./PlaywrightScenarioStartupProxy.js";
+
+interface FakeUpstream {
+  readonly wsUrl: string;
+  readonly received: unknown[];
+  sendToClient(message: unknown): void;
+  close(): Promise<void>;
+}
+
+const cleanups: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const cleanup = cleanups.pop();
+    if (cleanup !== undefined) await cleanup();
+  }
+});
+
+const startFakeUpstream = async (): Promise<FakeUpstream> => {
+  const server = createServer();
+  const wss = new WebSocketServer({ server });
+  const received: unknown[] = [];
+  let clientSocket: WebSocket | undefined;
+  let connectedResolve: (() => void) | undefined;
+  const connected = new Promise<void>((resolve) => {
+    connectedResolve = resolve;
+  });
+
+  wss.on("connection", (socket) => {
+    clientSocket = socket;
+    connectedResolve?.();
+    socket.on("message", (data) => {
+      received.push(JSON.parse(data.toString("utf8")));
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (addr === null || typeof addr === "string")
+    throw new Error("Expected TCP address");
+  const wsUrl = `ws://127.0.0.1:${String(addr.port)}/devtools/browser/fake`;
+
+  const close = async (): Promise<void> => {
+    clientSocket?.terminate();
+    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
+  cleanups.push(close);
+
+  return {
+    wsUrl,
+    received,
+    sendToClient: (message) => {
+      if (clientSocket?.readyState === WebSocket.OPEN) {
+        clientSocket.send(JSON.stringify(message));
+        return;
+      }
+      void connected.then(() => {
+        if (clientSocket?.readyState === WebSocket.OPEN)
+          clientSocket.send(JSON.stringify(message));
+      });
+    },
+    close,
+  };
+};
+
+const connectClient = async (endpoint: string): Promise<WebSocket> => {
+  const socket = new WebSocket(endpoint);
+  await once(socket, "open");
+  cleanups.push(async () => {
+    socket.terminate();
+  });
+  return socket;
+};
+
+const waitForMessages = async (
+  list: readonly unknown[],
+  count: number,
+): Promise<void> => {
+  for (let i = 0; i < 100; i += 1) {
+    if (list.length >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(
+    `Timed out waiting for ${String(count)} messages (received ${String(list.length)}).`,
+  );
+};
+
+describe("parseDevToolsActivePort", () => {
+  it("normalizes a valid 2-line file into a loopback browser socket URL", () => {
+    expect(
+      parseDevToolsActivePort("45123\r\n/devtools/browser/abc-123\r\n"),
+    ).toBe("ws://127.0.0.1:45123/devtools/browser/abc-123");
+  });
+
+  it.each([
+    "",
+    "0\n/devtools/browser/abc",
+    "70000\n/devtools/browser/abc",
+    "45123\n/json/version",
+    "45123\n/devtools/browser/",
+    "45123\n/devtools/browser/bad id",
+    "45123\n/devtools/browser/abc\nextra",
+  ])("rejects malformed DevToolsActivePort content (%j)", (content) => {
+    expect(() => parseDevToolsActivePort(content)).toThrow(/DevToolsActivePort/);
+  });
+});
+
+describe("createPlaywrightScenarioStartupProxy", () => {
+  const startProxy = async (
+    upstreamWsUrl: string,
+  ): Promise<PlaywrightScenarioStartupProxy> => {
+    const proxy = await createPlaywrightScenarioStartupProxy(upstreamWsUrl);
+    cleanups.push(() => proxy.close());
+    return proxy;
+  };
+
+  it("serves /json/version on loopback and rejects unexpected HTTP/WebSocket paths", async () => {
+    const upstream = await startFakeUpstream();
+    const proxy = await startProxy(upstream.wsUrl);
+    const parsed = new URL(proxy.endpoint);
+
+    const versionRes = await fetch(
+      `http://127.0.0.1:${parsed.port}/json/version`,
+    );
+    expect(versionRes.status).toBe(200);
+    await expect(versionRes.json()).resolves.toEqual({
+      webSocketDebuggerUrl: proxy.endpoint,
+    });
+
+    const notFound = await fetch(`http://127.0.0.1:${parsed.port}/other`);
+    expect(notFound.status).toBe(404);
+
+    const badWs = new WebSocket(
+      `ws://127.0.0.1:${parsed.port}/devtools/browser/wrong`,
+    );
+    await expect(once(badWs, "error")).resolves.toBeDefined();
+    badWs.terminate();
+
+    // Plain HTTP request fails closed cleanly.
+    const rawStatus = await new Promise<number | undefined>((resolve) => {
+      const req = httpRequest(
+        `http://127.0.0.1:${parsed.port}/json/list`,
+        (res) => resolve(res.statusCode),
+      );
+      req.end();
+    });
+    expect(rawStatus).toBe(404);
+  });
+
+  it("holds Runtime.runIfWaitingForDebugger and subsequent session messages only for enabled canAccessOpener page targets", async () => {
+    const upstream = await startFakeUpstream();
+    const proxy = await startProxy(upstream.wsUrl);
+    const client = await connectClient(proxy.endpoint);
+    const clientReceived: unknown[] = [];
+    client.on("message", (data) => {
+      clientReceived.push(JSON.parse(data.toString("utf8")));
+    });
+
+    // Attach three targets before/after enabling coordination:
+    // 1. canAccessOpener=false popup (must never be held)
+    // 2. iframe with canAccessOpener=true (must never be held)
+    // 3. canAccessOpener=true page popup (must be held until releaseTarget)
+    upstream.sendToClient({
+      method: "Target.attachedToTarget",
+      params: {
+        sessionId: "s-noopener",
+        waitingForDebugger: true,
+        targetInfo: {
+          targetId: "t-noopener",
+          type: "page",
+          canAccessOpener: false,
+        },
+      },
+    });
+    upstream.sendToClient({
+      method: "Target.attachedToTarget",
+      params: {
+        sessionId: "s-iframe",
+        waitingForDebugger: true,
+        targetInfo: {
+          targetId: "t-iframe",
+          type: "iframe",
+          canAccessOpener: true,
+        },
+      },
+    });
+    upstream.sendToClient({
+      method: "Target.attachedToTarget",
+      params: {
+        sessionId: "s-opener",
+        waitingForDebugger: true,
+        targetInfo: {
+          targetId: "t-opener",
+          type: "page",
+          canAccessOpener: true,
+        },
+      },
+    });
+    await waitForMessages(clientReceived, 3);
+
+    proxy.coordinator.enable();
+
+    client.send(
+      JSON.stringify({
+        id: 1,
+        sessionId: "s-noopener",
+        method: "Runtime.runIfWaitingForDebugger",
+      }),
+    );
+    client.send(
+      JSON.stringify({
+        id: 2,
+        sessionId: "s-iframe",
+        method: "Runtime.runIfWaitingForDebugger",
+      }),
+    );
+    client.send(
+      JSON.stringify({
+        id: 3,
+        sessionId: "s-opener",
+        method: "Page.enable",
+      }),
+    );
+    await waitForMessages(upstream.received, 3);
+    expect(upstream.received.map((item) => (item as { id: number }).id)).toEqual([
+      1, 2, 3,
+    ]);
+
+    // Now send Playwright's Runtime.runIfWaitingForDebugger followed by another
+    // command on s-opener; both must stay queued in FIFO order until releaseTarget.
+    client.send(
+      JSON.stringify({
+        id: 4,
+        sessionId: "s-opener",
+        method: "Runtime.runIfWaitingForDebugger",
+      }),
+    );
+    client.send(
+      JSON.stringify({
+        id: 5,
+        sessionId: "s-opener",
+        method: "Runtime.enable",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(upstream.received).toHaveLength(3);
+
+    proxy.coordinator.releaseTarget("t-opener");
+    await waitForMessages(upstream.received, 5);
+    expect(upstream.received.map((item) => (item as { id: number }).id)).toEqual([
+      1, 2, 3, 4, 5,
+    ]);
+  });
+
+  it("passes through immediately when targetId was already released before Runtime.runIfWaitingForDebugger arrives", async () => {
+    const upstream = await startFakeUpstream();
+    const proxy = await startProxy(upstream.wsUrl);
+    const client = await connectClient(proxy.endpoint);
+    const clientReceived: unknown[] = [];
+    client.on("message", (data) => {
+      clientReceived.push(JSON.parse(data.toString("utf8")));
+    });
+
+    proxy.coordinator.enable();
+    upstream.sendToClient({
+      method: "Target.attachedToTarget",
+      params: {
+        sessionId: "s-fast",
+        waitingForDebugger: true,
+        targetInfo: {
+          targetId: "t-fast",
+          type: "page",
+          canAccessOpener: true,
+        },
+      },
+    });
+    await waitForMessages(clientReceived, 1);
+
+    // REA finishes seeding and releases t-fast before Playwright sends resume.
+    proxy.coordinator.releaseTarget("t-fast");
+    client.send(
+      JSON.stringify({
+        id: 10,
+        sessionId: "s-fast",
+        method: "Runtime.runIfWaitingForDebugger",
+      }),
+    );
+    await waitForMessages(upstream.received, 1);
+    expect(upstream.received[0]).toMatchObject({ id: 10 });
+  });
+
+  it("flushes held commands cleanly on releaseAll", async () => {
+    const upstream = await startFakeUpstream();
+    const proxy = await startProxy(upstream.wsUrl);
+    const client = await connectClient(proxy.endpoint);
+    const clientReceived: unknown[] = [];
+    client.on("message", (data) => {
+      clientReceived.push(JSON.parse(data.toString("utf8")));
+    });
+
+    proxy.coordinator.enable();
+    upstream.sendToClient({
+      method: "Target.attachedToTarget",
+      params: {
+        sessionId: "s-held",
+        waitingForDebugger: true,
+        targetInfo: {
+          targetId: "t-held",
+          type: "page",
+          canAccessOpener: true,
+        },
+      },
+    });
+    await waitForMessages(clientReceived, 1);
+
+    client.send(
+      JSON.stringify({
+        id: 21,
+        sessionId: "s-held",
+        method: "Runtime.runIfWaitingForDebugger",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(upstream.received).toHaveLength(0);
+
+    proxy.coordinator.releaseAll();
+    await waitForMessages(upstream.received, 1);
+    expect(upstream.received[0]).toMatchObject({ id: 21 });
+  });
+});

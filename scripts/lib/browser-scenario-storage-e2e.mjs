@@ -158,6 +158,7 @@ const storagePage = (kind, port, searchParams) => {
     const quotedChild = JSON.stringify(child).replaceAll("<", "\\u003c");
     return `<!doctype html><html><body><button id="open-written">Open written blank</button><script>
       document.querySelector("#open-written").addEventListener("click", () => {
+        sessionStorage.setItem("rea_storage_probe", "root-written-mutated");
         const popup = window.open("about:blank", "rea-written-popup");
         if (popup === null) throw new Error("Popup was blocked");
         let attempts = 0;
@@ -206,45 +207,56 @@ const storagePage = (kind, port, searchParams) => {
 };
 
 export const startStorageSite = async () => {
-  let port = 0;
-  const server = createBrowserFixtureHttpServer(
-    (_request, response, { pathname: path, search }) => {
-      const searchParams = new URLSearchParams(search);
-      const kind =
-        path === "/storage-main"
-          ? "main"
-          : path === "/storage-frame"
-            ? "frame"
-            : path === "/storage-written-opener"
-              ? "written-opener"
-              : path === "/storage-popup-opener"
-                ? "popup-opener"
-                : path === "/storage-popup-child"
-                  ? "popup-child"
-                  : path === "/storage-debugger"
-                    ? "debugger"
-                    : path === "/storage-top"
-                      ? "top"
-                      : undefined;
-      if (kind === undefined) {
-        response.writeHead(404).end();
-        return;
-      }
-      response.setHeader("content-type", "text/html; charset=utf-8");
-      response.end(storagePage(kind, port, searchParams));
-    },
-  );
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  port = server.address().port;
+  const startServer = async () => {
+    let port = 0;
+    const server = createBrowserFixtureHttpServer(
+      (_request, response, { pathname: path, search }) => {
+        const searchParams = new URLSearchParams(search);
+        const kind =
+          path === "/storage-main"
+            ? "main"
+            : path === "/storage-frame"
+              ? "frame"
+              : path === "/storage-written-opener"
+                ? "written-opener"
+                : path === "/storage-popup-opener"
+                  ? "popup-opener"
+                  : path === "/storage-popup-child"
+                    ? "popup-child"
+                    : path === "/storage-debugger"
+                      ? "debugger"
+                      : path === "/storage-top"
+                        ? "top"
+                        : undefined;
+        if (kind === undefined) {
+          response.writeHead(404).end();
+          return;
+        }
+        response.setHeader("content-type", "text/html; charset=utf-8");
+        response.end(storagePage(kind, port, searchParams));
+      },
+    );
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    port = server.address().port;
+    return {
+      origin: `http://127.0.0.1:${port}`,
+      close: async () => {
+        server.close();
+        // Chrome can leave speculative TCP connections without an HTTP request;
+        // server.close() alone waits indefinitely for those owned sockets.
+        server.closeAllConnections();
+        await once(server, "close");
+      },
+    };
+  };
+  const primary = await startServer();
+  const secondary = await startServer();
   return {
-    origin: `http://127.0.0.1:${port}`,
+    origin: primary.origin,
+    sameSiteOrigin: secondary.origin,
     close: async () => {
-      server.close();
-      // Chrome can leave speculative TCP connections without an HTTP request;
-      // server.close() alone waits indefinitely for those owned sockets.
-      server.closeAllConnections();
-      await once(server, "close");
+      await Promise.all([primary.close(), secondary.close()]);
     },
   };
 };
@@ -269,7 +281,7 @@ export async function verifyScenarioStorage({
   const site = await startStorageSite();
   return withVerifierCleanup(async () => {
     await verifyLaunchStorage(executable, site.origin);
-    await verifyLaunchPopupStorage(executable, site.origin);
+    await verifyLaunchPopupStorage(executable, site.origin, site.sameSiteOrigin);
     await verifyConnectedStorage(endpoint, targetId, site.origin);
     return {
       mocked: false,
@@ -300,7 +312,11 @@ const consoleRecords = (capture) =>
       }),
   );
 
-const verifyLaunchPopupStorage = async (executable, origin) => {
+const verifyLaunchPopupStorage = async (
+  executable,
+  origin,
+  sameSiteOrigin,
+) => {
   const childOrigin = origin.replace("127.0.0.1", "localhost");
   const popupScenario = (seededOrigin, buttonId, childQuery = "") =>
     browserScenarioSchema.parse({
@@ -443,7 +459,7 @@ const verifyLaunchPopupStorage = async (executable, origin) => {
       {
         step_id: "opener-b",
         action: "goto",
-        destination: { url: `${childOrigin}/storage-written-opener` },
+        destination: { url: `${sameSiteOrigin}/storage-written-opener` },
         wait_until: "load",
       },
       {
@@ -455,7 +471,7 @@ const verifyLaunchPopupStorage = async (executable, origin) => {
       { step_id: "observe-b", action: "wait_for_timeout", duration_ms: 300 },
     ],
     storage: {
-      local_storage: [origin, childOrigin].map((selected, index) => ({
+      local_storage: [origin, sameSiteOrigin].map((selected, index) => ({
         origin: selected,
         entries: [
           {
@@ -464,7 +480,7 @@ const verifyLaunchPopupStorage = async (executable, origin) => {
           },
         ],
       })),
-      session_storage: [origin, childOrigin].map((selected, index) => ({
+      session_storage: [origin, sameSiteOrigin].map((selected, index) => ({
         origin: selected,
         entries: [
           {

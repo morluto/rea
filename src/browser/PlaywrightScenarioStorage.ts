@@ -34,7 +34,9 @@ import {
   scenarioCommandTimeoutMs,
   withScenarioCommandDeadline,
 } from "./ScenarioCommandDeadline.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import type { BrowserStartupCoordinator } from "./PlaywrightScenarioStartupProxy.js";
 
 type StorageEventMethod =
   | "Runtime.executionContextCreated"
@@ -123,6 +125,7 @@ interface StorageTarget {
     timeoutMs?: number,
   ) => Promise<CdpCommandResult<M>>;
   readonly contexts: Map<number, StorageContext>;
+  readonly mainContexts: Map<number, StorageContext>;
   readonly scripts: Map<string, number>;
   ready: Promise<void>;
   waitingForDebugger: boolean;
@@ -163,6 +166,7 @@ type StoragePage = {
   readonly context: BrowserContext;
   readonly page: Page;
   readonly storageCdpEndpoint?: string | undefined;
+  readonly storageStartupCoordinator?: BrowserStartupCoordinator | undefined;
 };
 type StorageTransport =
   | { readonly kind: "page"; readonly cdp: PlaywrightCdpSession }
@@ -200,12 +204,7 @@ const withStorageFailureContext = (
     primary instanceof BrowserObservationError
       ? primary.diagnostics?.browser_storage
       : undefined;
-  const inherited =
-    typeof previous === "object" &&
-    previous !== null &&
-    !Array.isArray(previous)
-      ? previous
-      : {};
+  const inherited = isRecord(previous) ? previous : {};
   const failure =
     cause instanceof BrowserObservationError
       ? cause
@@ -226,6 +225,7 @@ export class PlaywrightScenarioStorage {
   readonly #targets = new Map<string, StorageTarget>();
   readonly #replies = new Map<number, PendingReply>();
   readonly #sourceUrl = `rea-storage-${randomUUID()}`;
+  readonly #initialSeededFlag = `__reaStorageInitialSeeded_${randomUUID().replaceAll("-", "")}`;
   readonly #unsubscribers: (() => void)[] = [];
   readonly #interceptedPopupTargetIds = new Set<string>();
   readonly #discoveredPopups = new WeakSet<Page>();
@@ -241,6 +241,8 @@ export class PlaywrightScenarioStorage {
   #rootSessionId: string | undefined;
   #rootTargetId: string | undefined;
   #rootBrowserContextId: string | undefined;
+  #rootPage: Page | undefined;
+  #context: BrowserContext | undefined;
   #failure: BrowserObservationError | undefined;
   #closePromise: Promise<PlaywrightScenarioStorageCleanup> | undefined;
   #detachPromise: Promise<void> | undefined;
@@ -253,6 +255,7 @@ export class PlaywrightScenarioStorage {
     private readonly signal: AbortSignal | undefined,
     private readonly commandTimeoutMs: number,
     private readonly ownsContext: boolean,
+    private readonly coordinator: BrowserStartupCoordinator | undefined = undefined,
   ) {}
 
   static async create(
@@ -332,6 +335,7 @@ export class PlaywrightScenarioStorage {
         signal,
         commandTimeoutMs,
         true,
+        storagePage.storageStartupCoordinator,
       );
       owner.addSeeds(scenario.storage.local_storage, "local", secrets);
       owner.addSeeds(scenario.storage.session_storage, "session", secrets);
@@ -404,6 +408,8 @@ export class PlaywrightScenarioStorage {
   }
 
   async initialize(page: Page, context: BrowserContext): Promise<void> {
+    this.#rootPage = page;
+    this.#context = context;
     const initialization =
       this.transport.kind === "browser"
         ? this.initializeBrowser(page, context, this.transport.connection)
@@ -435,6 +441,7 @@ export class PlaywrightScenarioStorage {
       "Target.setAutoAttach",
     );
     if (this.#closed) return;
+    this.coordinator?.enable();
     if (this.#rootSessionId === undefined)
       throw new BrowserObservationError(
         "capture_browser_scenario",
@@ -519,17 +526,7 @@ export class PlaywrightScenarioStorage {
     // cannot establish that root-session instrumentation controlled it.
     // In launch mode, browser-level auto-attach intercepts popups before
     // script execution; discovery cross-checks that none bypassed it.
-    const popup = (opened: Page): void => {
-      if (this.#closed || opened === page) return;
-      if (!this.ownsContext) {
-        this.#popupSeedCoverageUnknown = true;
-        return;
-      }
-      if (!this.#discoveredPopups.has(opened)) {
-        this.#discoveredPopups.add(opened);
-        this.identifyPopup(context, opened);
-      }
-    };
+    const popup = (opened: Page): void => this.recordDiscoveredPopup(opened);
     if (this.ownsContext) context.on("page", popup);
     else page.on("popup", popup);
     this.#removeListeners = () => {
@@ -561,6 +558,22 @@ export class PlaywrightScenarioStorage {
       this.#unsubscribers.push(
         cdp.on(method, (event) => this.event("", event)),
       );
+  }
+
+  /** Record a popup page observed by either storage or event capture through finalization. */
+  recordDiscoveredPopup(opened: Page): void {
+    if (this.#rootPage !== undefined && opened === this.#rootPage) return;
+    if (!this.ownsContext) {
+      this.#popupSeedCoverageUnknown = true;
+      return;
+    }
+    if (this.#discoveredPopups.has(opened)) return;
+    this.#discoveredPopups.add(opened);
+    if (this.#closed) {
+      this.#popupSeedCoverageUnknown = true;
+      return;
+    }
+    if (this.#context !== undefined) this.identifyPopup(this.#context, opened);
   }
 
   private identifyPopup(context: BrowserContext, page: Page): void {
@@ -660,6 +673,7 @@ export class PlaywrightScenarioStorage {
       topLevelTargetId,
       send,
       contexts: new Map(),
+      mainContexts: new Map(),
       scripts: new Map(),
       ready: Promise.resolve(),
       waitingForDebugger: false,
@@ -691,37 +705,173 @@ export class PlaywrightScenarioStorage {
     });
   }
 
+  private seedScriptSource(): string {
+    return `(() => {\n  if (globalThis[${JSON.stringify(this.#initialSeededFlag)}] === true) return;\n  debugger;\n})()\n//# sourceURL=${this.#sourceUrl}`;
+  }
+
   private async initializeFlatTarget(
     target: StorageTarget,
     waitingForDebugger: boolean,
     canAccessOpener: boolean,
+    targetId: string,
+    sessionId: string,
   ): Promise<void> {
     if (this.#closed) return;
-    // Newly auto-attached targets block renderer replies until
-    // Runtime.runIfWaitingForDebugger, so pipeline setup and resume together.
-    // The private script pause owns seeding, including existing opener contexts.
-    const setup = [
+    if (!waitingForDebugger || !canAccessOpener) {
+      // Non-opener targets block renderer startup until runIfWaitingForDebugger,
+      // so pipeline setup and resume together; navigation runs our new-document script.
+      await Promise.all([
+        target.send("Page.enable"),
+        target.send("Runtime.enable"),
+        target.send("Debugger.enable"),
+        target.send("Page.addScriptToEvaluateOnNewDocument", {
+          worldName: this.#sourceUrl,
+          source: this.seedScriptSource(),
+        }),
+        target.send("Target.setAutoAttach", {
+          autoAttach: true,
+          waitForDebuggerOnStart: true,
+          flatten: true,
+          filter: [{ type: "iframe", exclude: false }, { exclude: true }],
+        }),
+        ...(waitingForDebugger
+          ? [target.send("Runtime.runIfWaitingForDebugger")]
+          : []),
+      ]);
+      return;
+    }
+
+    // Opener-accessible popups share Chromium's renderer debugger latch across
+    // CDP clients. Seed their initial document in an isolated world while the
+    // startup proxy holds Playwright's resume, then install the one-shot-guarded
+    // new-document script for subsequent navigations before resuming startup.
+    await Promise.all([
       target.send("Page.enable"),
       target.send("Runtime.enable"),
       target.send("Debugger.enable"),
-      target.send("Page.addScriptToEvaluateOnNewDocument", {
-        worldName: this.#sourceUrl,
-        source: `(() => {\n  debugger;\n})()\n//# sourceURL=${this.#sourceUrl}`,
-        runImmediately: canAccessOpener,
-      }),
       target.send("Target.setAutoAttach", {
         autoAttach: true,
         waitForDebuggerOnStart: true,
         flatten: true,
         filter: [{ type: "iframe", exclude: false }, { exclude: true }],
       }),
-    ];
-    await Promise.all([
-      ...setup,
-      ...(waitingForDebugger
-        ? [target.send("Runtime.runIfWaitingForDebugger")]
-        : []),
     ]);
+
+    let primaryFailure: unknown;
+    let hasPrimaryFailure = false;
+    try {
+      if (!this.#closed) {
+        await this.seedInitialOpenerContexts(target, sessionId);
+        if (!this.#closed) {
+          await target.send("Page.addScriptToEvaluateOnNewDocument", {
+            worldName: this.#sourceUrl,
+            source: this.seedScriptSource(),
+          });
+        }
+      }
+    } catch (cause: unknown) {
+      primaryFailure = cause;
+      hasPrimaryFailure = true;
+    }
+
+    this.coordinator?.releaseTarget(targetId);
+    let resumeFailure: unknown;
+    try {
+      await withPlaywrightExecutionBoundary(
+        () =>
+          target.send(
+            "Runtime.runIfWaitingForDebugger",
+            undefined,
+            STORAGE_CLEANUP_TIMEOUT_MS,
+          ),
+        STORAGE_CLEANUP_TIMEOUT_MS,
+      );
+    } catch (cause: unknown) {
+      resumeFailure = cause;
+    }
+    if (hasPrimaryFailure && resumeFailure !== undefined)
+      throw new AggregateError(
+        [primaryFailure, resumeFailure],
+        "Storage initialization and target resume both failed",
+        { cause: primaryFailure },
+      );
+    if (this.signal?.aborted === true && resumeFailure === undefined) return;
+    if (hasPrimaryFailure) throw primaryFailure;
+    if (resumeFailure !== undefined) throw resumeFailure;
+  }
+
+  private seedInitialOpenerContexts(
+    target: StorageTarget,
+    sessionId: string,
+  ): Promise<void> {
+    if (this.#closed) return Promise.resolve();
+    this.#generation += 1;
+    const step = this.#work.then(async () => {
+      if (this.#closed) return;
+      const fromEvents = [...target.mainContexts.values()]
+        .filter(
+          (context): context is StorageContext & { readonly frameId: string } =>
+            context.frameId !== undefined,
+        )
+        .map((context) => ({
+          frameId: context.frameId,
+          origin: context.origin,
+        }));
+      const frames =
+        fromEvents.length > 0
+          ? fromEvents
+          : (await this.sendObserved(target, "Page.getFrameTree")).frames
+              .filter(
+                (
+                  frame,
+                ): frame is typeof frame & {
+                  readonly facts: { readonly frameId: string };
+                } => frame.facts.frameId !== null,
+              )
+              .map((frame) => ({
+                frameId: frame.facts.frameId,
+                origin: frame.securityOrigin ?? "",
+              }));
+      for (const frame of frames) {
+        if (this.#closed) return;
+        let executionContextId: number | undefined;
+        try {
+          const world = await this.sendObserved(
+            target,
+            "Page.createIsolatedWorld",
+            { frameId: frame.frameId, worldName: this.#sourceUrl },
+          );
+          executionContextId = world.executionContextId;
+          await this.sendObserved(target, "Runtime.evaluate", {
+            contextId: executionContextId,
+            expression: `globalThis[${JSON.stringify(this.#initialSeededFlag)}] = true;`,
+            returnByValue: true,
+          });
+          const isolatedContext: StorageContext = {
+            id: executionContextId,
+            origin: frame.origin,
+            name: this.#sourceUrl,
+            frameId: frame.frameId,
+          };
+          await this.seedContext(target, isolatedContext, (expression) =>
+            this.sendObserved(target, "Runtime.evaluate", {
+              contextId: executionContextId!,
+              expression,
+              returnByValue: true,
+            }),
+          );
+        } catch (cause: unknown) {
+          throw withStorageFailureContext(cause, {
+            stage: "initial_opener_seed",
+            session_id: sessionId,
+            execution_context_id: executionContextId ?? null,
+            frame_id: frame.frameId,
+          });
+        }
+      }
+    });
+    this.#work = step.catch(() => undefined);
+    return step;
   }
 
   private sendObserved<M extends CdpCommand>(
@@ -767,13 +917,19 @@ export class PlaywrightScenarioStorage {
           const context = storageContext(event.payload.facts);
           if (context.name === this.#sourceUrl)
             target.contexts.set(context.id, context);
+          else if (context.name === "")
+            target.mainContexts.set(context.id, context);
           break;
         }
-        case "Runtime.executionContextDestroyed":
-          target.contexts.delete(required(event.payload.id, event.method));
+        case "Runtime.executionContextDestroyed": {
+          const destroyedId = required(event.payload.id, event.method);
+          target.contexts.delete(destroyedId);
+          target.mainContexts.delete(destroyedId);
           break;
+        }
         case "Runtime.executionContextsCleared":
           target.contexts.clear();
+          target.mainContexts.clear();
           target.scripts.clear();
           break;
         case "Debugger.scriptParsed": {
@@ -863,6 +1019,7 @@ export class PlaywrightScenarioStorage {
 
   private fail(cause: unknown): void {
     this.#generation += 1;
+    this.coordinator?.releaseAll();
     // A child command deadline or transport error is already the caller-facing
     // failure. Storing it keeps the reason, deadline, and recovery advice.
     this.#failure ??=
@@ -1061,9 +1218,12 @@ export class PlaywrightScenarioStorage {
             target,
             waitingForDebugger,
             canAccessOpener,
+            event.targetId,
+            sessionId,
           );
           target.waitingForDebugger = false;
         } else if (waitingForDebugger) {
+          if (canAccessOpener) this.coordinator?.releaseTarget(event.targetId);
           await withPlaywrightExecutionBoundary(
             () =>
               target.send(
@@ -1084,6 +1244,8 @@ export class PlaywrightScenarioStorage {
               !isCdpSessionGoneRejection(cause)))
         )
           this.fail(cause);
+      } finally {
+        if (canAccessOpener) this.coordinator?.releaseTarget(event.targetId);
       }
     })();
   }
@@ -1307,6 +1469,7 @@ export class PlaywrightScenarioStorage {
     stopLoading: boolean,
   ): Promise<PlaywrightScenarioStorageCleanup> {
     this.#closed = true;
+    this.coordinator?.releaseAll();
     if (this.transport.kind === "browser")
       this.transport.connection.beginCleanupGrace(STORAGE_CLEANUP_TIMEOUT_MS);
     let stopLoadingFailure: { readonly cause: unknown } | undefined;

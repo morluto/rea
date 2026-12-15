@@ -9,7 +9,10 @@ import {
 } from "./javascriptArtifactFiles.js";
 import { ParseFailureError } from "../parseFailure.js";
 import { javaScriptDefinitionExpression } from "./javascriptAstValues.js";
-import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
+import {
+  traverseJavaScriptAst,
+  javaScriptBindingIdentifiers,
+} from "./javascriptSemanticTraversal.js";
 import {
   explicitJavaScriptLoaderMode,
   hasCaseVariantJavaScriptLoaderSuffix,
@@ -206,7 +209,7 @@ const lexicalWrapperBindings = (program: t.Program): t.Identifier[] => {
       !t.isClassDeclaration(statement)
     )
       continue;
-    for (const identifier of Object.values(t.getBindingIdentifiers(statement)))
+    for (const identifier of javaScriptBindingIdentifiers(statement).values())
       if (
         COMMONJS_WRAPPER_PARAMETERS.has(identifier.name) &&
         !bindings.has(identifier.name)
