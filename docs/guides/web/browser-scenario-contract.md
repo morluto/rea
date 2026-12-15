@@ -220,7 +220,7 @@ That cleanup requires REA to remain running. Abrupt termination, including
 Windows process-tree termination or POSIX `SIGKILL`, can leave the launch
 profile and Playwright artifacts behind. A profile can retain cookies, history,
 cache and origin storage. Later REA runs currently do not reclaim these paths.
-Playwright 1.58.2 can also leave an artifacts directory when launch preparation
+Playwright 1.65.2 can also leave an artifacts directory when launch preparation
 fails before a browser process exists, such as for a missing executable.
 POSIX wrappers can request awaited cancellation with `SIGINT` or `SIGTERM`;
 Windows process termination is not an equivalent graceful-cancellation channel.
