@@ -242,6 +242,7 @@
 * **bun:** accept the four-byte PE section length ([#16996](https://github.com/morluto/rea/issues/16996)) ([fa743ff](https://github.com/morluto/rea/commit/fa743ffc9a5dfa62b75a4a31e040ae3bec6e6166))
 * **bun:** charge a linked bytecode payload once ([#16980](https://github.com/morluto/rea/issues/16980)) ([c73f231](https://github.com/morluto/rea/commit/c73f23119d88529713f2c58f1cab067acf408a20))
 * **call-graph:** report each node's coverage limits once, in relationship_coverage ([#15582](https://github.com/morluto/rea/issues/15582)) ([65499cd](https://github.com/morluto/rea/commit/65499cd329586468bc4ef8e9698dcd896551c2bc))
+* **capture:** match MCP availability to supported terminal hosts ([#19569](https://github.com/morluto/rea/issues/19569)) ([5f7c76b](https://github.com/morluto/rea/commit/5f7c76b57d4a50955bd7dee470abd58b5817da65))
 * **capture:** refuse unsupported Linux PTY runtimes before loading ([#19420](https://github.com/morluto/rea/issues/19420)) ([28de447](https://github.com/morluto/rea/commit/28de447fa4e1f9fe4fc7bd96353ab949676c1d31))
 * **captures:** keep oversized complete capture records readable ([#19093](https://github.com/morluto/rea/issues/19093)) ([fdd40da](https://github.com/morluto/rea/commit/fdd40daa8c97ca43e0aba3e914561dba93ff6ddc))
 * **captures:** keep oversized retained facet rows readable ([#19099](https://github.com/morluto/rea/issues/19099)) ([34cfb6c](https://github.com/morluto/rea/commit/34cfb6c937747ad7fe30fd9a749448e95d5de0c3))
