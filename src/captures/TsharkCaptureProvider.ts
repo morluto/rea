@@ -305,7 +305,8 @@ export class TsharkCaptureProvider implements PacketCapturePort {
                 },
               },
             );
-          return { stdout: output.stdout.text, capturedOutput: probeOutput };
+          const { text: stdout } = output.stdout;
+          return { stdout, capturedOutput: probeOutput };
         },
         signal: options?.signal,
         operation,
