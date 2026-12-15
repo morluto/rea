@@ -160,13 +160,6 @@ describe("UTF-8 NDJSON line buffer", () => {
   );
 });
 
-it("releases the backing allocation of an empty input view", () => {
-  const lines = new Utf8NdjsonLineBuffer(() => 128);
-  const empty = Buffer.allocUnsafeSlow(65536).subarray(0, 0);
-  expect(texts(lines.push(empty))).toEqual([]);
-  expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
-});
-
 it("owns unread lines and partial bytes when the consumer returns the input slab", () => {
   const lines = new Utf8NdjsonLineBuffer(() => 128);
   const chunk = Buffer.from("1\n2\n3");
@@ -202,3 +195,10 @@ it.each(["exact", "trimmed"] as const)(
     expect(texts(lines.pushRaw(Buffer.alloc(0)))).toEqual(["2"]);
   },
 );
+
+it("releases the backing allocation of an empty input view", () => {
+  const lines = new Utf8NdjsonLineBuffer(() => 128);
+  const empty = Buffer.allocUnsafeSlow(65536).subarray(0, 0);
+  expect(texts(lines.push(empty))).toEqual([]);
+  expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
+});
