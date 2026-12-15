@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { cancelledBy, carriedReason } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { WebExecution } from "../../domain/webExecution.js";
@@ -16,11 +17,12 @@ export class CdpExecutionWindow {
   armedAt: string | undefined;
   endedAt: string | undefined;
   reason: EndReason | undefined;
+  #completion: Promise<EndReason> | undefined;
   #timer: NodeJS.Timeout | undefined;
   #resolve: ((reason: EndReason) => void) | undefined;
   #reject: ((error: AnalysisError) => void) | undefined;
   #failure: AnalysisError | undefined;
-  #removeAbort: (() => void) | undefined;
+  #abortListener: ReturnType<typeof addAbortListener> | undefined;
   readonly #removeNavigation: () => void;
   constructor(
     readonly session: Pick<CdpRuntimeSession, "operation" | "options"> & {
@@ -87,8 +89,9 @@ export class CdpExecutionWindow {
   start(duration: number): Promise<EndReason> {
     if (this.#failure !== undefined) return Promise.reject(this.#failure);
     if (this.reason !== undefined) return Promise.resolve(this.reason);
+    if (this.#completion !== undefined) return this.#completion;
     this.armedAt = new Date().toISOString();
-    return new Promise((resolve, reject) => {
+    this.#completion = new Promise<EndReason>((resolve, reject) => {
       this.#resolve = resolve;
       this.#reject = reject;
       this.#timer = setTimeout(() => this.end("window_elapsed"), duration);
@@ -98,10 +101,11 @@ export class CdpExecutionWindow {
           cancelledBy(this.session.operation, carriedReason(signal?.reason)),
         );
       };
-      this.#removeAbort = () => signal?.removeEventListener("abort", abort);
-      signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
+      else if (signal !== undefined)
+        this.#abortListener = addAbortListener(signal, abort);
     });
+    return this.#completion;
   }
 
   /** A producer lifecycle fact ends the window; instrumentation cleanup still requires confirmation. */
@@ -127,7 +131,7 @@ export class CdpExecutionWindow {
   /** Release local timer and abort listener on every setup/failure path. */
   dispose(): void {
     if (this.#timer !== undefined) clearTimeout(this.#timer);
-    this.#removeAbort?.();
+    this.#abortListener?.[Symbol.dispose]();
     this.#removeNavigation();
   }
 }
