@@ -1,10 +1,12 @@
 import { EventEmitter } from "node:events";
 import { beforeEach, expect, it, vi } from "vitest";
+import { phaseArrival } from "../../tests/support/lifecycleHarness.js";
 import { waitFor } from "../../tests/support/testWait.js";
 
 const { fakeWorkers } = vi.hoisted(() => ({
   fakeWorkers: {
     generation: 0,
+    onReplyHeld: undefined as (() => void) | undefined,
     constructed: 0,
     alive: 0,
     maxAlive: 0,
@@ -19,6 +21,7 @@ const { fakeWorkers } = vi.hoisted(() => ({
     }[],
     reset(): void {
       this.generation += 1;
+      this.onReplyHeld = undefined;
       this.constructed = 0;
       this.alive = 0;
       this.maxAlive = 0;
@@ -87,6 +90,7 @@ vi.mock("node:worker_threads", () => ({
       };
       if (job.pattern.startsWith("HOLD")) {
         this.releaseReply = deliver;
+        fakeWorkers.onReplyHeld?.();
         return;
       }
       queueMicrotask(deliver);
@@ -452,22 +456,26 @@ it("discards a worker reply when another listener stops abort propagation", asyn
     { once: true },
   );
   const reason = new Error("stop matching");
+  const held = phaseArrival();
+  fakeWorkers.onReplyHeld = held.arrive;
   const pending = search("HOLD", ["HOLD"], {
     signal: caller.signal,
     deadlineMs: 5000,
   });
   try {
-    await waitFor(() =>
-      expect(fakeWorkers.instances[0]?.releaseReply).toBeTypeOf("function"),
-    );
+    await held.reached(pending, "worker holding the match reply");
     const worker = fakeWorkers.instances[0]!;
     caller.abort(reason);
-    worker.releaseReply!();
+    const deliver = worker.releaseReply!;
+    worker.releaseReply = undefined;
+    deliver();
     const result = await pending;
     if (result.ok) throw new Error("worker success replaced cancellation");
     expect(result.error.cause).toBe(reason);
     expect(worker.exited).toBe(true);
   } finally {
+    fakeWorkers.onReplyHeld = undefined;
     releaseHeldWorkers();
+    await pending;
   }
 });
