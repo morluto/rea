@@ -62,6 +62,8 @@ it("refuses a home-file answer larger than the reported size", async () => {
       expect(failure.fixedAllowance).toBeUndefined();
       const projected = projectAnalysisError(failure);
       expect(projected.retryable).toBe(false);
+      expect(projected.retry_class).toBe("change_first");
+      expect(projected.details).not.toHaveProperty("refusal");
       expect(projected.remediation.action).toContain(
         "Correct the guest's file-size report",
       );
