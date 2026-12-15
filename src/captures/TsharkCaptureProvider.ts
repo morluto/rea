@@ -405,7 +405,9 @@ export class TsharkCaptureProvider implements PacketCapturePort {
               output.stdout.text,
               this.fieldGlossaryLimits,
             );
-            this.#fieldGlossaryCache.store(glossaryIdentity, records);
+            // Cache only dumps whose diagnostics an equivalent request can omit.
+            if (output.stderr.text === "")
+              this.#fieldGlossaryCache.store(glossaryIdentity, records);
             selection = selectFieldRecords(records, input);
           } catch (cause) {
             // The only limit failure this parse can raise is the retention
@@ -435,7 +437,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
             subject: { path: command, sha256: tool.sha256, format: "file" },
             limitations: [
               "Protocol and field registrations describe the selected installation, not traffic observed in a capture. Duplicate abbreviations remain distinct producer records with source line numbers.",
-              "The field glossary is cached in memory for the selected TShark identity (path, digest, version banner, installed plugin list) and reused across pages until the tool or its plugins change; closing the provider drops the snapshot. The private empty personal profile does not isolate installed libraries, global configuration or plugins; their contents remain trusted and are not fully fingerprinted.",
+              "Glossary dumps with empty stderr can be cached in memory for the selected TShark identity (path, digest, version banner, installed plugin list) and reused across pages until the tool or its plugins change; closing the provider drops the snapshot. The private empty personal profile does not isolate installed libraries, global configuration or plugins; their contents remain trusted and are not fully fingerprinted.",
               "No capture file, interface or device is opened. Resource ceilings do not constitute an OS sandbox. Selected producer output budget is reported in limits.output_bytes and can be changed with producer_limits.output_bytes. Selected record representation remains independently capped at 8 MiB before expansion.",
             ],
           }),

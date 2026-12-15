@@ -74,10 +74,9 @@ bounded question and must not be used to infer whole-capture absence.
 Discover unfamiliar field names with `inspect_packet_fields`, using an exact
 protocol and a narrow query. If the installed names are already established,
 direct field selection avoids an additional glossary probe. Count discovery
-and any retries when comparing investigation cost; the first glossary dump is
-paid once per tool identity, and later pages for the same tool reuse the
-cached glossary, so a small page alone does not establish a faster workflow
-for the first page.
+and any retries when comparing investigation cost. When a glossary dump is
+cacheable, later pages for the same tool reuse its parsed records. The first
+page still runs the dump.
 
 Additional selections:
 
@@ -238,8 +237,9 @@ memory for the provider session, keyed by the selected tool identity (executable
 path, digest, version banner, installed plugin list from `tshark -G plugins`);
 pages from the same snapshot are consistent. The snapshot refreshes when any
 identity fact changes — including installing, removing, or upgrading a dissector
-plugin mid-session — or when the provider closes. A glossary over the retention
-caps is re-read on every call and never cached. Installed libraries, global
+plugin mid-session — or when the provider closes. Each request runs a fresh
+dump when the previous dump wrote to stderr or exceeded the retention caps.
+Installed libraries, global
 configuration and plugin contents remain trusted and are not fully fingerprinted.
 The real Linux lane checks public CLI/MCP queries against the direct glossary,
 including USB vendor-ID typing, negative queries and paging.

@@ -130,6 +130,7 @@ const makeProvider = (
   const localCalls = { version: 0, fields: 0, plugins: 0 };
   let plugins = PLUGINS_V1;
   let pluginsStderr = "";
+  let fieldsStderr = "";
   let fieldsGate: (() => Promise<void>) | undefined;
   const launcher = async (
     spawn: OwnedProviderProcessSpawnOptions,
@@ -146,7 +147,7 @@ const makeProvider = (
     if (args.includes("-G")) {
       localCalls.fields++;
       if (fieldsGate !== undefined) await fieldsGate();
-      return spawnFake(GLOSSARY);
+      return spawnFake(GLOSSARY, fieldsStderr);
     }
     throw new Error(`unexpected tshark args: ${args.join(" ")}`);
   };
@@ -175,6 +176,9 @@ const makeProvider = (
     },
     setPluginsStderr: (next: string) => {
       pluginsStderr = next;
+    },
+    setFieldsStderr: (next: string) => {
+      fieldsStderr = next;
     },
     setFieldsGate: (gate: () => Promise<void>) => {
       fieldsGate = gate;
@@ -317,6 +321,21 @@ describe("TsharkCaptureProvider field glossary cache", () => {
       (second.value.result as unknown as FieldPageReport).tool
         .plugins_diagnostics,
     ).toBe(warning);
+  });
+
+  it("retains each glossary warning when paging", async () => {
+    const setup = makeProvider(fakes);
+    extraProviders.push(setup.provider);
+    const warnings = ["first glossary warning\n", "second glossary warning\n"];
+    for (const [offset, warning] of warnings.entries()) {
+      setup.setFieldsStderr(warning);
+      const page = await setup.provider.inspectFields(
+        input({ kind: "fields", limit: 1, offset }),
+      );
+      if (!page.ok) throw new Error(`field page failed: ${page.error}`);
+      expect(page.value.result).toMatchObject({ diagnostics: warning });
+    }
+    expect(setup.calls.fields).toBe(2);
   });
 
   it("dumps again when the tool identity changes", async () => {
