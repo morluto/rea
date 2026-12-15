@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import { ProviderProcessSupervisor } from "../../src/process/ProviderProcess.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type {
@@ -164,3 +166,29 @@ export const signatureInspectionFixture = (): InspectSignature => ({
   provenance: [],
   limitations: ["Controlled parsed facts; no native signing tool invoked."],
 });
+
+/** Model an already-exited process whose cleanup can be retried, without starting a process. */
+export const exitedNativeCommandCleanupFixture = (reason: string) => {
+  const process = Object.assign(new EventEmitter(), {
+    exitCode: 1,
+    signalCode: null,
+    stdout: null,
+    stderr: null,
+    kill: () => {
+      throw new Error("Exited fixture must not be signalled");
+    },
+  });
+  const cleanup = { allowed: false, attempts: 0 };
+  const owner = new ProviderProcessSupervisor({
+    process,
+    ownsProcessLifetime: true,
+    cleanup: async () => {
+      cleanup.attempts++;
+      return cleanup.allowed
+        ? { cleaned: true, signaled: false }
+        : { cleaned: false, reason };
+    },
+  });
+  process.emit("close", 1, null);
+  return { owner, cleanup };
+};

@@ -2,10 +2,8 @@ import { basename } from "node:path";
 import { producerLimitControl } from "../domain/producerResourceLimits.js";
 import { RUST_BINARY_PROVIDER_IDENTITY } from "./RustBinaryProviderIdentity.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
@@ -18,8 +16,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import {
   RUST_AUDITABLE_FORMAT_VERSIONS,
   rustBinarySchema,
@@ -43,7 +40,6 @@ import {
   RUST_AUDITABLE_FORMAT,
   RUST_AUDITABLE_GRAPH_LIMIT,
 } from "./RustAuditableReader.js";
-import { isNativeStructureFailure } from "../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../domain/native/nativeStructureBudget.js";
 import { WASM_FORMAT } from "./RustWasmImage.js";
 import {
@@ -68,8 +64,8 @@ export class RustBinaryProvider implements RustBinaryPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       RUST_BINARY_PROVIDER_IDENTITY,
       OPERATION,
     );
@@ -223,7 +219,6 @@ const outputLimit = (path: string, maxOutputBytes: number) =>
     { maximum_output_bytes: maxOutputBytes },
     {
       retryable: false,
-      remediationAction: `Increase producer_limits.output_bytes above ${String(maxOutputBytes)} bytes on the next inspect_rust_binary call; no restart is required. Input, dependency parser and transport limits remain independent. Repeating the unchanged request does not raise admission.`,
       limit: producerLimitControl(
         "output_bytes",
         maxOutputBytes,
@@ -388,17 +383,16 @@ const failureFor = (
   snapshot: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: RustBinary | undefined,
 ): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: RUST_BINARY_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path,
       description: "artifact",
       recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, path);
+        const structure = nativeStructureConstraint(OPERATION, failure, path);
+        if (structure !== undefined) return structure;
         if (isParseLimit(failure, RUST_AUDITABLE_FORMAT)) {
           const { name, maximum } = failure.failure.limit;
           if (name === RUST_AUDITABLE_GRAPH_LIMIT)
@@ -406,7 +400,6 @@ const failureFor = (
               path,
               legacyMaximumKey: "maximum_output_bytes",
               retryable: false,
-              remediationAction: `Increase producer_limits.output_bytes above ${String(maximum)} bytes on the next call; no restart is required. Compressed/inflated dependency parser and transport limits remain independent.`,
               limit: producerLimitControl(
                 "output_bytes",
                 maximum,
@@ -444,7 +437,6 @@ const failureFor = (
             {
               cause: failure,
               retryable: false,
-              remediationAction: `Increase producer_limits.input_bytes above ${String(limits.input_bytes)} bytes on the next inspect_rust_binary call; no restart is required. Select the same complete artifact, without truncating its bytes. Report, dependency parser and host memory limits remain independent.`,
               limit: producerLimitControl(
                 "input_bytes",
                 limits.input_bytes,
@@ -454,15 +446,8 @@ const failureFor = (
           );
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    path,
-    RUST_BINARY_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     snapshot,
+    completed,
   );
 };

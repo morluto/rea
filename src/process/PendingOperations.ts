@@ -10,6 +10,7 @@ export type PendingOperationOptions<Value> = {
 );
 
 interface PendingOperation<Value> {
+  readonly reject: (cause: unknown) => void;
   readonly resolve: (value: Value) => void;
   readonly timer: NodeJS.Timeout | undefined;
   readonly signal: AbortSignal | undefined;
@@ -40,22 +41,23 @@ export class PendingOperations<Key, Value> {
     if (this.#pending.has(key))
       throw new ProcessAdmissionError("duplicate_key");
     if (options.signal?.aborted === true)
-      return Promise.resolve(options.cancelledValue());
+      return new Promise((resolve) => resolve(options.cancelledValue()));
 
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const onAbort =
         options.signal === undefined
           ? undefined
-          : () => this.#finish(key, options.cancelledValue());
+          : () => this.#finish(key, options.cancelledValue);
       const timer =
         options.timeoutMs === undefined
           ? undefined
           : setTimeout(
-              () => this.#finish(key, options.timeoutValue()),
+              () => this.#finish(key, options.timeoutValue),
               options.timeoutMs,
             );
       this.#pending.set(key, {
         resolve,
+        reject,
         timer,
         signal: options.signal,
         onAbort,
@@ -67,22 +69,30 @@ export class PendingOperations<Key, Value> {
 
   /** Settle one correlated reply; returns false for late or unknown keys. */
   settle(key: Key, value: Value): boolean {
-    return this.#finish(key, value);
+    return this.#finish(key, () => value);
   }
 
   /** Fail every active operation while releasing all timers and listeners. */
   failAll(valueFor: (key: Key) => Value): void {
-    for (const key of this.#pending.keys()) this.#finish(key, valueFor(key));
+    // Projection can register a retry or replace a sibling under the same key.
+    const batch = Array.from(this.#pending);
+    for (const [key, entry] of batch)
+      if (this.#pending.get(key) === entry)
+        this.#finish(key, () => valueFor(key));
   }
 
-  #finish(key: Key, value: Value): boolean {
+  #finish(key: Key, project: () => Value): boolean {
     const pending = this.#pending.get(key);
     if (pending === undefined) return false;
     this.#pending.delete(key);
     if (pending.timer !== undefined) clearTimeout(pending.timer);
     if (pending.signal !== undefined && pending.onAbort !== undefined)
       pending.signal.removeEventListener("abort", pending.onAbort);
-    pending.resolve(value);
+    try {
+      pending.resolve(project());
+    } catch (cause) {
+      pending.reject(cause);
+    }
     return true;
   }
 }

@@ -13,14 +13,12 @@ import type { JsonValue } from "../jsonValue.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { err, ok } from "../result.js";
 import {
-  createAnalysisViewResultReader,
+  createReportProjector,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
   completeDelivery,
   summaryDelivery,
-  ownedView,
-  type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -89,9 +87,6 @@ export const webSourceLocationCompleteDeliveryShape = completeDelivery();
 export const webSourceLocationSummaryDeliveryShape = summaryDelivery(
   webSourceLocationViewRequestSchema,
 );
-const readReport = createAnalysisViewResultReader(
-  webSourceLocationResultSchema,
-);
 type Match = z.output<typeof webSourceMapMatchSchema>;
 const metadata = (
   match: Match,
@@ -138,10 +133,6 @@ const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
           default_value: DEFAULT_PAGE_BYTES,
           applies_at: "next_call",
         },
-        remediationAction:
-          maxBytes < MAX_SOURCE_MAP_ENCODED_BYTES
-            ? `Select a smaller source-location limit or increase view.max_bytes (maximum ${String(MAX_SOURCE_MAP_ENCODED_BYTES)}) and retry this retained parent. A single metadata row may require a larger allowance; complete Evidence remains available for export.`
-            : "view.max_bytes is already at its supported maximum. Select a smaller source-location limit or export complete parent Evidence; a single metadata row that cannot fit requires export.",
       },
     ),
   );
@@ -267,21 +258,20 @@ const projectMatches = (
   return ok(result);
 };
 /** Query authenticated source-location facts without reopening any selected artifact. */
-export const projectWebSourceLocationView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof webSourceLocationViewRequestSchema>
-  >(admitted, "summary", "source-location");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Source-location Evidence supports summary and source-location views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const context = viewContext(parent, parsed.value);
-  return view.kind !== "summary" && view.collection === "source-text"
-    ? projectSourceText(context, parsed.value.matches, view)
-    : projectMatches(context, parsed.value.matches, view);
-};
+export const projectWebSourceLocationView = createReportProjector(
+  webSourceLocationResultSchema,
+  ["summary", "source-location"],
+  "Source-location Evidence supports summary and source-location views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof webSourceLocationViewRequestSchema>,
+    retainedReport,
+  ) => {
+    const context = viewContext(parent, retainedReport);
+    return view.kind !== "summary" && view.collection === "source-text"
+      ? projectSourceText(context, retainedReport.matches, view)
+      : projectMatches(context, retainedReport.matches, view);
+  },
+);

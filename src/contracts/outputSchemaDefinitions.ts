@@ -3,9 +3,9 @@ import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
-  setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 
 type Schema = Record<string, unknown>;
 
@@ -251,7 +251,7 @@ const hoistLargeAlternatives = (
         )
           return rebuilt;
         const name = freshName();
-        setOwnSchemaProperty(hoisted, name, rebuilt);
+        setJsonProperty(hoisted, name, rebuilt);
         hasHoisted = true;
         return { $ref: `${prefix}${name}` };
       },
@@ -266,7 +266,7 @@ const hoistLargeAlternatives = (
     if (rebuilt !== body) {
       if (rebuiltDefinitions === undefined)
         rebuiltDefinitions = { ...definitions };
-      setOwnSchemaProperty(rebuiltDefinitions, name, rebuilt);
+      setJsonProperty(rebuiltDefinitions, name, rebuilt);
     }
   }
   const rebuiltRoot = visit(root, keyword) as Schema;
@@ -449,7 +449,7 @@ const mergeIdenticalDefinitions = (
   }
   const mergedDefinitions: Schema = {};
   for (const [name, body] of state.live)
-    setOwnSchemaProperty(mergedDefinitions, name, body);
+    setJsonProperty(mergedDefinitions, name, body);
   const redirectedRoot = redirectWithAliases(
     root,
     state.finalAlias,

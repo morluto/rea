@@ -16,18 +16,20 @@ export const ADB_DEVICE_OBSERVATION_AUTHORITY: EvidenceAuthority =
   "external-service";
 
 /**
- * Device serials as adb prints them: emulator-5554, USB identifiers, and
- * host:port transports. The pattern keeps arguments free of whitespace and
- * quotes; argv is positional in the provider, so this is admission hygiene
- * rather than injection defense.
+ * Device serials as adb prints them: emulator-5554, USB identifiers, host:port
+ * transports, and wireless-debugging mDNS instances, whose name keeps the space
+ * of a renamed instance (`adb-<serial>-<id> (2)._adb-tls-connect._tcp`). The
+ * pattern admits spaces only between other characters and keeps arguments free
+ * of other whitespace and quotes; argv is positional in the provider, so this
+ * is admission hygiene rather than injection defense.
  */
 const deviceSerialSchema = z
   .string()
   .min(1)
   .max(256)
   .regex(
-    /^[^\x00\s"']+$/u,
-    "Device serial cannot contain whitespace or quotes",
+    /^[^\x00\s"']+(?: +[^\x00\s"']+)*$/u,
+    "Device serial cannot contain quotes, or whitespace other than inner spaces",
   );
 
 /**
@@ -997,7 +999,10 @@ export type AdbActivityStartPartialObservation =
 export type AdbPackagePullPartialObservation = {
   readonly provider_id: "adb";
   readonly operation: "pull_adb_package";
-  readonly result: z.infer<typeof adbResultSchemas.pull_adb_package>;
+  readonly result: z.infer<typeof adbResultSchemas.pull_adb_package> & {
+    /** Every pm path entry, kept when checking one of them stopped the pull. */
+    readonly device_paths?: readonly string[];
+  };
 };
 
 /** Acquired file facts retained when publication, digest verification or cleanup fails. */

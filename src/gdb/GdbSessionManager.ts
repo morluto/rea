@@ -109,6 +109,7 @@ import {
 } from "../process/OwnedDebuggerSessionRegistry.js";
 import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const STARTUP_TIMEOUT_MS = 10_000;
 
@@ -422,7 +423,7 @@ export class GdbSessionManager {
     );
   }
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
 
   constructor(
     options: {
@@ -1448,13 +1449,7 @@ export class GdbSessionManager {
 
   async closeAll(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#drainStartsAndCloseSessions().catch(
-      (cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      },
-    );
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#drainStartsAndCloseSessions());
   }
 
   async #drainStartsAndCloseSessions(): Promise<void> {

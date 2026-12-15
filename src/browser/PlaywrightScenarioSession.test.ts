@@ -21,11 +21,11 @@ const mocks = vi.hoisted(() => ({
     | {
         initialize: Mock<PlaywrightScenarioStorage["initialize"]>;
         settle: Mock<PlaywrightScenarioStorage["settle"]>;
-        limitations: Mock<PlaywrightScenarioStorage["limitations"]>;
         close: Mock<PlaywrightScenarioStorage["close"]>;
       }
     | undefined,
   finishEvents: vi.fn(),
+  hasDiscoveredPopup: vi.fn<() => boolean>(),
   policySend: vi.fn(),
   policyTransportClose: vi.fn(),
   policyBeginCleanupGrace: vi.fn(),
@@ -84,6 +84,10 @@ vi.mock("./PlaywrightScenarioEvents.js", () => ({
   PlaywrightScenarioEvents: class {
     finish() {
       return mocks.finishEvents();
+    }
+
+    hasDiscoveredPopup() {
+      return mocks.hasDiscoveredPopup();
     }
 
     // This stub does not prove selected event content and privacy have settled.
@@ -235,7 +239,6 @@ const fixture = () => {
       async () => undefined,
     ),
     settle: vi.fn<PlaywrightScenarioStorage["settle"]>(async () => undefined),
-    limitations: vi.fn<PlaywrightScenarioStorage["limitations"]>(() => []),
     close: vi.fn<PlaywrightScenarioStorage["close"]>(
       async (stopLoading = false) => ({
         loadingStopped: stopLoading,
@@ -376,6 +379,34 @@ it.each(["abort signal", "explicit stop"])(
     ).toHaveLength(request === "abort signal" ? 1 : 2);
     expect(page.evaluate).not.toHaveBeenCalledWith("globalThis.stop()");
     expect(cleanup.close).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([true, false])(
+  "assesses late popup storage coverage with seeds configured: %s",
+  async (seeded) => {
+    const { storage } = fixture();
+    if (!seeded) mocks.storage = undefined;
+    mocks.hasDiscoveredPopup.mockReturnValue(false);
+    mocks.finishEvents.mockImplementationOnce(async () => {
+      if (seeded) expect(storage?.close).toHaveBeenCalledTimes(1);
+      mocks.hasDiscoveredPopup.mockReturnValue(true);
+    });
+    const input = seeded
+      ? scenario
+      : browserScenarioSchema.parse({ ...scenario, storage: {} });
+    const session = await PlaywrightScenarioSession.open(input, {}, {});
+    expect(session.storageLimitations()).toEqual([]);
+    await session.close();
+    expect(session.storageLimitations()).toEqual(
+      seeded
+        ? [
+            expect.stringContaining(
+              "unknown for discovered popup top-level contexts",
+            ),
+          ]
+        : [],
+    );
   },
 );
 
@@ -1528,9 +1559,9 @@ it.each([false, true])(
         cleanupIncomplete: true,
         cleanupResources: ["browser_transport"],
       });
-      if (
-        !(rejected instanceof Error && rejected.cause instanceof AggregateError)
-      )
+      if (!(
+        rejected instanceof Error && rejected.cause instanceof AggregateError
+      ))
         throw new Error("Expected both physical cleanup errors");
       expect(rejected.cause.errors).toHaveLength(2);
       expect(rejected.cause.errors[0]).toBe(storageFailure);
