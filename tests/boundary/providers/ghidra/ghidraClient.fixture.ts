@@ -18,8 +18,11 @@ export const ghidraFixturePath = fileURLToPath(
 type FixtureMode =
   | "checkpoint"
   | "checkpoint_fail_close"
+  | "checkpoint_hang_edit"
   | "checkpoint_hold_startup"
   | "checkpoint_hold_close"
+  | "checkpoint_hold_close_hang_tool"
+  | "checkpoint_hang_tool"
   | "unicode_search"
   | "reject_first_connection"
   | "reject_all_connections"
@@ -47,6 +50,8 @@ type FixtureMode =
   | "invalid_shutdown_ack"
   | "hang_after_start"
   | "hang_tools"
+  | "interruptible_tools"
+  | "interruptible_tools_reply_success"
   | "exit_tools"
   | "silent"
   | "exit"
@@ -75,7 +80,10 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
   /** The fixture child holds its checkpoint request open (an IPC event). */
   readonly checkpointHold = phaseArrival();
 
-  constructor(readonly mode: FixtureMode = "success") {}
+  constructor(
+    readonly mode: FixtureMode = "success",
+    readonly existingProject = false,
+  ) {}
 
   async launch(session: GhidraLaunchSession) {
     this.packedPrograms.push(session.packedProgram);
@@ -97,6 +105,7 @@ export class GhidraFixtureLauncher implements GhidraLauncher {
           targetSha256: session.targetSha256,
           transport: session.transport,
           mode: this.mode,
+          existingProject: this.existingProject,
         }),
       },
     });

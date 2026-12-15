@@ -9,6 +9,7 @@ import {
   SafeOutputTree,
   outputDirectoryAdmissionRefusal,
   SafeOutputTreeCreationFailure,
+  artifactOperationReason,
 } from "../resources/index.js";
 import { PLAYWRIGHT_RESPONSE_BODY_PROVENANCE_LIMITATION } from "../domain/browserNetworkEvidence.js";
 import {
@@ -22,6 +23,7 @@ import {
   type ExportWebScriptsInput,
   type ExportedWebScript,
   type WebScriptExportResult,
+  type WebScriptExportPartialObservation,
 } from "../domain/webScriptExport.js";
 import {
   isolatedWebScriptPath,
@@ -51,7 +53,7 @@ interface PublishWebScriptsOptions {
 export const publishWebScripts = async (
   input: ExportWebScriptsInput,
   capture: SelectedScriptCapture & { readonly sourceEvidenceId: string | null },
-  captureSha256: string,
+  captureSha256: string | null,
   options: PublishWebScriptsOptions,
 ): Promise<WebScriptExportResult> =>
   options.resources.run(async () => {
@@ -88,7 +90,7 @@ export const publishWebScripts = async (
         );
       }
       const manifest = webScriptExportManifestSchema.parse({
-        capture_path: input.capture_path,
+        capture_path: input.capture_path ?? null,
         capture_sha256: captureSha256,
         capture_kind: capture.kind,
         source_evidence_id: capture.sourceEvidenceId,
@@ -152,7 +154,10 @@ export const publishWebScripts = async (
             : `Publication failed (${message(cause)}); rollback failed (${message(cleanupCause)}). Remove the residual output directory before retrying.`;
           const partialObservation =
             tree.published && result !== undefined
-              ? ({ kind: "web-script-export", result } as const)
+              ? ({
+                  kind: "web-script-export",
+                  result,
+                } satisfies WebScriptExportPartialObservation)
               : undefined;
           if (cancellation !== undefined) {
             const cancelled = cancelledBy(
@@ -169,7 +174,12 @@ export const publishWebScripts = async (
             throw cancelled;
           }
           const error = new WebScriptExportError(
-            cause instanceof ArtifactReaderFailure ? cause.reason : "io",
+            // The output tree raises no format refusals; any other reader
+            // fault is reported as the publication's I/O, with its cause.
+            cause instanceof ArtifactReaderFailure &&
+              cause.parseFailure === undefined
+              ? artifactOperationReason(cause)
+              : "io",
             tree.outputRoot,
             diagnostic,
             { cause, residualPaths: [tree.outputRoot] },

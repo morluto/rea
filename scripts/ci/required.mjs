@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { win32 } from "node:path";
+
 import { CI_FLAGS, CI_LANES, testShardJob } from "./scopes.mjs";
 import { recordQualification } from "./qualification.mjs";
 
@@ -65,11 +68,20 @@ const required = reused
     : ["changes", "static"];
 if (outputs.tier === "full") required.push("static-deep");
 if (!warm)
-  for (const scope of selectedScopes)
+  for (const scope of selectedScopes) {
+    if (
+      scope === "apple" &&
+      testMode === "selected" &&
+      outputs.confirm_apple_tests === "true" &&
+      jobs.build?.result === "success" &&
+      jobs.build.outputs?.apple_test_gate === "false"
+    )
+      continue;
     required.push(
       ...((testMode === "selected" && CI_LANES[scope].selectedTests) ||
         CI_LANES[scope].required[outputs.tier]),
     );
+  }
 const matrix = testShardJob(
   process.env.GITHUB_EVENT_NAME,
   outputs.tier,
@@ -84,6 +96,45 @@ for (const [name, job] of Object.entries(jobs)) {
 }
 if (failed.length)
   throw new Error(`CI lanes did not pass: ${failed.join(", ")}`);
+const pendingWindowsTests = jobs.test?.outputs?.windows_test_files;
+if (pendingWindowsTests) {
+  if (
+    testMode !== "selected" ||
+    outputs.package !== "true" ||
+    jobs["windows-curated"]?.result !== "success"
+  )
+    throw new Error(
+      "Windows test coverage requires a successful selected lane",
+    );
+  const expected = JSON.parse(pendingWindowsTests);
+  if (!Array.isArray(expected) || !expected.length)
+    throw new Error("Missing selected Windows test files");
+  const report = JSON.parse(
+    readFileSync(".cache/ci-windows-test-report/test-timings.json", "utf8"),
+  );
+  if (
+    report.version !== 1 ||
+    report.success !== true ||
+    typeof report.root !== "string" ||
+    !win32.isAbsolute(report.root) ||
+    !Array.isArray(report.files)
+  )
+    throw new Error("Invalid Windows test coverage report");
+  const passed = new Set(
+    report.files
+      .filter(({ state }) => state === "passed")
+      .map(({ name }) =>
+        win32
+          .relative(report.root, win32.resolve(report.root, name))
+          .replaceAll("\\", "/"),
+      ),
+  );
+  const missing = expected.filter((file) => !passed.has(file));
+  if (missing.length)
+    throw new Error(
+      "Selected tests did not pass on Windows: " + missing.join(", "),
+    );
+}
 console.log("Every selected CI lane passed");
 if (reused)
   console.log(

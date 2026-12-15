@@ -15,7 +15,10 @@ import {
   jsonResult,
 } from "./enhancedToolsHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { observed as ok } from "../../fixtures/analysisExecution.js";
+import {
+  createFixtureProviderIdentity,
+  observed as ok,
+} from "../../fixtures/analysisExecution.js";
 
 afterEach(closeEnhancedToolResources);
 
@@ -29,7 +32,12 @@ describe("enhanced MCP tools", () => {
             : err(
                 new AnalysisInputError(
                   operation,
-                  { conformsToInputContract: true },
+                  {
+                    conformsToInputContract: true,
+                    userMessage: "No procedure matches the selector.",
+                    remediationAction:
+                      "Select an observed procedure name or address.",
+                  },
                   [{ path: ["procedure"], reason: "invalid_value" }],
                 ),
               ),
@@ -158,7 +166,7 @@ it("pages observed references and preserves provider completeness through MCP", 
         ok: true,
         value: createAnalysisExecution(
           addresses,
-          { id: "fixture", name: "Fixture analysis provider", version: "1" },
+          createFixtureProviderIdentity(),
           providerTruncated === undefined
             ? {}
             : { referencesTruncated: providerTruncated },

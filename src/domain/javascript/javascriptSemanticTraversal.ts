@@ -1,10 +1,10 @@
 import * as t from "@babel/types";
+import { FifoQueue } from "../../kernel/FifoQueue.js";
 import {
   isErasedJavaScriptDeclaration,
   isTypeOnlyExportDeclaration,
   isTypeOnlyExportSpecifier,
-  isTypeOnlyImportDeclaration,
-  isTypeOnlyImportSpecifier,
+  isTypeOnlyImport,
 } from "./javascriptModuleDeclaration.js";
 
 /** Whether this child and its descendants contribute no JavaScript value. */
@@ -23,10 +23,10 @@ export const isErasedJavaScriptValueChild = (
     t.isTSClassImplements(node) ||
     t.isTSInterfaceHeritage(node) ||
     t.isTSInterfaceBody(node) ||
-    (t.isImportDeclaration(node) && isTypeOnlyImportDeclaration(node)) ||
+    (t.isImportDeclaration(node) && isTypeOnlyImport(node)) ||
     ((t.isExportNamedDeclaration(node) || t.isExportAllDeclaration(node)) &&
       isTypeOnlyExportDeclaration(node)) ||
-    (t.isImportSpecifier(node) && isTypeOnlyImportSpecifier(node)) ||
+    (t.isImportSpecifier(node) && isTypeOnlyImport(node)) ||
     (t.isExportSpecifier(node) && isTypeOnlyExportSpecifier(node)) ||
     (t.isTSImportEqualsDeclaration(node) && node.importKind === "type")
   )
@@ -173,3 +173,35 @@ export const childNodes = (node: t.Node): t.Node[] => {
 /** Child-bearing fields; shared by traversal and structural AST comparison. */
 export const javaScriptAstChildKeys = (node: t.Node): readonly string[] =>
   t.VISITOR_KEYS[node.type] ?? [];
+
+/** Babel's binding fields in breadth-first order, without argument-list expansion. */
+export const javaScriptBindingIdentifiers = (
+  root: t.Node,
+): ReadonlyMap<string, t.Identifier> => {
+  const identifiers = new Map<string, t.Identifier>();
+  const pending = new FifoQueue<t.Node>();
+  pending.push(root);
+  while (pending.size > 0) {
+    const node = pending.shift();
+    if (node === undefined) break;
+    if (t.isIdentifier(node)) {
+      identifiers.set(node.name, node);
+      continue;
+    }
+    if (t.isExportDeclaration(node) && !t.isExportAllDeclaration(node)) {
+      if (t.isDeclaration(node.declaration)) pending.push(node.declaration);
+      continue;
+    }
+    for (const key of t.getBindingIdentifiers.keys[node.type] ?? []) {
+      const value: unknown = Reflect.get(node, key);
+      if (Array.isArray(value)) {
+        for (const child of value) {
+          if (t.isNode(child)) pending.push(child);
+        }
+      } else if (t.isNode(value)) {
+        pending.push(value);
+      }
+    }
+  }
+  return identifiers;
+};

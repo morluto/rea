@@ -166,9 +166,13 @@ cliTest(
         },
       },
     });
-    expect(
-      JSON.stringify((refused.json as { remediation: unknown }).remediation),
-    ).not.toContain("--max-snapshot-bytes");
+    expect(refused.json).toMatchObject({
+      remediation: {
+        action: expect.stringContaining(
+          "--max-snapshot-bytes on the next rea compare-managed-members run",
+        ),
+      },
+    });
 
     // The refusal names the malformed side by its own path; the arguments are
     // not at fault, so no request field is listed.
@@ -191,7 +195,7 @@ cliTest(
         details: {
           operation: "inspect_managed_members",
           path: side,
-          format_failure: "malformed",
+          failure_kind: "malformed",
           format: "pe-cli",
           reason: "PE section count must be positive",
         },

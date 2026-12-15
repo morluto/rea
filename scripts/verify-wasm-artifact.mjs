@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
+import {
+  assertCanonicalOutput,
+  canonicalOutputSchema,
+} from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -23,6 +26,7 @@ import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
 import { WABT_OPERATION_TIMEOUT_MS } from "./lib/wabt-verifier-timeouts.mjs";
 
 import { verifyWabtCleanup } from "./lib/verify-wabt-cleanup.mjs";
+import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 const directory = process.env.REA_WABT_BIN_DIRECTORY;
 if (!isAbsolute(directory ?? "")) {
@@ -97,7 +101,9 @@ try {
   throw cause;
 }
 const childTempRoot = childTemp.path;
-const client = new Client({ name: "wabt-artifact-verifier", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "wabt-artifact-verifier", version: "1" }),
+);
 const callTool = (request) =>
   client.callTool(request, { timeout: WABT_OPERATION_TIMEOUT_MS });
 const transport = new StdioClientTransport({
@@ -127,6 +133,15 @@ try {
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   assert.ok(ajv.validateSchema(advertised.inputSchema));
   assert.ok(ajv.validateSchema(canonicalOutputSchema(advertised.name)));
+  const inspectMcp = async (input) => {
+    const reply = await callTool({
+      name: "inspect_wasm_artifact",
+      arguments: { ...input, detail: "complete" },
+    });
+    assert.notEqual(reply.isError, true, mcpTextValue(reply));
+    assertCanonicalOutput(ajv, advertised, reply);
+    return parseEvidence(requireMcpOutput(reply, "inspect_wasm_artifact"));
+  };
   const inspectCli = async (input) => {
     try {
       return JSON.parse(
@@ -287,19 +302,7 @@ try {
     const cliValue = await inspectCli(input);
     assert.equal(cliValue.category, undefined, JSON.stringify(cliValue));
     const cli = parseEvidence(cliValue);
-    const reply = await callTool({
-      name: "inspect_wasm_artifact",
-      arguments: input,
-    });
-    assert.notEqual(reply.isError, true, mcpTextValue(reply));
-    assert.ok(
-      ajv.validate(
-        canonicalOutputSchema(advertised.name),
-        reply.structuredContent,
-      ),
-      JSON.stringify(ajv.errors),
-    );
-    const mcp = parseEvidence(requireMcpOutput(reply, "inspect_wasm_artifact"));
+    const mcp = await inspectMcp(input);
     assert.equal(cli.evidence_id, mcp.evidence_id);
     assertEvidenceParity(cli, mcp, input);
     const report = mcp.normalized_result;
@@ -435,7 +438,7 @@ try {
       const error = requireMcpToolError(
         await callTool({
           name: "inspect_wasm_artifact",
-          arguments: invalidInput,
+          arguments: { ...invalidInput, detail: "complete" },
         }),
       );
       assert.equal(error.category, "invalid_input");
@@ -531,19 +534,7 @@ try {
       );
     const input = { path, glue_paths: [], candidate_paths: [] };
     const cli = parseEvidence(await inspectCli(input));
-    const reply = await callTool({
-      name: "inspect_wasm_artifact",
-      arguments: input,
-    });
-    assert.notEqual(reply.isError, true, mcpTextValue(reply));
-    assert.ok(
-      ajv.validate(
-        canonicalOutputSchema(advertised.name),
-        reply.structuredContent,
-      ),
-      JSON.stringify(ajv.errors),
-    );
-    const mcp = parseEvidence(requireMcpOutput(reply, "inspect_wasm_artifact"));
+    const mcp = await inspectMcp(input);
     assertEvidenceParity(cli, mcp, input);
     const report = mcp.normalized_result;
     assert.equal(report.validation, "valid");
@@ -600,19 +591,7 @@ try {
     await writeFile(path, original);
     const input = { path, glue_paths: [], candidate_paths: [] };
     const cli = parseEvidence(await inspectCli(input));
-    const reply = await callTool({
-      name: "inspect_wasm_artifact",
-      arguments: input,
-    });
-    assert.notEqual(reply.isError, true, mcpTextValue(reply));
-    assert.ok(
-      ajv.validate(
-        canonicalOutputSchema(advertised.name),
-        reply.structuredContent,
-      ),
-      JSON.stringify(ajv.errors),
-    );
-    const mcp = parseEvidence(requireMcpOutput(reply, "inspect_wasm_artifact"));
+    const mcp = await inspectMcp(input);
     assertEvidenceParity(cli, mcp, input);
     const report = mcp.normalized_result;
     assert.equal(report.artifact.sha256, sha256(original));

@@ -6,6 +6,10 @@ import { utcDateTimeSchema } from "../domain/offsetDateTime.js";
 import { releaseProducerIdentity } from "../filesystem/ProducerIdentity.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { kunaExportFileNames } from "./KunaProjectExport.js";
+import {
+  kunaExternalSpecRecordSchema,
+  type KunaExternalSpecRecord,
+} from "./KunaSpecIdentity.js";
 import type {
   KunaInventoryFunction,
   KunaProjectFunction,
@@ -32,6 +36,13 @@ export interface KunaProjectKeyInputs {
    * callee-first prototypes and change some bodies.
    */
   readonly jobs: number;
+  /**
+   * Selected external specification trees. Empty keeps the historical key:
+   * a release executable with no `KUNA_SPECS` or `SLEIGHHOME` does not gain
+   * a new cache identity. A selected tree includes its path and content
+   * digest, or a per-inspection fence when that digest cannot be made.
+   */
+  readonly externalSpecs: readonly KunaExternalSpecRecord[];
 }
 
 /** Content address of one export: every input that can change its bytes. */
@@ -48,6 +59,9 @@ export const kunaProjectKey = (inputs: KunaProjectKeyInputs): string =>
       kuna_executable: inputs.kunaExecutable,
       kuna_version: inputs.kunaVersion,
       export: { command: "decompile-project", jobs: inputs.jobs },
+      ...(inputs.externalSpecs.length === 0
+        ? {}
+        : { external_specs: inputs.externalSpecs }),
     }) ?? "",
   );
 
@@ -69,6 +83,10 @@ const manifestSchema = z
       kuna_executable: z.string(),
       kuna_version: z.string().min(1),
       jobs: z.int().positive(),
+      // Absent on exports written before specification identity. Parsing
+      // supplies an empty list so those keys stay valid; a selected tree is
+      // stored explicitly.
+      external_specs: z.array(kunaExternalSpecRecordSchema).default([]),
     }),
     files: z.strictObject({
       c: fileSchema,
@@ -100,6 +118,7 @@ const manifestSchema = z
         kunaExecutable: inputs.kuna_executable,
         kunaVersion: inputs.kuna_version,
         jobs: inputs.jobs,
+        externalSpecs: inputs.external_specs ?? [],
       })
     )
       context.addIssue({

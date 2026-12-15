@@ -170,6 +170,15 @@ export const analyzeJavaScriptApplication = (
         }),
       );
 
+/** Analyze a fixture directory and return its Evidence or throw the original failure. */
+export const analyzeJavaScriptFixture = async (root: string) => {
+  const result = await analyzeJavaScriptApplication({
+    input_path: root,
+  });
+  if (!result.ok) throw result.error;
+  return result.value;
+};
+
 /** Reconstruct a fixture with an awaited, test-owned artifact scope. */
 export const reconstructJavaScriptArtifact = (
   rawInput: unknown,

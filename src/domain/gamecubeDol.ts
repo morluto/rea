@@ -1,3 +1,4 @@
+import { hexLiteral } from "./hexLiteral.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { err, ok, type Result } from "./result.js";
 
@@ -52,7 +53,7 @@ interface SlotTables {
   readonly size: number;
 }
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 const readSlots = (
   reader: BinaryReader,
@@ -214,13 +215,7 @@ export const parseDolHeader = (
   if (cursor < bssEnd) bssGaps.push({ address: cursor, size: bssEnd - cursor });
 
   return ok({
-    sections: used.map(({ kind, index, fileOffset, address, size }) => ({
-      kind,
-      index,
-      fileOffset,
-      address,
-      size,
-    })),
+    sections: used,
     bss: { address: bssAddress, size: bssSize },
     bssGaps,
     bssOverlaps,

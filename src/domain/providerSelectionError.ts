@@ -71,7 +71,9 @@ export class ProviderSelectionError extends AnalysisError {
       diagnostics: structuredClone(rejection.diagnostics),
     }));
     this.remediationAction =
-      options.remediationAction ?? requestedProviderRepair(options);
+      options.remediationAction ??
+      requestedProviderRepair(options) ??
+      noReadyProviderRecovery(options);
     this.userMessage =
       options.userMessage ?? providerSelectionUserMessage(options);
   }
@@ -102,6 +104,52 @@ const requestedProviderRepair = (
       )?.remediation
     : undefined;
 
+/**
+ * With no provider requested and none ready, the next step is one of the
+ * providers this host can run, set up with the person's agreement. Providers
+ * that cannot run on this host are not offered.
+ */
+const noReadyProviderRecovery = (
+  options: ProviderSelectionErrorOptions,
+): string | undefined => {
+  if (
+    options.reason !== "provider_unavailable" ||
+    options.requestedProviderId !== "auto"
+  )
+    return undefined;
+  const unavailable = (options.rejections ?? []).filter(
+    ({ origin }) => origin === "availability",
+  );
+  if (unavailable.length === 0) return undefined;
+  const refusedTarget = new Set(
+    (options.rejections ?? [])
+      .filter(({ origin }) => origin === "target")
+      .map(({ providerId }) => providerId),
+  );
+  const settable = unavailable.filter(
+    ({ providerId, code, remediation }) =>
+      code !== "unsupported_host" &&
+      remediation !== undefined &&
+      !refusedTarget.has(providerId),
+  );
+  const choices =
+    settable.length === 0
+      ? "No analysis provider for this target can run on this host."
+      : `Providers that can run on this host: ${settable
+          .map(
+            ({ providerId, remediation }) =>
+              `${providerId}: ${remediation ?? ""}`,
+          )
+          .join(
+            " ",
+          )} Ask the person which one, if any, they want set up. If they agree, set it up, rerun \`rea setup\` so the client registration records its location, restart the client, and retry.`;
+  return `${choices} ${WITHOUT_PROVIDER}`;
+};
+
+/** What static inspection still offers when no deep provider is ready. */
+const WITHOUT_PROVIDER =
+  "Without a provider, open_binary and inspect_artifact still identify the file and inspect packaged applications (Electron, .NET, Python, Bun, Deno).";
+
 /** True when every recorded rejection describes availability, not target support. */
 const providerAvailabilityOnly = (
   rejections: readonly ProviderSelectionRejection[] | undefined,
@@ -119,9 +167,11 @@ const providerSelectionUserMessage = (
     case "unknown_provider":
       return `The requested analysis provider is unknown. Choose one of: ${options.candidateIds.join(", ") || "no configured providers"}.`;
     case "provider_unavailable":
-      return providerAvailabilityOnly(options.rejections)
-        ? "Provider selection failed local readiness checks. No target-support refusal was reported. Review the local provider diagnostics or run `rea doctor`, then retry."
-        : "The selected analysis provider is unavailable. Review the reported local diagnostics or run `rea doctor`, then retry.";
+      if (!providerAvailabilityOnly(options.rejections))
+        return "The selected analysis provider is unavailable. Review the reported local diagnostics or run `rea doctor`, then retry.";
+      return options.requestedProviderId === "auto"
+        ? "No analysis tool that can open this file is set up on this computer yet."
+        : "Provider selection failed local readiness checks. No target-support refusal was reported. Review the local provider diagnostics or run `rea doctor`, then retry.";
     case "target_unsupported":
       return "The selected analysis provider does not support this target. Choose another provider or open a supported extracted binary.";
     case "invalid_options":

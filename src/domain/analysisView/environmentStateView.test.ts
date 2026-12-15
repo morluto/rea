@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import {
   analysisViewCaptureEvidence,
   environmentManifestCaptureFixture,
+  environmentStatePreWriteEntries,
+  environmentStateStartOrderCases,
   timedCaptureEvidence,
   type TimedCaptureRow,
   captureParent,
@@ -27,7 +29,6 @@ import {
   replaceAt,
   renderStateList,
   type JsonObject,
-  type StateRecordFacts,
 } from "./environmentStateRules.js";
 import { evaluateQuery } from "./environmentStateListQuery.js";
 import { singleQueryValues } from "../recordedTransportUrl.js";
@@ -40,7 +41,10 @@ import {
   type LineShape,
 } from "./environmentStateVariants.js";
 import { rewriteCuts } from "./environmentStateRewrites.js";
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import { offsetDateTimeInstantFromEpochMilliseconds } from "../offsetDateTime.js";
 import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
 
@@ -768,7 +772,7 @@ it("orders a scenario capture by request order and needs its response bodies", (
   ).toMatchObject({
     ok: false,
     error: {
-      _tag: "AnalysisUnsupportedTargetError",
+      _tag: "AnalysisTargetFailureError",
       message: expect.stringContaining("response_body selected"),
     },
   });
@@ -1364,49 +1368,10 @@ it("chooses the earliest related write in timeline order, across ancestor and de
   expect(state.entities).toMatchObject([{ fields: { title: "initial" } }]);
 });
 
-it.each<{
-  spelling: string;
-  starts: readonly [string, string, string];
-}>([
-  {
-    spelling: "minute-only offset timestamps",
-    starts: ["2026-10-20T09:00Z", "2026-10-20T09:02Z", "2026-10-20T09:01Z"],
-  },
-  {
-    spelling: "ten-digit fractional timestamps",
-    starts: [
-      "2026-10-20T09:00:00.0000000001Z",
-      "2026-10-20T09:00:00.0000000003Z",
-      "2026-10-20T09:00:00.0000000002Z",
-    ],
-  },
-])(
+it.each(environmentStateStartOrderCases)(
   "keeps the pre-write document when $spelling put the write before an earlier ordinal",
   ({ starts }) => {
-    const entries = starts.map((startedDateTime, ordinal) => ({
-      startedDateTime,
-      // Zero-duration requests isolate start ordering from interval precision.
-      time: 0,
-      request: {
-        method: ordinal === 2 ? "PATCH" : "GET",
-        url: "http://app.example/api/settings",
-        ...(ordinal === 2
-          ? {
-              postData: {
-                mimeType: "application/json",
-                text: '{"theme":"dark"}',
-              },
-            }
-          : {}),
-      },
-      response: {
-        status: 200,
-        content: {
-          mimeType: "application/json",
-          text: ordinal === 0 ? '{"theme":"light"}' : '{"theme":"dark"}',
-        },
-      },
-    }));
+    const entries = environmentStatePreWriteEntries(starts);
     const capture = webNetworkCaptureSchema.parse(
       environmentManifestCaptureFixture(entries),
     );

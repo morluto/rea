@@ -106,9 +106,13 @@ cliTest(
         },
       },
     });
-    expect(
-      JSON.stringify((refused.json as { remediation: unknown }).remediation),
-    ).not.toContain("--");
+    expect(refused.json).toMatchObject({
+      remediation: {
+        action: expect.stringContaining(
+          "--max-snapshot-bytes on the next rea inspect-managed-artifact run",
+        ),
+      },
+    });
     const admitted = ["--max-snapshot-bytes", String(bytes.length)];
     const partial = await cli.run({
       arguments: [
@@ -751,13 +755,17 @@ cliTest(
           code: "unsupported_target",
           category: "unsupported_target",
           retryable: false,
+          retry_class: "never",
           remediation: {
-            action:
-              "Select a target supported by this operation or choose an operation supporting the reported target format.",
+            action: expect.stringContaining(
+              "Choose another operation or provider for this target.",
+            ),
           },
           details: {
             operation: command.replaceAll("-", "_"),
             path,
+            failure_kind: "unsupported",
+            format,
             reason: `Managed static triage requires a PE target; observed ${format}.`,
           },
         });
