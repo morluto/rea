@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { functionFileText } from "./functionFile.js";
+import { encodeFunctionFile } from "./functionFile.js";
 
 const input = {
   procedure: { address: "0x1000", name: "unobfuscated" },
@@ -17,7 +17,7 @@ const input = {
 describe("decompile function-file headers", () => {
   it("keeps unusual obfuscated names and provider diagnostics on comment lines", () => {
     const pseudocode = "int original(void) { return 42; }\n";
-    const file = functionFileText({
+    const encoded = encodeFunctionFile({
       ...input,
       procedure: {
         ...input.procedure,
@@ -31,7 +31,7 @@ describe("decompile function-file headers", () => {
       limitations: ["bad\u2029metadata"],
       pseudocode,
     });
-    const [header, body] = file.split("\n\n");
+    const [header, body] = encoded.bytes.toString("utf8").split("\n\n");
     expect(body).toBe(pseudocode);
     expect(header).toContain("// name: masked int counterfeit; name");
     expect(header).toContain("// body_reason: missing fragment");
@@ -44,7 +44,17 @@ describe("decompile function-file headers", () => {
   });
 
   it("retains the exact existing header for ordinary symbols and pseudocode", () => {
-    const file = functionFileText(input);
+    const file = encodeFunctionFile({
+      ...input,
+      pseudocodeRepresentation: {
+        language: "c-language",
+        representation: "decompiled-pseudocode",
+      },
+    }).bytes.toString("utf8");
+    expect(file).toContain("// pseudocode_language: c-language\n");
+    expect(file).toContain(
+      "// pseudocode_representation: decompiled-pseudocode\n",
+    );
     expect(file).toContain("// name: unobfuscated\n");
     expect(file).toContain("// limitations: partial output\n");
     expect(file.endsWith("\n\nreturn 0;\n")).toBe(true);
@@ -52,11 +62,12 @@ describe("decompile function-file headers", () => {
 
   it("truncates long provider diagnostics without changing their prefix", () => {
     const limitation = "x".repeat(9_000);
-    const file = functionFileText({
+    const encoded = encodeFunctionFile({
       ...input,
       procedure: { ...input.procedure, name: "n".repeat(50_000) },
       limitations: [limitation, ...Array.from({ length: 10_000 }, () => "y")],
     });
+    const file = encoded.bytes.toString("utf8");
     expect(file).toContain("// name: " + "n".repeat(2_000) + "\n");
     expect(file).toContain("// limitations: " + "x".repeat(2_000) + "; y; y");
     expect(file).toContain("// limitations_truncated: true");
