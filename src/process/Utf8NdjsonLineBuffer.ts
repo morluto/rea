@@ -78,10 +78,7 @@ export class Utf8NdjsonLineBuffer {
     if (!chunk.includes(10) && this.#nextNewline < 0) {
       const refused = this.#refuseTail(maximumBytes);
       if (refused !== undefined) yield err(refused);
-      else if (
-        chunk.length > 0 &&
-        chunk.buffer.byteLength > Math.max(Buffer.poolSize, 2 * chunk.length)
-      )
+      else if (chunk.length > 0)
         this.#fragments[this.#fragments.length - 1] = Buffer.from(chunk);
       return;
     }
@@ -125,11 +122,12 @@ export class Utf8NdjsonLineBuffer {
       yield err(refused);
       return;
     }
-    // A short tail is a view into the drained frames. Copy it once after
-    // draining, when doing so releases more bytes than it copies.
+    // A single input chunk can still alias the tail after a full drain.
     if (
-      this.#buffer.buffer.byteLength >
-      Math.max(Buffer.poolSize, 2 * this.#buffer.length)
+      this.#buffer.length > 0 &&
+      (this.#buffer.buffer === chunk.buffer ||
+        this.#buffer.buffer.byteLength >
+          Math.max(Buffer.poolSize, 2 * this.#buffer.length))
     ) {
       const tail = Buffer.allocUnsafeSlow(this.#buffer.length);
       this.#buffer.copy(tail);
