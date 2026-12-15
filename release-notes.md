@@ -566,10 +566,13 @@
 * **process:** honor cancellation before skipping oversized PATH entries ([#19379](https://github.com/morluto/rea/issues/19379)) ([b975d32](https://github.com/morluto/rea/commit/b975d32b379f1bca301649c4a06820b702bdccec))
 * **process:** isolate failed projections while draining pending replies ([#19380](https://github.com/morluto/rea/issues/19380)) ([2765f2a](https://github.com/morluto/rea/commit/2765f2a259ded7a18f3d349964bdacedc4537008))
 * **process:** isolate replacement requests from a reentrant failure drain ([#19421](https://github.com/morluto/rea/issues/19421)) ([fe7fb0d](https://github.com/morluto/rea/commit/fe7fb0d6f26ecc92abaab44c25f651c4fac8714c))
+* **process:** keep late live progress from replacing terminal cleanup ([#19607](https://github.com/morluto/rea/issues/19607)) ([5f735e0](https://github.com/morluto/rea/commit/5f735e0d32fecaedea46d28dfb6ca56b25d73831))
 * **process:** keep worker frame waits interruptible on shared signals ([#19443](https://github.com/morluto/rea/issues/19443)) ([8d7d911](https://github.com/morluto/rea/commit/8d7d9114f045f0fa4998c2f4c1e610865f2b85ba))
 * **process:** preserve malformed UTF-8 at diagnostic tail cuts ([#19310](https://github.com/morluto/rea/issues/19310)) ([bdbc3f0](https://github.com/morluto/rea/commit/bdbc3f0ddf40d7a282c76f86fad2225a89780226))
+* **process:** prevent late replies from winning after shared signal cancellation ([#19602](https://github.com/morluto/rea/issues/19602)) ([a1070a1](https://github.com/morluto/rea/commit/a1070a1ee848716c1fa6b6e30982c807f049a5b6))
 * **process:** reject missing JSON representations before writing a worker frame ([#19422](https://github.com/morluto/rea/issues/19422)) ([28ce148](https://github.com/morluto/rea/commit/28ce1486e7dfcec56079bb8bb7002da30ed12faa))
 * **process:** reject overflowing command timeouts before launch ([#19483](https://github.com/morluto/rea/issues/19483)) ([7ee5836](https://github.com/morluto/rea/commit/7ee58365c6493dac3375f88eaed0c6f7b09d3513))
+* **process:** release cancelled and timed-out provider event waits ([#19610](https://github.com/morluto/rea/issues/19610)) ([0e8c5d3](https://github.com/morluto/rea/commit/0e8c5d3e6d583b505584c5cad4d8c9de6cc33432))
 * **process:** release empty input views in NDJSON framing ([#19031](https://github.com/morluto/rea/issues/19031)) ([d37c358](https://github.com/morluto/rea/commit/d37c358ae7f155e06595810d3f1cfc0417c35989))
 * **process:** report denied inspection as typed cleanup failures ([#9261](https://github.com/morluto/rea/issues/9261)) ([f5055cd](https://github.com/morluto/rea/commit/f5055cd2ed46a6d3bab28e8f90d82fd9381a5dbe))
 * **process:** restrict allowBatch Windows PATH search to image and batch extensions ([#19178](https://github.com/morluto/rea/issues/19178)) ([a6aee78](https://github.com/morluto/rea/commit/a6aee78bede005e120f21849dfb172ed788d128e))
@@ -2863,6 +2866,8 @@
 * **tool-design:** require advertised prerequisites, served-schema parity and producer-owned recovery ([#15344](https://github.com/morluto/rea/issues/15344)) ([4bd5f2e](https://github.com/morluto/rea/commit/4bd5f2eaef0b58be9fac932a5c4bac2d09fe227b))
 * **uefi:** state that flash admission accepts any aligned firmware volume ([#19328](https://github.com/morluto/rea/issues/19328)) ([d02cee1](https://github.com/morluto/rea/commit/d02cee1fac0b3d0dc4d445de3afbc4c23a63f53a))
 * **website:** clarify how to update REA and update the header X link ([1a16d89](https://github.com/morluto/rea/commit/1a16d89dfc06f04e1d1699fe2ce12f8ff421e05a))
+* **website:** clarify macOS Node and Notes example requirements ([#19549](https://github.com/morluto/rea/issues/19549)) ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
+* **website:** explain REA host prerequisites ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
 
 
 ### Tests
