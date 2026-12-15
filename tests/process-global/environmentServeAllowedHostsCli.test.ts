@@ -52,6 +52,10 @@ it("prefers --allowed-hosts over MCP_ALLOWED_HOSTS for a non-loopback bind", asy
   );
   const originalExitCode = process.exitCode;
   const originalListeners = new Set(process.listeners("SIGINT"));
+  const ownedInterruptListeners = () =>
+    process
+      .listeners("SIGINT")
+      .filter((listener) => !originalListeners.has(listener));
   const startup = phaseArrival();
   control.ready = () => startup.arrive();
   control.options = undefined;
@@ -89,9 +93,7 @@ it("prefers --allowed-hosts over MCP_ALLOWED_HOSTS for a non-loopback bind", asy
     if (served === undefined) throw new Error("Environment was not admitted");
     expect(served.url).toContain("flag.example");
 
-    const listeners = process
-      .listeners("SIGINT")
-      .filter((listener) => !originalListeners.has(listener));
+    const listeners = ownedInterruptListeners();
     expect(listeners).toHaveLength(1);
     listeners[0]?.call(process, "SIGINT");
 
@@ -102,12 +104,16 @@ it("prefers --allowed-hosts over MCP_ALLOWED_HOSTS for a non-loopback bind", asy
       url: served.url,
     });
   } finally {
-    control.ready = undefined;
-    control.options = undefined;
-    control.served = undefined;
-    await observedServed()
-      ?.close()
-      .catch(() => undefined);
-    process.exitCode = originalExitCode;
+    try {
+      for (const listener of ownedInterruptListeners())
+        listener.call(process, "SIGINT");
+      await pending.catch(() => undefined);
+      await observedServed()?.close();
+    } finally {
+      control.ready = undefined;
+      control.options = undefined;
+      control.served = undefined;
+      process.exitCode = originalExitCode;
+    }
   }
 });
