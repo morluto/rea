@@ -449,6 +449,7 @@
 * **ida:** surface actionable error when headless decompile lacks pagination ([#8094](https://github.com/morluto/rea/issues/8094)) ([00ce075](https://github.com/morluto/rea/commit/00ce075e160304dd38b730e8eef2ffc26e12a0f9))
 * **il2cpp:** bound retained metadata pages by bytes ([#18567](https://github.com/morluto/rea/issues/18567)) ([368c8af](https://github.com/morluto/rea/commit/368c8af0432aca44fceb3a050fbc2e955e6d4e70))
 * **il2cpp:** link ELF images past JUMP_SLOT and imported bindings ([#11740](https://github.com/morluto/rea/issues/11740)) ([ae0d892](https://github.com/morluto/rea/commit/ae0d8922db7e70a50845bf9b3aa19470f3383eaf))
+* **install:** fall back when setup has no controlling terminal ([#19684](https://github.com/morluto/rea/issues/19684)) ([206aee6](https://github.com/morluto/rea/commit/206aee66820f461a37c478b97c8e2ad747bd923f))
 * **install:** quote the printed setup command ([#19579](https://github.com/morluto/rea/issues/19579)) ([dbfb1f9](https://github.com/morluto/rea/commit/dbfb1f9ddd1fb91297b205c34716e1e44900cff1))
 * **install:** report when PATH misses the newly installed REA ([#7473](https://github.com/morluto/rea/issues/7473)) ([a221419](https://github.com/morluto/rea/commit/a221419434504c637249e228b30aa752859c5d6e))
 * **investigation:** classify occupied retention capacity ([#19337](https://github.com/morluto/rea/issues/19337)) ([e171893](https://github.com/morluto/rea/commit/e171893bef7145a2626a3c1f0e9348851a67ac9d))
