@@ -186,12 +186,16 @@ count). Some apps limit how many tools a model can see at once:
   ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
 
 If your app limits tools, or answers get worse with many tools, give REA fewer
-tools. Either rerun setup with only the tool families you need, for example
-`rea setup --client <id> --tool-families electron,javascript-runtime`
+tools. Even when a client has no hard tool-count limit, advertising the full
+default catalog consumes a large share of the context window with tool
+definitions alone—which is especially noticeable on local models with small
+context windows. Either rerun setup with only the tool families you need, for
+example `rea setup --client <id> --tool-families electron,javascript-runtime`
 (this sets `REA_MCP_TOOL_FAMILIES`; see
 [tool family scope](../reference/mcp-contracts.md#tool-family-advertising-scope)),
 or use a [hot/cold catalog](#hotcold-catalogs) if your app refreshes its tool
-list. You can also ask your agent to do this for you.
+list. In OpenCode, you can also enable Code Mode to keep tool schemas out of
+every turn's context. You can also ask your agent to do this for you.
 
 <a id="hotcold-catalogs"></a>
 
