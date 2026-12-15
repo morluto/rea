@@ -12,6 +12,8 @@ on:
   workflow_run:
     workflows: [PR title]
     types: [completed]
+  schedule:
+    - cron: '17 * * * *'
 
 permissions: {}
 
@@ -38,9 +40,9 @@ jobs:
       - run: ruby .github/actions/triage-labels/route_test.rb
 
   route:
-    if: github.event_name == 'issues' || github.event.workflow_run.event == 'pull_request'
+    if: github.event_name == 'issues' || github.event_name == 'schedule' || github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: ${{ github.event_name == 'schedule' && 10 || 3 }}
     permissions:
       contents: read
       issues: write

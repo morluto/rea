@@ -52,7 +52,7 @@
 
 ### Fixes
 
-- Restore automatic pull-request labeling after the title check. Resolve current fork pull requests using GitHub metadata and apply labels using trusted repository rules. [#19642](https://github.com/morluto/rea/issues/19642).
+- Restore automatic pull-request labeling after the title check. An hourly check also labels recently updated open pull requests that miss the title workflow, including those with merge conflicts. [#19642](https://github.com/morluto/rea/issues/19642).
 
 - Release the pending Rizin frame waiter and its timeout if cancellation listener registration fails. [#19688](https://github.com/morluto/rea/issues/19688).
 

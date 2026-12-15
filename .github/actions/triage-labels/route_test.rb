@@ -111,4 +111,24 @@ class TriageLabelsTest < Minitest::Test
     assert_empty TriageLabels.pr_numbers("example/rea", 1, {"event" => "pull_request", "head_repository" => nil}, request)
   end
 
+  def test_recent_pull_request_search_is_open_repository_scoped_and_paginated
+    since = Time.iso8601("2026-01-02T04:05:06+01:00")
+    request = lambda do |*args|
+      assert_equal ["search/issues", "--method", "GET"], args.first(3)
+      assert_includes args, "q=repo:example/rea is:pr is:open updated:>=2026-01-02T03:05:06Z"
+      assert_includes args, "--paginate"
+      "[false, [40, 41]]\n[false, [41, 42]]\n"
+    end
+
+    assert_equal [40, 41, 42], TriageLabels.recent_pr_numbers("example/rea", since, request)
+    assert_empty TriageLabels.recent_pr_numbers("example/rea", since, ->(*) { "[false, []]\n" })
+  end
+
+  def test_recent_pull_request_search_reports_incomplete_results
+    request = ->(*) { "[true, [40]]\n" }
+    error = assert_raises(RuntimeError) do
+      TriageLabels.recent_pr_numbers("example/rea", Time.now, request)
+    end
+    assert_match(/incomplete results/, error.message)
+  end
 end

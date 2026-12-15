@@ -2,6 +2,7 @@
 
 require "json"
 require "open3"
+require "time"
 require "yaml"
 
 module TriageLabels
@@ -90,6 +91,18 @@ module TriageLabels
     end
   end
 
+  def self.recent_pr_numbers(repo, since, request)
+    query = "repo:#{repo} is:pr is:open updated:>=#{since.utc.iso8601}"
+    pages = request.call("search/issues", "--method", "GET", "-f", "q=#{query}",
+                         "-f", "per_page=100", "--paginate", "--jq",
+                         "[.incomplete_results, [.items[].number]] | @json")
+    pages.each_line.flat_map do |page|
+      incomplete, numbers = JSON.parse(page)
+      raise "GitHub returned incomplete results for recently updated pull requests" if incomplete
+      numbers.map { |number| Integer(number) }
+    end.uniq
+  end
+
   def self.apply(repo:, number:, is_pr:, request: method(:api))
     config = YAML.safe_load_file(CONFIG)
     issue_path = "repos/#{repo}/issues/#{number}"
@@ -115,16 +128,21 @@ end
 
 if $PROGRAM_NAME == __FILE__
   repo = ENV.fetch("GITHUB_REPOSITORY")
-  event = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH")))
-  case ENV.fetch("GITHUB_EVENT_NAME")
-  when "issues"
-    number = Integer(event.fetch("issue").fetch("number"))
-    TriageLabels.apply(repo: repo, number: number, is_pr: false)
-  when "workflow_run"
-    repository_id = Integer(ENV.fetch("GITHUB_REPOSITORY_ID"))
-    run = event.fetch("workflow_run")
-    TriageLabels.pr_numbers(repo, repository_id, run, TriageLabels.method(:api)).each do |number|
-      TriageLabels.apply(repo: repo, number: number, is_pr: true)
-    end
+  event_name = ENV.fetch("GITHUB_EVENT_NAME")
+  event = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH"))) unless event_name == "schedule"
+  numbers = case event_name
+            when "issues"
+              [Integer(event.fetch("issue").fetch("number"))]
+            when "workflow_run"
+              repository_id = Integer(ENV.fetch("GITHUB_REPOSITORY_ID"))
+              TriageLabels.pr_numbers(repo, repository_id, event.fetch("workflow_run"), TriageLabels.method(:api))
+            when "schedule"
+              # Overlap runs so a delayed search index or skipped run can recover on the next pass.
+              TriageLabels.recent_pr_numbers(repo, Time.now - 3 * 60 * 60, TriageLabels.method(:api))
+            else
+              []
+            end
+  numbers.each do |number|
+    TriageLabels.apply(repo: repo, number: number, is_pr: event_name != "issues")
   end
 end
