@@ -167,15 +167,15 @@ export const analysisErrorRemediationAction = (
     return error.remediationAction;
   if (error instanceof ProviderAdapterError && error.userMessage === undefined)
     return unclassifiedProviderRemediation(error.providerId);
-  if (
-    error instanceof BrowserObservationError &&
-    error.remediationAction !== undefined
-  )
-    return error.remediationAction;
   if (error instanceof BrowserObservationError) {
     const refusal = analysisErrorRefusal(error);
-    if (refusal !== undefined)
-      return analysisRefusalRemediation(refusal, callerLifetime);
+    if (refusal !== undefined) {
+      const recovery = analysisRefusalRemediation(refusal, callerLifetime);
+      return error.deadlineRecoveryContext === undefined
+        ? recovery
+        : `${recovery} ${error.deadlineRecoveryContext}`;
+    }
+    if (error.remediationAction !== undefined) return error.remediationAction;
   }
   if (
     error instanceof BrowserObservationError &&
@@ -216,11 +216,11 @@ export const analysisErrorRemediationAction = (
       analysisErrorRelatedInputs(error),
     );
   if (error instanceof AnalysisResourceConstraintError) {
-    if (error.remediationAction !== undefined) return error.remediationAction;
     const refusal = analysisErrorRefusal(error);
-    return refusal === undefined
-      ? measuredResourceRemediation(error.resource)
-      : analysisRefusalRemediation(refusal, callerLifetime);
+    if (refusal !== undefined)
+      return analysisRefusalRemediation(refusal, callerLifetime);
+    if (error.remediationAction !== undefined) return error.remediationAction;
+    return measuredResourceRemediation(error.resource);
   }
   if (
     error instanceof AnalysisTimeoutError &&
@@ -228,15 +228,11 @@ export const analysisErrorRemediationAction = (
   )
     return error.remediationAction;
   if (error instanceof AnalysisTimeoutError) return timeoutRemediation(error);
-  if (
-    error instanceof ArtifactOperationError &&
-    error.remediationAction !== undefined
-  )
-    return error.remediationAction;
   if (error instanceof ArtifactOperationError) {
     const refusal = analysisErrorRefusal(error);
     if (refusal !== undefined)
       return analysisRefusalRemediation(refusal, callerLifetime);
+    if (error.remediationAction !== undefined) return error.remediationAction;
   }
   if (
     error instanceof ArtifactOperationError &&
@@ -748,6 +744,11 @@ const mergeRelatedList = (
 const presentedRelatedInputs = (
   error: AnalysisError,
 ): AnalysisRelatedInputs | undefined => {
+  if (
+    error instanceof EvidenceFileError &&
+    error.fileFailure.reason === "hardlink-publication-refused"
+  )
+    return error.fileFailure.recovery.related;
   if (error instanceof BinaryTargetError) {
     if (error.constraint === "directory_requires_file")
       return {
@@ -829,11 +830,16 @@ const evidenceFileMessage = ({
   reason,
   published,
   systemCode,
+  fileFailure,
 }: EvidenceFileError): string => {
   if (published !== undefined)
     return "The output file was published, but staging cleanup remains incomplete.";
   if (reason === "path-limit")
     return "Filesystem path-length constraints prevented reading or atomic publication at the selected path. Choose a shorter local path.";
+  if (fileFailure.reason === "hardlink-publication-refused") {
+    const observed = systemCode === undefined ? "" : ` (${systemCode})`;
+    return `Atomic publication was refused during hard-link creation${observed}. ${fileFailure.recovery.remediationAction}`;
+  }
   if (reason === "storage-limit")
     return systemCode === "EFBIG"
       ? "The host file-size limit prevented Evidence publication. Increase the inherited file-size allowance and retry."

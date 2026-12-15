@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { isUtf8 } from "node:buffer";
 import {
   debuggerControlReplyOutput,
@@ -253,7 +254,10 @@ export const waitForCommandFrames = async (
 };
 
 export const waitForFrame = (
-  session: RizinFrameSessionState,
+  session: Pick<
+    RizinFrameSessionState,
+    "frames" | "queuedFrameBytes" | "exited" | "frameWaiters"
+  >,
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<RizinFrame> => {
@@ -269,7 +273,7 @@ export const waitForFrame = (
     // Settlement removes all three trigger paths before resolving or rejecting.
     const cleanup = (): void => {
       clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
       const index = session.frameWaiters.indexOf(waiter);
       if (index >= 0) session.frameWaiters.splice(index, 1);
     };
@@ -292,7 +296,8 @@ export const waitForFrame = (
       },
     };
     session.frameWaiters.push(waiter);
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const listener =
+      signal === undefined ? undefined : addAbortListener(signal, onAbort);
     if (signal?.aborted) onAbort();
   });
 };

@@ -898,8 +898,9 @@ For `.node` bindings, member names mean “requested by JavaScript syntax.” A
 resolved add-on path does not convert them into verified native exports. Native
 symbol verification remains a separate deep-analysis claim.
 
-Exact endpoint values preserve useful local diagnostics, including query values
-and fragments, while removing URL username/password credentials when the value
+Exact endpoint values, and the renderer path an Electron `loadURL` call
+reports, preserve useful local diagnostics, including query values and
+fragments, while removing URL username/password credentials when the value
 parses as a URL, including a scheme-relative `//user:password@host/path` that a
 page resolves against its own base URL. REA preserves the written authority and port. When it cannot remove userinfo without guessing the endpoint, it reports that reference as unresolved. When a recognized request target cannot
 be resolved exactly, the endpoint's partial resolution retains the original

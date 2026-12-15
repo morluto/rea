@@ -20,9 +20,10 @@ export class SerialTaskQueue {
   reserveTurn() {
     const predecessor = this.#tail;
     let releaseTurn!: () => void;
-    this.#tail = new Promise<void>((resolve) => {
+    const released = new Promise<void>((resolve) => {
       releaseTurn = resolve;
     });
+    this.#tail = predecessor.then(() => released);
     return { predecessor, releaseTurn } as const;
   }
 }

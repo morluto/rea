@@ -16,6 +16,7 @@ export const createArtifactProducerFaults = ({
   launchScript = script,
   snapshot,
   diskFullMessage,
+  probeArguments = [],
 }: {
   readonly mode: string;
   readonly failCleanup: boolean;
@@ -24,9 +25,11 @@ export const createArtifactProducerFaults = ({
   readonly launchScript?: string;
   readonly snapshot: { readonly name: string; readonly contents: string };
   readonly diskFullMessage: string;
+  readonly probeArguments?: readonly string[];
 }) => {
   const controller = new AbortController();
   let calls = 0;
+  let producerLaunched = false;
   let mayClean = !failCleanup;
   let mayStopDecoder = mode !== "process-cleanup";
   const acquired = createDeferred<void>();
@@ -34,6 +37,13 @@ export const createArtifactProducerFaults = ({
 
   const launcher: typeof spawnOwnedProviderProcess = async (input) => {
     calls++;
+    // Version and caller-declared probes are not producer runs; the
+    // post-run abort must land after the producer command.
+    if (
+      !input.arguments.includes("--version") &&
+      !probeArguments.some((argument) => input.arguments.includes(argument))
+    )
+      producerLaunched = true;
     if (mode === "launch-failure" && !input.arguments.includes("--version"))
       throw spawnFailure("E2BIG", input.command);
     if (mode === "file-limit" && !input.arguments.includes("--version")) {
@@ -101,7 +111,7 @@ export const createArtifactProducerFaults = ({
       const { truncate } = await import("node:fs/promises");
       await truncate(script, 64 * 1024 * 1024 + 1);
     }
-    if (mode === "post-run-abort" && calls === 2) controller.abort();
+    if (mode === "post-run-abort" && producerLaunched) controller.abort();
     return readStableArtifact(...args);
   };
 

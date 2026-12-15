@@ -68,10 +68,10 @@ it("retains exact selected map bytes and completed reads across failures", async
     _tag: "ArtifactOperationError",
     reason: "limit",
     detail: expect.stringContaining(oversized),
-    remediationAction: expect.stringContaining(
-      "source_map_limits.map_bytes is 128 bytes",
-    ),
   });
+  expect(projectAnalysisError(refused.error).remediation.action).toContain(
+    "source_map_limits.map_bytes budget of 128 bytes",
+  );
 
   const accepted = await load(good);
   if (!accepted.ok) throw accepted.error;

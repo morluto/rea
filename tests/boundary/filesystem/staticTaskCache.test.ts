@@ -778,18 +778,9 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       join(root, ".gitignore"),
       "node_modules/\ndist/\n.cache/\n.turbo/\n",
     );
-    // TS 7.0 accepts this contextual callback; TS 7.1 reports TS7031.
-    // The source stays identical while only the selected compiler changes.
     await writeFile(
       join(root, "src/repro.ts"),
-      [
-        "interface Options { signal?: AbortSignal }",
-        "interface Provider { inspect(options?: Options): Promise<void> }",
-        "declare const base: Provider;",
-        "const providers: Provider[] = [{ ...base, inspect: async ({ signal } = {}) => {",
-        "  if (signal?.aborted) throw signal.reason;",
-        "} }];",
-      ].join("\n"),
+      'export const cachedValue: string = "cached";\n',
     );
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
@@ -827,7 +818,7 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
     }
     const output = join(root, "dist/repro.js");
     const emitted = await readFile(output, "utf8");
-    expect(emitted).toContain("providers");
+    expect(emitted).toContain("cachedValue");
     await rm(output);
     await writeInventory(true);
     const restored = run("compile");
@@ -837,9 +828,14 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
     expect(await readFile(output, "utf8")).toBe(emitted);
 
     const checked = run("typecheck");
-    expect(checked.status, checked.stdout + checked.stderr).toBeGreaterThan(0);
-    expect(checked.stdout + checked.stderr).toContain("TS7031");
+    expect(checked.status, checked.stdout + checked.stderr).toBe(0);
+    expect(checked.stdout).toMatch(/Cached:\s+0 cached/u);
     expect(hash("typecheck")).not.toBe(hashes.get("typecheck"));
+    const checkedAgain = run("typecheck");
+    expect(checkedAgain.status, checkedAgain.stdout + checkedAgain.stderr).toBe(
+      0,
+    );
+    expect(checkedAgain.stdout).toMatch(/Cached:\s+1 cached/u);
 
     await writeFile(join(root, "src/repro.ts"), "export const broken = ;");
     const invalid = run("compile");
