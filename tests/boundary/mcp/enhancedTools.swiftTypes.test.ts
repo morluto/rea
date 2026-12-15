@@ -196,7 +196,7 @@ describe("Swift category uncertainty through MCP", () => {
       );
       const provider = createFixtureProviderIdentity();
       const capability = (
-        operation: AnalysisOperation,
+        operation: CapabilityDescriptor["operation"],
         available: boolean,
       ): CapabilityDescriptor => ({
         operation,
