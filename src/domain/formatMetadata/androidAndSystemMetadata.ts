@@ -857,7 +857,7 @@ export const prefetchMetadataSchema = z
       facts.file_bytes >= PREFETCH_RUN_TIME_BYTES[facts.version],
     { path: ["run_time_slots"] },
   );
-export type PrefetchMetadataFacts = z.infer<typeof prefetchMetadataSchema>;
+
 /**
  * ISO 9660 primary volume descriptor facts, with what the rest of the
  * descriptor set declares. The identifiers, sizes, set and sequence numbers,
