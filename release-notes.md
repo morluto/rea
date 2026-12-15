@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-14)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-15)
 
 
 ### ⚠ BREAKING CHANGES
@@ -351,6 +351,7 @@
 * **errors:** select the alternative that admits the omitted arguments ([687e90e](https://github.com/morluto/rea/commit/687e90ef377f9b471db4e64d470b0802417cf367)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **errors:** vsix and pyc limit refusals state recovery from the measured requirement ([#15407](https://github.com/morluto/rea/issues/15407)) ([b211f21](https://github.com/morluto/rea/commit/b211f216d8dac0d8a9f78908c8a1f774faa935f0))
 * **evidence:** allow JSON paging without retaining page records ([#17805](https://github.com/morluto/rea/issues/17805)) ([0de81e7](https://github.com/morluto/rea/commit/0de81e7ecdf5d23ec35bbc6b32c67926c7b06a64))
+* **evidence:** explain hard-link publication refusals ([#19508](https://github.com/morluto/rea/issues/19508)) ([4c0075c](https://github.com/morluto/rea/commit/4c0075ca2f614f14bfa31e04da522eec38a7fa2f))
 * **evidence:** point authentication refusals to the REA process heap ([#19402](https://github.com/morluto/rea/issues/19402)) ([e64c9e8](https://github.com/morluto/rea/commit/e64c9e82661e561761fe55043fd9ab1a2a3fccb2))
 * **evidence:** preserve destinations changed during export ([#19410](https://github.com/morluto/rea/issues/19410)) ([4ee1be9](https://github.com/morluto/rea/commit/4ee1be98fa9f63589b5f864460c7e070c01b8ec7))
 * **evidence:** route web script export and WASM comparison through shared Evidence inputs ([#15385](https://github.com/morluto/rea/issues/15385)) ([fbfcad3](https://github.com/morluto/rea/commit/fbfcad3152af4eab7ad57dbc296316047a539d05))
