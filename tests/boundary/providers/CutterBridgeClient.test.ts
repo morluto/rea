@@ -114,6 +114,9 @@ const verifyCutterCancellationAfterDispatch = async (): Promise<void> => {
     const port = await listen(server);
     await writeDescriptor(directory, sessionId, port, token);
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const execution = createClient({
       REA_CUTTER_BRIDGE_DIR: directory,
     }).execute({
@@ -143,6 +146,9 @@ it.skipIf(process.platform === "win32").each(["discovery", "command"] as const)(
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
     const token = "close-order-test-token";
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = new Error("opaque caller cancellation after response");
     let commandReplied = false;
     let accepted!: () => void;
