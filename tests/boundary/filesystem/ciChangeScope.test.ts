@@ -1986,11 +1986,18 @@ it("keeps unrelated test script changes off the SQLite runtime matrix", async ()
   });
 });
 
-it("selects both provider lanes for an action-only preparation change", async () => {
+it("selects all consumers when only provider preparation changes", async () => {
   const plan = await classifyCommit([
     ".github/actions/prepare-provider-verification/action.yml",
   ]);
-  expect(plan).toMatchObject({ apk_signature: true, binary_layout: true });
+  expect(plan).toMatchObject({
+    apk_signature: true,
+    binary_layout: true,
+    browser: true,
+    web_runtime: true,
+    web_source_map: true,
+    web_network: false,
+  });
 });
 
 it.each([
