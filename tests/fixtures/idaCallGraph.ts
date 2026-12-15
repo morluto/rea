@@ -44,18 +44,11 @@ export const graphRow = (
 ];
 
 /** A realistic reply for a callee that makes no further calls. */
-const leafGraphRow = (root: string): JsonValue => [
-  {
+const leafGraphRow = (root: string): JsonValue =>
+  graphRow([], {
     root,
     nodes: [{ addr: root, name: FUNCTIONS[root]?.name ?? null, depth: 0 }],
-    edges: [],
-    max_depth: 0,
-    truncated: false,
-    limit_reason: null,
-    max_edges_per_func: 200,
-    per_func_capped: false,
-  },
-];
+  });
 
 export interface Upstream {
   /** Roots, besides the procedure itself, that the fake answers with a leaf graph; any other root is rejected. */
@@ -128,6 +121,7 @@ export const callGraphSession = async (
       args: [],
       env: {},
       mode: "headless",
+      protocol: "modern",
       timeoutMs: 1000,
       workspaceRoot: root,
     },

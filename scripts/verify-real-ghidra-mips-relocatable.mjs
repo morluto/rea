@@ -1,26 +1,34 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { buildMipsRelocatableFixture } from "../tests/conformance/ghidra/mips-fixture.mjs";
 import {
   assertMipsRelocations,
   inspectMipsRelocatableReadelf,
 } from "../tests/conformance/ghidra/mips-relocatable-checks.mjs";
+import {
+  assertReplay,
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
-import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
+import {
+  createVerifierRun,
+  finalizeVerifierFixtureRun,
+} from "./lib/verifier-run.mjs";
+import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs";
+import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
 // Optional cross-target lane for ET_REL objects. No tool acquisition, no
 // linking and no target execution.
@@ -32,38 +40,21 @@ if (!["linux", "darwin"].includes(process.platform))
   throw new Error(
     "MIPS verification requires a supported Linux/macOS Ghidra host",
   );
-if (process.env.GHIDRA_INSTALL_DIR === undefined)
-  throw new Error("Missing prerequisite: caller-supplied GHIDRA_INSTALL_DIR");
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
-  installDir: process.env.GHIDRA_INSTALL_DIR,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
-if (installation.status !== "available")
-  throw new Error(
-    `Ghidra prerequisite unavailable: ${JSON.stringify(installation)}`,
-  );
-const execute = promisify(execFile);
+const installation = await requireVerifierGhidraInstallation(process.env);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-const workspace = await mkdtemp(join(tmpdir(), "rea-mips-rel-proof-"));
-const runtime = join(workspace, "runtime");
-await mkdir(runtime);
-const env = {
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  TMPDIR: runtime,
-  REA_LOG_LEVEL: "silent",
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_PROCESS_RUN_ID: run.run_id,
-  GHIDRA_INSTALL_DIR: installation.installDir,
-  JAVA_HOME: installation.javaHome,
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-};
-for (const setting of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"]) {
-  if (process.env[setting] !== undefined) env[setting] = process.env[setting];
-}
+// Refuse a host without the fixture toolchain before allocating anything.
+await requireLaneToolchain("mips-relocatable");
+const { workspaceFixture, workspace, env } = await openGhidraVerifierWorkspace(
+  "rea-mips-rel-proof-",
+  installation,
+  run.run_id,
+);
+// The public CLI launch uses this command owner. A timeout stops its process group.
+const commands = await createVerifierCommands();
+const commandInterruption = bindVerifierCommandInterruption(commands);
+const execOwned = commandInterruption.exec;
+const { untilInterrupted, throwIfInterrupted } = commandInterruption;
 
 /** Load every relocated word through the public read_bytes operation. */
 async function loadedWords(call, independent, segments, byteOrder) {
@@ -95,11 +86,13 @@ async function verifyFixture(byteOrder, kernelModule) {
     workspace,
     byteOrder,
     kernelModule,
+    execOwned,
   );
   const independent = await inspectMipsRelocatableReadelf(
     fixture.path,
     byteOrder,
     fixture.float_abi,
+    execOwned,
   );
   const resolved = await parseBinaryTarget(fixture.path);
   if (!resolved.ok) throw resolved.error;
@@ -111,24 +104,19 @@ async function verifyFixture(byteOrder, kernelModule) {
   assert.equal(resolved.value.sha256, fixture.sha256);
   const label = `${byteOrder}${kernelModule ? "-module" : ""}`;
   const snapshotPath = join(workspace, `${label}.snapshot.json`);
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+    entrypoint,
     env,
-    stderr: "pipe",
-  });
-  const client = new Client({ name: "rea-real-mips-rel-proof", version: "1" });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-65536);
-  });
-  const call = async (name, args = {}) =>
-    requireMcpOperationResult(
-      await client.callTool({ name, arguments: args }, { timeout: 180000 }),
-      name,
-    );
+    "rea-real-mips-rel-proof",
+  );
+  const call = createGhidraVerifierMcpOperations(client, {
+    timeout: 180000,
+    signal: commandInterruption.signal,
+  }).decodedCall(requireMcpOperationResult, throwIfInterrupted);
   try {
-    await client.connect(transport);
+    await untilInterrupted(
+      client.connect(transport, { signal: commandInterruption.signal }),
+    );
     const target = await call("open_binary", {
       path: fixture.path,
       provider_id: "ghidra",
@@ -178,7 +166,10 @@ async function verifyFixture(byteOrder, kernelModule) {
       return found[0].address;
     };
     const entry = named("rea_mips_rel_entry");
-    const callees = await call("procedure_callees", { procedure: entry });
+    const callees = await call("procedure_callees", {
+      detail: "complete",
+      procedure: entry,
+    });
     for (const callee of [
       named("rea_mips_rel_leaf"),
       named("rea_mips_rel_far"),
@@ -220,7 +211,7 @@ async function verifyFixture(byteOrder, kernelModule) {
     assert.equal(parameters.mips_elf.type, 1);
     assert.equal(
       parameters.mips_support_lane,
-      "elf32-rel-o32-arch32r2-standard-v1",
+      "elf32-rel-o32-arch32r2-standard",
     );
     assert.equal(
       parameters.mips_soft_float_storage,
@@ -243,38 +234,32 @@ async function verifyFixture(byteOrder, kernelModule) {
       kernelModule,
       "Soft-float prototype must cover the archive-typed external in module builds",
     );
-    await call("open_binary", {
-      path: fixture.path,
-      provider_id: "ghidra",
-      snapshot_path: snapshotPath,
-    });
-    assert.deepEqual(await call("list_procedures"), procedures);
-    await call("close_binary");
+    await assertReplay(call, fixture.path, snapshotPath, procedures);
     // Same public operation through CLI, not a private injected provider.
-    const cli = await execute(
+    const cli = await execOwned(
       process.execPath,
       [
         entrypoint,
-        "function",
-        fixture.path,
-        "rea_mips_rel_entry",
-        "--provider",
-        "ghidra",
-        "--json",
+        ...(await completeEvidenceCliArguments([
+          "function",
+          fixture.path,
+          "rea_mips_rel_entry",
+          "--provider",
+          "ghidra",
+          "--json",
+        ])),
       ],
       { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
     );
     const evidence = parseEvidence(JSON.parse(cli.stdout));
-    assert.equal(evidence.subject?.architecture, "mips");
-    assert.equal(evidence.subject?.digest.sha256, fixture.sha256);
+    assert.equal(evidence.subject?.identity.architecture, "mips");
+    assert.equal(evidence.subject?.identity.sha256, fixture.sha256);
     assert.equal(
       functionDossierSchema.parse(evidence.normalized_result).procedure.address,
       dossier.procedure.address,
     );
     assert.equal(
-      createHash("sha256")
-        .update(await readFile(fixture.path))
-        .digest("hex"),
+      await sha256File(fixture.path),
       fixture.sha256,
       "Analysis modified the source object",
     );
@@ -291,7 +276,7 @@ async function verifyFixture(byteOrder, kernelModule) {
     };
   } catch (cause) {
     throw new Error(
-      `MIPS ${label} relocatable verification failed; MCP stderr: ${stderr}`,
+      `MIPS ${label} relocatable verification failed; MCP stderr: ${readStderr()}`,
       { cause },
     );
   } finally {
@@ -315,19 +300,12 @@ try {
 } catch (cause) {
   primaryFailure = cause;
 }
-const completed = await completeVerifierRun(run);
-if (
-  completed.process_lineage.status !== "verified" ||
-  completed.process_lineage.descendants.length !== 0
-)
-  throw new Error(
-    `Cleanup unverified; retained diagnostic workspace: ${workspace}`,
-    { cause: primaryFailure },
-  );
-if (primaryFailure !== undefined)
-  throw new Error(
-    `MIPS relocatable verification failed; retained workspace: ${workspace}`,
-    { cause: primaryFailure },
-  );
-await rm(workspace, { recursive: true, force: true });
+const completed = await finalizeVerifierFixtureRun({
+  run,
+  workspaceFixture,
+  closeCommands: () => commands.close(),
+  commandInterruption,
+  primaryFailure,
+  label: "MIPS relocatable",
+});
 console.log(JSON.stringify({ ...completed, fixtures: reports }, null, 2));

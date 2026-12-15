@@ -1,22 +1,28 @@
 import { AnalysisCapabilityUnavailableError } from "./analysisErrorCore.js";
 import type { JsonValue } from "./jsonValue.js";
 
-/** Convert a provider's host configuration failure into actionable refusal evidence. */
+/** Project a provider-owned configuration failure and its repair instruction. */
 export const providerConfigurationRefusal = (
   providerId: string,
   operation: string,
   failure: Error & {
+    /** A complete repair sentence owned by the failing configuration. */
+    readonly remediation: string;
     readonly diagnostics?: Readonly<Record<string, JsonValue>>;
   },
 ): AnalysisCapabilityUnavailableError => {
-  const remediation = failure.diagnostics?.remediation;
-  const reason =
-    typeof remediation === "string"
-      ? `${failure.message}. ${remediation}.`
-      : `${failure.message}.`;
-  return new AnalysisCapabilityUnavailableError(providerId, operation, reason, {
-    cause: failure,
-    userMessage: reason,
-    diagnostics: failure.diagnostics,
-  });
+  const message = /[.!?]$/u.test(failure.message)
+    ? failure.message
+    : `${failure.message}.`;
+  return new AnalysisCapabilityUnavailableError(
+    providerId,
+    operation,
+    failure.message,
+    {
+      cause: failure,
+      userMessage: message,
+      remediationAction: failure.remediation,
+      diagnostics: failure.diagnostics,
+    },
+  );
 };

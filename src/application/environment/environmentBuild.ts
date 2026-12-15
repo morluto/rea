@@ -1,26 +1,25 @@
+import {
+  isPortableBundleName,
+  PORTABLE_BUNDLE_NAME_CONSTRAINT,
+} from "../../domain/portableBundleName.js";
 import { setImmediate } from "node:timers/promises";
 
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { summarizeEnvironmentCoverage } from "../../domain/analysisView/environmentCoverageView.js";
 import {
   TEMPLATE_RULES,
   type TemplateRule,
 } from "../../domain/analysisView/environmentManifestRules.js";
-import type { Evidence } from "../../domain/evidence.js";
 import type { EnvironmentBuildReport } from "../../domain/environmentBundleExport.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
 import {
-  BUNDLE_NAME_CONSTRAINT,
   ENVIRONMENT_EXPORT_OPERATION,
-  isPortableBundleName,
   planEnvironmentBundle,
-  registryPackageSource,
-  type EnvironmentPackageSource,
 } from "./environmentBundle.js";
 import {
   anonymousOrigin,
@@ -84,7 +83,7 @@ export const classifyBuildCapture = (
 };
 
 /** Rules in the views' fixed order, so the report and manifest list them canonically. */
-export const canonicalTemplateRules = (
+const canonicalTemplateRules = (
   rules: readonly TemplateRule[],
 ): TemplateRule[] => TEMPLATE_RULES.filter((rule) => rules.includes(rule));
 
@@ -157,15 +156,16 @@ const cancelled = async (
   // The stages are synchronous; yield so a pending interrupt is dispatched before checking.
   if (signal !== undefined) await setImmediate();
   return signal?.aborted === true
-    ? new AnalysisCancelledError(ENVIRONMENT_BUILD_OPERATION, {
-        cause: signal.reason,
-        ...(written === undefined
+    ? cancelledBy(
+        ENVIRONMENT_BUILD_OPERATION,
+        signal,
+        written === undefined
           ? {}
           : {
               userMessage: `The build was cancelled after it wrote the bundle at ${written}.`,
               diagnostics: { output_directory: written, bundle_written: true },
-            }),
-      })
+            },
+      )
     : undefined;
 };
 
@@ -190,7 +190,7 @@ const unnamed = (path: string): AnalysisInputError =>
   new AnalysisInputError(
     ENVIRONMENT_BUILD_OPERATION,
     {
-      userMessage: `The capture's origin is a loopback or IP address, and ${path === "" ? "retained Evidence has no file name to take one from" : `${path} yields no portable environment name (${BUNDLE_NAME_CONSTRAINT})`}; name the environment.`,
+      userMessage: `The capture's origin is a loopback or IP address, and ${path === "" ? "retained Evidence has no file name to take one from" : `${path} yields no portable environment name (${PORTABLE_BUNDLE_NAME_CONSTRAINT})`}; name the environment.`,
     },
     [
       {
@@ -237,13 +237,6 @@ const environmentName = (
 const shellWord = (path: string): string =>
   /^[\w./@%+=:,-]+$/u.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
 
-const packageSourceValue = (
-  source: EnvironmentPackageSource,
-): EnvironmentBuildReport["package_source"] =>
-  source.kind === "registry"
-    ? { kind: "registry", specifier: source.specifier }
-    : { kind: "tarball", path: source.path };
-
 /**
  * Build an agent environment bundle from capture Evidence: project the
  * manifest from the in-memory capture, authenticate the pair, prepare the
@@ -271,6 +264,8 @@ export const buildEnvironment = async (
   const capture = evidence.value;
   const templateRules = canonicalTemplateRules(input.templateRules);
   input.progress?.("manifest");
+  const { inspectAnalysisView } =
+    await import("../analysisView/AnalysisViewService.js");
   const projected = await inspectAnalysisView(
     {
       source: { kind: "retained-evidence", evidence_id: capture.evidence_id },
@@ -314,7 +309,7 @@ export const buildEnvironment = async (
   if (beforeState !== undefined) return err(beforeState);
   input.progress?.("state");
   // Prepared as the export prepares it, so its report and the bundle's README match the three-step path.
-  const served = prepareServedState(source.value, input.capture.value, {
+  const served = await prepareServedState(source.value, input.capture.value, {
     name,
     operation: ENVIRONMENT_EXPORT_OPERATION,
   });
@@ -323,10 +318,6 @@ export const buildEnvironment = async (
     ...savedCredentialWarnings(capture.parameters),
   );
 
-  const packageSource: EnvironmentPackageSource =
-    input.packageTarball === undefined
-      ? registryPackageSource()
-      : { kind: "tarball", path: input.packageTarball };
   const base = {
     name,
     capture: {
@@ -354,9 +345,9 @@ export const buildEnvironment = async (
   if (input.dryRun) {
     const beforePlan = await cancelled(input.signal);
     if (beforePlan !== undefined) return err(beforePlan);
-    const plan = planEnvironmentBundle(source.value, {
+    const plan = await planEnvironmentBundle(source.value, {
       name,
-      packageSource,
+      packageTarball: input.packageTarball,
       served: () => served,
     });
     if (!plan.ok) return plan;
@@ -370,9 +361,13 @@ export const buildEnvironment = async (
     ];
     if (
       plan.value.copies.tarball !== null &&
-      input.packageTarball !== undefined
+      plan.value.packageSource.kind === "tarball"
     ) {
-      const bytes = await packageTarballBytes(input.packageTarball);
+      const bytes = await packageTarballBytes(
+        plan.value.packageSource.path,
+        ENVIRONMENT_BUILD_OPERATION,
+        input.signal,
+      );
       if (!bytes.ok) return bytes;
       files.push({ path: plan.value.copies.tarball, bytes: bytes.value });
     }
@@ -383,7 +378,7 @@ export const buildEnvironment = async (
       directory: input.directory ?? null,
       ...base,
       tool_count: plan.value.toolCount,
-      package_source: packageSourceValue(packageSource),
+      package_source: plan.value.packageSource,
       files,
       next: [],
     });
@@ -409,7 +404,7 @@ export const buildEnvironment = async (
     directory,
     ...base,
     tool_count: exported.value.tool_count,
-    package_source: packageSourceValue(packageSource),
+    package_source: exported.value.package_source,
     files: [...exported.value.files],
     next: [`agent-env run ${shellWord(directory)}`],
   };

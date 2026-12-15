@@ -162,7 +162,7 @@ def main():
 
     bridge["REA_TARGET_PATH"] = "/tmp/rea-hopper-facade-fixture"
     bridge["REA_OWNS_PROCESS_LIFETIME"] = False
-    bridge["_configure_hopper_api"](FakeDocumentProvider)
+    bridge["Document"] = FakeDocumentProvider
     bridge["_bind_session_document"]()
     current = bridge["_dispatch"]("current_document", {})
     current_address = bridge["_dispatch"]("current_address", {})
@@ -202,6 +202,7 @@ def main():
         "procedure_info", {"procedure": "0x401000"}
     )
     bridge["_assembly"] = lambda procedure: "ret"
+    bridge["_assembly_lines"] = lambda procedure, addresses=None: ["ret"]
     bridge["_pseudocode"] = lambda document, procedure: None
     bridge["_native_calls"] = lambda procedure, direction: ({}, [])
     bridge["_string_inventory"] = lambda document, targets=None: {}
@@ -214,7 +215,8 @@ def main():
         FakeDocumentProvider.current.address_error = error_type("credential=supersecret")
         provider_faults.extend(bridge_replies(bridge, [request("current_address", {})]))
     FakeDocumentProvider.current.address_error = None
-    malformed_requests = bridge_replies(bridge, [
+    admitted, *malformed_requests = bridge_replies(bridge, [
+        request("current_address", {}, 0),
         b"not-json", b"\xff", None, 42, [],
         request([], {}, 2), request("current_address", [], 3),
         request("current_address", {}, True),
@@ -225,6 +227,7 @@ def main():
         {**request("current_address", {}, 8), "token": "\u2603"},
         request("current_address", {}, 9),
     ])
+    assert admitted == {"id": 0, "result": "0x401000"}, admitted
     bridge["_dispatch"] = lambda method, params: (
         (_ for _ in ()).throw(RuntimeError("credential=supersecret"))
         if method == "fail"

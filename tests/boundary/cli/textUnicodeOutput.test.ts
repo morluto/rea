@@ -1,8 +1,9 @@
 import { Writable } from "node:stream";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { expect, it } from "vitest";
 import { decode } from "@toon-format/toon";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
-import { parseCliOutputArguments } from "../../../src/cliOutput.js";
+import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { logCliCommand } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
@@ -11,28 +12,28 @@ import {
   prepareDelimitedOutput,
 } from "../../../src/cli/cliOutputFormatter.js";
 
+const writeCaptured = async (
+  format: "toon" | "md",
+  value: unknown,
+  ...flags: string[]
+) => {
+  const { output, text: capturedText } = captureResultOutput([
+    "--format",
+    format,
+    ...flags,
+  ]);
+  if (output === undefined) throw new Error("invalid output settings");
+  expect(
+    await output.write(value, { command: "fixture", duration: "1ms" }),
+  ).toBe(true);
+  return { output, capturedText };
+};
+
 it("refuses TOON values or keys that UTF-8 cannot preserve", async () => {
   for (const value of [{ name: "a\ud800b" }, { ["a\udc00b"]: "value" }]) {
-    const chunks: Buffer[] = [];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["--format", "toon"]),
-      new Writable({
-        write(chunk: Buffer, _encoding, done) {
-          chunks.push(chunk);
-          done();
-        },
-      }),
-    );
-    if (output === undefined) throw new Error("invalid output settings");
-    expect(
-      await output.write(value, {
-        command: "fixture",
-        duration: "1ms",
-        format: "toon",
-      }),
-    ).toBe(true);
+    const { output, capturedText } = await writeCaptured("toon", value);
     expect(output.error).toMatchObject({ code: "invalid_request" });
-    expect(decode(Buffer.concat(chunks).toString("utf8"))).toMatchObject({
+    expect(decode(capturedText())).toMatchObject({
       code: "invalid_request",
       remediation: { action: expect.stringContaining("--format json") },
     });
@@ -65,7 +66,6 @@ it.each([false, true])(
         await output.write(value, {
           command: "fixture",
           duration: "1ms",
-          format: "toon",
         }),
       ).toBe(true);
       expect(output.error).toMatchObject({
@@ -87,63 +87,32 @@ it.each([false, true])(
 );
 
 it("keeps valid supplementary characters and an authored replacement character", async () => {
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["--format", "toon"]),
-    new Writable({
-      write(_chunk, _encoding, done) {
-        done();
-      },
-    }),
-  );
-  if (output === undefined) throw new Error("invalid output settings");
-  expect(
-    await output.write(
-      { value: "😀�" },
-      { command: "fixture", duration: "1ms", format: "toon" },
-    ),
-  ).toBe(false);
+  const { output, capturedText } = await writeCaptured("toon", {
+    value: "😀�",
+  });
+  expect(output.error).toBeUndefined();
+  expect(decode(capturedText())).toEqual({
+    value: "😀�",
+  });
 });
 
 it("only refuses malformed code units in selected TOON output", async () => {
-  const chunks: Buffer[] = [];
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["--format", "toon", "--filter-output", "safe"]),
-    new Writable({
-      write(chunk: Buffer, _encoding, done) {
-        chunks.push(chunk);
-        done();
-      },
-    }),
+  const { output, capturedText } = await writeCaptured(
+    "toon",
+    { safe: "retained", other: "\ud800" },
+    "--filter-output",
+    "safe",
   );
-  if (output === undefined) throw new Error("invalid output settings");
-  expect(
-    await output.write(
-      { safe: "retained", other: "\ud800" },
-      { command: "fixture", duration: "1ms", format: "toon" },
-    ),
-  ).toBe(true);
   expect(output.error).toBeUndefined();
-  expect(decode(Buffer.concat(chunks).toString("utf8"))).toBe("retained");
+  expect(decode(capturedText())).toBe("retained");
 });
 
-it("refuses malformed code units retained in a TOON token window", async () => {
-  const chunks: Buffer[] = [];
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["--format", "toon", "--token-limit", "1000"]),
-    new Writable({
-      write(chunk: Buffer, _encoding, done) {
-        chunks.push(chunk);
-        done();
-      },
-    }),
-  );
-  if (output === undefined) throw new Error("invalid output settings");
-  expect(
-    await output.write(
-      { value: "\ud800" },
-      { command: "fixture", duration: "1ms", format: "toon" },
-    ),
-  ).toBe(true);
+it.each([
+  { flags: ["--token-limit", "1000"], selected: { value: "\ud800" } },
+  { flags: ["--token-count"], selected: { ["\udc00"]: "value" } },
+  { flags: ["--full-output", "--token-limit", "1000"], selected: "\ud800" },
+])("reports a typed TOON refusal for $flags", async ({ flags, selected }) => {
+  const { output } = await writeCaptured("toon", selected, ...flags);
   expect(output.error).toMatchObject({ code: "invalid_request" });
 });
 
@@ -156,25 +125,9 @@ it("shows NUL visibly in Markdown", () => {
 it.each(["\ud800", "\u0000"])(
   "refuses unrepresentable Markdown code units without substituting them",
   async (value) => {
-    const chunks: Buffer[] = [];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["--format", "md"]),
-      new Writable({
-        write(chunk: Buffer, _encoding, done) {
-          chunks.push(chunk);
-          done();
-        },
-      }),
-    );
-    if (output === undefined) throw new Error("invalid output settings");
-    expect(
-      await output.write(
-        { value },
-        { command: "fixture", duration: "1ms", format: "md" },
-      ),
-    ).toBe(true);
+    const { output, capturedText } = await writeCaptured("md", { value });
     expect(output.error).toMatchObject({ code: "invalid_request" });
-    expect(Buffer.concat(chunks).toString("utf8")).not.toContain("�");
+    expect(capturedText()).not.toContain("�");
   },
 );
 
