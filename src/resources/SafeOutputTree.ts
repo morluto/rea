@@ -692,7 +692,9 @@ export class SafeOutputTree {
         const existingIdentity = this.#nestedDirectories.get(current);
         if (existingIdentity === undefined) throw replacedDirectory(current);
         await assertPathIdentity(current, existingIdentity);
-      } else {
+      } else if (!this.#nestedDirectories.has(current)) {
+        // A directory this tree created under this exact spelling needs no
+        // further mkdir or case scan; the identity checks below still prove it.
         const ensureDir = async (): Promise<DirectoryIdentity> => {
           const creation = await mkdir(current, { mode: 0o700 }).then(
             () => ({ kind: "created" }) as const,
@@ -711,10 +713,7 @@ export class SafeOutputTree {
               logicalPath,
               creation.cause,
             );
-            const known = this.#nestedDirectories.get(current);
-            if (known === undefined) throw replacedDirectory(current);
-            await assertPathIdentity(current, known);
-            return known;
+            throw replacedDirectory(current);
           }
           const createdIdentity = await readDirectoryIdentity(current).catch(
             (cause: unknown) => {

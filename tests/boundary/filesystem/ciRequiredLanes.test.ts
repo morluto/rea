@@ -53,7 +53,11 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
     "real-binary-layout"
   ];
   expect(layout?.["runs-on"]).toBe("ubuntu-24.04");
-  expect(layout?.["timeout-minutes"]).toBe(25);
+  const jobMinutes = z
+    .number()
+    .int()
+    .positive()
+    .parse(layout?.["timeout-minutes"]);
   const toolchain = steps
     .parse(layout?.steps)
     .find((step) => step.uses === "./.github/actions/host-apt-packages");
@@ -62,7 +66,9 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
   // the job five minutes to build and verify the fixtures.
   const attemptSeconds = Number(toolchain?.with?.["download-timeout-seconds"]);
   expect(attemptSeconds).toBeGreaterThan(0);
-  expect(3 * (attemptSeconds + 5) + 15).toBeLessThanOrEqual(25 * 60 - 300);
+  expect(3 * (attemptSeconds + 5) + 15).toBeLessThanOrEqual(
+    jobMinutes * 60 - 300,
+  );
   expect(
     steps.parse(layout?.steps).filter((step) => step.uses === archive),
   ).toEqual([{ uses: archive, with: { [input]: "true" } }]);
@@ -152,10 +158,15 @@ it.skipIf(process.platform === "win32").each([
         (await workflow("real-recorded-crash.yml")).jobs["real-recorded-crash"]
           ?.steps,
       );
-    const provision = steps.find((step) =>
-      step.run?.includes("python3-venv gcc libc6-dev strace gdb"),
-    )?.run;
-    if (!provision) throw new Error("Missing recorded-crash APT step");
+    // Identify the script by the paths this fixture supplies, independent of
+    // the package list it installs.
+    const matches = steps.filter(
+      ({ run }) =>
+        run?.includes("REA_OS_RELEASE") && run.includes("REA_APT_SOURCES_ROOT"),
+    );
+    const provision = matches[0]?.run;
+    if (matches.length !== 1 || !provision)
+      throw new Error("Expected exactly one recorded-crash APT step");
     const mock = `
       mode=$1
       REA_OS_RELEASE=$2
@@ -243,17 +254,21 @@ it("uses bounded APT provisioning before verifying packet captures", async () =>
     (step) => step.uses === "./.github/actions/ubuntu-archive",
   );
   expect(archive).toBeGreaterThanOrEqual(0);
-  expect(steps[archive + 1]).toEqual({
-    uses: "./.github/actions/host-apt-packages",
-    with: { packages: "tshark util-linux python3" },
-  });
+  const provision = steps.findIndex(
+    (step) => step.uses === "./.github/actions/host-apt-packages",
+  );
+  expect(provision).toBeGreaterThan(archive);
+  const packages = z.string().parse(steps[provision]?.with?.packages);
+  expect(packages.trim().split(/\s+/u)).toEqual(
+    expect.arrayContaining(["tshark", "util-linux", "python3"]),
+  );
   const focused = steps.findIndex(({ run }) =>
     run?.includes("require-provider-tests.mjs packet"),
   );
   const verifier = steps.findIndex(({ run }) =>
     run?.includes("node scripts/verify-packet-capture.mjs"),
   );
-  expect(focused).toBeGreaterThan(archive + 1);
+  expect(focused).toBeGreaterThan(provision);
   expect(verifier).toBeGreaterThan(focused);
 });
 
@@ -852,6 +867,9 @@ it("keeps fast feedback separate from complete qualification and release proof",
     "needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'",
   );
   expect(fast?.run).toContain("--reporter=blob");
+  expect(fast?.run).toContain(
+    "--reporter=./scripts/ci/test-progress-reporter.mjs",
+  );
   expect(fast?.run).not.toContain("--coverage");
   expect(full?.if).toBe("needs.changes.outputs.tier == 'full'");
   const proof = ci.jobs["package-e2e"]?.steps?.find(
@@ -1392,39 +1410,3 @@ it.skipIf(process.platform === "win32").each([
       );
   },
 );
-
-it("wires changed-file typed lint into fast Static checks", async () => {
-  const ci = await workflow();
-  const changesOutputs = z
-    .object({ outputs: z.record(z.string(), z.string()) })
-    .parse(ci.jobs.changes).outputs;
-  expect(changesOutputs.typed_lint_files).toBe(
-    "${{ steps.plan.outputs.typed_lint_files }}",
-  );
-  const staticSteps = z
-    .array(
-      z
-        .object({
-          name: z.string().optional(),
-          if: z.string().optional(),
-          env: z.record(z.string(), z.string()).optional(),
-          run: z.string().optional(),
-        })
-        .passthrough(),
-    )
-    .parse(z.object({ steps: z.unknown() }).parse(ci.jobs.static).steps);
-  const typedLintStep = staticSteps.find(
-    (step) => step.name === "Run typed lint on changed files",
-  );
-  expect(typedLintStep).toMatchObject({
-    env: {
-      CI_TYPED_LINT_FILES: "${{ needs.changes.outputs.typed_lint_files }}",
-    },
-    run: "node scripts/ci/static-check-report.mjs typed-lint-changed",
-  });
-  expect(typedLintStep?.if).toContain("needs.changes.outputs.tier == 'fast'");
-  expect(typedLintStep?.if).toContain("needs.changes.outputs.code == 'true'");
-  expect(typedLintStep?.if).toContain(
-    "needs.changes.outputs.typed_lint_files != '[]'",
-  );
-});

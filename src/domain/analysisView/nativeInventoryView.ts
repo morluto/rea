@@ -3,11 +3,11 @@ import { nativeViewParentContext } from "./nativeViewContext.js";
 import { z } from "zod";
 import { analysisStringSchema } from "../native/nativeString.js";
 import { inventoryDiscoveryCoverageSchema } from "../native/inventoryCoverage.js";
+import { addressedValueSchema } from "../native/nativeInventory.js";
 import {
-  addressedValueSchema,
   isNativeInventoryOperation,
   type NativeInventoryOperation,
-} from "../native/nativeInventory.js";
+} from "../native/nativeOperations.js";
 import {
   listNamesFact,
   listProceduresFact,

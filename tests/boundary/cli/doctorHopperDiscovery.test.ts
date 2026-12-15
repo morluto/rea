@@ -7,6 +7,20 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
+/** macOS cannot read Hopper's Python setting for a launcher outside an
+ * application bundle, so the fixture launcher's readiness stays unknown. */
+const unbundledLauncherChecks =
+  process.platform === "darwin"
+    ? [
+        expect.objectContaining({
+          name: "hopper-python",
+          ok: false,
+          classification: "unknown",
+          detail: expect.stringContaining("not inside an application bundle"),
+        }),
+      ]
+    : [];
+
 cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
   "reports invalid Hopper startup timeouts without launching the discovered engine",
   async ({ cli }) => {
@@ -16,9 +30,9 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
     await writeFile(launcher, `#!/bin/sh\nprintf launched > '${marker}'\n`);
     await chmod(launcher, 0o700);
 
-    for (const [timeout, expectedExit] of [
-      ["0", 1],
-      ["120000", 0],
+    for (const [timeout, accepted] of [
+      ["0", false],
+      ["120000", true],
     ] as const) {
       const environment = {
         ...(process.platform === "linux"
@@ -43,18 +57,19 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
         arguments: ["doctor", "--provider", "hopper", "--json"],
         environment,
       });
-      // Linux independently rejects this shell fixture as a Hopper build.
-      const healthy = process.platform === "darwin" && expectedExit === 0;
-      expect(doctor.exitCode).toBe(healthy ? 0 : 1);
+      // The host independently rejects this shell fixture: Linux as a Hopper
+      // build, macOS because it is outside an application bundle.
+      expect(doctor.exitCode).toBe(1);
       expect(doctor.json).toMatchObject({
-        healthy,
+        healthy: false,
         scope_checks: expect.arrayContaining([
           expect.objectContaining({
             name: "hopper-startup-timeout",
-            ok: expectedExit === 0,
-            classification: expectedExit === 0 ? "healthy" : "config_drift",
+            ok: accepted,
+            classification: accepted ? "healthy" : "config_drift",
             detail: expect.stringContaining("REA_HOPPER_STARTUP_TIMEOUT_MS"),
           }),
+          ...unbundledLauncherChecks,
         ]),
       });
     }
@@ -182,11 +197,10 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
       environment,
     });
 
-    const hopperReady = process.platform === "darwin";
     expect(result.signal).toBeNull();
-    expect(result.exitCode).toBe(hopperReady ? 0 : 1);
+    expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
-      healthy: hopperReady,
+      healthy: false,
       environment_healthy: false,
       hopperPath: launcher,
       checks: expect.arrayContaining([
@@ -207,6 +221,7 @@ cliTest.skipIf(!["darwin", "linux"].includes(process.platform))(
               }),
             ]
           : []),
+        ...unbundledLauncherChecks,
       ]),
     });
     const audit = await cli.run({

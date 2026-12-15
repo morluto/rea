@@ -10,6 +10,7 @@ import {
   ArtifactReaderFailure,
   copyArtifactEntry,
   malformedArtifact,
+  malformedArtifactFor,
   sameArtifactEntry,
   type ArtifactEntry,
   type ArtifactFixedLimit,
@@ -17,6 +18,7 @@ import {
   type ArtifactReaderTraversal,
   type ArtifactTraversalOptions,
 } from "./ArtifactReader.js";
+import { Zip64TailReader } from "./Zip64TailReader.js";
 import { zipMemberSize } from "./boundedZipMember.js";
 import { ArtifactFileSource } from "./ArtifactFileSource.js";
 import { DEFAULT_ZIP_READER_LIMITS } from "../domain/artifactReaderLimits.js";
@@ -175,9 +177,8 @@ class NodeFileReader extends Reader<string> {
     // A central-directory offset can point past EOF. Type that malformed ZIP
     // read before a negative size reaches Buffer.alloc and becomes an I/O error.
     if (readBytes < 0)
-      throw malformedArtifact(
-        "zip",
-        `ZIP archive is malformed: read at ${index} extends beyond the ${this.size}-byte archive`,
+      throw malformedArtifactFor("zip", "ZIP archive")(
+        `read at ${index} extends beyond the ${this.size}-byte archive`,
         { offset: index },
       );
     if (
@@ -235,7 +236,10 @@ export class ZipArtifactReader implements ArtifactReader {
     this.format = format;
     this.#memberCount = memberCount ?? DEFAULT_ZIP_READER_LIMITS.member_count;
     this.#source = new NodeFileReader(path, maximumMetadataReadBytes, admitted);
-    this.#reader = new ZipReader(this.#source, ZIP_READER_OPTIONS);
+    this.#reader = new ZipReader(
+      new Zip64TailReader(this.#source),
+      ZIP_READER_OPTIONS,
+    );
   }
 
   entries(
