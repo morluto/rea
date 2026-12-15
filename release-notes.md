@@ -3064,6 +3064,7 @@
 * **capabilities:** reuse open executable status fixture ([#16025](https://github.com/morluto/rea/issues/16025)) ([7c53f21](https://github.com/morluto/rea/commit/7c53f21da2782ac1885ecc1b613ff4e818ea0f33))
 * **catalog:** share generated catalog fixtures ([#15894](https://github.com/morluto/rea/issues/15894)) ([206ba46](https://github.com/morluto/rea/commit/206ba46e7d9f4787ae72c536b8a95446c94f239a))
 * **ci:** check APT provisioning against the job budget ([#19221](https://github.com/morluto/rea/issues/19221)) ([9251b6b](https://github.com/morluto/rea/commit/9251b6bfdc69f4827142e9bcddb2a8ad917644e4))
+* **ci:** check the arguments passed to the schema verifier for each build tier ([#19700](https://github.com/morluto/rea/issues/19700)) ([1685a0b](https://github.com/morluto/rea/commit/1685a0b7e49a63bcbfb6ca903cf3880fde4ac7ac))
 * **ci:** check Windows artifact routing independently of upload order ([#19564](https://github.com/morluto/rea/issues/19564)) ([ef44fd9](https://github.com/morluto/rea/commit/ef44fd9fe7a93a310b567a04359cf9a935174012))
 * **ci:** decouple recorded-crash APT coverage from package order ([#19434](https://github.com/morluto/rea/issues/19434)) ([af9a373](https://github.com/morluto/rea/commit/af9a373fdc132a69e0c3026f79875552f2035e3f)), refs [#18954](https://github.com/morluto/rea/issues/18954)
 * **ci:** exercise the portable test gate with workflow inputs ([#19511](https://github.com/morluto/rea/issues/19511)) ([51e5d62](https://github.com/morluto/rea/commit/51e5d6284caeefd7133007f83bfc7f8519195534))
