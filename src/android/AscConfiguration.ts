@@ -108,7 +108,8 @@ export const resolveAscConfiguration = async (
   const number = (
     name: string,
     fallback: number,
-    maximum = Number.MAX_SAFE_INTEGER,
+    minimum: number,
+    maximum: number,
   ): number => {
     const text = environment[name];
     if (text === undefined) return fallback;
@@ -116,19 +117,19 @@ export const resolveAscConfiguration = async (
     if (
       !/^[0-9]+$/u.test(text) ||
       !Number.isSafeInteger(value) ||
-      value <= 0 ||
+      value < minimum ||
       value > maximum
     )
       throw unavailable(
         operation,
         "open_options_invalid",
-        `${name} must be a decimal integer from 1 to ${String(maximum)}.`,
+        `${name} must be a decimal integer from ${String(minimum)} to ${String(maximum)}.`,
         {
-          remediation: `Set ${name} to a decimal integer from 1 to ${String(maximum)}, or unset it to use the default.`,
+          remediation: `Set ${name} to a decimal integer from ${String(minimum)} to ${String(maximum)}, or unset it to use the default.`,
           diagnostics: {
             setting: name,
             selected_value: text,
-            minimum: 1,
+            minimum,
             maximum,
           },
         },
@@ -140,21 +141,25 @@ export const resolveAscConfiguration = async (
     timeoutMs: number(
       "REA_ASC_OPERATION_TIMEOUT_MS",
       DEFAULT_ASC_OPERATION_TIMEOUT_MS,
+      MINIMUM_ASC_OPERATION_TIMEOUT_MS,
       MAXIMUM_ASC_OPERATION_TIMEOUT_MS,
     ),
     maxApkBytes: number(
       "REA_ASC_MAX_APK_BYTES",
       DEFAULT_ASC_MAX_APK_BYTES,
+      MINIMUM_ASC_MAX_APK_BYTES,
       MAXIMUM_ASC_MAX_APK_BYTES,
     ),
     maxDexBytes: number(
       "REA_ASC_MAX_DEX_BYTES",
       DEFAULT_ASC_MAX_DEX_BYTES,
+      MINIMUM_ASC_MAX_DEX_BYTES,
       MAXIMUM_ASC_MAX_DEX_BYTES,
     ),
     maxOutputBytes: number(
       "REA_ASC_MAX_OUTPUT_BYTES",
       DEFAULT_ASC_MAX_OUTPUT_BYTES,
+      MINIMUM_ASC_MAX_OUTPUT_BYTES,
       MAXIMUM_ASC_MAX_OUTPUT_BYTES,
     ),
   };

@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
-import { hashAndroidFile } from "./digest.mjs";
+import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import fixture from "../../fixtures/android/apidemos.json" with { type: "json" };
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -15,7 +15,7 @@ assert(
   apk && process.env.REA_ASC_PYTHON,
   "Select REA_ANDROID_TEST_APK (pinned ApiDemos) and REA_ASC_PYTHON with an existing DroidASC installation",
 );
-assert.equal(await hashAndroidFile(apk), fixture.sha256);
+assert.equal(await sha256File(apk), fixture.sha256);
 // Prove ASC selection does not acquire Java/JADX as a fallback or prerequisite.
 const environment = {
   ...process.env,
@@ -43,7 +43,7 @@ const selected = await cli([
 ]);
 const evidence = parseEvidence(JSON.parse(selected.stdout));
 assert.equal(evidence.provider.id, "asc");
-assert.equal(evidence.subject.digest.sha256, fixture.sha256);
+assert.equal(evidence.subject.identity.sha256, fixture.sha256);
 assert.equal(evidence.normalized_result.inventory_kind, "dex_definitions");
 assert(evidence.normalized_result.matches.includes(fixture.class_name));
 assert(
@@ -79,7 +79,7 @@ try {
   assert.notEqual(response.isError, true, JSON.stringify(response));
   const mcp = parseEvidence(response.structuredContent);
   assert.deepEqual(mcp.normalized_result, evidence.normalized_result);
-  assert.equal(mcp.subject.digest.sha256, fixture.sha256);
+  assert.equal(mcp.subject.identity.sha256, fixture.sha256);
   assert.equal(mcp.parameters.backend, "asc");
   console.log(
     "PASS actual ASC MCP discovery, selection, CLI parity and artifact-bound Evidence",
@@ -119,7 +119,7 @@ try {
 } finally {
   await client.close();
 }
-assert.equal(await hashAndroidFile(apk), fixture.sha256);
+assert.equal(await sha256File(apk), fixture.sha256);
 console.log(
   "PASS original APK unchanged; static analysis never executes the APK",
 );
