@@ -973,6 +973,7 @@
 * **binary:** share snapshot recording inputs ([#17028](https://github.com/morluto/rea/issues/17028)) ([04d4a20](https://github.com/morluto/rea/commit/04d4a2039f7b7d7b135cd4e921023a514260b0c7))
 * **bink:** share table layout results ([#15736](https://github.com/morluto/rea/issues/15736)) ([67a4531](https://github.com/morluto/rea/commit/67a4531be25d7bf393178c08007e3857eb47c1ad))
 * **browser:** pass retained trace rows and filters directly ([#16673](https://github.com/morluto/rea/issues/16673)) ([0171965](https://github.com/morluto/rea/commit/01719650d3f698b9c122147e10fcf7e9e418add3))
+* **browser:** project the scenario step deadline through its owner ([#12408](https://github.com/morluto/rea/issues/12408)) ([edd5bd9](https://github.com/morluto/rea/commit/edd5bd9d1ed8e6418ac030cae41fdbabda96d306))
 * **browser:** reuse aligned step comparison context ([#16666](https://github.com/morluto/rea/issues/16666)) ([4cf68e6](https://github.com/morluto/rea/commit/4cf68e60346daba3a927960a82e61776ce5294e8))
 * **browser:** reuse captured script file identities ([#19194](https://github.com/morluto/rea/issues/19194)) ([6b642f6](https://github.com/morluto/rea/commit/6b642f69ef0e4205e5d302348e4b14544e943354))
 * **browser:** reuse observed worker classification ([#18595](https://github.com/morluto/rea/issues/18595)) ([5cc6e12](https://github.com/morluto/rea/commit/5cc6e12eb63f71b4eb968d6d9142baef87851017))
