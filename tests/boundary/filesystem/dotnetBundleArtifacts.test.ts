@@ -24,6 +24,20 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeMinimalElfHeader } from "../../fixtures/nativeHeaders.js";
 
+const extractFixture = (
+  inputPath: string,
+  inputFormat: Parameters<typeof extractArtifact>[0]["inputFormat"],
+  outputRoot: string,
+) =>
+  extractArtifact({
+    inputPath,
+    inputFormat,
+    outputRoot,
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope: new ArtifactResourceScope(),
+  });
+
 it.each([
   {
     length: [0x80, 0x80, 0x80, 0x80, 0x08],
@@ -401,14 +415,11 @@ it.each(["pyinstaller", "dotnet-bundle"] as const)(
         ?.hash_status,
     ).toBe("verified");
     const outputRoot = join(root, "output");
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: format === "pyinstaller" ? "elf" : "pe",
+    const extracted = await extractFixture(
+      path,
+      format === "pyinstaller" ? "elf" : "pe",
       outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: new ArtifactResourceScope(),
-    });
+    );
     expect(extracted.containment_verified).toBe(true);
     expect(
       (await readFile(join(outputRoot, "helper.exe"))).equals(helper),
@@ -464,14 +475,7 @@ it.each([1, 2, 6])(
         ?.limitations.join(" "),
     ).toContain("Unknown .NET bundle file type 255");
     const outputRoot = join(root, "output");
-    const result = await extractArtifact({
-      inputPath: path,
-      inputFormat: "pe",
-      outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: new ArtifactResourceScope(),
-    });
+    const result = await extractFixture(path, "pe", outputRoot);
     expect(result.containment_verified).toBe(true);
     expect((await readFile(join(outputRoot, "App.dll"))).equals(plain)).toBe(
       true,
@@ -482,6 +486,46 @@ it.each([1, 2, 6])(
     expect((await readFile(path)).equals(fixture.bytes)).toBe(true);
   },
 );
+
+it("downgrades coverage for bytes after the manifest and keeps members extractable", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-trailing-");
+  const fixture = dotnetBundleFixture();
+  const cleanPath = join(root, "clean.exe");
+  await writeFile(cleanPath, fixture.bytes);
+  const clean = await inventoryArtifact(cleanPath, {
+    resourceScope: new ArtifactResourceScope(),
+  });
+  expect(clean.coverage).toEqual({
+    scope: "container-entries",
+    status: "complete",
+  });
+  expect(clean.limitations).toEqual([]);
+
+  const trailing = Buffer.from("HIDDEN-TRAILING-PAYLOAD");
+  const appendedPath = join(root, "appended.exe");
+  await writeFile(appendedPath, Buffer.concat([fixture.bytes, trailing]));
+  const appended = await inventoryArtifact(appendedPath, {
+    resourceScope: new ArtifactResourceScope(),
+  });
+  expect(appended.coverage).toEqual({
+    scope: "container-entries",
+    status: "unknown",
+  });
+  expect(appended.limitations).toEqual([
+    `${String(trailing.length)} byte(s) follow the .NET bundle manifest at offset ${String(fixture.bytes.length)} and were not examined.`,
+  ]);
+  expect(
+    appended.occurrences.some((item) => item.logical_path === "App.dll"),
+  ).toBe(true);
+  const outputRoot = join(root, "output");
+  const result = await extractFixture(appendedPath, "pe", outputRoot);
+  expect(result.containment_verified).toBe(true);
+  expect(
+    (await readFile(join(outputRoot, "App.dll"))).equals(
+      Buffer.from("owned assembly bytes"),
+    ),
+  ).toBe(true);
+});
 
 it.each([
   [
@@ -701,17 +745,10 @@ it.each([
     const path = join(root, "host.exe");
     await writeFile(path, make());
     const outputRoot = join(root, "output");
-    await expect(
-      extractArtifact({
-        inputPath: path,
-        inputFormat: "pe",
-        outputRoot,
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope: new ArtifactResourceScope(),
-      }),
-    ).rejects.toMatchObject({ reason });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(extractFixture(path, "pe", outputRoot)).rejects.toMatchObject({
+      reason,
+    });
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -808,7 +845,7 @@ it("rejects a replaced host even when its inventoried members are unchanged", as
       snapshot,
     ),
   ).rejects.toMatchObject({ reason: "integrity" });
-  await expect(access(outputRoot)).rejects.toThrow();
+  await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("detects a renamed host, cancels an active compressed stream, and closes its descriptor", async () => {
@@ -1117,14 +1154,7 @@ it.each(["elf", "mach-o"] as const)(
         ?.format,
     ).toBe(format);
     const outputRoot = join(root, "output");
-    await extractArtifact({
-      inputPath: path,
-      inputFormat: format,
-      outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: new ArtifactResourceScope(),
-    });
+    await extractFixture(path, format, outputRoot);
     expect(
       (await readFile(join(outputRoot, "App.dll"))).equals(
         Buffer.from("owned assembly bytes"),
@@ -1151,16 +1181,9 @@ it.each(["pe", "elf"] as const)(
     ]);
     const outputRoot = join(root, "output");
     await expect(
-      extractArtifact({
-        inputPath: path,
-        inputFormat: format,
-        outputRoot,
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope: new ArtifactResourceScope(),
-      }),
+      extractFixture(path, format, outputRoot),
     ).rejects.toMatchObject({ _tag: "AnalysisTargetFailureError" });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 

@@ -76,17 +76,14 @@ export interface ItemContext {
 
 /** The texts of the other members of a tag in a list, in a view, with their places. */
 const siblingTexts = (
-  view: JsonValue | null,
-  owner: string,
+  list: JsonValue | undefined,
   item: JsonValue & { readonly name: string },
-) => {
-  const list = resolvePointer(view, `${owner}/children`, "xml");
-  return (Array.isArray(list) ? list : []).flatMap((sibling, index) =>
+) =>
+  (Array.isArray(list) ? list : []).flatMap((sibling, index) =>
     sibling !== item && isXmlElement(sibling) && sibling.name === item.name
       ? [{ text: collapseWhitespace(elementText(sibling)), index }]
       : [],
   );
-};
 
 /**
  * The check of an item placed by its own position and added whole: a
@@ -120,13 +117,20 @@ export const placedItemCheck = (
     !checkable(value, context.chars)
   )
     return undefined;
-  const kept = new Set(
-    siblingTexts(ends.baseline, owner, item).map(({ text }) => text),
-  );
+  const children = `${owner}/children`;
+  const baseline = resolvePointer(ends.baseline, children, "xml");
+  const kept = new Set(siblingTexts(baseline, item).map(({ text }) => text));
   if (kept.has(value)) return undefined;
-  const list = resolvePointer(ends.final, `${owner}/children`, "xml");
+  const list = resolvePointer(ends.final, children, "xml");
   const here = Array.isArray(list) ? list.indexOf(item) : 0;
-  const guards = siblingTexts(ends.final, owner, item)
+  const textCheck = (text: string): DesktopTaskCheckInput => ({
+    kind: "member_count",
+    file,
+    pointer: `${at}/children`,
+    matching: `[name=${item.name}][>text()=${text}]`,
+    at_least: 1,
+  });
+  const guards = siblingTexts(list, item)
     .filter(({ text }) => kept.has(text) && checkable(text, context.chars))
     .toSorted(
       (left, right) =>
@@ -135,22 +139,6 @@ export const placedItemCheck = (
     // generation-cap: nearby items kept to build a suggestion
     .slice(0, MAX_KEPT)
     .toSorted((left, right) => left.index - right.index)
-    .map(({ text }) => ({
-      kind: "member_count" as const,
-      file,
-      pointer: `${at}/children`,
-      matching: `[name=${item.name}][>text()=${text}]`,
-      at_least: 1,
-    }));
-  return {
-    element: pointer,
-    check: {
-      kind: "member_count",
-      file,
-      pointer: `${at}/children`,
-      matching: `[name=${item.name}][>text()=${value}]`,
-      at_least: 1,
-    },
-    guards,
-  };
+    .map(({ text }) => textCheck(text));
+  return { element: pointer, check: textCheck(value), guards };
 };

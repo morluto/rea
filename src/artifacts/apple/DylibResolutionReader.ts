@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../../filesystem/isMissingPathError.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import type { BigIntStats } from "node:fs";
 import { lstat, readlink, realpath } from "node:fs/promises";
@@ -140,7 +141,7 @@ class FilesystemTreeView implements DylibTreeView {
       if (metadata.isDirectory()) return { kind: "directory" };
       return metadata.isFile() ? { kind: "file" } : undefined;
     } catch (cause: unknown) {
-      if (missing(cause)) return undefined;
+      if (isMissingPathError(cause)) return undefined;
       throw cause;
     }
   }
@@ -369,8 +370,3 @@ const requireMachoRoots = async (
   }
   return resolved;
 };
-
-const missing = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  (cause.code === "ENOENT" || cause.code === "ENOTDIR");

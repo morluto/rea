@@ -1,5 +1,9 @@
 import { parseMzHeaderEvidence } from "../domain/dosMz.js";
 import { describe, expect, it } from "vitest";
+import {
+  dosMz,
+  dosMzWithHeaderPadding,
+} from "../domain/binaryTarget.fixture.js";
 import { createHash } from "node:crypto";
 import {
   compareDosFixture,
@@ -49,14 +53,7 @@ it("preserves Ghidra relocation symbol values at the inventory boundary", () => 
 });
 
 it("accepts DOS header padding after a complete relocation table", () => {
-  const bytes = Buffer.alloc(128);
-  bytes.write("MZ", 0, "ascii");
-  bytes.writeUInt16LE(128, 2);
-  bytes.writeUInt16LE(1, 4);
-  bytes.writeUInt16LE(2, 6);
-  bytes.writeUInt16LE(4, 8);
-  bytes.writeUInt16LE(28, 24);
-  bytes.write("ABCD", 60, "ascii");
+  const bytes = dosMzWithHeaderPadding();
   expect(
     prepareGhidraDosLoadImage(bytes, parseMzHeaderEvidence(bytes)),
   ).toMatchObject({
@@ -75,17 +72,33 @@ it("accepts DOS header padding after a complete relocation table", () => {
   });
 });
 
+it("addresses wrapped DOS header segments at the loaded module", () => {
+  const bytes = dosMz();
+  bytes.writeUInt16LE(0x0100, 20);
+  bytes.writeUInt16LE(0xfff0, 22);
+  bytes.writeUInt16LE(1, 6);
+  bytes.writeUInt16LE(0x0102, 28);
+  bytes.writeUInt16LE(0xfff0, 30);
+  // Loaded at segment 0x1000, the module starts at linear 0x10000.
+  expect(
+    prepareGhidraDosLoadImage(bytes, parseMzHeaderEvidence(bytes)),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      loadSegment: 0x1000,
+      expectedRelocations: [
+        { address: "0x10002", segment: 0x0ff0, offset: 0x0102 },
+      ],
+    },
+  });
+});
+
 it.each([0, 1])(
   "prioritizes an unresolved Windows-header candidate over DOS page validity (pages=%s)",
   (pages) => {
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
+    const bytes = dosMzWithHeaderPadding();
     bytes.writeUInt16LE(pages, 4);
     bytes.writeUInt16LE(0, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.write("ABCD", 60, "ascii");
     expect(
       prepareGhidraDosLoadImage(bytes, parseMzHeaderEvidence(bytes)),
     ).toEqual({

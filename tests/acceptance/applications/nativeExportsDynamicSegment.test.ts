@@ -8,6 +8,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { readNativeExports } from "../../support/cli/nativeExports.js";
 
 cliTest.for(["CLI", "stdio MCP"] as const)(
   "keeps unenumerated ELF dynamic exports unsupported through %s",
@@ -31,22 +32,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
           sectionHeaders,
         });
         await writeFile(path, bytes);
-        let document: unknown;
-        if (surface === "CLI") {
-          const response = await cli.run({
-            arguments: ["inspect-native-exports", path, "--json"],
-          });
-          expect(response.exitCode, response.stderr).toBe(0);
-          document = response.json;
-        } else {
-          const response = await mcp!.call("inspect_native_exports", { path });
-          expect(response.isError, JSON.stringify(response)).not.toBe(true);
-          document = response.structuredContent;
-        }
-        const evidence = toolContract(
-          "inspect_native_exports",
-        ).outputSchema.parse(document);
-        const result = nativeExportsSchema.parse(evidence.normalized_result);
+        const result = await readNativeExports(mcp ?? cli, path);
         expect(result).toMatchObject({
           format: "elf",
           coverage: {
@@ -150,22 +136,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       if (encoding.little) bytes.writeUInt32LE(0x956, 0x100);
       else bytes.writeUInt32BE(0x956, 0x100);
       await writeFile(path, bytes);
-      let document: unknown;
-      if (surface === "CLI") {
-        const response = await cli.run({
-          arguments: ["inspect-native-exports", path, "--json"],
-        });
-        expect(response.exitCode, response.stderr).toBe(0);
-        document = response.json;
-      } else {
-        const response = await mcp!.call("inspect_native_exports", { path });
-        expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        document = response.structuredContent;
-      }
-      const evidence = toolContract(
-        "inspect_native_exports",
-      ).outputSchema.parse(document);
-      const result = nativeExportsSchema.parse(evidence.normalized_result);
+      const result = await readNativeExports(mcp ?? cli, path);
       expect(result.exports.map(({ name }) => name)).toEqual(["kept_export"]);
       expect(result).toMatchObject({
         issues: [],

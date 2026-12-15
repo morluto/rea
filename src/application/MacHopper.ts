@@ -1,3 +1,4 @@
+import { pathExists } from "../filesystem/pathExists.js";
 import { execFile } from "node:child_process";
 import {
   access,
@@ -661,17 +662,3 @@ const failureMessage = (cause: unknown): string =>
         .filter((value) => value !== "")
         .join(": ")
     : String(cause);
-const isMissingPath = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  cause.code === "ENOENT";
-const pathExists = async (path: string): Promise<boolean> => {
-  try {
-    await access(path);
-    return true;
-  } catch (cause: unknown) {
-    if (isMissingPath(cause)) return false;
-    throw cause;
-  }
-};

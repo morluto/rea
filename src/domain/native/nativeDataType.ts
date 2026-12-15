@@ -6,6 +6,11 @@ import {
   MINIMUM_GHIDRA_C_TEXT_UTF16,
 } from "../analysisResourceLimits.js";
 
+// A cross-field rule no schema keyword carries, so the refusal and the
+// tool description state the same text.
+export const NATIVE_DATA_TYPE_SELECTOR_RULE =
+  "Supply exactly one of type or address.";
+
 /** Select a database type by exact category path or a defined typed data address. */
 export const nativeDataTypeInputSchema = z
   .strictObject({
@@ -15,7 +20,7 @@ export const nativeDataTypeInputSchema = z
   })
   .refine(
     (value) => (value.type === undefined) !== (value.address === undefined),
-    "Supply exactly one of type or address",
+    NATIVE_DATA_TYPE_SELECTOR_RULE,
   );
 /** C definitions of the types a caller adds to the analysis database. */
 export const nativeDataTypeDefinitionsInputSchema = z.strictObject({

@@ -41,7 +41,7 @@ mcpTest(
       });
       expect(parseMcpToolError(response).error).toMatchObject({
         code: "unsupported_target",
-        retry: "none",
+        retry_class: "never",
         details: {
           path,
           failure_kind: "malformed",

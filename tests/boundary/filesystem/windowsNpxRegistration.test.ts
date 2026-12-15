@@ -10,12 +10,16 @@ import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
-import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
+import {
+  classifyClientRegistrationCommand,
+  currentClientRegistrationCommand,
+} from "../../../src/application/ClientRegistrationIdentity.js";
 import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
 import { processTest } from "../../support/process/processFixture.js";
 
@@ -42,6 +46,41 @@ const configurationSchema = z.object({
     rea: z.object({ command: z.string(), args: z.array(z.string()) }),
   }),
 });
+
+it.skipIf(process.platform !== "win32").each(["global", "local"] as const)(
+  "identifies the Windows %s npm shim selected by a bare rea command",
+  async (layout) => {
+    const root = await createTestTempDirectory("rea-windows-bare-shim-");
+    const script = join(
+      root,
+      "node_modules",
+      PRODUCT_IDENTITY.packageName,
+      "scripts",
+      "rea.mjs",
+    );
+    const bin = layout === "local" ? join(root, "node_modules", ".bin") : root;
+    const targetDirectory = layout === "local" ? ".." : "node_modules";
+    const target = `${targetDirectory}\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`;
+    await mkdir(dirname(script), { recursive: true });
+    await mkdir(bin, { recursive: true });
+    await writeFile(script, "#!/usr/bin/env node\n");
+
+    const shim = join(bin, `${PRODUCT_IDENTITY.cliBinary}.cmd`);
+    const command = [PRODUCT_IDENTITY.cliBinary, "mcp"];
+    const lookup = {
+      environment: { PATH: bin, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+    };
+    await writeFile(shim, npmCmdShim(target));
+    expect(classifyClientRegistrationCommand(command, script, lookup)).toBe(
+      "owned",
+    );
+
+    await writeFile(shim, npmCmdShim(`%TARGET%\\${target}`));
+    expect(classifyClientRegistrationCommand(command, script, lookup)).toBe(
+      "unknown",
+    );
+  },
+);
 
 it.each([
   {

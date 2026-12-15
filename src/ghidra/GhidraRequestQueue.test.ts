@@ -1,3 +1,4 @@
+import { ghidraCancelGraceFacts } from "../config/ghidraCancelGrace.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -615,8 +616,9 @@ describe("Ghidra request queue interruptible cancellation", () => {
         expect(stop).toHaveBeenCalledOnce();
         const refused = await queued;
         if (refused.ok) throw new Error("Expected the session close");
+        // The refusal reports the grace that applied, through its owning formatter.
         expect(refused.error.message).toContain(
-          `REA_GHIDRA_CANCEL_GRACE_MS is ${String(graceMs)} ms (source ${source === "setting" ? "launch environment" : "default"};`,
+          ghidraCancelGraceFacts({ graceMs, source }),
         );
         // The abandoned wire wait settles, then the forced close finishes.
         execution.release(err(failure("cancelled", "abandoned")));
@@ -652,6 +654,53 @@ describe("Ghidra request queue interruptible cancellation", () => {
       error: { kind: "process" },
     });
     expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it("interrupts active work and settles queued callers even when abort propagation stops", async () => {
+    const { queue, execution, executed, stop } = interruptibleQueue(60_000);
+    const controller = new AbortController();
+    const { signal } = controller;
+    signal.addEventListener(
+      "abort",
+      (event) => event.stopImmediatePropagation(),
+      { once: true },
+    );
+    const active = queue.run("decompile", {}, { signal });
+    let queuedSettled = false;
+    const queued = queue.run("queued", {}, { signal }).then((result) => {
+      queuedSettled = true;
+      return result;
+    });
+    const next = queue.run("next", {}, {});
+    controller.abort("caller stopped");
+    await nextTurn();
+    const beforeReply = {
+      interrupt: executed[0]?.options.interrupt?.reason,
+      abandoned: executed[0]?.options.signal?.aborted,
+      queuedSettled,
+      sent: executed.length,
+    };
+    execution.release(ok(null));
+    await expect(active).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "cancelled" },
+    });
+    await expect(queued).resolves.toMatchObject({
+      ok: false,
+      error: { kind: "cancelled", cancellation: { reason: "caller stopped" } },
+    });
+    await expect(next).resolves.toEqual(ok({ method: "next" }));
+    expect(beforeReply).toEqual({
+      interrupt: "caller stopped",
+      abandoned: false,
+      queuedSettled: true,
+      sent: 1,
+    });
+    expect(executed.map((entry) => entry.method)).toEqual([
+      "decompile",
+      "next",
+    ]);
+    expect(stop).not.toHaveBeenCalled();
   });
 
   it("does not interrupt the active request when a queued request is cancelled", async () => {

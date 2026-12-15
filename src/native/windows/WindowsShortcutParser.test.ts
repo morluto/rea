@@ -1622,3 +1622,343 @@ it("leaves non-ASCII ANSI extensions uninterpreted", async () => {
     extension: ".ア",
   });
 });
+
+it.each([
+  {
+    label: "truncated before header",
+    mutate: (bytes: Buffer, linkInfoOffset: number) =>
+      bytes.subarray(0, linkInfoOffset + 4),
+    expectedIssue: "truncated",
+  },
+  {
+    label: "size overruns file",
+    mutate: (bytes: Buffer, linkInfoOffset: number) => {
+      const copy = Buffer.from(bytes);
+      copy.writeUInt32LE(0x2000, linkInfoOffset);
+      return copy;
+    },
+    expectedIssue: "block_size_overrun",
+  },
+  {
+    label: "size below 0x1C",
+    mutate: (bytes: Buffer, linkInfoOffset: number) => {
+      const copy = Buffer.from(bytes);
+      copy.writeUInt32LE(0x10, linkInfoOffset);
+      return copy;
+    },
+    expectedIssue: "block_size_overrun",
+  },
+] as const)(
+  "keeps target_extension unknown when declared LinkInfo is unread ($label)",
+  async ({ mutate, expectedIssue }) => {
+    const valid = windowsShortcutBytes({
+      flags:
+        LINK_FLAG.HasLinkTargetIDList |
+        LINK_FLAG.HasLinkInfo |
+        LINK_FLAG.IsUnicode,
+      idList: [{ kind: "file", shortName: "decoy.pdf" }],
+      linkInfo: { localBasePath: "C:\\Windows\\System32\\cmd.exe" },
+      extraData: [],
+      terminalBlock: false,
+    });
+    const idListSize = valid.readUInt16LE(76);
+    const linkInfoOffset = 76 + 2 + idListSize;
+    const report = await parse(mutate(valid, linkInfoOffset));
+    expect(report.link_info).toBeNull();
+    expect(report.id_list?.items[0]).toMatchObject({
+      kind: "file_entry",
+      short_name: "decoy.pdf",
+    });
+    expect(report.coverage.status).toBe("partial");
+    expect(report.issues).toContainEqual(
+      expect.objectContaining({ code: expectedIssue, offset: linkInfoOffset }),
+    );
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: null,
+    });
+  },
+);
+
+it("keeps target_extension and differing icon unknown when LinkInfo declared Unicode offsets are truncated", async () => {
+  const prefix = windowsShortcutBytes({
+    flags:
+      LINK_FLAG.HasLinkTargetIDList |
+      LINK_FLAG.HasLinkInfo |
+      LINK_FLAG.IsUnicode,
+    idList: [{ kind: "file", shortName: "decoy.pdf" }],
+    linkInfo: null,
+    extraData: [],
+    terminalBlock: false,
+  });
+  const shortLinkInfo = Buffer.alloc(0x1c);
+  shortLinkInfo.writeUInt32LE(0x1c, 0);
+  shortLinkInfo.writeUInt32LE(0x24, 4);
+  shortLinkInfo.writeUInt32LE(0x1, 8);
+  const bytes = Buffer.concat([prefix, shortLinkInfo, Buffer.alloc(4)]);
+  const report = await parse(bytes);
+  expect(report.link_info).not.toBeNull();
+  expect(report.link_info?.header_size).toBe(0x24);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues).toContainEqual(
+    expect.objectContaining({
+      code: "malformed_structure",
+      offset: prefix.length + 4,
+    }),
+  );
+  expect(report.observations).toContainEqual({
+    kind: "target_extension",
+    evidence_kind: "derived",
+    extension: null,
+  });
+
+  // Also verify icon_location_differs_from_target stays unknown when a lower-precedence
+  // environment target differs from the icon while LinkInfo Unicode offsets were truncated.
+  const withIconAndEnv = windowsShortcutBytes({
+    flags:
+      LINK_FLAG.HasLinkInfo |
+      LINK_FLAG.HasIconLocation |
+      LINK_FLAG.IsUnicode |
+      LINK_FLAG.HasExpString,
+    idList: null,
+    linkInfo: null,
+    iconLocation: "C:\\Tools\\icon.exe",
+    extraData: [{ kind: "environment", unicode: "C:\\Tools\\other.dll" }],
+  });
+  const spliced = Buffer.concat([
+    withIconAndEnv.subarray(0, 76),
+    shortLinkInfo,
+    withIconAndEnv.subarray(76),
+  ]);
+  const envReport = await parse(spliced);
+  expect(envReport.coverage.status).toBe("partial");
+  expect(iconDifference(envReport)).toBeNull();
+  expect(envReport.observations).toContainEqual({
+    kind: "target_extension",
+    evidence_kind: "derived",
+    extension: null,
+  });
+});
+
+it.each([
+  {
+    label: "truncated RELATIVE_PATH payload",
+    build: () =>
+      windowsShortcutBytes({
+        flags:
+          LINK_FLAG.HasLinkTargetIDList |
+          LINK_FLAG.HasRelativePath |
+          LINK_FLAG.IsUnicode,
+        idList: [{ kind: "file", shortName: "decoy.pdf" }],
+        linkInfo: null,
+        relativePath: ".\\payload.exe",
+        extraData: [],
+        terminalBlock: false,
+        omitStringBytes: 6,
+      }),
+  },
+  {
+    label: "truncated preceding NAME_STRING",
+    build: () => {
+      const full = windowsShortcutBytes({
+        flags:
+          LINK_FLAG.HasLinkTargetIDList |
+          LINK_FLAG.HasName |
+          LINK_FLAG.HasRelativePath |
+          LINK_FLAG.IsUnicode,
+        idList: [{ kind: "file", shortName: "decoy.pdf" }],
+        linkInfo: null,
+        name: "My Shortcut",
+        relativePath: ".\\payload.exe",
+        extraData: [],
+        terminalBlock: false,
+      });
+      const idListSize = full.readUInt16LE(76);
+      const nameOffset = 76 + 2 + idListSize;
+      return full.subarray(0, nameOffset + 6);
+    },
+  },
+] as const)(
+  "keeps target_extension unknown when declared RELATIVE_PATH is unread ($label)",
+  async ({ build }) => {
+    const report = await parse(build());
+    expect(report.string_data.relative_path).toBeNull();
+    expect(report.id_list?.items[0]).toMatchObject({
+      kind: "file_entry",
+      short_name: "decoy.pdf",
+    });
+    expect(report.coverage.status).toBe("partial");
+    expect(report.issues.some((issue) => issue.code === "truncated")).toBe(
+      true,
+    );
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: null,
+    });
+  },
+);
+
+/**
+ * Win32 strips trailing spaces and periods from a name before it opens the file, so
+ * `app.exe.` reaches `app.exe`. Only a source with Win32 path semantics takes that
+ * pass: a URL keeps its own reading, and a device path or an unexpanded variable can
+ * expand either way, so those keep the stored text.
+ */
+const extensionForRelativePath = async (relativePath: string) => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath,
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  return found?.kind === "target_extension" ? found.extension : undefined;
+};
+
+it.each([
+  ["C:\\Tools\\app.exe.", ".exe"],
+  ["C:\\Tools\\app.exe ", ".exe"],
+  ["C:\\Tools\\report.", null],
+  ["%ROOT%\\app.exe ", null],
+  ["https://example.test/app.exe.", null],
+  ["mailto:launcher.exe.", null],
+  ["x://example.test/launcher.exe.", null],
+  ["//example.test/app.exe.", null],
+  ["C:.profile.", null],
+  ["C:Tools\\app.exe ", null],
+  ["C:/Tools/app.exe ", null],
+  ["C:Tools\\app.exe", ".exe"],
+  ["C:/Tools/app.exe", ".exe"],
+  ["//example.test/app.exe ", null],
+  ["//example.test/app.exe", ".exe"],
+] as const)("reads %s as the Win32 name pass does", async (path, expected) => {
+  expect(await extensionForRelativePath(path)).toBe(expected);
+});
+
+/**
+ * A producer may spell the device prefix with forward slashes. Both forms reach
+ * Windows verbatim, so the mode is fixed and the stored name is read as written.
+ */
+it("reads a device prefix spelled with forward slashes", async () => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath: "//?/C:/%DIR%/app.exe ",
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+    ".exe ",
+  );
+});
+
+/**
+ * A source that never takes the Win32 pass has no normalization ambiguity, so an
+ * unexpanded variable plus a trailing space there stays the stored name.
+ */
+it("keeps a URL's variable name as written", async () => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath: "https://example.test/%DIR%/app.exe ",
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+    ".exe ",
+  );
+});
+
+/**
+ * The name pass handles the longest name the format can record. The field's
+ * character count is 16-bit, so 65 535 is the ceiling a crafted shortcut can reach;
+ * the pass is linear after this change, which is why the case costs milliseconds
+ * rather than the seconds the end-anchored character class needed at this length.
+ * No time assertion: this suite runs beside other workers and a bound tight enough to
+ * separate the two implementations would fail on a loaded machine.
+ */
+it("trims the longest name the format can record", async () => {
+  const padding = `${".".repeat(65_000)}x`;
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath: `C:\\Tools\\${padding}`,
+      idList: null,
+      iconLocation: "",
+    }),
+    { max_string_bytes: 1_000_000 },
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+    ".x",
+  );
+});
+
+it.each(
+  ([false, true] as const).flatMap((unicode) =>
+    [
+      { field: "localBasePath", base: "C:\\café", verbatim: false },
+      { field: "localBasePath", base: "\\\\?\\C:\\café", verbatim: true },
+      { field: "localBasePath", base: "\\\\.\\C:\\café", verbatim: true },
+      { field: "netName", base: "\\\\server\\café", verbatim: false },
+      { field: "netName", base: "\\\\?\\UNC\\server\\café", verbatim: true },
+    ].flatMap(({ field, base, verbatim }) =>
+      [
+        { suffix: "app.exe.", expected: verbatim ? null : ".exe" },
+        { suffix: "app.exe ", expected: verbatim ? ".exe " : ".exe" },
+      ].map(({ suffix, expected }) => ({
+        unicode,
+        field,
+        base,
+        suffix,
+        expected,
+      })),
+    ),
+  ),
+)(
+  "derives the $field suffix with its base's namespace ($unicode, $base, $suffix)",
+  async ({ unicode, field, base, suffix, expected }) => {
+    const report = await parse(
+      windowsShortcutBytes({
+        unicode,
+        idList: null,
+        relativePath: "",
+        iconLocation: "",
+        extraData: [],
+        linkInfo: { unicode, [field]: base, commonPathSuffix: suffix },
+      }),
+    );
+    expect(report.observations).toContainEqual({
+      kind: "target_extension",
+      evidence_kind: "derived",
+      extension: expected,
+    });
+    const recordedBase =
+      field === "localBasePath"
+        ? (report.link_info?.local_base_path_unicode ??
+          report.link_info?.local_base_path)
+        : (report.link_info?.common_network_relative_link?.net_name_unicode ??
+          report.link_info?.common_network_relative_link?.net_name);
+    expect(recordedBase).toBe(base);
+    expect(
+      report.link_info?.common_path_suffix_unicode ??
+        report.link_info?.common_path_suffix,
+    ).toBe(suffix);
+  },
+);

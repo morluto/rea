@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { addAbortListener } from "node:events";
 import { Worker } from "node:worker_threads";
 import {
   assertArtifactReadActive,
@@ -7,6 +8,7 @@ import {
 import {
   BinaryFormatFailure,
   BinaryResourceFailure,
+  rejectMalformedBinary as rejectLzma,
 } from "../domain/binaryContainer.js";
 import {
   checkLzma1RangeCoderLeadIn,
@@ -26,10 +28,6 @@ type WorkerReply =
       readonly kind: Lzma1Refusal["kind"];
       readonly message: string;
     };
-
-const rejectLzma = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 
 /**
  * Decode off-thread so AbortSignal timers remain observable. The worker only
@@ -113,6 +111,11 @@ const decodeAloneInWorker = async (
     let finishing = false;
     let exited = false;
     let termination: Promise<number> | undefined;
+    let abortListener: Disposable | undefined;
+    const disposeAbort = (): void => {
+      abortListener?.[Symbol.dispose]();
+      abortListener = undefined;
+    };
     const worker = new Worker(LZMA_WORKER_SOURCE, {
       eval: true,
       workerData: {
@@ -132,7 +135,7 @@ const decodeAloneInWorker = async (
     const finish = (outcome: DecodeOutcome, waitForExit: boolean): void => {
       if (finishing) return;
       finishing = true;
-      signal?.removeEventListener("abort", onAbort);
+      disposeAbort();
       const settleNow = (): void => {
         if (outcome.ok) resolve(outcome.value);
         else reject(outcome.cause);
@@ -171,11 +174,11 @@ const decodeAloneInWorker = async (
       }
       finish({ ok: false, cause }, true);
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) {
       onAbort();
       return;
     }
+    if (signal !== undefined) abortListener = addAbortListener(signal, onAbort);
     worker.on("message", (message: WorkerReply) => {
       finish(replyOutcome(message), true);
     });

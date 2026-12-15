@@ -93,7 +93,8 @@ export const createProcessCaptureProgressTracker = (
     },
     report(update: ProcessCaptureProgressReport): Promise<void> {
       if (progress === undefined) return Promise.resolve();
-      if (update.terminal !== true && !live) return Promise.resolve();
+      if (update.terminal === true) live = false;
+      else if (!live) return Promise.resolve();
       const units =
         update.counts.frames +
         update.counts.samples +

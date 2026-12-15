@@ -111,6 +111,14 @@ const zlibHeader = (
     ? { presetDictionary: (flg & ZLIB_FDICT) !== 0 }
     : undefined;
 
+/**
+ * Blocks LabVIEW stores uncompressed whose leading bytes can still pass the
+ * zlib header rule: LIBN's name count and first Pascal name (`18 57` for a
+ * 24-character name starting with "W"), RTSG's GUID, and PICC, which is
+ * stored uncompressed in LabVIEW 2026's vi.lib.
+ */
+const PLAIN_BLOCKS: ReadonlySet<string> = new Set(["LIBN", "RTSG", "PICC"]);
+
 /** Why a recognized zlib section was not decoded. */
 export type LabviewDecodeOmission =
   | "preset_dictionary"
@@ -157,7 +165,7 @@ const decodeSection = (
     // reader inventories it without materializing its payload.
     if (blockIdentifier === "LVzp")
       return { coding: "xor", decodedBytes: null, decoded: undefined };
-    if (stored.length < 6)
+    if (stored.length < 6 || PLAIN_BLOCKS.has(blockIdentifier))
       return { coding: "none", decodedBytes: null, decoded: undefined };
     const head = new BinaryReader(stored, false, FORMAT);
     const declared = head.u32(0);
@@ -195,7 +203,7 @@ const decodeSection = (
   return value;
 };
 
-/** Read one Pascal name from a block's name list, bounded by the declared list. */
+/** Read one Pascal name from a block's name list, bounded by the info section. */
 const sectionName = (
   reader: BinaryReader,
   nameBase: number,
@@ -203,7 +211,7 @@ const sectionName = (
   infoEnd: number,
 ): string | null => {
   // Only the sentinel means "this section has no name". A name that leaves
-  // the declared list is malformed input, not an observed omission.
+  // the info section is malformed input, not an observed omission.
   if (nameOffset === 0xffffffff) return null;
   const at = nameBase + nameOffset;
   if (!inside(at, 1, infoEnd))
@@ -240,15 +248,6 @@ const decodeVersion = (content: Uint8Array): string | null => {
   // A decimal digit above 9 is a damaged record, so its version is unknown.
   if ([majorHigh, majorLow, minor].some((digit) => digit > 9)) return null;
   return `${String(majorHigh * 10 + majorLow)}.${String(minor)}`;
-};
-
-/** The LabVIEW version recorded by the first decodable `vers` record. */
-const versionOf = (sections: readonly Uint8Array[]): string | null => {
-  for (const section of sections) {
-    const version = decodeVersion(section);
-    if (version !== null) return version;
-  }
-  return null;
 };
 
 /**
@@ -337,8 +336,9 @@ export const parseLabviewRsrc = (
           offset: blockInfo,
         },
       );
-    // The list declares its own extent at infoOffset + 48; records outside it
-    // are not part of this container, so it owns the records that follow.
+    // The word at infoOffset + 48 is an offset from the info header. It ends
+    // where the name list begins; the block headers and section-start tables
+    // are the records inside that extent.
     const blockInfoBytes = reader.u32(infoOffset + 48);
     // Real containers can declare a list extent that runs past the resource
     // payload's own end, so the declared extent and the container both bound
@@ -347,7 +347,7 @@ export const parseLabviewRsrc = (
       throw truncatedInput(FORMAT, "RSRC block-info list declares no records", {
         offset: infoOffset + 48,
       });
-    const listEnd = Math.min(blockInfo + blockInfoBytes, infoEnd);
+    const listEnd = Math.min(infoOffset + blockInfoBytes, infoEnd);
     const blockCount = reader.u32(blockInfo) + 1;
     const blockHeadersAt = blockInfo + 4;
     const headersEnd = blockHeadersAt + blockCount * BLOCK_HEADER_BYTES;
@@ -366,8 +366,11 @@ export const parseLabviewRsrc = (
       );
 
     const blocks: LabviewBlock[] = [];
-    const versionSections: Uint8Array[] = [];
+    let labviewVersion: string | null = null;
     let sawVersionSection = false;
+    let blockDiagram: LabviewPresence = "absent";
+    let frontPanel: LabviewPresence = "absent";
+    let programTree = false;
     const budget: DecodeBudget = {
       decodedRemaining: MAX_DECODED_BYTES,
       inputRemaining: MAX_COMPRESSED_BYTES,
@@ -393,7 +396,8 @@ export const parseLabviewRsrc = (
           "RSRC section-start table overlaps the block headers",
           { offset: headerAt + 8, field: identifier },
         );
-      if (!inside(startsAt, sectionCount * SECTION_START_BYTES, listEnd))
+      const tableBytes = sectionCount * SECTION_START_BYTES;
+      if (!inside(startsAt, tableBytes, listEnd))
         throw truncatedInput(FORMAT, "truncated RSRC section starts", {
           offset: startsAt,
           field: identifier,
@@ -421,17 +425,8 @@ export const parseLabviewRsrc = (
           ),
           { offset: headerAt + 4, field: identifier },
         );
-      namesBase = Math.max(
-        namesBase,
-        startsAt + sectionCount * SECTION_START_BYTES,
-      );
+      namesBase = Math.max(namesBase, startsAt + tableBytes);
     }
-    if (namesBase > listEnd)
-      throw truncatedInput(
-        FORMAT,
-        "RSRC section-name list exceeds the declared list",
-        { offset: namesBase },
-      );
 
     for (let blockIndex = 0; blockIndex < blockCount; blockIndex += 1) {
       const headerAt = blockHeadersAt + blockIndex * BLOCK_HEADER_BYTES;
@@ -476,25 +471,19 @@ export const parseLabviewRsrc = (
         if (identifier === "vers") {
           sawVersionSection = true;
           if (decoded.coding === "none" || decoded.coding === "zlib")
-            versionSections.push(decoded.decoded ?? stored);
+            labviewVersion ??= decodeVersion(decoded.decoded ?? stored);
         }
         sections.push({
           index: declaredIndex,
-          name: sectionName(reader, namesBase, nameOffset, listEnd),
+          // LabVIEW counts the declared extent from the info header, so it
+          // ends where the name list begins; the names run to the info end.
+          name: sectionName(reader, namesBase, nameOffset, infoEnd),
           storedBytes,
           decodedBytes: decoded.decodedBytes,
           coding: decoded.coding,
         });
       }
       blocks.push({ identifier, sections });
-    }
-
-    const labviewVersion = versionOf(versionSections);
-    // One pass derives every block fact the caller and report need.
-    let blockDiagram: LabviewPresence = "absent";
-    let frontPanel: LabviewPresence = "absent";
-    let programTree = false;
-    for (const { identifier } of blocks) {
       if (identifier.startsWith("BDH")) blockDiagram = "present";
       else if (identifier.startsWith("FPH")) frontPanel = "present";
       if (identifier === "LVzp") programTree = true;

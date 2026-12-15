@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { receivedEvidence } from "../../fixtures/mcpClientProjection.js";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 
@@ -36,7 +37,7 @@ const connect = async () => {
   const evidence = async (name: string, args: Record<string, unknown>) => {
     const reply = await call(name, args);
     expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
-    return { reply, evidence: parseEvidence(reply.structuredContent) };
+    return { reply, evidence: parseEvidence(receivedEvidence(reply)) };
   };
   return { root, evidence };
 };

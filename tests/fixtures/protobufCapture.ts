@@ -1,5 +1,6 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import { FileDescriptorSetSchema } from "@bufbuild/protobuf/wkt";
+import { expect } from "vitest";
 
 /**
  * protoc 31.1 --include_imports golden, with two distinct imported filenames:
@@ -103,3 +104,50 @@ export const protobufHar = (
       })),
     },
   });
+
+export const protobufHarRecordCliArguments = (
+  capturePath: string,
+  descriptorSetPath: string,
+  messageType: string,
+): string[] => [
+  "inspect-web-network-capture",
+  capturePath,
+  "har",
+  "--record",
+  "0",
+  "--protobuf-schema",
+  descriptorSetPath,
+  "--protobuf-message",
+  messageType,
+  "--json",
+];
+
+export const protobufHarRecordMcpArguments = (
+  capturePath: string,
+  descriptorSetPath: string,
+  messageType: string,
+) => ({
+  capture_path: capturePath,
+  format: "har" as const,
+  record_ordinals: [0],
+  protobuf: {
+    schema: {
+      descriptor_set_path: descriptorSetPath,
+      message_type: messageType,
+    },
+  },
+});
+
+/** Expected CLI or MCP refusal for an invalid protobuf descriptor-set file. */
+export const expectedProtobufDescriptorRefusal = (diagnostic: string) => ({
+  code: "invalid_request",
+  details: {
+    issues: [
+      {
+        path: ["protobuf", "schema", "descriptor_set_path"],
+        reason: "invalid_format",
+        message: expect.stringContaining(diagnostic),
+      },
+    ],
+  },
+});
