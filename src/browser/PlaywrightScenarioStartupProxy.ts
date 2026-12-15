@@ -20,8 +20,13 @@ import {
   cleanupOwnedProcessGroup,
   cleanupWindowsProcessTree,
   type OwnedProcessGroup,
+  type ProcessOwnershipBaseline,
 } from "../process/ProcessOwnership.js";
 import { ProcessOwnershipEvidenceOwner } from "../process/ProcessOwnershipEvidence.js";
+import {
+  prepareProcessOwnershipInspection,
+  systemProcessOwnershipHost,
+} from "../process/ProcessOwnershipObservation.js";
 import { CdpConnection } from "./CdpConnection.js";
 import { PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS } from "./PlaywrightExecutionBoundary.js";
 import { registeredCdpEvent } from "./protocol/CdpEvents.js";
@@ -460,6 +465,73 @@ const sendGracefulBrowserClose = async (
   }
 };
 
+export interface CoordinatedChromiumProcessCleanupInput {
+  readonly pid: number | undefined;
+  readonly runId: string;
+  readonly platform: NodeJS.Platform;
+  readonly evidenceOwner: ProcessOwnershipEvidenceOwner;
+  readonly captureBaseline?: ProcessOwnershipBaseline | undefined;
+  hasExited(): boolean;
+  waitForExit(): Promise<void>;
+  readonly cleanupWindowsTree?: typeof cleanupWindowsProcessTree;
+  readonly cleanupPosixGroup?: typeof cleanupOwnedProcessGroup;
+}
+
+/**
+ * Stop an owned Chromium launch safely across host platforms:
+ * - On Windows, never pass an exited launcher PID to `taskkill.exe` because
+ *   Windows can reuse that PID for an unrelated process.
+ * - On POSIX, keep running token-verified group cleanup after exit so
+ *   `REA_PROCESS_RUN_ID` descendants are still swept cleanly.
+ */
+export const terminateCoordinatedChromiumProcess = async (
+  input: CoordinatedChromiumProcessCleanupInput,
+): Promise<void> => {
+  const {
+    pid,
+    runId,
+    platform,
+    evidenceOwner,
+    captureBaseline,
+    hasExited,
+    waitForExit,
+    cleanupWindowsTree: terminateWindowsTree = cleanupWindowsProcessTree,
+    cleanupPosixGroup: terminatePosixGroup = cleanupOwnedProcessGroup,
+  } = input;
+  if (pid === undefined) return;
+  if (platform === "win32") {
+    if (hasExited()) return;
+    const result = await terminateWindowsTree(pid);
+    if (!result.cleaned) throw new Error(result.reason);
+    if (!hasExited()) await waitForExit();
+    if (!hasExited())
+      throw new Error(
+        `Timed out waiting for launched Chromium PID ${String(pid)} to exit after termination.`,
+      );
+    return;
+  }
+  const ownership: OwnedProcessGroup = {
+    runId,
+    leaderPid: pid,
+    processGroupId: pid,
+    expectedParentPid: process.pid,
+    sweepTokenOwnedProcesses: true,
+    evidenceOwner,
+    ...(captureBaseline === undefined ? {} : { captureBaseline }),
+  };
+  const result = await terminatePosixGroup(ownership);
+  if (!result.cleaned) throw new Error(result.reason);
+};
+
+const throwIfCoordinatedLaunchCancelled = (
+  signal: AbortSignal | undefined,
+): void => {
+  if (signal?.aborted === true)
+    throw new BrowserObservationError(OPERATION, "cancelled", {
+      cause: signal.reason,
+    });
+};
+
 /**
  * Launch Chromium directly with `--remote-debugging-port=0`, wait for
  * `DevToolsActivePort`, and expose the loopback startup-ordering proxy.
@@ -478,10 +550,20 @@ export const launchCoordinatedScenarioChromium = async (
     signal,
     onStartupCleanup,
   } = input;
-  if (signal?.aborted === true)
-    throw new BrowserObservationError(OPERATION, "cancelled", {
-      cause: signal.reason,
-    });
+  throwIfCoordinatedLaunchCancelled(signal);
+
+  let captureBaseline: ProcessOwnershipBaseline | undefined;
+  if (platform !== "win32") {
+    try {
+      await prepareProcessOwnershipInspection(signal);
+      captureBaseline =
+        await systemProcessOwnershipHost.captureBaseline?.(signal);
+    } catch (cause: unknown) {
+      throwIfCoordinatedLaunchCancelled(signal);
+      throw cause;
+    }
+    throwIfCoordinatedLaunchCancelled(signal);
+  }
 
   const runId = randomUUID();
   const args = [
@@ -551,30 +633,24 @@ export const launchCoordinatedScenarioChromium = async (
     resolveExit?.();
   });
 
+  const hasExited = (): boolean =>
+    exited || child.exitCode !== null || child.signalCode !== null;
   const evidenceOwner = new ProcessOwnershipEvidenceOwner();
-  const terminateLaunchedProcess = async (): Promise<void> => {
-    if (child.pid === undefined) return;
-    if (platform === "win32") {
-      const result = await cleanupWindowsProcessTree(child.pid);
-      if (!result.cleaned) throw new Error(result.reason);
-      if (!exited)
+  const terminateLaunchedProcess = async (): Promise<void> =>
+    terminateCoordinatedChromiumProcess({
+      pid: child.pid,
+      runId,
+      platform,
+      evidenceOwner,
+      captureBaseline,
+      hasExited,
+      waitForExit: async () => {
         await Promise.race([
           exitPromise,
           delay(PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS),
         ]);
-      return;
-    }
-    const ownership: OwnedProcessGroup = {
-      runId,
-      leaderPid: child.pid,
-      processGroupId: child.pid,
-      expectedParentPid: process.pid,
-      sweepTokenOwnedProcesses: true,
-      evidenceOwner,
-    };
-    const result = await cleanupOwnedProcessGroup(ownership);
-    if (!result.cleaned) throw new Error(result.reason);
-  };
+      },
+    });
 
   let chromeWsEndpoint: string | undefined;
   let proxy: PlaywrightScenarioStartupProxy | undefined;
@@ -582,12 +658,12 @@ export const launchCoordinatedScenarioChromium = async (
   const closeProcess = async (): Promise<void> => {
     if (processClosed) return;
     proxy?.coordinator.releaseAll();
-    if (chromeWsEndpoint !== undefined) {
+    if (chromeWsEndpoint !== undefined && !hasExited()) {
       await sendGracefulBrowserClose(
         chromeWsEndpoint,
         GRACEFUL_BROWSER_CLOSE_WAIT_MS,
       );
-      if (!exited)
+      if (!hasExited())
         await Promise.race([
           exitPromise,
           delay(GRACEFUL_BROWSER_CLOSE_WAIT_MS),
@@ -626,7 +702,7 @@ export const launchCoordinatedScenarioChromium = async (
       profilePath,
       commandTimeoutMs,
       signal,
-      hasExited: () => exited,
+      hasExited,
       exitReason: () => ({
         spawnError,
         exitDetail,
@@ -710,9 +786,11 @@ const pollDevToolsActivePort = async (input: {
         detail:
           "Launched Chromium did not expose a valid DevToolsActivePort browser socket.",
       });
-    await delay(DEVTOOLS_POLL_INTERVAL_MS, undefined, {
-      ...(signal === undefined ? {} : { signal }),
-    }).catch((cause: unknown) => {
+    await delay(
+      DEVTOOLS_POLL_INTERVAL_MS,
+      undefined,
+      signal === undefined ? {} : { signal },
+    ).catch((cause: unknown) => {
       if (signal?.aborted === true)
         throw new BrowserObservationError(OPERATION, "cancelled", {
           cause: signal.reason,

@@ -50,9 +50,8 @@ vi.mock("./CdpTargetSession.js", () => ({
     owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner,
   ) => {
     // Admit fake events as CdpConnection does: subscribers read `registered`.
-    const { fakeCdpEvents } = await import(
-      "../../tests/fixtures/fakeCdpEvents.js"
-    );
+    const { fakeCdpEvents } =
+      await import("../../tests/fixtures/fakeCdpEvents.js");
     const events = fakeCdpEvents();
     mocks.policyEvent = events.emit;
     const connection = {

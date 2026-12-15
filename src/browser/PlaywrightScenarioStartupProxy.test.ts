@@ -2,11 +2,13 @@ import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
 
 import WebSocket, { WebSocketServer } from "ws";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ProcessOwnershipEvidenceOwner } from "../process/ProcessOwnershipEvidence.js";
 import {
   createPlaywrightScenarioStartupProxy,
   parseDevToolsActivePort,
+  terminateCoordinatedChromiumProcess,
   type PlaywrightScenarioStartupProxy,
 } from "./PlaywrightScenarioStartupProxy.js";
 
@@ -381,5 +383,101 @@ describe("createPlaywrightScenarioStartupProxy", () => {
     proxy.coordinator.releaseAll();
     await waitForMessages(upstream.received, 1);
     expect(upstream.received[0]).toMatchObject({ id: 21 });
+  });
+});
+
+describe("terminateCoordinatedChromiumProcess", () => {
+  it("skips Windows tree kill when the launcher has already exited", async () => {
+    const cleanupWindowsTree = vi.fn(async () => ({
+      cleaned: true as const,
+      signaled: true,
+    }));
+    const waitForExit = vi.fn(async () => undefined);
+    await terminateCoordinatedChromiumProcess({
+      pid: 4242,
+      runId: "run-win-exited",
+      platform: "win32",
+      evidenceOwner: new ProcessOwnershipEvidenceOwner(),
+      hasExited: () => true,
+      waitForExit,
+      cleanupWindowsTree,
+    });
+    expect(cleanupWindowsTree).not.toHaveBeenCalled();
+    expect(waitForExit).not.toHaveBeenCalled();
+  });
+
+  it("kills a live Windows tree and throws if the launcher stays alive past waitForExit", async () => {
+    let exited = false;
+    const cleanupWindowsTree = vi.fn(async () => ({
+      cleaned: true as const,
+      signaled: true,
+    }));
+    const waitForExit = vi.fn(async () => undefined);
+    const input = {
+      pid: 5151,
+      runId: "run-win-live",
+      platform: "win32" as const,
+      evidenceOwner: new ProcessOwnershipEvidenceOwner(),
+      hasExited: () => exited,
+      waitForExit,
+      cleanupWindowsTree,
+    };
+
+    await expect(terminateCoordinatedChromiumProcess(input)).rejects.toThrow(
+      /Timed out waiting for launched Chromium PID 5151/,
+    );
+    expect(cleanupWindowsTree).toHaveBeenCalledExactlyOnceWith(5151);
+    expect(waitForExit).toHaveBeenCalledOnce();
+
+    exited = true;
+    await expect(
+      terminateCoordinatedChromiumProcess(input),
+    ).resolves.toBeUndefined();
+    expect(cleanupWindowsTree).toHaveBeenCalledOnce();
+  });
+
+  it("retains POSIX token-verified group cleanup after the launcher exits", async () => {
+    const cleanupPosixGroup = vi.fn(async () => ({
+      cleaned: true as const,
+      signaled: false,
+    }));
+    const evidenceOwner = new ProcessOwnershipEvidenceOwner();
+    const captureBaseline = [{ pid: 100, identity: "init" }];
+
+    await terminateCoordinatedChromiumProcess({
+      pid: 6262,
+      runId: "run-posix-exited",
+      platform: "linux",
+      evidenceOwner,
+      captureBaseline,
+      hasExited: () => true,
+      waitForExit: async () => undefined,
+      cleanupPosixGroup,
+    });
+    expect(cleanupPosixGroup).toHaveBeenCalledWith({
+      runId: "run-posix-exited",
+      leaderPid: 6262,
+      processGroupId: 6262,
+      expectedParentPid: process.pid,
+      sweepTokenOwnedProcesses: true,
+      evidenceOwner,
+      captureBaseline,
+    });
+
+    cleanupPosixGroup.mockResolvedValueOnce({
+      cleaned: false as const,
+      reason: "token-owned descendant could not be signaled",
+    } as never);
+    await expect(
+      terminateCoordinatedChromiumProcess({
+        pid: 6262,
+        runId: "run-posix-exited",
+        platform: "linux",
+        evidenceOwner,
+        hasExited: () => true,
+        waitForExit: async () => undefined,
+        cleanupPosixGroup,
+      }),
+    ).rejects.toThrow(/token-owned descendant/);
   });
 });
