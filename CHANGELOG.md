@@ -74,6 +74,8 @@
 
 - Observe shared-signal cancellation even when another listener stops propagation. [#19606](https://github.com/morluto/rea/pull/19606). Thanks @ShuaixinHuang.
 
+- Keep caller cancellation distinct from unrelated inspection failures during process sampling. [#19662](https://github.com/morluto/rea/pull/19662). Thanks @ShuaixinHuang01.
+
 - Terminate Unity LZMA decode workers when another listener stops abort propagation and dispose abort listeners on completion. [#19477](https://github.com/morluto/rea/pull/19477). Thanks @xu91102.
 
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
