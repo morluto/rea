@@ -186,7 +186,7 @@ main() {
     printf 'Starting REA setup...\n'
     "$install_bin" setup </dev/tty >/dev/tty
   else
-    printf 'Run %s setup to configure Hopper and agents.\n' "$install_bin"
+    printf 'Run %q setup to configure Hopper and agents.\n' "$install_bin"
   fi
 }
 

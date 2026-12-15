@@ -406,6 +406,24 @@ describe(
 );
 
 describe("Linux user-prefix installer", () => {
+  it("prints a runnable setup command when the home path contains spaces", async () => {
+    const fixture = await createFixture();
+    const result = await runInstaller(
+      fixture,
+      ["--version", "0.3.0", "--no-setup"],
+      { HOME: join(fixture.home, "home with spaces") },
+    );
+    const command =
+      /^Run (.+) to configure Hopper and agents\.$/mu.exec(
+        result.stdout,
+      )?.[1] ?? "";
+    expect(command).not.toBe("");
+    await execFileAsync("/bin/bash", ["-c", command], {
+      env: installerEnvironment(fixture),
+    });
+    expect(await readFile(fixture.reaLog, "utf8")).toBe("--version\nsetup\n");
+  });
+
   it("prints the executed arguments as a reusable command with shell metacharacters", async () => {
     const fixture = await createFixture();
     const home = join(fixture.home, "home with 'quotes' $cash; [glob]");
