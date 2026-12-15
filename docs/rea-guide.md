@@ -156,8 +156,6 @@ build_reconstruction_obligation_ledger
 Obligation Ledger (obligations e.g. protocol.rpc.cancel; per-obligation status; ledger status; ledger_id rol_… + closure_digest)
 ```
 
-The text diagram above is the flow. The image in [Layered architecture (image)](#layered-architecture-image) is the same model. VitePress does not render Mermaid.
-
 | Input                                                                                      | Role                                                                                                                                      |
 | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Evidence records (`ev_…`), residual unknowns (`unk_…`), captures, artifacts, and providers | Evidence bundle                                                                                                                           |
@@ -174,17 +172,21 @@ The text diagram above is the flow. The image in [Layered architecture (image)](
 
 This structure lets agents and humans tell apart "we observed this," "this remains unknown," and "this reconstruction claim is proven."
 
-#### Layered architecture (image)
-
-![REA evidence model: Evidence Bundle (content-addressed Evidence records and versioned residual unknowns with statuses open, investigating, blocked, contradicted, resolved) feeding build_reconstruction_obligation_ledger, which derives the Obligation Ledger (ledger_id rol_…, closure_digest) and its per-obligation statuses unowned, characterized, implemented, verified, contradicted, blocked, out-of-scope, unknown](./assets/rea-evidence-model.jpg)
-
-_Caption: the IDs in the image are shortened placeholders; real `unk_` IDs are `unk_` + 64 hex characters. The image is an overview. The contracts are the linked reference pages._
-
 The ledger as a whole carries `ledger_id` (`rol_…`) + `closure_digest`, which identify the complete result. Each reviewed obligation is submitted with an input disposition (`active`, `blocked`, `out-of-scope`); each output obligation has a derived `status`, `diagnostics`, `residual_unknown_ids`, and evidence links (`ev_…`). `blocked` and `out-of-scope` do not count as verified. See [Closure semantics](#closure-semantics).
 
 ### Closure semantics
 
-An obligation reaches `verified` only when one manifest binding supplies a unique owner, the required fixtures, and a passing verifier of comparable authority. Existing Evidence IDs, or a passing manifest claim by itself, are not proof: fixture and verifier results must be observed `rea.reconstruction-proof` Evidence from `verify_reconstruction_obligations`, with a compatible authority and `passed: true`, and the manifest verifier carries `nondeterminism` (`mode` and `specification`). See [Proof applicability](reference/reconstruction-obligation-ledgers.md#proof-applicability). Static observations can create candidates. They do not prove the claim by themselves. `blocked` and `out-of-scope` stay visible and do not count as verified. A listed residual-unknown ID keeps the claim open even after that unknown record is resolved.
+An obligation reaches `verified` only when one manifest binding supplies a
+unique owner, the required fixtures, and a passing verifier of comparable
+authority. Retained proof must be observed `rea.reconstruction-proof` Evidence
+with operation `verify_reconstruction_obligations` and passing outcomes. It
+must match the obligation ID and version, owner digest, and exact fixture ID
+and case kind or verifier ID and claim ID. The manifest verifier declares
+`nondeterminism` with a `mode` and `specification`.
+
+Static observations create candidates. `blocked` and `out-of-scope` stay
+visible without counting as verified. A listed residual-unknown ID keeps the
+claim open even after that unknown record is resolved.
 
 Request shape, reviewed obligations, manifest bindings, proof applicability, and closure status are owned by [Reconstruction obligation ledgers](reference/reconstruction-obligation-ledgers.md).
 
