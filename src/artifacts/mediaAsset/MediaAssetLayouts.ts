@@ -202,8 +202,7 @@ const opusIndexedRouting = (
   if (streams === 0) limitations.push("OpusHead declares zero streams.");
   if (coupled > streams)
     limitations.push("OpusHead has more coupled streams than total streams.");
-  if (decoded > 255)
-    limitations.push("OpusHead exceeds 255 decoded channels.");
+  if (decoded > 255) limitations.push("OpusHead exceeds 255 decoded channels.");
   // Repeated indices are permitted and 255 denotes silence.
   const invalid = indices.findIndex(
     (index) => index !== 255 && index >= decoded,
