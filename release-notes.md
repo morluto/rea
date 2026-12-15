@@ -268,6 +268,7 @@
 * **ci:** reject invalid creation dates before reusing workflow results ([#19678](https://github.com/morluto/rea/issues/19678)) ([807a40d](https://github.com/morluto/rea/commit/807a40d34ee6867b2dcf206b296fe89324b01350))
 * **ci:** reject non-string workflow timestamps before date coercion ([#19595](https://github.com/morluto/rea/issues/19595)) ([87297ba](https://github.com/morluto/rea/commit/87297ba342a3673d7cda0a57293552ad0c3df208))
 * **ci:** remove duplicate web bundle test import ([#19626](https://github.com/morluto/rea/issues/19626)) ([858e992](https://github.com/morluto/rea/commit/858e992dc2d91228212bbf644398559eeba38fd6))
+* **ci:** restore automatic pull request labels ([#19697](https://github.com/morluto/rea/issues/19697)) ([0b80a7f](https://github.com/morluto/rea/commit/0b80a7f1662e2fe979c2fb85206362f5b1e13814))
 * **ci:** retry transient release-host failures when fetching pinned fixtures ([#15426](https://github.com/morluto/rea/issues/15426)) ([53e892d](https://github.com/morluto/rea/commit/53e892d43e63dc2866aca55364efcbeb7f559a1b))
 * **ci:** reuse verified timing history across repository name casing changes ([#19033](https://github.com/morluto/rea/issues/19033)) ([e3e332c](https://github.com/morluto/rea/commit/e3e332cd09b5a87708d7c71b2de1e513c87a4cc2))
 * **ci:** run docs checks when docs scripts change ([#19529](https://github.com/morluto/rea/issues/19529)) ([9125aaa](https://github.com/morluto/rea/commit/9125aaa5b718393aa73a239e170c14f5ebf3effb))
@@ -530,6 +531,7 @@
 * **mcp:** keep stdin detached when stdio closes during startup ([#19665](https://github.com/morluto/rea/issues/19665)) ([212e545](https://github.com/morluto/rea/commit/212e545e26e353c99444f7a882ff1f423b788df8))
 * **mcp:** name a capable provider in capability_unavailable recovery ([#17439](https://github.com/morluto/rea/issues/17439)) ([413e8e6](https://github.com/morluto/rea/commit/413e8e68222f6e7788c6e847cfd1fc6b1117fa68))
 * **mcp:** name the string limit when a retained read crosses it ([#16932](https://github.com/morluto/rea/issues/16932)) ([5d81282](https://github.com/morluto/rea/commit/5d81282011a8bca404bfe42f2677659f567a823a))
+* **mcp:** point unbound tool recovery to provider candidates ([#19711](https://github.com/morluto/rea/issues/19711)) ([1474a85](https://github.com/morluto/rea/commit/1474a850e2265e42134ff966256a3d029ebf02ea))
 * **mcp:** resolve Windows git on PATH before launch ([#15129](https://github.com/morluto/rea/issues/15129)) ([5898213](https://github.com/morluto/rea/commit/58982131ea96a524515a1e61102f1bc3e92467fe))
 * **mcp:** serve input rules agents need within every client's schema budget ([#15393](https://github.com/morluto/rea/issues/15393)) ([bdba620](https://github.com/morluto/rea/commit/bdba620af3dff0bcfac837dc89e9d1c445a6dc6d))
 * **mcp:** serve refinement-only input rules agents need before the first call ([#15437](https://github.com/morluto/rea/issues/15437)) ([d958391](https://github.com/morluto/rea/commit/d958391201835383212d0fef6b5166c4056a2b04)), refs [#15311](https://github.com/morluto/rea/issues/15311)
@@ -3992,6 +3994,7 @@
 ### Continuous Integration
 
 * **android:** check the real metadata bridge on native ARM and x64 hosts ([#19554](https://github.com/morluto/rea/issues/19554)) ([4343672](https://github.com/morluto/rea/commit/43436729ccc2b9205efb2731f289c01222431433))
+* **android:** qualify native arm64 CLI and MCP workflows on demand ([#19555](https://github.com/morluto/rea/issues/19555)) ([7e1a1d7](https://github.com/morluto/rea/commit/7e1a1d7ff00718a913a9ff7b89e08451b64b6d13))
 * bound the reverse-tools mutation preflight heap ([844e89f](https://github.com/morluto/rea/commit/844e89f119117f89fcd132feae3e498714118341))
 * **deps:** update Node and Go setup actions ([#16908](https://github.com/morluto/rea/issues/16908)) ([2f8f484](https://github.com/morluto/rea/commit/2f8f484a7c1ccb7e1418b6fe03e0a33acb19885b))
 * **ghidra:** verify real CLI and MCP analysis on Linux arm64 on demand ([#19545](https://github.com/morluto/rea/issues/19545)) ([b10101a](https://github.com/morluto/rea/commit/b10101abf032478f84fd66ba703b8e3afd8c6365))
