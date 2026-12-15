@@ -1,4 +1,3 @@
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
 import { createHash, randomUUID } from "node:crypto";
 import { access, writeFile } from "node:fs/promises";
