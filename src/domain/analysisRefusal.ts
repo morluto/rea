@@ -227,11 +227,15 @@ export const analysisRefusalRemediation = (
         ? `${base}${value}`
         : `${base}${value} ${ceiling.narrowing}`;
     }
-    case "adjustable_budget":
-      return adjustableBudgetRemediation(
-        adjustableBudgetFacts(refusal.operation, refusal.budget),
-        callerLifetime,
-      );
+    case "adjustable_budget": {
+      const facts = adjustableBudgetFacts(refusal.operation, refusal.budget);
+      const recovery = adjustableBudgetRemediation(facts, callerLifetime);
+      const context =
+        facts.setting === undefined
+          ? undefined
+          : analysisSettingDefinition(facts.setting).budgetRecoveryContext;
+      return context === undefined ? recovery : `${recovery} ${context}`;
+    }
     case "host_capacity": {
       const { capacity } = refusal;
       const lifetime =

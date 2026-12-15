@@ -11,6 +11,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Client configuration and troubleshooting](getting-started/client-configuration.md)
 - [CLI and Evidence](getting-started/cli.md)
 - [Guided MCP prompts and completion](getting-started/mcp-prompts.md)
+- [A temporary MCP session](getting-started/temporary-mcp-session.md)
 
 ## Desktop applications
 
@@ -126,6 +127,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md)
 - [Android sparse images](guides/firmware/android-sparse-image.md)
 - [UBI images](guides/firmware/ubi-images.md)
+- [Linux romfs images](guides/firmware/romfs-images.md)
 - [Flattened devicetree inspection](devicetree.md)
 - [ESP flash images](esp-flash-image.md)
 - [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)

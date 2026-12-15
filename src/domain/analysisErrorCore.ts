@@ -17,6 +17,7 @@ import {
 import {
   AnalysisError,
   type AnalysisErrorOptions,
+  type ExclusiveLimitOrRemediation,
 } from "./analysisErrorBase.js";
 
 /**
@@ -131,7 +132,7 @@ export class AnalysisResourceConstraintError extends AnalysisError {
     readonly resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
     readonly reason: string,
     readonly reportedLimits: Readonly<Record<string, JsonValue>> | null,
-    options?: AnalysisErrorOptions &
+    options?: ExclusiveLimitOrRemediation &
       ResourceConstraintRecovery & { readonly requestSent?: boolean },
   ) {
     super(`Resource constraint during ${operation}: ${reason}`, options);
@@ -226,7 +227,7 @@ const resourceConstraintRecoveryFrom = (
 export const reattributedResourceConstraint = (
   operation: string,
   error: AnalysisResourceConstraintError,
-  options?: AnalysisErrorOptions,
+  options?: Omit<AnalysisErrorOptions, "limit">,
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -236,8 +237,6 @@ export const reattributedResourceConstraint = (
     {
       ...options,
       ...resourceConstraintRecovery(error),
-      ...(error.limit === undefined ? {} : { limit: error.limit }),
-
       ...(error.related === undefined ? {} : { related: error.related }),
       ...(error.requestSent === undefined
         ? {}
@@ -324,7 +323,10 @@ export const occupiedHostCapacityConstraint = (
   operation: string,
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>>,
-  options: AnalysisErrorOptions & { readonly remediationAction: string },
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit?: undefined;
+    readonly remediationAction: string;
+  },
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -343,11 +345,11 @@ export const sessionSettingConstraint = (
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>> | null,
-  options: Omit<AnalysisErrorOptions, "limit"> &
-    ResourceConstraintRecovery & {
-      readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
-      readonly requestSent?: boolean;
-    },
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
+    readonly remediationAction?: never;
+    readonly requestSent?: boolean;
+  },
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -361,7 +363,7 @@ export const sessionSettingConstraint = (
 export const resourceConstraintRecovery = (
   error: AnalysisResourceConstraintError,
   text: (value: string) => string = (value) => value,
-): ResourceConstraintRecovery => {
+): ExclusiveLimitOrRemediation & ResourceConstraintRecovery => {
   const recovery = error.recovery;
   if (recovery.hostCapacity !== undefined)
     return {
@@ -374,30 +376,45 @@ export const resourceConstraintRecovery = (
       },
       retryable: false,
     };
-  return recovery.fixedAllowance !== undefined
-    ? {
-        fixedAllowance: {
-          ...recovery.fixedAllowance,
-          name: text(recovery.fixedAllowance.name),
-          ...(recovery.fixedAllowance.narrowing === undefined
+  const mapped =
+    recovery.fixedAllowance !== undefined
+      ? {
+          fixedAllowance: {
+            ...recovery.fixedAllowance,
+            name: text(recovery.fixedAllowance.name),
+            ...(recovery.fixedAllowance.narrowing === undefined
+              ? {}
+              : { narrowing: text(recovery.fixedAllowance.narrowing) }),
+          },
+          ...(recovery.retryable === undefined
             ? {}
-            : { narrowing: text(recovery.fixedAllowance.narrowing) }),
-        },
-        ...(recovery.retryable === undefined
-          ? {}
-          : { retryable: recovery.retryable }),
-      }
-    : {
-        ...(recovery.remediationAction === undefined
-          ? {}
-          : { remediationAction: text(recovery.remediationAction) }),
-        ...(recovery.measuredExhaustion === undefined
-          ? {}
-          : { measuredExhaustion: recovery.measuredExhaustion }),
-        ...(recovery.retryable === undefined
-          ? {}
-          : { retryable: recovery.retryable }),
-      };
+            : { retryable: recovery.retryable }),
+        }
+      : {
+          ...(recovery.remediationAction === undefined
+            ? {}
+            : { remediationAction: text(recovery.remediationAction) }),
+          ...(recovery.measuredExhaustion === undefined
+            ? {}
+            : { measuredExhaustion: recovery.measuredExhaustion }),
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        };
+  const limit = error.limit;
+  if (limit === undefined) return mapped;
+  if ("control_kind" in limit && limit.control_kind === "environment")
+    return { ...mapped, limit };
+  return {
+    limit,
+    ...("measuredExhaustion" in recovery &&
+    recovery.measuredExhaustion !== undefined
+      ? { measuredExhaustion: recovery.measuredExhaustion }
+      : {}),
+    ...(recovery.retryable === undefined
+      ? {}
+      : { retryable: recovery.retryable }),
+  };
 };
 
 /**
@@ -421,6 +438,7 @@ export type ResourceConstraintRecovery =
     }
   | {
       readonly hostCapacity: HostCapacityAdmission;
+      readonly limit?: undefined;
       readonly fixedAllowance?: never;
       readonly remediationAction?: never;
       readonly measuredExhaustion?: never;

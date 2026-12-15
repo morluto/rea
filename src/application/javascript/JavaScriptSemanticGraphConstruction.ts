@@ -269,15 +269,15 @@ export const addSemanticGraphRelation = (
 
 /** Aggregate examined omissions without retaining unbounded discarded identities. */
 export const recordSemanticUnknownOmission = (
-  state: SemanticGraphProjectionState,
+  omissions: Map<string, JavaScriptSemanticUnknownOmission>,
   omission: JavaScriptSemanticUnknownOmission,
 ): void => {
   const key = `${omission.family}:${omission.reason}`;
   const occurrences =
-    (state.unknownOmissions.get(key)?.occurrences ?? 0) + omission.occurrences;
+    (omissions.get(key)?.occurrences ?? 0) + omission.occurrences;
   if (!Number.isSafeInteger(occurrences))
     throw new RangeError("Semantic unknown omission count overflow");
-  state.unknownOmissions.set(key, { ...omission, occurrences });
+  omissions.set(key, { ...omission, occurrences });
 };
 
 /** Admit unknown provenance only while its independent retained capacity allows it. */
@@ -295,7 +295,7 @@ export const addSemanticGraphUnknown = (
     state.unknownCapacity !== null &&
     state.unknowns.size >= state.unknownCapacity
   ) {
-    recordSemanticUnknownOmission(state, {
+    recordSemanticUnknownOmission(state.unknownOmissions, {
       family: input.family,
       reason: input.reason,
       occurrences: 1,
@@ -351,14 +351,14 @@ export const prepareFittedSemanticUnknowns = (
     else existing.occurrences = total;
   }
   const retained: JavaScriptSemanticGraphUnknown[] = [];
-  const omissions: JavaScriptSemanticUnknownOmission[] = [];
+  const omissions = new Map<string, JavaScriptSemanticUnknownOmission>();
   const emissionCounts: Record<string, number> = {};
   for (const { unknown, occurrences } of eligible.values()) {
     if (retained.length < capacity) {
       retained.push(unknown);
       if (occurrences > 1) emissionCounts[unknown.unknown_id] = occurrences;
     } else {
-      omissions.push({
+      recordSemanticUnknownOmission(omissions, {
         family: unknown.family,
         reason: unknown.reason,
         occurrences,
@@ -367,7 +367,7 @@ export const prepareFittedSemanticUnknowns = (
   }
   return {
     retained,
-    omissions,
+    omissions: [...omissions.values()],
     emissionCounts,
     dropped: retained.length < eligible.size,
   };
