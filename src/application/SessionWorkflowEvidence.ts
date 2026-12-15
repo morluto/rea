@@ -97,7 +97,10 @@ export const executeSessionWorkflowEvidence = async (
   const executed = await executeComposedWorkflow(
     analysis,
     (observed) =>
-      new EnhancedTools(observed).executeValidated(call, signal, progress),
+      new EnhancedTools({
+        ...observed,
+        isOperationAvailable: admitted.isOperationAvailable,
+      }).executeValidated(call, signal, progress),
     composedLimitationBudget(name),
   );
   retainPartialWorkflowEvidence(executed, evidenceInput);
