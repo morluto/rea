@@ -52,8 +52,6 @@
 
 ### Fixes
 
-- Report AgentEnv guest-file admission as launch-derived host capacity, preserving heap restart recovery and change-first retry semantics. [#19497](https://github.com/morluto/rea/pull/19497). Thanks @mertkayacs.
-
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
 
 - Preserve captured binary stdout when a producer reuses its write buffer. [#19462](https://github.com/morluto/rea/pull/19462). Thanks @ShuaixinHuang.
@@ -101,6 +99,8 @@
 - Validate shared dynamic symbol names once, bound failed ELF placement attempts and retained relocations, and preserve unscanned-range uncertainty during firmware scans. [#17026](https://github.com/morluto/rea/pull/17026). Thanks @anant8140. Keep completed instruction findings on cancellation and report unread RELR tables. Reuse bounded dynamic-table recognition windows, preserve full-file string ranges in prefix scans, and observe cancellation after table jumps. Skip materializing counted-only tables and avoid copying recognition windows.
 
 - Tell callers to correct inaccurate AgentEnv guest-file size reports before retrying, with separate restart guidance when the Node heap limits a fetch. [#19363](https://github.com/morluto/rea/pull/19363). Thanks @mertkayacs.
+
+- Report AgentEnv guest-file admission as launch-derived host capacity, preserving heap restart recovery and change-first retry semantics. [#19497](https://github.com/morluto/rea/pull/19497). Thanks @mertkayacs.
 
 - Use supplied, packaged Swift helpers for macOS process and UI observation while preserving compiler fallback, explicit cache choices, cleanup and actionable helper-launch failures. [#19319](https://github.com/morluto/rea/pull/19319). Thanks @IanHollow.
 
