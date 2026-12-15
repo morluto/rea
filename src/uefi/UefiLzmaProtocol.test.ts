@@ -90,6 +90,7 @@ it("reports incomplete frames when disposed before the worker exit is observed",
   try {
     stream.push(Buffer.from([1]));
     const pending = reader.readExact(2, {
+      allowCleanEof: true,
       isClosed: () => false,
       onEof: () => reason,
     });
