@@ -24,8 +24,19 @@ import {
 } from "../domain/captures/packetFields.js";
 import {
   parseFieldDiscovery,
+  parseFieldGlossary,
+  selectFieldRecords,
   FIELD_RECORD_BUDGET,
+  type FieldGlossaryParseLimits,
 } from "./parseFieldDiscovery.js";
+import {
+  createFieldGlossaryCache,
+  pluginListDigest,
+  FIELD_GLOSSARY_CACHE_BUDGET,
+  FIELD_GLOSSARY_CACHE_MAX_RECORDS,
+  type FieldGlossaryCache,
+  type FieldGlossaryIdentity,
+} from "./fieldGlossaryCache.js";
 import {
   prlimitArgumentVector,
   readLinuxResourceLimits,
@@ -75,6 +86,7 @@ import {
   packetCaptureSchema,
 } from "../domain/captures/packetCapture.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import { runOwnedCommand } from "../process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import {
@@ -97,6 +109,7 @@ export const tsharkHostSupported = (platform: NodeJS.Platform): boolean =>
 /** Inspect selected capture files only, retaining cleanup ownership across failures. */
 export class TsharkCaptureProvider implements PacketCapturePort {
   readonly #resources: ArtifactAnalysisResources;
+  readonly #fieldGlossaryCache: FieldGlossaryCache;
   constructor(
     readonly environment: Readonly<NodeJS.ProcessEnv> = process.env,
     readonly launcher?: Launcher,
@@ -105,7 +118,13 @@ export class TsharkCaptureProvider implements PacketCapturePort {
     readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
     readonly readArtifact: typeof readStableArtifact = readStableArtifact,
     readonly readLimits: typeof readLinuxResourceLimits = readLinuxResourceLimits,
+    readonly fieldGlossaryCache: FieldGlossaryCache = createFieldGlossaryCache(),
+    readonly fieldGlossaryLimits: FieldGlossaryParseLimits = {
+      maxSourceBytes: FIELD_GLOSSARY_CACHE_BUDGET,
+      maxRecords: FIELD_GLOSSARY_CACHE_MAX_RECORDS,
+    },
   ) {
+    this.#fieldGlossaryCache = fieldGlossaryCache;
     this.#resources = createArtifactAnalysisResources(
       TSHARK_PROVIDER_IDENTITY.id,
       OPERATION,
@@ -137,8 +156,16 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       "inspect_packet_fields",
     );
   }
-  close(): Promise<void> {
-    return this.#resources.close();
+  async close(): Promise<void> {
+    this.#fieldGlossaryCache.clear();
+    try {
+      await this.#resources.close();
+    } finally {
+      // A dump in flight when close began can store after the first clear;
+      // the drain guarantees every store has landed before this runs, so the
+      // second clear leaves no retained glossary on a closed provider.
+      this.#fieldGlossaryCache.clear();
+    }
   }
   async #executeRequest(
     input: InspectPacketCaptureInput | InspectPacketFieldsInput,
@@ -182,13 +209,13 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       if (output?.ok === false) throw output.error;
       if (!tsharkHostSupported(this.platform))
         throw new Error(
-          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
+          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x or 5.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
         );
       const selection = selectWiresharkTool(this.environment, "tshark");
       const configured = locateWiresharkTool(selection, this.environment);
       if (configured === undefined)
         throw new Error(
-          `TShark 4.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
+          `TShark 4.x or 5.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
         );
       const selectedCommand = await selectArtifactCommandPath(
         configured,
@@ -315,9 +342,13 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       const version = await execute(["--version"]);
       if (parseWiresharkVersion(version.stdout.text, "tshark") === null)
         throw new Error(
-          "Expected TShark 4.x; inspect the selected installation.",
+          "Expected TShark 4.x or 5.x; inspect the selected installation.",
         );
-      const metadata = (args: readonly string[], diagnostics: string) => ({
+      const metadata = (
+        args: readonly string[],
+        diagnostics: string,
+        pluginsDiagnostics?: string,
+      ) => ({
         diagnostics,
         tool: {
           configured_path: configured,
@@ -326,6 +357,11 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           sha256: tool.sha256,
           version_banner: version.stdout.text,
           version_diagnostics: version.stderr.text,
+          // The plugin probe runs on every field-discovery request, cache
+          // hit or not; its warnings are retained like the version probe's.
+          ...(pluginsDiagnostics === undefined
+            ? {}
+            : { plugins_diagnostics: pluginsDiagnostics }),
           arguments: [...args],
         },
         resource_limiter: {
@@ -340,11 +376,55 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       if (!("path" in input)) {
         phase = "producer";
         const args = ["-G", "fields"];
-        const output = await execute(args);
+        // The glossary depends only on the selected installation, never on
+        // capture traffic, so a parsed glossary is reused across pages until
+        // the tool identity changes. The version probe still runs every
+        // request: it validates the 4.x requirement and keys the cache. The
+        // installed plugin list is probed the same way — plugins can add,
+        // remove, or rename registrations without changing the executable or
+        // its version banner — and its digest joins the cache identity, so a
+        // plugin change mid-session re-dumps instead of serving stale fields.
+        const plugins = await execute(["-G", "plugins"]);
+        const glossaryIdentity: FieldGlossaryIdentity = {
+          path: command,
+          sha256: tool.sha256,
+          versionBanner: version.stdout.text,
+          pluginsDigest: pluginListDigest(plugins.stdout.text),
+        };
+        const cachedGlossary =
+          this.#fieldGlossaryCache.lookup(glossaryIdentity);
+        let selection: ReturnType<typeof selectFieldRecords>;
+        let fieldsDiagnostics: string;
+        if (cachedGlossary !== undefined) {
+          selection = selectFieldRecords(cachedGlossary, input);
+          fieldsDiagnostics = "";
+        } else {
+          const output = await execute(args);
+          try {
+            const records = parseFieldGlossary(
+              output.stdout.text,
+              this.fieldGlossaryLimits,
+            );
+            // Cache only dumps whose diagnostics an equivalent request can omit.
+            if (output.stderr.text === "")
+              this.#fieldGlossaryCache.store(glossaryIdentity, records);
+            selection = selectFieldRecords(records, input);
+          } catch (cause) {
+            // The only limit failure this parse can raise is the retention
+            // cap; malformed and empty glossaries are plain errors and
+            // propagate as producer failures.
+            if (!(cause instanceof ParseFailureError) || cause.kind !== "limit")
+              throw cause;
+            // Oversized glossary: answer this page from a single-pass
+            // selection that allocates only the page, and retain nothing.
+            selection = parseFieldDiscovery(output.stdout.text, input);
+          }
+          fieldsDiagnostics = output.stderr.text;
+        }
         const report = packetFieldsCatalogSchema.parse({
           selection: input,
-          ...parseFieldDiscovery(output.stdout.text, input),
-          ...metadata(args, output.stderr.text),
+          ...selection,
+          ...metadata(args, fieldsDiagnostics, plugins.stderr.text),
           limits: {
             ...limits,
             ...effectiveLimits,
@@ -357,7 +437,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
             subject: { path: command, sha256: tool.sha256, format: "file" },
             limitations: [
               "Protocol and field registrations describe the selected installation, not traffic observed in a capture. Duplicate abbreviations remain distinct producer records with source line numbers.",
-              "Each request probes again without caching. The private empty personal profile does not fingerprint or isolate installed libraries, global configuration or plugins; they remain trusted.",
+              "Glossary dumps with empty stderr can be cached in memory for the selected TShark identity (path, digest, version banner, installed plugin list) and reused across pages until the tool or its plugins change; closing the provider drops the snapshot. The private empty personal profile does not isolate installed libraries, global configuration or plugins; their contents remain trusted and are not fully fingerprinted.",
               "No capture file, interface or device is opened. Resource ceilings do not constitute an OS sandbox. Selected producer output budget is reported in limits.output_bytes and can be changed with producer_limits.output_bytes. Selected record representation remains independently capped at 8 MiB before expansion.",
             ],
           }),
@@ -495,7 +575,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         observedOutput: capturedOutput,
         configurationHelp: toolSetupRemediation(
           "tshark",
-          "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
+          "On Linux, supply TShark 4.x or 5.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
         ),
       });
       result = err(classifyProviderFailure(cause, dialect));

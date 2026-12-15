@@ -1,3 +1,4 @@
+import { hex32Literal as hex32 } from "../hex32Literal.js";
 import { setImmediate } from "node:timers/promises";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { BinaryReader, readUint32At } from "../binaryContainer.js";
@@ -30,8 +31,6 @@ import {
   type RawBlobIndex,
 } from "./espNvsItemDecoder.js";
 import { reassembleNvsV2Blobs } from "./espNvsBlobReassembly.js";
-
-const hex32 = (value: number): string => `0x${(value >>> 0).toString(16)}`;
 
 /** ESP-IDF `Page::PageState` values; see `nvs_constants.h`. */
 const PAGE_STATES: ReadonlyMap<number, EspNvsPageState> = new Map([

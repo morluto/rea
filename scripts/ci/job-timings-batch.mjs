@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { validateRepository } from "./github-api.mjs";
+import { parseGitHubTimestamp, validateRepository } from "./github-api.mjs";
 import { collectJobTimings } from "./job-timings.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -30,7 +30,8 @@ export async function collectJobTimingsBatch({
 } = {}) {
   const identity = validateRepository(repository);
   const started = now();
-  const cutoff = new Date(started - LOOKBACK_MS).toISOString();
+  const cutoffMs = started - LOOKBACK_MS;
+  const cutoff = new Date(cutoffMs).toISOString();
   const manifest = {
     schemaVersion: 1,
     observedAt,
@@ -86,29 +87,42 @@ export async function collectJobTimingsBatch({
         MAX_RUNS_PER_WORKFLOW,
       )) {
         if (
-          run.status !== "completed" ||
+          run?.status !== "completed" ||
           !Number.isSafeInteger(run.id) ||
-          !Number.isSafeInteger(run.run_attempt)
+          run.id <= 0 ||
+          !Number.isSafeInteger(run.run_attempt) ||
+          run.run_attempt <= 0
         ) {
           manifest.errors.push({
             scope: `workflow:${workflow.name}`,
-            runId: run.id ?? null,
+            runId: run?.id ?? null,
             message:
               "Run record missing completed status, numeric id, or numeric latest attempt.",
           });
           continue;
         }
-        if (run.created_at && Date.parse(run.created_at) < Date.parse(cutoff))
+        const createdAtMs = parseGitHubTimestamp(run.created_at);
+        if (!Number.isFinite(createdAtMs)) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            message: "Run record has an invalid creation timestamp.",
+          });
           continue;
+        }
+        if (createdAtMs < cutoffMs) continue;
         selected.push({
-          id: run.id,
-          runAttempt: run.run_attempt,
-          workflow: workflow.name,
-          event: typeof run.event === "string" ? run.event : null,
-          headBranch:
-            typeof run.head_branch === "string" ? run.head_branch : null,
-          conclusion: run.conclusion ?? null,
-          createdAt: run.created_at ?? null,
+          createdAtMs,
+          run: {
+            id: run.id,
+            runAttempt: run.run_attempt,
+            workflow: workflow.name,
+            event: typeof run.event === "string" ? run.event : null,
+            headBranch:
+              typeof run.head_branch === "string" ? run.head_branch : null,
+            conclusion: run.conclusion ?? null,
+            createdAt: run.created_at,
+          },
         });
       }
     } catch (cause) {
@@ -119,13 +133,9 @@ export async function collectJobTimingsBatch({
     }
   }
 
-  selected.sort(
-    (left, right) =>
-      (Date.parse(right.createdAt ?? "") || 0) -
-      (Date.parse(left.createdAt ?? "") || 0),
-  );
+  selected.sort((left, right) => right.createdAtMs - left.createdAtMs);
   manifest.coverage.selectedRuns = selected.length;
-  for (const run of selected) {
+  for (const { run } of selected) {
     if (budgetExpired()) {
       manifest.truncation.push(
         "Time budget reached before all selected runs were collected.",

@@ -19,6 +19,7 @@ import {
   elfUnwindFixture,
   elfUnwindSectionlessFixture,
 } from "./ElfUnwindTables.fixture.js";
+import { elfSectionTableFixture } from "./ElfSectionTable.fixture.js";
 import type { ByteSource } from "../../domain/byteSource.js";
 import { bufferByteSource } from "../../domain/byteSource.js";
 
@@ -1143,6 +1144,75 @@ it("skips an FDE with a raw zero initial location as a discarded entry", async (
   expect(report.limitations).toContain(
     "1 FDE has a zero initial location and was skipped as a discarded entry.",
   );
+});
+
+it("skips relocatable-object FDEs whose initial locations are unrelocated", async () => {
+  // An i386 ET_REL FDE stores the implicit R_386_PC32 addend in its pcrel
+  // sdata4 initial location: 0x30 for a function at .text+0x30 (S + A, as
+  // llvm-dwarfdump --eh-frame reports pc=00000030...00000040), or zero for
+  // one at .text+0, the value a RELA object stores for every FDE. Adding the
+  // field's own offset 0x20 (P + A) names no function.
+  const relocatable = (addend: number): Buffer => {
+    const cie = Buffer.from([
+      0x14, 0, 0, 0, 0, 0, 0, 0, 1, 0x7a, 0x52, 0, 1, 0x7c, 8, 1, 0x1b, 0x0c, 4,
+      4, 0x88, 1, 0, 0,
+    ]);
+    const fde = Buffer.from([
+      0x10, 0, 0, 0, 0x1c, 0, 0, 0, 0, 0, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0,
+    ]);
+    fde.writeUInt32LE(addend, 8); // the initial location
+    const symtab = Buffer.alloc(32);
+    symtab.writeUInt8(0x03, 16 + 12); // STB_LOCAL, STT_SECTION
+    symtab.writeUInt16LE(1, 16 + 14); // .text
+    const rel = Buffer.alloc(8);
+    rel.writeUInt32LE(cie.length + 8, 0); // the FDE initial-location field
+    rel.writeUInt32LE((1 << 8) | 2, 4); // symbol 1, R_386_PC32
+    const bytes = elfSectionTableFixture(
+      [
+        { name: ".text", type: 1, flags: 6, align: 16, body: Buffer.alloc(64) },
+        {
+          name: ".eh_frame",
+          type: 1,
+          flags: 2,
+          align: 4,
+          body: Buffer.concat([cie, fde, Buffer.alloc(4)]),
+        },
+        { name: ".rel.eh_frame", type: 9, align: 4, body: rel },
+        { name: ".symtab", type: 2, align: 4, body: symtab },
+        { name: ".strtab", type: 3, body: Buffer.alloc(1) },
+      ],
+      { bits: 32, little: true, type: 1, machine: 3 },
+    );
+    // sh_link, sh_info and sh_entsize of .rel.eh_frame (3) and .symtab (4).
+    for (const [index, link, info, entrySize] of [
+      [3, 4, 2, 8],
+      [4, 5, 2, 16],
+    ] as const) {
+      bytes.writeUInt32LE(link, 52 + index * 40 + 24);
+      bytes.writeUInt32LE(info, 52 + index * 40 + 28);
+      bytes.writeUInt32LE(entrySize, 52 + index * 40 + 36);
+    }
+    return bytes;
+  };
+  for (const addend of [0x30, 0]) {
+    const report = await parse(relocatable(addend));
+    expect(report.type_name).toBe("relocatable");
+    expect(report.ranges).toEqual([]);
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      total_ranges: 0,
+      examined_records: 2,
+    });
+    expect(report.limitations).toContain(
+      "1 FDE in this relocatable object has an unrelocated initial location; its function start is unknown and it was skipped.",
+    );
+  }
+  // A linked image stores resolved values, so the same bytes name P + A.
+  const linked = relocatable(0x30);
+  linked.writeUInt16LE(3, 16); // ET_DYN
+  expect((await parse(linked)).ranges).toMatchObject([
+    { start: "0x50", end: "0x60" },
+  ]);
 });
 
 it("does not claim PT_GNU_EH_FRAME was ignored when it supplied the header", async () => {

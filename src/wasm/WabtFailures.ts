@@ -225,7 +225,10 @@ export const wabtFailureDialect = (
             max_tool_bytes: limits.toolBytes,
           },
           {
-            ...details,
+            ...(() => {
+              const { limit: _ignored, ...rest } = details;
+              return rest;
+            })(),
             cause: unknownCause,
             ...observed,
             retryable: false,
@@ -295,8 +298,12 @@ export const wabtFailureDialect = (
             path,
             description: "WebAssembly input",
             field: execution?.inputField ?? ["path"],
-            fileSize: (limit, details) =>
-              new AnalysisResourceConstraintError(
+            fileSize: (limit, { limit: _ignored, ...details }) => {
+              const inputLimit = byteBudgetLimit(
+                "max_input_bytes",
+                limits.inputBytes,
+              ).limit;
+              return new AnalysisResourceConstraintError(
                 OPERATION,
                 "file-size",
                 limit.message,
@@ -304,13 +311,17 @@ export const wabtFailureDialect = (
                 {
                   ...details,
                   retryable: false,
-                  remediationAction: byteBudgetRecovery(
-                    "max_input_bytes",
-                    limits.inputBytes,
-                  ),
-                  ...byteBudgetLimit("max_input_bytes", limits.inputBytes),
+                  ...(inputLimit !== undefined
+                    ? { limit: inputLimit }
+                    : {
+                        remediationAction: byteBudgetRecovery(
+                          "max_input_bytes",
+                          limits.inputBytes,
+                        ),
+                      }),
                 },
-              ),
+              );
+            },
           },
         }
       : {}),
