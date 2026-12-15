@@ -1,10 +1,12 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import { requireMcpOutput } from "./mcp-verifier-results.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { browserScenarioCaptureSchema } from "../../dist/domain/browserScenarioCapture.js";
@@ -74,6 +76,8 @@ export async function verifyBrowserNetworkEvidence(
       [
         entrypoint,
         "capture-browser-scenario",
+        "--detail",
+        "complete",
         JSON.stringify(scenario),
         "--json",
       ],
@@ -103,17 +107,15 @@ export async function verifyBrowserNetworkEvidence(
       () => assertBrowserNetworkEvidence(swapped, site.origin),
       /associated with a different same-URL request/,
     );
-    transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
-      env,
-      stderr: "pipe",
-    });
-    client = new Client({ name: "network-real-e2e", version: "1" });
+    transport = browserVerifierMcpTransport(entrypoint, env);
+    client = browserVerifierMcpClient("network-real-e2e");
     let mcpProof;
     await client.connect(transport);
     const result = await client.callTool(
-      { name: "capture_browser_scenario", arguments: scenario },
+      {
+        name: "capture_browser_scenario",
+        arguments: { ...scenario, detail: "complete" },
+      },
       { timeout: 60_000 },
     );
     assert.notEqual(result.isError, true, JSON.stringify(result));
@@ -131,7 +133,10 @@ export async function verifyBrowserNetworkEvidence(
         browser: { mode: "connect", ...attachment },
       });
       const connected = await client.callTool(
-        { name: "capture_browser_scenario", arguments: connectedScenario },
+        {
+          name: "capture_browser_scenario",
+          arguments: { ...connectedScenario, detail: "complete" },
+        },
         { timeout: 60_000 },
       );
       assert.notEqual(connected.isError, true, JSON.stringify(connected));

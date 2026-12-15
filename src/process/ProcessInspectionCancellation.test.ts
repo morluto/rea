@@ -1,33 +1,18 @@
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import {
-  isProcessOwnershipInspectionCancellation,
   ProcessOwnershipInspectionCancelled,
+  waitForProcessOwnershipInspection,
 } from "./ProcessInspectionCancellation.js";
 import { systemProcessOwnershipHost } from "./ProcessOwnershipObservation.js";
 import { spawnOwnedProviderProcess } from "./ProviderProcess.js";
 
-it("does not turn a physical OS read failure into inspection cancellation when reused as the abort reason", async () => {
-  const root = await mkdtemp(join(tmpdir(), "rea-inspection-origin-"));
-  try {
-    const failure = await readFile(join(root, "missing")).catch(
-      (cause: unknown) => cause,
-    );
-    expect(failure).toMatchObject({ code: "ENOENT" });
-    const controller = new AbortController();
-    controller.abort(failure);
-    expect(isProcessOwnershipInspectionCancellation(failure)).toBe(false);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 it("wraps an opaque non-cancellation analysis error at already-aborted spawn admission without launching", async () => {
-  const root = await mkdtemp(join(tmpdir(), "rea-inspection-admission-"));
+  const root = await createTestTempDirectory("rea-inspection-admission-");
   const marker = join(root, "launched");
   const prepare = vi
     .spyOn(systemProcessOwnershipHost, "prepare")
@@ -59,6 +44,19 @@ it("wraps an opaque non-cancellation analysis error at already-aborted spawn adm
     await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     prepare.mockRestore();
-    await rm(root, { recursive: true, force: true });
   }
+});
+
+it("cancels an active inspection backoff on a shared signal", async () => {
+  const caller = new AbortController();
+  const reason = new Error("cancelled");
+  caller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const pending = waitForProcessOwnershipInspection(10, caller.signal);
+  caller.abort(reason);
+  await expect(pending).rejects.toMatchObject({
+    _tag: "ProcessOwnershipInspectionCancelled",
+    reason,
+  });
 });

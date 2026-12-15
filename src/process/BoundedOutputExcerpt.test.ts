@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { BoundedOutputExcerpt } from "./BoundedOutputExcerpt.js";
 
@@ -93,4 +93,87 @@ describe("bounded output excerpts", () => {
     );
     expect(excerpt.text).toBe("�A … [output omitted] … B�");
   });
+});
+
+describe("bounded output ring buffer", () => {
+  it.each([
+    [19, "🙂0_1__2 … [output omitted] … 8_🙂119"],
+    [13, "🙂0_1 … [output omitted] … 119"],
+  ])(
+    "retains complete head and tail characters after wrapping the %i byte buffer",
+    (limit, expected) => {
+      const excerpt = new BoundedOutputExcerpt(limit);
+      for (let index = 0; index < 120; index += 1)
+        excerpt.append(
+          Buffer.from(index % 7 === 0 ? `🙂${index}` : `_${index}_`),
+        );
+      expect(excerpt.truncated).toBe(true);
+      expect(excerpt.text).toBe(expected);
+    },
+  );
+
+  it("handles zero budget and oversized tail replacement after partial writes", () => {
+    const empty = new BoundedOutputExcerpt(0);
+    empty.append(Buffer.from("abcdef"));
+    expect(empty.truncated).toBe(true);
+    expect(empty.text).toBe(" … [output omitted] … ");
+
+    const replaced = new BoundedOutputExcerpt(10);
+    replaced.append(Buffer.from("1234567"));
+    replaced.append(Buffer.from("ABCDEFGHIJK"));
+    expect(replaced.truncated).toBe(true);
+    expect(replaced.text).toBe("12345 … [output omitted] … GHIJK");
+  });
+});
+
+it.each([
+  { bytes: [0x41, 0x80, 0x80, 0x80], tail: "���" },
+  { bytes: [0xed, 0xa0, 0x80, 0x42], tail: "��B" },
+  { bytes: [0xc2, 0x80, 0x80, 0x42], tail: "�B" },
+  { bytes: [0xf0, 0x90, 0x80, 0x80], tail: "" },
+  { bytes: [0xf0, 0x90, 0x80, 0x42], tail: "��B" },
+])("preserves malformed bytes at the tail cut in $bytes", ({ bytes, tail }) => {
+  const input = Buffer.concat([Buffer.from("abcdefghijk"), Buffer.from(bytes)]);
+  for (let size = 1; size <= input.length; size++) {
+    const excerpt = new BoundedOutputExcerpt(6);
+    for (let i = 0; i < input.length; i += size)
+      excerpt.append(input.subarray(i, i + size));
+    expect(excerpt.text).toBe(`abc … [output omitted] … ${tail}`);
+  }
+});
+
+it("recognizes a character spanning both cuts", () => {
+  const excerpt = new BoundedOutputExcerpt(2);
+  excerpt.append(Buffer.from("🙂"));
+  expect(excerpt.text).toBe(" … [output omitted] … ");
+});
+
+it("preserves earlier bytes across head growth and reused input chunks", () => {
+  const sample = new BoundedOutputExcerpt(20);
+  const byte = Buffer.alloc(1);
+  let expected = "";
+  for (const char of "abcdefghij") {
+    byte.write(char);
+    sample.append(byte);
+    expected += char;
+    expect(sample.text).toBe(expected);
+  }
+});
+
+it("grows head storage geometrically across one-byte writes", () => {
+  const count = 1024;
+  const sample = new BoundedOutputExcerpt(count * 2);
+  const byte = Buffer.from("x");
+  const copies = vi.spyOn(Buffer, "from");
+  const allocations = vi.spyOn(Buffer, "allocUnsafe");
+  let growth: number;
+  try {
+    for (let i = 0; i < count; i++) sample.append(byte);
+    growth = copies.mock.calls.length + allocations.mock.calls.length;
+  } finally {
+    allocations.mockRestore();
+    copies.mockRestore();
+  }
+  expect(growth).toBeLessThanOrEqual(1 + Math.log2(count));
+  expect(sample.text).toBe("x".repeat(count));
 });

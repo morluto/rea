@@ -7,6 +7,8 @@ import {
 } from "../localPath.js";
 import { canonicalBase64Schema } from "../stringPatterns.js";
 import type { MachoSliceArchitecture } from "../apple/machoTargetSelection.js";
+import type { AnalysisParameterLimit } from "../analysisSettings.js";
+import { maxStructureBytesSchema } from "../native/nativeStructureBudget.js";
 import { firstDeclaringTypeCycle } from "./il2cppDeclaringTypes.js";
 
 /** The public `binary_architecture` values, in the native reader's spelling. */
@@ -24,6 +26,94 @@ export const IL2CPP_SLICE_SELECTORS = {
   MachoSliceArchitecture
 >;
 export type Il2cppBinaryArchitecture = keyof typeof IL2CPP_SLICE_SELECTORS;
+
+/**
+ * Estimated representation bytes admitted for an ELF binary's virtual pointer
+ * index when `max_native_index_bytes` is omitted. The index reserves a fixed
+ * logical charge per distinct relocated address, so this default admits
+ * 524,288 addresses. It is an REA admission policy, not a format limit.
+ */
+export const DEFAULT_IL2CPP_NATIVE_INDEX_BYTES = 1024 * 1024 * 1024;
+export const DEFAULT_IL2CPP_FILE_BYTES = 256 * 1024 * 1024;
+export const DEFAULT_IL2CPP_OUTPUT_BYTES = 64 * 1024 * 1024;
+export const DEFAULT_IL2CPP_BINARY_BYTES = 1024 * 1024 * 1024;
+export const DEFAULT_IL2CPP_NATIVE_TYPE_TEXT_BYTES = 64 * 1024 * 1024;
+export const DEFAULT_IL2CPP_NATIVE_CANDIDATES = 65_536;
+export const DEFAULT_IL2CPP_MODULE_ARRAY_CANDIDATES = 64;
+
+/** Per-call resource budgets owned by `inspect_il2cpp_metadata`. */
+const IL2CPP_METADATA_BUDGETS = {
+  max_file_bytes: {
+    minimum: 1,
+    maximum: DEFAULT_IL2CPP_FILE_BYTES,
+    default_value: DEFAULT_IL2CPP_FILE_BYTES,
+    unit: "bytes",
+  },
+  max_output_bytes: {
+    minimum: 1,
+    maximum: DEFAULT_IL2CPP_OUTPUT_BYTES,
+    default_value: DEFAULT_IL2CPP_OUTPUT_BYTES,
+    unit: "bytes",
+  },
+  max_binary_bytes: {
+    minimum: 1,
+    maximum: DEFAULT_IL2CPP_BINARY_BYTES,
+    default_value: DEFAULT_IL2CPP_BINARY_BYTES,
+    unit: "bytes",
+  },
+  max_native_type_text_bytes: {
+    minimum: 1,
+    maximum: DEFAULT_IL2CPP_NATIVE_TYPE_TEXT_BYTES,
+    default_value: DEFAULT_IL2CPP_NATIVE_TYPE_TEXT_BYTES,
+    unit: "bytes",
+  },
+  max_native_candidates: {
+    minimum: 1,
+    maximum: DEFAULT_IL2CPP_NATIVE_CANDIDATES,
+    default_value: DEFAULT_IL2CPP_NATIVE_CANDIDATES,
+    unit: "count",
+  },
+  max_module_array_candidates: {
+    minimum: 1,
+    maximum: 4_096,
+    default_value: DEFAULT_IL2CPP_MODULE_ARRAY_CANDIDATES,
+    unit: "count",
+  },
+} as const;
+
+type Il2cppMetadataBudgetParameter = keyof typeof IL2CPP_METADATA_BUDGETS;
+
+export const il2cppBudgetLimit = (
+  parameter: Il2cppMetadataBudgetParameter,
+  effectiveValue: number,
+  requiredValue?: number,
+): AnalysisParameterLimit => ({
+  control_kind: "parameter",
+  parameter,
+  effective_value: effectiveValue,
+  ...IL2CPP_METADATA_BUDGETS[parameter],
+  applies_at: "next_call",
+  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
+});
+
+/**
+ * The per-call control that bounded the ELF virtual pointer index, named by
+ * its contract field; each adapter names the option that sets it. The
+ * accounting is exact safe-integer arithmetic, so the control has no smaller
+ * maximum; host heap remains an independent constraint.
+ */
+export const il2cppNativeIndexLimit = (
+  effectiveBytes: number,
+): AnalysisParameterLimit => ({
+  control_kind: "parameter",
+  parameter: "max_native_index_bytes",
+  effective_value: effectiveBytes,
+  unit: "bytes",
+  minimum: 1,
+  maximum: Number.MAX_SAFE_INTEGER,
+  default_value: DEFAULT_IL2CPP_NATIVE_INDEX_BYTES,
+  applies_at: "next_call",
+});
 
 /** Unsigned little-endian signature observed at file offset zero. */
 export const IL2CPP_METADATA_MAGIC = 0xfab11baf;
@@ -63,13 +153,17 @@ export const IL2CPP_METADATA_SECTION_NAMES = [
   "exportedTypeDefinitions",
 ] as const;
 
-/** Version 27 names for the four custom-attribute and indirect-call sections. */
-export const IL2CPP_METADATA_V27_SECTION_NAMES = [
-  ...IL2CPP_METADATA_SECTION_NAMES.slice(0, 24),
+const LEGACY_ATTRIBUTE_AND_CALL_SECTIONS = [
   "attributesInfo",
   "attributeTypes",
   "unresolvedVirtualCallParameterTypes",
   "unresolvedVirtualCallParameterRanges",
+] as const;
+
+/** Version 27 names for the four custom-attribute and indirect-call sections. */
+export const IL2CPP_METADATA_V27_SECTION_NAMES = [
+  ...IL2CPP_METADATA_SECTION_NAMES.slice(0, 24),
+  ...LEGACY_ATTRIBUTE_AND_CALL_SECTIONS,
   ...IL2CPP_METADATA_SECTION_NAMES.slice(28),
 ] as const;
 
@@ -80,10 +174,7 @@ export const IL2CPP_METADATA_V24_SECTION_NAMES = [
   "metadataUsagePairs",
   "fieldRefs",
   "referencedAssemblies",
-  "attributesInfo",
-  "attributeTypes",
-  "unresolvedVirtualCallParameterTypes",
-  "unresolvedVirtualCallParameterRanges",
+  ...LEGACY_ATTRIBUTE_AND_CALL_SECTIONS,
   "windowsRuntimeTypeNames",
   "exportedTypeDefinitions",
 ] as const;
@@ -135,6 +226,71 @@ export const inspectIl2cppMetadataInputSchema = requirePresence(
       .describe(
         "Also link generic method instances (genericMethodTable rows) to code addresses with Il2CppDumper-style Type<Args>$$Method<Args> names; needs binary_path",
       ),
+    max_file_bytes: z
+      .number()
+      .int()
+      .min(IL2CPP_METADATA_BUDGETS.max_file_bytes.minimum)
+      .max(IL2CPP_METADATA_BUDGETS.max_file_bytes.maximum)
+      .optional()
+      .describe(
+        `Maximum bytes read from global-metadata.dat (default ${String(DEFAULT_IL2CPP_FILE_BYTES)}, up to ${String(IL2CPP_METADATA_BUDGETS.max_file_bytes.maximum)})`,
+      ),
+    max_output_bytes: z
+      .number()
+      .int()
+      .min(IL2CPP_METADATA_BUDGETS.max_output_bytes.minimum)
+      .max(IL2CPP_METADATA_BUDGETS.max_output_bytes.maximum)
+      .optional()
+      .describe(
+        `Maximum encoded UTF-8 bytes admitted for the retained complete IL2CPP metadata report (default ${String(DEFAULT_IL2CPP_OUTPUT_BYTES)}, up to ${String(IL2CPP_METADATA_BUDGETS.max_output_bytes.maximum)})`,
+      ),
+    max_binary_bytes: z
+      .number()
+      .int()
+      .min(IL2CPP_METADATA_BUDGETS.max_binary_bytes.minimum)
+      .max(IL2CPP_METADATA_BUDGETS.max_binary_bytes.maximum)
+      .optional()
+      .describe(
+        `Maximum bytes read from binary_path (default ${String(DEFAULT_IL2CPP_BINARY_BYTES)}, up to ${String(IL2CPP_METADATA_BUDGETS.max_binary_bytes.maximum)}); needs binary_path`,
+      ),
+    max_structure_bytes: maxStructureBytesSchema.describe(
+      "Maximum bytes of one native header, section or load-command table decoded from binary_path, and of its decoded section names (default 16 MiB); needs binary_path",
+    ),
+    max_native_index_bytes: z
+      .int()
+      .positive()
+      .max(Number.MAX_SAFE_INTEGER)
+      .optional()
+      .describe(
+        `Estimated bytes admitted for an ELF binary_path's relocated-pointer index, charged per distinct relocated address; omitted means ${String(DEFAULT_IL2CPP_NATIVE_INDEX_BYTES)} (1 GiB). Raise it on the next call when linking stops at this allowance; no restart. Host memory and the binary file allowance stay independent. Needs binary_path`,
+      ),
+    max_native_type_text_bytes: z
+      .number()
+      .int()
+      .min(IL2CPP_METADATA_BUDGETS.max_native_type_text_bytes.minimum)
+      .max(IL2CPP_METADATA_BUDGETS.max_native_type_text_bytes.maximum)
+      .optional()
+      .describe(
+        `Maximum UTF-8 bytes retained in the native type-name rendering cache workspace (default ${String(DEFAULT_IL2CPP_NATIVE_TYPE_TEXT_BYTES)}, up to ${String(IL2CPP_METADATA_BUDGETS.max_native_type_text_bytes.maximum)}); needs binary_path`,
+      ),
+    max_native_candidates: z
+      .number()
+      .int()
+      .min(IL2CPP_METADATA_BUDGETS.max_native_candidates.minimum)
+      .max(IL2CPP_METADATA_BUDGETS.max_native_candidates.maximum)
+      .optional()
+      .describe(
+        `Maximum entries retained in the native module-name trie and name-address index (default ${String(DEFAULT_IL2CPP_NATIVE_CANDIDATES)}, up to ${String(IL2CPP_METADATA_BUDGETS.max_native_candidates.maximum)}); needs binary_path`,
+      ),
+    max_module_array_candidates: z
+      .number()
+      .int()
+      .min(IL2CPP_METADATA_BUDGETS.max_module_array_candidates.minimum)
+      .max(IL2CPP_METADATA_BUDGETS.max_module_array_candidates.maximum)
+      .optional()
+      .describe(
+        `Maximum candidate module pointer arrays retained during the executable-reference fallback search (default ${String(DEFAULT_IL2CPP_MODULE_ARRAY_CANDIDATES)}, up to ${String(IL2CPP_METADATA_BUDGETS.max_module_array_candidates.maximum)}); needs binary_path`,
+      ),
   }),
   [
     {
@@ -148,6 +304,41 @@ export const inspectIl2cppMetadataInputSchema = requirePresence(
       requires: "binary_path",
       message: "generic_instances links generic methods in binary_path.",
     },
+    {
+      when: "max_binary_bytes",
+      requires: "binary_path",
+      message: "max_binary_bytes bounds reading binary_path.",
+    },
+    {
+      when: "max_structure_bytes",
+      requires: "binary_path",
+      message:
+        "max_structure_bytes bounds decoding container tables of binary_path.",
+    },
+    {
+      when: "max_native_index_bytes",
+      requires: "binary_path",
+      message:
+        "max_native_index_bytes bounds the pointer index of binary_path.",
+    },
+    {
+      when: "max_native_type_text_bytes",
+      requires: "binary_path",
+      message:
+        "max_native_type_text_bytes bounds native type-name rendering from binary_path.",
+    },
+    {
+      when: "max_native_candidates",
+      requires: "binary_path",
+      message:
+        "max_native_candidates bounds module-name indexing of binary_path.",
+    },
+    {
+      when: "max_module_array_candidates",
+      requires: "binary_path",
+      message:
+        "max_module_array_candidates bounds module-array fallback search in binary_path.",
+    },
   ],
 );
 
@@ -158,10 +349,7 @@ export type IL2cppMetadataSectionName = z.infer<
 export const il2cppMetadataSectionSchema = z.strictObject({
   name: z.enum([
     ...IL2CPP_METADATA_SECTION_NAMES,
-    "attributesInfo",
-    "attributeTypes",
-    "unresolvedVirtualCallParameterTypes",
-    "unresolvedVirtualCallParameterRanges",
+    ...LEGACY_ATTRIBUTE_AND_CALL_SECTIONS,
     "metadataUsageLists",
     "metadataUsagePairs",
   ]),
@@ -438,26 +626,23 @@ const validateMetadataFacts = (
   report: z.infer<typeof il2cppMetadataParentObjectSchema>,
   context: z.RefinementCtx,
 ): void => {
+  const issue = (path: (string | number)[], message: string): void =>
+    context.addIssue({ code: "custom", path, message });
+
   const names = il2cppMetadataSectionNames(report.metadata_version);
   if (report.sections.length !== names.length)
-    context.addIssue({
-      code: "custom",
-      path: ["sections"],
-      message: `Version ${report.metadata_version} headers have ${names.length} sections.`,
-    });
+    issue(
+      ["sections"],
+      `Version ${report.metadata_version} headers have ${names.length} sections.`,
+    );
   report.sections.forEach((section, index) => {
     if (section.name !== names[index])
-      context.addIssue({
-        code: "custom",
-        path: ["sections", index, "name"],
-        message: "Sections must follow header order.",
-      });
+      issue(["sections", index, "name"], "Sections must follow header order.");
     if (section.offset + section.size > report.artifact.bytes)
-      context.addIssue({
-        code: "custom",
-        path: ["sections", index],
-        message: "Section range is outside the selected artifact.",
-      });
+      issue(
+        ["sections", index],
+        "Section range is outside the selected artifact.",
+      );
   });
   if (report.binary != null)
     for (const collection of [
@@ -470,47 +655,40 @@ const validateMetadataFacts = (
           row.type >= report.binary!.types_count ||
           (row.type === -1 && row.name !== null)
         )
-          context.addIssue({
-            code: "custom",
-            path: [collection, index],
-            message:
-              "Type reference is outside the linked type table or names an unavailable type.",
-          });
+          issue(
+            [collection, index],
+            "Type reference is outside the linked type table or names an unavailable type.",
+          );
       });
   report.binary?.code_gen_modules.forEach((row, index) => {
     if (row.image >= report.images.length)
-      context.addIssue({
-        code: "custom",
-        path: ["binary", "code_gen_modules", index, "image"],
-        message: "Code-generation module image is outside the retained images.",
-      });
+      issue(
+        ["binary", "code_gen_modules", index, "image"],
+        "Code-generation module image is outside the retained images.",
+      );
   });
   report.method_addresses?.forEach((row, index) => {
     if (codeRowContradicts(row, report.binary?.image_base))
-      context.addIssue({
-        code: "custom",
-        path: ["method_addresses", index],
-        message:
-          "Only a code row carries an address and RVA; both are then present.",
-      });
+      issue(
+        ["method_addresses", index],
+        "Only a code row carries an address and RVA; both are then present.",
+      );
   });
   report.types.forEach((row, index) => {
     if (row.declaring_type >= report.types.length)
-      context.addIssue({
-        code: "custom",
-        path: ["types", index, "declaring_type"],
-        message: "Enclosing type is outside the retained type definitions.",
-      });
+      issue(
+        ["types", index, "declaring_type"],
+        "Enclosing type is outside the retained type definitions.",
+      );
   });
   const cycleWalk = firstDeclaringTypeCycle(report.types);
   let cycle = cycleWalk.next();
   while (!cycle.done) cycle = cycleWalk.next();
   if (cycle.value !== null)
-    context.addIssue({
-      code: "custom",
-      path: ["types", cycle.value, "declaring_type"],
-      message: "Enclosing type relationships contain a cycle.",
-    });
+    issue(
+      ["types", cycle.value, "declaring_type"],
+      "Enclosing type relationships contain a cycle.",
+    );
   for (const collection of [
     "methods",
     "fields",
@@ -519,19 +697,17 @@ const validateMetadataFacts = (
   ] as const)
     report[collection]?.forEach((row, index) => {
       if (row.declaring_type >= report.types.length)
-        context.addIssue({
-          code: "custom",
-          path: [collection, index, "declaring_type"],
-          message: "Member owner is outside the retained type definitions.",
-        });
+        issue(
+          [collection, index, "declaring_type"],
+          "Member owner is outside the retained type definitions.",
+        );
     });
   report.parameters?.forEach((row, index) => {
     if (row.method >= report.methods.length)
-      context.addIssue({
-        code: "custom",
-        path: ["parameters", index, "method"],
-        message: "Parameter owner is outside the retained method definitions.",
-      });
+      issue(
+        ["parameters", index, "method"],
+        "Parameter owner is outside the retained method definitions.",
+      );
   });
   const linkedRows = {
     method_addresses: report.methods,
@@ -542,22 +718,20 @@ const validateMetadataFacts = (
   for (const collection of il2cppMetadataBinaryCollections) {
     const rows = report[collection];
     if ((report.binary === undefined) !== (rows === undefined)) {
-      context.addIssue({
-        code: "custom",
-        path: [collection],
-        message: `${collection} is retained exactly when the binary link field is.`,
-      });
+      issue(
+        [collection],
+        `${collection} is retained exactly when the binary link field is.`,
+      );
       continue;
     }
     const owners = linkedRows[collection];
     if (rows === undefined) continue;
     const expected = report.binary === null ? 0 : owners?.length;
     if (expected === undefined || rows.length !== expected)
-      context.addIssue({
-        code: "custom",
-        path: [collection],
-        message: `A linked binary needs one ${collection} row per metadata row; none without one.`,
-      });
+      issue(
+        [collection],
+        `A linked binary needs one ${collection} row per metadata row; none without one.`,
+      );
   }
   // Evidence retained before generic instances existed omits the collection.
   if (report.generic_method_instances !== undefined) {
@@ -568,12 +742,10 @@ const validateMetadataFacts = (
         report.generic_method_instances!.length !==
           generic.generic_method_table_count)
     )
-      context.addIssue({
-        code: "custom",
-        path: ["generic_method_instances"],
-        message:
-          "Generic method instances need one row per genericMethodTable entry and its registration facts; neither without the other.",
-      });
+      issue(
+        ["generic_method_instances"],
+        "Generic method instances need one row per genericMethodTable entry and its registration facts; neither without the other.",
+      );
     if (
       generic !== null &&
       [
@@ -585,18 +757,15 @@ const validateMetadataFacts = (
           (value === null) !== (generic.generic_method_table_count === 0),
       )
     )
-      context.addIssue({
-        code: "custom",
-        path: ["binary", "generic_methods"],
-        message:
-          "Only an empty genericMethodTable leaves the pointer field, pointer count and stride unselected; a nonempty one selects all three.",
-      });
+      issue(
+        ["binary", "generic_methods"],
+        "Only an empty genericMethodTable leaves the pointer field, pointer count and stride unselected; a nonempty one selects all three.",
+      );
   } else if (report.binary?.generic_methods != null)
-    context.addIssue({
-      code: "custom",
-      path: ["generic_method_instances"],
-      message: "Generic registration facts need their instance rows.",
-    });
+    issue(
+      ["generic_method_instances"],
+      "Generic registration facts need their instance rows.",
+    );
   // Exactly the rows an issue names are unknown, and only they lose a name.
   const issued = new Set(
     report.binary?.generic_methods?.issues.map((issue) => issue.row),
@@ -605,49 +774,40 @@ const validateMetadataFacts = (
   report.generic_method_instances?.forEach((row, index) => {
     unmatched.delete(index);
     if (codeRowContradicts(row, report.binary?.image_base))
-      context.addIssue({
-        code: "custom",
-        path: ["generic_method_instances", index],
-        message:
-          "Only a code row carries an address and RVA; both are then present.",
-      });
+      issue(
+        ["generic_method_instances", index],
+        "Only a code row carries an address and RVA; both are then present.",
+      );
     if (
       (row.state === "unknown") !== issued.has(index) ||
       (row.name === null && row.state !== "unknown")
     )
-      context.addIssue({
-        code: "custom",
-        path: ["generic_method_instances", index, "state"],
-        message:
-          "A row is unknown exactly when an issue names it, and only then may its name be null.",
-      });
+      issue(
+        ["generic_method_instances", index, "state"],
+        "A row is unknown exactly when an issue names it, and only then may its name be null.",
+      );
     if (
       row.name !== null &&
       (row.method === null ||
         row.method < 0 ||
         row.method >= report.methods.length)
     )
-      context.addIssue({
-        code: "custom",
-        path: ["generic_method_instances", index, "method"],
-        message:
-          "A named generic instance needs a definition inside the retained methods.",
-      });
+      issue(
+        ["generic_method_instances", index, "method"],
+        "A named generic instance needs a definition inside the retained methods.",
+      );
   });
   if (unmatched.size > 0)
-    context.addIssue({
-      code: "custom",
-      path: ["binary", "generic_methods", "issues"],
-      message: "Every generic method issue names an existing instance row.",
-    });
+    issue(
+      ["binary", "generic_methods", "issues"],
+      "Every generic method issue names an existing instance row.",
+    );
   report.string_literals?.forEach((row, index) => {
     if ((row.value === null) === (row.value_base64 === null))
-      context.addIssue({
-        code: "custom",
-        path: ["string_literals", index],
-        message:
-          "A literal must retain exactly one UTF-8 or byte-exact base64 representation.",
-      });
+      issue(
+        ["string_literals", index],
+        "A literal must retain exactly one UTF-8 or byte-exact base64 representation.",
+      );
   });
 };
 

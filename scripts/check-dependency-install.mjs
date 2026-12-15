@@ -1,8 +1,9 @@
+import { statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const REMEDIATION = "Run `npm ci`, then retry.";
+const REMEDIATION = "Run `npm ci --include=dev`, then retry.";
 
 const readJson = async (path) => JSON.parse(await readFile(path, "utf8"));
 
@@ -13,8 +14,8 @@ const directDependencies = (rootPackage) => ({
 
 const installedPackageKey = (name) => `node_modules/${name}`;
 
-/** Compare root direct dependencies with npm's hidden installed lockfile. */
-const dependencyInstallProblems = (rootLock, installedLock) => {
+/** Check required direct packages against npm's lockfiles and the installed tree. */
+const dependencyInstallProblems = (root, rootLock, installedLock) => {
   const rootPackage = rootLock.packages?.[""];
   if (rootPackage === undefined)
     return ["package-lock.json does not contain a root package entry"];
@@ -29,9 +30,25 @@ const dependencyInstallProblems = (rootLock, installedLock) => {
         return [`${name}: missing resolved version in package-lock.json`];
       if (actual === undefined)
         return [`${name}: missing from the installed dependency lockfile`];
-      return actual === expected
+      const lockedIntegrity = rootLock.packages[key].integrity;
+      const installedIntegrity = installedPackages[key].integrity;
+      if (
+        actual === expected &&
+        lockedIntegrity &&
+        installedIntegrity &&
+        lockedIntegrity !== installedIntegrity
+      )
+        return [
+          `${name}: installed archive integrity differs from package-lock.json`,
+        ];
+      if (actual !== expected)
+        return [`${name}: installed ${actual}, expected ${expected}`];
+      const manifest = statSync(resolve(root, key, "package.json"), {
+        throwIfNoEntry: false,
+      });
+      return manifest?.isFile()
         ? []
-        : [`${name}: installed ${actual}, expected ${expected}`];
+        : [`${name}: installed package.json is missing`];
     });
 };
 
@@ -42,7 +59,7 @@ const main = async () => {
       readJson(resolve(root, "package-lock.json")),
       readJson(resolve(root, "node_modules/.package-lock.json")),
     ]);
-    const problems = dependencyInstallProblems(rootLock, installedLock);
+    const problems = dependencyInstallProblems(root, rootLock, installedLock);
     if (problems.length === 0) return;
     process.stderr.write(
       `Direct dependency installation is stale:\n${problems.map((problem) => `- ${problem}`).join("\n")}\n${REMEDIATION}\n`,

@@ -2,11 +2,16 @@ import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
+import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  conditionValue,
+  stepConditionValue,
+} from "../../support/workflowSteps.js";
 
 const execFileAsync = promisify(execFile);
 const stepSchema = z.object({
@@ -45,6 +50,8 @@ async function readReleaseWorkflow() {
           secrets: z.record(z.string(), z.string()),
           with: z.record(z.string(), z.union([z.string(), z.boolean()])),
         }),
+        "authorize-npm": jobSchema,
+        "tag-release": jobSchema,
         publish: jobSchema,
         "verify-npm": jobSchema,
         rehearsal: jobSchema.extend({
@@ -63,6 +70,17 @@ async function readReleaseWorkflow() {
     );
 }
 
+const releaseStepCommand = (
+  workflow: Awaited<ReturnType<typeof readReleaseWorkflow>>,
+  name: string,
+): string =>
+  z
+    .string()
+    .parse(
+      workflow.jobs["release-please"].steps.find((step) => step.name === name)
+        ?.run,
+    );
+
 it("validates the source before release creation and the prepared candidate before generation", async () => {
   const steps = (await readReleaseWorkflow()).jobs["release-please"].steps;
   const source = steps.findIndex(
@@ -70,9 +88,7 @@ it("validates the source before release creation and the prepared candidate befo
       step.name ===
       "Validate checkpoint version and ancestry before release creation",
   );
-  const action = steps.findIndex((step) =>
-    step.uses?.startsWith("googleapis/release-please-action@"),
-  );
+  const proposal = steps.findIndex((step) => step.id === "proposal");
   const candidate = steps.findIndex(
     (step) =>
       step.name === "Validate prepared release version and migration notes",
@@ -81,10 +97,10 @@ it("validates the source before release creation and the prepared candidate befo
     (step) => step.name === "Regenerate release documentation",
   );
   expect(source).toBeGreaterThanOrEqual(0);
-  expect(source).toBeLessThan(action);
+  expect(source).toBeLessThan(proposal);
   expect(steps[source]?.if).toBeUndefined();
   expect(steps[source]?.run).toContain("--source-sha");
-  expect(candidate).toBeGreaterThan(action);
+  expect(candidate).toBeGreaterThan(proposal);
   expect(candidate).toBeLessThan(generation);
   expect(steps[candidate]?.if).toBe(
     "inputs.phase == 'prepare' && steps.proposal.outputs.prs_created == 'true'",
@@ -109,9 +125,17 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
   });
   const proposal = workflow.jobs["release-proposal"];
   expect(proposal.if).toBe("github.event_name == 'push'");
-  const controller = proposal.steps.find((step) =>
+  const controllerIndex = proposal.steps.findIndex((step) =>
     step.run?.includes("scripts/release-proposal.mjs"),
   );
+  const editorialIndex = proposal.steps.indexOf(editorialStep(proposal));
+  for (const [index, step] of proposal.steps.entries()) {
+    if (JSON.stringify(step).includes("steps.editorial.outputs.frozen"))
+      expect(editorialIndex, step.name ?? step.uses ?? step.id).toBeLessThan(
+        index,
+      );
+  }
+  const controller = proposal.steps[controllerIndex];
   expect(controller?.env?.GH_TOKEN).toBe(
     "${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}",
   );
@@ -131,29 +155,60 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
     "fetch-depth": 0,
     "persist-credentials": false,
   });
-  expect(proposal.steps[0]?.run).toContain("rea:release-notes-finalized");
-  expect(proposal.steps[0]?.run).toContain("--paginate");
-  const merged = workflow.jobs["merged-release"];
-  expect(merged.if).toContain("github.event.pull_request.merged == true");
-  expect(merged.if).toContain("github.repository");
-  expect(merged.if).toContain("release-please--branches--main--");
-  expect(merged.outputs).toEqual({
-    release_created: "${{ steps.release.outputs.release_created }}",
-    sha: "${{ steps.release.outputs.sha }}",
-  });
-  expect(workflow.jobs["release-please"].if).toBe(
-    "github.event_name == 'workflow_dispatch'",
-  );
   expect(workflow.concurrency.group).toBe(
     "release-${{ inputs.release_branch || github.event.pull_request.merge_commit_sha || github.ref_name }}",
   );
 });
+
+function editorialStep(proposal: z.infer<typeof jobSchema>) {
+  const step = proposal.steps.find((step) => step.id === "editorial");
+  if (!step) throw new Error("Missing editorial step in release-proposal");
+  return step;
+}
 
 const finalizedRelease = {
   number: 1399,
   headRefName: "release-please--branches--main--components--rea-agents",
   headRepository: { nameWithOwner: "fixture/rea" },
 };
+
+it("gates release validation and manual dispatch by event", async () => {
+  const { jobs } = await readReleaseWorkflow();
+  const entries = ["merged-release", "release-please"] as const;
+  const repository = finalizedRelease.headRepository.nameWithOwner;
+  const release = finalizedRelease.headRefName;
+  for (const [event_name, merged, full_name, ref, expected] of [
+    ["push", false, "", "", []],
+    ["workflow_dispatch", false, "", "", ["release-please"]],
+    ["pull_request", true, repository, release, ["merged-release"]],
+    ["pull_request", false, repository, release, []],
+    ["pull_request", true, "fork/rea", release, []],
+    ["pull_request", true, repository, "topic", []],
+    [
+      "pull_request",
+      true,
+      repository,
+      "release-please--branches--mainline--topic",
+      [],
+    ],
+    ["pull_request", true, repository, `topic/${release}`, []],
+    // Keep an otherwise eligible PR to isolate the event-name check.
+    ["pull_request_target", true, repository, release, []],
+  ] as const) {
+    const pull_request = { merged, head: { repo: { full_name }, ref } };
+    const selected = entries.filter((id) =>
+      conditionValue(jobs[id].if, {
+        github: { event_name, repository, event: { pull_request } },
+        startsWith: (value: string, prefix: string) =>
+          value.toLowerCase().startsWith(prefix.toLowerCase()),
+      }),
+    );
+    expect(
+      selected,
+      `${event_name} ${full_name}:${ref} merged=${merged}`,
+    ).toEqual(expected);
+  }
+});
 
 function editorialPage(nodes: unknown[], hasNextPage = false) {
   return {
@@ -196,7 +251,9 @@ it.each([
     frozen: true,
   },
 ])("preserves the proposal freeze for $name", async ({ pages, frozen }) => {
-  const step = (await readReleaseWorkflow()).jobs["release-proposal"].steps[0];
+  const step = editorialStep(
+    (await readReleaseWorkflow()).jobs["release-proposal"],
+  );
   const directory = await createTestTempDirectory("rea-release-editorial-");
   const output = join(directory, "output");
   const summary = join(directory, "summary");
@@ -211,7 +268,7 @@ it.each([
   );
   await execFileAsync(
     "bash",
-    ["-e", "-o", "pipefail", "-c", z.string().parse(step?.run)],
+    ["-e", "-o", "pipefail", "-c", z.string().parse(step.run)],
     {
       env: {
         ...process.env,
@@ -287,7 +344,9 @@ it.each([
   },
   { name: "empty response", pages: [], status: 0 },
 ])("fails closed before release-please on $name", async ({ pages, status }) => {
-  const step = (await readReleaseWorkflow()).jobs["release-proposal"].steps[0];
+  const step = editorialStep(
+    (await readReleaseWorkflow()).jobs["release-proposal"],
+  );
   const directory = await createTestTempDirectory(
     "rea-release-editorial-error-",
   );
@@ -307,7 +366,7 @@ it.each([
         "-o",
         "pipefail",
         "-c",
-        `${z.string().parse(step?.run)}\nprintf 'action-ran\n' >> "$GITHUB_OUTPUT"`,
+        `${z.string().parse(step.run)}\nprintf 'action-ran\n' >> "$GITHUB_OUTPUT"`,
       ],
       {
         env: {
@@ -339,25 +398,6 @@ it("validates the reviewed merge before creating its release", async () => {
   );
   expect(checkpoint?.run).toContain("--phase publish --release-branch main");
   expect(checkpoint?.run).toContain('--source-sha "$SOURCE_SHA"');
-  const release = steps.find((step) => step.id === "release");
-  expect(release?.with).toMatchObject({
-    "target-branch": "main",
-    "skip-github-release": false,
-    "skip-github-pull-request": true,
-  });
-  const bind = steps.find(
-    (step) => step.name === "Bind publication to the reviewed merge",
-  );
-  expect(bind?.env).toMatchObject({
-    SOURCE_SHA: "${{ github.event.pull_request.merge_commit_sha }}",
-    RELEASE_SHA: "${{ steps.release.outputs.sha }}",
-  });
-  const notesIndex = steps.findIndex((step) =>
-    step.run?.includes("release-notes.mjs publication"),
-  );
-  expect(notesIndex).toBeGreaterThan(steps.indexOf(checkpoint!));
-  expect(notesIndex).toBeLessThan(steps.indexOf(release!));
-  expect(steps[notesIndex]?.run).toContain('--pr "$RELEASE_PR"');
 });
 
 it("keeps frozen candidate preparation and publication explicit", async () => {
@@ -373,16 +413,6 @@ it("keeps frozen candidate preparation and publication explicit", async () => {
       },
     },
   });
-  const release = workflow.jobs["release-please"].steps.find((step) =>
-    step.uses?.startsWith("googleapis/release-please-action@"),
-  );
-  expect(release?.with).toMatchObject({
-    token: "${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}",
-    "target-branch": "${{ inputs.release_branch }}",
-    "skip-github-release": false,
-    "skip-github-pull-request": true,
-  });
-  expect(release?.if).toBe("inputs.phase == 'publish'");
   const steps = workflow.jobs["release-please"].steps;
   const proposal = steps.find((step) => step.id === "proposal");
   expect(proposal?.if).toBe("inputs.phase == 'prepare'");
@@ -390,16 +420,6 @@ it("keeps frozen candidate preparation and publication explicit", async () => {
   expect(proposal?.run).toContain('--target-branch "$RELEASE_BRANCH"');
   expect(proposal?.env?.SOURCE_SHA).toBe("${{ steps.branch.outputs.sha }}");
   expect(proposal?.run).toContain('--source-sha "$SOURCE_SHA"');
-  const notesIndex = steps.findIndex((step) =>
-    step.run?.includes("release-notes.mjs publication"),
-  );
-  expect(notesIndex).toBeGreaterThan(
-    steps.findIndex((step) =>
-      step.run?.includes("verify-release-checkpoint.mjs"),
-    ),
-  );
-  expect(notesIndex).toBeLessThan(steps.indexOf(release!));
-  expect(steps[notesIndex]?.if).toBe("inputs.phase == 'publish'");
   const catalogValidation = workflow.jobs["release-please"].steps.find(
     (step) => step.name === "Validate generated release documentation",
   );
@@ -409,113 +429,198 @@ it("keeps frozen candidate preparation and publication explicit", async () => {
 });
 
 it.skipIf(process.platform === "win32").each([
-  { phase: "prepare", customToken: "" },
-  { phase: "publish", customToken: "" },
-  { phase: "prepare", customToken: "fixture-custom-token" },
-  { phase: "publish", customToken: "fixture-custom-token" },
+  { phase: "prepare", customToken: "", moved: true },
+  { phase: "prepare", customToken: "fixture-custom-token", moved: false },
+  { phase: "publish", customToken: "", moved: false },
+  { phase: "publish", customToken: "fixture-custom-token", moved: false },
+  { phase: "publish", customToken: "", moved: true },
 ])(
-  "accepts $phase with optional custom credentials: $customToken",
-  async ({ phase, customToken }) => {
-    const workflow = await readReleaseWorkflow();
-    const steps = workflow.jobs["release-please"].steps;
-    const actionIndex = steps.findIndex((step) =>
-      step.uses?.startsWith("googleapis/release-please-action@"),
-    );
-    expect(actionIndex).toBeGreaterThanOrEqual(0);
-    const commands = steps
-      .slice(0, actionIndex)
-      .filter((step) =>
-        [
-          "Validate release selection",
-          "Resolve release branch tip",
-          "Require the publish dispatch to match the branch tip",
-        ].includes(step.name ?? ""),
-      )
-      .filter(
-        (step) =>
-          step.if === undefined ||
-          (phase === "publish" && step.if === "inputs.phase == 'publish'"),
-      )
-      .map((step) => z.string().parse(step.run));
-    const directory = await createTestTempDirectory("rea-release-credential-");
+  "checks the $phase dispatch against the branch tip (moved=$moved, token='$customToken')",
+  async ({ phase, customToken, moved }) => {
+    const dispatchSha = "1".repeat(40);
+    const tip = moved ? "2".repeat(40) : dispatchSha;
+    const steps = (await readReleaseWorkflow()).jobs["release-please"].steps;
+    const names = [
+      "Validate release selection",
+      "Resolve release branch tip",
+      "Require the publish dispatch to match the branch tip",
+    ];
+    const preflight = steps.filter((step) => names.includes(step.name ?? ""));
+    expect(preflight.map((step) => step.name)).toEqual(names);
+    const [, resolver, compare] = preflight;
+    const directory = await createTestTempDirectory("rea-release-dispatch-");
     const output = join(directory, "github-output");
+    const branch = "release/5.0.0";
     await writeFile(
       join(directory, "gh"),
-      '#!/bin/sh\nprintf "%s\\n" "$GITHUB_SHA"\n',
+      `#!/bin/sh
+[ "$1" = api ] && [ -n "$GH_TOKEN" ] || exit 1
+printf '%s\\n' "$@" > gh-args
+printf '%s\\n' '${tip}'
+`,
       { mode: 0o755 },
     );
-    await expect(
-      execFileAsync(
+    const resolved: Record<string, { outputs: { sha: string } }> = {};
+    const context = {
+      inputs: { phase, release_branch: branch },
+      github: { sha: dispatchSha, token: "fixture-built-in-token" },
+      steps: resolved,
+    };
+    for (const step of preflight) {
+      const enabled = stepConditionValue(step.if ?? "true", context);
+      expect(enabled, step.name).toBe(step !== compare || phase === "publish");
+      if (!enabled) continue;
+      expect(step["continue-on-error"] ?? false).toBe(false);
+      const env: NodeJS.ProcessEnv = {
+        HOME: directory,
+        PATH: `${directory}${delimiter}${process.env.PATH ?? ""}`,
+        RELEASE_PLEASE_TOKEN: customToken,
+        GITHUB_REF:
+          phase === "prepare" ? "refs/heads/main" : `refs/heads/${branch}`,
+        GITHUB_REPOSITORY: "fixture/rea",
+        GITHUB_SHA: dispatchSha,
+        GITHUB_OUTPUT: output,
+      };
+      for (const [key, raw] of Object.entries(step.env ?? {})) {
+        const value = z.string().parse(raw);
+        env[key] = value.startsWith("${{")
+          ? z.string().parse(conditionValue(value, context))
+          : value;
+      }
+      const result = execFileAsync(
         "bash",
-        ["-e", "-o", "pipefail", "-c", commands.join("\n")],
-        {
-          env: {
-            ...process.env,
-            PATH: `${directory}${delimiter}${process.env.PATH ?? ""}`,
-            RELEASE_PLEASE_TOKEN: customToken,
-            GH_TOKEN: customToken || "fixture-built-in-token",
-            RELEASE_PHASE: phase,
-            RELEASE_BRANCH: "release/5.0.0",
-            GITHUB_REF:
-              phase === "prepare"
-                ? "refs/heads/main"
-                : "refs/heads/release/5.0.0",
-            GITHUB_REPOSITORY: "fixture/fixture",
-            GITHUB_SHA: "1111111111111111111111111111111111111111",
-            BRANCH_SHA: "1111111111111111111111111111111111111111",
-            GITHUB_OUTPUT: output,
-          },
-        },
-      ),
-    ).resolves.toMatchObject({ stderr: "" });
-    expect(await readFile(output, "utf8")).toBe(
-      "sha=1111111111111111111111111111111111111111\n",
-    );
+        ["-e", "-o", "pipefail", "-c", z.string().parse(step.run)],
+        { cwd: directory, env },
+      );
+      if (step === compare && moved) {
+        await expect(result).rejects.toMatchObject({
+          code: 1,
+          stderr: expect.stringContaining(
+            "refusing to create a release for a moved source",
+          ),
+        });
+      } else {
+        await expect(result).resolves.toMatchObject({ stderr: "" });
+      }
+      if (step === resolver) {
+        const args = await readFile(join(directory, "gh-args"), "utf8");
+        expect(args.split("\n")).toContain(
+          `repos/fixture/rea/git/ref/heads/${branch}`,
+        );
+        const emitted = await readFile(output, "utf8");
+        const sha = z.string().parse(/^sha=(.+)\n$/u.exec(emitted)?.[1]);
+        expect(sha).toBe(tip);
+        resolved[z.string().parse(step.id)] = { outputs: { sha } };
+      }
+    }
   },
 );
 
 it("binds npm and MCP publication to the same immutable release SHA", async () => {
   const workflow = await readReleaseWorkflow();
-  expect(workflow.jobs["release-please"].outputs).toEqual({
-    release_created: "${{ steps.release.outputs.release_created }}",
-    sha: "${{ steps.release.outputs.sha }}",
-  });
-  expect(workflow.jobs.qualification.if).toContain("inputs.phase == 'publish'");
-  expect(workflow.jobs.qualification.if).toContain(
-    "needs.release-please.outputs.release_created",
-  );
-  expect(workflow.jobs.qualification.uses).toBe("./.github/workflows/ci.yml");
-  expect(workflow.jobs.qualification.secrets).toEqual({
+  const {
+    qualification,
+    rehearsal,
+    publish,
+    "tag-release": tag,
+  } = workflow.jobs;
+  const source = "${{ github.sha }}";
+  expect(qualification.needs.toSorted()).toEqual([
+    "merged-release",
+    "release-please",
+  ]);
+  expect(qualification.uses).toBe("./.github/workflows/ci.yml");
+  expect(qualification.secrets).toEqual({
     TURBO_TOKEN: "${{ secrets.TURBO_TOKEN }}",
   });
-  expect(workflow.jobs.qualification.with).toEqual({
-    source_sha:
-      "${{ needs.merged-release.outputs.sha || needs.release-please.outputs.sha }}",
+  expect(qualification.with).toEqual({
+    source_sha: source,
     remote_cache_write: true,
   });
-  expect(workflow.jobs.publish.needs).toContain("qualification");
-  expect(workflow.jobs.publish.needs).toContain("rehearsal");
-  expect(workflow.jobs.publish.if).toContain(
-    "needs.rehearsal.result == 'success'",
+  expect(rehearsal.needs).toBe("qualification");
+  expect(rehearsal.steps[0]?.with?.ref).toBe(source);
+
+  const releaseActions = Object.entries(workflow.jobs).flatMap(([id, job]) =>
+    "steps" in job
+      ? job.steps
+          .filter((step) =>
+            step.uses?.startsWith("googleapis/release-please-action@"),
+          )
+          .map((step) => ({ id, step }))
+      : [],
   );
-  expect(workflow.jobs.publish.if).toContain(
-    "needs.qualification.result == 'success'",
+  expect(releaseActions).toEqual([
+    {
+      id: "tag-release",
+      step: expect.objectContaining({
+        if: "steps.github.outputs.published == 'false'",
+        with: {
+          token: "${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}",
+          "target-branch": "${{ inputs.release_branch || 'main' }}",
+          "skip-github-release": false,
+          "skip-github-pull-request": true,
+        },
+      }),
+    },
+  ]);
+  const authorization = workflow.jobs["authorize-npm"];
+  expect(authorization.needs).toContain("qualification");
+  expect(authorization.needs).toContain("rehearsal");
+  expect(authorization.steps.at(-1)).toMatchObject({
+    run: "node scripts/ci/release-attempt.mjs publish",
+    env: { RELEASE_BRANCH: "${{ inputs.release_branch }}" },
+  });
+  const authorizationNotes = authorization.steps.find((step) =>
+    step.run?.includes("release-notes.mjs publication"),
   );
-  expect(workflow.jobs["publish-mcp"].if).toContain(
-    "needs.verify-npm.result == 'success'",
+  expect(authorizationNotes?.env?.RELEASE_TARGET_BRANCH).toBe(
+    releaseActions[0]?.step.with?.["target-branch"],
   );
-  expect(workflow.jobs.publish.needs).toContain("merged-release");
-  expect(workflow.jobs["publish-mcp"].needs).toContain("merged-release");
+  expect(authorizationNotes?.run).toContain(
+    '--target-branch "$RELEASE_TARGET_BRANCH"',
+  );
+  const notesIndex = tag.steps.findIndex((step) =>
+    step.run?.includes("release-notes.mjs publication"),
+  );
+  const tagIndex = tag.steps.findIndex((step) => step.id === "release");
+  const inspectIndex = tag.steps.findIndex((step) =>
+    step.run?.includes("node scripts/ci/release-attempt.mjs inspect-github"),
+  );
+  expect(inspectIndex).toBeGreaterThanOrEqual(0);
+  expect(inspectIndex).toBeLessThan(notesIndex);
+  expect(tag.steps[inspectIndex]).toMatchObject({
+    id: "github",
+    env: { RELEASE_BRANCH: "${{ inputs.release_branch }}" },
+  });
+  expect(tag.steps[inspectIndex]?.run).toContain('>> "$GITHUB_OUTPUT"');
+  expect(notesIndex).toBeLessThan(tagIndex);
+  expect(tag.steps.at(-1)?.run).toContain(
+    "node scripts/ci/release-attempt.mjs verify-github",
+  );
+  expect(tag.steps[notesIndex]?.run).toContain('--source "$GITHUB_SHA"');
+  expect(tag.steps[notesIndex]?.run).toContain('--pr "$RELEASE_PR"');
+  expect(tag.steps[notesIndex]?.run).toContain(
+    '--target-branch "$RELEASE_TARGET_BRANCH"',
+  );
+  expect(tag.steps[notesIndex]?.env?.RELEASE_TARGET_BRANCH).toBe(
+    tag.steps[tagIndex]?.with?.["target-branch"],
+  );
+  expect(publish.needs).toBe("authorize-npm");
+  expect(workflow.jobs["verify-npm"].needs).toBe("publish");
+  expect(tag.needs).toBe("verify-npm");
+  expect(workflow.jobs["publish-mcp"].needs).toBe("tag-release");
   for (const job of [
-    workflow.jobs.rehearsal,
-    workflow.jobs.publish,
+    authorization,
+    publish,
+    workflow.jobs["verify-npm"],
+    tag,
     workflow.jobs["publish-mcp"],
   ]) {
     const checkout = job.steps.find((step) =>
       step.uses?.startsWith("actions/checkout@"),
     );
     expect(checkout?.with).toMatchObject({
-      ref: "${{ needs.merged-release.outputs.sha || needs.release-please.outputs.sha }}",
+      ref: "${{ github.sha }}",
       "persist-credentials": false,
     });
   }
@@ -543,55 +648,135 @@ it("binds npm and MCP publication to the same immutable release SHA", async () =
   );
 });
 
-it.skipIf(process.platform === "win32").each([
+const releaseChain = [
+  "qualification",
+  "rehearsal",
+  "authorize-npm",
+  "publish",
+  "verify-npm",
+  "tag-release",
+  "publish-mcp",
+] as const;
+
+type ReleaseJob = (typeof releaseChain)[number];
+type JobResult = "success" | "failure" | "skipped" | "cancelled";
+
+it.each([
+  { route: "main", runs: releaseChain },
+  { route: "publish", runs: releaseChain },
+  { route: "prepare", runs: [] },
+  { route: "push", runs: [] },
+  { route: "main", stop: "qualification", runs: releaseChain.slice(0, 1) },
+  { route: "main", stop: "rehearsal", runs: releaseChain.slice(0, 2) },
+  { route: "main", stop: "authorize-npm", runs: releaseChain.slice(0, 3) },
+  { route: "publish", stop: "publish", runs: releaseChain.slice(0, 4) },
+  { route: "main", stop: "verify-npm", runs: releaseChain.slice(0, 5) },
+  { route: "publish", stop: "tag-release", runs: releaseChain.slice(0, 6) },
   {
-    created: "false",
-    releaseSha: "1111111111111111111111111111111111111111",
-    succeeds: false,
-    reason: "did not create a release",
+    route: "main",
+    stop: "verify-npm",
+    cancelled: true,
+    runs: releaseChain.slice(0, 5),
   },
-  {
-    created: "true",
-    releaseSha: "1111111111111111111111111111111111111111",
-    succeeds: true,
-  },
-  {
-    created: "true",
-    releaseSha: "2222222222222222222222222222222222222222",
-    succeeds: false,
-    reason: "refusing mismatched publication provenance",
-  },
-])(
-  "publishes a merged release only when Release Please creates it at the reviewed SHA: $created/$releaseSha",
-  async ({ created, releaseSha, succeeds, reason }) => {
-    const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["merged-release"].steps.find(
-          (step) => step.name === "Bind publication to the reviewed merge",
-        )?.run,
+] satisfies {
+  route: "main" | "publish" | "prepare" | "push";
+  stop?: ReleaseJob;
+  cancelled?: boolean;
+  runs: readonly ReleaseJob[];
+}[])(
+  "selects the publishing jobs for $route with stop=$stop and cancelled=$cancelled",
+  async (scenario) => {
+    const { jobs } = await readReleaseWorkflow();
+    const phase =
+      scenario.route === "publish" || scenario.route === "prepare"
+        ? scenario.route
+        : "";
+    const results = new Map<string, JobResult>([
+      ["merged-release", scenario.route === "main" ? "success" : "skipped"],
+      ["release-please", phase ? "success" : "skipped"],
+    ]);
+    const ancestry = new Map<string, Set<string>>();
+    const ran: ReleaseJob[] = [];
+    let cancelled = false;
+    for (const id of releaseChain) {
+      const job = jobs[id];
+      const dependencies = [job.needs ?? []].flat();
+      const ancestors = new Set(
+        dependencies.flatMap((dependency) => [
+          dependency,
+          ...(ancestry.get(dependency) ?? []),
+        ]),
       );
-    const result = execFileAsync(
-      "bash",
-      ["-e", "-o", "pipefail", "-c", command],
-      {
-        env: {
-          ...process.env,
-          SOURCE_SHA: "1111111111111111111111111111111111111111",
-          RELEASE_CREATED: created,
-          RELEASE_SHA: releaseSha,
-        },
-      },
-    );
-    if (succeeds) {
-      await expect(result).resolves.toMatchObject({ stderr: "" });
-    } else {
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(z.string().parse(reason)),
-      });
+      ancestry.set(id, ancestors);
+      const expression = (job.if ?? "success()")
+        .replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/u, "$1")
+        .replace(/needs\.([\w-]+)/gu, 'needs["$1"]');
+      // A condition without a status check also requires successful ancestry.
+      const condition = /\b(?:always|cancelled|failure|success)\(/u.test(
+        expression,
+      )
+        ? expression
+        : `success() && (${expression})`;
+      const enabled = (isCancelled: boolean, outcomes = results) =>
+        z.boolean().parse(
+          runInNewContext(
+            condition,
+            {
+              always: () => true,
+              cancelled: () => isCancelled,
+              success: () =>
+                [...ancestors].every(
+                  (dependency) => outcomes.get(dependency) === "success",
+                ),
+              failure: () =>
+                [...ancestors].some(
+                  (dependency) => outcomes.get(dependency) === "failure",
+                ),
+              inputs: { phase },
+              needs: Object.fromEntries(
+                dependencies.map((dependency) => [
+                  dependency,
+                  { result: outcomes.get(dependency) },
+                ]),
+              ),
+            },
+            { timeout: 1_000 },
+          ),
+        );
+      if (!enabled(cancelled)) {
+        results.set(id, "skipped");
+        continue;
+      }
+      // Isolate each prerequisite on the two complete routes. Otherwise a
+      // skipped rehearsal can mask a missing qualification check in authorize-npm.
+      if (scenario.stop === undefined) {
+        expect(enabled(true), `${id} after cancellation`).toBe(false);
+        const passed = dependencies.filter(
+          (key) => results.get(key) === "success",
+        );
+        expect(passed, id).not.toHaveLength(0);
+        for (const dependency of passed) {
+          for (const result of ["failure", "skipped", "cancelled"] as const) {
+            const outcomes = new Map(results).set(dependency, result);
+            expect(
+              enabled(false, outcomes),
+              `${id} after ${dependency}: ${result}`,
+            ).toBe(false);
+          }
+        }
+      }
+      ran.push(id);
+      cancelled ||= id === scenario.stop && scenario.cancelled === true;
+      results.set(
+        id,
+        id === scenario.stop
+          ? cancelled
+            ? "cancelled"
+            : "failure"
+          : "success",
+      );
     }
+    expect(ran).toEqual(scenario.runs);
   },
 );
 
@@ -601,13 +786,7 @@ it
   "rejects %s as a checkpoint before contacting GitHub",
   async (releaseBranch) => {
     const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Validate release selection",
-        )?.run,
-      );
+    const command = releaseStepCommand(workflow, "Validate release selection");
     await expect(
       execFileAsync("bash", ["-e", "-o", "pipefail", "-c", command], {
         env: {
@@ -632,13 +811,7 @@ it.skipIf(process.platform === "win32").each([
   "rejects $phase from $ref before contacting GitHub",
   async ({ phase, ref }) => {
     const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Validate release selection",
-        )?.run,
-      );
+    const command = releaseStepCommand(workflow, "Validate release selection");
     await expect(
       execFileAsync("bash", ["-e", "-o", "pipefail", "-c", command], {
         env: {
@@ -656,25 +829,11 @@ it.skipIf(process.platform === "win32").each([
 );
 
 it.skipIf(process.platform === "win32")(
-  "checks the checkpoint locally and resolves the branch tip separately",
+  "checks the checkpoint locally for stable and prerelease branches",
   async () => {
     const workflow = await readReleaseWorkflow();
-    const validate = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Validate release selection",
-        )?.run,
-      );
+    const validate = releaseStepCommand(workflow, "Validate release selection");
     expect(validate).not.toMatch(/\bgh\b/u);
-    const resolve = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Resolve release branch tip",
-        )?.run,
-      );
-    expect(resolve).toContain("gh api");
     for (const releaseBranch of ["release/5.0.0", "release/5.0.0-rc.1"]) {
       await expect(
         execFileAsync("bash", ["-e", "-o", "pipefail", "-c", validate], {
@@ -696,13 +855,7 @@ it
   "rejects phase %j before contacting GitHub",
   async (phase) => {
     const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) => step.name === "Validate release selection",
-        )?.run,
-      );
+    const command = releaseStepCommand(workflow, "Validate release selection");
     await expect(
       execFileAsync("bash", ["-e", "-o", "pipefail", "-c", command], {
         env: {
@@ -718,105 +871,6 @@ it
     });
   },
 );
-
-it.skipIf(process.platform === "win32").each([true, false])(
-  "creates a release only when the branch tip is the dispatched checkpoint (match: %s)",
-  async (match) => {
-    const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) =>
-            step.name ===
-            "Require the publish dispatch to match the branch tip",
-        )?.run,
-      );
-    const result = execFileAsync(
-      "bash",
-      ["-e", "-o", "pipefail", "-c", command],
-      {
-        env: {
-          ...process.env,
-          GITHUB_SHA: "1111111111111111111111111111111111111111",
-          BRANCH_SHA: match
-            ? "1111111111111111111111111111111111111111"
-            : "2222222222222222222222222222222222222222",
-        },
-      },
-    );
-    if (match) {
-      await expect(result).resolves.toMatchObject({ stderr: "" });
-    } else {
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          "refusing to create a release for a moved source",
-        ),
-      });
-    }
-  },
-);
-
-it.skipIf(process.platform === "win32").each([true, false])(
-  "publishes only when the tag and provenance source match (match: %s)",
-  async (match) => {
-    const workflow = await readReleaseWorkflow();
-    const command = z
-      .string()
-      .parse(
-        workflow.jobs["release-please"].steps.find(
-          (step) =>
-            step.name === "Bind publication to the dispatched checkpoint",
-        )?.run,
-      );
-    const result = execFileAsync(
-      "bash",
-      ["-e", "-o", "pipefail", "-c", command],
-      {
-        env: {
-          ...process.env,
-          GITHUB_SHA: "1111111111111111111111111111111111111111",
-          RELEASE_SHA: match
-            ? "1111111111111111111111111111111111111111"
-            : "2222222222222222222222222222222222222222",
-        },
-      },
-    );
-    if (match) {
-      await expect(result).resolves.toMatchObject({ stderr: "" });
-    } else {
-      await expect(result).rejects.toMatchObject({
-        code: 1,
-        stderr: expect.stringContaining(
-          "refusing to publish mismatched source provenance",
-        ),
-      });
-    }
-  },
-);
-
-it("runs release PR CI without enabling implementation pushes on release branches", async () => {
-  const workflow = z
-    .object({
-      on: z.object({
-        push: z.object({ branches: z.array(z.string()) }),
-        pull_request: z.object({ branches: z.array(z.string()) }),
-      }),
-    })
-    .parse(
-      parse(
-        await readFile(
-          new URL("../../../.github/workflows/ci.yml", import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
-  expect(workflow.on.push.branches).toEqual(["main"]);
-  expect(workflow.on.pull_request.branches).toEqual(
-    expect.arrayContaining(["main", "release/*"]),
-  );
-});
 
 it("routes website verification through the central PR policy", async () => {
   const workflow = z
@@ -865,8 +919,7 @@ it("rehearses the qualified archive before npm authority and retains registry ve
   const rehearsal = workflow.jobs.rehearsal;
   expect(rehearsal.permissions).toEqual({ contents: "read", actions: "read" });
   expect(rehearsal["continue-on-error"]).toBeUndefined();
-  expect(rehearsal.needs).toContain("qualification");
-  expect(rehearsal.if).toContain("needs.qualification.result == 'success'");
+  expect(rehearsal.needs).toBe("qualification");
   const exerciseIndex = rehearsal.steps.findIndex((step) =>
     step.run?.includes("verify-release-artifact.mjs"),
   );
@@ -878,8 +931,8 @@ it("rehearses the qualified archive before npm authority and retains registry ve
   expect(exercise?.if).toBeUndefined();
   expect(exercise?.["continue-on-error"]).toBeUndefined();
   const publish = workflow.jobs.publish;
-  expect(publish.needs).toContain("rehearsal");
-  expect(publish.if).toContain("needs.rehearsal.result == 'success'");
+  expect(publish.needs).toBe("authorize-npm");
+  expect(workflow.jobs["authorize-npm"].needs).toContain("rehearsal");
   const verification = workflow.jobs["verify-npm"];
   for (const job of [rehearsal, verification]) {
     const inputs = job.steps.findIndex(
@@ -950,7 +1003,6 @@ it("rehearses the qualified archive before npm authority and retains registry ve
     "steps.package.outputs.published == 'false'",
   );
   expect(verification.needs).toContain("publish");
-  expect(verification.if).toContain("needs.publish.result == 'success'");
   expect(verification.permissions).toEqual({
     contents: "read",
     actions: "read",
@@ -968,7 +1020,6 @@ it("rehearses the qualified archive before npm authority and retains registry ve
     expect(verification.steps[index]?.if).toBeUndefined();
     expect(verification.steps[index]?.["continue-on-error"]).toBeUndefined();
   }
-  expect(workflow.jobs["publish-mcp"].needs).toContain("verify-npm");
   for (const job of [
     rehearsal,
     publish,

@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { malformedInput } from "../domain/parseFailure.js";
 import type {
   NativeMetadataEvidence,
@@ -26,7 +27,23 @@ export interface SwiftNominalReaders {
   admit(): boolean;
 }
 
-/** A `__swift5_types` descriptor whose kind and own name were read. */
+/**
+ * Sections holding nominal type records. Noncopyable types are recorded in
+ * `__swift5_types2`, which runtimes that predate them do not scan; both
+ * sections use the same record layout.
+ */
+export const SWIFT_TYPE_RECORD_SECTIONS: ReadonlySet<string> = new Set([
+  "__swift5_types",
+  "__swift5_types2",
+]);
+
+/** One type record and the section that declares it. */
+export interface SwiftTypeRecord {
+  readonly address: bigint;
+  readonly section: string;
+}
+
+/** A type-record descriptor whose kind and own name were read. */
 export interface SwiftNominalDescriptor {
   readonly record: bigint;
   readonly descriptor: bigint;
@@ -35,7 +52,7 @@ export interface SwiftNominalDescriptor {
   readonly context: SwiftContextFacts;
 }
 
-/** A `__swift5_types` record that may be a class whose name is unknown. */
+/** A type record that may be a class whose name is unknown. */
 export interface SwiftNominalRecordFailure {
   readonly record: bigint;
   readonly message: string;
@@ -65,8 +82,6 @@ const CLASS_IS_ACTOR = 0x80;
 const MAXIMUM_CONTEXT_DEPTH = 32;
 /** Same bound as one metadata name, so nesting cannot multiply name storage. */
 const MAXIMUM_QUALIFIED_NAME_LENGTH = 4096;
-
-const hex = (value: bigint) => `0x${value.toString(16)}`;
 
 /**
  * Facts of one context. `depth` counts contexts up to and including its
@@ -247,13 +262,13 @@ export const createSwiftContextReader = (
 export type SwiftContextReader = ReturnType<typeof createSwiftContextReader>;
 
 /**
- * Decode `__swift5_types` nominal type descriptors into `swift_decls`.
+ * Decode the nominal type descriptors of type records into `swift_decls`.
  * Each context is read once, so shared parents add one relative-pointer
  * record regardless of how many types they contain.
  */
 export const decodeSwiftNominalTypes = (input: {
   readers: SwiftNominalReaders;
-  entries: readonly bigint[];
+  entries: readonly SwiftTypeRecord[];
   result: ObjcSwiftMetadata;
   visitor: SwiftNominalVisitor;
   contextReader: SwiftContextReader;
@@ -288,7 +303,7 @@ export const decodeSwiftNominalTypes = (input: {
     }
   };
 
-  for (const record of input.entries) {
+  for (const { address: record, section } of input.entries) {
     if (!read.admit()) {
       issues.push(
         issue(
@@ -362,7 +377,7 @@ export const decodeSwiftNominalTypes = (input: {
           : { status: "partial", reason },
       evidence: read.evidence(
         record,
-        "Swift __swift5_types record of the nominal type descriptor at location",
+        `Swift ${section} record of the nominal type descriptor at location`,
       ),
     });
     if (reason === null) decoded++;

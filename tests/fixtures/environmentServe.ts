@@ -2,6 +2,7 @@ import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysi
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { compareEnvironment } from "../../src/application/environment/environmentCompare.js";
 import { inspectAnalysisViewValidated } from "../../src/application/analysisView/AnalysisViewService.js";
 import {
   loadEnvironmentSource,
@@ -18,6 +19,8 @@ import {
   analysisViewCaptureEvidence,
   environmentManifestCaptureFixture,
   environmentStateCaptureFixture,
+  timedCaptureEvidence,
+  type TimedCaptureRow,
 } from "./analysisView.js";
 
 /** Every opt-in rule, so the fixture yields `uid` and `plugin_id` parameters. */
@@ -61,11 +64,17 @@ export const environmentServeSource = (
 };
 
 /** The fixture source and the state its server prepares at startup, as serving and export prepare it. */
-export const environmentServeServed = (
+export const environmentServeServed = async (
   fixture: EnvironmentServeFixture = environmentServeFixture(),
-): { readonly source: EnvironmentSource; readonly served: PreparedState } => {
+): Promise<{
+  readonly source: EnvironmentSource;
+  readonly served: PreparedState;
+}> => {
   const source = environmentServeSource(fixture);
-  return { source, served: prepareServedState(source, fixture.capture) };
+  return {
+    source,
+    served: await prepareServedState(source, fixture.capture),
+  };
 };
 
 /** Paths of the two Evidence files the serve command reads. */
@@ -73,6 +82,21 @@ export interface EnvironmentServeFiles {
   readonly manifestPath: string;
   readonly capturePath: string;
 }
+
+/** Keep the CLI's input paths, optional arguments, and JSON output in order. */
+export const environmentExportArguments = (
+  { manifestPath, capturePath }: EnvironmentServeFiles,
+  directory: string,
+  ...options: string[]
+): string[] => [
+  "environment-export",
+  manifestPath,
+  "--evidence",
+  capturePath,
+  directory,
+  ...options,
+  "--json",
+];
 
 /** Write the fixture pair into a caller-owned temporary directory. */
 export const writeEnvironmentServeFiles = async (
@@ -147,4 +171,21 @@ export const environmentStateServeInputs = (
   const state = loadEnvironmentState(fixture.state, source);
   if (!state.ok) throw state.error;
   return { source, state: state.value };
+};
+
+/** Compare a single probe against authenticated recorded rows. */
+export const compareRows = async (
+  recorded: readonly TimedCaptureRow[],
+  probe: readonly TimedCaptureRow[],
+) => {
+  const capture = timedCaptureEvidence(recorded);
+  const fixture = environmentStateServeFixture(capture);
+  const report = await compareEnvironment({
+    source: environmentServeSource(fixture),
+    captureValue: capture,
+    probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],
+    operation: "environment-compare",
+  });
+  if (!report.ok) throw report.error;
+  return report.value.probes[0]!;
 };

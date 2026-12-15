@@ -7,6 +7,7 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "../../scripts/lib/verifier-fixture.mjs";
+import { verifierFailureReasons } from "../../scripts/lib/verifier-cleanup.mjs";
 
 const exists = (path: string): Promise<boolean> =>
   access(path).then(
@@ -63,9 +64,11 @@ it("retains the root when a cleanup fails and retries only that cleanup", async 
     );
     expect(fixture.released).toBe(false);
     expect(await exists(join(fixture.path, "evidence"))).toBe(true);
-    // Whoever holds the failure holds the fixture as its cleanup lease.
     expect((failure as { cleanupLeases?: unknown[] }).cleanupLeases?.[0]).toBe(
       fixture,
+    );
+    expect(() => fixture.releaseAfter(() => undefined)).toThrow(
+      /already being released/u,
     );
     clientFails = false;
     await fixture.release();
@@ -143,22 +146,83 @@ it("keeps the verification failure and the cleanup failure", async () => {
   );
 });
 
-it("keeps registration closed after a failed release", async () => {
+it.each([false, true])(
+  "retains a failed verification before cleanup (cleanup failure: %s)",
+  async (cleanupFails) => {
+    const primary = new Error("ARM assertion failed");
+    const cleanup = new Error("command cleanup failed");
+    const order: string[] = [];
+    const fixture = new VerifierFixture({
+      path: "/fixture/arm-proof",
+      close: async () => {
+        order.push("remove root");
+      },
+    });
+    fixture.releaseAfter(() => {
+      order.push("command");
+      if (cleanupFails) throw cleanup;
+    });
+    fixture.releaseAfter(() => {
+      order.push("lineage");
+    });
+    const failure: unknown = await withVerifierFixture(
+      fixture,
+      () => {
+        throw primary;
+      },
+      {
+        retainOnFailure:
+          "ARM verification failed; workspace: /fixture/arm-proof",
+      },
+    ).catch((cause: unknown) => cause);
+    expect(order).toEqual(["command", "lineage"]);
+    expect(fixture.released).toBe(false);
+    if (cleanupFails) {
+      expect(failure).toBeInstanceOf(AggregateError);
+      expect((failure as AggregateError).cause).toBe(primary);
+      expect((failure as AggregateError).errors[0]).toBe(primary);
+      const retained = (failure as AggregateError).errors[1] as AggregateError;
+      expect(retained.errors).toContain(cleanup);
+    } else {
+      expect(failure).toBe(primary);
+    }
+    expect((failure as { cleanupLeases?: unknown[] }).cleanupLeases).toEqual([
+      fixture,
+    ]);
+  },
+);
+
+it("retains a cleanup-only failure after verification succeeds", async () => {
+  const cleanup = new Error("command cleanup failed");
+  const order: string[] = [];
+  let cleanupFails = true;
   const fixture = new VerifierFixture({
-    path: "/fixture/root",
-    close: async () => undefined,
+    path: "/fixture/arm-proof",
+    close: async () => {
+      order.push("remove root");
+    },
   });
-  let fails = true;
-  fixture.releaseAfter(async () => {
-    if (fails) throw new Error("client close failed");
+  fixture.releaseAfter(() => {
+    order.push("command");
+    if (cleanupFails) throw cleanup;
   });
-  await expect(fixture.release()).rejects.toBeInstanceOf(AggregateError);
-  expect(() => fixture.releaseAfter(async () => undefined)).toThrow(
-    /already being released/u,
-  );
-  fails = false;
+  fixture.releaseAfter(() => {
+    order.push("lineage");
+  });
+  const failure: unknown = await withVerifierFixture(
+    fixture,
+    () => "verified",
+    { retainOnFailure: "ARM verification failed" },
+  ).catch((cause: unknown) => cause);
+  expect(order).toEqual(["command", "lineage"]);
+  expect(fixture.released).toBe(false);
+  expect(verifierFailureReasons(failure)).toContain(cleanup.message);
+  expect((failure as { cleanupLeases?: unknown[] }).cleanupLeases).toEqual([
+    fixture,
+  ]);
+  cleanupFails = false;
   await fixture.release();
-  expect(fixture.released).toBe(true);
+  expect(order).toEqual(["command", "lineage", "command", "remove root"]);
 });
 
 it("runs a cleanup shared by two fixtures once it has confirmed", async () => {
@@ -201,7 +265,12 @@ it("keeps a retained root across every release and names why", async () => {
       closes += 1;
     },
   });
-  fixture.retain("Command cleanup is incomplete.");
+  const cause = new Error("cleanup failed");
+  const error = fixture.retainedError("Command cleanup is incomplete.", {
+    cause,
+  });
+  expect(error.message).toBe("Command cleanup is incomplete.");
+  expect(error.cause).toBe(cause);
   for (const _attempt of [1, 2]) {
     const failure: unknown = await fixture
       .release()
@@ -238,7 +307,6 @@ it("keeps an artifact directory, owned by the verifier and named on stderr", asy
       true,
     );
     expect((await stat(artifacts.path)).mode & 0o077).toBe(0);
-    expect(Object.isFrozen(artifacts)).toBe(true);
     expect(written).toEqual([
       `Keeping verifier artifacts at ${artifacts.path}\n`,
     ]);

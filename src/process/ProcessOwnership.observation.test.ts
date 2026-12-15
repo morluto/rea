@@ -5,6 +5,7 @@ import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgem
 import {
   cleanupOwnedProcessGroup,
   type ProcessOwnershipHost,
+  type ProcessTableEntry,
 } from "./ProcessOwnership.js";
 import {
   observeOwnedProcessGroups,
@@ -26,42 +27,50 @@ const processes = [100, 101].map((pid) => ({
   command: "fixture",
 }));
 
+const readableRunTokens: NonNullable<ProcessOwnershipHost["runTokens"]> = (
+  members,
+) =>
+  Promise.resolve(
+    new Map(
+      members.map(({ pid }) => [
+        pid,
+        { state: "readable" as const, runId: ownership.runId },
+      ]),
+    ),
+  );
+
+const nativeRelationHost = (
+  rows: readonly ProcessTableEntry[],
+): ProcessOwnershipHost => ({
+  listProcesses: () => Promise.resolve(rows),
+  environment: () => Promise.resolve({}),
+  runTokens: readableRunTokens,
+  processIdentities: (members) =>
+    Promise.resolve(
+      new Map(
+        members.map((member) => [
+          member.pid,
+          {
+            state: "readable" as const,
+            identity: `start-${String(member.pid)}`,
+            relation: {
+              state: "observed" as const,
+              parentPid: member.pid === 100 ? 1 : 100,
+              processGroupId: member.pid === 100 ? 100 : 200,
+            },
+          },
+        ]),
+      ),
+    ),
+  signalGroup: vi.fn(),
+});
+
 it("uses native same-generation group relations instead of stale table groups", async () => {
   const rows = [
     { ...processes[0]!, processGroupId: 200 },
     { ...processes[1]!, pid: 200, parentPid: 1, processGroupId: 100 },
   ];
-  const host: ProcessOwnershipHost = {
-    listProcesses: () => Promise.resolve(rows),
-    environment: () => Promise.resolve({}),
-    runTokens: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: ownership.runId },
-          ]),
-        ),
-      ),
-    processIdentities: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map((member) => [
-            member.pid,
-            {
-              state: "readable" as const,
-              identity: `start-${String(member.pid)}`,
-              relation: {
-                state: "observed" as const,
-                parentPid: member.pid === 100 ? 1 : 100,
-                processGroupId: member.pid === 100 ? 100 : 200,
-              },
-            },
-          ]),
-        ),
-      ),
-    signalGroup: vi.fn(),
-  };
+  const host = nativeRelationHost(rows);
 
   await expect(
     observeOwnedProcessGroups(ownership.runId, [100, 200], host),
@@ -78,15 +87,7 @@ it("does not report a native zombie as a live owned group member", async () => {
   const host: ProcessOwnershipHost = {
     listProcesses: () => Promise.resolve([row]),
     environment: () => Promise.resolve({ REA_PROCESS_RUN_ID: ownership.runId }),
-    runTokens: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: ownership.runId },
-          ]),
-        ),
-      ),
+    runTokens: readableRunTokens,
     processIdentities: (members) =>
       Promise.resolve(
         new Map(
@@ -395,37 +396,7 @@ it("builds lineage from same-generation native parent/group facts", async () => 
     { ...processes[0]!, pid: 100, parentPid: 1, processGroupId: 100 },
     { ...processes[1]!, pid: 101, parentPid: 1, processGroupId: 200 },
   ];
-  const host: ProcessOwnershipHost = {
-    listProcesses: () => Promise.resolve(rows),
-    environment: () => Promise.resolve({}),
-    runTokens: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "readable" as const, runId: ownership.runId },
-          ]),
-        ),
-      ),
-    processIdentities: (members) =>
-      Promise.resolve(
-        new Map(
-          members.map((member) => [
-            member.pid,
-            {
-              state: "readable" as const,
-              identity: `start-${String(member.pid)}`,
-              relation: {
-                state: "observed" as const,
-                parentPid: member.pid === 100 ? 1 : 100,
-                processGroupId: member.pid === 100 ? 100 : 200,
-              },
-            },
-          ]),
-        ),
-      ),
-    signalGroup: vi.fn(),
-  };
+  const host = nativeRelationHost(rows);
 
   await expect(
     observeOwnedProcessLineage(ownership, host),
@@ -547,55 +518,6 @@ it.each([100, 101])(
     expect(environment).not.toHaveBeenCalled();
   },
 );
-
-describe("token sweep batch failures", () => {
-  it("cleans token-owned groups when a failed batch has readable fallback observations", async () => {
-    const { adapter, signalGroup } = host({
-      100: { REA_PROCESS_RUN_ID: ownership.runId },
-      101: { REA_PROCESS_RUN_ID: ownership.runId },
-    });
-    await expect(
-      cleanupOwnedProcessGroup(
-        { ...ownership, sweepTokenOwnedProcesses: true, captureBaseline: [] },
-        {
-          ...adapter,
-          runTokens: () =>
-            Promise.reject(new Error("batch reader unavailable")),
-        },
-      ),
-    ).resolves.toEqual({ cleaned: true, signaled: true });
-    expect(signalGroup.mock.calls).toEqual([[100, "SIGKILL"]]);
-  });
-
-  it("uses fallback ownership when the initial batch fails and preserves both failures through retries", async () => {
-    const signalGroup = vi.fn();
-    const adapter: ProcessOwnershipHost = {
-      listProcesses: () => Promise.resolve(processes),
-      environment: (pid) =>
-        pid === 100
-          ? Promise.resolve({ REA_PROCESS_RUN_ID: ownership.runId })
-          : Promise.reject(new Error("individual unreadable")),
-      runTokens: () => Promise.reject(new Error("batch reader unavailable")),
-      signalGroup,
-    };
-    const result = await cleanupOwnedProcessGroup(
-      { ...ownership, sweepTokenOwnedProcesses: true, captureBaseline: [] },
-      adapter,
-    );
-    expect(result).toMatchObject({
-      cleaned: false,
-      failures: expect.arrayContaining([
-        expect.objectContaining({
-          pid: 101,
-          diagnostic: expect.stringMatching(
-            /individual unreadable.*batch reader unavailable/iu,
-          ),
-        }),
-      ]),
-    });
-    expect(signalGroup).not.toHaveBeenCalled();
-  });
-});
 
 it.each(["parent", "group"] as const)(
   "keeps a changed native launcher %s relation unavailable instead of publishing the earlier relation",

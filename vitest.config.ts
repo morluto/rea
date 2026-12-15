@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { defineConfig } from "vitest/config";
 import { parseCLI } from "vitest/node";
+import { prepareAndroidPlaywrightEnvironment } from "./scripts/lib/cli-process-environment.mjs";
 import {
   BUILT_TEST_PROJECTS,
   SOURCE_TEST_PROJECTS,
@@ -18,17 +19,8 @@ import {
   TEST_DEADLINE_MS as BASE_TEST_DEADLINE_MS,
 } from "./tests/support/testDeadlines.js";
 
-// Playwright's registry does not derive a cache directory for Termux's
-// `android` platform. Match the production CLI fallback before workers import
-// browser modules.
-if (
-  process.platform === "android" &&
-  process.env.PLAYWRIGHT_BROWSERS_PATH === undefined
-) {
-  const cacheRoot =
-    process.env.XDG_CACHE_HOME ?? join(process.env.HOME ?? ".", ".cache");
-  process.env.PLAYWRIGHT_BROWSERS_PATH = join(cacheRoot, "ms-playwright");
-}
+// Select the Android browser cache before workers import browser modules.
+prepareAndroidPlaywrightEnvironment(process.env, process.platform);
 
 const CANONICAL_TEMPORARY_DIRECTORY = realpathSync(tmpdir());
 // Use Vitest's option parser so explicit false and spaced shard values retain
@@ -108,7 +100,7 @@ const PROJECT_POLICIES = {
   },
   "process-boundary": {
     pool: "forks" as const,
-    maxWorkers: MAX_TEST_WORKERS,
+    maxWorkers: 1,
     // Process-tree observations share host sampling resources; keep this small
     // lane serial while the independent projects run together.
     fileParallelism: false,
@@ -177,6 +169,13 @@ export default defineConfig({
   test: {
     env: {
       TMPDIR: CANONICAL_TEMPORARY_DIRECTORY,
+      // Tests read analysis facts, so a CLI or server they spawn delivers
+      // complete Evidence, as the in-process harness default does. Delivery
+      // tests set their own budget; this is the largest accepted seed.
+      REA_AGENT_RESULT_BUDGET_BYTES: String(10 * 1024 * 1024),
+      // Nothing a test runs writes to the user's retained-Evidence cache;
+      // retention tests select a temporary cache and their own size.
+      REA_CLI_RETAINED_EVIDENCE_BYTES: "0",
     },
     maxWorkers: MAX_TEST_WORKERS,
     projects,

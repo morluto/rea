@@ -7,7 +7,7 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
-import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { artifactComparisonResultSchema } from "../../../src/domain/artifactComparison.js";
 import { parseArtifactInventoryEvidence } from "../../../src/domain/artifactInventoryEvidence.js";

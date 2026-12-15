@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import {
@@ -13,7 +14,6 @@ import {
   type StateEntity,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import {
@@ -151,11 +151,6 @@ export class SortedArrays {
     if (view.shape !== "item" && view.shape !== "list") return view;
     const fields = this.#retired.get(view.tool) ?? this.#adopted.get(view.tool);
     return fields === undefined ? view : { ...view, sorted_arrays: fields };
-  }
-
-  /** The serving projections exported after simulation. */
-  views(views: readonly StateView[]): StateView[] {
-    return views.map((view) => this.view(view));
   }
 
   /**

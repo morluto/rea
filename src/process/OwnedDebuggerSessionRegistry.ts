@@ -1,3 +1,5 @@
+import { addAbortListener } from "node:events";
+import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
 import type {
   AnalysisError,
   AnalysisErrorOptions,
@@ -140,13 +142,16 @@ export class OwnedDebuggerSessionRegistry<
       callerAbortWon = true;
       controller.abort(callerSignal?.reason);
     };
-    callerSignal?.addEventListener("abort", relayAbort, { once: true });
+    const listener =
+      callerSignal === undefined
+        ? undefined
+        : addAbortListener(callerSignal, relayAbort);
     // An abort dispatched while the listener was being added never reaches it.
     if (callerSignal?.aborted) relayAbort();
     const started = Promise.resolve()
       .then(() => run(controller.signal))
       .finally(() => {
-        callerSignal?.removeEventListener("abort", relayAbort);
+        listener?.[Symbol.dispose]();
         this.#starts.delete(controller);
       });
     this.#starts.set(controller, started);
@@ -294,7 +299,7 @@ export const cancelledWithCallerReason = (
       ? {}
       : { partialObservation: previous.partialObservation }),
   });
-  if (previous?.cleanupIncomplete)
-    cancellation.bindCleanupDependencies([previous]);
-  return cancellation;
+  return previous === undefined
+    ? cancellation
+    : withInheritedCleanupOwnership(cancellation, previous);
 };

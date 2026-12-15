@@ -24,7 +24,7 @@ export function parseMipsReadelf(
   text: string,
   byteOrder: string,
   floatAbi?: MipsFloatAbi,
-  objectType?: "exec" | "rel",
+  objectType?: "exec" | "rel" | "dyn",
 ): MipsReadelfFacts;
 export function inspectMipsReadelf(
   path: string,
@@ -52,7 +52,7 @@ export function carveMipsElfBeforeSectionTable(
 export function assertMipsCarvedTargetRefusal(
   error: unknown,
   path: string,
-  reason: string,
+  carve: { bytes: Buffer; reason: string },
 ): void;
 export function assertMipsSoftFloatStorage(
   boundaries: Record<string, unknown>,

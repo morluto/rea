@@ -1,11 +1,15 @@
 import { invariantViolation } from "../internalInvariant.js";
-import { readBinaryPlistLayout } from "./binaryPlistLayout.js";
+import {
+  readBinaryPlistLayout,
+  writeBinaryPlistUnsigned,
+} from "./binaryPlistLayout.js";
 import { parseBinary } from "plist";
 import { markPlistDictionary } from "./plistUid.js";
 import {
   createPlistDuplicateKeyCollector,
   type PlistDuplicateKeys,
 } from "./plistDuplicateKeys.js";
+import { isStrictUtf8 } from "../strictUtf8.js";
 import { byteOrderMarkEncoding } from "../textByteOrderMark.js";
 import type { ParsedPropertyList } from "../propertyListKeys.js";
 import {
@@ -31,7 +35,8 @@ const scalarArrayInput = (
     throw invariantViolation("binary plist decoder copy lost its trailer");
   const compatibleLayout = compatibleLayoutResult.value;
   const referenceWidth = compatibleLayout.referenceWidth;
-  const objectCount = Number(compatibleLayout.objectCount);
+  // This private table contains only reachable scalars and the synthetic array.
+  const objectCount = objects.length;
   const rootOffset = bytes.length;
   const rootLength = 10 + objects.length * referenceWidth;
   const tableOffset = rootOffset + rootLength;
@@ -41,17 +46,12 @@ const scalarArrayInput = (
   output[rootOffset + 1] = 0x13;
   output.writeBigUInt64BE(BigInt(objects.length), rootOffset + 2);
   for (const [index, object] of objects.entries()) {
-    let reference = BigInt(object);
+    output.writeBigUInt64BE(
+      compatibleLayout.objectOffset(object),
+      tableOffset + index * 8,
+    );
     const offset = rootOffset + 10 + index * referenceWidth;
-    for (let byte = referenceWidth - 1; byte >= 0; byte -= 1) {
-      output[offset + byte] = Number(reference & 0xffn);
-      reference >>= 8n;
-    }
-  }
-  let object = 0;
-  for (const offset of compatibleLayout.objectOffsets()) {
-    output.writeBigUInt64BE(offset, tableOffset + object * 8);
-    object += 1;
+    writeBinaryPlistUnsigned(output, offset, referenceWidth, BigInt(index));
   }
   output.writeBigUInt64BE(BigInt(rootOffset), tableOffset + objectCount * 8);
   const nextTrailer = output.length - 32;
@@ -102,17 +102,23 @@ export const decodeBinaryPropertyList = (
   bytes: Buffer,
   plan: PlistDecodePreflight,
   metadata: BinaryPlistScalarMetadata = scanBinaryPlistScalars(bytes, plan),
+  options: { readonly exactIntegers?: boolean } = {},
 ): ParsedPropertyList => ({
-  value: decodeBinaryPlistValue(bytes, plan, metadata),
+  value: decodeBinaryPlistValue(bytes, plan, metadata, options),
   numberLiterals: metadata.literals,
   duplicateKeys: binaryPlistDuplicateKeys(plan),
 });
 
-/** Decode validated source containers without losing dictionary keys or alias occurrence identity. */
+/**
+ * Decode validated source containers without losing dictionary keys or alias occurrence identity.
+ * With `exactIntegers`, an integer object beyond the exact range of a JSON number decodes as its
+ * exact `bigint` source value instead of the pinned decoder's rounded number.
+ */
 export const decodeBinaryPlistValue = (
   bytes: Buffer,
   plan: PlistDecodePreflight,
   metadata: BinaryPlistScalarMetadata = scanBinaryPlistScalars(bytes, plan),
+  { exactIntegers = false }: { readonly exactIntegers?: boolean } = {},
 ): unknown => {
   const source = plan.binaryValuePlan;
   if (source === undefined)
@@ -124,6 +130,20 @@ export const decodeBinaryPlistValue = (
       source.scalars.map(({ object }) => object),
     ),
   ) as unknown[];
+  if (exactIntegers && metadata.exactIntegers.length > 0) {
+    const layout = readBinaryPlistLayout(bytes);
+    if (!layout.ok)
+      throw invariantViolation(
+        "binary plist trailer was not validated by its preflight",
+      );
+    const exact = new Map(
+      metadata.exactIntegers.map(({ offset, value }) => [offset, value]),
+    );
+    source.scalars.forEach(({ object }, index) => {
+      const value = exact.get(Number(layout.value.objectOffset(object)));
+      if (value !== undefined) scalars[index] = value;
+    });
+  }
   const scalarIndex = new Map(
     source.scalars.map((scalar, index) => [scalar.object, index]),
   );
@@ -178,6 +198,7 @@ const storedPlistPayload = (
   | { readonly type: number; readonly payload: Buffer }
   | "unreadable"
   | null => {
+  if (offset < 8 || offset >= objectEnd) return "unreadable";
   const marker = bytes[offset];
   if (marker === undefined) return "unreadable";
   const type = marker >> 4;
@@ -191,27 +212,62 @@ const storedPlistPayload = (
   return { type, payload: bytes.subarray(start, end) };
 };
 
-/** The text a data payload holds, honoring a byte order mark; null when no reader scans it. */
-const storedDataText = (payload: Buffer): string | null => {
-  const encoding = byteOrderMarkEncoding(payload);
-  if (encoding === "utf-32") return null;
-  return encoding === null
-    ? payload.toString("utf8")
-    : new TextDecoder(encoding).decode(payload);
+/** Decode declared wide text while preserving readable portions on a malformed input. */
+const wideTextDecoder = (
+  encoding: "utf-16le" | "utf-16be",
+  ignoreBOM: boolean,
+) => {
+  const fatal = new TextDecoder(encoding, { fatal: true, ignoreBOM });
+  const lossy = new TextDecoder(encoding, { ignoreBOM });
+  return (payload: Buffer): BinaryPlistText => {
+    try {
+      return { text: fatal.decode(payload), complete: true };
+    } catch (cause: unknown) {
+      if (!(cause instanceof TypeError)) throw cause;
+      return { text: lossy.decode(payload), complete: false };
+    }
+  };
 };
 
-/**
- * Decode a payload `storedPlistPayload` found; call only once it fits the
- * budget. Null when its encoding cannot be scanned.
- */
-const storedPlistText = (type: number, payload: Buffer): string | null =>
-  type === 5
-    ? payload.toString("latin1")
-    : type === 6
-      ? Buffer.from(payload).swap16().toString("utf16le")
-      : type === 4
-        ? storedDataText(payload)
-        : payload.toString("utf8");
+const DATA_TEXT_DECODERS = {
+  "utf-16le": wideTextDecoder("utf-16le", false),
+  "utf-16be": wideTextDecoder("utf-16be", false),
+};
+const decodeWideString = wideTextDecoder("utf-16be", true);
+
+/** Scan data bytes as before unless a byte order mark names a specific encoding. */
+const storedDataText = (payload: Buffer): BinaryPlistText | null => {
+  const encoding = byteOrderMarkEncoding(payload);
+  if (encoding === "utf-32") return null;
+  if (encoding !== null) return DATA_TEXT_DECODERS[encoding](payload);
+  const text = payload.toString("utf8");
+  // This decode preserves a UTF-8 BOM. It declares text just as a wide
+  // mark does; unmarked data remains eligible for best-effort raw scanning.
+  return {
+    text,
+    complete: !text.startsWith("\ufeff") || isStrictUtf8(payload),
+  };
+};
+
+/** Decode a stored payload after its byte budget is admitted. */
+const storedPlistText = (
+  type: number,
+  payload: Buffer,
+): BinaryPlistText | null => {
+  switch (type) {
+    case 4:
+      return storedDataText(payload);
+    case 5:
+      return { text: payload.toString("latin1"), complete: true };
+    case 6:
+      return decodeWideString(payload);
+    default:
+      return {
+        text: payload.toString("utf8"),
+        complete: isStrictUtf8(payload),
+      };
+  }
+};
 
 /** The text a binary plist stores; `complete` is false when part of it went unread. */
 export interface BinaryPlistText {
@@ -242,11 +298,14 @@ export const decodeBinaryPlistText = (
   const texts: string[] = [];
   let decoded = 0;
   let complete = true;
+  // Strict preflight admitted the offset-table position. The table begins
+  // immediately after the object area and is separate from the trailer.
+  const objectEnd = Number(layout.value.offsetTable);
   for (const offset of new Set(layout.value.objectOffsets())) {
     const stored = storedPlistPayload(
       bytes,
       Number(offset),
-      layout.value.trailerOffset,
+      objectEnd,
       layout.value.referenceWidth,
     );
     if (stored === null) continue;
@@ -256,8 +315,8 @@ export const decodeBinaryPlistText = (
     }
     decoded += stored.payload.length;
     const text = storedPlistText(stored.type, stored.payload);
-    if (text === null) complete = false;
-    else texts.push(text);
+    if (text?.complete !== true) complete = false;
+    if (text !== null) texts.push(text.text);
   }
   return { text: texts.join("\n"), complete };
 };

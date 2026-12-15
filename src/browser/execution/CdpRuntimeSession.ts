@@ -15,10 +15,7 @@ import {
 } from "../../domain/browserDeadline.js";
 import { CdpTargetSessionOwner } from "../CdpTargetSessionOwner.js";
 import { classifyCdpFrameUrl } from "../CdpCaptureDocuments.js";
-import {
-  observedFrameUrl,
-  type CdpFrameTree,
-} from "../protocol/CdpFrameTree.js";
+import type { CdpFrameTree } from "../protocol/CdpFrameTree.js";
 import type {
   CdpDomainWith,
   CdpCommand,
@@ -33,14 +30,17 @@ import type { z } from "zod";
 import { authorizeCdpTarget } from "../CdpAuthorizedTarget.js";
 import { authorizedMainFrame } from "../CdpAuthorizedMainFrame.js";
 import { cdpOriginScopeRefusal } from "../CdpOriginScopeError.js";
+import type { CdpEndpointDiscovery } from "../CdpEndpoint.js";
 import {
-  discoverCdpEndpoint,
-  type CdpEndpointDiscovery,
-} from "../CdpEndpoint.js";
-import {
+  attachCdpTargetSession,
+  cdpRootDocument,
+  failCdpOpenAfterCleanup,
+  openCdpEndpoint,
   openCdpTargetSession,
+  type CdpOpenedEndpoint,
   type CdpTargetSession,
 } from "../CdpTargetSession.js";
+import type { BrowserObservationEndpoint } from "../../domain/browserObservation.js";
 import { CdpTargetDocument } from "../CdpTargetDocument.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
@@ -49,7 +49,7 @@ export type CdpRuntimeDomain = CdpDomainWith<"enable"> &
   CdpDomainWith<"disable">;
 
 type Scope = {
-  readonly cdp_endpoint: string;
+  readonly cdp_endpoint: BrowserObservationEndpoint;
   readonly target_id: string;
   readonly allowed_origins: readonly string[];
   readonly command_timeout_ms?: number | undefined;
@@ -87,29 +87,23 @@ export class CdpRuntimeSession {
     const commandTimeoutMs = selectedCdpCommandTimeoutMs(
       input.command_timeout_ms,
     );
-    // HTTP discovery keeps its own fixed deadline. The WebSocket handshake
-    // and a browser-level Target.attachToTarget each get commandTimeoutMs.
-    // One deadline around both would expire a valid attach after a slow handshake.
-    const discovery = await discoverCdpEndpoint(
+    // Discovery keeps its own fixed deadline, which also covers a browser
+    // socket's handshake. A target socket's handshake and a browser-level
+    // Target.attachToTarget each get commandTimeoutMs. One deadline around
+    // both would expire a valid attach after a slow handshake.
+    const endpoint = await openCdpEndpoint(
       input.cdp_endpoint,
       operation,
       options.signal,
+      undefined,
+      owner,
+      commandTimeoutMs,
     );
-    const { target, allowedOrigins } = authorizeCdpTarget(
-      discovery,
+    const { transport, target, allowedOrigins } = await openRuntimeTarget(
+      endpoint,
       input,
       operation,
-    );
-    const transport = await openCdpTargetSession(
-      discovery,
-      target,
-      operation,
-      options.signal,
-      {
-        maxPayloadBytes: WEB_RUNTIME_LIMITS.protocolBytes,
-        commandTimeoutMs,
-      },
-      owner,
+      { signal: options.signal, owner, commandTimeoutMs },
     );
     try {
       const frame = runtimeMainFrame(
@@ -133,13 +127,13 @@ export class CdpRuntimeSession {
       const url = runtimeFrameUrl(frame, operation);
       return new CdpRuntimeSession(
         transport,
-        discovery,
+        endpoint.discovery,
         {
           target_id: target.id,
           initial_url: url.url,
           origin: url.origin,
-          frame_id: frame.id,
-          loader_id: frame.loaderId ?? null,
+          frame_id: frame.document.frameId,
+          loader_id: frame.document.loaderId ?? null,
         },
         allowedOrigins,
         operation,
@@ -368,22 +362,75 @@ export class CdpRuntimeSession {
   }
 }
 
+/**
+ * Authorize the selected target and open its session. The browser socket that
+ * answered discovery carries the session, so the browser is asked to admit
+ * one socket per call; failed setup closes that socket.
+ */
+const openRuntimeTarget = async (
+  endpoint: CdpOpenedEndpoint,
+  input: Scope,
+  operation: BrowserObservationOperation,
+  setup: {
+    readonly signal: AbortSignal | undefined;
+    readonly owner: CdpTargetSessionOwner;
+    readonly commandTimeoutMs: number;
+  },
+): Promise<
+  ReturnType<typeof authorizeCdpTarget> & {
+    readonly transport: CdpTargetSession;
+  }
+> => {
+  const { discovery, connection } = endpoint;
+  const { signal, owner, commandTimeoutMs } = setup;
+  if (connection === undefined) {
+    const authorized = authorizeCdpTarget(discovery, input, operation);
+    return {
+      ...authorized,
+      transport: await openCdpTargetSession(
+        discovery,
+        authorized.target,
+        operation,
+        signal,
+        {
+          maxPayloadBytes: WEB_RUNTIME_LIMITS.protocolBytes,
+          commandTimeoutMs,
+        },
+        owner,
+      ),
+    };
+  }
+  try {
+    const authorized = authorizeCdpTarget(discovery, input, operation);
+    return {
+      ...authorized,
+      transport: await attachCdpTargetSession(
+        connection,
+        authorized.target,
+        operation,
+        signal,
+        owner,
+      ),
+    };
+  } catch (cause: unknown) {
+    return await failCdpOpenAfterCleanup(connection, cause, operation, owner);
+  }
+};
+
 /** Runtime requires document IDs; the frame tree owner parsed them and the URL. */
 const runtimeMainFrame = (
   tree: CdpFrameTree,
   allowedOrigins: ReadonlySet<string>,
   operation: BrowserObservationOperation,
 ) => {
-  const { frameId, loaderId, loaderIssue } = tree.root.facts;
-  if (frameId === null || loaderIssue !== null)
+  const document = cdpRootDocument(tree);
+  if (document === undefined)
     throw new BrowserObservationError(operation, "protocol_error", {
       detail:
         "CDP Page.getFrameTree did not identify the selected main frame's document.",
     });
   return {
-    id: frameId,
-    loaderId,
-    document: { frameId, loaderId, url: observedFrameUrl(tree.root.url) },
+    document,
     ...classifyCdpFrameUrl(tree.root.url, allowedOrigins),
   };
 };

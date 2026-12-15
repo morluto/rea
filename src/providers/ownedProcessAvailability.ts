@@ -1,6 +1,8 @@
+import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { jsonValueSchema } from "../domain/jsonValue.js";
+import { PackagedDarwinHelperError } from "../process/packagedDarwinHelper.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import {
   OwnedCommandFailure,
@@ -12,6 +14,7 @@ import {
   LinuxOwnedProcessPrerequisiteError,
 } from "../process/ProcessOwnershipObservation.js";
 import type { ProviderAvailability } from "../ports/AnalysisProvider.js";
+import { processInspectionFailure } from "./OwnedCommandCleanup.js";
 
 // Provider adapters re-attribute capability errors and keep the original as cause.
 const prerequisiteRefusal = (
@@ -31,11 +34,46 @@ const prerequisiteRefusal = (
   return undefined;
 };
 
+/**
+ * The provider's command never started because owned-process preparation
+ * failed first. `ownedProcessPrerequisiteAvailability` recognizes this shape.
+ */
+export const ownershipPreparationError = (
+  providerId: string,
+  operation: string,
+  cause: unknown,
+  capturedOutput?: AnalysisCapturedOutput,
+): ProviderAdapterError => {
+  const preparation = processInspectionFailure(cause);
+  const darwin =
+    preparation instanceof DarwinProcessOwnershipInspectionError
+      ? preparation
+      : undefined;
+  const output = capturedOutput ?? darwin?.capturedOutput;
+  return new ProviderAdapterError(providerId, operation, {
+    cause,
+    ...(output === undefined ? {} : { capturedOutput: output }),
+    diagnostics: preparationDiagnostics(darwin),
+  });
+};
+
+const preparationDiagnostics = (
+  darwin?: DarwinProcessOwnershipInspectionError,
+) => ({
+  stage: "ownership_preparation",
+  ...(darwin?.compilerOutcome === undefined
+    ? {}
+    : { compiler_outcome: jsonValueSchema.parse(darwin.compilerOutcome) }),
+});
+
 // Recognize only failures attributed to owned-process preparation. Cancellation
 // and failed cleanup remain errors so their owner and completion are not lost.
 const darwinPrerequisiteRefusal = (
   cause: unknown,
-): DarwinProcessOwnershipInspectionError | undefined => {
+):
+  | DarwinProcessOwnershipInspectionError
+  | PackagedDarwinHelperError
+  | undefined => {
   let current = cause;
   while (current instanceof ProviderAdapterError) {
     if (
@@ -56,6 +94,7 @@ const darwinPrerequisiteRefusal = (
       return undefined;
     current = current.preparationFailure;
   }
+  if (current instanceof PackagedDarwinHelperError) return current;
   return current instanceof DarwinProcessOwnershipInspectionError &&
     preparationHostCapacityFailure(current) === undefined &&
     current.cleanupFailure === undefined &&
@@ -63,6 +102,30 @@ const darwinPrerequisiteRefusal = (
     current.cancellation === undefined
     ? current
     : undefined;
+};
+
+/** Keep package repair separate from compiler recovery and evidence. */
+export const darwinOwnershipPrerequisite = (cause: unknown) => {
+  const refusal = darwinPrerequisiteRefusal(cause);
+  if (refusal === undefined) return undefined;
+  if (refusal instanceof PackagedDarwinHelperError)
+    return {
+      reason: refusal.message,
+      details: {
+        userMessage: refusal.message,
+        remediationAction: refusal.remediation,
+        diagnostics: preparationDiagnostics(),
+      },
+    };
+  return {
+    reason: `${refusal.message}. ${DARWIN_PROCESS_OWNERSHIP_REMEDIATION}`,
+    details: {
+      userMessage: refusal.message,
+      remediationAction: DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
+      capturedOutput: refusal.capturedOutput,
+      diagnostics: preparationDiagnostics(refusal),
+    },
+  };
 };
 
 /**
@@ -102,18 +165,13 @@ export const ownedProcessPrerequisiteAvailability = (
       },
     };
   }
-  const darwin = darwinPrerequisiteRefusal(cause);
+  const darwin = darwinOwnershipPrerequisite(cause);
   if (darwin === undefined) return undefined;
   return {
     status: "unavailable",
     code: "runtime_unavailable",
-    reason: `${darwin.message}. ${DARWIN_PROCESS_OWNERSHIP_REMEDIATION}`,
-    remediation: DARWIN_PROCESS_OWNERSHIP_REMEDIATION,
-    diagnostics: {
-      stage: "ownership_preparation",
-      ...(darwin.compilerOutcome === undefined
-        ? {}
-        : { compiler_outcome: jsonValueSchema.parse(darwin.compilerOutcome) }),
-    },
+    reason: darwin.reason,
+    remediation: darwin.details.remediationAction,
+    diagnostics: darwin.details.diagnostics,
   };
 };

@@ -26,8 +26,13 @@ import type {
 } from "../domain/browserNetworkEvidence.js";
 import type { BrowserScenarioCaptureLimits } from "../domain/browserScenarioCaptureLimits.js";
 import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "../domain/browserScenarioCaptureLimits.js";
-import { captureNetworkBody } from "./network/PlaywrightNetworkContent.js";
+import {
+  captureNetworkBody,
+  type NetworkBodyRedaction,
+  type NetworkReadOptions,
+} from "./network/PlaywrightNetworkContent.js";
 import { PlaywrightScenarioNetwork } from "./network/PlaywrightScenarioNetwork.js";
+import { CONTENT_TYPE_HEADER } from "../domain/browserNetworkMediaType.js";
 
 type EventName =
   | "console"
@@ -50,6 +55,8 @@ interface EventCaptureOptions {
   readonly context?: BrowserContext;
   /** A fresh launch context is wholly owned; connected contexts can contain other tabs. */
   readonly ownsContext?: boolean;
+  /** Discover popups for storage coverage even when no event family is selected. */
+  readonly trackPopupDiscovery?: boolean;
   readonly enabled: ReadonlySet<EventName>;
   readonly secrets: BrowserScenarioSecrets;
   readonly network?: BrowserNetworkContentSelection;
@@ -101,6 +108,11 @@ type EventKind = BrowserScenarioEvent["kind"];
 /** Arrival-ordered Playwright event capture with current-step attribution. */
 export class PlaywrightScenarioEvents {
   private readonly items: BrowserScenarioEvent[] = [];
+  /** Keep only the observed redaction mode for retained bodies, outside Evidence. */
+  private readonly networkBodyRedaction = new WeakMap<
+    BrowserScenarioEvent,
+    NetworkBodyRedaction
+  >();
   private readonly retained: Budget;
   private dropped = 0;
   private readonly omittedKinds = new Map<
@@ -120,6 +132,8 @@ export class PlaywrightScenarioEvents {
   private readonly secrets: BrowserScenarioSecrets;
   private readonly limits: BrowserScenarioCaptureLimits;
   private readonly ownsContext: boolean;
+  private readonly observePopups: boolean;
+  private discoveredPopup = false;
   private pages = new WeakSet<Page>();
   private readonly incompleteFamilies = new Set<EventName>();
   private readonly network: PlaywrightScenarioNetwork | undefined;
@@ -129,6 +143,7 @@ export class PlaywrightScenarioEvents {
   private sourcePrivacyIncomplete = false;
   private opaqueRedirectObserved = false;
   private eventPrivacyFinalized = false;
+  private finalizationCompleted = false;
 
   constructor(options: EventCaptureOptions) {
     const network = options.network ?? {
@@ -143,8 +158,10 @@ export class PlaywrightScenarioEvents {
     this.limits = options.limits ?? DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS;
     this.retained = new Budget(this.limits.max_total_event_allocation_bytes);
     this.ownsContext = options.ownsContext === true;
+    this.observePopups =
+      this.enabled.size > 0 || options.trackPopupDiscovery === true;
     this.pages.add(options.page);
-    if (this.ownsContext && this.enabled.size > 0) {
+    if (this.ownsContext && this.observePopups) {
       const context = options.context ?? options.page.context();
       const onPage = (page: Page) => this.popup(page);
       context.on("page", onPage);
@@ -156,7 +173,7 @@ export class PlaywrightScenarioEvents {
         selection: network,
         limits: this.limits,
         secrets: options.secrets,
-        emit: (event) => this.push(event),
+        emit: (event, bodyRedaction) => this.push(event, bodyRedaction),
         admitText: (kind, values) => this.admitProducerText(kind, values, true),
         admitContentBody: (input) => this.admitContentBody(input),
         omitNetwork: (id, kind, reason) => this.omitNetwork(id, kind, reason),
@@ -219,6 +236,11 @@ export class PlaywrightScenarioEvents {
     return this.sequence;
   }
 
+  /** Selected event content and its final privacy projection have both settled. */
+  captureFinalized(): boolean {
+    return this.finalizationCompleted;
+  }
+
   /** Drain selected network content and freeze the result before browser teardown. */
   async finish(): Promise<void> {
     this.stopNetwork?.();
@@ -234,6 +256,12 @@ export class PlaywrightScenarioEvents {
         this.sealed = true;
       }
     }
+    this.finalizationCompleted = true;
+  }
+
+  /** Page discovery cannot establish what ran before a popup’s first script. */
+  hasDiscoveredPopup(): boolean {
+    return this.discoveredPopup;
   }
 
   /** Report selected popup event families with unrecoverable pre-discovery gaps. */
@@ -515,31 +543,29 @@ export class PlaywrightScenarioEvents {
         };
       if (body.state === "captured") {
         const prior = body;
-        const source = {
-          headers: (): Record<string, string> =>
-            prior.media_type === null
-              ? {}
-              : { "content-type": prior.media_type },
-          headersArray: async () => [],
+        const readOptions: NetworkReadOptions = {
+          redactionScope: "response",
+          timeoutMs: 5000,
+          maxBodyBytes: this.limits.max_network_body_bytes,
+          maxBodyAllocationBytes: Math.min(
+            this.limits.max_network_body_allocation_bytes,
+            available,
+          ),
+          maxHeaderAllocationBytes:
+            this.limits.max_network_header_allocation_bytes,
+          maxMetadataAllocationBytes:
+            this.limits.max_network_metadata_allocation_bytes,
         };
         const protectedBody = await captureNetworkBody(
           async () => Buffer.from(prior.content, "base64"),
           event.phase,
-          source,
+          () => ({
+            value: prior.media_type,
+            redaction: this.networkBodyRedaction.get(event) ?? "unknown",
+            declarationNames: [CONTENT_TYPE_HEADER],
+          }),
           this.secrets,
-          {
-            redactionScope: "response",
-            timeoutMs: 5000,
-            maxBodyBytes: this.limits.max_network_body_bytes,
-            maxBodyAllocationBytes: Math.min(
-              this.limits.max_network_body_allocation_bytes,
-              available,
-            ),
-            maxHeaderAllocationBytes:
-              this.limits.max_network_header_allocation_bytes,
-            maxMetadataAllocationBytes:
-              this.limits.max_network_metadata_allocation_bytes,
-          },
+          readOptions,
         );
         body =
           protectedBody.state === "omitted"
@@ -575,7 +601,10 @@ export class PlaywrightScenarioEvents {
       : { ...event, ...metadata };
   }
 
-  private push(event: UnindexedEvent): BrowserScenarioEventAdmission {
+  private push(
+    event: UnindexedEvent,
+    bodyRedaction?: NetworkBodyRedaction,
+  ): BrowserScenarioEventAdmission {
     this.sequence += 1;
     const cost =
       allocationCost(event, this.limits.max_event_allocation_bytes) + 128;
@@ -593,6 +622,8 @@ export class PlaywrightScenarioEvents {
       sequence: this.sequence,
       step_index: this.stepIndex,
     });
+    if (bodyRedaction !== undefined)
+      this.networkBodyRedaction.set(parsed, bodyRedaction);
     this.items.push(parsed);
     return { status: "retained", sequence: this.sequence };
   }
@@ -667,6 +698,7 @@ export class PlaywrightScenarioEvents {
             bytes: input.observedBytes,
             sha256: "0".repeat(64),
             media_type: null,
+            media_type_source: "content-type-header",
             redacted: false,
           },
         },
@@ -790,9 +822,9 @@ export class PlaywrightScenarioEvents {
       page.on("worker", onWorker);
       this.retainListener(page, () => page.off("worker", onWorker));
     }
-    // Any selected family needs descendant discovery in shared contexts.
+    // Descendant discovery is also needed to assess storage coverage.
     // Popup lifecycle records remain gated on their own selector below.
-    if (this.enabled.size > 0) {
+    if (this.observePopups) {
       const onPopup = (popup: Page) => this.popup(popup);
       page.on("popup", onPopup);
       this.retainListener(page, () => page.off("popup", onPopup));
@@ -905,7 +937,8 @@ export class PlaywrightScenarioEvents {
 
   private popup(page: Page): void {
     if (this.pages.has(page)) return;
-    if (!this.admitOwner("popup-opened")) return;
+    this.discoveredPopup = true;
+    if (this.enabled.size === 0 || !this.admitOwner("popup-opened")) return;
     this.pages.add(page);
     for (const family of [
       "frames",

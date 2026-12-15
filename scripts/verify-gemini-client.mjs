@@ -1,19 +1,20 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
+import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
-import {
-  TOOL_CONTRACTS,
-  toolContract,
-} from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { readClientVersion } from "./verify/clients/version.mjs";
+import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import {
-  CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
+  createClientJavaScriptFixture,
   assertClientJavaScriptFixtureEvidence,
 } from "./verify/clients/javascript-fixture.mjs";
 import {
@@ -21,6 +22,10 @@ import {
   isClientJavaScriptEvidence,
 } from "./verify/clients/result-discovery.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  hasGeminiFinalAnswer,
+  hasGeminiSkillBody,
+} from "./verify/clients/gemini-evidence.mjs";
 import { createGeminiModelFixture } from "./verify/clients/gemini-model-fixture.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
@@ -32,6 +37,14 @@ const { geminiUnsupportedLiteral } = await importVerifierSource(
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const [{ toolContract }, { contractsForToolFamilies }] = await Promise.all([
+  importSelectedRuntime(runtimeRoot, "contracts/toolContracts.js", [
+    "toolContract",
+  ]),
+  importSelectedRuntime(runtimeRoot, "contracts/toolFamilies.js", [
+    "contractsForToolFamilies",
+  ]),
+]);
 const command = process.env.REA_VERIFY_GEMINI_COMMAND ?? "gemini";
 const mode = process.argv[2] ?? "call";
 // npm installs of Gemini CLI provide a JavaScript entry point; on Windows only a gemini.cmd shim reaches
@@ -43,9 +56,10 @@ const launch = (args) =>
     ? [command, args]
     : [process.execPath, [entryPoint, ...args]];
 assert(
-  ["chat", "call"].includes(mode),
-  "Usage: verify-gemini-client.mjs [chat|call]",
+  ["chat", "scoped-chat", "call"].includes(mode),
+  "Usage: verify-gemini-client.mjs [chat|scoped-chat|call]",
 );
+const catalogFixture = clientCatalogFixture(mode, contractsForToolFamilies);
 const verifier = createVerifierRun();
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-gemini-client-",
@@ -69,6 +83,7 @@ let skillLoaded = false;
 let expectedSkillBody;
 let skillRequested = false;
 let finalSeen = false;
+let clientFinalSeen = false;
 let catalogSize = null;
 let schemasChecked = 0;
 let examplesChecked = 0;
@@ -81,10 +96,7 @@ await withVerifierCleanup(async () => {
       mkdir(workspace),
       mkdir(join(profile, ".gemini"), { recursive: true }),
     ]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     await writeFile(join(lab, "system-settings.json"), "{}\n");
     await writeFile(join(lab, "system-defaults.json"), "{}\n");
     const environment = {
@@ -99,13 +111,10 @@ await withVerifierCleanup(async () => {
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
     try {
-      clientVersion = (
-        await commands.exec(...launch(["--version"]), {
-          env: environment,
-          timeout: 30_000,
-          stdin: "pipe",
-        })
-      ).stdout.trim();
+      const [binary, args] = launch(["--version"]);
+      clientVersion = await readClientVersion(commands, binary, environment, {
+        args,
+      });
     } catch (cause) {
       const windowsHint =
         process.platform === "win32"
@@ -132,8 +141,20 @@ await withVerifierCleanup(async () => {
     );
     await writeFile(configPath, original);
     for (const args of [
-      ["setup", "--client", "gemini_cli", "--dry-run"],
-      ["setup", "--client", "gemini_cli", "--yes"],
+      [
+        "setup",
+        "--client",
+        "gemini_cli",
+        ...catalogFixture.setupArguments,
+        "--dry-run",
+      ],
+      [
+        "setup",
+        "--client",
+        "gemini_cli",
+        ...catalogFixture.setupArguments,
+        "--yes",
+      ],
       ["doctor", "--client", "gemini_cli", "--skill"],
     ]) {
       const result = await commands.exec(
@@ -190,6 +211,7 @@ await withVerifierCleanup(async () => {
         "setup",
         "--client",
         "gemini_cli",
+        ...catalogFixture.setupArguments,
         "--yes",
         "--json",
       ],
@@ -207,9 +229,7 @@ await withVerifierCleanup(async () => {
     expectedSkillBody = (frontmatter[2] ?? "").trim();
     assert(expectedSkillBody.length > 0);
 
-    const target = join(lab, "fixture α测试");
-    await mkdir(target);
-    await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+    const target = await createClientJavaScriptFixture(lab);
     const schemaValidator = new Ajv2020({
       strict: false,
       validateFormats: false,
@@ -238,14 +258,8 @@ await withVerifierCleanup(async () => {
           0,
           -"analyze_javascript_application".length,
         );
-        const expected = TOOL_CONTRACTS.map((t) => prefix + t.name).sort();
-        const reaTools = tools.filter((t) => expected.includes(t.name));
+        const reaTools = catalogFixture.check(tools, prefix);
         catalogSize = reaTools.length;
-        assert.deepEqual(
-          reaTools.map((t) => t.name).sort(),
-          expected,
-          "Gemini must forward the complete REA tool catalog",
-        );
         if (schemasChecked === 0) {
           for (const tool of reaTools) {
             assert(
@@ -281,32 +295,9 @@ await withVerifierCleanup(async () => {
           .flatMap((c) => c.parts ?? [])
           .filter((p) => p.functionResponse)
           .map((p) => p.functionResponse);
-        skillLoaded ||= responses.some((response) => {
-          const output = response.response?.output;
-          if (
-            response.name !== "activate_skill" ||
-            typeof output !== "string" ||
-            expectedSkillBody === undefined
-          )
-            return false;
-          const start = `<activated_skill name="reverse-engineer-anything">\n  <instructions>\n    ${expectedSkillBody}\n  </instructions>\n\n  <available_resources>\n    `;
-          const at = output.indexOf(start);
-          if (at < 0) return false;
-          const resourcesStart = at + start.length;
-          const resourcesEnd = output.indexOf(
-            "\n  </available_resources>\n</activated_skill>",
-            resourcesStart,
-          );
-          if (resourcesEnd < 0) return false;
-          const resources = output.slice(resourcesStart, resourcesEnd);
-          return (
-            !resources.includes("</activated_skill>") &&
-            !resources.includes("</available_resources>") &&
-            resources.includes(
-              join(profile, ".agents", "skills", "reverse-engineer-anything"),
-            )
-          );
-        });
+        skillLoaded ||=
+          expectedSkillBody !== undefined &&
+          hasGeminiSkillBody(responses, dirname(skillPath), expectedSkillBody);
         const observed = findClientResult(
           responses,
           isClientJavaScriptEvidence,
@@ -316,13 +307,14 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             observed,
             target,
+            toolContract,
           );
           const bytes = JSON.stringify(evidence);
           artifactDigest = createHash("sha256").update(bytes).digest("hex");
           await writeFile(join(lab, "gemini-evidence.json"), bytes);
           evidenceSeen = true;
         }
-        if (mode === "chat" || evidenceSeen) {
+        if (mode !== "call" || evidenceSeen) {
           finalSeen = true;
           return [{ text: "REA_CLIENT_COMPATIBILITY_OK" }];
         }
@@ -360,13 +352,13 @@ await withVerifierCleanup(async () => {
             "--model",
             "gemini-2.5-flash",
             "--approval-mode",
-            mode === "chat" ? "default" : "yolo",
+            mode !== "call" ? "default" : "yolo",
             "--allowed-mcp-server-names",
             "rea",
             "--output-format",
             "stream-json",
             "-p",
-            mode === "chat"
+            mode !== "call"
               ? "Say hello briefly."
               : `Use REA to analyze the JavaScript directory ${target}. Report the result.`,
           ]),
@@ -387,17 +379,14 @@ await withVerifierCleanup(async () => {
         stderr: join(lab, `${mode}.stderr`),
       },
     );
-    const events = response.stdout
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-    assert.equal(
-      events.findLast((e) => e.type === "result")?.status,
-      "success",
+    clientFinalSeen = hasGeminiFinalAnswer(
+      response.stdout,
+      "REA_CLIENT_COMPATIBILITY_OK",
     );
     assert.equal(fixture.failure, undefined);
     assert(
-      finalSeen && response.stdout.includes("REA_CLIENT_COMPATIBILITY_OK"),
+      finalSeen && clientFinalSeen,
+      "Gemini did not deliver the expected terminal answer.",
     );
     if (mode === "call") assert(evidenceSeen && skillLoaded);
   }, [
@@ -410,20 +399,14 @@ await withVerifierCleanup(async () => {
 }, [
   async () => {
     const lineage = await completeVerifierRun(verifier);
-    const receipt = {
+    await publishReceipt({
       client: "Gemini CLI",
       clientVersion,
       mode,
       schemasChecked,
       examplesChecked,
       passed,
-      artifacts: lab,
-      runtimeRoot,
-      host: {
-        platform: process.platform,
-        architecture: process.arch,
-        node: process.versions.node,
-      },
+      ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback native Gemini API adapter; token counts synthetic; no live Google API claim",
       skillDiscovery:
@@ -433,19 +416,11 @@ await withVerifierCleanup(async () => {
       skillLoaded,
       artifactDigest,
       finalSeen,
+      clientFinalSeen,
       requests: fixture?.requests,
       probes: fixture?.probes,
       fixtureFailure: fixture?.failure,
       verifier: lineage,
-    };
-    await withVerifierCleanup(
-      () =>
-        writeFile(join(lab, "receipt.json"), JSON.stringify(receipt, null, 2)),
-      [
-        () => {
-          console.log(JSON.stringify(receipt));
-        },
-      ],
-    );
+    });
   },
 ]);

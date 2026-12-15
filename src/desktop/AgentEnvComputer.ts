@@ -5,11 +5,18 @@ import { getHeapStatistics } from "node:v8";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  type ResourceConstraintRecovery,
+} from "../domain/analysisErrorCore.js";
 import { Deadline } from "../domain/deadline.js";
-import { jsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
+import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
+import { isCanonicalBase64 } from "../domain/stringPatterns.js";
 import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
-import { validateMcpHttpResponse } from "../providers/Utf8McpResponse.js";
+import {
+  MCP_HTTP_MAX_MESSAGE_BYTES,
+  validateMcpHttpResponse,
+} from "../providers/Utf8McpResponse.js";
 import type { ComputerHelper } from "./AgentEnvComputerHelper.js";
 import type { ComputerRelease } from "../domain/desktop/computerRelease.js";
 import type {
@@ -75,13 +82,14 @@ const guestFileAnswerError = (
   fileBytes: number,
   files: number,
   answerCeiling: number,
-  remediation: string,
+  reason: string,
   limits: Readonly<Record<string, JsonValue>>,
+  recovery: ResourceConstraintRecovery,
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     "data/get",
     "memory",
-    remediation,
+    reason,
     {
       guest_file_bytes: fileBytes,
       file_count: files,
@@ -91,7 +99,7 @@ const guestFileAnswerError = (
       ceiling_source: GUEST_FILE_ANSWER_SOURCE,
       ...limits,
     },
-    { remediationAction: remediation, retryable: false },
+    recovery,
   );
 
 /**
@@ -107,10 +115,27 @@ export const guestFileAnswerRefusal = (
   const answerBytes = guestFileAnswerBytes(fileBytes, files);
   const workingBytes = guestFileAnswerWorkingBytes(answerCeiling);
   if (answerBytes <= workingBytes) return undefined;
-  const remediation = `This data/get answer is limited to ${String(workingBytes)} wire bytes, one quarter of this process's V8 heap divided by ${String(GUEST_FILE_ANSWER_COPIES)} copies held while the answer is parsed (source ${GUEST_FILE_ANSWER_SOURCE}; the heap quarter is ${String(answerCeiling)} bytes). The computer reported ${String(fileBytes)} file bytes across ${String(files)} paths, which expand to ${String(answerBytes)} bytes once each file is base64 and its envelope is counted. The reported size does not raise the ceiling. Restart REA with a larger Node --max-old-space-size so this heap quarter covers the answer.`;
-  return guestFileAnswerError(fileBytes, files, answerCeiling, remediation, {
-    answer_bytes: answerBytes,
-  });
+  const reason = `This data/get answer is limited to ${String(workingBytes)} wire bytes, one quarter of this process's V8 heap divided by ${String(GUEST_FILE_ANSWER_COPIES)} copies held while the answer is parsed (source ${GUEST_FILE_ANSWER_SOURCE}; the heap quarter is ${String(answerCeiling)} bytes). The computer reported ${String(fileBytes)} file bytes across ${String(files)} paths, which expand to ${String(answerBytes)} bytes once each file is base64 and its envelope is counted. The reported size does not raise the ceiling.`;
+  return guestFileAnswerError(
+    fileBytes,
+    files,
+    answerCeiling,
+    reason,
+    { answer_bytes: answerBytes },
+    {
+      hostCapacity: {
+        effectiveBytes: workingBytes,
+        requiredBytes: answerBytes,
+        derivation: {
+          source: GUEST_FILE_ANSWER_SOURCE,
+          observedBytes: answerCeiling,
+          simultaneousCopies: GUEST_FILE_ANSWER_COPIES,
+        },
+        recovery: "node-heap-startup",
+      },
+      retryable: false,
+    },
+  );
 };
 
 /** One decoded part of a data/get answer. */
@@ -138,7 +163,7 @@ const retainGuestFiles = (
     if (part.path !== undefined) retained.set(part.path, part.bytes);
   }
   if (decodedBytes <= reportedBytes) return { ok: true, files: retained };
-  const remediation = `The computer reported ${String(reportedBytes)} file bytes, but the data/get answer decoded to ${String(decodedBytes)} bytes. The extra bytes were not kept. A reported size is only a ceiling when the answer is no larger.`;
+  const remediation = `The computer reported ${String(reportedBytes)} file bytes, but the data/get answer decoded to ${String(decodedBytes)} bytes. The extra bytes were not kept. Correct the guest's file-size report before trying again.`;
   return {
     ok: false,
     error: guestFileAnswerError(
@@ -147,6 +172,7 @@ const retainGuestFiles = (
       answerCeiling,
       remediation,
       { decoded_file_bytes: decodedBytes },
+      { remediationAction: remediation, retryable: false },
     ),
   };
 };
@@ -213,6 +239,17 @@ export interface DriverResult {
   readonly content: readonly Readonly<Record<string, JsonValue>>[];
   readonly structured: Readonly<Record<string, JsonValue>> | null;
 }
+
+/** Decode the driver's first screenshot only when its encoded bytes are intact. */
+export const readComputerScreenshotBytes = (
+  reply: DriverResult,
+): Buffer | undefined => {
+  if (reply.isError) return undefined;
+  const data = reply.content.find((block) => block.type === "image")?.data;
+  if (typeof data !== "string" || data.length === 0 || !isCanonicalBase64(data))
+    return undefined;
+  return Buffer.from(data, "base64");
+};
 
 /** A response body read only while it stays within `maxBytes`. */
 const readBounded = async (
@@ -297,9 +334,16 @@ const connectDriver = async (
     new StreamableHTTPClientTransport(new URL(mcpUrl), {
       requestInit: { redirect: "error" },
       fetch: async (input, init) =>
-        validateMcpHttpResponse(await fetch(input, init), () => {
-          void transport.close().catch(() => undefined);
-        }),
+        validateMcpHttpResponse(
+          await fetch(input, init),
+          () => {
+            void transport.close().catch(() => undefined);
+          },
+          {
+            label: "agentenv driver MCP",
+            maxMessageBytes: MCP_HTTP_MAX_MESSAGE_BYTES,
+          },
+        ),
     });
   await client.connect(transport, { timeout: REQUEST_TIMEOUT_MS, signal });
   return client;
@@ -443,10 +487,14 @@ export class AgentEnvComputer implements ControlledComputer {
       { name, arguments: args },
       { timeout: REQUEST_TIMEOUT_MS, signal },
     );
-    const structured = jsonObjectSchema.safeParse(result.structuredContent);
+    const structured = ownedJsonObjectSchema.safeParse(
+      result.structuredContent,
+    );
     return {
       isError: result.isError === true,
-      content: result.content.map((block) => jsonObjectSchema.parse(block)),
+      content: result.content.map((block) =>
+        ownedJsonObjectSchema.parse(block),
+      ),
       structured: structured.success ? structured.data : null,
     };
   }

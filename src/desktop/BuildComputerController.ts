@@ -5,7 +5,10 @@ import { Buffer } from "node:buffer";
 import { z } from "zod";
 
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { isLowSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import {
   guestFileAnswerBytes,
   guestFileAnswerCeiling,
@@ -16,14 +19,27 @@ import type {
   BuildControllerAnswer,
   ControlledComputer,
 } from "../ports/BuildComputerControl.js";
+import { AGENTENV_BRIDGE_SOURCES } from "./AgentEnvBridgeSources.js";
 
-const CONTROLLER = fileURLToPath(
-  new URL("../../bridge/agentenv/capture.py", import.meta.url),
-);
+const CONTROLLER = fileURLToPath(AGENTENV_BRIDGE_SOURCES.capture);
 /** The most file bytes one `data/get` brings back, so a large bundle arrives in several answers. */
 const FETCH_BATCH_BYTES = 8 * 1024 * 1024;
 /** Default time allowed for one REA command in the build computer. */
 export const BUILD_REA_TIMEOUT_S = 1800;
+
+/** Read a structured build-computer file without exposing parser excerpts. */
+export const parseBuildComputerJson = (
+  bytes: Uint8Array,
+  subject: string,
+): unknown => {
+  try {
+    return JSON.parse(decodeStrictUtf8(bytes, "preserve")) as unknown;
+  } catch {
+    // A parser excerpt can expose part of a value that exact redaction misses.
+    throw new Error(`The build computer's ${subject} is not valid UTF-8 JSON.`);
+  }
+};
+
 /**
  * Linux `MAX_ARG_STRLEN` on a 4 KiB page, excluding the NUL the kernel counts.
  * One argument past this fails with E2BIG before the process starts.
@@ -40,11 +56,6 @@ const argumentVectorBytes = (argv: readonly string[]): number =>
 
 let source: Promise<string> | undefined;
 
-const isLowSurrogate = (text: string, index: number): boolean => {
-  const code = text.charCodeAt(index);
-  return code >= 0xdc00 && code <= 0xdfff;
-};
-
 /** Pieces of `text` that each fit in one Linux argument and join back to it. */
 const controllerArgumentPieces = (text: string): readonly string[] => {
   const pieces: string[] = [];
@@ -59,7 +70,7 @@ const controllerArgumentPieces = (text: string): readonly string[] => {
       else high = mid - 1;
     }
     let end = low;
-    if (end < text.length && isLowSurrogate(text, end)) end -= 1;
+    if (end < text.length && isLowSurrogate(text.charCodeAt(end))) end -= 1;
     if (end <= start) end = Math.min(text.length, start + 1);
     pieces.push(text.slice(start, end));
     start = end;
@@ -87,8 +98,13 @@ export const runBuildController = async (
   options: { readonly timeoutS: number; readonly signal?: AbortSignal },
 ): Promise<Readonly<Record<string, unknown>>> => {
   const { timeoutS, signal } = options;
-  source ??= readFile(CONTROLLER, "utf8");
-  const script = await source;
+  const loading = (source ??= readFile(CONTROLLER, "utf8").catch(
+    (cause: unknown) => {
+      if (source === loading) source = undefined;
+      throw cause;
+    },
+  ));
+  const script = await loading;
   const scriptBytes = Buffer.byteLength(script);
   if (scriptBytes > LINUX_SINGLE_ARGUMENT_BYTES)
     throw new AnalysisResourceConstraintError(
@@ -96,11 +112,16 @@ export const runBuildController = async (
       "transport",
       "The controller source exceeds Linux's per-argument limit.",
       { actual_bytes: scriptBytes, max_bytes: LINUX_SINGLE_ARGUMENT_BYTES },
-      {
-        remediationAction:
-          "Use a REA runtime whose controller fits the Linux argument limit.",
-        retryable: false,
-      },
+      fixedAllowanceOptions(
+        "The Linux single-argument transport allowance",
+        "bytes",
+        {
+          limit: LINUX_SINGLE_ARGUMENT_BYTES,
+          unit: "bytes",
+          narrowing:
+            "Use a REA runtime whose controller source fits in one Linux argument.",
+        },
+      ),
     );
   const argv = [
     "python3",
@@ -117,10 +138,16 @@ export const runBuildController = async (
       "transport",
       "The command arguments exceed Linux's transport limit (E2BIG).",
       { actual_bytes: vectorBytes, max_bytes: LINUX_ARGUMENT_VECTOR_BYTES },
-      {
-        remediationAction: "Reduce the size of the request, then retry.",
-        retryable: false,
-      },
+      fixedAllowanceOptions(
+        "The Linux command argument vector allowance",
+        "bytes",
+        {
+          limit: LINUX_ARGUMENT_VECTOR_BYTES,
+          unit: "bytes",
+          narrowing:
+            "Reduce the size of the request so its arguments fit the vector.",
+        },
+      ),
     );
   const result = await computer.exec(
     argv,
@@ -271,7 +298,7 @@ const listFolder = async (
     output,
   );
   if (content === undefined) throw new Error(`The computer has no ${output}.`);
-  return listingSchema.parse(JSON.parse(content.toString("utf8")));
+  return listingSchema.parse(parseBuildComputerJson(content, "file listing"));
 };
 
 /** One listed file and the answer budget a batch must fit. */
