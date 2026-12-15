@@ -75,6 +75,7 @@ cliTest(
       USERPROFILE: home,
       XDG_CONFIG_HOME: xdg,
       JAVA_HOME: undefined,
+      GHIDRA_INSTALL_DIR: undefined,
       HOPPER_LAUNCHER_PATH: undefined,
     };
     const run = (
