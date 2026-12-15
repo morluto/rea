@@ -263,7 +263,7 @@ describe("enhanced MCP tools", () => {
       ["analyze_function", { procedure: "0x1", detail: "complete" }],
       ["inspect_native_api", { procedure: "0x1" }],
       ["trace_feature", { query: "hello" }],
-      ["trace_call_path", { start: "0x1", goal: "0x2" }],
+      ["trace_call_path", { start: "0x1", goal: "0x2", detail: "complete" }],
       ["trace_native_ui_action", { action: "missing-selector" }],
       ["inspect_native_dispatch_metadata", { max_records: 100 }],
       ["trace_native_values", { procedure: "0x1" }],

@@ -1000,6 +1000,7 @@ const isWorkflowEvidenceTool = (
   tool === "inspect_procedure_hardware_instructions" ||
   tool === "inspect_native_dispatch_metadata" ||
   tool === "trace_feature" ||
+  tool === "trace_call_path" ||
   tool === "trace_native_values" ||
   tool === "trace_native_ui_action" ||
   tool === "decompile_all";

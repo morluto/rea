@@ -47,6 +47,7 @@ import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysis
 import {
   AGENT_RESULT_BUDGET_SETTING,
   agentBudgetDelivery,
+  selectedSummaryOverflow,
   budgetedSummaryBytes,
   currentAgentResultBudget,
   failureEnvelopeBytes,
@@ -337,6 +338,39 @@ export class ToolResultDelivery {
       ),
       contract.returnsTargetContent,
       { result: result.ok ? result.value : null },
+    );
+  }
+
+  /** A default view has its own response size; its complete parent is already retained. */
+  toDefaultSummaryToolResult(
+    complete: Evidence,
+    summary: Evidence,
+    contract: ToolContract,
+    recordSummary: EvidenceWriter["recordEvidence"] | undefined,
+  ): CallToolResult {
+    const overflow = selectedSummaryOverflow(
+      summary as unknown as JsonValue,
+      this.agentBudgetSeed,
+    );
+    if (overflow !== undefined) {
+      const delivery = agentBudgetDelivery({
+        operation: complete.operation,
+        evidenceId: complete.evidence_id,
+        completeBytes: jsonValueByteLength(complete),
+        budget: overflow.budget,
+        recovery: { kind: "session" },
+        withheld: true,
+        withheldSummaryBytes: overflow.bytesAtLeast,
+      });
+      return this.toErrorToolResult(
+        withheldSummaryRefusal(contract, delivery, "selected-summary-budget"),
+        contract.returnsTargetContent,
+      );
+    }
+    return this.toEvidenceToolResult(
+      summary,
+      contract,
+      recordSummary?.(summary),
     );
   }
 
@@ -850,13 +884,15 @@ const responseRefusal = (
 const withheldSummaryRefusal = (
   contract: ToolContract,
   delivery: AgentBudgetDelivery,
-  reason: "byte-budget" | "retention",
+  reason: "byte-budget" | "retention" | "selected-summary-budget",
 ): AnalysisResourceConstraintError =>
   responseRefusal(
     contract.name,
-    reason === "byte-budget"
-      ? `The complete result and its summary are both over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`
-      : `The complete result is over the agent result budget of ${String(delivery.budget_bytes)} bytes and its summary could not be retained; complete Evidence ${delivery.evidence_id} is retained.`,
+    reason === "selected-summary-budget"
+      ? `The selected summary response is over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`
+      : reason === "byte-budget"
+        ? `The complete result and its summary are both over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`
+        : `The complete result is over the agent result budget of ${String(delivery.budget_bytes)} bytes and its summary could not be retained; complete Evidence ${delivery.evidence_id} is retained.`,
     { agent_budget: delivery as unknown as JsonValue },
     {
       // Only an idempotent call is safe to repeat; one with effects already

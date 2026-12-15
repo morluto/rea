@@ -77,10 +77,12 @@ export interface RetainedEvidenceFile {
  * cleanup stayed incomplete. In both cases the caller reports that failure
  * and its cleanup owner.
  */
-export interface RetentionStop<Committed> {
+export interface RetentionStop<Failure> {
   readonly reason: string;
-  readonly committed?: Committed;
-  readonly cleanupIncomplete?: Committed;
+  readonly committed?: Failure;
+  readonly cleanupIncomplete?: Failure;
+  /** A pre-commit cancellation whose staging cleanup completed. */
+  readonly cancelled?: Failure;
   /**
    * True when the file was published and remains on disk because a post-write
    * removal (such as discarding an oversized bundle) failed; the caller must
@@ -92,9 +94,9 @@ export interface RetentionStop<Committed> {
 }
 
 /** The writer's outcome: the bytes it published, that the name exists, or a stop. */
-export type RetentionWrite<Committed> = Result<
+export type RetentionWrite<Failure> = Result<
   { readonly bytes: number },
-  "exists" | RetentionStop<Committed>
+  "exists" | RetentionStop<Failure>
 >;
 
 const isMissing = (cause: unknown): boolean =>
@@ -267,15 +269,15 @@ export const retainedEvidenceCapacityRefusal = (
  * publishes the bundle with the Evidence bundle writer, which creates the
  * file exclusively (0600) and refuses an existing name.
  */
-export const retainCliEvidence = async <Committed>(input: {
+export const retainCliEvidence = async <Failure>(input: {
   readonly cacheKey: string;
   readonly completeBytes: number;
   readonly retention: CliEvidenceRetention;
   readonly inputPath?: string | undefined;
-  readonly write: (path: string) => Promise<RetentionWrite<Committed>>;
+  readonly write: (path: string) => Promise<RetentionWrite<Failure>>;
   readonly rejectResolvedDirectory?: (directory: string) => string | undefined;
   readonly now?: number;
-}): Promise<Result<RetainedEvidenceFile, RetentionStop<Committed>>> => {
+}): Promise<Result<RetainedEvidenceFile, RetentionStop<Failure>>> => {
   const { directory, capBytes } = input.retention;
   const { cacheKey } = input;
   const name = `${cacheKey}.json`;
@@ -297,7 +299,7 @@ export const retainCliEvidence = async <Committed>(input: {
     const admitted = checked.value;
     const path = join(admitted, name);
     const reuse = async (): Promise<
-      Result<RetainedEvidenceFile, RetentionStop<Committed>> | undefined
+      Result<RetainedEvidenceFile, RetentionStop<Failure>> | undefined
     > => {
       const verified = await verifyAndRenewRetainedFile(
         path,

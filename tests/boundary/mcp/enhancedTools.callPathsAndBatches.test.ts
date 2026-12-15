@@ -1,14 +1,29 @@
+import { z } from "zod";
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
+import type {
+  AnalysisOperationPort,
+  AnalysisProvider,
+} from "../../../src/ports/AnalysisProvider.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisCancelledError,
   AnalysisOutputError,
 } from "../../../src/domain/analysisErrorCore.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
+import {
+  AGENT_RESULT_BUDGET_ENVIRONMENT,
+  agentBudgetSummaryResultOf,
+} from "../../../src/domain/agentResultBudget.js";
+import { MINIMUM_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
+import { parseEvidence, evidenceSchema } from "../../../src/domain/evidence.js";
 import { batchDecompileResultSchema } from "../../../src/domain/native/batchDecompile.js";
 import { ENHANCED_TOOL_CONTRACTS } from "../../../src/contracts/enhancedToolContracts.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
@@ -17,12 +32,18 @@ import {
   enhancedInputSchemas,
   MAX_ENHANCED_RECORDS,
 } from "../../../src/contracts/enhancedInputs.js";
+import { createServer } from "../../../src/server/createServer.js";
 
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import {
   closeEnhancedToolResources,
   connect,
   jsonResult,
+  resources,
 } from "./enhancedToolsHarness.js";
 import {
   createFixtureProviderIdentity,
@@ -43,6 +64,94 @@ const relationshipExecution = (
     }),
   );
 
+/** Session-backed delivery fixture with retained Evidence available to both adapters. */
+const connectCallPathSession = async (
+  callees: Readonly<Record<string, readonly string[]>>,
+  environment: Readonly<NodeJS.ProcessEnv> = process.env,
+  limitations: readonly string[] = [],
+) => {
+  const directory = await createTestTempDirectory("rea-call-path-budget-");
+  const targetPath = join(directory, "fixture.macho");
+  await writeFile(targetPath, minimalMachoImage(64));
+
+  const providerIdentity = createFixtureProviderIdentity();
+  const completeCoverage: RelationshipCoverage = {
+    status: "complete",
+    discovery: {
+      callers: { status: "complete" },
+      callees: { status: "complete" },
+    },
+  };
+  const effects = {
+    mutatesArtifact: false,
+    launchesProcess: false,
+    mayShowUi: false,
+    mayAccessNetwork: false,
+    mayWriteFilesystem: false,
+    changesPermissions: false,
+    requiresRoot: false,
+  };
+  const provider: AnalysisProvider = {
+    identity: () => providerIdentity,
+    capabilities: () =>
+      (
+        ["procedure_address", "procedure_callees", "procedure_callers"] as const
+      ).map((operation) => ({
+        provider: providerIdentity,
+        operation,
+        available: true,
+        reason: null,
+        cachePolicy: "live",
+        limitations: [],
+        effects,
+      })),
+    resolveAnalysisProfile: async () =>
+      resultOk({
+        profile: createAnalysisProfile(providerIdentity, { fixture: true }),
+      }),
+    createClient: () => ({
+      execute: async (operation, parameters) => {
+        if (operation === "health")
+          return resultOk(createAnalysisExecution(null, providerIdentity));
+        if (operation === "procedure_address")
+          return relationshipExecution(String(parameters.procedure));
+        if (operation === "procedure_callees") {
+          const related = callees[String(parameters.procedure)] ?? [];
+          return relationshipExecution(related, limitations, completeCoverage);
+        }
+        return err(
+          new AnalysisCapabilityUnavailableError(
+            providerIdentity.id,
+            operation,
+            `Unexpected operation: ${operation}`,
+          ),
+        );
+      },
+      close: async () => resultOk(null),
+    }),
+  };
+
+  const session = createTestBinarySession(provider);
+  resources.push({
+    close: async () => {
+      await session.close();
+    },
+  });
+  const server = createServer({ kind: "session", session }, { environment });
+  const client = await connectFixtureClient(
+    server,
+    { name: "trace-call-path-budget", version: "1.0.0" },
+    resources,
+  );
+
+  const opened = await client.callTool({
+    name: "open_binary",
+    arguments: { path: targetPath },
+  });
+  expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+
+  return client;
+};
 describe("enhanced MCP relationship limitations", () => {
   it("reports a node's relationship limitations once, in its coverage, and keeps observed edges", async () => {
     const limitation = "ARM64 call targets are only partially resolved.";
@@ -97,7 +206,7 @@ describe("enhanced MCP relationship limitations", () => {
     expect(root).not.toHaveProperty("limitations");
     const trace = await client.callTool({
       name: "trace_call_path",
-      arguments: { start: "0x1", goal: "0x2" },
+      arguments: { start: "0x1", goal: "0x2", detail: "complete" },
     });
     expect(trace.isError).not.toBe(true);
     expect(trace.structuredContent).toMatchObject({
@@ -172,7 +281,7 @@ describe("enhanced MCP graph caveats", () => {
 
     const trace = await client.callTool({
       name: "trace_call_path",
-      arguments: { start: "0x1", goal: "0x2" },
+      arguments: { start: "0x1", goal: "0x2", detail: "complete" },
     });
     expect(trace.structuredContent).toMatchObject({
       normalized_result: {
@@ -252,7 +361,7 @@ describe("trace_call_path MCP path selection", () => {
       });
       const trace = await client.callTool({
         name: "trace_call_path",
-        arguments: { start: "0x1", goal: "0x4", direction },
+        arguments: { start: "0x1", goal: "0x4", direction, detail: "complete" },
       });
       expect(trace.isError).not.toBe(true);
       expect(trace.structuredContent).toMatchObject({
@@ -296,7 +405,7 @@ describe("trace_call_path MCP outcome semantics", () => {
 
     const trace = await client.callTool({
       name: "trace_call_path",
-      arguments: { start: "0x1", goal: "0x2" },
+      arguments: { start: "0x1", goal: "0x2", detail: "complete" },
     });
     expect(trace.isError).not.toBe(true);
     expect(trace.structuredContent).toMatchObject({
@@ -327,7 +436,7 @@ describe("trace_call_path MCP outcome semantics", () => {
 
     const trace = await client.callTool({
       name: "trace_call_path",
-      arguments: { start: "0x1", goal: "0x2" },
+      arguments: { start: "0x1", goal: "0x2", detail: "complete" },
     });
     expect(trace.isError).not.toBe(true);
     expect(trace.structuredContent).toMatchObject({
@@ -352,7 +461,7 @@ describe("trace_call_path MCP outcome semantics", () => {
 
     const trace = await client.callTool({
       name: "trace_call_path",
-      arguments: { start: "0x1", goal: "0x2" },
+      arguments: { start: "0x1", goal: "0x2", detail: "complete" },
     });
     expect(trace.isError).not.toBe(true);
     expect(trace.structuredContent).toMatchObject({
@@ -389,7 +498,7 @@ describe("trace_call_path MCP outcome semantics", () => {
       client.callTool(
         {
           name: "trace_call_path",
-          arguments: { start: "0x1", goal: "0x3" },
+          arguments: { start: "0x1", goal: "0x3", detail: "complete" },
         },
         { signal: controller.signal },
       ),
@@ -402,6 +511,121 @@ describe("trace_call_path MCP outcome semantics", () => {
       "procedure_address",
       "procedure_callees",
     ]);
+  });
+});
+
+describe("trace_call_path MCP agent result budget", () => {
+  it("automatically summarizes an oversized trace_call_path result when detail is omitted and retains complete Evidence", async () => {
+    const leafAddresses = Array.from(
+      { length: 60 },
+      (_, index) => `0x${(0x2000 + index * 0x10).toString(16)}`,
+    );
+    const client = await connectCallPathSession(
+      { "0x1000": leafAddresses },
+      {
+        ...process.env,
+        [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+          MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+        ),
+      },
+    );
+    const summarized = await client.callTool({
+      name: "trace_call_path",
+      arguments: { start: "0x1000", max_nodes: 64 },
+    });
+    expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
+      true,
+    );
+    const { summary, delivery } = agentBudgetSummaryResultOf(
+      evidenceSchema,
+    ).parse(summarized.structuredContent);
+    expect(delivery).toMatchObject({
+      budget_bytes: MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+      retained: "session",
+    });
+    expect(delivery.complete_bytes).toBeGreaterThan(
+      MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+    );
+    expect(parseEvidence(summary)).toMatchObject({
+      operation: "inspect_analysis_view",
+      normalized_result: {
+        kind: "summary",
+        parent_operation: "trace_call_path",
+        parent_evidence_id: delivery.evidence_id,
+        summary: {
+          start: "0x1000",
+          goal: null,
+          direction: "forward",
+          goal_status: "not_requested",
+          nodes: 61,
+          edges: 60,
+          traversal_path_length: 0,
+          failures: 0,
+          nodes_visited: 61,
+          unknowns: 0,
+          truncated: false,
+        },
+      },
+    });
+    const definition = (await client.listTools()).tools.find(
+      (tool) => tool.name === "get_evidence_bundle",
+    );
+    if (definition === undefined)
+      throw new Error("Expected get_evidence_bundle");
+    const reply = await client.callTool(
+      {
+        name: "get_evidence_bundle",
+        arguments: {
+          detail: "records",
+          filters: { evidence_id: delivery.evidence_id },
+          limit: 1,
+        },
+      },
+      { toolDefinition: withCanonicalOutputSchema(definition) },
+    );
+    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+    const output = toolContract("get_evidence_bundle").outputSchema.parse(
+      reply.structuredContent,
+    );
+    const selection = evidenceRecordSelectionSchema.parse(output.result);
+    expect(selection.matching_records).toBe(1);
+    expect(selection.records).toHaveLength(1);
+    expect(selection.next_offset).toBeNull();
+    expect(selection.missing_evidence_links).toEqual([]);
+    const retained = selection.records[0]!;
+    expect(retained.evidence_id).toBe(delivery.evidence_id);
+    expect(retained.operation).toBe("trace_call_path");
+    expect(retained.normalized_result).toMatchObject({
+      start: "0x1000",
+      nodes: [
+        { address: "0x1000", depth: 0 },
+        ...leafAddresses.map((address) => ({ address, depth: 1 })),
+      ],
+      edges: leafAddresses.map((target_address) => ({
+        source_address: "0x1000",
+        target_address,
+        discovery_depth: 1,
+      })),
+    });
+
+    const complete = await client.callTool({
+      name: "trace_call_path",
+      arguments: { start: "0x1000", max_nodes: 64, detail: "complete" },
+    });
+    expect(complete.isError, JSON.stringify(complete.content)).not.toBe(true);
+    expect(complete.structuredContent).toMatchObject({
+      operation: "trace_call_path",
+      normalized_result: {
+        start: "0x1000",
+        goal_status: "not_requested",
+        edges: expect.arrayContaining([
+          expect.objectContaining({
+            source_address: "0x1000",
+            target_address: leafAddresses[0],
+          }),
+        ]),
+      },
+    });
   });
 });
 
@@ -959,4 +1183,134 @@ describe("batch procedure identity", () => {
       },
     });
   });
+});
+
+describe("trace_call_path default delivery", () => {
+  it.each([{}, { goal: "0x3" }])(
+    "retains a small unbounded graph with options %j",
+    async (options) => {
+      const client = await connectCallPathSession({
+        "0x1": ["0x2"],
+        "0x2": ["0x3"],
+      });
+      const reply = await client.callTool({
+        name: "trace_call_path",
+        arguments: { start: "0x1", ...options },
+      });
+      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+      expect(reply.structuredContent).not.toHaveProperty("delivery");
+      const summary = parseEvidence(reply.structuredContent);
+      expect(summary).toMatchObject({
+        operation: "inspect_analysis_view",
+        normalized_result: {
+          kind: "summary",
+          parent_operation: "trace_call_path",
+          summary: { nodes: 3, edges: 2 },
+        },
+      });
+      const parentId = (
+        summary.normalized_result as { parent_evidence_id: string }
+      ).parent_evidence_id;
+      const parent = await client.callTool({
+        name: "get_evidence_bundle",
+        arguments: {
+          detail: "records",
+          filters: { evidence_id: parentId },
+          limit: 1,
+        },
+      });
+      expect(parent.isError, JSON.stringify(parent)).not.toBe(true);
+      const output = toolContract("get_evidence_bundle").outputSchema.parse(
+        parent.structuredContent,
+      );
+      const selection = evidenceRecordSelectionSchema.parse(output.result);
+      expect(selection.records).toHaveLength(1);
+      expect(selection.records[0]).toMatchObject({
+        evidence_id: parentId,
+        operation: "trace_call_path",
+        normalized_result: {
+          nodes: [{ address: "0x1" }, { address: "0x2" }, { address: "0x3" }],
+          edges: [
+            { source_address: "0x1", target_address: "0x2" },
+            { source_address: "0x2", target_address: "0x3" },
+          ],
+          traversal_path: "goal" in options ? ["0x1", "0x2", "0x3"] : [],
+        },
+      });
+      for (const bounds of [
+        { max_depth: 0 },
+        { max_nodes: 1 },
+        { detail: "complete" },
+      ]) {
+        const complete = await client.callTool({
+          name: "trace_call_path",
+          arguments: { start: "0x1", ...bounds },
+        });
+        expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
+        expect(complete.structuredContent).toMatchObject({
+          operation: "trace_call_path",
+        });
+      }
+    },
+  );
+});
+
+it("refuses an unbounded default summary before a fixed provider runs without retention", async () => {
+  let calls = 0;
+  const client = await connect({
+    execute: async () => {
+      calls += 1;
+      return relationshipExecution([]);
+    },
+  });
+  const reply = await client.callTool({
+    name: "trace_call_path",
+    arguments: { start: "0x1" },
+  });
+  expect(reply.isError).toBe(true);
+  expect(JSON.stringify(reply)).toContain("detail complete");
+  expect(calls).toBe(0);
+});
+
+it("withholds an oversized default summary while retaining the complete MCP parent", async () => {
+  const limitations = Array.from(
+    { length: 20 },
+    (_, index) => String(index) + ":" + "c".repeat(220),
+  );
+  const client = await connectCallPathSession(
+    { "0x1": [] },
+    { ...process.env, [AGENT_RESULT_BUDGET_ENVIRONMENT]: "4096" },
+    limitations,
+  );
+  const response = await client.callTool({
+    name: "trace_call_path",
+    arguments: { start: "0x1" },
+  });
+  const { error } = parseMcpToolError(response);
+  expect(Buffer.byteLength(JSON.stringify({ error }))).toBeLessThanOrEqual(
+    4096,
+  );
+  expect(error.code).toBe("resource_constraint");
+  const { agent_budget: delivery } = z
+    .object({
+      agent_budget: z.object({ evidence_id: z.string(), note: z.string() }),
+    })
+    .parse(error.details?.reported_limits);
+  expect(delivery.note).toContain("selected summary response");
+  const reply = await client.callTool({
+    name: "get_evidence_bundle",
+    arguments: {
+      detail: "records",
+      filters: { evidence_id: delivery.evidence_id },
+      limit: 1,
+    },
+  });
+  expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+  const result = toolContract("get_evidence_bundle").outputSchema.parse(
+    reply.structuredContent,
+  );
+  const selection = evidenceRecordSelectionSchema.parse(result.result);
+  expect(selection.records).toHaveLength(1);
+  expect(selection.records[0]?.operation).toBe("trace_call_path");
+  expect(JSON.stringify(selection.records[0])).toContain(limitations[19]);
 });

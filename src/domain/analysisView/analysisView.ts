@@ -26,6 +26,7 @@ import { projectRecordedArrayView } from "./recordedArrayView.js";
 import { projectEvidenceJsonView } from "./evidenceJsonView.js";
 import { projectNativeInstructionReferencesView } from "./nativeInstructionReferencesView.js";
 import { projectNativeValueTraceView } from "./nativeValueTraceView.js";
+import { projectNativeCallPathTraceView } from "./nativeCallPathTraceView.js";
 import { projectDevicetreeView } from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
 import { projectFirmwareMmioView } from "./firmwareMmioView.js";
@@ -235,6 +236,7 @@ const retainedViewProjectors: {
   ...eachOf(NATIVE_OBSERVATION_OPERATIONS, projectNativeObservationView),
   procedure_references: projectNativeProcedureReferencesView,
   trace_native_values: projectNativeValueTraceView,
+  trace_call_path: projectNativeCallPathTraceView,
   inspect_erlang_beam: projectErlangBeamView,
   inspect_devicetree: projectDevicetreeView,
   inspect_esp_nvs: projectEspNvsView,

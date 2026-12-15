@@ -101,7 +101,7 @@ const call = (
   arguments:
     tool === "get_call_graph"
       ? { address: "0x1", direction }
-      : { start: "0x1", goal, direction },
+      : { start: "0x1", goal, direction, detail: "complete" },
 });
 
 describe.each(directions)("%s relationship reads", (direction, operation) => {
@@ -160,7 +160,11 @@ describe.each(directions)("%s relationship reads", (direction, operation) => {
       expect(partial).toMatchObject({
         operation: tool,
         confidence: "derived",
-        parameters: call(tool, direction).arguments,
+        // Delivery choices are not recorded as analysis parameters.
+        parameters:
+          tool === "get_call_graph"
+            ? { address: "0x1", direction }
+            : { start: "0x1", goal: "0x4", direction },
       });
       // The stop names 0x2 and its one queued sibling; the formatter owns prose.
       const stopped = cleanupStoppedTraversal("0x2", 1);

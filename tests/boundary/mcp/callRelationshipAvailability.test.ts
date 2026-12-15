@@ -181,7 +181,7 @@ const assertDirectExecution = async (
     });
     const trace = await mcp.callTool({
       name: "trace_call_path",
-      arguments: { start, goal, direction },
+      arguments: { start, goal, direction, detail: "complete" },
     });
 
     if (!scenario.operations.includes("procedure_address")) {
@@ -256,7 +256,7 @@ const assertDirectExecution = async (
     const callsBefore = calls.length;
     const sameEndpoint = await mcp.callTool({
       name: "trace_call_path",
-      arguments: { start: "start", goal: "start" },
+      arguments: { start: "start", goal: "start", detail: "complete" },
     });
     expect(sameEndpoint.structuredContent).toMatchObject({
       normalized_result: {
