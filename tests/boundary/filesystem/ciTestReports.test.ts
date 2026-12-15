@@ -3,7 +3,6 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { runInNewContext } from "node:vm";
 
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -12,6 +11,11 @@ import { z } from "zod";
 import { parseTestDurations } from "../../ciTestSequencer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scopeFlags, workflowGit } from "../../support/workflowGit.js";
+import {
+  conditionValue,
+  stepConditionValue,
+  stepsSchema,
+} from "../../support/workflowSteps.js";
 
 const execute = promisify(execFile);
 const script = new URL("../../../scripts/ci/test-report.mjs", import.meta.url);
@@ -55,17 +59,6 @@ const executeTimingReport = async (
   return { ...output, summary: await readFile(summary, "utf8") };
 };
 
-const stepsSchema = z.array(
-  z.object({
-    name: z.string().optional(),
-    run: z.string().optional(),
-    uses: z.string().optional(),
-    if: z.string().optional(),
-    "continue-on-error": z.unknown().optional(),
-    env: z.record(z.string(), z.string()).optional(),
-    with: z.record(z.string(), z.unknown()).optional(),
-  }),
-);
 const workflow = async () =>
   z
     .object({
@@ -214,40 +207,6 @@ async function expectShardResults(
       },
     }),
   ).resolves.toMatchObject({ stderr: "" });
-}
-
-// These workflow conditions use the shared boolean/string expression subset.
-// Evaluate the checked-in expressions so failure-state coverage cannot drift
-// into a separate test implementation of the collection policy.
-function conditionValue(
-  condition: string | undefined,
-  context: Record<string, unknown>,
-  kind: "value" | "step" = "value",
-) {
-  if (!condition) throw new Error("Missing report collection condition");
-  const expression = condition.startsWith("${{")
-    ? condition.slice(3, -2)
-    : condition;
-  // GitHub applies success() to step conditions that have no status function.
-  // Ignore quoted function spellings; environment values use raw expressions.
-  const unquoted = expression.replace(/'(?:''|[^'])*'/gu, "");
-  const guarded =
-    kind === "step" &&
-    !/(?<![\w.])(?:success|failure|cancelled|always)\s*\(/iu.test(unquoted)
-      ? `success() && (${expression})`
-      : expression;
-  return runInNewContext(
-    guarded.replaceAll("needs.test-source", 'needs["test-source"]'),
-    context,
-    { timeout: 1_000 },
-  );
-}
-
-function stepConditionValue(
-  condition: string | undefined,
-  context: Record<string, unknown>,
-) {
-  return conditionValue(condition, { success: () => true, ...context }, "step");
 }
 
 it("applies default success to step conditions without changing environment values", () => {

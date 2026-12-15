@@ -11,6 +11,11 @@ import {
   scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
+import {
+  conditionValue,
+  stepConditionValue,
+  stepsSchema,
+} from "../../support/workflowSteps.js";
 
 const readRepoFile = (path: string): Promise<string> =>
   readFile(new URL(path, import.meta.url), "utf8");
@@ -832,7 +837,7 @@ it.each([
   },
 );
 
-it("keeps fast feedback separate from complete qualification and release proof", async () => {
+it("keeps fast feedback separate from complete qualification", async () => {
   const ci = z
     .object({
       on: z.object({
@@ -903,12 +908,67 @@ it("keeps fast feedback separate from complete qualification and release proof",
   );
   expect(fast?.run).not.toContain("--coverage");
   expect(full?.if).toBe("needs.changes.outputs.tier == 'full'");
-  const proof = ci.jobs["package-e2e"]?.steps?.find(
+});
+
+it("retains and uploads the verified package only on full Linux x64 runs", async () => {
+  const { jobs } = await workflow();
+  const steps = stepsSchema.parse(jobs["package-e2e"]?.steps);
+  const verifiers = steps.filter(
+    (step) => step.run?.trim() === "npm run verify:package",
+  );
+  const uploads = steps.filter(
     (step) => step.with?.name === "verified-release-package",
   );
-  expect(proof?.if).toContain("needs.changes.outputs.tier == 'full'");
-  expect(proof?.if).toContain("matrix.platform == 'linux'");
-  expect(proof?.if).toContain("matrix.architecture == 'x64'");
+  expect(verifiers).toHaveLength(1);
+  expect(uploads).toHaveLength(1);
+  const verifier = verifiers[0]!;
+  const upload = uploads[0]!;
+  expect(steps.indexOf(upload)).toBeGreaterThan(steps.indexOf(verifier));
+  expect(upload.uses).toMatch(/^actions\/upload-artifact@/u);
+  expect(upload.with?.["if-no-files-found"]).toBe("error");
+  for (const step of [verifier, upload])
+    expect(step["continue-on-error"] ?? false).toBe(false);
+  const path = z.string().min(1).parse(upload.with?.path);
+  const directory = verifier.env?.REA_VERIFIED_PACKAGE_DIRECTORY?.trim();
+  // Unlike a step condition, a bare env value is literal text.
+  expect(directory ?? "").toMatch(/^\$\{\{.*\}\}$/su);
+
+  // The verifier retains a tarball for any nonempty directory. Only the
+  // designated host should produce it, and the upload must read that directory.
+  for (const [platform, architecture, writer] of [
+    ["linux", "x64", true],
+    ["linux", "arm64", false],
+    ["darwin", "x64", false],
+    ["darwin", "arm64", false],
+  ] as const) {
+    for (const tier of ["full", "fast", "warm", "reused"]) {
+      const context = {
+        matrix: { platform, architecture },
+        needs: { changes: { outputs: { tier } } },
+      };
+      const host = `${tier} ${platform} ${architecture}`;
+      const retain = writer && tier === "full";
+      const output = z.string().parse(conditionValue(directory, context));
+      if (retain) {
+        expect(output, host).not.toBe("");
+        expect(join(output, "package.tgz"), host).toBe(
+          join(path, "package.tgz"),
+        );
+      } else expect(output, host).toBe("");
+      for (const status of ["success", "failure", "cancelled"]) {
+        const uploadsPackage = stepConditionValue(upload.if, {
+          ...context,
+          success: () => status === "success",
+          failure: () => status === "failure",
+          cancelled: () => status === "cancelled",
+          always: () => true,
+        });
+        expect(uploadsPackage, `${host} ${status}`).toBe(
+          retain && status === "success",
+        );
+      }
+    }
+  }
 });
 
 it.each([
