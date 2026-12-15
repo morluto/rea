@@ -1,4 +1,11 @@
-import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  realpath,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,7 +20,6 @@ import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js
 import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 import { sha256 } from "../../support/sha256.js";
 import { waitFor } from "../../support/testWait.js";
-import { removeTestWorkspace } from "../../support/workspace/workspaceFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const verifier = fileURLToPath(
@@ -27,6 +33,85 @@ const ownedFixture = async (prefix: string) => {
   onTestFinished(() => commands.close());
   return { commands, root };
 };
+
+const builder = fileURLToPath(
+  new URL("../../../scripts/build-conformance-fixtures.mjs", import.meta.url),
+);
+
+it.skipIf(process.platform !== "darwin" && process.platform !== "linux").each([
+  ["empty setting", "REA_CONFORMANCE_BUILD must name"],
+  ["unrelated directory", "Cannot identify an existing REA fixture build"],
+  ["directory symlink", "must not be a symbolic link"],
+] as const)(
+  "preserves caller files for a fixture build with %s",
+  async (choice, reason) => {
+    const { commands, root } = await ownedFixture("rea-fixture-destination-");
+    const cwd = join(root, "checkout");
+    await mkdir(cwd);
+    const destination =
+      choice === "empty setting" ? cwd : join(root, "destination");
+    if (destination !== cwd) await mkdir(destination);
+    const keep = join(destination, "user-file");
+    await writeFile(keep, "unrelated");
+    let configured = choice === "empty setting" ? "" : destination;
+    if (choice === "directory symlink") {
+      configured = join(cwd, "output");
+      await symlink(destination, configured);
+    }
+    await expect(
+      commands.exec(process.execPath, [builder], {
+        cwd,
+        env: { ...process.env, REA_CONFORMANCE_BUILD: configured },
+        timeout: runningTestDeadline(),
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      snapshot: { stderr: { text: expect.stringContaining(reason) } },
+    });
+    expect(await readFile(keep, "utf8")).toBe("unrelated");
+    if (choice === "directory symlink")
+      expect(await realpath(configured)).toBe(destination);
+  },
+);
+
+it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
+  "removes the stale manifest on a failed rebuild and permits a retry",
+  async () => {
+    const { commands, root } = await ownedFixture("rea-fixture-rebuild-");
+    const output = join(root, "fixtures");
+    await mkdir(output);
+    const manifest = join(output, "manifest.json");
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        schemaVersion: 2,
+        platform: process.platform,
+        fixtures: [{ name: "c", artifact: "c" }],
+      }),
+    );
+    const keep = join(output, "notes.txt");
+    await writeFile(keep, "retained");
+    // The source tree is absent. A retry should reach the same missing input.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(
+        commands.exec(process.execPath, [builder], {
+          cwd: root,
+          env: { ...process.env, REA_CONFORMANCE_BUILD: output },
+          timeout: runningTestDeadline(),
+        }),
+      ).rejects.toMatchObject({
+        code: 1,
+        snapshot: {
+          stderr: { text: expect.stringContaining(join("c", "fixture.c")) },
+        },
+      });
+      await expect(readFile(manifest)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await readFile(keep, "utf8")).toBe("retained");
+    }
+  },
+);
 
 for (const [prefix, count] of [
   ["symbolPrefix", "symbolCount"],

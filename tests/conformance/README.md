@@ -7,6 +7,14 @@ their platform-native symbols and strings with local command-line tools. The
 portable C, version, and large-inventory fixtures build as Mach-O on macOS and
 ELF on Linux; Objective-C, Swift, and N-API-like fixtures remain macOS-only.
 
+For a custom output directory, set `REA_CONFORMANCE_BUILD` to a new or empty
+directory under `build/`, or one from a previous fixture build. Run
+`npm run build:fixtures`, then verify that build with
+`node scripts/verify-conformance-fixtures.mjs "$REA_CONFORMANCE_BUILD/manifest.json"`.
+The builder keeps a `.rea-conformance-build` marker so you can retry an
+interrupted build. It replaces generated files individually, leaves unrelated
+entries in place and removes the previous manifest before rebuilding.
+
 Only source files are versioned. Generated binaries, generated large-fixture
 source, debug information, and manifests must remain under `build/`.
 

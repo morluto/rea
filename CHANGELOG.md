@@ -52,6 +52,8 @@
 
 ### Fixes
 
+- Preserve unrelated files when rebuilding conformance fixtures and clear the previous manifest before a rebuild. [#19698](https://github.com/morluto/rea/issues/19698).
+
 - Release the pending Rizin frame waiter and its timeout if cancellation listener registration fails. [#19688](https://github.com/morluto/rea/issues/19688).
 
 - Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
