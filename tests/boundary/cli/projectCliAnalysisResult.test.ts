@@ -458,7 +458,7 @@ it("omits MCP-only alternative operations from CLI target failure recovery", () 
       },
       {
         related: {
-          operations: ["get_evidence_bundle", "export_evidence_bundle"],
+          operations: ["get_evidence_bundle"],
         },
       },
     ),
@@ -478,6 +478,44 @@ it("omits MCP-only alternative operations from CLI target failure recovery", () 
         provider: (providerId) => `--provider ${providerId}`,
       },
     ),
+  );
+  expect(cliProjected.remediation.action).toContain(
+    "rea inspect-analysis-view",
+  );
+  expect(cliProjected.remediation.action).not.toContain("get_evidence_bundle");
+  expect(cliProjected.remediation.action).not.toContain(
+    "export_evidence_bundle",
+  );
+});
+
+it("retains mapped CLI alternatives beside MCP-only target recovery operations", () => {
+  const context = commandProjectionContext("inspect-analysis-view");
+  const projected = projectAnalysisError(
+    new AnalysisTargetFailureError(
+      "inspect_analysis_view",
+      "/selected/evidence.json",
+      {
+        kind: "unsupported",
+        format: "evidence",
+        detail:
+          "inspect_recorded_crash Evidence does not expose analysis views",
+        undecodedContent: false,
+      },
+      {
+        related: {
+          operations: ["get_evidence_bundle", "export_evidence_bundle"],
+        },
+      },
+    ),
+  );
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
+  expect(cliProjected.remediation.action).toContain(
+    "Use rea evidence-export for this target.",
+  );
+  expect(cliProjected.remediation.action).not.toContain(
+    "Choose another operation or provider",
   );
   expect(cliProjected.remediation.action).toContain(
     "rea inspect-analysis-view",

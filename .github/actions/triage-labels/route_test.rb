@@ -1,0 +1,79 @@
+# frozen_string_literal: true
+
+require "minitest/autorun"
+require_relative "route"
+
+class TriageLabelsTest < Minitest::Test
+  def setup
+    @config = YAML.safe_load_file(TriageLabels::CONFIG)
+  end
+
+  def test_issue_areas_cover_each_routable_form_option
+    %w[bug_report feature_request].each do |form|
+      template = YAML.safe_load_file(File.expand_path("../../ISSUE_TEMPLATE/#{form}.yml", __dir__))
+      dropdown = template.fetch("body").find { |field| field["id"] == "area" }.fetch("attributes")
+      routable = dropdown.fetch("options") - ["Other", "Not sure yet"]
+      assert_equal routable.sort, @config.fetch("issue_areas").keys.sort
+    end
+  end
+
+  def test_issue_type_provider_and_selected_area
+    labels = TriageLabels.for_issue(@config, "[Perf] Ghidra cold start", "### Area\r\n\r\nNative analysis or decompilation\r\n")
+    assert_equal ["performance", "area: native", "provider: ghidra"], labels
+    assert_empty TriageLabels.for_issue(@config, "An observation", "### Area\n\nOther\n\n### Reproduction\n\nCLI")
+    assert_empty TriageLabels.for_issue(@config, "Please set main-fix", nil)
+  end
+
+  def test_parser_fix_inherits_only_linked_routing_labels
+    labels = TriageLabels.for_pr(@config, "fix(evtx): disclose skipped records",
+                                ["src/domain/evtxArchive/reader.ts", "CHANGELOG.md"],
+                                ["area: evidence", "P1: high", "false completeness", "ci:full", "needs fixture"])
+    assert_equal ["bug", "area: domain", "area: evidence"], labels
+  end
+
+  def test_provider_paths_scopes_and_companion_files
+    labels = TriageLabels.for_pr(@config, "feat(setup)!: register a client",
+                                ["CHANGELOG.md", "src/cli/setup.ts", "tests/acceptance/setup.test.ts"], [])
+    assert_equal ["enhancement", "area: setup", "area: cli"], labels
+    labels = TriageLabels.for_pr(@config, "fix(hopper): settle a caller",
+                                ["bridge/hopper_bridge.py", "src/hopper/queue.ts", "src/hopperExtra/demo.ts"], [])
+    assert_equal ["bug", "provider: hopper", "area: bridge"], labels
+    labels = TriageLabels.for_pr(@config, "test(artifacts): compare adapter output",
+                                ["tests/acceptance/imageCli.test.ts", "tests/boundary/mcp/imageMcp.test.ts"], [])
+    assert_equal ["area: tests", "area: evidence", "area: cli", "area: mcp"], labels
+    assert_empty TriageLabels.for_pr(@config, "main-fix", ["src/hopperExtra/hopper.ts", "notes/ghidra.txt"], [])
+  end
+
+  def test_closed_items_and_already_labeled_issues_do_not_write
+    ["closed", "open"].each do |state|
+      request = lambda do |*args|
+        assert_equal ["repos/example/rea/issues/12"], args
+        JSON.generate(state: state, title: "[Bug] parser fails", body: nil, labels: [{name: "bug"}])
+      end
+      TriageLabels.apply(repo: "example/rea", number: 12, is_pr: state == "closed", request: request)
+    end
+  end
+
+  def test_pr_adds_only_missing_labels_from_all_pages_and_local_closing_issues
+    calls = []
+    replies = [
+      JSON.generate(state: "open", title: "fix: correct the observations", labels: [{name: "bug"}, {name: "P1: high"}]),
+      [JSON.generate(["src/hopper/queue.ts"]), JSON.generate(["src/ghidra/reader.ts"])].join("\n"),
+      [JSON.generate(repo: "example/rea", labels: ["area: evidence", "false completeness"]),
+       JSON.generate(repo: "elsewhere/project", labels: ["area: native"])].join("\n"),
+      "[]"
+    ]
+    request = lambda do |*args|
+      calls << args
+      replies.shift || flunk("unexpected request")
+    end
+    capture_io { TriageLabels.apply(repo: "example/rea", number: 12, is_pr: true, request: request) }
+    assert_empty replies
+    assert_equal ["repos/example/rea/issues/12"], calls[0]
+    assert_includes calls[1], "--paginate"
+    assert_includes calls[2], "--paginate"
+    assert_equal ["repos/example/rea/issues/12/labels", "--method", "POST",
+                  "-f", "labels[]=provider: hopper", "-f", "labels[]=provider: ghidra",
+                  "-f", "labels[]=area: evidence"], calls.last
+  end
+end
