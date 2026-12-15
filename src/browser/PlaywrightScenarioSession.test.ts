@@ -640,6 +640,9 @@ it.each([false, true])(
     if (!failFirst) mocks.storage = undefined;
     storage.close.mockResolvedValue({ loadingStopped: false });
     const cancellation = new AbortController();
+    cancellation.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const session = await PlaywrightScenarioSession.open(
       connectedScenario("allow"),
       {},
