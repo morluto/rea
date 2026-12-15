@@ -67,13 +67,11 @@ function matchLanguage(preference, editions) {
   const sameLanguage = editions.filter(
     (edition) => edition.locale.language === locale.language,
   );
-  if (locale.language === "zh") {
-    // An explicit script wins; otherwise TW, HK and MO imply Traditional.
-    const traditional =
-      locale.script === "Hant" ||
-      (locale.script === undefined &&
-        ["TW", "HK", "MO"].includes(locale.region));
-    const preferredRegion = traditional ? "TW" : "CN";
+  if (locale.language === "zh" && locale.script === undefined) {
+    // With no explicit script, TW, HK and MO imply Traditional.
+    const preferredRegion = ["TW", "HK", "MO"].includes(locale.region)
+      ? "TW"
+      : "CN";
     return sameLanguage.find(
       (edition) => edition.locale.region === preferredRegion,
     )?.link;

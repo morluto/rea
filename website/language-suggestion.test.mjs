@@ -34,6 +34,11 @@ const cases = [
     "zh-CN",
   ],
   [
+    "tries the next preference when Chinese is explicitly requested in Latin script",
+    ["zh-Latn-CN", "hi-IN", "en"],
+    "hi",
+  ],
+  [
     "uses the Hong Kong region without an explicit script",
     ["zh-HK", "en"],
     "zh-TW",
