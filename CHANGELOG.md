@@ -50,6 +50,8 @@
 
 - Use the inspected plist's own path, format and digest as its Evidence subject. Consumers that need the session executable should read the session target. [#15134](https://github.com/morluto/rea/pull/15134). Thanks @lennartorlando.
 
+- Use plain decimal slice bounds in `--filter-output`. Replace hexadecimal, exponent, and plus-signed bounds with decimal equivalents. Omit the end bound instead of writing `Infinity`. [#19715](https://github.com/morluto/rea/pull/19715). Thanks @SwintexD.
+
 ### Fixes
 
 - Preserve whether the REA server is enabled in Pi when setup refreshes its configuration. Doctor explains how to enable a disabled server in Pi. [#19692](https://github.com/morluto/rea/issues/19692).
@@ -349,6 +351,8 @@
 - Add an optional arm64 CLI and MCP check for Android analysis on Linux and macOS and built-in APK inspection on Windows 11.
 
 - Check the real Android metadata bridge with native Node.js and Java on Linux and Windows x64 and arm64, and on Apple silicon.
+
+- Declare a local-only build cache for on-demand Android verification so its CI audit passes. [#19720](https://github.com/morluto/rea/issues/19720).
 
 - Keep JADX Java launches from leaving JVM performance data in REA's runtime temporary directory. [#3772](https://github.com/morluto/rea/pull/3772). Thanks @FabioLima77.
 

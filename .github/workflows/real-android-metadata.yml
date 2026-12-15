@@ -35,6 +35,8 @@ jobs:
     env:
       EXPECTED_ARCH: ${{ matrix.architecture }}
       JDK_VARIABLE: ${{ matrix.jdk }}
+      TURBO_TOKEN: ""
+      TURBO_CACHE: local:rw
     timeout-minutes: ${{ inputs.verify_arm && matrix.architecture == 'arm64' && 30 || 10 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
