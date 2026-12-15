@@ -1025,6 +1025,63 @@ it("keeps plain arm64 grading for an iOS simulator process", async () => {
   expect(trace.findings.map(({ kind }) => kind)).toEqual([]);
 });
 
+it.each([
+  {
+    scenario: "the platform is absent and only arm64e is present",
+    platform: null,
+    hasPlainSlice: false,
+    architecture: "arm64e",
+    subtype: 0x80000002,
+  },
+  {
+    scenario: "the platform is absent and two policies select different slices",
+    platform: null,
+    hasPlainSlice: true,
+    architecture: "arm64e",
+    subtype: 0x80000002,
+  },
+  {
+    scenario: "the macOS candidate's raw subtype is unknown",
+    platform: 1,
+    hasPlainSlice: false,
+    architecture: "arm64",
+    subtype: 42,
+  },
+])("keeps arm64 grading uncertain when $scenario", async (fixture) => {
+  const library = "Contents/MacOS/libFixture.dylib";
+  const installName = "@executable_path/libFixture.dylib";
+  const candidate = slice({
+    architecture: fixture.architecture,
+    cpu_subtype: fixture.subtype,
+  });
+  const trace = await traceDylibLoading(
+    memoryView({
+      [MAIN]: executable({
+        platform: fixture.platform,
+        dependencies: [dependency(installName)],
+      }),
+      [library]: parsed(
+        ...(fixture.hasPlainSlice ? [slice(), candidate] : [candidate]),
+      ),
+    }),
+    { roots: [MAIN] },
+  );
+
+  expect(edgeFor(trace, MAIN, installName)).toMatchObject({
+    candidates: [{ outcome: "undetermined", resolved_path: library }],
+    resolution: { status: "undetermined", image: null },
+  });
+  expect(trace.coverage.status).toBe("partial");
+  expect(trace.findings.map(({ kind }) => kind)).not.toContain(
+    "required-load-unresolved",
+  );
+  expect(trace.limitations).toContainEqual(
+    expect.stringContaining(
+      `${library} have unknown architecture compatibility`,
+    ),
+  );
+});
+
 describe("dyld slice compatibility and coverage", () => {
   it("keeps an unmodeled ARM32 subtype uncertain when matching slices exist", async () => {
     const trace = await traceDylibLoading(

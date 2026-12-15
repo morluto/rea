@@ -152,11 +152,6 @@ const ARM64_KEYS_OFF_SUBTYPES: readonly number[] = [
 ];
 const ARM64E_DYLD_PLATFORMS: ReadonlySet<number> = new Set([1, 6]);
 
-const runsUnderArm64eDyld = (platforms: readonly number[] | undefined) =>
-  platforms !== undefined &&
-  platforms.length > 0 &&
-  platforms.every((platform) => ARM64E_DYLD_PLATFORMS.has(platform));
-
 /** ARM32 subtype preference rows from dyld's CPU_SUBTYPE_ARM compatibility table. */
 const ARM32_CPU_TYPE = 12;
 const ARM32_SUBTYPE_PREFERENCES: Readonly<Record<number, readonly number[]>> = {
@@ -215,25 +210,34 @@ export const compatibleSlice = (
       ? { kind: "unknown" }
       : { kind: "missing" };
   const processFamily = machoArchitectureFamily(process.architecture);
-  if (
-    process.cpu_type === ARM64_CPU_TYPE &&
-    processFamily === "arm64" &&
-    runsUnderArm64eDyld(process.platforms)
-  ) {
+  const arm64 =
+    process.cpu_type === ARM64_CPU_TYPE && processFamily === "arm64";
+  const platforms = process.platforms ?? [];
+  const gradingUnknown = arm64 && platforms.length === 0;
+  const usesKeysOffGrading =
+    arm64 &&
+    platforms.length > 0 &&
+    platforms.every((platform) => ARM64E_DYLD_PLATFORMS.has(platform));
+  let keysOffSlice: MachoSlice | undefined;
+  if (usesKeysOffGrading || gradingUnknown) {
     for (const subtype of ARM64_KEYS_OFF_SUBTYPES) {
-      const slice = slices.find(
+      keysOffSlice = slices.find(
         (item) =>
           item.cpu_type === ARM64_CPU_TYPE &&
           item.cpu_subtype >>> 0 === subtype,
       );
-      if (slice !== undefined) return { kind: "selected", slice };
+      if (keysOffSlice !== undefined) break;
     }
-    return { kind: "missing" };
+    if (usesKeysOffGrading)
+      return keysOffSlice === undefined
+        ? { kind: unknownSlices ? "unknown" : "missing" }
+        : { kind: "selected", slice: keysOffSlice };
   }
+  let compatible: MachoSlice | undefined;
   for (const architecture of COMPATIBLE_ARCHITECTURES[processFamily] ?? [
     processFamily,
   ]) {
-    const slice = slices.find(
+    compatible = slices.find(
       (item) =>
         knownSubtype(item) &&
         machoArchitectureFamily(item.architecture) === architecture &&
@@ -242,7 +246,10 @@ export const compatibleSlice = (
             machoCpuSubtypeBase(item.cpu_subtype) ===
               machoCpuSubtypeBase(process.cpu_subtype))),
     );
-    if (slice !== undefined) return { kind: "selected", slice };
+    if (compatible !== undefined) break;
   }
-  return { kind: unknownSlices ? "unknown" : "missing" };
+  if (gradingUnknown && compatible !== keysOffSlice) return { kind: "unknown" };
+  return compatible === undefined
+    ? { kind: unknownSlices ? "unknown" : "missing" }
+    : { kind: "selected", slice: compatible };
 };
