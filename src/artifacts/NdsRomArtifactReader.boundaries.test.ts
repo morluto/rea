@@ -1,3 +1,4 @@
+import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -12,11 +13,7 @@ import {
   createTestTempDirectory,
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
-import {
-  SafeOutputTree,
-  type ArtifactEntry,
-  type ArtifactReaderTraversal,
-} from "../resources/index.js";
+import { SafeOutputTree } from "../resources/index.js";
 import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
 import {
   NDS_FIXTURE,
@@ -32,13 +29,8 @@ const read = async (bytes: Buffer) => {
   const reader = new NdsRomArtifactReader(
     await createTestTempFile("rea-nds-boundary-", "game.nds", bytes),
   );
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
   try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
     return {
       entries,
       coverage: coverage[0],

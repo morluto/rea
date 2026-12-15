@@ -160,7 +160,10 @@ import {
   ownedPackageRegistration,
 } from "../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { supportedClientRegistrationProfile } from "../fixtures/clientRegistrationProfile.js";
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../fixtures/clientRegistrationProfile.js";
 
 const ownReadHandle = async (path: string) => {
   const owner = new OwnedFileHandle(await open(path, "r"));
@@ -184,12 +187,7 @@ it.each([
     state.rejectRestore = true;
 
     const result = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
       ownedPackageCommand,
     );
@@ -232,12 +230,7 @@ it("does not write config when a recovery copy disappears before verification", 
   };
 
   const result = await configureClientConfiguration(
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    },
+    cursorJsonClient(path),
     {},
     ownedPackageCommand,
   );
@@ -267,12 +260,7 @@ it("does not roll back or remove config when its initial read cleanup fails", as
 
   await expect(
     configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
       ownedPackageCommand,
     ),
@@ -289,12 +277,7 @@ it("retains first-run configuration for manual recovery without deleting by path
   const path = join(root, "client.json");
 
   const result = await configureClientConfiguration(
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    },
+    cursorJsonClient(path),
     {},
     ownedPackageCommand,
   );
@@ -341,16 +324,7 @@ it("retains readback cleanup ownership when rollback also fails", async () => {
   );
   let caught: unknown;
   try {
-    await host.configureClient(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
-      {},
-      ownedPackageCommand,
-    );
+    await host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand);
   } catch (cause: unknown) {
     caught = cause;
   } finally {
@@ -392,12 +366,7 @@ it.each(["existing", "first-run"] as const)(
     };
 
     const result = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
       ownedPackageCommand,
     );
@@ -426,12 +395,7 @@ it("retains a replacement regular file when readback fails", async () => {
     fs.rename(replacement, publishedPath);
 
   const result = await configureClientConfiguration(
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    },
+    cursorJsonClient(path),
     {},
     ownedPackageCommand,
   );
@@ -469,16 +433,7 @@ it("retains and retries both readback and publication descriptors after mixed cl
   );
   try {
     await expect(
-      host.configureClient(
-        {
-          name: "cursor",
-          registrationProfile: supportedClientRegistrationProfile("cursor"),
-          configPath: path,
-          format: "json",
-        },
-        {},
-        ownedPackageCommand,
-      ),
+      host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand),
     ).rejects.toBeInstanceOf(ConfigurationError);
     expect(state.publicationHandles).toHaveLength(1);
     expect(readOwner.handle.fd).toBeGreaterThanOrEqual(0);
@@ -517,12 +472,7 @@ it("rejects a replaced publication even when the replacement passes registration
   };
   expect(
     await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
       ownedPackageCommand,
     ),
@@ -545,12 +495,7 @@ it("retains concurrent edits to the published inode rather than overwriting them
     fs.writeFile(publishedPath, edited);
   expect(
     await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
       ownedPackageCommand,
     ),
@@ -586,16 +531,7 @@ it("does not adopt a descriptor named by an opaque publication close rejection",
   );
   try {
     await expect(
-      host.configureClient(
-        {
-          name: "cursor",
-          registrationProfile: supportedClientRegistrationProfile("cursor"),
-          configPath: path,
-          format: "json",
-        },
-        {},
-        ownedPackageCommand,
-      ),
+      host.configureClient(cursorJsonClient(path), {}, ownedPackageCommand),
     ).rejects.toBeInstanceOf(ConfigurationError);
     state.rejectPublicationClose = false;
     expect(await host.close?.()).toBeUndefined();
@@ -636,12 +572,7 @@ it.each(["symlink", "regular", "valid-readback"] as const)(
     };
     const host = systemUninstallHost(root);
     try {
-      const result = await host.removeClient({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      });
+      const result = await host.removeClient(cursorJsonClient(path));
       expect(await fs.readFile(path, "utf8")).toBe(foreign);
       if (kind === "symlink") {
         expect((await fs.lstat(path)).isSymbolicLink()).toBe(true);
@@ -675,12 +606,7 @@ it("uninstall retains concurrent edits to the published inode and reports failur
   };
   const host = systemUninstallHost(root);
   try {
-    const result = await host.removeClient({
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    });
+    const result = await host.removeClient(cursorJsonClient(path));
     expect(result.status).toBe("failed");
     expect(result.detail).not.toContain("The original was restored");
     expect(await fs.readFile(path, "utf8")).toBe(edited);
@@ -717,12 +643,7 @@ it("uninstall retains both readback and publication owners until cleanup retry",
   state.rejectPublicationClose = true;
   const host = systemUninstallHost(root);
   try {
-    const result = await host.removeClient({
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    });
+    const result = await host.removeClient(cursorJsonClient(path));
     expect(result.status).toBe("failed");
     expect(state.publicationHandles).toHaveLength(1);
     expect(readOwner.handle.fd).toBeGreaterThanOrEqual(0);
@@ -768,14 +689,9 @@ it("uninstall retains the exact owner of a failed initial config read", async ()
   });
   const host = systemUninstallHost(root);
   try {
-    expect(
-      await host.inspectClient({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      }),
-    ).toMatchObject({ status: "failed" });
+    expect(await host.inspectClient(cursorJsonClient(path))).toMatchObject({
+      status: "failed",
+    });
     expect(state.publicationHandles).toHaveLength(0);
     expect(owner.handle.fd).toBeGreaterThanOrEqual(0);
     rejectClose = false;
@@ -810,12 +726,7 @@ it("uninstall close joins a publication already admitted by its host", async () 
     await publication.hold();
   };
   const host = systemUninstallHost(root);
-  const removal = host.removeClient({
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    configPath: path,
-    format: "json",
-  });
+  const removal = host.removeClient(cursorJsonClient(path));
   let closed = false;
   let closing: ReturnType<NonNullable<typeof host.close>> | undefined;
   try {
@@ -835,14 +746,9 @@ it("uninstall close joins a publication already admitted by its host", async () 
   expect((await removal).status).toBe("failed");
   expect(await closing).toBeUndefined();
   expect(state.publicationHandles[0]!.fd).toBe(-1);
-  await expect(
-    host.removeClient({
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    }),
-  ).rejects.toThrow("closed");
+  await expect(host.removeClient(cursorJsonClient(path))).rejects.toThrow(
+    "closed",
+  );
 });
 
 it("preserves physical read origin through failed readback cleanup and rollback", async () => {
@@ -881,12 +787,7 @@ it("preserves physical read origin through failed readback cleanup and rollback"
   const resources = new ArtifactResourceScope();
   try {
     const failure: unknown = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
+      cursorJsonClient(path),
       {},
       ownedPackageCommand,
     ).catch((cause: unknown) => cause);
@@ -990,12 +891,7 @@ it("uninstall progresses when a peer leaves a denied-close descriptor pending", 
     await publication.hold();
   };
   const host = systemUninstallHost(root);
-  const removal = host.removeClient({
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    configPath: path,
-    format: "json",
-  });
+  const removal = host.removeClient(cursorJsonClient(path));
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     await publication.reached(removal, "configuration publication");
@@ -1070,16 +966,9 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     };
     const host = systemUninstallHost(root);
     try {
-      expect(
-        (
-          await host.removeClient({
-            name: "cursor",
-            registrationProfile: supportedClientRegistrationProfile("cursor"),
-            configPath: path,
-            format: "json",
-          })
-        ).status,
-      ).toBe("failed");
+      expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
+        "failed",
+      );
       expect(await fs.readFile(foreign, "utf8")).toBe("foreign");
       expect((await fs.lstat(foreign)).mode & 0o777).toBe(0o640);
       expect(await fs.readFile(path, "utf8")).toBe(original);
@@ -1111,16 +1000,9 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     state.rejectPublicationClose = true;
     const host = systemUninstallHost(root);
     try {
-      expect(
-        (
-          await host.removeClient({
-            name: "cursor",
-            registrationProfile: supportedClientRegistrationProfile("cursor"),
-            configPath: path,
-            format: "json",
-          })
-        ).status,
-      ).toBe("failed");
+      expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
+        "failed",
+      );
       expect(state.publicationHandles).toHaveLength(1);
       expect(state.publicationHandles[0]!.fd).toBeGreaterThanOrEqual(0);
       expect(await host.close?.()).toBeInstanceOf(AnalysisError);
@@ -1156,12 +1038,7 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     await fs.chmod(path, 0o400);
     const host = systemUninstallHost(root);
     try {
-      const result = await host.removeClient({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      });
+      const result = await host.removeClient(cursorJsonClient(path));
       expect(result.status).toBe("failed");
       expect(result.detail).toContain("The original was restored");
       expect(await fs.readFile(path, "utf8")).toBe(original);
@@ -1203,12 +1080,7 @@ it.each(["setup", "uninstall"] as const)(
       expect(
         (
           await configureClientConfiguration(
-            {
-              name: "cursor",
-              registrationProfile: supportedClientRegistrationProfile("cursor"),
-              configPath: path,
-              format: "json",
-            },
+            cursorJsonClient(path),
             {},
             ownedPackageCommand,
           )
@@ -1217,16 +1089,9 @@ it.each(["setup", "uninstall"] as const)(
     } else {
       const host = systemUninstallHost(root);
       try {
-        expect(
-          (
-            await host.removeClient({
-              name: "cursor",
-              registrationProfile: supportedClientRegistrationProfile("cursor"),
-              configPath: path,
-              format: "json",
-            })
-          ).status,
-        ).toBe("failed");
+        expect((await host.removeClient(cursorJsonClient(path))).status).toBe(
+          "failed",
+        );
       } finally {
         await host.close?.();
       }
@@ -1243,24 +1108,13 @@ const runConfigurationChange = async (
   path: string,
 ) => {
   if (operation === "setup")
-    return configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json",
-      },
-      {},
-      ["new-rea", "mcp"],
-    );
+    return configureClientConfiguration(cursorJsonClient(path), {}, [
+      "new-rea",
+      "mcp",
+    ]);
   const host = systemUninstallHost(root);
   try {
-    return await host.removeClient({
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    });
+    return await host.removeClient(cursorJsonClient(path));
   } finally {
     await host.close?.();
   }
@@ -1377,12 +1231,7 @@ it.each(["setup", "uninstall"] as const)(
           )
         : systemUninstallHost(root);
     try {
-      const client = {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: path,
-        format: "json" as const,
-      };
+      const client = cursorJsonClient(path);
       if (operation === "setup") {
         await expect(
           (host as ReturnType<typeof systemSetupHost>).configureClient(

@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { classifyArtifactContent } from "./inventory/ArtifactGraphConstruction.js";
 import { createArtifactClassificationProbe } from "./ArtifactClassificationProbe.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { pe } from "../domain/binaryTarget.fixture.js";
@@ -46,8 +47,7 @@ const files: readonly Iso9660FixtureFile[] = [
 const listing = async (path: string) => {
   const reader = new Iso9660ArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const contents = new Map<string, Buffer>();
     for (const entry of entries)
       if (entry.kind === "file")
@@ -236,8 +236,7 @@ it("concatenates contiguous and separated extents and refuses interleaved files"
   );
   const reader = new Iso9660ArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const byPath = new Map(entries.map((entry) => [entry.path, entry]));
     expect(
       (await buffer(await reader.open(byPath.get("big.bin")!))).equals(big),
@@ -325,8 +324,7 @@ it("serves the first section's own carrier range when a later section is interle
     await writeCarrier("mixed.iso", bytes),
   );
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const entry = entries.find(({ path }) => path === "mixed.bin")!;
     expect(entry).toMatchObject({
       byteOffset: layout.fileOffsets.get("mixed.bin"),

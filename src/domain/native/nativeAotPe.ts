@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../hexLiteral.js";
 import { Budget } from "../budget.js";
 import { BinaryReader } from "../binaryContainer.js";
 import {
@@ -5,6 +6,7 @@ import {
   AnalysisResourceConstraintError,
 } from "../analysisErrorCore.js";
 import { allKeyed, keyedBy, uniqueKeyed } from "../keyedCollection.js";
+import { jsonControlEscapeLength } from "../jsonStringByteLength.js";
 import { decodeLimit, ParseFailureError } from "../parseFailure.js";
 import type { NativeMetadataRecovery } from "./nativeMetadataRecovery.js";
 import {
@@ -427,16 +429,12 @@ class MethodTableIndex {
       : -1;
   }
 
-  forEach(callback: (table: MethodTable, index: number) => void): void {
+  forEach(
+    selection: "all" | "included",
+    callback: (table: MethodTable, index: number) => void,
+  ): void {
     for (let index = 0; index < this.#count; index++) {
-      const table = this.at(index);
-      if (table !== undefined) callback(table, index);
-    }
-  }
-
-  forEachIncluded(callback: (table: MethodTable, index: number) => void): void {
-    for (let index = 0; index < this.#count; index++) {
-      if (!this.isIncluded(index)) continue;
+      if (selection === "included" && !this.isIncluded(index)) continue;
       const table = this.at(index);
       if (table !== undefined) callback(table, index);
     }
@@ -525,11 +523,7 @@ type NativeAotLocatedHeader = {
 };
 
 type NativeAotAbsentHeader = {
-  readonly header_address: null;
-  readonly discovery: null;
-  readonly format_major: null;
-  readonly format_minor: null;
-  readonly derived_overlay: null;
+  [Field in keyof NativeAotLocatedHeader]: null;
 };
 
 type NativeAotTruncated = {
@@ -562,18 +556,13 @@ export type NativeAotReport =
         readonly types_omitted?: 0;
         readonly frozen_strings_omitted?: 0;
       })
-  | (NativeAotReportBase &
-      NativeAotLocatedHeader &
-      (NativeAotTruncated | NativeAotUntruncated) & {
-        readonly status: "partial";
-        readonly reason: NativeAotReason;
-      })
-  | (NativeAotReportBase &
-      NativeAotAbsentHeader &
-      NativeAotTruncated & {
-        readonly status: "partial";
-        readonly reason: NativeAotReason;
-      })
+  | (NativeAotReportBase & {
+      readonly status: "partial";
+      readonly reason: NativeAotReason;
+    } & (
+        | (NativeAotLocatedHeader & (NativeAotTruncated | NativeAotUntruncated))
+        | (NativeAotAbsentHeader & NativeAotTruncated)
+      ))
   | NativeAotNotApplicableReport;
 export type NativeAotPeResult = {
   readonly summary: NativeAotReport;
@@ -664,7 +653,6 @@ const parsedSummary = (
   readTypeDetail: () => undefined,
 });
 
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
 const notApplicable = (
   sha: string,
   reason: NativeAotReason,
@@ -902,15 +890,7 @@ const jsonUtf16StringBytes = (
   for (let index = 0; index < codeUnits; index++) {
     const value = fields.u16(baseOffset + index * 2);
     if (value === 0x22 || value === 0x5c) total += 2;
-    else if (value < 0x20)
-      total +=
-        value === 8 ||
-        value === 9 ||
-        value === 10 ||
-        value === 12 ||
-        value === 13
-          ? 2
-          : 6;
+    else if (value < 0x20) total += jsonControlEscapeLength(value);
     else if (value >= 0xd800 && value <= 0xdbff) {
       const next =
         index + 1 < codeUnits ? fields.u16(baseOffset + (index + 1) * 2) : 0;
@@ -1247,7 +1227,7 @@ const discoverTables = (
   }
   let objectRoot = -1;
   let objectCount = 0;
-  candidates.forEach((candidate, index) => {
+  candidates.forEach("all", (candidate, index) => {
     if (
       candidate.flags !== 0x50000000 ||
       candidate.baseSize !== 0x18 ||
@@ -1602,7 +1582,7 @@ export const parseNativeAotPe = (
   if (remainingSummaryBytes < 0)
     throw reportBudgetRefusal("summary_exceeds_budget", maximumSummaryBytes);
   let typesOmitted = 0;
-  discovered.tables.forEachIncluded((table) => {
+  discovered.tables.forEach("included", (table) => {
     const addr = hex(table.address);
     const rowBytes =
       TYPE_ROW_FIXED_BYTES + addr.length + (types.length > 0 ? 1 : 0);
@@ -1913,10 +1893,9 @@ export const parseNativeAotPe = (
       sha256: "0".repeat(64),
       file_offset: null,
     };
-    const withDescriptor = { ...metadata, derived_memory: descriptor };
+    // Only the derived_memory value changes, replacing its JSON null.
     const descriptorBytes =
-      Buffer.byteLength(JSON.stringify(withDescriptor)) -
-      Buffer.byteLength(JSON.stringify(metadata));
+      Buffer.byteLength(JSON.stringify(descriptor)) - "null".length;
     if (descriptorBytes <= remaining && detailBudget.consumeWork(tableBytes)) {
       const raw = image.read(table.address, tableBytes, detailBudget);
       if (raw !== null) {

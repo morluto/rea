@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import {
   metadataReportAnswersSelection,
   metadataReportSubjectFacts,
@@ -7,31 +8,26 @@ import type { GoBinaryPort } from "../../ports/go/GoBinaryPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
+import { artifactRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 import {
   goBinarySchema,
   inspectGoBinaryInputSchema,
 } from "../../domain/go/goBinary.js";
 import type { Result } from "../../domain/result.js";
 import type { AnalysisViewRetention } from "../analysisView/AnalysisViewRetention.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_go_binary";
 
 /** Shared exact input validation and artifact-bound Evidence for CLI and MCP. */
-export class GoBinaryService {
-  constructor(readonly provider: GoBinaryPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class GoBinaryService extends ArtifactProviderService<GoBinaryPort> {
   /** Inspect one explicitly selected file without acquiring a binary session. */
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
     retention?: AnalysisViewRetention,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return executeMappedArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectGoBinaryInputSchema,
@@ -45,20 +41,15 @@ export class GoBinaryService {
           detail === "summary" ? { kind: "summary" } : undefined,
         validateReport: metadataReportAnswersSelection,
         buildEvidence: (value, identity, parameters) => {
+          const offset = value.build_info?.header_offset;
           return observedFileEvidence(
             value,
             identity,
             OPERATION,
             parameters,
-            value.build_info === null
+            offset === undefined
               ? []
-              : [
-                  {
-                    kind: "file-offset-range",
-                    start: value.build_info.header_offset,
-                    end: value.build_info.header_offset + 32,
-                  },
-                ],
+              : [artifactRangeLocation({ offset, bytes: 32 })],
             metadataReportSubjectFacts(value),
           );
         },

@@ -7,7 +7,7 @@ import {
 import type { Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { selectByteBoundedFacetPage } from "./byteBoundedViewRows.js";
+import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const traceSchema = qlogCaptureFactsSchema.shape.traces.element;
@@ -85,22 +85,20 @@ type QlogViewPage = z.output<typeof qlogViewPageSchema>;
 
 export const summarizeQlogCapture = (qlog: QlogCaptureFacts) => {
   const { traces, ...context } = qlog;
-  return {
+  const summary = {
     ...context,
     trace_count: traces.length,
-    retained_stream_count: traces.reduce(
-      (sum, trace) => sum + trace.streams.length,
-      0,
-    ),
-    loss_declaration_count: traces.reduce(
-      (sum, trace) => sum + trace.loss_declarations.length,
-      0,
-    ),
-    incomplete_fact_record_count: traces.reduce(
-      (sum, trace) => sum + trace.incomplete_fact_records.length,
-      0,
-    ),
+    retained_stream_count: 0,
+    loss_declaration_count: 0,
+    incomplete_fact_record_count: 0,
   };
+  for (const trace of traces) {
+    summary.retained_stream_count += trace.streams.length;
+    summary.loss_declaration_count += trace.loss_declarations.length;
+    summary.incomplete_fact_record_count +=
+      trace.incomplete_fact_records.length;
+  }
+  return summary;
 };
 
 const summarizeTrace = ({
@@ -145,16 +143,7 @@ export const projectQlogCapturePage = <
 > => {
   const { traces, ...context } = qlog;
   const envelope = { ...shared, kind: "qlog" as const, view, context };
-  const select = <Facet extends string, Source, Row>(
-    facet: Facet,
-    rows: readonly Source[],
-    project: (row: Source) => Row,
-  ) =>
-    selectByteBoundedFacetPage(rows, view, envelope, {
-      facet,
-      label: `qlog ${facet}`,
-      project,
-    });
+  const select = createByteBoundedFacetSelector(view, envelope, "qlog");
 
   if (view.facet === "traces")
     return select(view.facet, traces, summarizeTrace);

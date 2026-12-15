@@ -24,6 +24,7 @@ import {
 } from "../../domain/sourceMapFormat.js";
 import { decodeValidatedSourceMapLeaves } from "../../domain/decodedSourceMap.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const traceMappingVersion = z
   .object({ version: z.string().min(1) })
@@ -158,14 +159,7 @@ const lowerBoundSegmentIndex = (
   row: readonly SourceMapSegment[],
   target: number,
 ): number => {
-  let low = 0;
-  let high = row.length;
-  while (low < high) {
-    const mid = low + ((high - low) >> 1);
-    if (row[mid]![0] < target) low = mid + 1;
-    else high = mid;
-  }
-  return low;
+  return partitionPoint(row.length, (mid) => row[mid]![0] < target);
 };
 
 const originalMatch = (

@@ -80,7 +80,7 @@ export const addArtifactIdentityNodes = (
       artifactInput.evidence,
       artifactInput.result.coverage.state,
     );
-    const assembly = createManagedLocalNode(state, {
+    const assembly = addManagedLocalNode(state, {
       kind: "managed-assembly",
       namespace: "managed-assembly",
       key: assemblyFacts.token,
@@ -93,7 +93,6 @@ export const addArtifactIdentityNodes = (
       },
       evidence: artifactEvidence,
     });
-    state.nodes.push(assembly);
     addContainsEdge(state, artifactNode, assembly, {
       kind: "declares-managed-assembly",
       coverage: artifactEvidence.coverage,
@@ -107,7 +106,7 @@ export const addArtifactIdentityNodes = (
       moduleSource.evidence,
       moduleSource.coverageState,
     );
-    const moduleNode = createManagedLocalNode(state, {
+    const moduleNode = addManagedLocalNode(state, {
       kind: "managed-module",
       namespace: "managed-module",
       key: module.mvid?.toLowerCase() ?? module.token,
@@ -120,7 +119,6 @@ export const addArtifactIdentityNodes = (
       },
       evidence: moduleEvidence,
     });
-    state.nodes.push(moduleNode);
     addContainsEdge(state, artifactNode, moduleNode, {
       kind: "declares-managed-module",
       coverage: moduleEvidence.coverage,
@@ -175,8 +173,7 @@ export const addMemberNodes = (
     members.coverage.state,
   );
   for (const type of types) {
-    const node = typeNode(state, type, sourceEvidence);
-    state.nodes.push(node);
+    const node = addTypeNode(state, type, sourceEvidence);
     state.typeNodes.set(type.token, node);
     addContainsEdge(state, artifactNode, node, {
       kind: "declares-managed-type",
@@ -188,7 +185,7 @@ export const addMemberNodes = (
     member: ManagedMethod | ManagedField,
     details: ApplicationNode["observations"][number]["properties"],
   ): void => {
-    const node = createManagedLocalNode(state, {
+    const node = addManagedLocalNode(state, {
       kind,
       namespace: `${kind}-token`,
       key: member.token,
@@ -205,7 +202,6 @@ export const addMemberNodes = (
       },
       evidence: sourceEvidence,
     });
-    state.nodes.push(node);
     const nodes =
       kind === "managed-method" ? state.methodNodes : state.fieldNodes;
     nodes.set(member.token, node);
@@ -238,12 +234,12 @@ export const addMemberNodes = (
 };
 
 /** Build a managed type application node. */
-const typeNode = (
+const addTypeNode = (
   state: GraphBuildState,
   type: ManagedType,
   evidence: ApplicationGraphEvidence,
 ): ApplicationNode =>
-  createManagedLocalNode(state, {
+  addManagedLocalNode(state, {
     kind: "managed-type",
     namespace: "managed-type-token",
     key: type.token,
@@ -286,8 +282,7 @@ export const addBoundaryNodes = (
       boundaries.identity_scope.requires_mvid,
     );
   for (const pinvoke of pinvokes) {
-    const node = pinvokeNode(state, pinvoke, sourceEvidence);
-    state.nodes.push(node);
+    const node = addPinvokeNode(state, pinvoke, sourceEvidence);
     const method =
       pinvoke.member_token === null || !canJoinMemberTokens
         ? undefined
@@ -317,12 +312,11 @@ export const addBoundaryNodes = (
     );
   }
   for (const implementation of implementations) {
-    const node = nativeImplementationNode(
+    const node = addNativeImplementationNode(
       state,
       implementation,
       sourceEvidence,
     );
-    state.nodes.push(node);
     const owner =
       (canJoinMemberTokens
         ? state.methodNodes.get(implementation.token)
@@ -335,12 +329,12 @@ export const addBoundaryNodes = (
 };
 
 /** Build a managed P/Invoke import application node. */
-const pinvokeNode = (
+const addPinvokeNode = (
   state: GraphBuildState,
   pinvoke: PinvokeImport,
   evidence: ApplicationGraphEvidence,
 ): ApplicationNode =>
-  createManagedLocalNode(state, {
+  addManagedLocalNode(state, {
     kind: "managed-pinvoke-import",
     namespace: "managed-pinvoke-token",
     key: pinvoke.token,
@@ -359,12 +353,12 @@ const pinvokeNode = (
   });
 
 /** Build a managed native implementation application node. */
-const nativeImplementationNode = (
+const addNativeImplementationNode = (
   state: GraphBuildState,
   implementation: NativeImplementation,
   evidence: ApplicationGraphEvidence,
 ): ApplicationNode =>
-  createManagedLocalNode(state, {
+  addManagedLocalNode(state, {
     kind: "managed-native-implementation",
     namespace: "managed-native-implementation-token",
     key: implementation.token,
@@ -404,8 +398,8 @@ const addContainsEdge = (
   );
 };
 
-/** Build one observation on a key scoped to this exact managed artifact. */
-const createManagedLocalNode = (
+/** Register one node and observation on a key scoped to this exact managed artifact. */
+const addManagedLocalNode = (
   state: GraphBuildState,
   {
     kind,
@@ -422,8 +416,8 @@ const createManagedLocalNode = (
     readonly properties: ApplicationNode["observations"][number]["properties"];
     readonly evidence: ApplicationGraphEvidence;
   },
-): ApplicationNode =>
-  createJavaScriptApplicationNode({
+): ApplicationNode => {
+  const node = createJavaScriptApplicationNode({
     kind,
     identity: {
       strategy: "artifact-local-key",
@@ -434,6 +428,9 @@ const createManagedLocalNode = (
     },
     observations: [{ label: metadataLabel(label), properties, evidence }],
   });
+  state.nodes.push(node);
+  return node;
+};
 
 /** Build managed static-analysis evidence for a graph observation. */
 export const sourceManagedEvidence = (

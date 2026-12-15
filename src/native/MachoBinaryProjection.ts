@@ -351,12 +351,13 @@ export const projectMachoBinary = (
           ? null
           : `${name.text} (offset ${String(row.commandStringOffset)})`;
       if (name.bytesHex !== null) fields[`${field}_bytes_hex`] = name.bytesHex;
+      let currentVersion: string | null = null;
+      let compatibilityVersion: string | null = null;
       if (row.dylib !== undefined) {
-        fields["current version"] = version(row.dylib.currentVersion, true);
-        fields["compatibility version"] = version(
-          row.dylib.compatibilityVersion,
-          true,
-        );
+        currentVersion = version(row.dylib.currentVersion, true);
+        compatibilityVersion = version(row.dylib.compatibilityVersion, true);
+        fields["current version"] = currentVersion;
+        fields["compatibility version"] = compatibilityVersion;
         if (row.dylib.encoding.kind === "timestamp")
           fields["time stamp"] = row.dylib.encoding.timestamp;
         else fields.options = row.dylib.encoding.flags;
@@ -370,14 +371,8 @@ export const projectMachoBinary = (
           path: name.text,
           ...(name.bytesHex === null ? {} : { path_bytes_hex: name.bytesHex }),
           kind,
-          current_version:
-            row.dylib === undefined
-              ? null
-              : version(row.dylib.currentVersion, true),
-          compatibility_version:
-            row.dylib === undefined
-              ? null
-              : version(row.dylib.compatibilityVersion, true),
+          current_version: currentVersion,
+          compatibility_version: compatibilityVersion,
         });
       }
     }
@@ -421,18 +416,19 @@ export const projectMachoBinary = (
       fields.ntools = row.build.tools.length;
       const tools = row.build.tools.map((tool, index) => {
         const suffix = row.build!.tools.length > 1 ? ` #${index + 1}` : "";
+        const toolVersion = version(tool.version);
         fields[`tool${suffix}`] = tool.tool;
-        fields[`version${suffix}`] = version(tool.version);
+        fields[`version${suffix}`] = toolVersion;
         return {
           name: TOOL_NAMES.get(tool.tool) ?? String(tool.tool),
-          version: version(tool.version),
+          version: toolVersion,
         };
       });
       builds.push({
         platform:
           PLATFORM_NAMES.get(row.build.platform) ?? String(row.build.platform),
-        minimum_os: version(row.build.minimumOs),
-        sdk: version(row.build.sdk),
+        minimum_os: fields.minos,
+        sdk: fields.sdk,
         tools,
       });
     }
@@ -447,8 +443,8 @@ export const projectMachoBinary = (
           effective === platform
             ? (["MACOSX", "IPHONEOS", "TVOS", "WATCHOS"][platform - 1] ?? null)
             : (PLATFORM_NAMES.get(effective) ?? String(effective)),
-        minimum_os: version(row.legacyBuild.version),
-        sdk: version(row.legacyBuild.sdk),
+        minimum_os: fields.version,
+        sdk: fields.sdk,
         tools: [],
       });
     }

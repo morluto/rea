@@ -1,4 +1,4 @@
-import { access, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -16,6 +16,7 @@ import {
   retained,
   seedEndCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
 
 const NOTE = "Documents/today.txt";
@@ -103,12 +104,6 @@ const exportBetween = async (
   );
   return { result, directory };
 };
-
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
 
 describe("exportDesktopApplication between named checkpoints", () => {
   it("seeds the files as they were at the seed checkpoint and keeps a task that fails there and passes at the end", async () => {

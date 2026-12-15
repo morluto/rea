@@ -1,10 +1,11 @@
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { verifyClientSetup } from "./verify/clients/setup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -13,7 +14,7 @@ import { readClientVersion } from "./verify/clients/version.mjs";
 import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import {
-  CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
+  createClientJavaScriptFixture,
   assertClientJavaScriptFixtureEvidence,
 } from "./verify/clients/javascript-fixture.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
@@ -29,6 +30,11 @@ assert(
 );
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const command = process.env.REA_VERIFY_OMP_COMMAND ?? "omp";
 const mode = process.argv[2] ?? "call";
 assert(
@@ -75,10 +81,7 @@ await withVerifierCleanup(async () => {
         mkdir(join(lab, name, "omp"), { recursive: true }),
       ),
     ]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     // OMP's global config root uses native homedir independently of the agent override.
     // A documented relative PI_CONFIG_DIR redirects it without changing HOME.
     const environment = {
@@ -93,9 +96,7 @@ await withVerifierCleanup(async () => {
       XDG_CACHE_HOME: join(lab, "cache"),
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
-    const target = join(lab, "fixture α测试");
-    await mkdir(target);
-    await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+    const target = await createClientJavaScriptFixture(lab);
     const analysisDevice = "xd://mcp__rea_analyze_javascript_application";
     const call = (index, name, args) =>
       toolCallMessage(`call_omp_${index}`, name, args);
@@ -164,6 +165,7 @@ await withVerifierCleanup(async () => {
         const { evidence } = await assertClientJavaScriptFixtureEvidence(
           JSON.parse(evidenceReply.content),
           target,
+          toolContract,
         );
         const bytes = JSON.stringify(evidence);
         artifactDigest = createHash("sha256").update(bytes).digest("hex");

@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   ownMember,
@@ -10,7 +11,6 @@ import {
   scalarText,
   type JsonObject,
   type StateEntity,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import {

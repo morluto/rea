@@ -43,8 +43,12 @@ test.each([
         });
       },
     });
+    // Exit cases exercise output draining, including a second event-loop turn.
+    // Keep the short deadline only in the case that deliberately waits for it.
     const manager = createRizinTestManager(
-      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "100" },
+      {
+        REA_DEBUGGER_COMMAND_DEADLINE_MS: mode === "deadline" ? "100" : "2000",
+      },
       {
         spawnProcess: injected.spawnProcess,
       },
