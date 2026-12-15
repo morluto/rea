@@ -194,6 +194,8 @@
 
 - Show how to repair a packaged macOS helper or the selected Swift toolchain when a JavaScript or web script analysis worker cannot start. Preserve the compiler’s diagnostics.
 
+- Report the last observed analysis phase when a JavaScript source reaches its timeout. [#7510](https://github.com/morluto/rea/issues/7510).
+
 - Limit JavaScript CLI progress to one source update per second while keeping the newest source visible during stalls. [#19374](https://github.com/morluto/rea/pull/19374). Thanks @SlappeHaring.
 
 - Run native Windows and macOS checks when a pull request changes the corresponding process helpers or their shared launch and ownership code.
