@@ -52,6 +52,8 @@
 
 ### Fixes
 
+- Base Android application coverage on file and slice content, preserving path-only ZIP entries in inventory Evidence. [#8286](https://github.com/morluto/rea/pull/8286). Thanks @Gaazi.
+
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
 
 - Preserve captured binary stdout when a producer reuses its write buffer. [#19462](https://github.com/morluto/rea/pull/19462). Thanks @ShuaixinHuang.

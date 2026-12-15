@@ -167,7 +167,7 @@ export const projectionCoverage = (
   };
 };
 
-/** One occurrence with resolved content, unavailable identity, or an unresolved node reference. */
+/** An inventory path and its content identity when applicable. */
 export type ProjectedInventoryEntry = {
   readonly path: string;
   readonly sourcePath?: string;
@@ -180,6 +180,9 @@ export type ProjectedInventoryEntry = {
     }
   | { readonly component: undefined; readonly unavailable: undefined }
 );
+
+const carriesFileContent = (kind: ProjectedInventoryEntry["kind"]): boolean =>
+  kind === "file" || kind === "slice";
 
 /** Resolve available identities and report references outside the supplied pages. */
 export const projectedInventoryEntries = (
@@ -204,7 +207,9 @@ export const projectedInventoryEntries = (
           ? {}
           : { sourcePath: occurrence.source_path }),
       };
-      if (occurrence.artifact_id === null)
+      if (occurrence.artifact_id === null) {
+        if (!carriesFileContent(identity.kind))
+          return { ...identity, component: undefined, unavailable: undefined };
         return {
           ...identity,
           component: undefined,
@@ -217,6 +222,7 @@ export const projectedInventoryEntries = (
             limitations: occurrence.limitations,
           },
         };
+      }
       const node = nodes.get(occurrence.artifact_id);
       if (node === undefined) {
         unresolved.push(
@@ -244,7 +250,5 @@ export const projectedFileComponents = (
   entries: readonly ProjectedInventoryEntry[],
 ): ProjectedComponent[] =>
   entries.flatMap(({ kind, component }) =>
-    (kind === "file" || kind === "slice") && component !== undefined
-      ? [component]
-      : [],
+    carriesFileContent(kind) && component !== undefined ? [component] : [],
   );

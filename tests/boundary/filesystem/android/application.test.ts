@@ -480,3 +480,40 @@ it("retains an encrypted root manifest occurrence without claiming absence", asy
     expect.stringContaining("component absence is unknown"),
   );
 });
+
+it("keeps a known ZIP symlink out of unavailable content", async () => {
+  const root = await createTestTempDirectory("rea-android-symlink-");
+  const path = join(root, "Fixture.apk");
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add("AndroidManifest.xml", new TextReader("manifest"));
+  await writer.add("assets/v1", new TextReader("asset content"));
+  await writer.add("assets/current", new TextReader("assets/v1"), {
+    msDosCompatible: false,
+    versionMadeBy: 0x0314,
+    externalFileAttributes: 0o120777 * 0x10000,
+  });
+  await writeFile(path, await writer.close());
+
+  const inventory = await inventoryApplicationPackage(path);
+  const { occurrences } = artifactInventoryResultSchema.parse(
+    inventory.normalized_result,
+  );
+  expect(occurrences).toContainEqual(
+    expect.objectContaining({
+      logical_path: "assets/current",
+      entry_kind: "symlink",
+      artifact_id: null,
+    }),
+  );
+
+  const graph = androidApplicationProjectionResultSchema.parse(
+    requireSuccessfulProjection(
+      projectAndroidApplicationEvidence({ inventory_evidence: [inventory] }),
+    ).normalized_result,
+  );
+  expect(graph.unavailable_components).toEqual([]);
+  expect(graph.coverage).toMatchObject({
+    status: "complete-within-inventory",
+    inventory_complete: true,
+  });
+});
