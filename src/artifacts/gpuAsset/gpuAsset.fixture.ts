@@ -127,6 +127,45 @@ export const ktxFixture = (): Buffer =>
     fill(64),
   ]);
 
+/** KTX 1.0 OES palette and 2x2/1x1 mip indices in one imageSize block. */
+export const ktxPalettedFixture = (
+  internalFormat = 0x8b91,
+  littleEndian = true,
+): Buffer => {
+  const paletteFormat = (internalFormat - 0x8b90) % 5;
+  const fourBitIndices = internalFormat < 0x8b95;
+  const entryBytes = [3, 4, 2, 2, 2][paletteFormat]!;
+  const paletteBytes = (fourBitIndices ? 16 : 256) * entryBytes;
+  const payload = fill(paletteBytes + (fourBitIndices ? 3 : 5));
+  const bytes = Buffer.alloc(
+    68 + payload.length + ((4 - (payload.length % 4)) % 4),
+  );
+  KTX1_IDENTIFIER.copy(bytes);
+  const write32 = littleEndian
+    ? bytes.writeUInt32LE.bind(bytes)
+    : bytes.writeUInt32BE.bind(bytes);
+  const baseFormat =
+    paletteFormat === 0 || paletteFormat === 2 ? 0x1907 : 0x1908;
+  [
+    0x04030201,
+    0,
+    1,
+    0,
+    internalFormat,
+    baseFormat,
+    2,
+    2,
+    0,
+    0,
+    1,
+    2,
+    0,
+  ].forEach((value, index) => write32(value, 12 + index * 4));
+  write32(payload.length, 64);
+  payload.copy(bytes, 68);
+  return bytes;
+};
+
 /** KTX 2.0, VK_FORMAT_R8G8B8A8_UNORM (37) 4x4, one level, Zstandard scheme. */
 export const ktx2Fixture = (): Buffer => {
   const dfd = fill(44);

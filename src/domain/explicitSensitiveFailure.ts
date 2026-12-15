@@ -1,6 +1,10 @@
 import { unescapeJsonPointerToken } from "./jsonPointer.js";
+import { redactSelectorRecovery } from "./selectorRecovery.js";
 import { BrowserObservationError } from "./browserObservationError.js";
-import { EvidenceFileError } from "./evidenceErrors.js";
+import {
+  EvidenceFileError,
+  hardlinkPublicationRecovery,
+} from "./evidenceErrors.js";
 import type { AnalysisError } from "./analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
@@ -116,12 +120,16 @@ const inputRefusalText = (
       ...(remediationAction === undefined ? {} : { remediationAction }),
     };
   // A conforming refusal always carries both; the constructor requires them.
-  if (
-    error.conformsToInputContract &&
-    userMessage !== undefined &&
-    remediationAction !== undefined
-  )
-    return { conformsToInputContract: true, userMessage, remediationAction };
+  if (error.conformsToInputContract && userMessage !== undefined) {
+    if (error.selectorRecovery !== undefined)
+      return {
+        conformsToInputContract: true,
+        userMessage,
+        selectorRecovery: redactSelectorRecovery(error.selectorRecovery, text),
+      };
+    if (remediationAction !== undefined)
+      return { conformsToInputContract: true, userMessage, remediationAction };
+  }
   return {
     ...(userMessage === undefined ? {} : { userMessage }),
     ...(remediationAction === undefined ? {} : { remediationAction }),
@@ -182,6 +190,14 @@ const redactFailure = (
   const guidance = error.continuingCallerGuidance;
   const context = {
     cause: error,
+    ...(error.selectorRecovery === undefined
+      ? {}
+      : {
+          selectorRecovery: redactSelectorRecovery(
+            error.selectorRecovery,
+            text,
+          ),
+        }),
     ...(error.limit === undefined ? {} : { limit: error.limit }),
 
     ...(error.related === undefined ? {} : { related: error.related }),
@@ -189,6 +205,14 @@ const redactFailure = (
       ? {}
       : {
           continuingCallerGuidance: {
+            ...(guidance.selectorRecovery === undefined
+              ? {}
+              : {
+                  selectorRecovery: redactSelectorRecovery(
+                    guidance.selectorRecovery,
+                    text,
+                  ),
+                }),
             ...(guidance.userMessage === undefined
               ? {}
               : { userMessage: text(guidance.userMessage) }),
@@ -226,20 +250,27 @@ const redactFailure = (
           },
         }),
   };
-  if (error instanceof BrowserObservationError)
+  if (error instanceof BrowserObservationError) {
+    const { limit: _ignoredLimit, ...restContext } = context;
     return new BrowserObservationError(error.operation, error.reason, {
-      ...context,
-      ...(error.detail === undefined ? {} : { detail: text(error.detail) }),
-      ...(error.remediationAction === undefined
+      ...restContext,
+      ...(error.deadlineRecoveryContext === undefined
         ? {}
-        : { remediationAction: text(error.remediationAction) }),
+        : { deadlineRecoveryContext: text(error.deadlineRecoveryContext) }),
+      ...(error.detail === undefined ? {} : { detail: text(error.detail) }),
+      ...(error.limit !== undefined
+        ? { limit: error.limit }
+        : error.remediationAction === undefined
+          ? {}
+          : { remediationAction: text(error.remediationAction) }),
     });
+  }
   if (error instanceof EvidenceFileError) {
     const identity = (value: string | undefined): string | undefined =>
       value !== undefined && text(value) !== value ? undefined : value;
     const retainedPath = identity(error.path);
     const publishedPath = identity(error.published?.path);
-    return new EvidenceFileError(error.operation, error.reason, {
+    const options = {
       ...context,
       ...(error.systemCode === undefined ||
       text(error.systemCode) !== error.systemCode
@@ -263,7 +294,20 @@ const redactFailure = (
       ...(error.contentIssues === undefined
         ? {}
         : { contentIssues: error.contentIssues.map(issueProjection) }),
-    });
+    };
+    return error.fileFailure.reason === "hardlink-publication-refused"
+      ? new EvidenceFileError("write", error.fileFailure.reason, {
+          ...options,
+          recovery: hardlinkPublicationRecovery(
+            error.fileFailure.recovery,
+            text,
+          ),
+        })
+      : new EvidenceFileError(
+          error.operation,
+          error.fileFailure.reason,
+          options,
+        );
   }
   if (error instanceof AnalysisCancelledError) {
     const { cause: _redacted, ...cancellationContext } = context;
@@ -355,16 +399,16 @@ const redactFailure = (
         retry: error.retry,
       },
     );
-  if (error instanceof AnalysisResourceConstraintError)
+  if (error instanceof AnalysisResourceConstraintError) {
+    const { limit: _ignoredLimit, ...restContext } = context;
     return new AnalysisResourceConstraintError(
       error.operation,
       error.resource,
       text(error.reason),
       error.reportedLimits === null ? null : diagnostics(error.reportedLimits),
       {
-        ...context,
+        ...restContext,
         ...resourceConstraintRecovery(error, text),
-        ...(error.limit === undefined ? {} : { limit: error.limit }),
 
         ...(error.related === undefined ? {} : { related: error.related }),
         ...(error.requestSent === undefined
@@ -372,6 +416,7 @@ const redactFailure = (
           : { requestSent: error.requestSent }),
       },
     );
+  }
   if (error instanceof ProviderCleanupError)
     return new ProviderCleanupError(
       error.providerId,
@@ -392,7 +437,7 @@ const redactFailure = (
         ? {}
         : { remediationAction: text(error.remediationAction) }),
     });
-  return error;
+  return error.redactOwnPresentation(text, context) ?? error;
 };
 
 const mirrorCleanup = <Value extends AnalysisError>(

@@ -1,6 +1,7 @@
 import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
 import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
+import type { TargetFormatsOfKind } from "../domain/targetFormats.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   artifactNameForClassification,
@@ -85,7 +86,9 @@ import {
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
-import { gzipTarExtraFieldProbeBytes } from "../domain/tarFormat.js";
+import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
+import { parseGitLfsPointer } from "../domain/gitLfsPointer.js";
+import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
   ISO9660_SIGNATURE_BYTES,
@@ -98,6 +101,10 @@ import {
 import { espFlashSelectionError } from "../domain/firmware/espFlashSelection.js";
 import { zipDeclaresAndroidPackage } from "../domain/zip/androidPackageDirectory.js";
 import {
+  ESP8266_IMAGE_HEADER_BYTES,
+  admitEsp8266ImageHeader,
+} from "../domain/firmware/espImage.js";
+import {
   hasTrailingZipArchive,
   zipRootPackageFormat,
 } from "../domain/zipPackageFormat.js";
@@ -108,6 +115,10 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
+/** Leading bytes reported with a format refusal: enough for common magics. */
+const UNRECOGNIZED_LEADING_BYTES = 16;
+const UNRECOGNIZED_FORMAT_REMEDIATION =
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, inspect_file_strings lists its printable strings with offsets, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
 /** Options for resolving a local binary target and its stable identity. */
 export interface BinaryTargetResolverOptions {
@@ -481,6 +492,38 @@ const readOpenedBinaryTarget = async (
       availableArchitectures: ["x86"],
     });
   }
+  if (formatHint === "esp8266-image") {
+    if (targetKind !== undefined && targetKind !== "archive")
+      return err(
+        new BinaryTargetError(
+          path,
+          "ESP8266 image format requires an archive target kind",
+          { constraint: "load_selection_rejected" },
+        ),
+      );
+    // The caller names the chip, which the shared 0xE9 magic cannot.
+    const admitted = admitEsp8266ImageHeader(
+      await readLeadingBytes(
+        handle,
+        Math.min(metadata.size, ESP8266_IMAGE_HEADER_BYTES),
+        path,
+        signal,
+      ),
+      metadata.size,
+    );
+    if (!admitted.ok)
+      return err(
+        new BinaryTargetError(path, admitted.error.message, {
+          constraint: "file_format_rejected",
+        }),
+      );
+    return ok({
+      ...(await identity()),
+      artifactSelectedPath: selectedPath,
+      kind: "archive",
+      format: "esp8266-image",
+    });
+  }
   // Probe WASM content before suffix-only database routing; an explicit
   // database selection keeps the caller's chosen interpretation. Formats
   // recognized by a fixed content signature (iNES, UEFI, plist, ISO 9660)
@@ -567,10 +610,18 @@ const readOpenedBinaryTarget = async (
       new BinaryTargetError(path, reason, {
         constraint: "file_format_rejected",
         ...(diagnostics === undefined ? {} : { diagnostics }),
-        // inspect_artifact shares this detection, so only the explicit
-        // raw-binary load admits a file whose header no route recognizes.
-        remediationAction:
-          'Select a supported, well-formed target. To analyze a headerless firmware or memory image, open it with format "raw-binary", architecture and entry_point.',
+        observedContent: {
+          fileBytes: metadata.size,
+          leadingBytes: await readLeadingBytes(
+            handle,
+            Math.min(metadata.size, UNRECOGNIZED_LEADING_BYTES),
+            path,
+            signal,
+          ),
+        },
+        // open_binary, inspect_artifact and extract_artifact share this
+        // detection, so the recovery must hold for each of them.
+        remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION,
       }),
     );
   }
@@ -735,21 +786,7 @@ const detectArtifactFormat = async (
   source: StableRegularFileDescriptor,
   signal: AbortSignal | undefined,
   sourcePath: string,
-): Promise<
-  | Exclude<
-      BinaryTarget["format"],
-      | "analysis-database"
-      | "mach-o"
-      | "mach-o-universal"
-      | "elf"
-      | "pe"
-      | "dos-mz"
-      | "dos-com"
-      | "raw-binary"
-      | "gamecube-dol"
-    >
-  | undefined
-> => {
+): Promise<TargetFormatsOfKind<"archive" | "artifact"> | undefined> => {
   const { handle, initial } = source;
   throwIfTargetResolutionCancelled(signal);
   const lower = path.toLowerCase();
@@ -783,17 +820,28 @@ const detectArtifactFormat = async (
       "WebAssembly v1 artifacts are not supported by the native opening route",
       { constraint: "wasm_requires_static_inspection" },
     );
+  const pointer = parseGitLfsPointer(magic, initial.size);
+  if (pointer !== undefined)
+    throw new BinaryTargetError(
+      path,
+      `The file is a Git LFS pointer for ${pointer.oid} (${pointer.sizeBytes} bytes)`,
+      {
+        constraint: "file_format_rejected",
+        diagnostics: {
+          git_lfs: { oid: pointer.oid, size_bytes: pointer.sizeBytes },
+        },
+        remediationAction:
+          "Select the materialized file containing the Git LFS object, then retry.",
+      },
+    );
   const readCachedRange = createCachedPrefixReader(
     handle,
     magic,
     initial.size,
     () => throwIfTargetResolutionCancelled(signal),
   );
-  const gzipProbeBytes = Math.min(
-    initial.size,
-    gzipTarExtraFieldProbeBytes(magic),
-  );
-  const recognitionPrefix =
+  const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
+  let recognitionPrefix =
     gzipProbeBytes > magic.length
       ? Buffer.concat([
           magic,
@@ -843,7 +891,27 @@ const detectArtifactFormat = async (
         ISO9660_SIGNATURE_BYTES,
         signal,
       );
-    else if (recognition.format === "kubernetes-audit-log") {
+    else if (recognition.format === "amiga-hunk") {
+      const before = recognitionPrefix.length;
+      const limit = amigaHunkPrefixGrowth(
+        before,
+        recognition.neededPrefixBytes,
+        initial.size,
+      );
+      if (limit > before) {
+        const extra = await readCachedRange(before, limit - before);
+        if (extra.byteLength > 0)
+          recognitionPrefix = Buffer.concat([recognitionPrefix, extra]);
+      }
+      // An exhausted prefix cannot answer this claim; continue with the next format.
+      if (recognitionPrefix.length === before) {
+        recognition = recognizeArtifactFormat(
+          recognitionInput(),
+          recognition.index + 1,
+        );
+        continue;
+      }
+    } else if (recognition.format === "kubernetes-audit-log") {
       const probe = new KubernetesAuditEventProbe();
       probe.write(recognitionPrefix);
       let offset = recognitionPrefix.length;
@@ -926,19 +994,8 @@ const detectArtifactFormat = async (
 };
 
 const isArchiveFormat = (
-  format: Exclude<
-    BinaryTarget["format"],
-    | "analysis-database"
-    | "mach-o"
-    | "mach-o-universal"
-    | "elf"
-    | "pe"
-    | "dos-mz"
-    | "dos-com"
-    | "raw-binary"
-    | "gamecube-dol"
-  >,
-): format is Extract<BinaryTarget, { kind: "archive" }>["format"] =>
+  format: TargetFormatsOfKind<"archive" | "artifact">,
+): format is TargetFormatsOfKind<"archive"> =>
   BINARY_TARGET_FORMAT_KINDS[format] === "archive";
 
 /** Whether the leading bytes begin any executable header family, valid or not. */

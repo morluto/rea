@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Client } from "@modelcontextprotocol/client";
-import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 import { expect, type OnTestFinishedHandler } from "vitest";
 
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
@@ -15,12 +15,6 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
-
-const zipBytes = async (): Promise<Buffer> => {
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("a.txt", new TextReader("a"));
-  return Buffer.from(await writer.close());
-};
 
 /** Each 32-byte object is aligned, so object `n` starts at a fixed offset. */
 const objectOffset = (index: number): number => HEADER_BYTES + index * 32;
@@ -180,7 +174,7 @@ mcpTest(
     const { client, path, parent } = await inventoryJournal(
       mcp,
       onTestFinished,
-      await zipBytes(),
+      await createSingleEntryZip("a.txt", "a"),
       "bundle.zip",
     );
     expect(

@@ -30,6 +30,10 @@ import {
 } from "./kuna/KunaDoctor.js";
 import { readIdaConfiguration } from "./ida/IdaConfiguration.js";
 import { selectLinuxPrivateDisplayStrategy } from "./hopper/LinuxPrivateDisplayProbe.js";
+import {
+  createMacHopperPythonHost,
+  inspectMacHopperPython,
+} from "./hopper/MacHopperPython.js";
 import { ok } from "./domain/result.js";
 import { cancelledBy, carriedReason } from "./domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "./domain/providerCleanupError.js";
@@ -46,6 +50,7 @@ import {
   type ProjectConfigurationReadOptions,
 } from "./application/ClientConfigurationFiles.js";
 import { mastracodeMcpDisabled } from "./application/MastraCodeSettings.js";
+import { vibeMcpEnvDisabled } from "./application/VibeClientSettings.js";
 import { clientRegistrationEnvironmentDetails } from "./application/ClientRegistrationEnvironment.js";
 import {
   mergeEnvironmentOverrides,
@@ -111,7 +116,9 @@ const selectedRegistrationEnvironment = async (
   // Host diagnostics use the terminal when the client supplies no active overlay.
   if (
     client.format === "unsupported" ||
-    (client.name === "mastracode" && mastracodeMcpDisabled(processEnvironment))
+    (client.name === "mastracode" &&
+      mastracodeMcpDisabled(processEnvironment)) ||
+    (client.name === "vibe" && vibeMcpEnvDisabled(processEnvironment))
   )
     return undefined;
   const project = await resolveClientProjectConfiguration(
@@ -229,6 +236,12 @@ const readSelectedRegistration = async (
     return { unavailable: "unreadable" };
   }
   if (configuration.value.document === undefined) return undefined;
+  if (client.name === "vibe") {
+    const enabled = configuration.value.document.document.enable_mcp;
+    if (enabled === false) return undefined;
+    if (enabled !== undefined && typeof enabled !== "boolean")
+      return { unavailable: "unreadable" };
+  }
   if (hasProjectRegistrationContribution(configuration.value))
     return { unavailable: "project_scope" };
   const details = clientRegistrationEnvironmentDetails(
@@ -734,6 +747,25 @@ export const createSystemDoctorHost = (
             inspectionSignal,
           ),
       ),
+    macHopperPythonCheck: ({
+      launcherPath,
+      run,
+      resourceScope,
+      signal: inspectionSignal,
+      environment: probeEnvironment,
+    }) =>
+      withProbeResourceScope(resourceScope, "hopper-python", (probeScope) =>
+        inspectMacHopperPython(
+          createMacHopperPythonHost({
+            run,
+            environment: probeEnvironment,
+            architecture: host.architecture,
+            resourceScope: probeScope,
+            signal: inspectionSignal,
+          }),
+          launcherPath,
+        ),
+      ),
   });
 };
 
@@ -753,15 +785,7 @@ const inspectLinuxHopperDemoRuntime = async (
   });
   if (!selection.ok && selection.cleanup !== undefined) {
     const { lease, reason } = selection.cleanup;
-    resourceScope.retain(
-      {
-        close: () => lease.release(),
-        get cleanupResources() {
-          return lease.cleanupResources;
-        },
-      },
-      "hopper-private-display-probe",
-    );
+    resourceScope.retain(lease.asCloseOwner(), "hopper-private-display-probe");
     const cleanup = {
       reason,
       resources: [

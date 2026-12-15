@@ -7,6 +7,11 @@ import {
   IMAGE4_PAYLOAD_MAGICS,
 } from "../apple/image4.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
+import {
+  MCUBOOT_FLAG_NAMES,
+  MCUBOOT_INLINE_TLV_LIMIT,
+  MCUBOOT_MAGIC,
+} from "../firmware/mcuboot.js";
 import { QUALCOMM_MBN_INLINE_SEGMENT_HASH_LIMIT } from "../qualcommMbnImage.js";
 import {
   byteRange,
@@ -254,6 +259,19 @@ export const espBootloaderDescriptorSchema = z.strictObject({
 });
 
 /**
+ * XOR of the segment data seeded with 0xEF, in the last byte of a 16-byte
+ * block. Each image kind takes its own instance, so the advertised JSON
+ * Schema keeps it inline rather than as a shared reference.
+ */
+const espImageChecksumSchema = () =>
+  z.strictObject({
+    offset: offset.nullable(),
+    stored: uint8.nullable(),
+    computed: uint8.nullable(),
+    status: z.enum(["valid", "invalid", "unavailable"]),
+  });
+
+/**
  * ESP32-family image facts. `header` and the descriptor fields are observed;
  * the descriptor kind, `chip`, the integrity statuses and the trailing-byte
  * ranges are derived.
@@ -278,12 +296,7 @@ export const espImageMetadataSchema = z.strictObject({
   }),
   /** Derived from `chip_id` through the cited table; null for unknown IDs. */
   chip: espChipFactsSchema.nullable(),
-  checksum: z.strictObject({
-    offset: offset.nullable(),
-    stored: uint8.nullable(),
-    computed: uint8.nullable(),
-    status: z.enum(["valid", "invalid", "unavailable"]),
-  }),
+  checksum: espImageChecksumSchema(),
   /** The SHA-256 the header's `hash_appended` adds after the checksum. */
   appended_sha256: z.strictObject({
     offset: offset.nullable(),
@@ -317,6 +330,34 @@ export const espImageMetadataSchema = z.strictObject({
 });
 export type EspImageMetadata = z.infer<typeof espImageMetadataSchema>;
 
+/**
+ * Facts of an image the caller named an ESP8266 image, read in esptool's v1
+ * layout, which has no extended header, digest, descriptor or signature;
+ * later bytes, such as the SHA-256 esptool appends to a version 3 image, are
+ * undescribed. `header` is observed; the checksum status and the
+ * trailing-byte ranges are derived.
+ */
+export const esp8266ImageMetadataSchema = z.strictObject({
+  kind: z.literal("esp8266-image"),
+  /**
+   * The common header with `esp_image_header_t` field names. ESP8266 codes
+   * `spi_size` differently from ESP32-family chips (esptool `FLASH_SIZES`).
+   */
+  header: z.strictObject({
+    segment_count: uint8,
+    spi_mode: uint8,
+    spi_speed: uint8,
+    spi_size: uint8,
+    entry_addr: uint32,
+  }),
+  checksum: espImageChecksumSchema(),
+  /** End of the checksum block; null when truncated before it. */
+  image_end: offset.nullable(),
+  /** Bytes after the image that no padding or erased flash describes. */
+  undescribed_trailing: z.array(byteRange),
+});
+export type Esp8266ImageMetadata = z.infer<typeof esp8266ImageMetadataSchema>;
+
 /** One header-declared segment; `data_len` is declared, not available. */
 export const espImageSegmentMetadataSchema = z.strictObject({
   kind: z.literal("esp-image-segment"),
@@ -324,7 +365,10 @@ export const espImageSegmentMetadataSchema = z.strictObject({
   load_addr: uint32,
   data_len: uint32,
   header_offset: offset,
-  /** ESP-IDF's cold-boot `should_map` and `should_load`; derived. */
+  /**
+   * ESP-IDF's cold-boot `should_map` and `should_load`; derived. Always
+   * unknown in an ESP8266 image, whose loaders those rules do not describe.
+   */
   classification: z.enum(["mapped", "loaded", "not-loaded", "unknown"]),
 });
 export type EspImageSegmentMetadata = z.infer<
@@ -413,6 +457,7 @@ const espOtaRecordSchema = z.strictObject({
   crc: uint32,
   /** CRC-32 of `ota_seq` seeded with 0xFFFFFFFF, as the bootloader checks it. */
   crc_matches: z.boolean(),
+  /** A set sequence, usable state, and matching CRC. */
   valid: z.boolean(),
 });
 
@@ -506,9 +551,12 @@ export const espFlashImageMetadataSchema = z.strictObject({
       "none",
       "unknown",
     ]),
+    /** The record the bootloader reads as active, with the higher valid sequence. */
     active_record: z.union([z.literal(0), z.literal(1)]).nullable(),
+    /** OTA slot computed as (ota_seq - 1) % ota_app_count. */
     slot: uint8.nullable(),
     partition_index: uint8.nullable(),
+    /** What the derivation leaves out, empty when nothing is selected. */
     assumptions: z.array(z.string()),
     /** Rollback, anti-rollback and load fallback decide it at boot. */
     running_partition: z.literal("unknown"),
@@ -792,6 +840,7 @@ const image4ObjectSchema = z.strictObject({
 
 const image4PayloadSchema = z.strictObject({
   type: z.string().min(1).max(IMAGE4_MAX_STRING_BYTES),
+  // Null when the field is absent or its text could not be decoded.
   description: z.string().max(IMAGE4_MAX_STRING_BYTES).nullable(),
   offset,
   length: offset,
@@ -799,11 +848,14 @@ const image4PayloadSchema = z.strictObject({
   uncompressed_size: offset.nullable(),
   payload_magic: z.enum(IMAGE4_PAYLOAD_MAGICS).nullable(),
   encrypted: z.boolean(),
+  // Keybag entries, or null when a present keybag could not be decoded.
   keybag_count: z.number().int().min(0).max(IMAGE4_MAX_ELEMENTS).nullable(),
+  // Types that fit in 32 bits, or null when the keybag was not decoded.
   keybag_types: z.array(uint32).max(IMAGE4_MAX_ELEMENTS).nullable(),
 });
 
 const image4ManifestSchema = z.strictObject({
+  // Unsigned decimal, or null when the version element was not one.
   version: image4UnsignedDecimal.nullable(),
   properties: z.array(image4PropertySchema).max(IMAGE4_MAX_PROPERTIES),
   objects: z.array(image4ObjectSchema).max(IMAGE4_MAX_ELEMENTS),
@@ -843,3 +895,147 @@ export const image4EntryMetadataSchema = z.strictObject({
   compression: z.enum(IMAGE4_COMPRESSIONS),
 });
 export type Image4EntryMetadata = z.infer<typeof image4EntryMetadataSchema>;
+
+/** Lowercase hex of an MCUboot SHA-256, SHA-384 or SHA-512 digest. */
+const mcubootDigestHex = z
+  .string()
+  .regex(/^(?:[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/u);
+
+/**
+ * MCUboot v1/v2 (`0x96f3b83d`) header and TLV facts. Digests are checked against
+ * `header + payload + protected_tlv` when unencrypted; signatures are located
+ * without cryptographic verification, and wrapped encryption keys are excluded.
+ */
+export const mcubootMetadataSchema = z.strictObject({
+  kind: z.literal("mcuboot"),
+  magic: z.literal(MCUBOOT_MAGIC),
+  load_address: uint32,
+  header_size: uint16,
+  protected_tlv_size: uint16,
+  image_size: uint32,
+  flags: uint32,
+  flag_names: z.array(z.enum(MCUBOOT_FLAG_NAMES)),
+  unknown_flags: uint32,
+  version: z.strictObject({
+    major: uint8,
+    minor: uint8,
+    revision: uint16,
+    build_num: uint32,
+    text: z.string(),
+  }),
+  pad1: uint32,
+  encrypted: z.boolean(),
+  compressed: z.boolean(),
+  encryption_tlvs: z.array(z.string()),
+  security_counter: uint32.nullable(),
+  unprotected_tlv_size: uint16.nullable(),
+  trailing_bytes: offset,
+  trailing_erased_only: z.boolean(),
+  digests: z.array(
+    z.strictObject({
+      area: z.enum(["protected", "unprotected"]),
+      algorithm: z.enum(["sha256", "sha384", "sha512"]),
+      declared: mcubootDigestHex,
+      computed: mcubootDigestHex.nullable(),
+      status: z.enum(["valid", "invalid", "encrypted-unverified"]),
+    }),
+  ),
+  signatures: z.array(
+    z.strictObject({
+      area: z.enum(["protected", "unprotected"]),
+      type: uint16,
+      algorithm: z.string(),
+      length: uint16,
+      keyhash: mcubootDigestHex.nullable(),
+      status: z.literal("unverified"),
+    }),
+  ),
+  dependencies: z.array(
+    z.strictObject({
+      image_id: uint8,
+      major: uint8,
+      minor: uint8,
+      revision: uint16,
+      build_num: uint32,
+      version_text: z.string(),
+    }),
+  ),
+  tlv_records: z
+    .array(
+      z.strictObject({
+        area: z.enum(["protected", "unprotected"]),
+        index: uint16,
+        type: uint16,
+        type_name: z.string().nullable(),
+        offset,
+        length: uint16,
+      }),
+    )
+    .max(MCUBOOT_INLINE_TLV_LIMIT),
+  omitted_tlv_records: offset,
+});
+export type McubootMetadata = z.infer<typeof mcubootMetadataSchema>;
+
+/** One stored MCUboot region: `payload.bin`, `protected-tlv.bin`, or `tlv.bin`. */
+export const mcubootEntryMetadataSchema = z.strictObject({
+  kind: z.literal("mcuboot-entry"),
+  role: z.enum(["payload", "protected-tlv", "tlv"]),
+});
+export type McubootEntryMetadata = z.infer<typeof mcubootEntryMetadataSchema>;
+
+/**
+ * Linux romfs superblock facts and walk summary. Superblock and per-header
+ * 32-bit big-endian word-sum checksums are verified; mismatches are counted
+ * and reported as limitations rather than silently ignored.
+ */
+export const romfsMetadataSchema = z.strictObject({
+  kind: z.literal("romfs"),
+  /** Volume name up to its first NUL; null when bytes are not valid UTF-8. */
+  volume_name: z.string().nullable(),
+  /** Raw volume name bytes up to the first NUL in hex when not valid UTF-8. */
+  volume_name_hex: z
+    .string()
+    .regex(/^(?:[0-9a-f]{2})+$/u)
+    .nullable(),
+  full_size: uint32,
+  file_size: offset,
+  trailing_bytes: offset,
+  superblock_checksum: z.strictObject({
+    declared: uint32,
+    computed_sum: uint32.nullable(),
+    valid: z.boolean(),
+  }),
+  first_header_offset: offset,
+  directory_count: offset,
+  file_count: offset,
+  symlink_count: offset,
+  hardlink_count: offset,
+  special_node_count: offset,
+  invalid_header_checksum_count: offset,
+});
+export type RomfsMetadata = z.infer<typeof romfsMetadataSchema>;
+
+/** One Linux romfs directory, regular file, symlink, or hardlink header. */
+export const romfsEntryMetadataSchema = z.strictObject({
+  kind: z.literal("romfs-entry"),
+  header_offset: offset,
+  entry_type: z.enum(["directory", "file", "symlink", "hardlink"]),
+  spec_info: uint32,
+  executable: z.boolean(),
+  header_checksum_valid: z.boolean(),
+  source_name: z.string(),
+  /**
+   * The stored name bytes in hex, present only when they are not strict UTF-8
+   * and source_name shows them as Latin-1.
+   */
+  source_name_bytes_hex: z
+    .string()
+    .regex(/^(?:[0-9a-f]{2})+$/u)
+    .exactOptional(),
+  /**
+   * Hard links only: logical path of the listed entry whose header the link
+   * names, or null when that header is not a listed entry.
+   */
+  hardlink_target: z.string().nullable().exactOptional(),
+});
+export type RomfsEntryMetadata = z.infer<typeof romfsEntryMetadataSchema>;

@@ -4,6 +4,7 @@ import type {
   JavaScriptSemanticChildProcessSpawn,
 } from "../../domain/javascript/javascriptSemanticIr.js";
 import {
+  indexRetainedSemanticNodes,
   retainSemanticGraphNode,
   addSemanticGraphRelation,
   addSemanticGraphUnknown,
@@ -39,11 +40,9 @@ interface ChildUnknownInput {
 export const projectSemanticChildProcesses = (
   context: SemanticFlowProjectionContext,
 ): void => {
-  const processNodes = new Map(
-    context.ir.childProcessSpawns.flatMap((spawn) => {
-      const node = addChildProcessNode(context, spawn);
-      return node === null ? [] : [[spawn.processId, node] as const];
-    }),
+  const processNodes = indexRetainedSemanticNodes(
+    context.ir.childProcessSpawns,
+    (spawn) => addChildProcessNode(context, spawn),
   );
   for (const spawn of context.ir.childProcessSpawns) {
     const child = processNodes.get(spawn.processId);
@@ -63,10 +62,7 @@ const addChildProcessNode = (
     roleKey: spawn.processId,
     location: spawn.location,
     label: spawn.command ?? spawn.method,
-    functionNodeId:
-      spawn.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(spawn.ownerCallableId)?.node_id ?? null),
+    functionNodeId: context.callableNodeId(spawn.ownerCallableId),
     ...builtinSemanticNode(context.file, spawn, {
       argv_count: spawn.argvCount,
       command: spawn.command,
@@ -82,11 +78,7 @@ const projectSpawn = (
   child: JavaScriptSemanticGraphNode,
 ): void => {
   const callSite = context.callSiteAt(spawn.location);
-  const authority = builtinSemanticRelation(
-    context.file,
-    spawn,
-    spawn.resolution === "complete" ? "resolved" : "candidate",
-  );
+  const authority = builtinSemanticRelation(context.file, spawn);
   const candidateEvidence = authority.evidence;
   addSemanticGraphRelation(context.state, {
     source: callSite,
@@ -202,11 +194,7 @@ const projectInteraction = (
   interaction: JavaScriptSemanticChildProcessInteraction,
   processNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
 ): void => {
-  const authority = builtinSemanticRelation(
-    context.file,
-    interaction,
-    interaction.resolution === "complete" ? "resolved" : "candidate",
-  );
+  const authority = builtinSemanticRelation(context.file, interaction);
   const candidateEvidence = authority.evidence;
   const children = interaction.linkedProcessIds.flatMap((identifier) => {
     const child = processNodes.get(identifier);
@@ -259,11 +247,7 @@ const addChildListenerNode = (
     roleKey: interaction.interactionId,
     location: interaction.listenerLocation ?? interaction.location,
     label: interaction.eventName,
-    functionNodeId:
-      interaction.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(interaction.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(interaction.ownerCallableId),
     ...builtinSemanticNode(context.file, interaction, {
       event_name: interaction.eventName,
       method: interaction.method,
@@ -279,11 +263,7 @@ const addSignalNode = (
     roleKey: interaction.interactionId,
     location: interaction.location,
     label: interaction.signalName,
-    functionNodeId:
-      interaction.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(interaction.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(interaction.ownerCallableId),
     ...builtinSemanticNode(context.file, interaction, {
       signal_name: interaction.signalName,
     }),

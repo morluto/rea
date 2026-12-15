@@ -374,6 +374,27 @@ it.each([
   ]);
 });
 
+it("keeps order and omission counts inside a UID-addressed array", () => {
+  const source = archive({}, { root: uid(8) });
+  source.$objects[6] = { $class: uid(7), "NS.objects": { children: [uid(3)] } };
+  source.$objects.push([
+    uid(2),
+    uid(1),
+    uid(2),
+    uid(0),
+    uid(6),
+    uid(99),
+    uid(99),
+  ]);
+  expect(parseInterfaceBuilderRecords(source)).toMatchObject({
+    hierarchy: [
+      { objectID: "2", children: [] },
+      { objectID: "1", children: [] },
+    ],
+    omittedHierarchyReferences: 2,
+  });
+});
+
 it("counts a dangling named root without substituting a valid generic root", () => {
   const parsed = parseInterfaceBuilderRecords(
     archive(

@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
 import { parseOffsetDateTimeInstant } from "../offsetDateTime.js";
-import { StateRecordChronology } from "./StateRecordChronology.js";
-import { rewriteCuts } from "./environmentStateRewrites.js";
 import {
-  writeSpanCheck,
+  StateRecordChronology,
   type StateRecordFacts,
-} from "./environmentStateRules.js";
+} from "../environment/StateRecordChronology.js";
+import { rewriteCuts } from "./environmentStateRewrites.js";
+import { writeSpanCheck } from "./environmentStateRules.js";
 
 const record = (
   ordinal: number,
