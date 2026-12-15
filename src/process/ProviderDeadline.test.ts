@@ -64,7 +64,6 @@ it("interrupts startup and polling despite earlier propagation stops", async () 
   }
 });
 
-
 it("preserves caller cancellation after a forward wall-clock correction", async () => {
   const controller = new AbortController();
   const reason = new Error("caller cancelled");
