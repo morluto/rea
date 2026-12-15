@@ -25,7 +25,7 @@ const mcpDoctor = await execute(
     console.error("MCP doctor failed", cause);
     return "failed";
   });
-const executable = `${process.env.PREFIX}/bin/chromium`;
+const executable = `${process.env.PREFIX}/bin/chromium-browser`;
 const { stdout: chromiumVersion } = await execute(executable, ["--version"], {
   timeout: 30_000,
 });

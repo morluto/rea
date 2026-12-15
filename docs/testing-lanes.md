@@ -1059,9 +1059,11 @@ Node.js against REA's supported versions and pins npm from
 supplies its own Node.js and Chromium packages. The job records the installed
 versions. Desktop development continues to use `.nvmrc`.
 
-The verifier leaves Playwright's cache environment overrides unset, requires
-a healthy public MCP doctor result, and captures URL plus DOM from a loopback
-HTTP fixture through `capture-browser-scenario`. It checks completed steps,
+The verifier leaves Playwright's cache environment overrides unset and runs
+MCP doctor and the Chromium capture independently. It uses Termux's
+`chromium-browser` launcher to capture URL plus DOM from a loopback HTTP
+fixture through `capture-browser-scenario`. It requires a healthy doctor
+result and checks completed browser steps,
 the exact URL, a DOM marker, and reported browser cleanup. This lane covers one
 Android emulator and Termux combination, not physical ARM devices, Electron,
 or the complete desktop browser suite. A workflow definition alone does not
