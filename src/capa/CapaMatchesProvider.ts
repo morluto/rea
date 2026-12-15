@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
-  readdir,
+  opendir,
   realpath,
   stat,
   type FileHandle,
@@ -22,6 +22,7 @@ import {
   assertArtifactReadActive,
   assertStableArtifactState,
   closeArtifactScope,
+  completedStableArtifactObservation,
   projectStableArtifactFailure,
 } from "../resources/index.js";
 import {
@@ -81,6 +82,7 @@ import {
   capaFileBytesLimit,
   capaRuleBytesLimit,
   capaRuleFilesLimit,
+  capaRuleWalkEntries,
   INSPECT_CAPA_MATCHES_OPERATION,
   type CapaMatches,
   type CapaScanSettings,
@@ -128,13 +130,32 @@ interface ReadPhase {
 
 /** Completed file identities of the file being staged when a scan failed. */
 interface CompletedAdmittedFiles {
+  /** The identity of the rule file being staged, once it is hashed. */
   rule: CompletedFileIdentity | undefined;
+  /** The argument name of the rule file being staged. */
+  ruleArgument: string | undefined;
+  /**
+   * Every rule file hashed so far, by argument name, kept for the whole call
+   * so a later failure still reports the rules already copied.
+   */
+  readonly rules: Map<string, CompletedFileIdentity>;
+  /** The staged rules directory's manifest once every rule file is copied. */
+  ruleSet: CompletedRuleSet | undefined;
   target: CompletedFileIdentity | undefined;
   /** Rule bytes staged before the rule file being staged. */
   ruleBytesStaged: number;
   /** Whether the rule file being staged is the last one selected. */
   ruleIsLast: boolean;
 }
+
+/** A fully staged rules directory: its manifest digest, file count and bytes. */
+type CompletedRuleSet = {
+  readonly kind: "capa-rule-set";
+  readonly path: string;
+  readonly sha256: string;
+  readonly files: number;
+  readonly bytes: number;
+};
 
 /** The caller's rules as staged into the snapshot, and the digest that binds them. */
 interface StagedCapaRules {
@@ -205,6 +226,30 @@ const ruleCountRefusal = (
     ],
   );
 
+/** A rules directory with more entries than one walk examines for max_rule_files. */
+const ruleWalkRefusal = (
+  rulesPath: string,
+  maxRuleFiles: number,
+): AnalysisInputError => {
+  const entries = capaRuleWalkEntries(maxRuleFiles);
+  return new AnalysisInputError(
+    OPERATION,
+    {
+      conformsToInputContract: true,
+      limit: capaRuleFilesLimit(maxRuleFiles),
+      userMessage: `The rules directory ${rulesPath} holds more than ${String(entries)} files and directories, more than this tool examines for max_rule_files ${String(maxRuleFiles)}.`,
+      remediationAction: `Raise max_rule_files (up to ${String(CAPA_RULE_FILES.maximum)}); the walk examines four entries per allowed rule file plus 1024. Or select a rules directory that holds fewer files and directories other than its .yml rules. Then retry.`,
+    },
+    [
+      {
+        path: ["rules_path"],
+        reason: "invalid_value",
+        message: `More than ${String(entries)} directory entries.`,
+      },
+    ],
+  );
+};
+
 /**
  * One rule file capa loads from a rules directory: its path segments relative
  * to the directory, which name it in the snapshot and the rule set, and the
@@ -255,12 +300,20 @@ const listRuleDirectory = async (
   }
   const found: ListedRuleFile[] = [];
   const pending: (readonly string[])[] = [[]];
+  // Every entry read counts against one walk allowance, and entries are read
+  // a few at a time, so neither one large directory nor a deep tree of
+  // non-rule entries holds memory or time beyond what max_rule_files admits.
+  const maxEntries = capaRuleWalkEntries(maxRuleFiles);
+  let examined = 0;
   for (let parts = pending.pop(); parts !== undefined; parts = pending.pop()) {
     assertArtifactReadActive(signal);
-    const entries = await readdir(underRulesPath(rulesPath, parts, pathApi), {
-      withFileTypes: true,
+    const directory = await opendir(underRulesPath(rulesPath, parts, pathApi), {
+      bufferSize: 32,
     });
-    for (const entry of entries) {
+    for await (const entry of directory) {
+      assertArtifactReadActive(signal);
+      examined += 1;
+      if (examined > maxEntries) throw ruleWalkRefusal(rulesPath, maxRuleFiles);
       const relative = [...parts, entry.name];
       if (entry.isDirectory()) {
         if (!entry.name.includes(".git")) pending.push(relative);
@@ -614,6 +667,9 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     let phase: ReadPhase | undefined;
     const completedFiles: CompletedAdmittedFiles = {
       rule: undefined,
+      ruleArgument: undefined,
+      rules: new Map(),
+      ruleSet: undefined,
       target: undefined,
       ruleBytesStaged: 0,
       ruleIsLast: false,
@@ -731,7 +787,13 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         field: "rules_path",
         description: "rule file",
       });
+      // A directory rule is named by its path under rules_path; a single
+      // rule file is rules_path itself.
+      const ruleArgument = isDirectory
+        ? `rules_path/${parts.join("/")}`
+        : "rules_path";
       completedFiles.rule = undefined;
+      completedFiles.ruleArgument = ruleArgument;
       completedFiles.ruleBytesStaged = bytes;
       completedFiles.ruleIsLast = index === relativeFiles.length - 1;
       // Every rule file draws on one shared allowance, enforced before and
@@ -749,6 +811,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         {
           onIdentity: (identity) => {
             completedFiles.rule = identity;
+            completedFiles.rules.set(ruleArgument, identity);
           },
         },
       );
@@ -756,13 +819,22 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       manifest.push({ path: parts.join("/"), sha256: staged.sha256 });
       bytes += staged.bytes;
     }
+    const sha256 = ruleManifestDigest(manifest);
+    if (isDirectory)
+      completedFiles.ruleSet = {
+        kind: "capa-rule-set",
+        path: rulesPath,
+        sha256,
+        files: files.length,
+        bytes,
+      };
     return {
       callerPath: rulesPath,
       snapshotPath: isDirectory
         ? stagedRoot
         : pathApi.join(stagedRoot, ...relativeFiles[0]!.parts),
       files,
-      sha256: ruleManifestDigest(manifest),
+      sha256,
       bytes,
     };
   }
@@ -1089,7 +1161,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     const identity =
       completedFiles.target ??
       (read.field === "rules_path" ? completedFiles.rule : undefined);
-    return projectStableArtifactFailure(
+    const projected = projectStableArtifactFailure(
       cause,
       primary,
       identity?.path ?? read.path,
@@ -1097,5 +1169,41 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       OPERATION,
       identity,
     );
+    // A complete capa report already binds the rule set. Otherwise keep every
+    // other rule file hashed before the failure as an argument observation,
+    // so rules copied before a later rule or the analyzed file failed are not
+    // lost when the snapshot is removed.
+    const hasCompleteReport =
+      projected.partialObservation !== undefined &&
+      "rule_set" in projected.partialObservation;
+    if (!hasCompleteReport && completedFiles.ruleSet !== undefined) {
+      projected.retainArgumentObservation("rules_path", completedFiles.ruleSet);
+      const rootPrimary = primaryAnalysisError(projected);
+      if (rootPrimary !== projected)
+        rootPrimary.retainArgumentObservation(
+          "rules_path",
+          completedFiles.ruleSet,
+        );
+    }
+    if (!hasCompleteReport && completedFiles.rules.size > 0) {
+      const failingRule =
+        completedFiles.target === undefined && read.field === "rules_path"
+          ? completedFiles.ruleArgument
+          : undefined;
+      const rootPrimary = primaryAnalysisError(projected);
+      for (const [argument, rule] of completedFiles.rules) {
+        if (argument === failingRule) continue;
+        const observation = completedStableArtifactObservation(
+          undefined,
+          rule.path,
+          rule,
+        );
+        if (observation === undefined) continue;
+        projected.retainArgumentObservation(argument, observation);
+        if (rootPrimary !== projected)
+          rootPrimary.retainArgumentObservation(argument, observation);
+      }
+    }
+    return projected;
   }
 }

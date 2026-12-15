@@ -13,6 +13,7 @@ import {
   CAPA_RULE_BYTES,
   CAPA_RULE_FILES,
   capaMatchesSchema,
+  capaRuleWalkEntries,
 } from "../../../src/domain/capa/capaMatches.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
@@ -451,6 +452,147 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const report = capaMatchesSchema.parse(admitted.value.normalized_result);
     expect(report.rule_set).toMatchObject({ files: 2, bytes: ruleBytes * 2 });
     expect(report.limits.max_rule_bytes).toBe(ruleBytes * 2);
+  });
+
+  it("keeps the identities of rule files staged before a later rule fails", async () => {
+    const { root, sample, service } = await fixture("match");
+    const rules = join(root, "rules");
+    await mkdir(rules, { recursive: true });
+    const texts: Record<string, string> = {
+      "one.yml": `${RULE}# one\n`,
+      "two.yml": `${RULE}# two\n`,
+    };
+    for (const [name, text] of Object.entries(texts))
+      await writeFile(join(rules, name), text);
+    const ruleBytes = Buffer.byteLength(texts["one.yml"]!);
+    const refused = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      // Each rule fits alone; whichever is staged second is refused.
+      max_rule_bytes: ruleBytes * 2 - 1,
+    });
+    expect(refused.ok, JSON.stringify(refused)).toBe(false);
+    if (refused.ok) return;
+    const kept = refused.error.argumentObservations;
+    expect(kept).toHaveLength(1);
+    const name = kept[0]!.argument.slice("rules_path/".length);
+    expect(Object.keys(texts)).toContain(name);
+    expect(kept).toEqual([
+      {
+        argument: `rules_path/${name}`,
+        observation: {
+          kind: "file-snapshot-hash",
+          path: join(rules, name),
+          sha256: createHash("sha256").update(texts[name]!).digest("hex"),
+          bytes: ruleBytes,
+        },
+      },
+    ]);
+    expect(projectAnalysisError(refused.error).details).toMatchObject({
+      argument_observations: kept,
+    });
+  });
+
+  it("keeps every staged rule identity and the rule set when the analyzed file then fails", async () => {
+    const { root, sample, service } = await fixture("match");
+    const rules = join(root, "rules");
+    await mkdir(join(rules, "nested"), { recursive: true });
+    await writeFile(join(rules, "one.yml"), RULE);
+    await writeFile(join(rules, "nested", "two.yml"), RULE);
+    const ruleBytes = Buffer.byteLength(RULE);
+    const ruleSha = createHash("sha256").update(RULE).digest("hex");
+    const refused = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      max_file_bytes: SAMPLE.length - 1,
+    });
+    expect(refused.ok, JSON.stringify(refused)).toBe(false);
+    if (refused.ok) return;
+    // The analyzed file is the primary failure, not a rule file.
+    expect(projectAnalysisError(refused.error).details).toMatchObject({
+      limit: { parameter: "max_file_bytes" },
+    });
+    const kept = [...refused.error.argumentObservations].sort((left, right) =>
+      left.argument < right.argument ? -1 : 1,
+    );
+    expect(kept).toEqual([
+      {
+        argument: "rules_path",
+        observation: {
+          kind: "capa-rule-set",
+          path: rules,
+          sha256: manifestDigest([
+            ["nested/two.yml", RULE],
+            ["one.yml", RULE],
+          ]),
+          files: 2,
+          bytes: ruleBytes * 2,
+        },
+      },
+      {
+        argument: "rules_path/nested/two.yml",
+        observation: {
+          kind: "file-snapshot-hash",
+          path: join(rules, "nested", "two.yml"),
+          sha256: ruleSha,
+          bytes: ruleBytes,
+        },
+      },
+      {
+        argument: "rules_path/one.yml",
+        observation: {
+          kind: "file-snapshot-hash",
+          path: join(rules, "one.yml"),
+          sha256: ruleSha,
+          bytes: ruleBytes,
+        },
+      },
+    ]);
+  });
+
+  it("bounds the rules walk by entries examined, not only by rule files found", async () => {
+    const { root, sample, service } = await fixture("match");
+    const rules = join(root, "rules");
+    await mkdir(join(rules, "notes"), { recursive: true });
+    await writeFile(join(rules, "one.yml"), RULE);
+    // One rule among more non-rule entries than max_rule_files 1 admits.
+    const allowed = capaRuleWalkEntries(1);
+    await Promise.all(
+      Array.from({ length: allowed }, (_, index) =>
+        writeFile(join(rules, "notes", `note-${String(index)}.txt`), ""),
+      ),
+    );
+    const refused = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      max_rule_files: 1,
+    });
+    expect(refused.ok, JSON.stringify(refused)).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error._tag).toBe("AnalysisInputError");
+    if (!(refused.error instanceof AnalysisInputError)) return;
+    expect(refused.error.userMessage).toContain(
+      `more than ${String(allowed)} files and directories`,
+    );
+    expect(refused.error.issues.map(({ path }) => path)).toEqual([
+      ["rules_path"],
+    ]);
+    expect(refused.error.limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "max_rule_files",
+      effective_value: 1,
+    });
+
+    // The same tree is admitted once max_rule_files admits the walk.
+    const admitted = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      max_rule_files: allowed,
+    });
+    expect(admitted.ok, JSON.stringify(admitted)).toBe(true);
+    if (!admitted.ok) return;
+    const report = capaMatchesSchema.parse(admitted.value.normalized_result);
+    expect(report.rule_set).toMatchObject({ files: 1 });
   });
 
   it("omits max_rule_bytes required_value when rule files remain unmeasured", async () => {

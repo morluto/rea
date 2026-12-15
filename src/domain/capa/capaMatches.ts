@@ -76,6 +76,16 @@ export const CAPA_RULE_FILES = {
   default_value: 20_000,
 } as const;
 
+/**
+ * The directory entries one rules walk may examine, derived from
+ * `max_rule_files`: every entry read (rule files, other files, directories
+ * and links) counts, so a tree with few rules but many other entries cannot
+ * hold the walk's memory and time unbounded before the file count is reached.
+ * capa-rules holds about a thousand rules among a few hundred other entries.
+ */
+export const capaRuleWalkEntries = (maxRuleFiles: number): number =>
+  maxRuleFiles * 4 + 1024;
+
 /** The per-call `max_rule_files` limit that refused the selected rules directory. */
 export const capaRuleFilesLimit = (
   effectiveValue: number,

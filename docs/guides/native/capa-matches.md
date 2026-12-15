@@ -148,6 +148,9 @@ rather than replaced by the default.
 - `max_rule_files` bounds the rule files staged from one `rules_path`
   directory, so it bounds the copy-and-hash staging work; a directory beyond
   it is refused on `rules_path` with `details.limit` naming `max_rule_files`.
+  It also bounds the walk itself: REA examines at most four directory entries
+  per allowed rule file plus 1024, counting other files and subdirectories,
+  so a large tree with few rules is refused the same way.
   Raise it for one large rules checkout, or select a smaller directory.
 - `max_rule_bytes` bounds the total bytes copied from `rules_path` into the
   private snapshot, shared by every rule file, so a large rules directory

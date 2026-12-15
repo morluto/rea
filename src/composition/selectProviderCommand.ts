@@ -3,9 +3,15 @@ import { posix } from "node:path";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
+import {
+  isExecutableFileSync,
+  isRegularFileSync,
+} from "../filesystem/regularFileProbe.js";
 import { posixPathCandidates } from "../process/executableSearch.js";
-import { resolveWindowsProviderExecutable } from "./resolveWindowsProviderExecutable.js";
+import {
+  resolveWindowsProviderExecutable,
+  type WindowsExecutableLookup,
+} from "./resolveWindowsProviderExecutable.js";
 
 /** The provider a configured command runs for, and how it is configured. */
 export interface ProviderCommandIdentity {
@@ -75,6 +81,16 @@ const resolvePosixProviderCommand = (
 };
 
 /**
+ * Whether Windows can launch a resolved command path. libuv tries the path
+ * itself when it names an extension and then appends `.com` and `.exe`, so a
+ * path that names none of those files cannot start.
+ */
+const windowsLaunchableFile = (
+  path: string,
+  isFile: (path: string) => boolean,
+): boolean => [path, `${path}.com`, `${path}.exe`].some(isFile);
+
+/**
  * Bind a provider's configured executable before any selected file is read,
  * so a missing command never costs a private copy of the target. Relative
  * paths are resolved against the caller's working directory before the
@@ -86,6 +102,7 @@ export const selectProviderCommand =
     identity: ProviderCommandIdentity,
     environment: Readonly<NodeJS.ProcessEnv>,
     platform: NodeJS.Platform,
+    windowsLookup: WindowsExecutableLookup = {},
   ) =>
   (): Result<string, AnalysisCapabilityUnavailableError> => {
     const command = environment[identity.setting] ?? identity.defaultCommand;
@@ -100,8 +117,28 @@ export const selectProviderCommand =
         environment,
         platform,
       );
-    const resolved = resolveWindowsProviderExecutable(command, environment);
-    if (resolved.ok) return resolved;
+    const resolved = resolveWindowsProviderExecutable(
+      command,
+      environment,
+      windowsLookup,
+    );
+    if (resolved.ok) {
+      // A path-qualified command is resolved without a search; check it here,
+      // as the POSIX path does, so a stale path never costs staged copies.
+      if (
+        windowsLaunchableFile(
+          resolved.value,
+          windowsLookup.isFile ?? isRegularFileSync,
+        )
+      )
+        return resolved;
+      return err(
+        commandUnavailable(
+          identity,
+          `The ${identity.defaultCommand} command ${resolved.value} was not found or is not a file.`,
+        ),
+      );
+    }
     return err(
       commandUnavailable(
         identity,
