@@ -34,7 +34,7 @@ import {
   IDA_CALLEE_DISCOVERY,
   unavailableCallGraph,
 } from "./IdaCallGraph.js";
-import type { IdaMcpConnection } from "./IdaMcpConnection.js";
+import { IdaToolRejection, type IdaMcpConnection } from "./IdaMcpConnection.js";
 import type { IdaOperation } from "./IdaProviderCapabilities.js";
 import {
   IDA_LIMITATIONS,
@@ -95,6 +95,24 @@ const MISSING_PROCEDURE_ANSWERS: ReadonlySet<string> = new Set([
 ]);
 const lines = (asm: IdaDisassembly) =>
   asm.lines.map(({ address, instruction }) => `${address}: ${instruction}`);
+
+/** The headless supervisor rejected the required decompile pagination arguments. */
+export class IdaDecompilePaginationRejection extends IdaToolRejection {}
+
+const rejectsDecompilePagination = (failure: IdaToolRejection): boolean => {
+  const reason = failure.diagnostics?.reason;
+  if (typeof reason !== "string") return false;
+  const names =
+    /^\s*Invalid params:\s*unexpected parameters:\s*\[([^\]\r\n]+)\]/iu.exec(
+      reason,
+    )?.[1];
+  const parameters = names?.split(",").map((name) => name.trim()) ?? [];
+  return ["offset", "max_lines"].every(
+    (name) =>
+      parameters.includes("'" + name + "'") ||
+      parameters.includes('"' + name + '"'),
+  );
+};
 
 /** Translate explicit analyst questions into a closed set of read-only upstream requests. */
 export class IdaOperationRunner {
@@ -250,8 +268,22 @@ export class IdaOperationRunner {
         userMessage: message,
         conformsToInputContract: true,
         related: { operations: ["list_procedures", "search_procedures"] },
-        remediationAction:
-          "Choose an observed name or address from the current IDA inventory. CLI: rea search <path> . --kind procedures --mode regex --provider ida. MCP: use search_procedures or list_procedures. An inventory miss leaves the function's presence in the artifact unknown.",
+        selectorRecovery: [
+          {
+            kind: "text",
+            text: "Choose an observed name or address from the current IDA inventory; ",
+          },
+          {
+            kind: "operations",
+            names: ["search_procedures", "list_procedures"],
+            prefix: "",
+            suffix: " reports them. ",
+          },
+          {
+            kind: "text",
+            text: "An inventory miss leaves the function's presence in the artifact unknown.",
+          },
+        ],
       },
       [
         {
@@ -430,13 +462,27 @@ export class IdaOperationRunner {
     const maxLines = this.isHexRaysBridge ? 1000 : 100;
     let offset: number | null = 0;
     while (offset !== null) {
-      const page = modernDecompileSchema.parse(
-        await this.call("decompile", {
+      let reply: JsonValue;
+      try {
+        reply = await this.call("decompile", {
           addr: fn.address,
           offset,
           max_lines: maxLines,
-        }),
-      );
+        });
+      } catch (cause) {
+        if (
+          this.database !== undefined &&
+          !this.isHexRaysBridge &&
+          cause instanceof IdaToolRejection &&
+          rejectsDecompilePagination(cause)
+        )
+          throw new IdaDecompilePaginationRejection(cause.message, {
+            cause,
+            diagnostics: cause.diagnostics,
+          }).bindCleanupResourceOwner(cause);
+        throw cause;
+      }
+      const page = modernDecompileSchema.parse(reply);
       if (page.code === null || page.error !== undefined)
         throw new AnalysisProtocolError(
           `IDA decompilation failed: ${page.error ?? "missing code"}`,
@@ -447,11 +493,8 @@ export class IdaOperationRunner {
     return result.join("\n");
   }
 
-  async xrefs(
-    address: string,
-  ): Promise<
-    { address: string; type: string; function: IdaFunction | null }[]
-  > {
+  /** Source addresses referencing `address`, each listed once. */
+  async xrefs(address: string): Promise<string[]> {
     const page = (
       this.protocol === "native" ? nativeXrefsSchema : modernXrefsSchema
     ).parse(await this.call("xrefs_to", { addrs: [address], limit: 1000 }))[0];
@@ -464,11 +507,8 @@ export class IdaOperationRunner {
       this.limitations.push(
         "Upstream xrefs_to capped results at 1000 references; additional references remain unknown.",
       );
-    return page.xrefs.map((xref) => ({
-      address: xref.addr,
-      type: xref.type,
-      function: xref.fn,
-    }));
+    // Upstream rows are per (source, kind), so one source can appear as both code and data.
+    return [...new Set(page.xrefs.map(({ addr }) => addr))];
   }
 
   async relationships(
@@ -612,17 +652,17 @@ export class IdaOperationRunner {
       operation === "search_procedures" || operation === "search_strings"
         ? analysisSearchQuerySchema.parse(parameters)
         : undefined;
+    const candidateLiteral =
+      query === undefined
+        ? undefined
+        : query.mode === "literal"
+          ? query.pattern
+          : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
+    const candidatePattern =
+      candidateLiteral === undefined || query === undefined
+        ? undefined
+        : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
     if (operation === "list_procedures" || operation === "search_procedures") {
-      const candidateLiteral =
-        query === undefined
-          ? undefined
-          : query.mode === "literal"
-            ? query.pattern
-            : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
-      const candidatePattern =
-        candidateLiteral === undefined || query === undefined
-          ? undefined
-          : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
       const items = (await this.functions(candidatePattern)).map((fn) => ({
         address: fn.address,
         value: fn.name,
@@ -636,16 +676,6 @@ export class IdaOperationRunner {
           : undefined;
       if (selectedAddress !== undefined && this.isHexRaysBridge)
         return this.stringAt(selectedAddress);
-      const candidateLiteral =
-        query === undefined
-          ? undefined
-          : query.mode === "literal"
-            ? query.pattern
-            : extractRequiredRegexLiteral(query.pattern, query.case_sensitive);
-      const candidatePattern =
-        candidateLiteral === undefined || query === undefined
-          ? undefined
-          : idaLiteralSearchPattern(candidateLiteral, query.case_sensitive);
       const items = await this.strings(candidatePattern);
       return query !== undefined
         ? this.searchItems(operation, items, query)
@@ -666,7 +696,7 @@ export class IdaOperationRunner {
     if (operation === "xrefs") {
       const inspectedAddress = idaAddressSchema.parse(parameters.address);
       this.locations.push({ kind: "address", address: inspectedAddress });
-      return (await this.xrefs(inspectedAddress)).map(({ address }) => address);
+      return this.xrefs(inspectedAddress);
     }
     const fn = await this.resolve(
       z.string().min(1).parse(parameters.procedure),

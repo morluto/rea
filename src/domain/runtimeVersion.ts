@@ -20,6 +20,17 @@ export type JavaScriptRuntime =
       readonly nodeCompatibilityVersion: string;
     };
 
+/** The runtime identity fields shared by machine-readable host reports. */
+export const reportedRuntimeVersion = (runtime: JavaScriptRuntime) => {
+  const { id, version } = runtime;
+  if (id === "node") return { id, version } as const;
+  return {
+    id,
+    version,
+    node_compatibility_version: runtime.nodeCompatibilityVersion,
+  } as const;
+};
+
 /** Identify the runtime from `process.versions`; only Bun reports `bun`. */
 export const javaScriptRuntime = (versions: {
   readonly node: string;

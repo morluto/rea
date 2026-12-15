@@ -56,33 +56,6 @@ export const renderCliDocument = (
   format === "json" || format === "jsonl"
     ? [...jsonOutputParts(value, format, stdoutIsTerminal)].join("")
     : `${formatCliOutput(value, format)}\n`;
-/**
- * Validate a spaced output-flag value before Incur dispatch. REA narrows token
- * coordinates to nonnegative safe integers so slice metadata remains coherent.
- */
-export const cliOutputValueRejection = (
-  flag: string,
-  value: string,
-): string | undefined => {
-  if (flag === "--format")
-    return CLI_OUTPUT_FORMAT_SET.has(value)
-      ? undefined
-      : `Invalid format: "${value}". Expected one of: ${[...CLI_OUTPUT_FORMAT_SET].join(", ")}`;
-  if (flag === "--columns") {
-    const columns = value.split(",").map((column) => column.trim());
-    return columns.length > 0 &&
-      columns.every((column) => column.length > 0) &&
-      new Set(columns).size === columns.length
-      ? undefined
-      : `Invalid value for --columns: "${value}". Expected unique, nonempty comma-separated column names.`;
-  }
-  if (
-    (flag === "--token-limit" || flag === "--token-offset") &&
-    (!/^[0-9]+$/u.test(value) || !Number.isSafeInteger(Number(value)))
-  )
-    return `Invalid value for ${flag}: "${value}". Expected a nonnegative safe integer.`;
-  return undefined;
-};
 
 export type CliOutputArgumentValidation =
   | { readonly ok: true }
@@ -131,15 +104,18 @@ export const parseCliOutputArguments = (
 
 /**
  * Whether the caller asked for the result document rather than terminal
- * presentation: a selected format, the full-output envelope, or a token count.
+ * presentation, for example by choosing a format or selecting result fields.
  */
 export const structuredOutputRequested = (
   controls: Pick<
     ParsedCliOutputArguments,
-    "formatExplicit" | "fullOutput" | "tokenCount"
+    "formatExplicit" | "fullOutput" | "tokenCount" | "filterOutput"
   >,
 ): boolean =>
-  controls.formatExplicit || controls.fullOutput || controls.tokenCount;
+  controls.formatExplicit ||
+  controls.fullOutput ||
+  controls.tokenCount ||
+  controls.filterOutput !== undefined;
 
 /**
  * Read effective output controls from one invocation's global arguments. The
@@ -188,19 +164,26 @@ export const readCliOutputArguments = (
       missingValue ??= argument;
       continue;
     }
-    const rejection = cliOutputValueRejection(argument, value);
-    if (rejection !== undefined) {
-      invalidValue ??= rejection;
-      continue;
+    if (argument === "--format") {
+      if (isCliOutputFormat(value)) {
+        format = value;
+        formatExplicit = true;
+      } else
+        invalidValue ??= `Invalid format: "${value}". Expected one of: ${[...CLI_OUTPUT_FORMAT_SET].join(", ")}`;
+    } else if (argument === "--filter-output") {
+      filterOutput = value;
+    } else if (argument === "--columns") {
+      const names = value.split(",").map((column) => column.trim());
+      if (names.includes("") || new Set(names).size !== names.length)
+        invalidValue ??= `Invalid value for --columns: "${value}". Expected unique, nonempty comma-separated column names.`;
+      else columns = names;
+    } else if (argument === "--token-limit" || argument === "--token-offset") {
+      const count = /^[0-9]+$/u.test(value) ? Number(value) : Number.NaN;
+      if (!Number.isSafeInteger(count))
+        invalidValue ??= `Invalid value for ${argument}: "${value}". Expected a nonnegative safe integer.`;
+      else if (argument === "--token-limit") tokenLimit = count;
+      else tokenOffset = count;
     }
-    if (argument === "--format" && isCliOutputFormat(value)) {
-      format = value;
-      formatExplicit = true;
-    } else if (argument === "--filter-output") filterOutput = value;
-    else if (argument === "--columns")
-      columns = value.split(",").map((column) => column.trim());
-    else if (argument === "--token-limit") tokenLimit = Number(value);
-    else if (argument === "--token-offset") tokenOffset = Number(value);
   }
   const parseError = invalidValue !== undefined;
   const controls: CliOutputControls = {
@@ -235,8 +218,7 @@ export const readCliOutputArguments = (
       !parseError &&
       missingValue === undefined &&
       format !== "csv" &&
-      format !== "tsv" &&
-      isCliOutputFormat(format)
+      format !== "tsv"
         ? format
         : undefined,
   };
@@ -275,95 +257,82 @@ const validateCliOutputControls = (
   rootVersion: boolean,
   global: CliGlobalArguments,
 ): CliOutputArgumentValidation => {
+  const reject = (
+    code: Extract<CliOutputArgumentValidation, { readonly ok: false }>["code"],
+    message: string,
+  ): CliOutputArgumentValidation => ({
+    ok: false,
+    format: format === "yaml" || format === "jsonl" ? format : "json",
+    code,
+    message,
+  });
   if (invalidValue !== undefined)
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "INVALID_OUTPUT_VALUE",
-      message: invalidValue,
-    };
+    return reject("INVALID_OUTPUT_VALUE", invalidValue);
   if (filterPaths?.ok === false)
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "INVALID_OUTPUT_FILTER",
-      message: {
+    return reject(
+      "INVALID_OUTPUT_FILTER",
+      {
         unclosed_slice:
           "The --filter-output expression has a slice without a closing ]. Close the slice or remove --filter-output.",
+        unexpected_slice_close:
+          "The --filter-output expression has a closing ] without a matching [. Remove the extra ] or remove --filter-output.",
         extra_slice_bounds:
           "The --filter-output expression has a slice with more than two bounds. Use [start,end].",
         invalid_slice_bound:
           "The --filter-output expression has a nonnumeric slice bound. Use a number or leave the bound empty.",
+        invalid_array_index:
+          "The --filter-output expression has an invalid array index. Use a finite integer in [index].",
       }[filterPaths.error.kind],
-    };
+    );
   const delimited = format === "csv" || format === "tsv";
   // Name missing delimited controls before their combination checks; preserve
   // existing precedence for Incur's other output flags.
   if (missingValue !== undefined && (delimited || missingValue === "--columns"))
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "MISSING_OUTPUT_VALUE",
-      message: missingCliOutputValueMessage(missingValue),
-    };
+    return reject(
+      "MISSING_OUTPUT_VALUE",
+      missingCliOutputValueMessage(missingValue),
+    );
   const discoveryFlag = delimited ? discoveryRowFormatFlag(global) : undefined;
   if (delimited && discoveryFlag !== undefined)
-    return {
-      ok: false,
-      format: "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message: `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json, yaml, md, toon, or jsonl; CSV/TSV output is available only for selected row collections.`,
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json, yaml, md, toon, or jsonl; CSV/TSV output is available only for selected row collections.`,
+    );
   if (delimited && rootVersion)
-    return {
-      ok: false,
-      format: "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message:
-        "CSV/TSV output is available only for selected row collections, not --version.",
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      "CSV/TSV output is available only for selected row collections, not --version.",
+    );
   if (delimited && (filterOutput === undefined || columns === undefined))
-    return {
-      ok: false,
-      format: "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message:
-        "CSV/TSV output requires --filter-output <row-array-path> and --columns <column,...>; nested Evidence is not flattened.",
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      "CSV/TSV output requires --filter-output <row-array-path> and --columns <column,...>; nested Evidence is not flattened.",
+    );
   if (!delimited && columns !== undefined)
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message: "--columns is available only with --format csv or --format tsv.",
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      "--columns is available only with --format csv or --format tsv.",
+    );
   if (delimited && (tokenWindow || tokenCount))
-    return {
-      ok: false,
-      format: "json",
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message:
-        "Token counting and token windows cannot preserve CSV/TSV records or metadata. Remove --token-count/--token-limit/--token-offset.",
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      "Token counting and token windows cannot preserve CSV/TSV records or metadata. Remove --token-count/--token-limit/--token-offset.",
+    );
   if (
     tokenWindow &&
     (format === "json" || format === "jsonl" || format === "yaml")
   )
-    return {
-      ok: false,
-      format,
-      code: "UNSUPPORTED_OUTPUT_COMBINATION",
-      message: UNSUPPORTED_OUTPUT_COMBINATION_MESSAGE,
-    };
+    return reject(
+      "UNSUPPORTED_OUTPUT_COMBINATION",
+      UNSUPPORTED_OUTPUT_COMBINATION_MESSAGE,
+    );
   // Incur skips a valued flag without a value and then reports the flag
   // itself as unknown. Name the missing value instead.
   if (missingValue !== undefined)
-    return {
-      ok: false,
-      format: format === "yaml" || format === "jsonl" ? format : "json",
-      code: "MISSING_OUTPUT_VALUE",
-      message: missingCliOutputValueMessage(missingValue),
-    };
+    return reject(
+      "MISSING_OUTPUT_VALUE",
+      missingCliOutputValueMessage(missingValue),
+    );
   return { ok: true };
 };
 

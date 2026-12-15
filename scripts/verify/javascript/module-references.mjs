@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { collectAnalysisViewPages } from "../../lib/analysis-view-pages.mjs";
 import { artifactCliEvidence } from "../../lib/artifact-e2e.mjs";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
 import { VerifierFixture } from "../../lib/verifier-fixture.mjs";
@@ -47,6 +48,14 @@ assert.ok(
 const where = {
   ...(values.path === undefined ? {} : { path: values.path }),
   ...(values.kind === undefined ? {} : { kind: values.kind }),
+};
+const referenceView = {
+  kind: "javascript",
+  collection: "modules",
+  projection: "references",
+  where,
+  offset: 0,
+  limit: Number.MAX_SAFE_INTEGER,
 };
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -143,25 +152,22 @@ await withVerifierCleanup(async () => {
     for (const mode of modes) {
       const transcript = [];
       const started = performance.now();
-      let rows;
-      let coverage;
-      if (mode === "legacy") {
-        const page = await call(
-          "inspect_analysis_view",
-          {
-            source,
-            view: {
+      const selected = await collectAnalysisViewPages(
+        mode === "legacy"
+          ? {
               kind: "page",
               collection: "modules",
               offset: 0,
               limit: Number.MAX_SAFE_INTEGER,
-            },
-          },
-          transcript,
-        );
-        assert.equal(page.normalized_result.coverage.exhausted, true);
+            }
+          : referenceView,
+        (view) => call("inspect_analysis_view", { source, view }, transcript),
+      );
+      assert.equal(selected.coverage.exhausted, true);
+      let rows = selected.rows;
+      if (mode === "legacy") {
         rows = [];
-        for (const row of page.normalized_result.items) {
+        for (const row of selected.rows) {
           if (where.path !== undefined && row.path !== where.path) continue;
           if (where.kind !== undefined && row.kind !== where.kind) continue;
           const itemEvidence = await call(
@@ -186,27 +192,8 @@ await withVerifierCleanup(async () => {
             basis: support(item.observations),
           });
         }
-        coverage = page.normalized_result.coverage;
       } else {
-        const references = await call(
-          "inspect_analysis_view",
-          {
-            source,
-            view: {
-              kind: "javascript",
-              collection: "modules",
-              projection: "references",
-              where,
-              offset: 0,
-              limit: Number.MAX_SAFE_INTEGER,
-            },
-          },
-          transcript,
-        );
-        const result = references.normalized_result;
-        rows = result.rows;
-        coverage = result.coverage;
-        assert.equal(coverage.exhausted, true);
+        const result = selected.pages[0].evidence.normalized_result;
         assert.deepEqual(
           result.source_coverage.application,
           summary.normalized_result.summary.coverage.application,
@@ -250,7 +237,7 @@ await withVerifierCleanup(async () => {
         ),
         facts_sha256: digest(normalized),
         matching_modules: rows.length,
-        coverage,
+        coverage: selected.coverage,
       });
       costInputs[mode] ??= {
         catalog: relevant.map(({ name, description, inputSchema }) => ({
@@ -289,31 +276,28 @@ await withVerifierCleanup(async () => {
     );
     assert.ok(parent, "Export omitted the retained analysis parent");
     const request = join(temporary.path, "view.json");
-    await writeFile(
-      request,
-      serialize({
-        source: { kind: "inline", evidence: parent },
-        view: {
-          kind: "javascript",
-          collection: "modules",
-          projection: "references",
-          where,
-          offset: 0,
-          limit: Number.MAX_SAFE_INTEGER,
-        },
-      }),
-    );
-    const cli = await artifactCliEvidence("inspect-analysis-view", request);
-    assert.deepEqual(normalize(cli.normalized_result.rows), canonical);
-    assert.equal(cli.normalized_result.parent_evidence_id, parent.evidence_id);
-    const retained = await call("inspect_analysis_view", {
-      source,
-      view: cli.normalized_result.view,
+    const cli = await collectAnalysisViewPages(referenceView, async (view) => {
+      await writeFile(
+        request,
+        serialize({ source: { kind: "inline", evidence: parent }, view }),
+      );
+      const evidence = await artifactCliEvidence(
+        "inspect-analysis-view",
+        request,
+      );
+      assert.equal(
+        evidence.normalized_result.parent_evidence_id,
+        parent.evidence_id,
+      );
+      const retained = await call("inspect_analysis_view", { source, view });
+      assert.deepEqual(evidence.normalized_result, retained.normalized_result);
+      assert.equal(evidence.evidence_id, retained.evidence_id);
+      return evidence;
     });
-    assert.deepEqual(cli.normalized_result, retained.normalized_result);
-    assert.equal(cli.evidence_id, retained.evidence_id);
+    assert.deepEqual(normalize(cli.rows), canonical);
     cliParity = {
-      evidence_id: cli.evidence_id,
+      evidence_id: cli.pages[0].evidence.evidence_id,
+      page_count: cli.pages.length,
       facts_sha256: digest(canonical),
       exact_cli_mcp_view_parity: true,
     };

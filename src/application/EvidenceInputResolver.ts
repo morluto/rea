@@ -15,6 +15,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { EvidenceReferenceError } from "../domain/evidenceErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { parseAnalysisInput } from "./AnalysisInput.js";
 import {
@@ -28,6 +29,15 @@ export type EvidenceLookup = (evidenceId: string) => Evidence | undefined;
 export interface EvidenceRequestResolutionOptions {
   readonly signal?: AbortSignal;
   readonly referenceScope?: "retained-closure";
+  /**
+   * Producers whose complete records this consumer reads. A selected
+   * inspect_analysis_view summary of one of them stands for its retained
+   * parent, which replaces it before admission. Use a field selector when
+   * the request carries sources with different producers.
+   */
+  readonly completeProducers?:
+    | readonly string[]
+    | ((path: EvidenceInputPath) => readonly string[] | undefined);
   /** Optional format-owner admission, after lookup and before source use. */
   readonly readEvidence?: (
     input: unknown,
@@ -129,6 +139,23 @@ export function resolveEvidenceRequest(
           );
         selected = found.value;
       }
+      const completeProducers =
+        typeof options.completeProducers === "function"
+          ? options.completeProducers(path)
+          : options.completeProducers;
+      if (completeProducers !== undefined) {
+        const parent = resolveSummaryParent(
+          selected,
+          (operation) => completeProducers.includes(operation),
+          read,
+          options.referenceScope,
+        );
+        if (!parent.ok) {
+          parent.error.retainDiagnostics({ input_path: [...path] });
+          return parent;
+        }
+        selected = parent.value;
+      }
       if (options.readEvidence !== undefined) {
         const admitted = options.readEvidence(selected, path);
         if (!admitted.ok) {
@@ -153,6 +180,48 @@ export function resolveEvidenceRequest(
     : result;
 }
 
+/**
+ * The retained parent a summary of an accepted producer names, or `selected`
+ * itself. Only the parent's identity is read from the summary; the parent
+ * comes from the ledger and is admitted by its format owner like any record.
+ */
+export const resolveSummaryParent = <Selected>(
+  selected: Selected,
+  acceptsProducer: (operation: string) => boolean,
+  lookup: EvidenceLookup | undefined,
+  referenceScope?: EvidenceReferenceError["referenceScope"],
+): Result<Selected | Evidence, EvidenceReferenceError> => {
+  if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
+    return ok(selected);
+  const summary = selected.normalized_result;
+  if (
+    !isRecord(summary) ||
+    summary.kind !== "summary" ||
+    typeof summary.parent_operation !== "string" ||
+    !acceptsProducer(summary.parent_operation) ||
+    typeof summary.parent_evidence_id !== "string"
+  )
+    return ok(selected);
+  const parent = resolveEvidenceInput(
+    { kind: "retained-evidence", evidence_id: summary.parent_evidence_id },
+    lookup,
+    referenceScope,
+  );
+  if (!parent.ok) return parent;
+  return parent.value.operation === summary.parent_operation
+    ? parent
+    : err(
+        new EvidenceReferenceError(
+          summary.parent_evidence_id,
+          "wrong_operation",
+          {
+            expected: summary.parent_operation,
+            actual: parent.value.operation,
+          },
+        ),
+      );
+};
+
 /** Normalize each selected record using its file context and the current ledger. */
 export interface EvidenceSourceResolutionOptions extends EvidenceFileReadOptions {
   readonly operation: string;
@@ -160,7 +229,9 @@ export interface EvidenceSourceResolutionOptions extends EvidenceFileReadOptions
     evidence: Evidence,
     lookup: EvidenceLookup | undefined,
     side: "left" | "right",
-  ) => Result<Evidence, AnalysisError>;
+  ) =>
+    | Result<Evidence, AnalysisError>
+    | Promise<Result<Evidence, AnalysisError>>;
 }
 
 /** Resolve an exact reference; callers declare when recovery requires retained closure. */

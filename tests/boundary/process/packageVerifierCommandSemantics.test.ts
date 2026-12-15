@@ -11,13 +11,7 @@ import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { systemProcessOwnershipHost } from "../../../src/process/ProcessOwnershipObservation.js";
 import { liveProcesses } from "../../../src/process/ProcessOwnershipProcessTree.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { phaseGate } from "../../support/lifecycleHarness.js";
-
-const observed = <Value>(promise: Promise<Value>) =>
-  promise.then(
-    (value) => ({ ok: true as const, value }),
-    (cause: unknown) => ({ ok: false as const, cause }),
-  );
+import { observeOutcome, phaseGate } from "../../support/lifecycleHarness.js";
 
 const commandFixture = async (
   beforeWorkspaceClose?: (path: string) => void | Promise<void>,
@@ -65,7 +59,7 @@ it("enforces an explicit aggregate diagnostic budget across both streams", async
   const fixture = await commandFixture();
   let outcome;
   try {
-    outcome = await observed(
+    outcome = await observeOutcome(
       fixture.commands.exec(
         process.execPath,
         [
@@ -93,7 +87,7 @@ it("rejects either overflowing stream even when the command exits with status on
   try {
     for (const stream of ["stdout", "stderr"] as const)
       outcomes.push(
-        await observed(
+        await observeOutcome(
           fixture.commands.runWithStatus(process.execPath, [
             "-e",
             `process.${stream}.write("x".repeat(1024 * 1024 + 1)); process.exitCode = 1;`,
@@ -120,7 +114,7 @@ it("returns exact stdout for clean exit one and rejects exit two", async () => {
       "-e",
       'process.stdout.write("selected stdout\\n  "); process.stderr.write("exit one diagnostics"); process.exitCode = 1;',
     ]);
-    second = await observed(
+    second = await observeOutcome(
       fixture.commands.runWithStatus(process.execPath, [
         "-e",
         'process.stdout.write("exit two stdout"); process.stderr.write("exit two diagnostics"); process.exitCode = 2;',
@@ -150,7 +144,7 @@ it.skipIf(process.platform === "win32")(
     const fixture = await commandFixture();
     let outcome;
     try {
-      outcome = await observed(
+      outcome = await observeOutcome(
         fixture.commands.runWithStatus(process.execPath, [
           "-e",
           'process.kill(process.pid, "SIGTERM");',
@@ -221,7 +215,7 @@ require("node:fs").writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ pid:
 setInterval(() => {}, 1000);
 setTimeout(() => process.exit(0), 10000);
 `;
-    const running = observed(
+    const running = observeOutcome(
       fixture.commands.exec(process.execPath, ["-e", source]),
     );
     let workspaceExistsAtCompletion;
@@ -286,7 +280,7 @@ it("retains the same adopted capability and workspace after failed close, then r
   let blockedBefore;
   let blockedAfter;
   try {
-    const closed = await observed(fixture.commands.close());
+    const closed = await observeOutcome(fixture.commands.close());
     if (!closed.ok) failure = closed.cause;
     retained = {
       root: existsSync(fixture.workspace.path),
@@ -297,13 +291,13 @@ it("retains the same adopted capability and workspace after failed close, then r
       "-e",
       `require("node:fs").writeFileSync(${JSON.stringify(forbidden)}, "unexpected launch");`,
     ];
-    blockedBefore = await observed(
+    blockedBefore = await observeOutcome(
       fixture.commands.exec(process.execPath, arguments_, {
         cwd: fixture.parent,
       }),
     );
     await fixture.commands.close();
-    blockedAfter = await observed(
+    blockedAfter = await observeOutcome(
       fixture.commands.exec(process.execPath, arguments_, {
         cwd: fixture.parent,
       }),
@@ -361,7 +355,7 @@ it("rejects a new cleanup owner once workspace release has started", async () =>
       events.push("caller-owner-released");
     },
   };
-  const closing = observed(fixture.commands.close());
+  const closing = observeOutcome(fixture.commands.close());
   let rejection: unknown;
   let retained;
   await withVerifierCleanup(async () => {

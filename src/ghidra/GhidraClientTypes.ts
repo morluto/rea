@@ -4,6 +4,7 @@ import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import type { GhidraCancelGrace } from "../config/ghidraCancelGrace.js";
 import type { GhidraCheckpointSaveWait } from "../config/ghidraCheckpointSaveWait.js";
 import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
+import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
 import type { Result } from "../domain/result.js";
 import type { LinuxCgroupMemoryState } from "../process/LinuxCgroupMemory.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -44,6 +45,11 @@ export interface GhidraRequestOptions {
    * for requests the caller writes directly.
    */
   readonly limits?: GhidraAdmittedLimits;
+  /**
+   * Runs immediately before the wire writes a frame that passed admission.
+   * A request removed while queued, or refused before that write, never runs it.
+   */
+  readonly onAdmitted?: () => void;
 }
 
 /** Bridge ceilings copied from the settings when one request was admitted. */
@@ -73,8 +79,14 @@ export interface GhidraClientOptions {
   readonly runId?: string;
   readonly targetPath: string;
   readonly targetSha256: string;
+  /** Companion digest committed by the analysis profile; null when absent. */
+  readonly companionDsymSha256?: string | null;
   readonly existingProject?: boolean;
   readonly checkpoint?: GhidraCheckpointSelection;
+  /** Selected universal Mach-O slice that Ghidra imports. */
+  readonly universalSlice?: UniversalMachOSlice;
+  /** Import the whole container; Ghidra's loader then selects its one slice. */
+  readonly universalContainerImport?: boolean;
   /** Bound on a checkpoint save's wait for another session; absent keeps the default. */
   readonly checkpointSaveWait?: GhidraCheckpointSaveWait;
   /** Installation host shared by runtime allocation and snapshot admission. */

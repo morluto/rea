@@ -37,13 +37,13 @@ it("retains exact opening-tag coordinates rather than the script body", () => {
   const prefix = "<!doctype html>\n\n";
   const text = `${prefix}${opening}ignored body</script>`;
   expect(htmlArtifactReferences(text)).toEqual({
-    baseHref: null,
     inlineScripts: [],
     inlineScriptCount: 0,
     scripts: [
       {
         scriptPath: "actual.js",
         scriptType: "classic",
+        baseHref: null,
         location: {
           start: { line: 3, column: 0 },
           end: { line: 4, column: ' title=">" src=actual.js>'.length },
@@ -54,13 +54,88 @@ it("retains exact opening-tag coordinates rather than the script body", () => {
 });
 
 it.each([
+  [
+    '<script src="before.js"></script><base href="./assets/"><script src="after.js"></script>',
+    [
+      ["before.js", null],
+      ["after.js", "./assets/"],
+    ],
+  ],
+  [
+    '<base href="assets/"><script src="one.js"></script><script src="two.js"></script>',
+    [
+      ["one.js", "assets/"],
+      ["two.js", "assets/"],
+    ],
+  ],
+  [
+    '<script src="one.js"></script><script src="two.js"></script><base href="assets/">',
+    [
+      ["one.js", null],
+      ["two.js", null],
+    ],
+  ],
+  [
+    '<base href="first/"><script src="one.js"></script><base href="second/"><script src="two.js"></script>',
+    [
+      ["one.js", "first/"],
+      ["two.js", "first/"],
+    ],
+  ],
+  [
+    '<script src="one.js"></script><base href="first/"><base href="second/"><script src="two.js"></script>',
+    [
+      ["one.js", null],
+      ["two.js", "first/"],
+    ],
+  ],
+])(
+  "applies a base href only to scripts after it in source order",
+  (text, expected) => {
+    expect(
+      htmlArtifactReferences(text).scripts.map(({ scriptPath, baseHref }) => [
+        scriptPath,
+        baseHref,
+      ]),
+    ).toEqual(expected);
+  },
+);
+
+it("uses the first base in the tree when the parser prepares each script", () => {
+  // Table foster parenting puts the later base before the table in the DOM.
+  const html =
+    '<table><tr><td><base href="a/"><script src="one.js"></script></td></tr>' +
+    '<base href="b/"></table><script src="two.js"></script>';
+  expect(
+    htmlArtifactReferences(html).scripts.map(({ scriptPath, baseHref }) => [
+      scriptPath,
+      baseHref,
+    ]),
+  ).toEqual([
+    ["one.js", "a/"],
+    ["two.js", "b/"],
+  ]);
+});
+
+it.each([
   ['<base data-href="decoy/"><base href=actual/>', "actual/"],
   ['<base href="actual&#47;" href="decoy/"><base href="later/">', "actual/"],
   ['<base href=""><base href="decoy/">', ""],
   ['<template><base href="decoy/"></template><base href="actual/">', "actual/"],
   ['<!-- <base href="decoy/"> --><base title=">" href="actual/">', "actual/"],
 ])("selects the first real base href from %s", (text, expected) => {
-  expect(htmlArtifactReferences(text).baseHref).toBe(expected);
+  expect(
+    htmlArtifactReferences(`${text}<script src="after.js"></script>`).scripts[0]
+      ?.baseHref,
+  ).toBe(expected);
+});
+
+it("ignores a base href that follows every script", () => {
+  const text =
+    '<script src="one.js"></script><script src="two.js"></script><base href="assets/">';
+  expect(
+    htmlArtifactReferences(text).scripts.map(({ baseHref }) => baseHref),
+  ).toEqual([null, null]);
 });
 
 it("traverses deep valid document content without recursive stack growth", () => {

@@ -4,7 +4,10 @@ import {
   AnalysisResourceConstraintError,
   type ResourceConstraintRecovery,
 } from "./analysisErrorCore.js";
-import type { AnalysisErrorOptions } from "./analysisErrorBase.js";
+import type {
+  AnalysisErrorOptions,
+  ExclusiveLimitOrRemediation,
+} from "./analysisErrorBase.js";
 import type { JsonValue } from "./jsonValue.js";
 import { ParseFailureError, reportedParseLimit } from "./parseFailure.js";
 
@@ -29,7 +32,7 @@ export const parseLimitConstraint = (
   operation: string,
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
   cause: ParseFailureError<"limit">,
-  options: Omit<AnalysisErrorOptions, "cause"> &
+  options: ExclusiveLimitOrRemediation<Omit<AnalysisErrorOptions, "cause">> &
     ResourceConstraintRecovery & {
       readonly path?: string | undefined;
       readonly legacyMaximumKey?: string;
@@ -71,7 +74,7 @@ export const toolsListPageBudgetConstraint = (
     readonly maximumBytes: number;
   },
   toolName: string,
-  options: Omit<AnalysisErrorOptions, "cause"> &
+  options: ExclusiveLimitOrRemediation<Omit<AnalysisErrorOptions, "cause">> &
     ResourceConstraintRecovery & { readonly requestSent?: boolean },
 ): AnalysisResourceConstraintError => {
   return new AnalysisResourceConstraintError(
@@ -96,7 +99,8 @@ export const toolsListPageBudgetConstraint = (
  *
  * The parser reads the target's bytes, not the request, so every format
  * failure is a target refusal: malformed and truncated bytes are a malformed
- * target and unsupported bytes are an unsupported target. A `limit` and any
+ * target, unsupported bytes an unsupported target, and bytes that are not the
+ * owner's format at all an unrecognized target. A `limit` and any
  * other cause return `undefined`: a limit's recovery names a budget only its
  * producer knows.
  */
@@ -111,6 +115,7 @@ export const parseFailureAnalysisError = (
   switch (failure.kind) {
     case "limit":
       return undefined;
+    case "unrecognized":
     case "unsupported":
     case "malformed":
     case "truncated":

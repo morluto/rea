@@ -76,7 +76,13 @@ it("keeps processing instructions inside numeric content subject to scalar rules
 it("still rejects an unterminated processing instruction", () => {
   expect(() =>
     parseXmlPropertyList("<plist><?rea ignored<string>demo</string></plist>"),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "ParseFailureError",
+      kind: "malformed",
+      message: expect.stringContaining("unclosed tag: plist"),
+    }),
+  );
 });
 
 it("still rejects an unsupported element beside a processing instruction", () => {

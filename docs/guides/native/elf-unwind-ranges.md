@@ -86,7 +86,12 @@ address. In `.eh_frame` they are relative to the GOT: `DT_PLTGOT` when the
 dynamic table names it, otherwise the `.got.plt` or `.got` section address.
 A limitation names the base that was used. When no GOT base is declared,
 those values are unresolved: the affected record is not reported and
-`coverage.status` is `partial`.
+`coverage.status` is `partial`. The dynamic table names a base only when its
+rows are read through `DT_NULL` within the first 4096 entries and every
+nonzero `DT_PLTGOT` names the same address. Rows after `DT_NULL` are ignored.
+A table whose bytes lie outside the file, that disagrees, or that is not read
+through `DT_NULL` leaves the base unresolved; the sections are not used in
+its place.
 
 `debug_frame.status` is `present`, `absent`, `incomplete`, or `unknown`. It
 is `unknown` when the image has no section headers or unreadable section
@@ -133,8 +138,12 @@ arithmetic does. A zero LSDA pointer is reported as a null
 `lsda`, even when the CIE declares an LSDA encoding. An FDE whose initial
 location is zero marks a function the linker discarded. It is not reported
 as a range, `examined_records` still counts it, and a limitation counts how
-many were skipped. In a relocatable object an unrelocated initial location
-is also zero, so those FDEs are skipped too.
+many were skipped. Relocations are not applied, so an initial location in a
+relocatable object is unrelocated and names no function: it holds zero on
+`SHT_RELA` targets such as x86-64, and the implicit addend on `SHT_REL`
+targets such as i386. None of those FDEs is reported as a range;
+`examined_records` counts them, a separate limitation counts how many were
+skipped, and `coverage.status` is `partial`.
 
 `page` reports `offset`, `limit`, `returned`, `total`, and `next_offset`.
 `next_offset` is null when the page reaches the end of the decoded list.

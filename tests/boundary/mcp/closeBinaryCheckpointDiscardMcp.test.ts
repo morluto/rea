@@ -21,6 +21,7 @@ import {
 } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 
 const discarded: EngineCloseReport = {
@@ -62,11 +63,8 @@ it("reports a close that released refused checkpoint edits, with and without a s
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const call = async (name: string, arguments_: Record<string, unknown>) => {
-    const result = await client.callTool({ name, arguments: arguments_ });
-    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-    return result.structuredContent;
-  };
+  const call = async (name: string, arguments_: Record<string, unknown>) =>
+    (await callOk(client, name, arguments_)).structuredContent;
   const closeResult = (value: unknown) =>
     toolContract("close_binary").outputSchema.parse(value).result;
   try {
@@ -102,12 +100,19 @@ it("keeps an ordinary close result null", async () => {
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    await client.callTool({ name: "open_binary", arguments: { path: target } });
+    // Closing with nothing open also returns null, so the open must succeed.
+    await callOk(client, "open_binary", { path: target });
+    expect(
+      (await callOk(client, "binary_session")).structuredContent,
+    ).toMatchObject({ result: { open: true } });
     const closed = await client.callTool({
       name: "close_binary",
       arguments: {},
     });
     expect(closed.structuredContent).toEqual({ result: null });
+    expect(
+      (await callOk(client, "binary_session")).structuredContent,
+    ).toMatchObject({ result: { open: false } });
   } finally {
     await Promise.allSettled([client.close(), server.close(), session.close()]);
   }

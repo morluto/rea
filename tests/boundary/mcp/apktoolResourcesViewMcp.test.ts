@@ -1,11 +1,11 @@
+import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import { expect, it } from "vitest";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 
 const identity = { id: "apktool", name: "Apktool", version: "3.0.3" };
 const client = {
@@ -59,9 +59,7 @@ const decode = (
 
 const connect = async (count: number, valueBytes = 0) => {
   const provider: RequestAnalysisPort<ApktoolRequest> = {
-    async inspectAvailability() {
-      return { status: "available", code: null, reason: null, diagnostics: {} };
-    },
+    inspectAvailability: async () => availableFixtureProvider(),
     async close() {},
     async execute(request) {
       const result =
@@ -81,20 +79,7 @@ const connect = async (count: number, valueBytes = 0) => {
     // These cases cover the budget's choice for an omitted detail.
     testDelivery: "budgeted",
   });
-  const definitions = (await mcp.listTools()).tools;
-  const reply = async (name: string, args: Record<string, unknown>) => {
-    const definition = definitions.find((tool) => tool.name === name);
-    if (definition === undefined) throw new Error(`Missing tool ${name}`);
-    return mcp.callTool(
-      { name, arguments: args },
-      { toolDefinition: withCanonicalOutputSchema(definition) },
-    );
-  };
-  const call = async (name: string, args: Record<string, unknown>) => {
-    const result = await reply(name, args);
-    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-    return parseEvidence(result.structuredContent);
-  };
+  const { call, reply } = await listedEvidenceCaller(mcp);
   return { call, reply };
 };
 
@@ -215,6 +200,21 @@ it("ends a strings page at the view bytes and continues after it", async () => {
     byte_limited: true,
     coverage: { total: 10, next_offset: 2 },
   });
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: page.evidence_links[0],
+  };
+  for (const offset of [2, 4, 6, 8]) {
+    const next = await call("inspect_analysis_view", {
+      source,
+      view: { kind: "android-resources", facet: "strings", offset },
+    });
+    expect(next.normalized_result).toMatchObject({
+      items: [{ name: `name_${offset}` }, { name: `name_${offset + 1}` }],
+      byte_limited: offset < 8,
+      coverage: { total: 10, next_offset: offset < 8 ? offset + 2 : null },
+    });
+  }
 });
 
 it("refuses a strings view of a decode that read no strings", async () => {

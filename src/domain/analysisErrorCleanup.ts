@@ -2,7 +2,10 @@ import type { JsonValue } from "./jsonValue.js";
 import { ProviderAdapterError } from "./providerAdapterError.js";
 import { ProviderCleanupError } from "./providerCleanupError.js";
 import { childFailureDiagnostics } from "./analysisErrorProjection.js";
-import type { AnalysisError } from "./analysisErrorBase.js";
+import type {
+  AnalysisError,
+  AnalysisErrorOptions,
+} from "./analysisErrorBase.js";
 import {
   analysisErrorUserMessage,
   composedCallerGuidance,
@@ -65,12 +68,26 @@ export const analysisErrorWithCleanupFailure = (
  * has no cleanup record of its own: it completes once the primary's and the
  * cleanup's records both report release, each read from its owner.
  */
-export const analysisErrorWithCleanupDependencies = (
+export function analysisErrorWithCleanupDependencies<
+  Failure extends AnalysisError,
+>(
+  primary: AnalysisError,
+  cleanup: AnalysisError,
+  operation: string,
+  compose: (primary: AnalysisError, cleanup: AnalysisError) => Failure,
+): Failure;
+export function analysisErrorWithCleanupDependencies(
+  primary: AnalysisError,
+  cleanup: AnalysisError,
+  operation?: string,
+  compose?: (primary: AnalysisError, cleanup: AnalysisError) => AnalysisError,
+): AnalysisError;
+export function analysisErrorWithCleanupDependencies(
   primary: AnalysisError,
   cleanup: AnalysisError,
   operation = "close_binary",
   compose?: (primary: AnalysisError, cleanup: AnalysisError) => AnalysisError,
-): AnalysisError => {
+): AnalysisError {
   const failure =
     compose?.(primary, cleanup) ??
     analysisErrorWithCleanupFailure(primary, cleanup, operation);
@@ -79,7 +96,7 @@ export const analysisErrorWithCleanupDependencies = (
   return failure === cleanup || failure === primary
     ? failure
     : failure.bindCleanupDependencies([primary, cleanup]);
-};
+}
 
 /**
  * Compose a failure with a close rejection whose completion may be unknown. A
@@ -153,6 +170,7 @@ export const providerCleanupErrorFromCloseRejections = (
     readonly operation: string;
     readonly message: string;
     readonly remediationAction?: string;
+    readonly invocationDiagnostics?: AnalysisErrorOptions["invocationDiagnostics"];
   },
 ): ProviderCleanupError => {
   const owners = rejections.flatMap(({ cleanupOwner }) =>
@@ -174,6 +192,9 @@ export const providerCleanupErrorFromCloseRejections = (
     diagnostics,
     {
       operation: options.operation,
+      ...(options.invocationDiagnostics === undefined
+        ? {}
+        : { invocationDiagnostics: options.invocationDiagnostics }),
       cause: new AggregateError(
         rejections.map(({ cause }) => cause),
         options.message,

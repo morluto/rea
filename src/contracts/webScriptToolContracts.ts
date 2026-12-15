@@ -119,7 +119,7 @@ export const WEB_SCRIPT_TOOL_CONTRACTS = [
       }),
     ),
     description:
-      "Export JavaScript bytes already retained in one local inspect_web_page or capture_browser_scenario JSON capture (normalized result or complete Evidence). Writes scripts and a digest-verified manifest into an absent absolute output_directory. Returns all source URLs, script or transaction/event references, unavailable states, and an analysis_input for analyze_javascript_application when any bytes were exported. Include script sources in inspect_web_page or select capture.network.response_body in scenarios. No refetch or execution. Safe unambiguous URL layouts preserve relative module paths; versions, query variants, inline scripts, and path collisions are isolated with explicit resolution limitations.",
+      "Export JavaScript bytes already retained in one inspect_web_page or capture_browser_scenario capture: a local JSON file at capture_path (normalized result or complete Evidence), or capture Evidence (inline, retained reference, or its retained summary). Writes scripts and a digest-verified manifest into an absent absolute output_directory. Returns all source URLs, script or transaction/event references, unavailable states, and an analysis_input for analyze_javascript_application when any bytes were exported. Include script sources in inspect_web_page or select capture.network.response_body in scenarios. No refetch or execution. Safe unambiguous URL layouts preserve relative module paths; versions, query variants, inline scripts, and path collisions are isolated with explicit resolution limitations.",
     kind: "application",
     inputSchema: exportWebScriptsInputSchema,
     outputSchema: evidenceResultOf(webScriptExportResultSchema),

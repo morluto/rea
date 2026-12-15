@@ -5,7 +5,6 @@ import type { Evidence } from "../../domain/evidence.js";
 import { analysisSettingLimit } from "../../domain/analysisSettingDefinitions.js";
 import {
   DEFAULT_NATIVE_MATCHING_ALLOWANCE,
-  nativeMatchingAllowanceRecovery,
   nativeMatchingByteAllowance,
   type NativeMatchingAllowance,
 } from "../../config/nativeMatchingAllowance.js";
@@ -45,10 +44,6 @@ export class NativeMatchingAdmission {
       { maximum_bytes: this.#maximum },
       {
         retryable: false,
-        remediationAction: nativeMatchingAllowanceRecovery({
-          maximumBytes: this.#maximum,
-          source: this.#source,
-        }),
         limit: analysisSettingLimit(
           "native.matching_representation_bytes",
           this.#maximum,

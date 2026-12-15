@@ -37,6 +37,14 @@ const OWNERS = [
   "sqlite",
   "wasm",
 ];
+const namedAdapterTestGlobs = (owner) => [
+  `tests/**/${owner}/**/*.test.ts`,
+  `tests/**/${owner}*.test.ts`,
+];
+const adapterTestGlobs = (owner) => [
+  `src/${owner}/**/*.test.ts`,
+  ...namedAdapterTestGlobs(owner),
+];
 const PACKAGED_BRIDGE_TESTS = [
   "tests/boundary/process/packedBridgeVerification.test.ts",
   "tests/boundary/process/packageTarListing.test.ts",
@@ -49,11 +57,7 @@ const BRIDGE_OWNERS = [
   {
     patterns: ["bridge/ghidra/*.java"],
     explicitTests: PACKAGED_BRIDGE_TESTS,
-    ownerGlobs: [
-      "src/ghidra/**/*.test.ts",
-      "tests/**/ghidra/**/*.test.ts",
-      "tests/**/ghidra*.test.ts",
-    ],
+    ownerGlobs: adapterTestGlobs("ghidra"),
   },
   {
     patterns: ["bridge/hopper_bridge.py"],
@@ -61,22 +65,14 @@ const BRIDGE_OWNERS = [
       ...PACKAGED_BRIDGE_TESTS,
       "tests/boundary/providers/hopper/hopperBridgeFacade.test.ts",
     ],
-    ownerGlobs: [
-      "src/hopper/**/*.test.ts",
-      "tests/**/hopper/**/*.test.ts",
-      "tests/**/hopper*.test.ts",
-    ],
+    ownerGlobs: adapterTestGlobs("hopper"),
   },
   {
     patterns: ["bridge/test_hopper_bridge.py"],
     explicitTests: [
       "tests/boundary/providers/hopper/hopperBridgeFacade.test.ts",
     ],
-    ownerGlobs: [
-      "src/hopper/**/*.test.ts",
-      "tests/**/hopper/**/*.test.ts",
-      "tests/**/hopper*.test.ts",
-    ],
+    ownerGlobs: adapterTestGlobs("hopper"),
   },
   {
     patterns: ["bridge/ida/*.py"],
@@ -84,11 +80,7 @@ const BRIDGE_OWNERS = [
       ...PACKAGED_BRIDGE_TESTS,
       "src/ida/IdaHexRaysProtocol.test.ts",
     ],
-    ownerGlobs: [
-      "src/ida/**/*.test.ts",
-      "tests/**/ida/**/*.test.ts",
-      "tests/**/ida*.test.ts",
-    ],
+    ownerGlobs: adapterTestGlobs("ida"),
   },
   {
     patterns: ["bridge/cutter/*.py"],
@@ -96,12 +88,7 @@ const BRIDGE_OWNERS = [
       ...PACKAGED_BRIDGE_TESTS,
       "tests/boundary/providers/CutterBridgeClient.test.ts",
     ],
-    ownerGlobs: [
-      "src/cutter/**/*.test.ts",
-      "tests/**/cutter/**/*.test.ts",
-      "tests/**/cutter*.test.ts",
-      "tests/**/*Cutter*.test.ts",
-    ],
+    ownerGlobs: [...adapterTestGlobs("cutter"), "tests/**/*Cutter*.test.ts"],
   },
   {
     patterns: ["bridge/android/*.java"],
@@ -138,12 +125,7 @@ const BRIDGE_OWNERS = [
   {
     patterns: ["bridge/native/*.swift", "bridge/native/*.py"],
     explicitTests: PACKAGED_BRIDGE_TESTS,
-    ownerGlobs: [
-      "src/native/**/*.test.ts",
-      "tests/**/native/**/*.test.ts",
-      "tests/**/native*.test.ts",
-      "tests/**/lldb*.test.ts",
-    ],
+    ownerGlobs: [...adapterTestGlobs("native"), "tests/**/lldb*.test.ts"],
   },
   {
     patterns: ["bridge/process/*.swift"],
@@ -189,7 +171,7 @@ const bridgeOwnersFor = (path) =>
   );
 const ownedTests = (path) => [
   ...OWNERS.filter((owner) => path.startsWith(`src/${owner}/`)).flatMap(
-    (owner) => [`tests/**/${owner}/**/*.test.ts`, `tests/**/${owner}*.test.ts`],
+    namedAdapterTestGlobs,
   ),
   ...bridgeOwnersFor(path).flatMap(({ ownerGlobs }) => ownerGlobs),
 ];
@@ -204,7 +186,7 @@ const isPresentationOwner = (path) =>
 // the CLI launcher or this repository's built entry points. Other `dist/`
 // paths (package subpaths such as `ajv/dist/2020.js`, fixture apps) are not.
 const LAUNCHES_BUILT_RUNTIME =
-  /scripts\/rea\.mjs|\bdist\/(?:main|cli)\.js|["'`]dist["'`]\s*,\s*["'`](?:main|cli)\.js/u;
+  /scripts\/rea\.mjs|["'`]scripts["'`]\s*,\s*["'`]rea\.mjs["'`]|\bdist\/(?:main|cli)\.js|["'`]dist["'`]\s*,\s*["'`](?:main|cli)\.js/u;
 // Inputs that only a non-test check reads: declarations (typecheck), guard and
 // layer baselines (architecture/boundary guards, static job), git-blame ignore
 // revisions, and the advertised-schema summaries (build job). Any test that
@@ -235,6 +217,9 @@ const EXPLICIT_TEST_OWNERS = [
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
 ];
+// A removed test changes the tracked test inventory and nothing a test can
+// import. This test owns that inventory: every tracked test has one project.
+const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
 const explicitTestOwners = (path) => [
   ...new Set([
     ...EXPLICIT_TEST_OWNERS.filter(([pattern]) =>
@@ -301,17 +286,23 @@ const isTraceableFixture = (path) =>
   explicitTestOwners(path).length === 0;
 const isNonModuleFixture = (path) =>
   isTraceableFixture(path) && !isModule(path);
+// The error classification owns the code, category and retry class every
+// CLI/MCP refusal reports. Boundary tests pin those values without importing
+// it, so a change to it cannot be traced to the tests it affects.
+const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
 /** Why a changed path cannot be traced to tests, if it cannot. */
 const untracedInput = (path) =>
   !isTest(path) && SHARED_BOUNDARY.test(path)
     ? `Shared boundary: ${path}`
-    : !isModule(path) &&
-        !isProse(path) &&
-        !isCheckerInput(path) &&
-        !isNonModuleFixture(path) &&
-        explicitTestOwners(path).length === 0
-      ? `Input is not traced to tests: ${path}`
-      : undefined;
+    : !isTest(path) && ERROR_CLASSIFICATION.test(path)
+      ? `Error classification: ${path}`
+      : !isModule(path) &&
+          !isProse(path) &&
+          !isCheckerInput(path) &&
+          !isNonModuleFixture(path) &&
+          explicitTestOwners(path).length === 0
+        ? `Input is not traced to tests: ${path}`
+        : undefined;
 
 // Static and literal dynamic imports, mocks, and module URLs such as the
 // `new URL("./x.mts", import.meta.url)` that `importVerifierSource` loads
@@ -340,7 +331,8 @@ const importsOf = (path, source) =>
  *
  * `snapshot` lists the tracked paths of the revision under test and reads
  * them. `selected` maps each affected test to the first reason that selected
- * it: `changed`, `imports`, `built`, `beside`, `owner` or `names`. `untraced` names
+ * it: `changed`, `imports`, `built`, `beside`, `owner`, `inventory` or `names`.
+ * `untraced` names
  * inputs whose consumers cannot be traced to tests; CI runs the complete suite
  * for them, while a bounded local gate runs the traced selection.
  */
@@ -374,6 +366,29 @@ export function traceAffectedTests({ files, snapshot }) {
         untraced.push(`Missing test owner ${owner} for ${path}`);
       else select(owner, "owner");
     }
+  }
+
+  // A removed test cannot be run. Run the inventory owner, and the tests
+  // beside it that scan their directory, so a removal-only change needs no
+  // complete suite. A missing owner fails closed.
+  const removedTests = files.filter(
+    (path) => isTest(path) && !trackedSet.has(path),
+  );
+  if (removedTests.length) {
+    if (!trackedSet.has(TEST_INVENTORY_OWNER))
+      untraced.push(
+        `Missing test owner ${TEST_INVENTORY_OWNER} for ${removedTests[0]}`,
+      );
+    else select(TEST_INVENTORY_OWNER, "inventory");
+    const directories = new Set(
+      removedTests.map((path) => posix.dirname(path)),
+    );
+    for (const test of tests)
+      if (
+        directories.has(posix.dirname(test)) &&
+        /\breaddir(?:Sync)?\s*\(/u.test(sources.get(test) ?? "")
+      )
+        select(test, "beside");
   }
 
   const isNamedTarget = (path) =>
