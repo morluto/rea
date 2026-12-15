@@ -13015,7 +13015,7 @@ msgstr "ID penyiapan"
 #. started/client-configuration.md" >
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#released-package-and-main" >
+#. started/installation.md#supported-agents" >
 #. {ph3}: </a >
 #: website/public/get-started/index.html:796
 #, python-brace-format
@@ -15332,12 +15332,8 @@ msgstr ""
 #: website/public/get-started/index.html:674
 #, python-brace-format
 msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"Gunakan ID bersama {ph0} saat memilih aplikasi secara eksplisit. Aplikasi "
-"ini didukung mulai npm 6.8.0."
+msgid "Use the ID with {ph0} when choosing a client explicitly."
+msgstr "Gunakan ID bersama {ph0} saat memilih aplikasi secara eksplisit."
 
 #. {ph0}: <code>droid</code>
 #. {ph1}: <code>dsh</code>
@@ -15351,11 +15347,11 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require REA 6.5.0 or "
+"later. {ph7} requires REA 6.8.0 or later."
 msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, dan {ph6} memerlukan npm 6.5.0 "
-"atau lebih baru. {ph7} memerlukan npm 6.8.0 atau lebih baru."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, dan {ph6} memerlukan REA 6.5.0 "
+"atau lebih baru. {ph7} memerlukan REA 6.8.0 atau lebih baru."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18559,6 +18555,24 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "Gunakan ID bersama {ph0} saat memilih aplikasi secara eksplisit. Aplikasi "
+#~ "ini didukung mulai npm 6.8.0."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, dan {ph6} memerlukan npm 6.5.0 "
+#~ "atau lebih baru. {ph7} memerlukan npm 6.8.0 atau lebih baru."
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

@@ -5472,12 +5472,8 @@ msgstr "Всички поддържани клиенти и идентифика
 #: website/public/get-started/index.html:674
 #, python-brace-format
 msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"Използвайте идентификатора с {ph0}, когато избирате клиент изрично. Тези "
-"клиенти се поддържат от npm 6.8.0 нататък."
+msgid "Use the ID with {ph0} when choosing a client explicitly."
+msgstr "Използвайте идентификатора с {ph0}, когато избирате клиент изрично."
 
 #: website/public/get-started/index.html:682
 msgctxt "page:get-started/index.html"
@@ -5501,17 +5497,17 @@ msgstr "Идентификатор за настройка"
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require REA 6.5.0 or "
+"later. {ph7} requires REA 6.8.0 or later."
 msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} и {ph6} изискват npm 6.5.0 или по-"
-"нова. {ph7} изисква npm 6.8.0 или по-нова."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} и {ph6} изискват REA 6.5.0 или по-"
+"нова. {ph7} изисква REA 6.8.0 или по-нова."
 
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#released-package-and-main" >
+#. started/installation.md#supported-agents" >
 #. {ph3}: </a >
 #: website/public/get-started/index.html:796
 #, python-brace-format
@@ -18535,6 +18531,24 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "Използвайте идентификатора с {ph0}, когато избирате клиент изрично. Тези "
+#~ "клиенти се поддържат от npm 6.8.0 нататък."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} и {ph6} изискват npm 6.5.0 или по-"
+#~ "нова. {ph7} изисква npm 6.8.0 или по-нова."
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

@@ -11819,7 +11819,7 @@ msgstr "Setup ID"
 #. started/client-configuration.md" >
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#released-package-and-main" >
+#. started/installation.md#supported-agents" >
 #. {ph3}: </a >
 #: website/public/get-started/index.html:796
 #, python-brace-format
@@ -13914,10 +13914,8 @@ msgstr "本记录由 REA 4.1.0 基于下方示例的早期版本采集。渲染�
 #: website/public/get-started/index.html:674
 #, python-brace-format
 msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr "显式指定客户端时，请将对应的 ID 传给 {ph0}。这些客户端自 npm 6.8.0 及更高版本起受支持。"
+msgid "Use the ID with {ph0} when choosing a client explicitly."
+msgstr "显式指定客户端时，请将对应的 ID 传给 {ph0}。"
 
 #. {ph0}: <code>droid</code>
 #. {ph1}: <code>dsh</code>
@@ -13931,10 +13929,10 @@ msgstr "显式指定客户端时，请将对应的 ID 传给 {ph0}。这些客�
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require REA 6.5.0 or "
+"later. {ph7} requires REA 6.8.0 or later."
 msgstr ""
-"{ph0}、{ph1}、{ph2}、{ph3}、{ph4}、{ph5} 和 {ph6} 需要 npm 6.5.0 或更高版本。{ph7} 需要 npm "
+"{ph0}、{ph1}、{ph2}、{ph3}、{ph4}、{ph5} 和 {ph6} 需要 REA 6.5.0 或更高版本。{ph7} 需要 REA "
 "6.8.0 或更高版本。"
 
 #. {ph0}: <strong>
@@ -16799,6 +16797,22 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr "显式指定客户端时，请将对应的 ID 传给 {ph0}。这些客户端自 npm 6.8.0 及更高版本起受支持。"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}、{ph1}、{ph2}、{ph3}、{ph4}、{ph5} 和 {ph6} 需要 npm 6.5.0 或更高版本。{ph7} 需要 npm "
+#~ "6.8.0 或更高版本。"
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

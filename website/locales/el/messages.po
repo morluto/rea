@@ -13342,7 +13342,7 @@ msgstr "Αναγνωριστικό ρύθμισης"
 #. started/client-configuration.md" >
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#released-package-and-main" >
+#. started/installation.md#supported-agents" >
 #. {ph3}: </a >
 #: website/public/get-started/index.html:796
 #, python-brace-format
@@ -15565,12 +15565,9 @@ msgstr ""
 #: website/public/get-started/index.html:674
 #, python-brace-format
 msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
+msgid "Use the ID with {ph0} when choosing a client explicitly."
 msgstr ""
-"Χρησιμοποιήστε το αναγνωριστικό με το {ph0} όταν επιλέγετε ρητά εφαρμογή. "
-"Αυτές οι εφαρμογές υποστηρίζονται από την έκδοση npm 6.8.0 και μετά."
+"Χρησιμοποιήστε το αναγνωριστικό με το {ph0} όταν επιλέγετε ρητά εφαρμογή."
 
 #. {ph0}: <code>droid</code>
 #. {ph1}: <code>dsh</code>
@@ -15584,11 +15581,11 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require REA 6.5.0 or "
+"later. {ph7} requires REA 6.8.0 or later."
 msgstr ""
-"Τα {ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} και {ph6} απαιτούν npm 6.5.0 ή "
-"νεότερο. Το {ph7} απαιτεί npm 6.8.0 ή νεότερο."
+"Τα {ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} και {ph6} απαιτούν REA 6.5.0 ή "
+"νεότερο. Το {ph7} απαιτεί REA 6.8.0 ή νεότερο."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18843,6 +18840,24 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "Χρησιμοποιήστε το αναγνωριστικό με το {ph0} όταν επιλέγετε ρητά εφαρμογή. "
+#~ "Αυτές οι εφαρμογές υποστηρίζονται από την έκδοση npm 6.8.0 και μετά."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "Τα {ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} και {ph6} απαιτούν npm 6.5.0 ή "
+#~ "νεότερο. Το {ph7} απαιτεί npm 6.8.0 ή νεότερο."
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

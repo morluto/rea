@@ -5724,12 +5724,8 @@ msgstr "सभी सपोर्टेड क्लाइंट और से�
 #: website/public/get-started/index.html:674
 #, python-brace-format
 msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"किसी क्लाइंट को खुद चुनते समय ID को {ph0} के साथ इस्तेमाल करें। ये क्लाइंट "
-"npm 6.8.0 और उसके बाद के वर्शन में सपोर्टेड हैं।"
+msgid "Use the ID with {ph0} when choosing a client explicitly."
+msgstr "किसी क्लाइंट को खुद चुनते समय ID को {ph0} के साथ इस्तेमाल करें।"
 
 #: website/public/get-started/index.html:682
 msgctxt "page:get-started/index.html"
@@ -5753,17 +5749,17 @@ msgstr "सेटअप ID"
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require REA 6.5.0 or "
+"later. {ph7} requires REA 6.8.0 or later."
 msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} और {ph6} के लिए npm 6.5.0 या नया "
-"वर्शन चाहिए। {ph7} के लिए npm 6.8.0 या नया वर्शन चाहिए।"
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} और {ph6} के लिए REA 6.5.0 या नया "
+"वर्शन चाहिए। {ph7} के लिए REA 6.8.0 या नया वर्शन चाहिए।"
 
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md" >
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#released-package-and-main" >
+#. started/installation.md#supported-agents" >
 #. {ph3}: </a >
 #: website/public/get-started/index.html:796
 #, python-brace-format
@@ -18310,6 +18306,24 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "किसी क्लाइंट को खुद चुनते समय ID को {ph0} के साथ इस्तेमाल करें। ये क्लाइंट "
+#~ "npm 6.8.0 और उसके बाद के वर्शन में सपोर्टेड हैं।"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} और {ph6} के लिए npm 6.5.0 या नया "
+#~ "वर्शन चाहिए। {ph7} के लिए npm 6.8.0 या नया वर्शन चाहिए।"
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

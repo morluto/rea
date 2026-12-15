@@ -5101,9 +5101,7 @@ msgstr ""
 #: website/public/get-started/index.html:674
 #, python-brace-format
 msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are supported "
-"in npm 6.8.0 and later."
+msgid "Use the ID with {ph0} when choosing a client explicitly."
 msgstr ""
 
 #: website/public/get-started/index.html:682
@@ -5128,15 +5126,15 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or later. {ph7} "
-"requires npm 6.8.0 or later."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require REA 6.5.0 or later. {ph7} "
+"requires REA 6.8.0 or later."
 msgstr ""
 
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-started/client-
 #. configuration.md" >
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#released-package-and-main" >
+#. started/installation.md#supported-agents" >
 #. {ph3}: </a >
 #: website/public/get-started/index.html:796
 #, python-brace-format

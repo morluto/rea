@@ -5496,7 +5496,7 @@ msgstr "സെറ്റപ്പ് ID"
 #. started/client-configuration.md" >
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#released-package-and-main" >
+#. started/installation.md#supported-agents" >
 #. {ph3}: </a >
 #: website/public/get-started/index.html:796
 #, python-brace-format
@@ -15422,12 +15422,9 @@ msgstr ""
 #: website/public/get-started/index.html:674
 #, python-brace-format
 msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
+msgid "Use the ID with {ph0} when choosing a client explicitly."
 msgstr ""
-"ഒരു ക്ലയന്റ് വ്യക്തമായി തിരഞ്ഞെടുക്കുമ്പോൾ ID {ph0}-നൊപ്പം ഉപയോഗിക്കുക. ഈ "
-"ക്ലയന്റുകൾക്ക് npm 6.8.0 മുതലുള്ള പതിപ്പുകളിൽ പിന്തുണയുണ്ട്."
+"ഒരു ക്ലയന്റ് വ്യക്തമായി തിരഞ്ഞെടുക്കുമ്പോൾ ID {ph0}-നൊപ്പം ഉപയോഗിക്കുക."
 
 #. {ph0}: <code>droid</code>
 #. {ph1}: <code>dsh</code>
@@ -15441,11 +15438,11 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require REA 6.5.0 or "
+"later. {ph7} requires REA 6.8.0 or later."
 msgstr ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, {ph6} എന്നിവയ്ക്ക് npm 6.5.0 "
-"അല്ലെങ്കിൽ പുതിയത് വേണം. {ph7}-ന് npm 6.8.0 അല്ലെങ്കിൽ പുതിയത് വേണം."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, {ph6} എന്നിവയ്ക്ക് REA 6.5.0 "
+"അല്ലെങ്കിൽ പുതിയത് വേണം. {ph7}-ന് REA 6.8.0 അല്ലെങ്കിൽ പുതിയത് വേണം."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18720,6 +18717,24 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "ഒരു ക്ലയന്റ് വ്യക്തമായി തിരഞ്ഞെടുക്കുമ്പോൾ ID {ph0}-നൊപ്പം ഉപയോഗിക്കുക. ഈ "
+#~ "ക്ലയന്റുകൾക്ക് npm 6.8.0 മുതലുള്ള പതിപ്പുകളിൽ പിന്തുണയുണ്ട്."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5}, {ph6} എന്നിവയ്ക്ക് npm 6.5.0 "
+#~ "അല്ലെങ്കിൽ പുതിയത് വേണം. {ph7}-ന് npm 6.8.0 അല്ലെങ്കിൽ പുതിയത് വേണം."
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

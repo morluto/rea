@@ -12675,7 +12675,7 @@ msgstr "معرّف الإعداد"
 #. started/client-configuration.md" >
 #. {ph1}: </a >
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
-#. started/installation.md#released-package-and-main" >
+#. started/installation.md#supported-agents" >
 #. {ph3}: </a >
 #: website/public/get-started/index.html:796
 #, python-brace-format
@@ -14930,12 +14930,8 @@ msgstr ""
 #: website/public/get-started/index.html:674
 #, python-brace-format
 msgctxt "page:get-started/index.html"
-msgid ""
-"Use the ID with {ph0} when choosing a client explicitly. These clients are "
-"supported in npm 6.8.0 and later."
-msgstr ""
-"استخدم المعرّف مع {ph0} عند اختيار تطبيق بعينه. هذه التطبيقات مدعومة في npm "
-"6.8.0 وما بعده."
+msgid "Use the ID with {ph0} when choosing a client explicitly."
+msgstr "استخدم المعرّف مع {ph0} عند اختيار تطبيق بعينه."
 
 #. {ph0}: <code>droid</code>
 #. {ph1}: <code>dsh</code>
@@ -14949,11 +14945,11 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
-"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
-"later. {ph7} requires npm 6.8.0 or later."
+"{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require REA 6.5.0 or "
+"later. {ph7} requires REA 6.8.0 or later."
 msgstr ""
-"تتطلب {ph0} و{ph1} و{ph2} و{ph3} و{ph4} و{ph5} و{ph6} الإصدار npm 6.5.0 أو "
-"أحدث. ويتطلب {ph7} الإصدار npm 6.8.0 أو أحدث."
+"تتطلب {ph0} و{ph1} و{ph2} و{ph3} و{ph4} و{ph5} و{ph6} الإصدار REA 6.5.0 أو "
+"أحدث. ويتطلب {ph7} الإصدار REA 6.8.0 أو أحدث."
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
@@ -18089,6 +18085,24 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "Use the ID with {ph0} when choosing a client explicitly. These clients are "
+#~ "supported in npm 6.8.0 and later."
+#~ msgstr ""
+#~ "استخدم المعرّف مع {ph0} عند اختيار تطبيق بعينه. هذه التطبيقات مدعومة في npm "
+#~ "6.8.0 وما بعده."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "{ph0}, {ph1}, {ph2}, {ph3}, {ph4}, {ph5} and {ph6} require npm 6.5.0 or "
+#~ "later. {ph7} requires npm 6.8.0 or later."
+#~ msgstr ""
+#~ "تتطلب {ph0} و{ph1} و{ph2} و{ph3} و{ph4} و{ph5} و{ph6} الإصدار npm 6.5.0 أو "
+#~ "أحدث. ويتطلب {ph7} الإصدار npm 6.8.0 أو أحدث."
 
 #, python-brace-format
 #~ msgctxt "page:index.html"
