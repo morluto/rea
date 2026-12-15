@@ -39,7 +39,7 @@ export interface CapabilityAvailabilityFacts {
 
 export type ProcessPrerequisites = Pick<
   AvailabilityPolicy,
-  "ownedProcessAvailability"
+  "ownedProcessAvailability" | "processCapturePtyFailure"
 >;
 
 /** Provider-owned live probes used by session discovery. */
