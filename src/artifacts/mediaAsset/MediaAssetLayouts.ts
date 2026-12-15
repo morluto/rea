@@ -171,7 +171,16 @@ const opusIndexedRouting = (
   packetOffset: number,
   channelCount: number,
   mappingFamily: number,
+  limitations: string[],
 ): Pick<OggOpusMetadata, "channel_mapping_table"> => {
+  // RFC 7845 sections 5.1 and 5.1.1. Preserve the declared routing even
+  // when it cannot describe a usable output configuration.
+  if (channelCount === 0)
+    limitations.push("OpusHead declares zero output channels.");
+  if (mappingFamily === 0 && channelCount > 2)
+    limitations.push("OpusHead family 0 only supports mono or stereo.");
+  if (mappingFamily === 1 && channelCount > 8)
+    limitations.push("OpusHead family 1 supports at most eight channels.");
   if (mappingFamily !== 1 && mappingFamily !== 2 && mappingFamily !== 255)
     return {};
   const mapStart = OPUS_HEAD_BYTES + 2;
@@ -182,11 +191,26 @@ const opusIndexedRouting = (
       "the OpusHead packet ends before its channel mapping table is complete",
       packetOffset + packet.length,
     );
+  const streams = packet[OPUS_HEAD_BYTES]!;
+  const coupled = packet[OPUS_HEAD_BYTES + 1]!;
+  const decoded = streams + coupled;
+  const indices = [...packet.subarray(mapStart, mapEnd)];
+  if (streams === 0) limitations.push("OpusHead declares zero streams.");
+  if (coupled > streams)
+    limitations.push("OpusHead has more coupled streams than total streams.");
+  if (decoded > 255)
+    limitations.push("OpusHead exceeds 255 decoded channels.");
+  // Repeated indices are permitted and 255 denotes silence.
+  const invalid = indices.findIndex((index) => index !== 255 && index >= decoded);
+  if (invalid !== -1)
+    limitations.push(
+      `OpusHead output ${String(invalid)} selects index ${String(indices[invalid])} outside the ${String(decoded)} decoded channels.`,
+    );
   return {
     channel_mapping_table: {
-      stream_count: packet[OPUS_HEAD_BYTES]!,
-      coupled_stream_count: packet[OPUS_HEAD_BYTES + 1]!,
-      output_channel_map: [...packet.subarray(mapStart, mapEnd)],
+      stream_count: streams,
+      coupled_stream_count: coupled,
+      output_channel_map: indices,
     },
   };
 };
@@ -474,6 +498,7 @@ export const oggOpusLayout = async (
         headPage.packetOffset,
         channelCount,
         mappingFamily,
+        limitations,
       ),
       vendor,
       pages_read: serials.length,

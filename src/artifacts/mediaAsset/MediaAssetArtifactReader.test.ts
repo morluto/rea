@@ -141,6 +141,29 @@ describe("Ogg Opus headers", () => {
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
+  it.each([
+    [opusHeadPacket(0), "zero output channels"],
+    [opusHeadPacket(3), "mono or stereo"],
+    [opusHeadPacket(9, 1, [5, 4, 0, 1, 2, 3, 4, 5, 6, 7, 8]), "eight channels"],
+    [opusHeadPacket(1, 255, [0, 0, 255]), "zero streams"],
+    [opusHeadPacket(1, 255, [1, 2, 0]), "more coupled streams"],
+    [opusHeadPacket(1, 255, [255, 1, 0]), "exceeds 255"],
+    [opusHeadPacket(2, 255, [1, 0, 0, 1]), "output 1 selects index 1"],
+  ] as const)("reports contradictory Opus routing %s (%s)", async (head, reason) => {
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([
+        oggPage(0, 0n, head, 2),
+        oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0),
+      ]),
+    );
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({
+      channel_count: head[9],
+      vendor: "enc",
+    });
+  });
+
   it("reports the stream routing declared by a 5.1 OpusHead", async () => {
     const packet = opusHeadPacket(6, 1, [4, 2, 0, 4, 1, 2, 3, 5]);
     const result = await read(
