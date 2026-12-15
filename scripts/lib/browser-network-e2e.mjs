@@ -129,7 +129,10 @@ export async function verifyBrowserNetworkEvidence(
     const summary = await client.callTool({
       name: "inspect_analysis_view",
       arguments: {
-        source: { kind: "inline", evidence },
+        source: {
+          kind: "retained-evidence",
+          evidence_id: evidence.evidence_id,
+        },
         view: { kind: "summary" },
       },
     });
