@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
+import { collectAnalysisViewPages } from "../../lib/analysis-view-pages.mjs";
+import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -10,13 +11,14 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { PrivateRuntimeRoot } from "../../../dist/process/PrivateRuntimeRoot.js";
+import { VerifierFixture } from "../../lib/verifier-fixture.mjs";
 import {
   OwnedCommandFailure,
   runOwnedCommand,
 } from "../../../dist/process/OwnedCommand.js";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
 import { selectExportedJavaScriptFacts } from "../../lib/javascript-facts-reference.mjs";
+import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -51,12 +53,13 @@ const transport = new StdioClientTransport({
   env: environment,
   stderr: "pipe",
 });
-const client = new Client({
-  name: "javascript-retained-facts-verifier",
-  version: "1",
-});
+const client = completeEvidenceClient(
+  new Client({
+    name: "javascript-retained-facts-verifier",
+    version: "1",
+  }),
+);
 let temporary;
-let retainTemporary = false;
 let report;
 const serialize = (value) => JSON.stringify(value);
 const digest = (value) =>
@@ -76,8 +79,13 @@ const ownedCommand = async (command, arguments_) => {
       { timeoutMs: 120_000, diagnosticBytes: 16 * 1024 * 1024 },
     );
   } catch (cause) {
-    retainTemporary ||=
-      cause instanceof OwnedCommandFailure && cause.cleanupOwner !== undefined;
+    if (
+      cause instanceof OwnedCommandFailure &&
+      cause.cleanupOwner !== undefined
+    )
+      temporary.retain(
+        `Command cleanup is incomplete; retaining its private inputs at ${temporary.path}.`,
+      );
     throw cause;
   }
 };
@@ -107,11 +115,8 @@ const resourceSnapshot = async () => {
 
 await withVerifierCleanup(async () => {
   const start = performance.now();
-  const artifactHash = createHash("sha256");
-  for await (const chunk of createReadStream(values.artifact))
-    artifactHash.update(chunk);
-  const artifactSha256 = artifactHash.digest("hex");
-  temporary = await PrivateRuntimeRoot.create({
+  const artifactSha256 = await sha256File(values.artifact);
+  temporary = await VerifierFixture.open({
     prefix: "rea-retained-facts-verifier-",
   });
   await client.connect(transport);
@@ -186,7 +191,7 @@ await withVerifierCleanup(async () => {
   const baselineCommand = `${[process.execPath, "--input-type=module", "-", bundlePath, sourceId, serialize(query)].map(quote).join(" ")} <<'REA_FACTS_PROGRAM'\n${projectionProgram}REA_FACTS_PROGRAM`;
   const samples = [];
   let first;
-  let firstWire;
+  let firstPages;
   let answerResources;
   let answerElapsedMs;
   if (values.mode === "export") await exportParent(true);
@@ -209,23 +214,29 @@ await withVerifierCleanup(async () => {
           wire: { stdout: result.stdout.text, exit_code: result.exitCode },
         });
     } else {
-      const result = await call(
-        "inspect_analysis_view",
-        {
-          source: { kind: "retained-evidence", evidence_id: sourceId },
-          view: query,
-        },
-        false,
-        round === 0,
+      const selected = await collectAnalysisViewPages(
+        query,
+        async (view) =>
+          (
+            await call(
+              "inspect_analysis_view",
+              {
+                source: { kind: "retained-evidence", evidence_id: sourceId },
+                view,
+              },
+              false,
+              round === 0,
+            )
+          ).response,
       );
+      const firstPage = selected.pages[0].evidence.normalized_result;
       answer = {
-        parent_evidence_id:
-          result.response.normalized_result.parent_evidence_id,
-        source_coverage: result.response.normalized_result.source_coverage,
-        total: result.response.normalized_result.coverage.total,
-        rows: result.response.normalized_result.rows,
+        parent_evidence_id: firstPage.parent_evidence_id,
+        source_coverage: firstPage.source_coverage,
+        total: selected.coverage.total,
+        rows: selected.rows,
       };
-      if (round === 0) firstWire = result.response;
+      if (round === 0) firstPages = selected.pages;
     }
     const elapsedMs = performance.now() - began;
     if (round === 0) {
@@ -269,21 +280,23 @@ await withVerifierCleanup(async () => {
   if (values["cli-parity"]) {
     assert.equal(values.mode, "view");
     const requestPath = join(temporary.path, "view.json");
-    await writeFile(
-      requestPath,
-      serialize({ source: { kind: "inline", evidence: parent }, view: query }),
-    );
-    const cli = await ownedCommand(process.execPath, [
-      fileURLToPath(new URL("../../rea.mjs", import.meta.url)),
-      "inspect-analysis-view",
-      requestPath,
-      "--json",
-    ]);
-    const evidence = JSON.parse(cli.stdout.text);
-    assert.deepEqual(evidence, firstWire);
+    for (const { view, evidence } of firstPages) {
+      await writeFile(
+        requestPath,
+        serialize({ source: { kind: "inline", evidence: parent }, view }),
+      );
+      const cli = await ownedCommand(process.execPath, [
+        fileURLToPath(new URL("../../rea.mjs", import.meta.url)),
+        "inspect-analysis-view",
+        requestPath,
+        "--json",
+      ]);
+      assert.deepEqual(JSON.parse(cli.stdout.text), evidence);
+    }
     cliParity = {
       exact_evidence_parity: true,
-      evidence_id: evidence.evidence_id,
+      evidence_id: firstPages[0].evidence.evidence_id,
+      page_count: firstPages.length,
     };
   }
   let tokenCosts = null;
@@ -343,15 +356,5 @@ await withVerifierCleanup(async () => {
     conditions:
       "Fresh MCP and input hashing (file cache warmed); build/OS caches uncontrolled. First export sample includes export plus caller projection code, later samples reuse that immutable export. View samples precede diagnostic export. Task token projections include preparation, first answer, selected/full name/description/inputSchema catalog and the exact baseline program; exec tool schema, host rendering, output schemas, reasoning and billing unmeasured. At-answer cgroup counters include observer/startup overhead, before repeats/export diagnostics/parity/tokenization; final external observer measures all validation work. No application or native provider executes.",
   };
-}, [
-  () => client.close(),
-  () => transport.close(),
-  async () => {
-    if (retainTemporary)
-      throw new Error(
-        `Command cleanup incomplete; retaining owned inputs at ${temporary?.path}.`,
-      );
-    await temporary?.close();
-  },
-]);
+}, [() => client.close(), () => transport.close(), () => temporary?.release()]);
 console.log(serialize(report));

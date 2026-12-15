@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -14,6 +15,25 @@ import {
   PYTHON_39_MAGIC,
 } from "../../src/artifacts/pyinstaller/CArchive.fixture.js";
 
+const writeExtractionBundleFiles = async (source: string) => {
+  const macho = Buffer.alloc(32);
+  macho.writeUInt32LE(0xfeedfacf, 0);
+  macho.writeUInt32LE(0x0100000c, 4);
+  macho.writeUInt32LE(2, 12);
+  const files = new Map([
+    [
+      "Contents/Info.plist",
+      Buffer.from(
+        "<plist><dict><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleExecutable</key><string>fixture</string></dict></plist>",
+      ),
+    ],
+    ["Contents/MacOS/fixture", macho],
+    ["Contents/good.txt", Buffer.from("retained bytes\n")],
+  ]);
+  for (const [path, bytes] of files) await writeFile(join(source, path), bytes);
+  return files;
+};
+
 cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "extracts readable inventoried files when a child directory is inaccessible",
   async ({ cli }) => {
@@ -22,22 +42,7 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const privateDir = join(source, "Contents", "private");
     await mkdir(join(source, "Contents", "MacOS"), { recursive: true });
     await mkdir(privateDir, { recursive: true });
-    const macho = Buffer.alloc(32);
-    macho.writeUInt32LE(0xfeedfacf, 0);
-    macho.writeUInt32LE(0x0100000c, 4);
-    macho.writeUInt32LE(2, 12);
-    const files = new Map([
-      [
-        "Contents/Info.plist",
-        Buffer.from(
-          "<plist><dict><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleExecutable</key><string>fixture</string></dict></plist>",
-        ),
-      ],
-      ["Contents/MacOS/fixture", macho],
-      ["Contents/good.txt", Buffer.from("retained bytes\n")],
-    ]);
-    for (const [path, bytes] of files)
-      await writeFile(join(source, path), bytes);
+    const files = await writeExtractionBundleFiles(source);
     await writeFile(join(privateDir, "hidden.txt"), "hidden bytes\n");
     await chmod(privateDir, 0);
     onTestFinished(() => chmod(privateDir, 0o755));
@@ -54,10 +59,7 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const opened = await call("open_binary", { path: source });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
     const reply = await call("extract_artifact", {});
-    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-    const mcpExtraction = artifactExtractionResultSchema.parse(
-      parseEvidence(reply.structuredContent).normalized_result,
-    );
+    const mcpExtraction = evidenceResult(reply, artifactExtractionResultSchema);
     for (const current of [extraction, mcpExtraction]) {
       onTestFinished(() =>
         rm(current.output_root, { recursive: true, force: true }),
@@ -109,22 +111,7 @@ cliTest.skipIf(process.platform !== "linux").for([false, true])(
     const root = await createTestTempDirectory("rea-extraction-coverage-");
     const source = join(root, "Fixture.app");
     await mkdir(join(source, "Contents", "MacOS"), { recursive: true });
-    const macho = Buffer.alloc(32);
-    macho.writeUInt32LE(0xfeedfacf, 0);
-    macho.writeUInt32LE(0x0100000c, 4);
-    macho.writeUInt32LE(2, 12);
-    const files = new Map([
-      [
-        "Contents/Info.plist",
-        Buffer.from(
-          "<plist><dict><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleExecutable</key><string>fixture</string></dict></plist>",
-        ),
-      ],
-      ["Contents/MacOS/fixture", macho],
-      ["Contents/good.txt", Buffer.from("retained bytes\n")],
-    ]);
-    for (const [path, bytes] of files)
-      await writeFile(join(source, path), bytes);
+    const files = await writeExtractionBundleFiles(source);
     const opaque = Buffer.concat([
       Buffer.from(join(source, "Contents", "opaque-")),
       Buffer.from([0xff]),
@@ -160,6 +147,12 @@ cliTest.skipIf(process.platform !== "linux").for([false, true])(
       { evidence: cliEvidence, result: cliExtraction },
       { evidence: mcpEvidence, result: mcpExtraction },
     ]) {
+      expect(result.coverage.status).toBe(
+        withOpaqueName ? "unknown" : "complete",
+      );
+      expect(evidence.limitations).toEqual(
+        expect.arrayContaining(result.limitations),
+      );
       expect(
         result.limitations.some((limitation) =>
           limitation.includes("nested archive contents remain"),
@@ -175,11 +168,6 @@ cliTest.skipIf(process.platform !== "linux").for([false, true])(
       for (const limitations of [result.limitations, evidence.limitations]) {
         expect(
           limitations.some((value) => value.includes("not valid UTF-8")),
-        ).toBe(withOpaqueName);
-        expect(
-          limitations.some((value) =>
-            value.includes("source traversal coverage is unknown"),
-          ),
         ).toBe(withOpaqueName);
         expect(
           limitations.some((value) => value.startsWith("All regular files")),
@@ -252,6 +240,10 @@ cliTest.for([false, true])(
       { evidence: cliEvidence, result: cliExtraction },
       { evidence: mcpEvidence, result: mcpExtraction },
     ]) {
+      expect(result.coverage.status).toBe(opaque ? "unknown" : "complete");
+      expect(evidence.limitations).toEqual(
+        expect.arrayContaining(result.limitations),
+      );
       expect(
         result.limitations.some((limitation) =>
           limitation.includes("nested archive contents remain"),
@@ -275,11 +267,6 @@ cliTest.for([false, true])(
         expect(
           limitations.some((value) =>
             value.includes("PYZ archives remain opaque"),
-          ),
-        ).toBe(opaque);
-        expect(
-          limitations.some((value) =>
-            value.includes("source traversal coverage is unknown"),
           ),
         ).toBe(opaque);
         expect(

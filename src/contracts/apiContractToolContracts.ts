@@ -1,31 +1,49 @@
+import { graphqlContractSchema } from "../domain/apiContract/graphqlContract.js";
 import { z } from "zod";
 import { apiContractSchema } from "../domain/apiContract/apiContract.js";
 import { inspectApiContractInputSchema } from "../domain/apiContract/apiContractQuery.js";
 import {
-  apiContractSummaryViewResultSchema,
   apiContractPageViewResultSchema,
-} from "../domain/analysisView/analysisView.js";
+  apiContractSummaryViewResultSchema,
+  graphqlContractPageViewResultSchema,
+} from "../domain/analysisView/summarySchemas/apiContractSummarySchemas.js";
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
-import { toolContractMetadata } from "./toolEffects.js";
+import { toolContractMetadata, evidenceEffects } from "./toolEffects.js";
 import type { ToolContract } from "./toolContractTypes.js";
 
 /** Named, provider-free contract for declarations in one local specification. */
 export const API_CONTRACT_TOOL_CONTRACTS = [
   {
     name: "inspect_api_contract",
-    ...toolContractMetadata("inspect_api_contract"),
+    cli: true,
+    ...toolContractMetadata("inspect_api_contract", evidenceEffects),
     kind: "application",
     description:
-      "Inventory declared operations in a local OpenAPI 3.0/3.1/3.2 JSON document offline. No target session, network, endpoint requests or reference resolution. Returns exact method/path, source JSON Pointers, source-scoped IDs and separate exact method/path keys. Candidate runtime behavior is never inferred from a contract. Default summary retains complete Evidence; optional view returns selected operations, unresolved Path Items or diagnostics immediately and takes precedence over detail. Retained inspect_analysis_view kind api-contract supports exact batch ID/method/path selection, fields and paging. Coverage describes inline paths only; callbacks/webhooks, schemas, servers, parameters and security remain unanalyzed. Malformed siblings and unresolved references remain explicit; this is not full OpenAPI validation. File and expanded-facts allowances are each 32 MiB, with JSON parsing additionally admitted against available heap and the shared nesting limit.",
+      'Inspect declared APIs in local OpenAPI JSON or GraphQL SDL without a session, network requests or target execution. OpenAPI 3.0/3.1/3.2 returns method/path declarations with source pointers and resolves same-document Path Item JSON Pointers. External references remain unresolved. format:"graphql-sdl" returns types/fields and optional operations_path bindings, preserving aliases, fragment/spread owners and unknowns without expanding fragments or claiming full operation validation. Default summary retains Evidence; view overrides detail. For HTTP rows use view {kind:"api-contract",collection:"operations",methods:["GET"],limit:20}; GraphQL uses view {kind:"graphql-contract",collection:"references",limit:20}. inspect_analysis_view pages the same retained facts. Source declaration coverage stays separate from page exhaustion; paging does not increase parser allowances. Introspection, runtime behavior and contract comparison are outside scope.',
     inputSchema: inspectApiContractInputSchema,
     outputSchema: evidenceResultOf(
       z.union([
         apiContractSchema,
+        graphqlContractSchema,
         apiContractSummaryViewResultSchema,
         apiContractPageViewResultSchema,
+        graphqlContractPageViewResultSchema,
       ]),
     ),
     examples: [
+      {
+        title: "Bind local GraphQL selections to supplied SDL fields",
+        input: {
+          path: "/artifacts/schema.graphql",
+          format: "graphql-sdl",
+          operations_path: "/artifacts/queries.graphql",
+          view: {
+            kind: "graphql-contract",
+            collection: "references",
+            limit: 20,
+          },
+        },
+      },
       {
         title:
           "Read selected declared HTTP operations without contacting servers",

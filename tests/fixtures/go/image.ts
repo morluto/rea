@@ -1,6 +1,23 @@
+import { encodeUleb } from "../../../src/native/BinaryInteger.fixture.js";
 import { dosMz } from "../../../src/domain/binaryTarget.fixture.js";
 import { lstat, symlink } from "node:fs/promises";
 import { join } from "node:path";
+
+import {
+  readGoBinaryImageFromHandle,
+  type ReadGoBinaryImageOptions,
+} from "../../../src/go/GoBinaryImage.js";
+import { bufferByteSource } from "../../../src/domain/byteSource.js";
+
+export const readGoFixture = (
+  bytes: Buffer,
+  options?: ReadGoBinaryImageOptions,
+) =>
+  readGoBinaryImageFromHandle(
+    bufferByteSource(bytes, 4096),
+    options,
+    async () => {},
+  );
 
 /** Actual filesystem paths that fail before Go artifact acquisition begins. */
 export const createGoBinaryPathFailureFixture = async (
@@ -108,9 +125,9 @@ export const createGoBinaryFixture = (
   let versionOffset: number;
   let moduleOffset: number;
   if (encoding === "inline") {
-    const versionLength = encodeVarint(version.length);
+    const versionLength = encodeUleb(version.length);
     versionOffset = headerOffset + 32 + versionLength.length;
-    const moduleLength = encodeVarint(moduleBytes.length);
+    const moduleLength = encodeUleb(moduleBytes.length);
     moduleOffset = versionOffset + version.length + moduleLength.length;
     versionLength.copy(bytes, headerOffset + 32);
     version.copy(bytes, versionOffset);
@@ -237,8 +254,8 @@ export const createGoInlineAggregateFixture = (contentBytes: number) => {
   MODULE_START.copy(moduleBytes);
   MODULE_END.copy(moduleBytes, moduleBytes.length - MODULE_END.length);
   moduleBytes[moduleBytes.length - MODULE_END.length - 1] = 0x0a;
-  const versionLength = encodeVarint(version.length);
-  const moduleLength = encodeVarint(moduleBytes.length);
+  const versionLength = encodeUleb(version.length);
+  const moduleLength = encodeUleb(moduleBytes.length);
   const versionOffset = fixture.headerOffset + 32 + versionLength.length;
   const modulePrefixOffset = versionOffset + version.length;
   const moduleOffset = modulePrefixOffset + moduleLength.length;
@@ -317,9 +334,11 @@ export const createGoSplitElfFixture = (
 };
 
 /** Many file-backed ELF loads sharing a small input, without any metadata marker. */
-export const createGoOverlappingElfFixture = (duplicate = false): Buffer => {
-  const count = 257;
-  const size = 1024 * 1024;
+export const createGoOverlappingElfFixture = ({
+  duplicate = false,
+  count = 257,
+  size = 1024 * 1024,
+} = {}): Buffer => {
   const dataStart = 65536;
   const bytes = Buffer.alloc(dataStart + size + count * 16);
   createGoBinaryFixture({ sectionless: true, omitBuildInfo: true }).bytes.copy(
@@ -422,12 +441,11 @@ export const createGoBinaryDiagnosticFixtures = () => {
     { name: "damaged-pe", bytes: damagedPe },
     ...highBitSignatures,
   ];
-  const absentDirectories = createGoBinaryFixture({ format: "pe" }).bytes;
-  absentDirectories.writeUInt32LE(1, 152 + 108);
+  // The loader reads the optional header at its fixed offsets whatever
+  // SizeOfOptionalHeader declares, so an unknown magic there is unsupported.
   const shortOptionalHeaders = [0, 1].map((size) => {
     const bytes = createGoBinaryFixture({ format: "pe" }).bytes;
     bytes.writeUInt16LE(size, 148);
-    // Bytes following the declared header must not supply its magic field.
     bytes.fill(0xff, 152 + size, 154);
     return { name: `optional-header-${String(size)}-bytes`, bytes };
   });
@@ -442,29 +460,25 @@ export const createGoBinaryDiagnosticFixtures = () => {
       code: "unsupported_target" as const,
       details: { operation: "inspect_go_binary" },
     })),
-    ...[
-      { name: "absent-directories", bytes: absentDirectories },
-      ...shortOptionalHeaders,
-    ].map((fixture) => ({
+    ...shortOptionalHeaders.map((fixture) => ({
       ...fixture,
-      code: "invalid_request" as const,
+      code: "unsupported_target" as const,
       details: {
         operation: "inspect_go_binary",
-        issues: [{ path: ["path"], reason: "invalid_format" }],
+        reason: "Only PE32 and PE32+ image optional headers are supported",
       },
     })),
   ];
 };
 
-const encodeVarint = (input: number): Buffer => {
-  let value = BigInt(input);
-  const bytes: number[] = [];
-  while (value >= 128n) {
-    bytes.push(Number(value & 127n) | 128);
-    value >>= 7n;
-  }
-  bytes.push(Number(value));
-  return Buffer.from(bytes);
+/**
+ * A PE that declares one data directory. The loader admits it, and the Go
+ * build information is found by section scan, so inspection succeeds.
+ */
+export const createGoBinaryOneDirectoryFixture = () => {
+  const fixture = createGoBinaryFixture({ format: "pe" });
+  fixture.bytes.writeUInt32LE(1, 152 + 108);
+  return fixture;
 };
 
 const writeFixtureContainer = (

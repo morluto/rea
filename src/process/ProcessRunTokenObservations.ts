@@ -1,9 +1,29 @@
+import { PackagedDarwinHelperError } from "./packagedDarwinHelper.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
+import { DarwinProcessOwnershipInspectionError } from "./DarwinProcessRunTokenReader.js";
+import {
+  assertProcessOwnershipInspectionActive,
+  rethrowProcessOwnershipInspectionFailure,
+} from "./ProcessInspectionCancellation.js";
 import type {
   ProcessOwnershipHost,
   ProcessRunTokenObservation,
   ProcessTableEntry,
 } from "./ProcessOwnership.js";
 import { liveProcesses } from "./ProcessOwnershipProcessTree.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+
+/** Native preparation transfers its typed helper owner instead of an unavailable row. */
+export const rethrowInspectionFailure = (cause: unknown): void => {
+  // Failure to launch the shared helper is not a per-process unreadable row.
+  if (cause instanceof PackagedDarwinHelperError) throw cause;
+  if (
+    cause instanceof DarwinProcessOwnershipInspectionError &&
+    (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
+  )
+    throw cause;
+  rethrowProcessOwnershipInspectionFailure(cause);
+};
 
 /** Structured native token availability, distinct from failed reads and caller cancellation. */
 export class ProcessRunTokenReadError extends Error {
@@ -18,9 +38,6 @@ export class ProcessRunTokenReadError extends Error {
   }
 }
 
-const errorMessage = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
-
 /** Only a variable observed on this process supplies its run token. */
 export const processRunIdFromEnvironment = (
   environment: Readonly<Record<string, string>>,
@@ -28,6 +45,34 @@ export const processRunIdFromEnvironment = (
   Object.hasOwn(environment, "REA_PROCESS_RUN_ID")
     ? environment.REA_PROCESS_RUN_ID
     : undefined;
+
+/** Read a selected PID's environment token without requiring process-table relations. */
+export const readProcessRunToken = async (
+  host: ProcessOwnershipHost,
+  pid: number,
+  signal?: AbortSignal,
+): Promise<ProcessRunTokenObservation> => {
+  assertProcessOwnershipInspectionActive(signal);
+  try {
+    const environment =
+      signal === undefined
+        ? await host.environment(pid)
+        : await host.environment(pid, signal);
+    assertProcessOwnershipInspectionActive(signal);
+    return {
+      state: "readable",
+      runId: processRunIdFromEnvironment(environment),
+    };
+  } catch (cause: unknown) {
+    rethrowInspectionFailure(cause);
+    const code = systemCodeFromError(cause);
+    return {
+      state: "unavailable",
+      ...(code === undefined ? {} : { code }),
+      reason: errorMessage(cause),
+    };
+  }
+};
 
 /** Read only ownership tokens, using per-process fallback for missing batch rows. */
 export async function* readProcessRunTokens(
@@ -38,7 +83,7 @@ export async function* readProcessRunTokens(
   readonly process: ProcessTableEntry;
   readonly observation: ProcessRunTokenObservation;
 }> {
-  signal?.throwIfAborted();
+  assertProcessOwnershipInspectionActive(signal);
   if (processes.length === 0) return;
   let batch: ReadonlyMap<number, ProcessRunTokenObservation> | undefined;
   let batchFailure: string | undefined;
@@ -49,43 +94,22 @@ export async function* readProcessRunTokens(
           ? await host.runTokens(processes)
           : await host.runTokens(processes, signal);
     } catch (cause: unknown) {
-      signal?.throwIfAborted();
+      rethrowInspectionFailure(cause);
       batchFailure = errorMessage(cause);
     }
   }
   for (const process of processes) {
-    signal?.throwIfAborted();
+    assertProcessOwnershipInspectionActive(signal);
     let observation = batch?.get(process.pid);
     if (observation === undefined) {
-      try {
-        const environment =
-          signal === undefined
-            ? await host.environment(process.pid)
-            : await host.environment(process.pid, signal);
+      observation = await readProcessRunToken(host, process.pid, signal);
+      if (observation.state === "unavailable" && batchFailure !== undefined)
         observation = {
-          state: "readable",
-          runId: processRunIdFromEnvironment(environment),
+          ...observation,
+          reason: `${observation.reason}; run-token batch failed: ${batchFailure}`,
         };
-      } catch (cause: unknown) {
-        signal?.throwIfAborted();
-        const reason = errorMessage(cause);
-        const code =
-          cause instanceof Error &&
-          "code" in cause &&
-          typeof cause.code === "string"
-            ? cause.code
-            : undefined;
-        observation = {
-          state: "unavailable",
-          ...(code === undefined ? {} : { code }),
-          reason:
-            batchFailure === undefined
-              ? reason
-              : `${reason}; run-token batch failed: ${batchFailure}`,
-        };
-      }
     }
-    signal?.throwIfAborted();
+    assertProcessOwnershipInspectionActive(signal);
     yield { process, observation };
   }
 }

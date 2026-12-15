@@ -1,22 +1,19 @@
 #!/usr/bin/env node
-import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
+  assertReplay,
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
+import assert from "node:assert/strict";
+import { assertGhidraMappedBytes } from "./lib/real-ghidra-file-offsets.mjs";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
+import { snapshotGhidraProjectFiles } from "./lib/real-ghidra-project-identity.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import {
   inspectMipsReadelf,
@@ -32,7 +29,8 @@ import {
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
+import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { buildMipsFixture } from "../tests/conformance/ghidra/mips-fixture.mjs";
 import {
   buildPspFixture,
@@ -46,8 +44,19 @@ import {
   requireMcpOperationResult,
   requireMcpOutput,
 } from "./lib/mcp-verifier-results.mjs";
-import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  assertVerifierCleanupComplete,
+  createVerifierRun,
+  completeVerifierRun,
+} from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { runOwnedCommand } from "../dist/process/OwnedCommand.js";
+import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs";
+import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
+import {
+  completeEvidenceCliArguments,
+  completeEvidenceClient,
+} from "./lib/complete-evidence.mjs";
 
 // Optional cross-target lane. No tool acquisition and no target execution.
 const mode = process.argv[2];
@@ -62,38 +71,31 @@ if (!["linux", "darwin"].includes(process.platform))
   throw new Error(
     "MIPS verification requires a supported Linux/macOS Ghidra host",
   );
-if (process.env.GHIDRA_INSTALL_DIR === undefined)
-  throw new Error("Missing prerequisite: caller-supplied GHIDRA_INSTALL_DIR");
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
-  installDir: process.env.GHIDRA_INSTALL_DIR,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
-if (installation.status !== "available")
-  throw new Error(
-    `Ghidra prerequisite unavailable: ${JSON.stringify(installation)}`,
-  );
-const execute = promisify(execFile);
+const installation = await requireVerifierGhidraInstallation(process.env);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-const workspace = await mkdtemp(join(tmpdir(), "rea-mips-proof-"));
-const runtime = join(workspace, "runtime");
-await mkdir(runtime);
-const env = {
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  TMPDIR: runtime,
-  REA_LOG_LEVEL: "silent",
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_PROCESS_RUN_ID: run.run_id,
-  GHIDRA_INSTALL_DIR: installation.installDir,
-  JAVA_HOME: installation.javaHome,
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
+// Refuse a host without the fixture toolchain before allocating anything.
+await requireLaneToolchain(psp ? "psp" : "mips");
+const { workspaceFixture, workspace, env } = await openGhidraVerifierWorkspace(
+  "rea-mips-proof-",
+  installation,
+  run.run_id,
+);
+// CLI launches share one command owner, created before the lane starts a tool.
+const commands = await createVerifierCommands();
+const exec = commands.exec.bind(commands);
+
+/** stdout and stderr of an owned command that exited nonzero. */
+const commandFailureOutput = (cause) => {
+  const snapshot = cause?.snapshot;
+  if (typeof snapshot?.stdout?.text === "string")
+    return {
+      code: cause.code,
+      stdout: snapshot.stdout.text,
+      stderr: snapshot.stderr.text,
+    };
+  return cause;
 };
-for (const setting of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"]) {
-  if (process.env[setting] !== undefined) env[setting] = process.env[setting];
-}
 
 /** Observe an existing project, and verify REA never alters the caller's copy. */
 async function verifyExistingMipsProject(fixture, byteOrder) {
@@ -110,32 +112,21 @@ async function verifyExistingMipsProject(fixture, byteOrder) {
         fixture.path,
         "-noanalysis",
       ],
-      env,
+      env: {
+        ...env,
+        ...(await ghidraFixtureHome(join(workspace, "ghidra-home"))),
+      },
       runId: run.run_id,
       expectedCommand: null,
     },
     { timeoutMs: 180000, diagnosticBytes: 1024 * 1024 },
   );
   const projectPath = join(projectDir, "ExistingMips.gpr");
-  const digestTree = async () => {
-    const paths = [projectPath];
-    const walk = async (dir) => {
-      for (const entry of await readdir(dir, { withFileTypes: true })) {
-        const path = join(dir, entry.name);
-        if (entry.isDirectory()) await walk(path);
-        else if (entry.isFile()) paths.push(path);
-      }
-    };
-    await walk(join(projectDir, "ExistingMips.rep"));
-    return Promise.all(
-      paths.sort().map(async (path) => [
-        relative(projectDir, path),
-        createHash("sha256")
-          .update(await readFile(path))
-          .digest("hex"),
-      ]),
-    );
-  };
+  const digestTree = async () =>
+    (await snapshotGhidraProjectFiles([projectPath])).map(([path, digest]) => [
+      relative(projectDir, path),
+      digest,
+    ]);
   const before = await digestTree();
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -147,7 +138,9 @@ async function verifyExistingMipsProject(fixture, byteOrder) {
     },
     stderr: "pipe",
   });
-  const client = new Client({ name: "rea-existing-mips-proof", version: "1" });
+  const client = completeEvidenceClient(
+    new Client({ name: "rea-existing-mips-proof", version: "1" }),
+  );
   try {
     await client.connect(transport);
     const opened = await client.callTool(
@@ -159,7 +152,7 @@ async function verifyExistingMipsProject(fixture, byteOrder) {
     );
     requireMcpOperationResult(opened, "open_binary");
     const result = await client.callTool(
-      { name: "list_procedures", arguments: {} },
+      { name: "list_procedures", arguments: { detail: "complete" } },
       { timeout: 180000 },
     );
     const observation = parseEvidence(
@@ -167,7 +160,7 @@ async function verifyExistingMipsProject(fixture, byteOrder) {
     );
     assert.ok(Array.isArray(observation.normalized_result));
     const parameters = observation.analysis_profile?.parameters;
-    assert.equal(parameters?.import_mode, "existing-project-private-copy-v1");
+    assert.equal(parameters?.import_mode, "existing-project-private-copy");
     assert.equal(parameters?.mips_elf?.byte_order, byteOrder);
     assert.equal(parameters?.mips_support_lane, undefined);
     assert.deepEqual(parameters?.original_analysis, {
@@ -190,12 +183,7 @@ async function verifyExistingMipsProject(fixture, byteOrder) {
     before,
     "REA changed the source project",
   );
-  assert.equal(
-    createHash("sha256")
-      .update(await readFile(fixture.path))
-      .digest("hex"),
-    fixture.sha256,
-  );
+  assert.equal(await sha256File(fixture.path), fixture.sha256);
   return {
     byte_order: byteOrder,
     project_unchanged: true,
@@ -249,16 +237,32 @@ const reports = [];
 let primaryFailure;
 try {
   if (!psp) {
-    // Recordless legacy admission: ABI field 0, no ABI flags record, pinned
-    // 32-bit language. Independent GNU readelf checks the header interpretation.
-    for (const byteOrder of ["little", "big"]) {
-      const fixture = await buildMipsFixture(workspace, byteOrder, "hard", {
-        legacy: true,
-      });
-      const legacy = await inspectLegacyMipsReadelf(fixture.path, byteOrder);
+    for (const { byteOrder, recordlessAbi } of ["little", "big"].flatMap(
+      (byteOrder) =>
+        ["unspecified", "o32"].map((recordlessAbi) => ({
+          byteOrder,
+          recordlessAbi,
+        })),
+    )) {
+      const declared = recordlessAbi === "o32";
+      const fixture = await buildMipsFixture(
+        workspace,
+        byteOrder,
+        "hard",
+        {
+          recordlessAbi,
+        },
+        exec,
+      );
+      const legacy = await inspectLegacyMipsReadelf(
+        fixture.path,
+        byteOrder,
+        recordlessAbi,
+        exec,
+      );
       const resolved = await parseBinaryTarget(fixture.path);
       if (!resolved.ok) throw resolved.error;
-      assert.equal(resolved.value.mips.flags, 0x50000001);
+      assert.equal(resolved.value.mips.flags, legacy.flags);
       assert.equal(resolved.value.mips.abiFlags, null);
       assert.deepEqual(
         resolved.value.mips.limitations ?? [],
@@ -266,29 +270,18 @@ try {
         "REA legacy ABI-record absence interpretation disagrees with GNU readelf",
       );
       assert.equal(resolved.value.sha256, fixture.sha256);
-      const snapshotPath = join(workspace, `${byteOrder}-legacy.snapshot.json`);
-      const transport = new StdioClientTransport({
-        command: process.execPath,
-        args: [entrypoint, "mcp"],
+      const snapshotPath = join(
+        workspace,
+        `${byteOrder}-${recordlessAbi}.snapshot.json`,
+      );
+      const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+        entrypoint,
         env,
-        stderr: "pipe",
-      });
-      const client = new Client({
-        name: "rea-real-mips-legacy-proof",
-        version: "1",
-      });
-      let stderr = "";
-      transport.stderr?.on("data", (chunk) => {
-        stderr = (stderr + chunk.toString()).slice(-65536);
-      });
-      const call = async (name, args = {}) => {
-        const reply = await client.callTool(
-          { name, arguments: args },
-          undefined,
-          { timeout: 180000 },
-        );
-        return requireMcpOperationResult(reply, name);
-      };
+        "rea-real-mips-legacy-proof",
+      );
+      const call = createGhidraVerifierMcpOperations(client, {
+        timeout: 180000,
+      }).decodedCall(requireMcpOperationResult);
       try {
         await client.connect(transport);
         const selected = await call("open_binary", {
@@ -307,6 +300,18 @@ try {
         const procedures = await call("list_procedures");
         const entry = procedures.find((p) => p.value === "rea_mips_entry");
         assert.ok(entry, "Entry function missing from legacy inventory");
+        if (declared) {
+          const callees = await call("procedure_callees", {
+            procedure: entry.address,
+          });
+          assert.ok(
+            callees.some(
+              (address) =>
+                BigInt(address) === BigInt(legacy.symbols.rea_mips_leaf),
+            ),
+            "Expected PIC call to rea_mips_leaf",
+          );
+        }
         assert.equal(
           BigInt(entry.address),
           BigInt(legacy.symbols.rea_mips_entry),
@@ -337,44 +342,46 @@ try {
         const snapshot = parseAnalysisSnapshot(
           JSON.parse(await readFile(snapshotPath, "utf8")),
         );
-        assert.equal(snapshot.target.architecture, "mips");
+        assert.equal(snapshot.target.identity.architecture, "mips");
         const parameters = snapshot.binding.analysis_profile.parameters;
         assert.equal(
           parameters.language_id,
           `MIPS:${byteOrder === "little" ? "LE" : "BE"}:32:default`,
         );
-        assert.equal(parameters.language_selection, "provider-pinned-v1");
+        assert.equal(parameters.language_selection, "provider-pinned");
         assert.equal(
           parameters.mips_support_lane,
-          "elf32-exec-arch32-legacy-pinned-v1",
+          declared
+            ? "elf32-exec-o32-arch32-standard"
+            : "elf32-exec-arch32-legacy-pinned",
         );
-        assert.equal(parameters.mips_abi_basis, "inferred-o32-assumption-v1");
+        assert.equal(
+          parameters.mips_abi_basis,
+          declared ? "declared-o32-header" : "inferred-o32-assumption",
+        );
+        const limitations = snapshot.evidence_bundle.records.flatMap(
+          (record) => parseEvidence(record).limitations,
+        );
+        assert.equal(
+          limitations.some((item) =>
+            item.includes("o32 calling conventions are an analysis assumption"),
+          ),
+          !declared,
+        );
         assert.ok(
-          snapshot.evidence_bundle.records.some((record) =>
-            parseEvidence(record).limitations.some((item) =>
-              item.includes("analysis assumption"),
+          limitations.some((item) =>
+            item.includes(
+              declared
+                ? "does not verify floating-point"
+                : "Floating-point ABI semantics are unverified",
             ),
           ),
-          "Legacy o32 assumption limitation missing from retained Evidence",
+          "Floating-point uncertainty missing from retained Evidence",
         );
-        assert.ok(
-          snapshot.evidence_bundle.records.some((record) =>
-            parseEvidence(record).limitations.some((item) =>
-              item.includes("Floating-point ABI semantics are unverified"),
-            ),
-          ),
-          "Legacy floating-point uncertainty missing from retained Evidence",
-        );
-        await call("open_binary", {
-          path: fixture.path,
-          provider_id: "ghidra",
-          snapshot_path: snapshotPath,
-        });
-        assert.deepEqual(await call("list_procedures"), procedures);
-        await call("close_binary");
+        await assertReplay(call, fixture.path, snapshotPath, procedures);
       } catch (cause) {
         throw new Error(
-          `MIPS legacy ${byteOrder} verification failed; MCP stderr: ${stderr}`,
+          `MIPS32 recordless ${recordlessAbi} ${byteOrder} verification failed; MCP stderr: ${readStderr()}`,
           { cause },
         );
       } finally {
@@ -387,13 +394,17 @@ try {
       reports.push({
         ...fixture,
         independent_reader: legacy,
-        variant: "recordless-legacy-pinned",
+        variant: declared
+          ? "recordless-declared-o32-pinned"
+          : "recordless-legacy-pinned",
         effective_language: `MIPS:${
           byteOrder === "little" ? "LE" : "BE"
         }:32:default`,
         procedures: "verified-through-snapshot",
         checks: [
-          "recordless header admitted with inferred o32 assumption",
+          declared
+            ? "recordless header admitted with declared o32"
+            : "recordless header admitted with inferred o32 assumption",
           "pinned 32-bit language checked after import",
           "legacy limitations retained in Evidence",
           "snapshot round-trip and profile parameters",
@@ -412,10 +423,10 @@ try {
       ]) {
     const fixture = psp
       ? await buildPspFixture(workspace)
-      : await buildMipsFixture(workspace, byteOrder, floatAbi);
+      : await buildMipsFixture(workspace, byteOrder, floatAbi, {}, exec);
     const independent = psp
       ? fixture
-      : await inspectMipsReadelf(fixture.path, byteOrder, floatAbi);
+      : await inspectMipsReadelf(fixture.path, byteOrder, floatAbi, exec);
     const resolved = await parseBinaryTarget(fixture.path);
     if (!resolved.ok) throw resolved.error;
     if (psp) {
@@ -441,24 +452,14 @@ try {
       workspace,
       `${byteOrder}-${floatAbi}.snapshot.json`,
     );
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
+    const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+      entrypoint,
       env,
-      stderr: "pipe",
-    });
-    const client = new Client({ name: "rea-real-mips-proof", version: "1" });
-    let stderr = "";
-    transport.stderr?.on("data", (chunk) => {
-      stderr = (stderr + chunk.toString()).slice(-65536);
-    });
-    const call = async (name, args = {}) => {
-      const reply = await client.callTool(
-        { name, arguments: args },
-        { timeout: 180000 },
-      );
-      return requireMcpOperationResult(reply, name);
-    };
+      "rea-real-mips-proof",
+    );
+    const call = createGhidraVerifierMcpOperations(client, {
+      timeout: 180000,
+    }).decodedCall(requireMcpOperationResult);
     try {
       await client.connect(transport);
       if (missingExtension) {
@@ -473,34 +474,37 @@ try {
         assert.match(JSON.stringify(error), /PSP_EXTENSION_UNAVAILABLE/u);
         let cliError;
         try {
-          await execute(
+          await commands.exec(
             process.execPath,
             [
               entrypoint,
-              "function",
-              fixture.path,
-              `${prefix}_entry`,
-              "--provider",
-              "ghidra",
-              "--json",
+              ...(await completeEvidenceCliArguments([
+                "function",
+                fixture.path,
+                `${prefix}_entry`,
+                "--provider",
+                "ghidra",
+                "--json",
+              ])),
             ],
             { env, timeout: 60000, maxBuffer: 1024 * 1024 },
           );
         } catch (cause) {
           cliError = cause;
         }
+        const cliOutput = commandFailureOutput(cliError);
         assert.ok(
-          cliError && Number.isInteger(cliError.code) && cliError.code !== 0,
+          cliOutput && Number.isInteger(cliOutput.code) && cliOutput.code !== 0,
           "Expected a typed public rejection, not a timeout or success",
         );
         assert.match(
-          `${cliError.stdout}\n${cliError.stderr}`,
+          `${cliOutput.stdout}\n${cliOutput.stderr}`,
           /PSP_EXTENSION_UNAVAILABLE/u,
         );
         reports.push({
           path: fixture.path,
           status: "expected-missing-extension-refusal",
-          cli_exit: cliError.code,
+          cli_exit: cliOutput.code,
           mcp_error: error,
         });
         continue;
@@ -607,6 +611,7 @@ try {
         ).toString("hex"),
       );
       const callees = await call("procedure_callees", {
+        detail: "complete",
         procedure: entry.address,
       });
       assert.ok(
@@ -628,20 +633,10 @@ try {
         }),
       );
       assert.ok(dossier.pseudocode.trim().length > 0);
-      const mapping = await call("address_to_file_offset", {
-        address: entry.address,
-      });
-      const memory = await call("read_bytes", {
-        address: entry.address,
-        length: 16,
-      });
-      const sourceBytes = await readFile(fixture.path);
-      assert.equal(memory.returned_bytes, 16);
-      assert.equal(
-        memory.bytes_hex,
-        sourceBytes
-          .subarray(mapping.file_offset, mapping.file_offset + 16)
-          .toString("hex"),
+      const sourceBytes = await assertGhidraMappedBytes(
+        call,
+        fixture.path,
+        entry.address,
       );
       const saved = await call("close_binary", {
         snapshot_path: snapshotPath,
@@ -650,7 +645,7 @@ try {
       const snapshot = parseAnalysisSnapshot(
         JSON.parse(await readFile(snapshotPath, "utf8")),
       );
-      assert.equal(snapshot.target.architecture, "mips");
+      assert.equal(snapshot.target.identity.architecture, "mips");
       assert.deepEqual(
         snapshot.binding.analysis_profile.parameters.mips_elf,
         expectedMipsElfProfile(independent.mips),
@@ -687,14 +682,11 @@ try {
         );
       }
       for (const evidence of snapshot.evidence_bundle.records)
-        assert.equal(parseEvidence(evidence).subject?.architecture, "mips");
-      await call("open_binary", {
-        path: fixture.path,
-        provider_id: "ghidra",
-        snapshot_path: snapshotPath,
-      });
-      assert.deepEqual(await call("list_procedures"), procedures);
-      await call("close_binary");
+        assert.equal(
+          parseEvidence(evidence).subject?.identity.architecture,
+          "mips",
+        );
+      await assertReplay(call, fixture.path, snapshotPath, procedures);
 
       if (psp) {
         const alternate = join(workspace, "alternate");
@@ -742,31 +734,31 @@ try {
       }
 
       // Same public operation through CLI, not a private injected provider.
-      const cli = await execute(
+      const cli = await commands.exec(
         process.execPath,
         [
           entrypoint,
-          "function",
-          fixture.path,
-          `${prefix}_entry`,
-          "--provider",
-          "ghidra",
-          "--json",
+          ...(await completeEvidenceCliArguments([
+            "function",
+            fixture.path,
+            `${prefix}_entry`,
+            "--provider",
+            "ghidra",
+            "--json",
+          ])),
         ],
         { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
       );
       const evidence = parseEvidence(JSON.parse(cli.stdout));
-      assert.equal(evidence.subject?.architecture, "mips");
-      assert.equal(evidence.subject?.digest.sha256, fixture.sha256);
+      assert.equal(evidence.subject?.identity.architecture, "mips");
+      assert.equal(evidence.subject?.identity.sha256, fixture.sha256);
       const cliDossier = functionDossierSchema.parse(
         evidence.normalized_result,
       );
       assert.equal(cliDossier.procedure.address, dossier.procedure.address);
       assert.ok(cliDossier.pseudocode.trim().length > 0);
       assert.equal(
-        createHash("sha256")
-          .update(await readFile(fixture.path))
-          .digest("hex"),
+        await sha256File(fixture.path),
         fixture.sha256,
         "Analysis modified the source executable",
       );
@@ -797,35 +789,38 @@ try {
             { timeout: 60000 },
           ),
         );
-        assertMipsCarvedTargetRefusal(carvedError, openedPath, carve.reason);
+        assertMipsCarvedTargetRefusal(carvedError, openedPath, carve);
         let carvedCliError;
         try {
-          await execute(
+          await commands.exec(
             process.execPath,
             [
               entrypoint,
-              "function",
-              carvedPath,
-              independent.symbols.rea_mips_entry,
-              "--provider",
-              "ghidra",
-              "--json",
+              ...(await completeEvidenceCliArguments([
+                "function",
+                carvedPath,
+                independent.symbols.rea_mips_entry,
+                "--provider",
+                "ghidra",
+                "--json",
+              ])),
             ],
             { env, timeout: 60000, maxBuffer: 1024 * 1024 },
           );
         } catch (cause) {
           carvedCliError = cause;
         }
+        const carvedOutput = commandFailureOutput(carvedCliError);
         assert.ok(
-          carvedCliError &&
-            Number.isInteger(carvedCliError.code) &&
-            carvedCliError.code !== 0,
+          carvedOutput &&
+            Number.isInteger(carvedOutput.code) &&
+            carvedOutput.code !== 0,
           "Expected a target-opening refusal, not a timeout or success",
         );
         assertMipsCarvedTargetRefusal(
-          JSON.parse(carvedCliError.stdout),
+          JSON.parse(carvedOutput.stdout),
           openedPath,
-          carve.reason,
+          carve,
         );
         assert.deepEqual(await readFile(carvedPath), carve.bytes);
         carved = {
@@ -834,7 +829,7 @@ try {
           section_header_offset: carve.sectionOffset,
           status: "expected-target-refusal",
           reason: carve.reason,
-          cli_exit: carvedCliError.code,
+          cli_exit: carvedOutput.code,
           mcp_error: carvedError,
         };
       }
@@ -874,7 +869,7 @@ try {
       });
     } catch (cause) {
       throw new Error(
-        `MIPS ${byteOrder} ${floatAbi}-float verification failed; MCP stderr: ${stderr}`,
+        `MIPS ${byteOrder} ${floatAbi}-float verification failed; MCP stderr: ${readStderr()}`,
         { cause },
       );
     } finally {
@@ -888,21 +883,40 @@ try {
 } catch (cause) {
   primaryFailure = cause;
 }
-const completed = await completeVerifierRun(run);
-if (
-  completed.process_lineage.status !== "verified" ||
-  completed.process_lineage.descendants.length !== 0
-)
-  throw new Error(
-    `Cleanup unverified; retained diagnostic workspace: ${workspace}`,
-    { cause: primaryFailure },
+let cleanupFailure;
+try {
+  await workspaceFixture.closeEarly([() => commands.close()]);
+} catch (cause) {
+  cleanupFailure = cause;
+}
+if (cleanupFailure !== undefined)
+  throw workspaceFixture.retainedError(
+    `MIPS command cleanup failed; retained diagnostic workspace: ${workspace}`,
+    {
+      cause:
+        primaryFailure === undefined
+          ? cleanupFailure
+          : new AggregateError(
+              [primaryFailure, cleanupFailure],
+              "MIPS verification and command cleanup both failed",
+            ),
+    },
   );
+const completed = await completeVerifierRun(run);
+try {
+  assertVerifierCleanupComplete(completed.process_lineage);
+} catch (cause) {
+  throw workspaceFixture.retainedError(
+    `Cleanup unverified; retained diagnostic workspace: ${workspace}`,
+    { cause: primaryFailure ?? cause },
+  );
+}
 if (primaryFailure !== undefined)
-  throw new Error(
+  throw workspaceFixture.retainedError(
     `MIPS verification failed; retained workspace: ${workspace}`,
     {
       cause: primaryFailure,
     },
   );
-await rm(workspace, { recursive: true, force: true });
+await workspaceFixture.release();
 console.log(JSON.stringify({ ...completed, fixtures: reports }, null, 2));

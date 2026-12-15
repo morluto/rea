@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../../../support/sha256.js";
 import { appendFile, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it as test } from "vitest";
@@ -7,20 +7,18 @@ import { composeBinarySession } from "../../../../src/application/binary/BinaryS
 import { decompileDirectoryIndexSchema } from "../../../../src/contracts/decompileDirectory.js";
 import { parseEvidence } from "../../../../src/domain/evidence.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
-import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { createApplicationMcpHarness } from "../../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { setFakeKunaBehavior, writeFakeKuna } from "./fakeKuna.js";
-import { FUNCTIONS } from "./kunaSessionFixture.js";
+import { FUNCTIONS, writeKunaTarget } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
 
 it("retains each written function's producer across an export resume", async () => {
   const root = await createTestTempDirectory("rea-kuna-directory-provenance-");
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS });
-  const target = join(root, "program");
   const output = join(root, "output");
-  await writeFile(target, elfNoteFixture({ bits: 64, type: 2 }));
+  const target = await writeKunaTarget(root);
   const run = async (cache: string, resume: boolean) => {
     const provider = new KunaProvider(
       { REA_KUNA_COMMAND: kuna, REA_KUNA_CACHE_DIR: join(root, cache) },
@@ -74,8 +72,6 @@ it("retains each written function's producer across an export resume", async () 
   });
   if (first?.relative_path === undefined)
     throw new Error("missing initial file");
-  const digest = (value: Uint8Array) =>
-    createHash("sha256").update(value).digest("hex");
   const before = digest(await readFile(join(output, first.relative_path)));
   // Simulate an interrupted append after the committed failed observation.
   await appendFile(join(output, "decompile-journal.jsonl"), '{"kind":"func');
