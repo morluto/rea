@@ -655,6 +655,8 @@ export const bindSessionRecordTools = ({
         overwriteExceptOpenTarget(input.overwrite, session.activeTarget()),
         resources,
         signal,
+        "export_evidence_bundle",
+        { operation: "export_evidence_bundle" },
       );
       return evidenceBundleExportResult(bundle, written);
     },

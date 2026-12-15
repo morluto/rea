@@ -6,7 +6,7 @@ import {
 import * as t from "@babel/types";
 import {
   intrinsicPrototypeMemberMayHaveChanged,
-  isIntrinsicMapLookup,
+  isIntrinsicKeyedCollectionLookup,
 } from "./javascriptSemanticIntrinsicInstances.js";
 import {
   traverseJavaScriptAst,
@@ -253,15 +253,18 @@ export const inspectCall = (
     (name === "loadURL" || name.endsWith(".loadURL")) &&
     renderer !== undefined
   ) {
-    if (first === undefined) accumulator.unknownFindings += 1;
+    // The same URL is also the call's network endpoint: omit its userinfo
+    // here too, and keep a target with no safe exact spelling unknown.
+    const url = first === undefined ? null : sanitizeEndpointCandidate(first);
+    if (url === null) accumulator.unknownFindings += 1;
     else
       addLocatedFinding(context, {
         collection: accumulator.roles,
-        key: `role\0renderer\0${first}`,
+        key: `role\0renderer\0${url}`,
         node,
         value: {
           role: "renderer",
-          path: first,
+          path: url,
           resolution_context: "module-specifier",
           mechanism: `call:${name}`,
           ...renderer,
@@ -711,7 +714,7 @@ const inspectEndpointCall = (
       ) === undefined
     )
       return;
-    const mapLookup = isIntrinsicMapLookup(node, bindings);
+    const mapLookup = isIntrinsicKeyedCollectionLookup(node, bindings);
     if (mapLookup === true) return;
     if (mapLookup === undefined) {
       context.accumulator.pendingNetworkCalls.push({ node, name });
@@ -841,7 +844,7 @@ export const finishPartialNetworkEndpoints = (
   for (const { node, name } of context.accumulator.pendingNetworkCalls) {
     const authority = networkRequestAuthority(node, bindings, context);
     if (authority === undefined) {
-      if (!isIntrinsicMapLookup(node, bindings, index))
+      if (!isIntrinsicKeyedCollectionLookup(node, bindings, index))
         inspectLiteralEndpointCall(node, name, context);
       continue;
     }

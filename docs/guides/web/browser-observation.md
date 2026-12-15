@@ -376,10 +376,13 @@ Chrome writes the port and the `/devtools/browser/<id>` path to the
 `DevToolsActivePort` file in its user data directory. REA does not read that
 file for you.
 
-- Only `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
-  `observe_web_session`, `discover_webmcp_tools`, and `capture_web_screenshot`
-  accept a browser socket. Website runtime attribution, Electron inspection,
-  and scenario attach mode still require HTTP discovery.
+- `list_browser_targets`, `inspect_web_page`, `analyze_web_bundle`,
+  `observe_web_session`, `discover_webmcp_tools`, `capture_web_screenshot`,
+  `observe_web_execution`, and `inspect_web_event_listeners` accept a browser
+  socket. Electron inspection and scenario attach mode still require HTTP
+  discovery.
+- Website runtime attribution opens its own browser socket for each call and
+  closes it when the call ends, so Chrome may ask you to approve each call.
 - An admitted browser socket is retained by the active browser provider across
   calls to the same normalized browser WebSocket URL, and concurrent cold-start
   calls share one handshake so MCP sessions do not re-open the browser socket on
