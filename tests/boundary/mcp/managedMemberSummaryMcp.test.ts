@@ -7,20 +7,15 @@ import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
-import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
-import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { ManagedStaticProvider } from "../../../src/dotnet/ManagedStaticProvider.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import {
   createEvidence,
   parseEvidence,
   type Evidence,
 } from "../../../src/domain/evidence.js";
-import {
-  analysisViewResultSchema,
-  managedMemberSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { managedMemberSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import {
   managedMemberInspectionSchema,
   type ManagedMemberInspection,
@@ -29,9 +24,11 @@ import {
   createApplicationMcpHarness,
   type ApplicationMcpHarness,
 } from "../../fixtures/applicationMcpHarness.js";
+import { createManagedStaticTestSession } from "../../fixtures/managedStaticSession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE } from "../../../src/contracts/managed/managedWorkflowExamples.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 
 const COLLECTIONS = [
   "types",
@@ -45,13 +42,70 @@ const COLLECTIONS = [
 ] as const;
 
 const createHarness = async () => {
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   const harness = await createApplicationMcpHarness({ session });
   onTestFinished(harness.close);
   return harness;
 };
+
+it("delivers complete oversized retained user strings and continues through MCP", async () => {
+  const original = MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.static_members;
+  const report = managedMemberInspectionSchema.parse(
+    original.normalized_result,
+  );
+  const literals = [
+    {
+      token: "0x70000001",
+      offset: 1,
+      value: "é".repeat(ANALYSIS_VIEW_PAGE_BYTES / 2),
+    },
+    {
+      token: "0x70000002",
+      offset: ANALYSIS_VIEW_PAGE_BYTES + 10,
+      value: "next",
+    },
+  ];
+  const parent = createEvidence(
+    unknownTarget("not-observed"),
+    original.provider,
+    {
+      operation: original.operation,
+      parameters: original.parameters,
+      result: {
+        ...report,
+        user_strings: { state: "complete", issues: [], literals },
+      },
+    },
+  );
+  const { client, session } = await createHarness();
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const read = async (offset: number) => {
+    const reply = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: {
+          kind: "managed-members",
+          collection: "user_strings",
+          offset,
+          limit: 2,
+        },
+      },
+    });
+    expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+    return analysisViewResultSchema.parse(
+      parseEvidence(reply.structuredContent).normalized_result,
+    );
+  };
+  const first = await read(0);
+  if (first.kind !== "managed-members") throw new Error("Expected member page");
+  expect(first.page.rows).toMatchObject([literals[0]]);
+  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  const last = await read(first.coverage.next_offset!);
+  if (last.kind !== "managed-members") throw new Error("Expected member page");
+  expect(last.page.rows).toMatchObject([literals[1]]);
+  expect(last.coverage).toMatchObject({ total: 2, next_offset: null });
+});
 
 type ToolDefinition = Awaited<
   ReturnType<ApplicationMcpHarness["client"]["listTools"]>

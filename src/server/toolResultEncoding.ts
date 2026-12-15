@@ -1,6 +1,7 @@
 import { constants as bufferConstants } from "node:buffer";
 
 import type { JsonValue } from "../domain/jsonValue.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { bufferedJsonParts, jsonParts } from "../domain/jsonSerialization.js";
 
 /** Node's actual single-string ceiling. REA refuses earlier, at MCP_RESULT_STRING_LIMIT. */
@@ -8,6 +9,18 @@ export const NODE_MAX_STRING_LENGTH = bufferConstants.MAX_STRING_LENGTH;
 
 /** REA's reserved serialization limit, 1024 code units under Node's ceiling. */
 export const MCP_RESULT_STRING_LIMIT = NODE_MAX_STRING_LENGTH - 1024;
+
+/**
+ * The reserved single-string reply allowance. One MCP text reply is one
+ * JavaScript string, so neither the response budget nor host memory raises
+ * this ceiling; `narrowing` names the step that fits the reply.
+ */
+export const mcpResultStringAllowance = (narrowing: string) =>
+  fixedAllowanceOptions("The MCP response single-string allowance", "capture", {
+    limit: MCP_RESULT_STRING_LIMIT,
+    unit: "code_units",
+    narrowing,
+  });
 
 const RESULT_ENVELOPE_BYTES =
   Buffer.byteLength(

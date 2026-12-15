@@ -1,4 +1,7 @@
-import { BinaryReader } from "../../domain/binaryContainer.js";
+import {
+  BinaryReader,
+  safeUnsignedBinaryNumber,
+} from "../../domain/binaryContainer.js";
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_TOC_COMPRESSED_BYTES,
@@ -19,7 +22,8 @@ const asSafeLength = (
   value: bigint,
   field: string,
 ): Result<number, MacosPkgParseError> => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
+  const length = safeUnsignedBinaryNumber(value);
+  if (length === null)
     return err(
       malformedInput(
         MACOS_PKG_FORMAT,
@@ -27,7 +31,7 @@ const asSafeLength = (
         { field },
       ),
     );
-  return ok(Number(value));
+  return ok(length);
 };
 
 const tocLimitFailure = (

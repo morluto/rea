@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeCertificatesPort } from "../../ports/binaryDiagnostics/PeCertificatesPort.js";
@@ -7,26 +8,21 @@ import {
   inspectPeCertificatesInputSchema,
   peCertificatesSchema,
   type PeCertificates,
+  type InspectPeCertificatesInput,
 } from "../../domain/native/peCertificates.js";
 import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_certificates";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class PeCertificatesService {
-  constructor(readonly provider: PeCertificatesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class PeCertificatesService extends BinaryDiagnosticService<PeCertificatesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectPeCertificatesInputSchema,
@@ -34,9 +30,7 @@ export class PeCertificatesService {
         provider: this.provider,
         invalidOutputMessage:
           "PE certificate provider returned malformed output or changed artifact identity.",
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters.max_entries),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedPeEvidence(
             value,
@@ -54,10 +48,13 @@ export class PeCertificatesService {
   }
 }
 
-const validReport = (report: PeCertificates, maxEntries: number): boolean => {
+const validReport = (
+  report: PeCertificates,
+  { max_entries }: InspectPeCertificatesInput,
+): boolean => {
   const inside = insideArtifact(report.artifact.bytes);
   if (
-    report.coverage.examined_entries > maxEntries ||
+    report.coverage.examined_entries > max_entries ||
     report.coverage.examined_entries !== report.entries.length ||
     report.coverage.certificates !==
       report.entries.reduce(

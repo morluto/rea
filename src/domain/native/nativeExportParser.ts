@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../hexLiteral.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invariantViolation } from "../internalInvariant.js";
 import {
@@ -48,6 +49,7 @@ import {
   DEFAULT_ELF_EXPORT_TABLE_LIMITS,
   readElfDynamicExportTables,
   readElfDynamicExportTablesFromReader,
+  requireElfExportFileRange,
   type ElfExportTableLimits,
   type ElfExportTableSelection,
   type ElfExportTables,
@@ -147,8 +149,6 @@ const createRetention = (budgets: NativeExportBudgets) => {
     },
   };
 };
-
-const hex = (value: bigint | number) => `0x${value.toString(16)}`;
 
 /** A declared table count is the complete need for that table. */
 const rowBudget = (count: number, label: string, rows: number): void => {
@@ -645,34 +645,6 @@ const createSourceReaders = (source: ByteSource) => {
   return { readRange, readPrefix, readStringTable };
 };
 
-const requireElfFileRange = (
-  fileSize: number,
-  offset: bigint,
-  size: bigint,
-  label: string,
-): { readonly offset: number; readonly size: number } => {
-  if (offset < 0n || offset > BigInt(fileSize))
-    throw new BinaryFormatFailure(
-      "malformed",
-      `${label} range is outside the file`,
-      {
-        format: "elf",
-        field: label,
-      },
-    );
-  if (size < 0n || size > BigInt(fileSize) - offset)
-    throw new BinaryFormatFailure(
-      "truncated",
-      `${label} range is outside the file`,
-      {
-        format: "elf",
-        field: label,
-        offset: Number(offset),
-      },
-    );
-  return { offset: Number(offset), size: Number(size) };
-};
-
 type PeExportRead =
   | { readonly kind: "range"; readonly offset: number; readonly length: number }
   | {
@@ -1001,13 +973,13 @@ function* readVersionNamesSteps(
         "unsupported",
         `${label} strings are SHF_COMPRESSED and were not decompressed`,
       );
-    const names = requireElfFileRange(
+    const names = requireElfExportFileRange(
       fileSize,
       strings.offset,
       strings.size,
       `${label} strings`,
     );
-    const table = requireElfFileRange(
+    const table = requireElfExportFileRange(
       fileSize,
       section.offset,
       section.size,
@@ -1341,7 +1313,7 @@ function* readElfSectionExportTableSteps(
       "malformed",
       "ELF dynamic symbol table entry size, length, null entry or string-table link is invalid",
     );
-  const { offset: table, size } = requireElfFileRange(
+  const { offset: table, size } = requireElfExportFileRange(
     fileSize,
     dynsym.offset,
     dynsym.size,
@@ -1349,7 +1321,7 @@ function* readElfSectionExportTableSteps(
   );
   const count = size / width;
   rowBudget(count, "ELF dynamic symbol table", rows);
-  const nameRange = requireElfFileRange(
+  const nameRange = requireElfExportFileRange(
     fileSize,
     strings.offset,
     strings.size,
@@ -1384,7 +1356,7 @@ function* readElfSectionExportTableSteps(
           "malformed",
           `Symbol version table has ${String(versym.size)} bytes for ${String(count)} symbols`,
         );
-      const versymRange = requireElfFileRange(
+      const versymRange = requireElfExportFileRange(
         fileSize,
         versym.offset,
         BigInt(count * 2),

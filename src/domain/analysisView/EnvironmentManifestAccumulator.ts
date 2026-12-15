@@ -22,13 +22,13 @@ import { environmentManifestFields } from "./environmentManifestSchema.js";
 import type { ScenarioResponseBodyRetention } from "./scenarioCaptureRecords.js";
 import { WebNetworkProjectionAccumulator } from "./WebNetworkProjectionAccumulator.js";
 import {
-  compareTools,
   parameterNames,
   pathTemplate,
   toolName,
   toolNameRegistry,
 } from "./environmentManifestNames.js";
 import {
+  countOriginRecord,
   primaryOrigin,
   type OriginStats,
 } from "./environmentManifestOrigin.js";
@@ -358,8 +358,7 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
       ENTRY_BYTES * 2 +
       textBytes(line.path.length) +
       textBytes(line.method.length);
-    const origin = this.#origins.get(line.origin);
-    if (origin === undefined)
+    if (!this.#origins.has(line.origin))
       bytes += ENTRY_BYTES * 2 + textBytes(line.origin.length);
     if (group === undefined) {
       bytes +=
@@ -402,10 +401,7 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
         contentType: mime,
       });
       const jsonLike = isJsonLike(mime);
-      const stats = origin ?? { records: 0, jsonLike: 0 };
-      stats.records += 1;
-      if (jsonLike) stats.jsonLike += 1;
-      this.#origins.set(line.origin, stats);
+      countOriginRecord(this.#origins, line.origin, jsonLike);
       if (group === undefined) {
         group = {
           method: line.method,
@@ -444,11 +440,10 @@ export class EnvironmentManifestAccumulator extends WebNetworkProjectionAccumula
         const names = parameterNames(group.parts);
         return { group, names, template: pathTemplate(group.parts, names) };
       })
-      .sort((left, right) =>
-        compareTools(
-          { template: left.template, method: left.group.method },
-          { template: right.template, method: right.group.method },
-        ),
+      .sort(
+        (left, right) =>
+          compare(left.template, right.template) ||
+          compare(left.group.method, right.group.method),
       )
       .map(({ group, names, template }): Tool => {
         let next = 0;

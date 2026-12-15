@@ -7,11 +7,11 @@ import {
 } from "../xmlDocument.js";
 import {
   createSvdExpansionCharge,
-  readSvdDeviceElement,
+  readSvdPeripherals,
   type SvdParseOptions,
 } from "./firmwareSvdXml.js";
 import { stripSvdLeadingZeros } from "./firmwareMmio.js";
-import { SVD_PARAMETER_BUDGETS } from "./firmwareSvdBudgets.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 export interface SvdRegisterDescriptor {
   readonly name: string | null;
@@ -197,16 +197,9 @@ export const parseSvdPeripheralMap = (
   svdXml: string,
   options?: SvdParseOptions,
 ): Result<ParsedSvdPeripheralMap, SvdPeripheralParseError> => {
-  const maxXmlNodes =
-    options?.maxXmlNodes ??
-    SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value;
-  const maxExpandedChars =
-    options?.maxExpandedChars ??
-    SVD_PARAMETER_BUDGETS.max_svd_expanded_chars.default_value;
-
-  const root = readSvdDeviceElement(svdXml, maxXmlNodes);
-  if (!root.ok) return root;
-  const peripheralsEl = xmlFirstChildNamed(root.value, "peripherals");
+  const parsed = readSvdPeripherals(svdXml, options);
+  if (!parsed.ok) return parsed;
+  const { peripheralsEl, maxExpandedChars } = parsed.value;
   const skipped: string[] = [];
   if (peripheralsEl === undefined) {
     const empty: readonly SvdPeripheralBlock[] = [];
@@ -536,18 +529,11 @@ export const matchSvdAddress = (
     return result;
   };
 
-  let lo = 0;
-  let hi = intervals.length - 1;
-  let candidateIdx = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    if (intervals[mid]!.start <= address) {
-      candidateIdx = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
+  const candidateIdx =
+    partitionPoint(
+      intervals.length,
+      (mid) => intervals[mid]!.start <= address,
+    ) - 1;
   if (candidateIdx < 0) return remember(null);
 
   let spanStart = 0n;

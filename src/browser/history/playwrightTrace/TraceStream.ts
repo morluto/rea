@@ -1,3 +1,5 @@
+import { stringOrNull as text } from "../../../domain/stringOrNull.js";
+import { prefixedCanonicalId } from "../../../domain/canonicalDigest.js";
 import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
 import { getHeapStatistics } from "node:v8";
 import { recordedJsonNumber } from "../../../domain/exactJsonNumber.js";
@@ -32,7 +34,7 @@ import {
   parseCaptureJsonForRetainedTypes,
   type SelectiveCaptureJsonResult,
 } from "../CaptureJson.js";
-import { TraceInventory, traceIdentity } from "./TraceInventory.js";
+import type { TraceInventory } from "./TraceInventory.js";
 import { traceLines, type TraceLineBudget } from "./TraceLines.js";
 import { projectTraceEvent } from "./TraceEventProjection.js";
 
@@ -45,7 +47,6 @@ const RETAINED_TRACE_TYPES: ReadonlySet<string> = new Set([
   "screencast-frame",
 ]);
 
-const text = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) =>
   value instanceof LosslessNumber ? recordedJsonNumber(value.value) : null;
 
@@ -120,7 +121,7 @@ class TraceStreamRead {
   constructor(readonly input: TraceStreamInput) {
     const { member, profileKnown } = input;
     this.stream = {
-      stream_id: traceIdentity("trace_stream", member.member_id),
+      stream_id: prefixedCanonicalId("trace_stream", member.member_id),
       member_id: member.member_id,
       role: member.path.endsWith(".network") ? "network" : "trace",
       version: profileKnown ? 10 : null,
@@ -235,7 +236,10 @@ class TraceStreamRead {
       event = projectTraceEvent(
         raw,
         {
-          event_id: traceIdentity("trace_event", [member.member_id, line.line]),
+          event_id: prefixedCanonicalId("trace_event", [
+            member.member_id,
+            line.line,
+          ]),
           stream_id: this.stream.stream_id,
           ordinal: line.line - 1,
           source: {

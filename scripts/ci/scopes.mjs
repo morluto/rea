@@ -1,7 +1,28 @@
-// These boundaries require native Windows launch verification even where
-// broad process ownership would otherwise suppress host fanout on the fast tier.
-export const WINDOWS_EXECUTABLE_SELECTION_INPUTS = [
-  "src/process/WindowsExecutable*.ts",
+// These owners dispatch to native process controls. Select the hosts before
+// the fast tier narrows shared paths to a single owner. Keep these in earlyInputs
+// so a host check does not compete with a named provider lane.
+const NATIVE_PROCESS_INPUTS = [
+  "src/platform/HostPlatform.ts",
+  "src/process/OwnedCommand.ts",
+  "src/process/ProviderProcess.ts",
+  "src/process/ProcessOwnership.ts",
+  "src/process/ProcessOwnershipObservation.ts",
+  "src/providers/ownedProcessAvailability.ts",
+  "src/process/capture/ProcessCaptureCapability.ts",
+];
+const DARWIN_PROCESS_INPUTS = [
+  ...NATIVE_PROCESS_INPUTS,
+  "src/process/Darwin*.ts",
+  "src/process/packagedDarwinHelper.ts",
+  "src/process/ProcessRunTokenObservations.ts",
+  "src/process/capture/ProcessCaptureLifecycle.ts",
+  "src/process/capture/ProcessHarness.ts",
+];
+const WINDOWS_PROCESS_INPUTS = [
+  ...NATIVE_PROCESS_INPUTS,
+  "src/process/Windows*.ts",
+  "src/process/JavaScriptWorkerMemoryLimit.ts",
+  "src/process/PrivateRuntimeRoot.ts",
   "src/adb/AdbConfiguration.ts",
   "src/apktool/ApktoolConfiguration.ts",
   "src/application/UpdateCommandRunner.ts",
@@ -19,6 +40,27 @@ export const SHARED_BOUNDARY =
 const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
   "scripts/ci/require-provider-tests.mjs",
+  "scripts/lib/capture-verifier-address-space.mjs",
+];
+// Process owners that the real Rizin gates or their helpers import. They sit
+// on the shared process boundary, which several lanes name, so they select the
+// Rizin lane early rather than through single-owner path evidence.
+const RIZIN_SHARED_INPUTS = [
+  "src/process/ownedDebuggerSession.ts",
+  "src/process/ProviderProcess.ts",
+];
+const GHIDRA_ARM_INPUTS = [
+  "scripts/verify-real-ghidra-arm.mjs",
+  "scripts/lib/arm-objcopy.*",
+  "tests/conformance/ghidra/arm-*",
+  "tests/conformance/c/arm.c",
+  "src/application/ArmElfAttributes.ts",
+  "src/application/ElfDeclarationReader.ts",
+  "src/application/BinaryTargetExecutableProbes.ts",
+  "src/domain/elfDeclaredRanges.ts",
+  "src/domain/elfSectionHeader.ts",
+  "src/ghidra/GhidraArmProfile.ts",
+  "src/ghidra/GhidraProcessorAdmission.ts",
 ];
 const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "scripts/verify-real-ghidra-project-coverage.mjs",
@@ -143,6 +185,7 @@ const PATH_SCOPES = {
     "tests/support/reverseEngineering*.ts",
     "tests/support/ownedRizinCommandEvidenceTests.ts",
     "tests/support/reverseDebuggerMcpTestHelpers.ts",
+    "tests/support/requiredRizin.ts",
     "tests/processOwnershipRunner.ts",
     "tests/composition/reverseEngineering*.test.ts",
     "vitest.reverse-tools.config.ts",
@@ -167,6 +210,9 @@ const PATH_SCOPES = {
     "src/domain/gbaRomHeader*.ts",
     "src/artifacts/NdsRomArtifactReader*.ts",
     "src/domain/ndsRom*.ts",
+    "src/artifacts/LuaBytecodeArtifactReader*.ts",
+    "src/domain/luaBytecode*.ts",
+    "docs/guides/artifacts/lua-bytecode.md",
     "src/artifacts/Image4ArtifactReader*.ts",
     "src/domain/apple/image4*.ts",
     "docs/guides/apple/image4-containers.md",
@@ -208,6 +254,9 @@ const PATH_SCOPES = {
     "src/domain/n64Rom*.ts",
     "src/artifacts/PsxExeArtifactReader*.ts",
     "src/domain/psxExe*.ts",
+    "src/artifacts/RomfsArtifactReader*.ts",
+    "src/domain/firmware/romfs*.ts",
+    "docs/guides/firmware/romfs-images.md",
     "src/hopper/BridgeLauncher.ts",
     "src/hopper/HopperErrors.ts",
     "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",
@@ -260,7 +309,8 @@ const PATH_SCOPES = {
   ],
   // Four-host installed-package matrix and the Windows curated lane.
   package: [
-    ...WINDOWS_EXECUTABLE_SELECTION_INPUTS,
+    "src/application/DoctorDiagnostics.ts",
+    "src/ghidra/GhidraNativePlatform.ts",
     // Selected-file spelling requires the real Windows identity workflow.
     "src/application/binaryDiagnostics/ByteEntropyService.ts",
     "tests/acceptance/byteEntropyWindowsIdentity.test.ts",
@@ -309,7 +359,11 @@ const PATH_SCOPES = {
     "scripts/run-exclusive-command.mjs",
     "tests/process-global/runnerCancellation.test.ts",
     "tests/process-global/windowsOwnedCommand.test.ts",
+    "tests/process-global/portableCommand.test.ts",
+    "tests/boundary/cli/portableLauncherTrace.test.ts",
+    "tests/process-global/portableInventory.test.ts",
     "tests/process-global/curatedWindowsLane.test.ts",
+    "tests/acceptance/windowsProcessModulePathsCli.test.ts",
     "src/desktop/AgentEnvBridgeSources.ts",
     "src/ghidra/GhidraBridgeSources.ts",
     "native/windows/**",
@@ -322,6 +376,10 @@ const PATH_SCOPES = {
     "scripts/verify-package-*",
     "scripts/verify-packed-bridge.*",
     "scripts/verify-windows-*.mjs",
+    "scripts/package-portable-windows.mjs",
+    "scripts/verify-portable-windows.mjs",
+    "scripts/lib/portable-*",
+    "docs/getting-started/portable-windows.md",
     ".github/actions/windows-cross-compiler/action.{yml,yaml}",
     UBUNTU_ARCHIVE_ACTION,
     ".github/actions/host-apt-packages/action.{yml,yaml}",
@@ -405,6 +463,7 @@ const PATH_SCOPES = {
     "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
     "tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts",
     "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
+    "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
     "tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts",
     "src/windows/WindowsNativeLoader.test.ts",
     "src/windows/WindowsOwnedProcess.test.ts",
@@ -413,7 +472,6 @@ const PATH_SCOPES = {
     "src/process/ProcessOwnership.part2.test.ts",
     "src/process/ProcessOwnership.part3.test.ts",
     "src/process/ProcessOwnership.validation.test.ts",
-    "src/process/WindowsBatchCommand.test.ts",
     "src/application/Update.test.ts",
     "tests/process-global/updateMaintenance.test.ts",
     "tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts",
@@ -477,12 +535,14 @@ const PATH_SCOPES = {
     "scripts/verify-real-browser.mjs",
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
+    "scripts/verify-screenshot-regions.mjs",
     "scripts/verify-browser-scripts.mjs",
     "scripts/verify-browser-modules.mjs",
     "scripts/verify-browser-dom-destinations.mjs",
     "scripts/lib/browser-*.mjs",
     "scripts/fixtures/browser-network-site.mjs",
     "scripts/fixtures/browser-request-site.mjs",
+    "scripts/fixtures/visual-coding-page.html",
     "scripts/fixtures/browser-script-site.mjs",
     "scripts/fixtures/browser-module-site.mjs",
     "scripts/fixtures/browser-verifier-site.mjs",
@@ -491,8 +551,11 @@ const PATH_SCOPES = {
     "src/domain/browser*.ts",
     "src/domain/webCaptureDiffSchemas.ts",
     "src/domain/webScreenshot.ts",
+    "src/domain/pngVisualDiff*.ts",
+    "src/domain/screenshotRegion*.ts",
     "src/domain/webScript*.ts",
     "src/domain/webModule*.ts",
+    "src/domain/environment/**",
     "src/domain/analysisView/environment*.ts",
     "src/domain/analysisView/{EnvironmentManifest*,EnvironmentState*}.ts",
     "src/domain/analysisView/{scenarioCaptureRecords,recordedResponseBody,recordedExchangeBody,recordedMediaType,webNetworkRouteTemplates,WebNetworkProjectionAccumulator}.ts",
@@ -512,6 +575,9 @@ const PATH_SCOPES = {
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
     "src/cli/browserScenarioCommands.ts",
+    "src/application/BrowserEvidence.ts",
+    "src/contracts/browserToolContracts.ts",
+    "src/cli/browserAdvancedCommands.ts",
     "src/cli/environmentCommands.ts",
     "src/cli.ts",
     "src/contracts/cliCommandNames.ts",
@@ -740,6 +806,7 @@ const PATH_SCOPES = {
     "src/server/http/**",
     "src/{cli,contracts/cliCommandNames,cli/environmentCommands}.ts",
     "src/config/{environmentName,mcpHttpEndpoint}.ts",
+    "src/domain/environment/**",
     "src/domain/analysisView/{environmentManifest*,EnvironmentManifest*,environmentState*,EnvironmentState*,recordedResponseBody,scenarioCaptureRecords,WebNetworkProjectionAccumulator,analysisViewDataAdmission}.ts",
     "src/process/{OwnedCommand,ProviderProcess,PrivateRuntimeRoot}.ts",
     "src/process/ProcessOwnership*.ts",
@@ -753,16 +820,19 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    ...GHIDRA_ARM_INPUTS,
     ...GHIDRA_PROJECT_COVERAGE_INPUTS,
     "bridge/ghidra/**",
     "src/ghidra/GhidraBridgeSources.ts",
     "src/ghidra/GhidraJavaProperties.ts",
     "src/ghidra/GhidraReleasePolicy.ts",
     "scripts/verify-ghidra-bridge-sources.mjs",
+    "scripts/verify-real-ghidra-xtensa.mjs",
     "scripts/verify-ghidra-prototype-conflicts.mjs",
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
     "tests/conformance/ghidra/ReaDecodeProbe.java",
+    "tests/conformance/ghidra/ReaParameterListProbe.java",
     "scripts/verify-ghidra-loader-relocation.mjs",
     "tests/conformance/ghidra/ReaLoaderRelocationProbe.java",
     "tests/conformance/ghidra/loader-relocation*.c",
@@ -783,6 +853,28 @@ const PATH_SCOPES = {
     "src/server/createServer.ts",
     "scripts/verify-go-binary.mjs",
     "scripts/lib/mcp-verifier-results.mjs",
+  ],
+  rizin_provider: [
+    ".github/workflows/real-rizin.yml",
+    "src/rizin/**",
+    "src/domain/reverseEngineering.ts",
+    "src/cli/reverseEngineeringCommands.ts",
+    "src/contracts/reverseEngineeringToolContracts.ts",
+    "src/contracts/rizinDebugToolContracts.ts",
+    "src/domain/evidence.ts",
+    ...RIZIN_SHARED_INPUTS,
+    // The gates in real-rizin.yml and every file they import directly;
+    // ciChangeScope.test.ts reads those imports and fails on one not listed.
+    "tests/boundary/providers/RizinDecoderInputs.test.ts",
+    "tests/boundary/providers/RizinInferiorTty.test.ts",
+    "tests/boundary/providers/RizinTestInferiorTty.ts",
+    "tests/boundary/providers/RizinDebugSessionCoverage.fixtures.ts",
+    "tests/support/requiredRizin.ts",
+    "tests/support/reverseDebuggerMcpTestHelpers.ts",
+    "tests/support/process/observePosixProcess.ts",
+    "tests/support/process/pidFile.ts",
+    "tests/fixtures/mcpToolError.ts",
+    "tests/fixtures/temporaryDirectory.ts",
   ],
   android_metadata: [
     ".github/workflows/real-android-metadata.yml",
@@ -834,8 +926,12 @@ export const CI_LANES = {
   runtime: sameJobs([], ["windows-native-build", "package-e2e"]),
   package: sameJobs(PATH_SCOPES.package, ["windows-curated"], {
     testInputs: true,
+    earlyInputs: WINDOWS_PROCESS_INPUTS,
   }),
-  apple: sameJobs(PATH_SCOPES.apple, ["apple-artifacts"], { testInputs: true }),
+  apple: sameJobs(PATH_SCOPES.apple, ["apple-artifacts"], {
+    testInputs: true,
+    earlyInputs: DARWIN_PROCESS_INPUTS,
+  }),
   fixtures: sameJobs([], ["conformance-fixtures"]),
   readiness: sameJobs(PATH_SCOPES.readiness, ["reconstruction-readiness"]),
   docs: sameJobs([], ["docs"]),
@@ -876,9 +972,13 @@ export const CI_LANES = {
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"]),
   nativeaot: sameJobs(PATH_SCOPES.nativeaot, ["nativeaot"]),
   ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"], {
-    earlyInputs: GHIDRA_PROJECT_COVERAGE_INPUTS,
+    earlyInputs: [...GHIDRA_PROJECT_COVERAGE_INPUTS, ...GHIDRA_ARM_INPUTS],
   }),
   go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"]),
+  rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {
+    testInputs: true,
+    earlyInputs: RIZIN_SHARED_INPUTS,
+  }),
   android_metadata: sameJobs(
     PATH_SCOPES.android_metadata,
     ["android_metadata"],
@@ -928,4 +1028,8 @@ export const MANUAL_VERIFIERS = [
 
 // The OpenCode verifier also runs in the pull-request registration workflow.
 // Keep edits to it out of the manual-only verifier path.
-export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];
+export const AUTOMATIC_VERIFIERS = [
+  "scripts/verify-opencode-client.mjs",
+  "scripts/verify-real-ghidra-arm.mjs",
+  "scripts/verify-real-ghidra-xtensa.mjs",
+];

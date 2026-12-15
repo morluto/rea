@@ -84,7 +84,17 @@ export const executeManagedNativeBoundaries = (
     rawInput,
     managedNativeVerificationRequestSchema,
     lookup,
-    options,
+    {
+      ...options,
+      // Summary receipts are inspect_analysis_view Evidence; resolve each to
+      // the parent producer this verification authenticates.
+      completeProducers: [
+        "inspect_managed_native_boundaries",
+        "inspect_macho",
+        "inspect_native_exports",
+        "analyze_function",
+      ],
+    },
   );
   if (!request.ok) return request;
   const source = readManagedNativeVerificationSource(request.value.input);

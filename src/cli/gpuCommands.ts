@@ -4,15 +4,11 @@ import { createGpuCodeObjectsService } from "../composition/gpu.js";
 import { GPU_TOOL_CONTRACTS } from "../contracts/gpu/gpuToolContracts.js";
 import { contractNamed, pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { deliverWithService } from "./contractCommandRunners.js";
+import { deliverCompleteWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
 /** One-shot summaries export the same complete observations used by MCP retained pages. */
 export const registerGpuCommands = (cli: CliInstance, logger: Logger): void => {
-  const deliver = deliverWithService(
-    createGpuCodeObjectsService,
-    "gpu-code-objects",
-  );
   registerContractCommand(
     cli,
     logger,
@@ -40,7 +36,7 @@ export const registerGpuCommands = (cli: CliInstance, logger: Logger): void => {
         expected_sha256: {
           name: "expected_sha256",
           description:
-            "Inventory SHA-256 as 64 lowercase hex digits; required with --object_ids",
+            "Inventory SHA-256 as 64 lowercase hex digits; required with --object-ids",
         },
         object_ids: {
           name: "object_ids",
@@ -87,8 +83,6 @@ export const registerGpuCommands = (cli: CliInstance, logger: Logger): void => {
         },
       },
     },
-    // The CLI delivers the summary itself, so the service returns complete
-    // Evidence; the contract's own default would retain a summary instead.
-    (input, context) => deliver({ ...input, detail: "complete" }, context),
+    deliverCompleteWithService(createGpuCodeObjectsService, "gpu-code-objects"),
   );
 };

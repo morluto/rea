@@ -4,7 +4,7 @@ import { APK_SIGNATURE_PROVIDER_IDENTITY } from "../apkSignature/ApkSignatureRel
 import { apkSignatureModule } from "../composition/apkSignature.js";
 import { pathWithEvidence } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import { deliverWithService } from "./contractCommandRunners.js";
+import { deliverCompleteWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
 /** CLI shares selected delivery and complete-Evidence publication with other artifact tools. */
@@ -13,10 +13,6 @@ export const registerApkSignatureCommands = (
   logger: Logger,
   environment: Readonly<NodeJS.ProcessEnv>,
 ): void => {
-  const deliver = deliverWithService(
-    () => apkSignatureModule.create(environment),
-    APK_SIGNATURE_PROVIDER_IDENTITY.id,
-  );
   registerContractCommand(
     cli,
     logger,
@@ -37,8 +33,9 @@ export const registerApkSignatureCommands = (
         },
       },
     },
-    // The CLI delivers the summary itself, so the service returns complete
-    // Evidence; the contract's own default would retain a summary instead.
-    (input, context) => deliver({ ...input, detail: "complete" }, context),
+    deliverCompleteWithService(
+      () => apkSignatureModule.create(environment),
+      APK_SIGNATURE_PROVIDER_IDENTITY.id,
+    ),
   );
 };

@@ -1,10 +1,12 @@
 import { expect, it } from "vitest";
 
 import { analysisSettingDefinition } from "../domain/analysisSettingDefinitions.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { runWithAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
 import { GHIDRA_OPERATIONS } from "../ghidra/GhidraProviderMetadata.js";
 import { HOPPER_OPERATIONS } from "../hopper/HopperProviderMetadata.js";
 import {
+  bridgeReplyOversizeError,
   BRIDGE_MAX_REPLY_BYTES_SETTING,
   DEFAULT_BRIDGE_MAX_REPLY,
 } from "./bridgeMaxReplyBytes.js";
@@ -55,3 +57,35 @@ it("rejects a launch seed below the floor when the ceiling is read", () => {
     ConfigurationError,
   );
 });
+
+it.each(["Ghidra", "Hopper"] as const)(
+  "preserves %s reply recovery after the connection is discarded",
+  (peer) => {
+    const ceiling = 2_097_152;
+    const refusal = bridgeReplyOversizeError(
+      peer,
+      { maximumBytes: ceiling, source: "runtime" },
+      ceiling + 1,
+    );
+    const continuing = projectAnalysisError(refusal);
+    expect(continuing.details).toMatchObject({
+      limit: { setting: "bridge.max_reply_bytes", effective_value: ceiling },
+      reported_limits: {
+        max_reply_bytes: ceiling,
+        observed_bytes: ceiling + 1,
+      },
+    });
+    expect(continuing.remediation.action).toContain("update_analysis_settings");
+    expect(continuing.remediation.action).toContain("Request a smaller page");
+    expect(continuing.remediation.action).toContain(
+      "Start a new provider session",
+    );
+    const invocation = projectAnalysisError(refusal, "invocation");
+    expect(invocation.remediation.action).toContain(
+      "REA_BRIDGE_MAX_REPLY_BYTES",
+    );
+    expect(invocation.remediation.action).toContain(
+      "Start a new provider session",
+    );
+  },
+);

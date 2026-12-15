@@ -1,9 +1,12 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import { parseOffsetDateTimeInstant } from "../offsetDateTime.js";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import type { StateRecordFacts } from "./environmentStateRules.js";
+
 import { creationLimit } from "./environmentStateWriteLinks.js";
 
 const record = (
