@@ -469,7 +469,7 @@
     "@vitest/coverage-v8": "5.1.2",
     "husky": "9.1.7",
     "jscpd": "5.4.3",
-    "knip": "6.53.0",
+    "knip": "6.50.0",
     "lint-staged": "17.7.0",
     "markdown-it": "15.0.3",
     "oxfmt": "0.82.0",
