@@ -174,6 +174,45 @@ const trustPiProject = async (home: string, projectDir: string) => {
 };
 
 describe("Pi registration semantics", () => {
+  it.each([false, true])(
+    "preserves an explicit enabled setting (%s) and reports how to enable a disabled server",
+    async (enabled) => {
+      const { home, client } = await piClient();
+      await writeFile(
+        client.configPath,
+        JSON.stringify({
+          mcpServers: {
+            rea: { ...piLauncherEntry(command), enabled, timeout: 45 },
+          },
+        }),
+      );
+
+      const environment = { REA_GHIDRA_STARTUP_TIMEOUT_MS: "17000" };
+      expect(
+        await configureClientConfiguration(client, environment, command),
+      ).toMatchObject({ status: "configured" });
+      const saved = await readFile(client.configPath, "utf8");
+      expect(JSON.parse(saved).mcpServers.rea).toMatchObject({
+        enabled,
+        timeout: 45,
+        env: environment,
+      });
+      expect(
+        await configureClientConfiguration(client, environment, command),
+      ).toEqual({ status: "unchanged" });
+      expect(await readFile(client.configPath, "utf8")).toBe(saved);
+
+      const status = (await readStatusesWithEmptyEnvironment(home)).find(
+        ({ client: name }) => name === "pi",
+      );
+      if (!enabled)
+        expect(status).toMatchObject({
+          state: "stale",
+          remediation: "Open /mcp in Pi and enable the REA server.",
+        });
+    },
+  );
+
   it("preserves unrelated content and OMP-only lists during setup, repeat, and uninstall", async () => {
     const { home, client } = await piClient();
     // Pi loads mcp.json with strict JSON, so the retained unrelated settings

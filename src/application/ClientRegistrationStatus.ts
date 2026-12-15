@@ -79,7 +79,7 @@ import {
   clientRegistrationOwnership,
   parseClientRegistrationPolicy,
   clientRegistrationOwnershipRemediation,
-  setupPreservesDisabledActivation,
+  setupPreservedActivation,
   type ClientRegistration,
 } from "./ClientRegistration.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
@@ -643,15 +643,17 @@ export const readClientRegistrationInspections = async (
       const packageVersionDrift =
         packageVersion !== undefined &&
         packageVersion !== PRODUCT_IDENTITY.packageVersion;
-      // Only a target whose setup preserves the flag is a manual conflict; a
-      // native row (for example ZCode's own storage) is repaired by setup.
-      const sharedDisabledConflict =
-        activation === "disabled" &&
-        registration.enable === false &&
-        setupPreservesDisabledActivation(
-          effectiveClient,
-          effectiveClient.format,
-        );
+      const preservedActivation =
+        activation === "disabled"
+          ? setupPreservedActivation(
+              effectiveClient,
+              effectiveClient.format,
+              registration,
+            )
+          : undefined;
+      const sharedDisabledConflict = preservedActivation?.key === "enable";
+      const piDisabledConflict =
+        preservedActivation?.key === "enabled" && scope !== "project";
       const timeoutInputs =
         registrationEnvironment?.ok === true
           ? registrationEnvironment.value.timeoutInputs
@@ -753,6 +755,9 @@ export const readClientRegistrationInspections = async (
               : undefined) ??
           (sharedDisabledConflict
             ? sharedDisabledActivationRemediation()
+            : undefined) ??
+          (piDisabledConflict
+            ? "Open /mcp in Pi and enable the REA server."
             : undefined) ??
           (transientPaths.length > 0 && effectiveIdentity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
