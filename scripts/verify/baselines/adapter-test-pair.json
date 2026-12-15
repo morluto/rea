@@ -30,7 +30,6 @@
   "tests/acceptance/kernelBuildConfigCli.test.ts + tests/boundary/mcp/kernelBuildConfigMcp.test.ts": 1,
   "tests/acceptance/kernelModuleCli.test.ts + tests/boundary/mcp/kernelModuleMcp.test.ts": 1,
   "tests/acceptance/machoFunctionStartsCli.test.ts + tests/boundary/mcp/machoFunctionStartsMcp.test.ts": 1,
-  "tests/acceptance/macosPkgCli.test.ts + tests/boundary/mcp/macosPkgMcp.test.ts": 1,
   "tests/acceptance/managedFeatureInventoryCli.test.ts + tests/boundary/mcp/managedFeatureInventoryMcp.test.ts": 1,
   "tests/acceptance/mavenGradleMetadataCli.test.ts + tests/boundary/mcp/mavenGradleMetadataMcp.test.ts": 1,
   "tests/acceptance/nativeInitializersCli.test.ts + tests/boundary/mcp/nativeInitializersMcp.test.ts": 1,

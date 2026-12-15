@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -110,10 +111,15 @@ export class KunaSingleFunctionCache {
         if (this.#runs.get(address) === shared) this.#runs.delete(address);
         shared.controller.abort(signal?.reason);
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      const listener =
+        signal === undefined ? undefined : addAbortListener(signal, onAbort);
       void shared.outcome.then((outcome) => {
-        signal?.removeEventListener("abort", onAbort);
+        listener?.[Symbol.dispose]();
         if (waiting) leave();
+        else if (outcome !== KUNA_EXPORT_READY && outcome.ok && signal) {
+          resolve(err(cancelledBy(operation, signal)));
+          return;
+        }
         resolve(outcome);
       });
     });

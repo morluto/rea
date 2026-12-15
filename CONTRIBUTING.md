@@ -338,8 +338,10 @@ build.
 
 Follow the [Windows native build guide](native/windows/README.md#build) before
 running those workflows from source. The artifact build requires Linux,
-MinGW-w64, and `tar`; the build script does not run on Windows. See that guide
-for the build and artifact-verification commands and the separate real Windows
+MinGW-w64, and `tar`. If the matching published addon supports the operations
+you need, you can
+[restore the verified artifact](native/windows/README.md#restore-the-artifact-in-a-source-checkout)
+from npm. See that guide for artifact verification and the separate real Windows
 verification prerequisites. Keep the generated addon and manifest uncommitted.
 
 The general source suite (`npm run test:fast`, `npm run test:changed`, and
