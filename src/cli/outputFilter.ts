@@ -76,7 +76,7 @@ const parsePath = (
     // fraction (".5" and "1." stay decimal). Surrounding whitespace stays allowed, as does an empty start
     // bound (zero); the doubled-opener legacy path keeps its NaN bound.
     const decimalBound = (value: string): number | undefined =>
-      /^-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/u.test(value.trim())
+      /^-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/u.test(value.trim())
         ? Number(value.trim())
         : undefined;
     const start = rawStart.trim() === "" ? 0 : decimalBound(rawStart);
