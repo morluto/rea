@@ -2869,6 +2869,7 @@
 * **baml:** state that undecoded serializer values make coverage partial ([3eaf725](https://github.com/morluto/rea/commit/3eaf7251bbd0ed48f30d12feb6e58865d0b07daa))
 * **captures:** describe protobuf page budget ([#15280](https://github.com/morluto/rea/issues/15280)) ([4b8019e](https://github.com/morluto/rea/commit/4b8019ec4c50772b5f5db32337d2dcc3484ef941))
 * **captures:** describe qlog page budget ([#15290](https://github.com/morluto/rea/issues/15290)) ([326b3d6](https://github.com/morluto/rea/commit/326b3d664388f05e0831f22830a12526b937a41f))
+* cite the currently pinned client SDK and Playwright versions ([#19716](https://github.com/morluto/rea/issues/19716)) ([e077fb1](https://github.com/morluto/rea/commit/e077fb172752daca7e0e0a8f94d9374b7b9f2e24))
 * clarify analyzer lifecycle and format boundaries ([#19373](https://github.com/morluto/rea/issues/19373)) ([dd34bdd](https://github.com/morluto/rea/commit/dd34bdd6039a9e4a5d5ea5ed941207ecbd0da528))
 * **clients:** state client tool-count limits and how to narrow REA's catalog ([#15446](https://github.com/morluto/rea/issues/15446)) ([1a85e2f](https://github.com/morluto/rea/commit/1a85e2f4f5d61c68a93fa696fda2bc8ad1d147a2))
 * **cli:** include Evidence output in artifact summary examples ([#15697](https://github.com/morluto/rea/issues/15697)) ([f7439f8](https://github.com/morluto/rea/commit/f7439f845579ffccc3c9884bd8d3c3e14e5146e6))
