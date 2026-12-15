@@ -14,7 +14,9 @@ and its original receipt JSON remain documentation, checked by the report produc
 ## Developer commands
 
 Use source feedback while editing, explicit boundary checks for the changed
-behavior, and complete CI evidence before merging.
+behavior, and complete CI evidence before merging. To diagnose a stalled run,
+check [worker and subprocess limits](#worker-and-subprocess-limits) and
+[test deadlines and waits](#test-deadlines-and-waits).
 
 On Windows, PowerShell may resolve `npm` to `npm.ps1` and refuse to load it
 when script execution is restricted. If the error names `npm.ps1`, use the
@@ -287,7 +289,7 @@ The standalone test-discovery check runs in `check:ci:deep`.
 
 Vitest projects use up to two workers, bounded by host parallelism. GitHub
 Actions jobs own their runner and use up to four; see
-[test deadlines](#developer-commands) for how deadlines scale there.
+[test deadlines](#test-deadlines-and-waits) for how deadlines scale there.
 `process-boundary` runs later with serial files because process-tree sampling
 shares host resources. Acceptance and process-global cases use isolated forks
 without serial scheduling. Pure domain/service, composition, conformance,
@@ -405,6 +407,8 @@ Anthropic and OpenAI function-calling root. OpenAI strict mode (`strict: true`)
 is not covered: it requires every property to be required, which REA's
 optional inputs do not meet, and REA does not claim strict-mode support.
 
+### Worker and subprocess limits
+
 The reused CLI boundary workers cap V8 old space at 512 MiB, with or without
 coverage. Ordinary CI also exhausted the former 384 MiB budget after earlier
 files loaded the shared source/contract graph, while later command registration
@@ -434,33 +438,6 @@ work from fixture generation, schema compilation, subprocess startup and cleanup
 Choose elapsed, CPU and process-family memory limits before the run; a worker
 count or test timeout alone does not enforce those limits.
 
-A test deadline turns a hang into a named failure; it is not a performance
-assertion. `vitest.config.ts` applies the deadlines in
-`tests/support/testDeadlines.ts` per project: 30 seconds for source projects
-and 120 seconds for built projects, with hooks sharing their project's
-deadline. Coverage doubles every deadline, and so does hosted CI, where
-CPU-bound cases share every core with other workers and their subprocesses.
-Do not pass a per-test timeout to fit a slow host. A child run through a
-test process registry (`processTest`, `cli.run`, or `createTestProcessRegistry`)
-gets the running test's remaining deadline less a reporting reserve, so a hung
-child fails with its captured output. Pass `timeoutMs` only when the child's deadline is itself under test. Tag a bounded workload that needs longer with
-`{ tags: ["long-running"] }`, or a whole file with
-`// @module-tag long-running`. Assert elapsed time explicitly when speed is the
-behavior under test. Derive an explicit deadline only when a test must outlive
-an operation deadline whose diagnostics it checks.
-
-Waits follow the same policy; Vitest's one-second `expect.poll` and
-`vi.waitFor` defaults assume a host's speed. A wait may take as long as its
-test may run, less the reporting reserve: projects configure `expect.poll`
-that way, and `waitFor` from `tests/support/testWait.ts` replaces `vi.waitFor`.
-Fixture waits such as `awaitAcknowledgement` default to the same deadline.
-`expect.poll` keeps its project's budget in a `long-running` test, while
-`waitFor` follows the deadline the tag applies.
-`rea/project-wait-deadline` rejects `vi.waitFor` and explicit poll timeouts. When promptness is the behavior under test, such as
-cancellation that must preempt a slower production deadline, a wait timeout is
-not its oracle: order the condition before releasing the gate that would
-otherwise satisfy it, or compare elapsed time with the deadline it must beat.
-
 Keep capacity fixtures intact when diagnosing a test failure. For byte equality
 of large buffers, use `Buffer.equals` or `Buffer.compare`; a generic structural
 diff can allocate far more than the production operation.
@@ -471,6 +448,45 @@ sessions when lifecycle or concurrency is the behavior under test. Compare the
 same completed workload before and after, report cache state and measurement
 limits, and record interrupted runs separately from passes. Increasing a timeout
 does not explain a CPU regression.
+
+### Test deadlines and waits
+
+First identify what timed out. `vitest.config.ts` uses the base deadlines in
+`tests/support/testDeadlines.ts`. Tests and hooks get 30 seconds in source
+projects and 120 seconds in built projects. Coverage and GitHub Actions
+(`GITHUB_ACTIONS=true`) each double the deadlines. Both together multiply
+them by four.
+
+For a bounded workload that needs longer, use `{ tags: ["long-running"] }`
+on a test or suite, or `// @module-tag long-running` for a file. Tagged tests
+get 300 seconds before scaling. Do not add per-test timeouts to fit a slow
+host. Derive an explicit deadline only when a test must outlive an operation
+whose timeout diagnostics it checks.
+
+Waits and child processes reserve 10% of the deadline or 5 seconds, whichever
+is greater, to report a failure. Consider a local source test tagged
+`long-running` with coverage off.
+
+- `expect.poll` uses the project deadline, giving it 25 seconds.
+- `waitFor` from `tests/support/testWait.ts` uses the tagged test's deadline,
+  giving it 270 seconds. Fixture waits such as `awaitAcknowledgement` use the
+  same default. Outside a running test, the helper uses the unscaled source
+  deadline, giving it 25 seconds after the reserve.
+- `processes.run` in `processTest` gives a child 270 seconds minus time
+  already spent in the test, with a minimum of 1 second. The registry
+  reports a timeout with the child's captured output. This also applies
+  when `cli.run` starts a fresh child. Pass `timeoutMs` only when testing
+  the child's own deadline.
+
+A wait started late can outlast the test. Use the project's `waitFor` helper
+instead of `vi.waitFor`. The `rea/project-wait-deadline` rule rejects
+`vi.waitFor` and explicit poll timeouts.
+
+Deadlines detect hangs. To test prompt cancellation, require it to finish
+before releasing the gate that would otherwise let the operation complete.
+When speed itself matters, assert elapsed time against the required limit.
+
+### Build locks, compile caches and shared processes
 
 Build/documentation writers hold checkout-local output locks. Tests do not
 hold a broad command lock; `check:pr` finishes tests before document validation.
