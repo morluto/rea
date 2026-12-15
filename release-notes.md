@@ -582,6 +582,7 @@
 * **nuget:** read developmentDependency from package metadata ([#19155](https://github.com/morluto/rea/issues/19155)) ([23a2fbe](https://github.com/morluto/rea/commit/23a2fbe144b724ac258093e3da1b084f071e9cc2))
 * **nuget:** skip folder lookup for files at the package root ([#19240](https://github.com/morluto/rea/issues/19240)) ([09ce004](https://github.com/morluto/rea/commit/09ce004d068cb693263a86405ce9cdc354352f16))
 * **nvs:** explain when max_entries caps output ([#19405](https://github.com/morluto/rea/issues/19405)) ([6536227](https://github.com/morluto/rea/commit/65362279a8ec730bff8c77e82a19610c1bd2fb37))
+* **objc:** point class-label refusals to available dispatch metadata ([#19725](https://github.com/morluto/rea/issues/19725)) ([0bf5533](https://github.com/morluto/rea/commit/0bf5533bb2de957e7bd2f11b09c57bc01c34c328))
 * **oci:** keep unobserved directory identity unknown ([#15164](https://github.com/morluto/rea/issues/15164)) ([e98a1e6](https://github.com/morluto/rea/commit/e98a1e66ef231743144911e4dfd136bd7ad65f3f))
 * **oci:** recognize Docker foreign layers ([#15676](https://github.com/morluto/rea/issues/15676)) ([abada9b](https://github.com/morluto/rea/commit/abada9bc76d4fef2bdb9ca90d2ad203b861bc22f))
 * **ogg:** accept compatible OpusHead minor versions ([#16009](https://github.com/morluto/rea/issues/16009)) ([2a96f92](https://github.com/morluto/rea/commit/2a96f92293bb0916c994bf0a24a44686419cbae2))
