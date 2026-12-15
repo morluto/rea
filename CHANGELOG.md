@@ -52,6 +52,8 @@
 
 ### Fixes
 
+- Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
+
 - Preserve captured binary stdout when a producer reuses its write buffer. [#19462](https://github.com/morluto/rea/pull/19462). Thanks @ShuaixinHuang.
 
 - Derive Windows shortcut target extensions with the recorded path's Win32 or verbatim namespace, preserving opaque ANSI path evidence and uncertainty for ambiguous drive/URI spellings. [#10280](https://github.com/morluto/rea/pull/10280). Thanks @XiaoBinGan.
@@ -72,6 +74,8 @@
 
 - Keep the web-bundle coordinator free of the JavaScript parser while preserving SDK endpoint analysis in its worker.
 
+- Release timed-out MCP HTTP drain attempts while keeping unfinished requests tracked for the next drain. [#19620](https://github.com/morluto/rea/pull/19620). Thanks @ShuaixinHuang.
+
 - Keep HTTP server startup cancellation working when another abort listener stops propagation and dispose the startup abort listener after startup completes or fails. [#19505](https://github.com/morluto/rea/pull/19505). Thanks @xu91102.
 
 - Reuse verified output directories without repeated filesystem setup while preserving identity and collision checks. [#19367](https://github.com/morluto/rea/pull/19367). Thanks @Plyxen and @kanchanbishtt.
@@ -91,6 +95,8 @@
 - Release interruption waiters after each completed or rejected filesystem step. [#19490](https://github.com/morluto/rea/pull/19490). Thanks @ShuaixinHuang01.
 
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
+
+- Reject invalid provider polling delays before starting a Node.js timer. [#19615](https://github.com/morluto/rea/pull/19615). Thanks @ShuaixinHuang01.
 
 - Reject command timeouts beyond the supported timer range before launching a child process. [#19483](https://github.com/morluto/rea/pull/19483). Thanks @ShuaixinHuang01.
 
@@ -328,6 +334,8 @@
 
 - Report the enforced control and effective value when MCP stdio input or result delivery exceeds a budget. [#19293](https://github.com/morluto/rea/pull/19293). Thanks @RanaZaid26194.
 
+- Keep Debian package reports readable when a version epoch is invalid and flag the affected field. [#19317](https://github.com/morluto/rea/pull/19317). Thanks @ArianFouladfar.
+
 - Bound retained ELF dependency pages by serialized size while preserving filters, source indices, oversized rows and continuation. [#18553](https://github.com/morluto/rea/pull/18553). Thanks @ShuaixinHuang01.
 
 - Preserve provider-reported pseudocode language and representation in bulk decompile exports, and resume matching files written by older versions. [#19365](https://github.com/morluto/rea/pull/19365). Thanks @imawais004.
@@ -364,7 +372,11 @@
 
 - Report a per-file tar extension with no following member as malformed in tar and Debian inventories, preserving entries already read. [#18373](https://github.com/morluto/rea/pull/18373). Thanks @Kazumi565.
 
+- Honor cancellation during provider startup and polling even when another abort listener stops event propagation. [#19598](https://github.com/morluto/rea/pull/19598). Thanks @ShuaixinHuang.
+
 - Verify retained CLI Evidence before reusing it or refreshing its age. Report a digest mismatch and keep the rerun instructions available. [#19323](https://github.com/morluto/rea/pull/19323). Thanks @PCTEJA.
+
+- Honor cancellation of pending provider requests when another listener stops abort propagation. [#19602](https://github.com/morluto/rea/pull/19602). Thanks @ShuaixinHuang.
 
 - Stream canonical Evidence bundle hashes during comparisons while preserving existing digests and Unicode handling. [#18374](https://github.com/morluto/rea/pull/18374). Thanks @Kazumi565.
 
