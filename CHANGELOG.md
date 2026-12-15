@@ -154,6 +154,8 @@
 
 - Keep the Swift compiler or SDK lookup error and its diagnostic when a macOS process prerequisite check is cancelled after the failure.
 
+- Name the native tool when a macOS native command reaches its configured deadline. [#5315](https://github.com/morluto/rea/issues/5315).
+
 - Report malformed Gradle metadata when the Gradle version, variant category, usage or available-at URL is present with a non-string value. Omitted fields remain valid. [#19355](https://github.com/morluto/rea/pull/19355).
 
 - Derive recovery from typed refusals while preserving launch environment guidance, measured capacity and partial report counts. Keep bridge-ceiling alignment separate from budget exhaustion and retain measured Apple metadata retry sizes. Preserve browser deadline and reference-source guidance, point CLI recovery at the command the caller ran, and report observed file-size exhaustion without claiming an unverified cap. [#15553](https://github.com/morluto/rea/pull/15553). Thanks @aakash1552005. Preserve recovery guidance in partial WebAssembly interfaces. Preserve browser deadline guidance when declared secrets are redacted.
