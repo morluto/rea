@@ -832,9 +832,11 @@ it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32
     expect(failure.userMessage).toContain(
       `CDP browser-socket discovery exceeded its ${String(MAX_NODE_TIMER_DELAY_MS)} ms discovery_timeout_ms deadline`,
     );
-    expect(failure.remediationAction).toContain(
-      `discovery_timeout_ms is already at the maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms`,
+    const projected = projectAnalysisError(failure);
+    expect(projected.remediation?.action).toContain(
+      "discovery_timeout_ms is already at its maximum",
     );
+    expect(projected.remediation?.action).not.toContain("Pass a larger");
   } finally {
     await server.close();
   }

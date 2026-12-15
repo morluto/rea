@@ -36,6 +36,10 @@ Versions, minor versions, and flags outside this set are refused explicitly;
 they do not silently become an ordinary PE or a successful empty inventory.
 Flags 0 and the v2+ compatibility flag 1 are admitted. Unknown file-type bytes
 are retained with a limitation, rather than treated as executable authority.
+Bytes after the end of the manifest, such as the Authenticode certificate
+table of a signed Windows apphost, are not examined: members stay listed and
+extractable, but coverage is `unknown` with a limitation naming the trailing
+byte count and offset.
 Encrypted/protected wrappers and recovering their payloads are outside this
 reader's scope.
 

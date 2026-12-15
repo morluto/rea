@@ -1,3 +1,4 @@
+import { windowsNativeHostSupported } from "../domain/windowsNativeArtifactHost.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   reportedRuntimeVersion,
@@ -50,12 +51,13 @@ export const collectDoctorDiagnostics = async (
   clients: readonly string[] = [],
 ): Promise<DoctorDiagnostics> => {
   const checks: DoctorCheck[] = [nodeCheck(host)];
-  const [resolvedHostCheck, providers, targetCheck] = await settleConcurrent([
-    hostCheck(host),
-    collectProviderDiagnostics(host, clients),
+  const observation = observeHost(host);
+  const [machine, providers, targetCheck] = await settleConcurrent([
+    observation,
+    collectProviderDiagnostics(host, clients, observation),
     optionalTargetCheck(target, host),
   ]);
-  checks.push(resolvedHostCheck, ...providers.checks);
+  checks.push(machine.check, ...providers.checks);
   if (targetCheck !== undefined) checks.push(targetCheck);
   return { ...providers, checks };
 };
@@ -63,6 +65,7 @@ export const collectDoctorDiagnostics = async (
 const collectProviderDiagnostics = async (
   host: DoctorHost,
   clients: readonly string[],
+  observation: Promise<HostObservation>,
 ): Promise<DoctorDiagnostics> => {
   const selection = await host.forProviderDiagnostics?.(clients);
   const providerHost = selection?.host ?? host;
@@ -117,21 +120,9 @@ const collectProviderDiagnostics = async (
     hopperDemoCheck,
     hopperFailure,
   } = hopperOutcome;
-  // Setup eligibility is read from the same host facts setup planning reads.
-  const hopperSupport =
-    hopperFailure === undefined && hopperPath === undefined
-      ? hopperSetupSupport(
-          providerHost.platform,
-          providerHost.platform === "darwin"
-            ? await providerHost.macosVersion()
-            : undefined,
-          providerHost.platform === "linux"
-            ? await providerHost.linuxDistribution()
-            : undefined,
-        )
-      : undefined;
   const checks = [
-    hopperFailure ?? hopperCheck(providerHost, hopperPath, hopperSupport),
+    hopperFailure ??
+      hopperCheck(providerHost, hopperPath, (await observation).hopper),
   ];
   if (hopperLinkerCheck !== undefined) checks.push(hopperLinkerCheck);
   const timeout = optionalHopperStartupTimeoutCheck(
@@ -266,38 +257,51 @@ export const nodeCheck = ({
   return { ...result, details: { runtime: id, ...details } };
 };
 
-const hostCheck = async (host: DoctorHost): Promise<DoctorCheck> => {
+interface HostObservation {
+  readonly check: DoctorCheck;
+  readonly hopper: HopperSetupSupport;
+}
+
+/** Client settings can change provider paths, but all checks share one host. */
+const observeHost = async (host: DoctorHost): Promise<HostObservation> => {
   const macosVersion =
     host.platform === "darwin" ? await host.macosVersion() : undefined;
   const linuxDistribution =
     host.platform === "linux" ? await host.linuxDistribution() : undefined;
+  const hopper = hopperSetupSupport(host, macosVersion, linuxDistribution);
   const macosMajor = macosMajorVersion(macosVersion);
   if (host.platform === "darwin" && macosMajor === undefined)
     return {
-      name: "host",
-      ok: false,
-      classification: "unknown",
-      detail:
-        macosVersion === undefined
-          ? "The macOS version could not be determined."
-          : `The macOS version probe returned an unrecognized value: ${JSON.stringify(macosVersion)}.`,
-      remediation: "Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+      hopper,
+      check: {
+        name: "host",
+        ok: false,
+        classification: "unknown",
+        detail:
+          macosVersion === undefined
+            ? "The macOS version could not be determined."
+            : `The macOS version probe returned an unrecognized value: ${JSON.stringify(macosVersion)}.`,
+        remediation: "Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+      },
     };
   const supported =
     (host.platform === "darwin" &&
       macosMajor !== undefined &&
       macosMajor >= 12) ||
     (host.platform === "linux" && supportsReaHost(linuxDistribution)) ||
-    (host.platform === "win32" && host.architecture === "x64");
+    windowsNativeHostSupported(host);
   const detail =
     macosVersion ??
     (linuxDistribution === undefined
       ? `${host.platform} ${host.architecture}`
       : `${linuxDistribution.id} ${linuxDistribution.versionId ?? "unknown"}`);
-  return check("host", supported, detail, {
-    remediation: `REA supports macOS 12+, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires ${LINUX_HOPPER_SETUP_HOSTS}.`,
-    classification: "unsupported_host",
-  });
+  return {
+    hopper,
+    check: check("host", supported, detail, {
+      remediation: `REA supports macOS 12+, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires ${LINUX_HOPPER_SETUP_HOSTS}.`,
+      classification: "unsupported_host",
+    }),
+  };
 };
 
 const findHopper = async (
@@ -345,7 +349,7 @@ const firstExecutable = async (
 const unsupportedHopperHostCheck = (
   host: DoctorProviderProbeHost,
 ): DoctorCheck => {
-  const advice = unsupportedHopperHostAdvice(host.platform);
+  const advice = unsupportedHopperHostAdvice(host);
   return check("hopper", false, host.configuredHopperPath ?? host.platform, {
     remediation: `${advice.reason} ${host.configuredHopperPath === undefined ? "" : "Remove HOPPER_LAUNCHER_PATH. "}${advice.alternative}, then run rea doctor again.`,
     classification: "unsupported_host",
@@ -355,7 +359,7 @@ const unsupportedHopperHostCheck = (
 const hopperCheck = (
   host: DoctorProviderProbeHost,
   hopperPath: string | undefined,
-  support: HopperSetupSupport | undefined,
+  support: HopperSetupSupport,
 ): DoctorCheck =>
   check(
     "hopper",
@@ -371,19 +375,16 @@ const hopperCheck = (
   );
 
 /**
- * The next step for a host without a usable Hopper launcher. Only point at
- * `rea setup` where its installer can run; elsewhere name the providers this
- * host supports, so doctor does not send users to a plan that cannot install
- * Hopper. `undefined` support means the eligibility was not established.
+ * Only offer the installer where setup can use it. Other providers own
+ * their own host checks and installation guidance.
  */
 const hopperRemediation = (
   host: DoctorProviderProbeHost,
-  support: HopperSetupSupport | undefined,
+  support: HopperSetupSupport,
 ): string => {
   if (host.configuredHopperPath !== undefined)
     return "Unset or update HOPPER_LAUNCHER_PATH to an executable Hopper launcher.";
-  if (support?.supported === false)
-    return `Automated Hopper setup is unavailable on this host: ${support.remediation} Configure a supported provider such as Ghidra or IDA, or set HOPPER_LAUNCHER_PATH to an existing launcher.`;
+  if (support.supported === false) return support.remediation;
   return toolSetupRemediation(
     "hopper",
     "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.",
