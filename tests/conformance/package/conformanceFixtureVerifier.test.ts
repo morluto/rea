@@ -15,6 +15,7 @@ import { expect, it, onTestFinished } from "vitest";
 
 import {
   parseConformanceFixtureManifest,
+  resolveConformanceFixturePath,
   splitNmSymbolRecords,
 } from "../../../scripts/lib/conformance-fixtures.mjs";
 import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
@@ -199,10 +200,13 @@ it.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
       JSON.parse(await readFile(join(output, "manifest.json"), "utf8")),
     );
     expect(manifest.fixtures.map((fixture) => fixture.name)).toContain("c");
-    for (const fixture of manifest.fixtures)
-      expect(fixture.artifactSha256).toBe(
-        sha256(await readFile(join(output, fixture.artifact))),
+    for (const fixture of manifest.fixtures) {
+      const artifactPath = await resolveConformanceFixturePath(
+        output,
+        fixture.artifact,
       );
+      expect(fixture.artifactSha256).toBe(sha256(await readFile(artifactPath)));
+    }
   },
 );
 
