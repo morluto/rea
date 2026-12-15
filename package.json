@@ -477,7 +477,7 @@
     "oxlint-tsgolint": "7.0.2009",
     "release-please": "17.11.2",
     "rolldown": "1.4.0",
-    "tsrs": "7.1.0-beta.tsrs8",
+    "tsrs": "7.1.0-rc.1",
     "tsx": "4.23.15",
     "turbo": "2.11.13",
     "typescript": "7.0.2",

@@ -3,7 +3,6 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { runInNewContext } from "node:vm";
 
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -12,6 +11,11 @@ import { z } from "zod";
 import { parseTestDurations } from "../../ciTestSequencer.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scopeFlags, workflowGit } from "../../support/workflowGit.js";
+import {
+  conditionValue,
+  stepConditionValue,
+  stepsSchema,
+} from "../../support/workflowSteps.js";
 
 const execute = promisify(execFile);
 const script = new URL("../../../scripts/ci/test-report.mjs", import.meta.url);
@@ -55,17 +59,12 @@ const executeTimingReport = async (
   return { ...output, summary: await readFile(summary, "utf8") };
 };
 
-const stepsSchema = z.array(
-  z.object({
-    name: z.string().optional(),
-    run: z.string().optional(),
-    uses: z.string().optional(),
-    if: z.string().optional(),
-    "continue-on-error": z.unknown().optional(),
-    env: z.record(z.string(), z.string()).optional(),
-    with: z.record(z.string(), z.unknown()).optional(),
-  }),
-);
+const pythonProducerJob = z.object({
+  needs: z.union([z.string(), z.array(z.string())]),
+  if: z.string(),
+  steps: stepsSchema,
+});
+
 const workflow = async () =>
   z
     .object({
@@ -76,12 +75,9 @@ const workflow = async () =>
         }),
         build: z.object({ steps: stepsSchema }),
         docs: z.object({ steps: stepsSchema }),
-        python: z.object({ if: z.string(), steps: stepsSchema }),
+        python: pythonProducerJob,
         static: z.object({ steps: stepsSchema }),
-        "static-deep": z.object({
-          if: z.string(),
-          steps: stepsSchema,
-        }),
+        "static-deep": pythonProducerJob,
       }),
     })
     .parse(
@@ -214,40 +210,6 @@ async function expectShardResults(
       },
     }),
   ).resolves.toMatchObject({ stderr: "" });
-}
-
-// These workflow conditions use the shared boolean/string expression subset.
-// Evaluate the checked-in expressions so failure-state coverage cannot drift
-// into a separate test implementation of the collection policy.
-function conditionValue(
-  condition: string | undefined,
-  context: Record<string, unknown>,
-  kind: "value" | "step" = "value",
-) {
-  if (!condition) throw new Error("Missing report collection condition");
-  const expression = condition.startsWith("${{")
-    ? condition.slice(3, -2)
-    : condition;
-  // GitHub applies success() to step conditions that have no status function.
-  // Ignore quoted function spellings; environment values use raw expressions.
-  const unquoted = expression.replace(/'(?:''|[^'])*'/gu, "");
-  const guarded =
-    kind === "step" &&
-    !/(?<![\w.])(?:success|failure|cancelled|always)\s*\(/iu.test(unquoted)
-      ? `success() && (${expression})`
-      : expression;
-  return runInNewContext(
-    guarded.replaceAll("needs.test-source", 'needs["test-source"]'),
-    context,
-    { timeout: 1_000 },
-  );
-}
-
-function stepConditionValue(
-  condition: string | undefined,
-  context: Record<string, unknown>,
-) {
-  return conditionValue(condition, { success: () => true, ...context }, "step");
 }
 
 it("applies default success to step conditions without changing environment values", () => {
@@ -720,6 +682,49 @@ it("requires Windows execution evidence for an entirely skipped portable PR sele
   await expectNoTimingHistory(root);
 });
 
+it("selects the Python producer job from the CI tier and scope outputs", async () => {
+  const jobs = await workflow();
+  for (const [name, command] of [
+    ["python", "npm run test:python"],
+    ["static-deep", "npm run check:ci:deep:job"],
+  ] as const) {
+    const job = jobs[name];
+    expect([job.needs].flat(), name).toContain("changes");
+    const runs = job.steps.filter((step) => step.run === command);
+    expect(runs, name).toHaveLength(1);
+    const producer = runs[0]!;
+    expect(producer["continue-on-error"] ?? false).toBe(false);
+
+    for (const [tier, code, python, owner] of [
+      ["fast", "true", "true", "python"],
+      ["fast", "true", "false", null],
+      ["fast", "false", "false", null],
+      ["full", "true", "true", "static-deep"],
+      ["full", "false", "false", null],
+      ["warm", "true", "false", null],
+      ["reused", "false", "false", null],
+      // Vary each scope separately to isolate the job guards from the planner.
+      ["fast", "false", "true", "python"],
+      ["full", "false", "true", null],
+      ["full", "true", "false", "static-deep"],
+      ["warm", "true", "true", null],
+      ["reused", "true", "true", null],
+    ] as const) {
+      const needs = { changes: { outputs: { tier, code, python } } };
+      const scenario = `${name} on ${tier} with code=${code}, python=${python}`;
+      expect(conditionValue(job.if, { needs }), scenario).toBe(name === owner);
+      if (name !== owner) continue;
+      for (const success of [true, false]) {
+        const context = { needs, success: () => success, always: () => true };
+        expect(
+          stepConditionValue(producer.if ?? "true", context),
+          scenario,
+        ).toBe(success);
+      }
+    }
+  }
+});
+
 it("runs the existing onboarding and Python producer guards from their selected CI owners", async () => {
   const jobs = await workflow();
   const scripts = z
@@ -744,13 +749,6 @@ it("runs the existing onboarding and Python producer guards from their selected 
   expect(
     jobs.static.steps.some((step) => step.run === "npm run check:ci:fast"),
   ).toBe(true);
-  const deep = jobs["static-deep"];
-  expect(deep?.if).toBe(
-    "needs.changes.outputs.tier == 'full' && needs.changes.outputs.code == 'true'",
-  );
-  expect(
-    deep?.steps.some((step) => step.run === "npm run check:ci:deep:job"),
-  ).toBe(true);
   expect(scripts["check:ci:deep"]).toBe(
     "npm run verify:architecture-guards && npm run check:ci:deep:job",
   );
@@ -764,8 +762,6 @@ it("runs the existing onboarding and Python producer guards from their selected 
     "node scripts/run-turbo.mjs run typecheck lint format:check",
   );
   expect(scripts["test:python"]).toBe("python3 scripts/run-python-tests.py");
-  expect(jobs.python.if).toContain("outputs.python == 'true'");
-  expect(jobs.python.if).toContain("tier == 'fast'");
   const downloadCache = jobs.python.steps.findIndex(
     (step) => step.uses === "./.github/actions/npm-cache",
   );

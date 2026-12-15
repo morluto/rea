@@ -48,6 +48,7 @@ it("counts refusals whose only recovery is authored prose", () => {
     'new AnalysisResourceConstraintError(op, "memory", m, {}, { limit, remediationAction: "Raise it." });',
     'parseLimitConstraint(op, "memory", cause, { ...fixedAllowanceOptions("x", "parser") });',
     'new AnalysisResourceConstraintError(op, "capacity", m, {}, { measuredExhaustion: true, remediationAction: "Wait." });',
+    'new AnalysisResourceConstraintError(op, "memory", m, {}, { hostCapacity, retryable: false });',
     // Options built elsewhere are trusted, as the typed-refusal lint rule trusts them.
     'parseLimitConstraint(op, "memory", cause, recovery(input));',
   ].join("\n");

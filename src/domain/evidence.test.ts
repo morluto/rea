@@ -699,7 +699,7 @@ it("rejects an invalid prototype-named auxiliary path value", () => {
   const paths = JSON.parse('{"__proto__":42,"binary_path":"./known"}');
   expect(() =>
     withEvidenceCallerInputPath(original, undefined, paths),
-  ).toThrow();
+  ).toThrow(issueAt(["__proto__"], "invalid_union"));
   expect(
     evidenceSchema.safeParse({ ...original, caller_input_paths: paths })
       .success,

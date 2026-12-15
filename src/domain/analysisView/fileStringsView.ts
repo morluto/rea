@@ -9,10 +9,8 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import {
-  completeWithinViewCoverage,
-  selectedViewPage,
-} from "./analysisViewCoverage.js";
+import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
 /** Strings the summary lists in offset order before the view pages the rest. */
 export const SUMMARY_STRING_LIMIT = 64;
@@ -90,14 +88,20 @@ export const projectFileStringsView = (
       },
       coverage: completeWithinViewCoverage(report.strings.length),
     });
-  return ok({
+  const envelope = {
     ...shared,
     kind: "file-strings" as const,
     view,
     file_strings: context,
-    ...selectedViewPage(view.offset, {
-      rows: report.strings.slice(view.offset, view.offset + view.limit),
-      total: report.strings.length,
-    }),
+  };
+  return ok({
+    ...envelope,
+    ...selectViewPageWithSingleRowFallback(
+      report.strings,
+      view,
+      { matches: undefined, project: (row) => row },
+      envelope,
+      "file strings",
+    ),
   });
 };
