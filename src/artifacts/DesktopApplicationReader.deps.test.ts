@@ -102,4 +102,52 @@ describe("DesktopApplicationReader .deps.json probing", () => {
       depsFile?.facts.find((f) => f.kind === "dotnet-deps-manifest"),
     ).toBeUndefined();
   });
+
+  it("ignores prototype-named library fields and preserves limit details when .deps.json exceeds retained stack budget", async () => {
+    const dir = await createTestTempDirectory("rea-deps-bounds-");
+    await writeFile(
+      join(dir, "ProtoSafe.deps.json"),
+      '{"targets":{".NETCoreApp,Version=v8.0":{"Pkg/1.0":{"toString":{"Ghost.dll":{}},"__proto__":{"Ghost2.dll":{}},"runtime":{"lib/Real.dll":{}}}}}}',
+      "utf8",
+    );
+    const deepOverflow = `{"libraries":${"[".repeat(550_000)}0${"]".repeat(550_000)},"targets":{}}`;
+    await writeFile(join(dir, "DeepStack.deps.json"), deepOverflow, "utf8");
+
+    const reader = new DesktopApplicationReader();
+    const result = await reader.inspect({
+      path: dir,
+      max_entries: 100,
+      max_probe_bytes: 8_388_608,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const protoFile = result.value.files.find((f) =>
+      f.path.endsWith("ProtoSafe.deps.json"),
+    );
+    expect(protoFile?.read_status).toBe("examined");
+    const protoFact = protoFile?.facts.find(
+      (f) => f.kind === "dotnet-deps-manifest",
+    );
+    expect(protoFact?.value).toMatchObject({
+      assets: [
+        {
+          file_name: "Real.dll",
+          asset_kind: "runtime",
+        },
+      ],
+    });
+
+    const deepFile = result.value.files.find((f) =>
+      f.path.endsWith("DeepStack.deps.json"),
+    );
+    expect(deepFile?.read_status).toBe("partial");
+    expect(
+      deepFile?.issues.some(
+        (issue) =>
+          /nesting depth/i.test(issue) &&
+          /\d+\s+bytes\s+retained allowance/i.test(issue),
+      ),
+    ).toBe(true);
+  });
 });

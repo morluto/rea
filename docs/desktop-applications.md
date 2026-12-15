@@ -146,7 +146,11 @@ an executable with a trailer pack, gets an `open_binary` probe that selects it
 for `inspect_artifact`.
 
 For `.deps.json` manifests, `inspect_desktop_application` parses the manifest
-and records a `dotnet-deps-manifest` file fact in `row.facts` with
+in a bounded single-pass JSON scanner sharing the 32 MiB directory
+representation budget (counting retained targets, library/section storage,
+assets, diagnostics, and parser nesting stack frames beyond schema depth without
+a separate fixed nesting cap) and records a `dotnet-deps-manifest` file fact
+in `row.facts` with
 `runtime_target` (the declared target string or `null`), `targets` (the
 declared target frameworks/RIDs), and `assets` (`target`, `library`
 `Name/Version` key, `asset_path`, `file_name`, and `asset_kind` of

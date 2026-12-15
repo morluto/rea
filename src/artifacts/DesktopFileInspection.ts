@@ -286,7 +286,11 @@ const inspectDepsJson = async (
   const factReservation =
     RETAINED_FACT_BYTES + retainedFactReferenceBytes(row.local_path);
   if (factReservation > budget.maximumRetainedBytes - budget.retainedBytes)
-    throw retainedFactsLimit();
+    throw new ArtifactReaderFailure(
+      "limit",
+      `.deps.json manifest fact reservation exceeds the retained metadata budget (${budget.maximumRetainedBytes} bytes retained allowance); inspect a narrower directory with fewer entries.`,
+      { boundary: "memory" },
+    );
   const full =
     size <= prefix.length
       ? prefix.subarray(0, size)
@@ -306,7 +310,10 @@ const inspectDepsJson = async (
   );
   const parsed = parseDotnetDepsJson(full, availableRetained);
   if (!parsed.ok) {
-    if (parsed.error.kind === "limit") throw retainedFactsLimit();
+    if (parsed.error.kind === "limit")
+      throw new ArtifactReaderFailure("limit", parsed.error.message, {
+        boundary: "memory",
+      });
     row.issues.push(parsed.error.message);
     return;
   }
@@ -314,7 +321,11 @@ const inspectDepsJson = async (
     budget.retainedBytes + parsed.value.diagnosticsBytes + factReservation >
     budget.maximumRetainedBytes
   )
-    throw retainedFactsLimit();
+    throw new ArtifactReaderFailure(
+      "limit",
+      `.deps.json manifest diagnostics exceed the retained metadata budget (${budget.maximumRetainedBytes} bytes retained allowance); inspect a narrower directory with fewer entries.`,
+      { boundary: "memory" },
+    );
   budget.retainedBytes += parsed.value.diagnosticsBytes;
   for (const diagnostic of parsed.value.diagnostics)
     row.issues.push(diagnostic);

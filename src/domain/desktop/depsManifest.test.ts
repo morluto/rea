@@ -242,4 +242,48 @@ describe("depsManifest streaming bounds and syntax", () => {
     expect(tightBudget.error.kind).toBe("limit");
     expect(tightBudget.error.message).toContain("1024");
   });
+
+  it("ignores inherited Object.prototype library field names and bounds empty libraries against maxRetainedBytes", () => {
+    const protoJson =
+      '{"targets":{".NETCoreApp,Version=v8.0":{"Pkg/1.0":{"toString":{"Poison.dll":{}},"__proto__":{"Poison2.dll":{}},"constructor":{"Poison3.dll":{}},"valueOf":{"Poison4.dll":{}},"runtime":{"lib/Safe.dll":{}}}}}}';
+    const protoParsed = parseDotnetDepsJson(protoJson);
+    expect(protoParsed.ok).toBe(true);
+    if (!protoParsed.ok) return;
+    expect(protoParsed.value.manifest.assets).toEqual([
+      {
+        target: ".NETCoreApp,Version=v8.0",
+        library: "Pkg/1.0",
+        asset_path: "lib/Safe.dll",
+        file_name: "Safe.dll",
+        asset_kind: "runtime",
+      },
+    ]);
+
+    const distinctEmptyLibs = Array.from(
+      { length: 200 },
+      (_, index) => `"EmptyPkg-${index}/1.0.0":{}`,
+    ).join(",");
+    const emptyOverBudget = parseDotnetDepsJson(
+      `{"targets":{".NETCoreApp,Version=v8.0":{${distinctEmptyLibs}}}}`,
+      1024,
+    );
+    expect(emptyOverBudget.ok).toBe(false);
+    if (emptyOverBudget.ok) return;
+    expect(emptyOverBudget.error.kind).toBe("limit");
+    expect(emptyOverBudget.error.message).toContain("1024");
+
+    const repeatedEmptyLib = Array.from(
+      { length: 200 },
+      () => '"RepeatedEmpty/1.0.0":{}',
+    ).join(",");
+    const repeatedWithinBudget = parseDotnetDepsJson(
+      `{"targets":{".NETCoreApp,Version=v8.0":{${repeatedEmptyLib},"Keep/1.0.0":{"runtime":{"Kept.dll":{}}}}}}`,
+      1024,
+    );
+    expect(repeatedWithinBudget.ok).toBe(true);
+    if (!repeatedWithinBudget.ok) return;
+    expect(repeatedWithinBudget.value.manifest.assets[0]?.file_name).toBe(
+      "Kept.dll",
+    );
+  });
 });

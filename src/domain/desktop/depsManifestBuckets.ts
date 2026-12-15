@@ -50,6 +50,8 @@ export interface ParseState {
 
 export const DIAGNOSTIC_OVERHEAD_BYTES = 64;
 export const TARGET_OVERHEAD_BYTES = 64;
+export const LIBRARY_OVERHEAD_BYTES = 96;
+export const SECTION_OVERHEAD_BYTES = 64;
 const ASSET_OVERHEAD_BYTES = 160;
 
 export const fileNameOf = (assetPath: string): string => {
@@ -116,6 +118,99 @@ export const refundSection = (
   library.sections.delete(sectionKey);
 };
 
+export const reserveTargetBucket = (
+  state: ParseState,
+  targetName: string,
+): TargetBucket | DotnetDepsParseError => {
+  const targetGrowth = TARGET_OVERHEAD_BYTES + 2 * targetName.length;
+  if (!fitsBudget(state.retainedBytes, targetGrowth, state.maxRetainedBytes)) {
+    return limitFailure(
+      state.maxRetainedBytes,
+      ".deps.json manifest targets exceed the retained metadata budget",
+    );
+  }
+  state.retainedBytes += targetGrowth;
+  const bucket: TargetBucket = {
+    nameBytes: targetGrowth,
+    libraries: new Map(),
+    bytes: targetGrowth,
+    diagnosticsBytes: 0,
+  };
+  state.targets.set(targetName, bucket);
+  return bucket;
+};
+
+export const reserveLibraryBucket = (
+  state: ParseState,
+  targetBucket: TargetBucket,
+  libraryKey: string,
+  extraDiagnostic?: string,
+): LibraryBucket | DotnetDepsParseError => {
+  const baseGrowth = LIBRARY_OVERHEAD_BYTES + 2 * libraryKey.length;
+  const diagGrowth =
+    extraDiagnostic === undefined
+      ? 0
+      : DIAGNOSTIC_OVERHEAD_BYTES + 2 * extraDiagnostic.length;
+  const growth = baseGrowth + diagGrowth;
+  if (!fitsBudget(state.retainedBytes, growth, state.maxRetainedBytes)) {
+    return limitFailure(
+      state.maxRetainedBytes,
+      ".deps.json manifest libraries exceed the retained metadata budget",
+    );
+  }
+  state.retainedBytes += growth;
+  targetBucket.bytes += growth;
+  targetBucket.diagnosticsBytes += diagGrowth;
+  const bucket: LibraryBucket = {
+    sections: new Map(),
+    ...(extraDiagnostic === undefined ? {} : { diagnostic: extraDiagnostic }),
+    bytes: growth,
+    diagnosticsBytes: diagGrowth,
+  };
+  targetBucket.libraries.set(libraryKey, bucket);
+  return bucket;
+};
+
+export const reserveSectionBucket = (
+  state: ParseState,
+  targetBucket: TargetBucket,
+  libraryBucket: LibraryBucket,
+  params: {
+    readonly sectionKey: string;
+    readonly kind: DotnetDepsAssetKind | "runtimeTargets";
+    readonly sectionDiagnostic?: string;
+  },
+): SectionBucket | DotnetDepsParseError => {
+  const baseGrowth = SECTION_OVERHEAD_BYTES + 2 * params.sectionKey.length;
+  const diagGrowth =
+    params.sectionDiagnostic === undefined
+      ? 0
+      : DIAGNOSTIC_OVERHEAD_BYTES + 2 * params.sectionDiagnostic.length;
+  const growth = baseGrowth + diagGrowth;
+  if (!fitsBudget(state.retainedBytes, growth, state.maxRetainedBytes)) {
+    return limitFailure(
+      state.maxRetainedBytes,
+      ".deps.json manifest library sections exceed the retained metadata budget",
+    );
+  }
+  state.retainedBytes += growth;
+  targetBucket.bytes += growth;
+  libraryBucket.bytes += growth;
+  targetBucket.diagnosticsBytes += diagGrowth;
+  libraryBucket.diagnosticsBytes += diagGrowth;
+  const bucket: SectionBucket = {
+    kind: params.kind,
+    entries: new Map(),
+    ...(params.sectionDiagnostic === undefined
+      ? {}
+      : { sectionDiagnostic: params.sectionDiagnostic }),
+    bytes: growth,
+    diagnosticsBytes: diagGrowth,
+  };
+  libraryBucket.sections.set(params.sectionKey, bucket);
+  return bucket;
+};
+
 export const chargeDiagnosticBytes = (
   state: ParseState,
   buckets: readonly { bytes: number; diagnosticsBytes: number }[],
@@ -123,7 +218,10 @@ export const chargeDiagnosticBytes = (
 ): { readonly growth: number } | DotnetDepsParseError => {
   const growth = DIAGNOSTIC_OVERHEAD_BYTES + 2 * diagnostic.length;
   if (!fitsBudget(state.retainedBytes, growth, state.maxRetainedBytes))
-    return limitFailure();
+    return limitFailure(
+      state.maxRetainedBytes,
+      ".deps.json manifest diagnostics exceed the retained metadata budget",
+    );
   state.retainedBytes += growth;
   for (const bucket of buckets) {
     bucket.bytes += growth;

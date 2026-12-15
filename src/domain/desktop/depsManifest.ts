@@ -9,7 +9,6 @@ import {
 } from "./depsJsonScanner.js";
 import {
   chargeDiagnosticBytes,
-  DIAGNOSTIC_OVERHEAD_BYTES,
   estimateAssetBytes,
   fileNameOf,
   fitsBudget,
@@ -17,7 +16,9 @@ import {
   refundLibrary,
   refundSection,
   refundTarget,
-  TARGET_OVERHEAD_BYTES,
+  reserveLibraryBucket,
+  reserveSectionBucket,
+  reserveTargetBucket,
   type DotnetDepsAsset,
   type DotnetDepsAssetKind,
   type LibraryBucket,
@@ -99,7 +100,10 @@ const parseRuntimeTargetValue = (
         state.maxRetainedBytes,
       )
     )
-      return limitFailure();
+      return limitFailure(
+        state.maxRetainedBytes,
+        ".deps.json runtimeTarget exceeds the retained metadata budget",
+      );
     state.retainedBytes += 2 * nextStr.length;
     state.runtimeTarget = nextStr;
   } else {
@@ -199,7 +203,8 @@ const recordSectionEntry = (
   });
   if (!fitsBudget(state.retainedBytes, growth, state.maxRetainedBytes))
     return limitFailure(
-      ".deps.json manifest assets exceed the retained metadata budget.",
+      state.maxRetainedBytes,
+      ".deps.json manifest assets exceed the retained metadata budget",
     );
   state.retainedBytes += growth;
   ctx.targetBucket.bytes += growth;
@@ -230,29 +235,26 @@ const parseSectionObject = (
     if (skipErr !== undefined) return skipErr;
     const label =
       ctx.assetKind === "runtimeTargets" ? "runtimeTargets" : ctx.assetKind;
-    const diagnostic = `Malformed ${label} section for ${ctx.libraryKey} in target ${ctx.targetName}.`;
-    const charged = chargeDiagnosticBytes(
+    const sectionOrErr = reserveSectionBucket(
       state,
-      [ctx.targetBucket, ctx.libraryBucket],
-      diagnostic,
+      ctx.targetBucket,
+      ctx.libraryBucket,
+      {
+        sectionKey: ctx.sectionKey,
+        kind: ctx.assetKind,
+        sectionDiagnostic: `Malformed ${label} section for ${ctx.libraryKey} in target ${ctx.targetName}.`,
+      },
     );
-    if ("kind" in charged) return charged;
-    ctx.libraryBucket.sections.set(ctx.sectionKey, {
-      kind: ctx.assetKind,
-      entries: new Map(),
-      sectionDiagnostic: diagnostic,
-      bytes: charged.growth,
-      diagnosticsBytes: charged.growth,
-    });
-    return undefined;
+    return "message" in sectionOrErr ? sectionOrErr : undefined;
   }
-  const sectionBucket: SectionBucket = {
-    kind: ctx.assetKind,
-    entries: new Map(),
-    bytes: 0,
-    diagnosticsBytes: 0,
-  };
-  ctx.libraryBucket.sections.set(ctx.sectionKey, sectionBucket);
+  const sectionOrErr = reserveSectionBucket(
+    state,
+    ctx.targetBucket,
+    ctx.libraryBucket,
+    { sectionKey: ctx.sectionKey, kind: ctx.assetKind },
+  );
+  if ("message" in sectionOrErr) return sectionOrErr;
+  const sectionBucket = sectionOrErr;
 
   return scanner.readObjectEntries(5, () => {
     const keyRes = scanner.readString(5, remainingBudgetForDepth(state, 5));
@@ -276,14 +278,15 @@ const parseSectionObject = (
   });
 };
 
-const SECTION_KIND_BY_KEY: Readonly<
-  Record<string, DotnetDepsAssetKind | "runtimeTargets">
-> = {
-  runtime: "runtime",
-  native: "native",
-  resources: "resource",
-  runtimeTargets: "runtimeTargets",
-};
+const SECTION_KIND_BY_KEY: ReadonlyMap<
+  string,
+  DotnetDepsAssetKind | "runtimeTargets"
+> = new Map([
+  ["runtime", "runtime"],
+  ["native", "native"],
+  ["resources", "resource"],
+  ["runtimeTargets", "runtimeTargets"],
+]);
 
 const parseLibraryObject = (
   scanner: DepsJsonScanner,
@@ -292,33 +295,27 @@ const parseLibraryObject = (
     readonly name: string;
     readonly bucket: TargetBucket;
     readonly libraryKey: string;
+    readonly libraryBucket: LibraryBucket;
   },
-): DotnetDepsParseError | undefined => {
-  const libraryBucket: LibraryBucket = {
-    sections: new Map(),
-    bytes: 0,
-    diagnosticsBytes: 0,
-  };
-  target.bucket.libraries.set(target.libraryKey, libraryBucket);
-  return scanner.readObjectEntries(4, () => {
+): DotnetDepsParseError | undefined =>
+  scanner.readObjectEntries(4, () => {
     const keyRes = scanner.readKnownKeyOrSkip(14);
     if (!keyRes.ok) return keyRes.error;
     const colErr = scanner.expectColon();
     if (colErr !== undefined) return colErr;
     const assetKind =
-      keyRes.value === null ? undefined : SECTION_KIND_BY_KEY[keyRes.value];
+      keyRes.value === null ? undefined : SECTION_KIND_BY_KEY.get(keyRes.value);
     if (assetKind === undefined || keyRes.value === null)
       return scanner.skipValue(4);
     return parseSectionObject(scanner, state, {
       targetName: target.name,
       targetBucket: target.bucket,
       libraryKey: target.libraryKey,
-      libraryBucket,
+      libraryBucket: target.libraryBucket,
       sectionKey: keyRes.value,
       assetKind,
     });
   });
-};
 
 const parseTargetLibrariesObject = (
   scanner: DepsJsonScanner,
@@ -336,21 +333,21 @@ const parseTargetLibrariesObject = (
     if (scanner.peek() !== 0x7b) {
       const skipErr = scanner.skipValue(3);
       if (skipErr !== undefined) return skipErr;
-      const diagnostic = `Library ${libraryKey} in target ${targetName} is not an object.`;
-      const charged = chargeDiagnosticBytes(state, [targetBucket], diagnostic);
-      if ("kind" in charged) return charged;
-      targetBucket.libraries.set(libraryKey, {
-        sections: new Map(),
-        diagnostic,
-        bytes: charged.growth,
-        diagnosticsBytes: charged.growth,
-      });
-      return undefined;
+      const libraryOrErr = reserveLibraryBucket(
+        state,
+        targetBucket,
+        libraryKey,
+        `Library ${libraryKey} in target ${targetName} is not an object.`,
+      );
+      return "message" in libraryOrErr ? libraryOrErr : undefined;
     }
+    const libraryOrErr = reserveLibraryBucket(state, targetBucket, libraryKey);
+    if ("message" in libraryOrErr) return libraryOrErr;
     return parseLibraryObject(scanner, state, {
       name: targetName,
       bucket: targetBucket,
       libraryKey,
+      libraryBucket: libraryOrErr,
     });
   });
 
@@ -363,40 +360,22 @@ const parseTargetsObject = (
     if (!keyRes.ok) return keyRes.error;
     const targetName = keyRes.value;
     refundTarget(state, targetName);
-    const targetGrowth = TARGET_OVERHEAD_BYTES + 2 * targetName.length;
-    if (!fitsBudget(state.retainedBytes, targetGrowth, state.maxRetainedBytes))
-      return limitFailure(
-        ".deps.json manifest targets exceed the retained metadata budget.",
-      );
-    state.retainedBytes += targetGrowth;
-    const targetBucket: TargetBucket = {
-      nameBytes: targetGrowth,
-      libraries: new Map(),
-      bytes: targetGrowth,
-      diagnosticsBytes: 0,
-    };
-    state.targets.set(targetName, targetBucket);
+    const targetOrErr = reserveTargetBucket(state, targetName);
+    if ("message" in targetOrErr) return targetOrErr;
     const colErr = scanner.expectColon();
     if (colErr !== undefined) return colErr;
     if (scanner.peek() !== 0x7b) {
       const skipErr = scanner.skipValue(2);
       if (skipErr !== undefined) return skipErr;
-      const diagnostic = `Target ${targetName} in .deps.json is not an object.`;
-      const growth = DIAGNOSTIC_OVERHEAD_BYTES + 2 * diagnostic.length;
-      if (!fitsBudget(state.retainedBytes, growth, state.maxRetainedBytes))
-        return limitFailure();
-      state.retainedBytes += growth;
-      targetBucket.bytes += growth;
-      targetBucket.diagnosticsBytes += growth;
-      targetBucket.libraries.set("", {
-        sections: new Map(),
-        diagnostic,
-        bytes: growth,
-        diagnosticsBytes: growth,
-      });
-      return undefined;
+      const libraryOrErr = reserveLibraryBucket(
+        state,
+        targetOrErr,
+        "",
+        `Target ${targetName} in .deps.json is not an object.`,
+      );
+      return "message" in libraryOrErr ? libraryOrErr : undefined;
     }
-    return parseTargetLibrariesObject(scanner, state, targetName, targetBucket);
+    return parseTargetLibrariesObject(scanner, state, targetName, targetOrErr);
   });
 
 /**

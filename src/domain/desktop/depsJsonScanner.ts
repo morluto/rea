@@ -8,16 +8,16 @@ export type DotnetDepsParseError =
 const SCHEMA_DEPTH_ALLOWANCE = 6;
 const STACK_FRAME_BYTES = 64;
 
-const SIMPLE_ESCAPES: Readonly<Record<number, string>> = {
-  0x22: '"',
-  0x5c: "\\",
-  0x2f: "/",
-  0x62: "\b",
-  0x66: "\f",
-  0x6e: "\n",
-  0x72: "\r",
-  0x74: "\t",
-};
+const SIMPLE_ESCAPES: ReadonlyMap<number, string> = new Map([
+  [0x22, '"'],
+  [0x5c, "\\"],
+  [0x2f, "/"],
+  [0x62, "\b"],
+  [0x66, "\f"],
+  [0x6e, "\n"],
+  [0x72, "\r"],
+  [0x74, "\t"],
+]);
 
 const isJsonWhitespace = (code: number): boolean =>
   code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
@@ -30,8 +30,18 @@ const isHexDigit = (code: number): boolean =>
 const isAsciiDigit = (code: number): boolean => code >= 0x30 && code <= 0x39;
 
 export const limitFailure = (
-  message = ".deps.json manifest metadata exceeds the retained metadata budget.",
-): DotnetDepsParseError => ({ kind: "limit", message });
+  maxRetainedBytes: number | undefined,
+  reason = ".deps.json manifest metadata exceeds the retained metadata budget",
+): DotnetDepsParseError => {
+  const budgetNote =
+    maxRetainedBytes === undefined
+      ? ""
+      : ` (${maxRetainedBytes} bytes retained allowance)`;
+  return {
+    kind: "limit",
+    message: `${reason}${budgetNote}; reduce retained manifest entries or inspect a narrower directory with fewer entries.`,
+  };
+};
 
 export const malformedJson = (detail: string): DotnetDepsParseError => ({
   kind: "malformed",
@@ -104,7 +114,8 @@ export class DepsJsonScanner {
     const rem = remainingBudgetForDepth(this.state, depth);
     return rem !== undefined && rem < 0
       ? limitFailure(
-          `.deps.json manifest parser stack exceeds the retained metadata budget (${this.state.maxRetainedBytes} bytes).`,
+          this.state.maxRetainedBytes,
+          `.deps.json manifest nesting depth ${depth} exceeds the retained metadata budget (${STACK_FRAME_BYTES} B per frame beyond schema depth ${SCHEMA_DEPTH_ALLOWANCE})`,
         )
       : undefined;
   }
@@ -118,7 +129,7 @@ export class DepsJsonScanner {
     if (this.#pos >= this.#len)
       return err(malformedJson("Unterminated escape in JSON string"));
     const esc = this.#code(this.#pos);
-    const simple = SIMPLE_ESCAPES[esc];
+    const simple = SIMPLE_ESCAPES.get(esc);
     if (simple !== undefined) {
       this.#pos++;
       return ok(simple);
@@ -160,8 +171,10 @@ export class DepsJsonScanner {
       if (add <= 0) return undefined;
       codeUnits += add;
       if (maxCodeUnits !== undefined && codeUnits > maxCodeUnits) {
-        const rem = remainingBudgetForDepth(this.state, depth);
-        if (rem !== undefined && 2 * codeUnits > rem) return limitFailure();
+        return limitFailure(
+          this.state.maxRetainedBytes,
+          ".deps.json manifest string exceeds the retained metadata budget",
+        );
       }
       return undefined;
     };
