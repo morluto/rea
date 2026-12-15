@@ -133,6 +133,7 @@
 * **agentenv:** distinguish incorrect guest file size reports ([#19363](https://github.com/morluto/rea/issues/19363)) ([111d543](https://github.com/morluto/rea/commit/111d543db4e31c6e37607a3099ac960ab3740804))
 * **agentenv:** reject COM0 and LPT0 bundle names ([#14971](https://github.com/morluto/rea/issues/14971)) ([b5ff2de](https://github.com/morluto/rea/commit/b5ff2dece25f6860288de894755d69521907c4ba))
 * **agentenv:** stop dry-run tarball reads on cancellation ([#15205](https://github.com/morluto/rea/issues/15205)) ([d0694fb](https://github.com/morluto/rea/commit/d0694fb5b7d8426d7c776f6ecc904f8e03839976))
+* **agentenv:** type the guest file wire ceiling refusal ([#19497](https://github.com/morluto/rea/issues/19497)) ([13554ce](https://github.com/morluto/rea/commit/13554ce0c3f8c725f459c8460f1bb598a364bc81))
 * **amiga:** accept trailing debug symbol groups ([#19470](https://github.com/morluto/rea/issues/19470)) ([4460acb](https://github.com/morluto/rea/commit/4460acb734ce001c57f8c3de40953b683a34390b))
 * **analysis-view:** bound retained byte entropy pages ([#19047](https://github.com/morluto/rea/issues/19047)) ([94de979](https://github.com/morluto/rea/commit/94de979ef72202c73606cec24335aa9b4569f6a1))
 * **analysis-view:** bound retained byte entropy pages ([#19047](https://github.com/morluto/rea/issues/19047)) ([a8d786f](https://github.com/morluto/rea/commit/a8d786f80104a77127af542e988624be67118a81))
@@ -585,6 +586,7 @@
 * **process:** honor cancellation before handing off a local socket ([#19524](https://github.com/morluto/rea/issues/19524)) ([0f7f813](https://github.com/morluto/rea/commit/0f7f813c73237694c0673461082328e7f93c4074))
 * **process:** honor cancellation before skipping oversized PATH entries ([#19379](https://github.com/morluto/rea/issues/19379)) ([b975d32](https://github.com/morluto/rea/commit/b975d32b379f1bca301649c4a06820b702bdccec))
 * **process:** honor file deadline cancellation when abort propagation is stopped ([#19473](https://github.com/morluto/rea/issues/19473)) ([d925ca9](https://github.com/morluto/rea/commit/d925ca93978fdec0ce6c3bbe6225d0732b94c436))
+* **process:** interrupt ownership inspection backoff on shared abort ([#19649](https://github.com/morluto/rea/issues/19649)) ([886cbf7](https://github.com/morluto/rea/commit/886cbf7f8b6ffe1d59366fa96e7ef7403455965e))
 * **process:** isolate failed projections while draining pending replies ([#19380](https://github.com/morluto/rea/issues/19380)) ([2765f2a](https://github.com/morluto/rea/commit/2765f2a259ded7a18f3d349964bdacedc4537008))
 * **process:** isolate replacement requests from a reentrant failure drain ([#19421](https://github.com/morluto/rea/issues/19421)) ([fe7fb0d](https://github.com/morluto/rea/commit/fe7fb0d6f26ecc92abaab44c25f651c4fac8714c))
 * **process:** keep late live progress from replacing terminal cleanup ([#19607](https://github.com/morluto/rea/issues/19607)) ([5f735e0](https://github.com/morluto/rea/commit/5f735e0d32fecaedea46d28dfb6ca56b25d73831))
@@ -599,6 +601,7 @@
 * **process:** reject missing JSON representations before writing a worker frame ([#19422](https://github.com/morluto/rea/issues/19422)) ([28ce148](https://github.com/morluto/rea/commit/28ce1486e7dfcec56079bb8bb7002da30ed12faa))
 * **process:** reject overflowing command timeouts before launch ([#19483](https://github.com/morluto/rea/issues/19483)) ([7ee5836](https://github.com/morluto/rea/commit/7ee58365c6493dac3375f88eaed0c6f7b09d3513))
 * **process:** reject overflowing pending reply timers ([#19599](https://github.com/morluto/rea/issues/19599)) ([baa03f6](https://github.com/morluto/rea/commit/baa03f6f4d4b7aad71bfc57d834746d0f23185bf))
+* **process:** reject unrepresentable event wait timeouts before scheduling ([#19655](https://github.com/morluto/rea/issues/19655)) ([71aa8fe](https://github.com/morluto/rea/commit/71aa8fe00ff2f72ed68966e8880b46ae63e67a9a))
 * **process:** release cancelled and timed-out provider event waits ([#19610](https://github.com/morluto/rea/issues/19610)) ([0e8c5d3](https://github.com/morluto/rea/commit/0e8c5d3e6d583b505584c5cad4d8c9de6cc33432))
 * **process:** release empty input views in NDJSON framing ([#19031](https://github.com/morluto/rea/issues/19031)) ([d37c358](https://github.com/morluto/rea/commit/d37c358ae7f155e06595810d3f1cfc0417c35989))
 * **process:** release oversized read buffers after early file EOF ([#19600](https://github.com/morluto/rea/issues/19600)) ([74117c8](https://github.com/morluto/rea/commit/74117c87bdc043dddd72d6976aae992875977bdb))
@@ -692,6 +695,7 @@
 * **web:** keep oversized bundle observation rows readable ([09e93ac](https://github.com/morluto/rea/commit/09e93acac651cebb67c954970a9b4b14df04dc14))
 * **website:** format the homepage intro ([#17166](https://github.com/morluto/rea/issues/17166)) ([e119ebc](https://github.com/morluto/rea/commit/e119ebcfebdbaa0ae19cb9e5748bd14bea0f24d1))
 * **website:** load list thumbnails with the page ([#18848](https://github.com/morluto/rea/issues/18848)) ([3ba4be4](https://github.com/morluto/rea/commit/3ba4be43b0ee6eaed271c9f96aa6d3bf0a10adb4))
+* **website:** preserve Vary on conditional HTML responses ([#19676](https://github.com/morluto/rea/issues/19676)) ([a3b9e1e](https://github.com/morluto/rea/commit/a3b9e1e6133269ed2196d278bb1fcbff67184626))
 * **website:** redirect the bare local preview prefix ([#19577](https://github.com/morluto/rea/issues/19577)) ([a798d6d](https://github.com/morluto/rea/commit/a798d6d3967ffb89831bc6442006ba19f36233dd))
 * **website:** redraw the site icon so it reads clearly in browser tabs ([22e5dd2](https://github.com/morluto/rea/commit/22e5dd25dbc98158e2a5a2c140b91ac4c937c5ec))
 * **website:** reserve generated Markdown heading anchors ([#15805](https://github.com/morluto/rea/issues/15805)) ([4a5d451](https://github.com/morluto/rea/commit/4a5d4514694bc8ce94233355277b1f636a96ad71))
@@ -1931,6 +1935,7 @@
 * **plist:** share XML signature delimiter checks ([#15784](https://github.com/morluto/rea/issues/15784)) ([134af8f](https://github.com/morluto/rea/commit/134af8fa5aae587ca0a1a8d0ef728ddb68577324))
 * **plist:** simplify OpenStep octal decoding ([#18871](https://github.com/morluto/rea/issues/18871)) ([5f338df](https://github.com/morluto/rea/commit/5f338dfb68745d7816722392e6136cfc7277f271))
 * **png:** reuse IHDR facts in pixel comparison ([#17089](https://github.com/morluto/rea/issues/17089)) ([f8415b1](https://github.com/morluto/rea/commit/f8415b168d38344784052048aa8a039706f56667))
+* **process:** check the macOS toolchain without compiling Swift ([#19570](https://github.com/morluto/rea/issues/19570)) ([41bf7fd](https://github.com/morluto/rea/commit/41bf7fd69126e54d3fac2be13d20eea51d09c488))
 * **process:** share capture host ownership refusal ([8baba2f](https://github.com/morluto/rea/commit/8baba2f4a47a8c3d7fe1c5c8db1c77981c6eabcb))
 * **process:** share found divergence types ([#17198](https://github.com/morluto/rea/issues/17198)) ([07dbd71](https://github.com/morluto/rea/commit/07dbd713223d9debd04555695f0ca1c111e715d6))
 * **process:** share retained inspection failure handling ([fca452e](https://github.com/morluto/rea/commit/fca452eca8ae6159fdd20d1cb750ba6683c7dd66))
@@ -3954,6 +3959,7 @@
 
 ### Continuous Integration
 
+* **android:** check the real metadata bridge on native ARM and x64 hosts ([#19554](https://github.com/morluto/rea/issues/19554)) ([4343672](https://github.com/morluto/rea/commit/43436729ccc2b9205efb2731f289c01222431433))
 * bound the reverse-tools mutation preflight heap ([844e89f](https://github.com/morluto/rea/commit/844e89f119117f89fcd132feae3e498714118341))
 * **deps:** update Node and Go setup actions ([#16908](https://github.com/morluto/rea/issues/16908)) ([2f8f484](https://github.com/morluto/rea/commit/2f8f484a7c1ccb7e1418b6fe03e0a33acb19885b))
 * **ghidra:** verify real CLI and MCP analysis on Linux arm64 on demand ([#19545](https://github.com/morluto/rea/issues/19545)) ([b10101a](https://github.com/morluto/rea/commit/b10101abf032478f84fd66ba703b8e3afd8c6365))
