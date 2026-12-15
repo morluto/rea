@@ -83,6 +83,7 @@ const TAGS_PREFIX_LIMIT = 12 + MAX_VENDOR_BYTES;
 /** RFC 3533 header_type bits. */
 const OGG_CONTINUED_PACKET = 0x01;
 const OGG_BEGINNING_OF_STREAM = 0x02;
+const OGG_END_OF_STREAM = 0x04;
 
 /** A page that ends past the file, with the end it declares when known. */
 interface OggPageCutOff {
@@ -101,6 +102,7 @@ interface OggPageRecord {
   readonly sequence: number;
   readonly serial: number;
   readonly headerType: number;
+  readonly granule: bigint;
   readonly offset: number;
   readonly length: number;
   /** Start of the page payload, which is the start of its first packet. */
@@ -156,6 +158,7 @@ const readOggPage = async (
     sequence,
     serial,
     headerType,
+    granule: fields.i64(6),
     offset: at,
     length,
     packetOffset: at + headerLength,
@@ -254,7 +257,7 @@ export const oggOpusLayout = async (
   let lastCommentPage: OggPageRecord | undefined;
   let tagsComplete = false;
   let otherStreamPages = 0;
-  let secondPacketNotTags = false;
+  let brokenHeader = false;
   while (at < fileSize) {
     admitMediaAssetRegions(serials.length + 1, limits);
     const page = await readOggPage(readRange, at, fileSize);
@@ -283,6 +286,18 @@ export const oggOpusLayout = async (
       headPage = page;
       headPacket = headBytes;
       at = retainPage(page);
+      if (page.granule !== 0n)
+        limitations.push("The OpusHead granule position must be zero.");
+      if ((page.headerType & OGG_CONTINUED_PACKET) !== 0) {
+        limitations.push("OpusHead is marked as continuing a previous packet.");
+        brokenHeader = true;
+        break;
+      }
+      if ((page.headerType & OGG_END_OF_STREAM) !== 0) {
+        limitations.push("The stream ends on OpusHead before OpusTags.");
+        brokenHeader = true;
+        break;
+      }
       continue;
     }
 
@@ -296,20 +311,29 @@ export const oggOpusLayout = async (
     }
 
     // Check packet continuity before reading any of the next page's payload.
-    if (lastCommentPage !== undefined) {
-      if ((page.headerType & OGG_CONTINUED_PACKET) === 0) {
-        limitations.push(
-          `The page at offset ${String(page.offset)} does not set the continued-packet flag for OpusTags.`,
-        );
-        break;
-      }
-      const expectedSequence = (lastCommentPage.sequence + 1) >>> 0;
-      if (page.sequence !== expectedSequence) {
-        limitations.push(
-          `OpusTags expected Ogg page sequence ${String(expectedSequence)} but found ${String(page.sequence)} at offset ${String(page.offset)}.`,
-        );
-        break;
-      }
+    const previous = lastCommentPage ?? headPage;
+    const expectedSequence = (previous.sequence + 1) >>> 0;
+    if (page.sequence !== expectedSequence) {
+      limitations.push(
+        `OpusTags expected Ogg page sequence ${String(expectedSequence)} but found ${String(page.sequence)} at offset ${String(page.offset)}.`,
+      );
+      brokenHeader = true;
+      break;
+    }
+    if ((page.headerType & OGG_BEGINNING_OF_STREAM) !== 0) {
+      limitations.push("Unexpected beginning-of-stream flag on OpusTags.");
+      brokenHeader = true;
+      break;
+    }
+    const continued = (page.headerType & OGG_CONTINUED_PACKET) !== 0;
+    if (continued !== (lastCommentPage !== undefined)) {
+      limitations.push(
+        continued
+          ? "The first OpusTags page has a continued-packet flag."
+          : `The page at offset ${String(page.offset)} does not set the continued-packet flag for OpusTags.`,
+      );
+      brokenHeader = true;
+      break;
     }
     const prefixLength =
       lastCommentPage === undefined && page.packetLength < OPUS_TAGS.length
@@ -330,7 +354,7 @@ export const oggOpusLayout = async (
         !chunk.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS))
     ) {
       // RFC 7845 section 3 requires OpusTags as the stream's second packet.
-      secondPacketNotTags = true;
+      brokenHeader = true;
       limitations.push(
         `The Opus stream's second packet, on the page at offset ${String(page.offset)}, is not OpusTags; no comment header was read.`,
       );
@@ -343,6 +367,8 @@ export const oggOpusLayout = async (
     lastCommentPage = page;
     at = retainPage(page);
     if (!page.continues) {
+      if (page.granule !== 0n)
+        limitations.push("The final OpusTags granule position must be zero.");
       tagsComplete = true;
       break;
     }
@@ -453,7 +479,7 @@ export const oggOpusLayout = async (
   const endedBeforeTags =
     !truncated &&
     lastCommentPage === undefined &&
-    !secondPacketNotTags &&
+    !brokenHeader &&
     at >= fileSize;
   if (endedBeforeTags) {
     truncated = true;

@@ -267,6 +267,42 @@ describe("Ogg Opus headers", () => {
     expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
   });
 
+  it.each([
+    [2, 2, 0, "expected Ogg page sequence 1"],
+    [2, 1, 1, "continued-packet flag"],
+    [2, 1, 2, "Unexpected beginning-of-stream"],
+    [6, 1, 0, "stream ends on OpusHead"],
+    [3, 1, 0, "continuing a previous packet"],
+  ] as const)("stops at a broken header (%i, %i, %i): %s", async (flags, seq, next, reason) => {
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([
+        oggPage(0, 0n, opusHeadPacket(), flags),
+        oggPage(seq, 0n, opusTagsPacket(Buffer.from("enc")), next),
+        oggPage(3, 960n, Buffer.from([1]), 4),
+      ]),
+    );
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({ vendor: null, pages_read: 1 });
+    expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+  });
+
+  it.each([
+    [1n, 0n, "OpusHead granule"],
+    [0n, 1n, "OpusTags granule"],
+  ] as const)("reports granules %s and %s (%s)", async (head, tags, reason) => {
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([
+        oggPage(0, head, opusHeadPacket(), 2),
+        oggPage(1, tags, opusTagsPacket(Buffer.from("enc")), 0),
+      ]),
+    );
+    expectCoverageLimitation(result, reason);
+    expect(result.metadata).toMatchObject({ vendor: "enc" });
+  });
+
   it("keeps spanned OpusTags pages out of audio.bin", async () => {
     const bytes = oggOpusSpannedTagsFixture();
     const result = await read("ogg-opus", bytes);
