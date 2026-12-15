@@ -197,7 +197,7 @@ const peCertificatesFailure = (
                     retryable: false,
                     limit: peCertificateEntryLimit(input.max_entries),
                   }
-                : {}),
+                : { limit: undefined }),
             },
           );
         return undefined;

@@ -1,3 +1,4 @@
+import { WINDOWS_NATIVE_HOST } from "./windowsNativeArtifactHost.js";
 import { BinaryReader } from "./binaryContainer.js";
 import { keyedBy, uniqueKeyed } from "./keyedCollection.js";
 import { observeMzWindowsHeader } from "./dosMz.js";
@@ -17,8 +18,7 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 
 /** Fixed compatibility contract shared by the artifact producer and readers. */
 export const WINDOWS_NATIVE_ARTIFACT = {
-  platform: "win32",
-  architecture: "x64",
+  ...WINDOWS_NATIVE_HOST,
   abiVersion: 1,
   nodeApiVersion: 8,
   artifact: "rea-windows-x64.node",

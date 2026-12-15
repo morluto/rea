@@ -1,3 +1,4 @@
+import { analysisErrorRemediationAction } from "./analysisErrorPresentation.js";
 import {
   isJavaScriptMemberMutationRefusal,
   type JavaScriptMemberMutationAllowance,
@@ -288,7 +289,7 @@ const requireCallsOrRefusal = (
   } catch (cause: unknown) {
     if (!isJavaScriptMemberMutationRefusal(cause)) throw cause;
     limitations.push(
-      `CommonJS require calls in ${path} were not examined because the member-mutation phase was refused (${cause.reason}). ${cause.remediationAction ?? ""}`.trimEnd(),
+      `CommonJS require calls in ${path} were not examined because the member-mutation phase was refused (${cause.reason}). ${analysisErrorRemediationAction(cause) ?? ""}`.trimEnd(),
     );
     return new Map();
   }
