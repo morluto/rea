@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
@@ -8,7 +8,7 @@ import { expect } from "vitest";
 import { z } from "zod";
 
 import { analyzeInterfaceBuilderBundle } from "../../src/artifacts/apple/InterfaceBuilderAnalysis.js";
-import { thinMach } from "../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "./interfaceBuilderBundle.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
 export const interfaceBuilderUidCases = [
@@ -69,10 +69,8 @@ const expectView = (result: Analysis, oracle: Oracle, uid: number) => {
 };
 const childEdges = (result: Analysis, oracle: Oracle) =>
   result.graph.edges.filter(
-    ({ id, from, relation }) =>
-      from === viewId(result, oracle.rootUID) &&
-      relation === "contains" &&
-      id.includes(":hierarchy:"),
+    ({ from, relation }) =>
+      from === viewId(result, oracle.rootUID) && relation === "contains",
   );
 
 /** Native producer and independent plist oracle precede every consumer assertion. */
@@ -103,23 +101,17 @@ export const createInterfaceBuilderUidFixture = async (
   ]);
   const makeApp = async (name: string, variant: UidCase) => {
     const app = join(directory, `${name}.app`);
-    const contents = join(app, "Contents");
-    await mkdir(join(contents, "Resources"), { recursive: true });
-    await mkdir(join(contents, "MacOS"));
     // This known Mach-O selects the artifact provider; target execution is not tested.
-    await writeFile(
-      join(contents, "MacOS/App"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(contents, "Info.plist"),
+    const resources = await writeInterfaceBuilderBundle(
+      app,
+      "App",
       "<plist><dict><key>CFBundleExecutable</key><string>App</string><key>CFBundleIdentifier</key><string>com.example.uid</string></dict></plist>",
     );
     const bytes = await readFile(join(directory, `${variant}.nib`));
     expect(createHash("sha256").update(bytes).digest("hex")).toBe(
       oracle.digests[variant],
     );
-    await writeFile(join(contents, "Resources", "Views.nib"), bytes);
+    await writeFile(join(resources, "Views.nib"), bytes);
     return { app, bytes };
   };
   const original = await makeApp("Reference", "original");

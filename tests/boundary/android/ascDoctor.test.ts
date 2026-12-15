@@ -16,6 +16,16 @@ it.each([
         status: "unavailable",
         code,
         reason: "producer-owned reason",
+        remediation: {
+          unsupported_host:
+            "Use ASC on Linux or macOS, or keep JADX on a supported host.",
+          open_options_invalid:
+            "Correct the selected REA_ASC_PYTHON or REA_ASC_* budget.",
+          runtime_unavailable:
+            "Inspect the selected interpreter and its DroidASC imports.",
+          not_configured:
+            "Set REA_ASC_PYTHON to an existing Python environment containing DroidASC.",
+        }[code],
         diagnostics: { failure_stage: "fixture" },
       });
     const retained: unknown[] = [];

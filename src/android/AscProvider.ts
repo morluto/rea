@@ -3,29 +3,32 @@ import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import type {
-  AnalysisExecution,
   ExecutionOptions,
-  FileCloseResourceOwner,
   ProviderAvailability,
-} from "../application/AnalysisProvider.js";
-import type { AndroidAnalysisPort } from "../application/android/AndroidAnalysisPort.js";
+  RetainedResourceScope,
+} from "../ports/AnalysisProvider.js";
+import type {
+  AndroidAnalysisExecution,
+  AndroidAnalysisPort,
+} from "../ports/android/AndroidAnalysisPort.js";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../artifacts/AnalysisCleanupLease.js";
-import {
   ArtifactResourceScope,
   ArtifactResourceRetryFailure,
-} from "../artifacts/ArtifactResourceScope.js";
+} from "../resources/index.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
+  OwnerCancellation,
+  cancelledBy,
+  carriedReason,
+  sessionSettingConstraint,
 } from "../domain/analysisErrorCore.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AndroidRequest } from "../domain/android/androidAnalysis.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
@@ -38,21 +41,31 @@ import {
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
 import { hashStableFile } from "../filesystem/StableFileHash.js";
-import { ABORTED, waitForAbortable } from "../process/AbortablePromise.js";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { runOwnedCommand } from "../process/OwnedCommand.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import type { ProviderProcessSnapshot } from "../process/ProviderProcess.js";
+import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
+import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import { retainOwnedCommandCleanup } from "../providers/OwnedCommandCleanup.js";
-import { PROVIDER_REJECTION_CODES } from "../contracts/providerSelection.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
 import {
+  PROVIDER_REJECTION_CODES,
+  type ProviderRejectionCode,
+} from "../domain/providerSelection.js";
+import {
+  DEFAULT_ASC_MAX_APK_BYTES,
+  MAXIMUM_ASC_MAX_APK_BYTES,
+  MINIMUM_ASC_MAX_APK_BYTES,
+  ascEnvironmentLimit,
   resolveAscConfiguration,
   type AscConfiguration,
 } from "./AscConfiguration.js";
 import {
-  ascExecutionFailure,
-  ascInterruptionFailure,
+  ascFailureDialect,
   ascPartialObservation,
-  capturedAscOutput,
+  ascTimeoutIfInterrupted,
   normalizeAscClassSearch,
   parseAscOutput,
   parseAscProbe,
@@ -69,21 +82,16 @@ export class AscProvider implements AndroidAnalysisPort {
   readonly #fileLeases = new WeakMap<OwnedFileHandle, AnalysisCleanupLease>();
   #tail: Promise<void> = Promise.resolve();
   #closePromise: Promise<void> | undefined;
-  readonly #resourceOwner: FileCloseResourceOwner = {
-    retain: (owner, resource) =>
-      this.#resources.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      }),
-    run: (operation) => this.#resources.run(operation),
-  };
+  readonly #resourceOwner: RetainedResourceScope =
+    this.#resources.forCloseOwners();
 
   constructor(
     readonly environment: Readonly<
       Record<string, string | undefined>
     > = process.env,
     readonly launcher?: Launcher,
+    /** The host ASC runs on; tests select another host's admission rules. */
+    readonly host: HostPlatform = HOST_PLATFORM,
   ) {}
 
   /** Probe the explicit interpreter's actual ASC imports without opening an APK. */
@@ -98,6 +106,7 @@ export class AscProvider implements AndroidAnalysisPort {
         const configuration = await resolveAscConfiguration(
           this.environment,
           operation,
+          this.host,
         );
         return this.#withDeadline(
           configuration,
@@ -110,7 +119,12 @@ export class AscProvider implements AndroidAnalysisPort {
               interpret: (raw, snapshot) =>
                 jsonValueSchema.parse({
                   python_executable: configuration.python,
-                  provider: parseAscProbe(raw, snapshot, operation),
+                  provider: parseAscProbe(
+                    raw,
+                    snapshot,
+                    operation,
+                    configuration,
+                  ),
                   operation_timeout_ms: configuration.timeoutMs,
                 }),
             });
@@ -130,14 +144,24 @@ export class AscProvider implements AndroidAnalysisPort {
       inspected.error.cleanupIncomplete
     )
       throw inspected.error;
+    const code: ProviderRejectionCode =
+      PROVIDER_REJECTION_CODES.find(
+        (candidate) =>
+          candidate === inspected.error.diagnostics?.["asc_availability_code"],
+      ) ?? "runtime_unavailable";
+    const remediation =
+      code === "unsupported_host"
+        ? "Use ASC on Linux or macOS, or select the existing JADX backend on a supported host. Installing Python does not enable ASC on this host."
+        : code === "open_options_invalid"
+          ? "Correct the selected REA_ASC_PYTHON or REA_ASC_* budget reported above, then rerun rea doctor --provider asc."
+          : code === "runtime_unavailable" || code === "version_unresolved"
+            ? "Inspect the selected interpreter and its DroidASC imports/diagnostics, then retry rea doctor --provider asc."
+            : "Set REA_ASC_PYTHON to an existing Python 3.10+ environment containing DroidASC, then run rea doctor --provider asc. REA does not install it.";
     return {
       status: "unavailable",
-      code:
-        PROVIDER_REJECTION_CODES.find(
-          (code) =>
-            code === inspected.error.diagnostics?.["asc_availability_code"],
-        ) ?? "runtime_unavailable",
+      code,
       reason: inspected.error.message,
+      remediation,
       diagnostics: {
         ...inspected.error.diagnostics,
         failure_type: inspected.error._tag,
@@ -153,7 +177,7 @@ export class AscProvider implements AndroidAnalysisPort {
     target: BinaryTarget,
     request: AndroidRequest,
     options?: ExecutionOptions,
-  ): Promise<Result<AnalysisExecution, AnalysisError>> {
+  ): Promise<Result<AndroidAnalysisExecution, AnalysisError>> {
     return this.#serialize(
       request.operation,
       options?.signal,
@@ -173,9 +197,10 @@ export class AscProvider implements AndroidAnalysisPort {
         const configuration = await resolveAscConfiguration(
           this.environment,
           request.operation,
+          this.host,
         );
         let raw: JsonValue | undefined;
-        let completed: AnalysisExecution | undefined;
+        let completed: AndroidAnalysisExecution | undefined;
         try {
           return await this.#withDeadline(
             configuration,
@@ -183,12 +208,22 @@ export class AscProvider implements AndroidAnalysisPort {
             active,
             async (deadline) => {
               if ((await stat(target.path)).size > configuration.maxApkBytes)
-                throw new AnalysisResourceConstraintError(
+                throw sessionSettingConstraint(
                   request.operation,
                   "file-size",
                   "APK exceeds REA_ASC_MAX_APK_BYTES before ASC admission.",
                   { max_apk_bytes: configuration.maxApkBytes },
-                  { retryable: false },
+                  {
+                    remediationAction: `Select an APK within REA_ASC_MAX_APK_BYTES (${String(configuration.maxApkBytes)} bytes) or raise that setting, then retry; repeating the unchanged request fails the same way.`,
+                    limit: ascEnvironmentLimit(
+                      "REA_ASC_MAX_APK_BYTES",
+                      configuration.maxApkBytes,
+                      "bytes",
+                      DEFAULT_ASC_MAX_APK_BYTES,
+                      MINIMUM_ASC_MAX_APK_BYTES,
+                      MAXIMUM_ASC_MAX_APK_BYTES,
+                    ),
+                  },
                 );
               await this.#verifyTarget(
                 target,
@@ -219,6 +254,7 @@ export class AscProvider implements AndroidAnalysisPort {
                     snapshot,
                     target,
                     request,
+                    configuration,
                   );
                   return completed;
                 },
@@ -252,12 +288,15 @@ export class AscProvider implements AndroidAnalysisPort {
 
   /** Cancel active and queued requests; failed owners remain available for close retry. */
   close(): Promise<void> {
-    this.#shutdown.abort();
+    this.#shutdown.abort(OwnerCancellation.ownerClosed);
     this.#closePromise ??= this.#tail
       .then(() => this.#resources.close())
       .catch((cause: unknown) => {
         this.#closePromise = undefined;
-        throw this.#scopeFailure(cause, "close_binary");
+        throw classifyProviderFailure(
+          cause,
+          this.#scopeDialect("close_binary"),
+        );
       });
     return this.#closePromise;
   }
@@ -272,32 +311,26 @@ export class AscProvider implements AndroidAnalysisPort {
         ? this.#shutdown.signal
         : AbortSignal.any([signal, this.#shutdown.signal]);
     if (active.aborted)
-      return err(
-        new AnalysisCancelledError(operation, { cause: active.reason }),
-      );
+      return err(cancelledBy(operation, carriedReason(active.reason)));
     const predecessor = this.#tail;
     let release = () => {};
     this.#tail = new Promise<void>((resolve) => {
       release = resolve;
     });
-    if ((await waitForAbortable(predecessor, active)) === ABORTED) {
+    if ((await waitForAbortable(predecessor, active)) instanceof AbortedWait) {
       void predecessor.then(release);
-      return err(
-        new AnalysisCancelledError(operation, { cause: active.reason }),
-      );
+      return err(cancelledBy(operation, carriedReason(active.reason)));
     }
     try {
       return ok(
         await this.#resources.run(async () => {
           if (active.aborted)
-            throw new AnalysisCancelledError(operation, {
-              cause: active.reason,
-            });
+            throw cancelledBy(operation, carriedReason(active.reason));
           return work(active);
         }),
       );
     } catch (cause: unknown) {
-      return err(this.#scopeFailure(cause, operation));
+      return err(classifyProviderFailure(cause, this.#scopeDialect(operation)));
     } finally {
       release();
     }
@@ -316,12 +349,13 @@ export class AscProvider implements AndroidAnalysisPort {
     try {
       const result = await work(deadline);
       if (deadline.signal.aborted)
-        throw new AnalysisCancelledError(operation, {
-          cause: deadline.signal.reason,
-        });
+        throw cancelledBy(operation, carriedReason(deadline.signal.reason));
       return result;
     } catch (cause: unknown) {
-      throw this.#failure(cause, operation, configuration, deadline);
+      throw classifyProviderFailure(
+        cause,
+        this.#failureDialect(operation, configuration, deadline),
+      );
     } finally {
       deadline.dispose();
     }
@@ -366,11 +400,9 @@ export class AscProvider implements AndroidAnalysisPort {
                 value: invocation.interpret(raw, snapshot),
               };
             } catch (cause: unknown) {
-              const error = this.#failure(
+              const error = classifyProviderFailure(
                 cause,
-                operation,
-                configuration,
-                deadline,
+                this.#failureDialect(operation, configuration, deadline),
               );
               observation = {
                 kind: "failed",
@@ -379,7 +411,7 @@ export class AscProvider implements AndroidAnalysisPort {
                   error.capturedOutput === undefined
                     ? new AnalysisOutputError(operation, error.reason, {
                         cause: error,
-                        capturedOutput: capturedAscOutput(snapshot),
+                        capturedOutput: capturedProviderOutput(snapshot),
                       })
                     : error,
               };
@@ -392,26 +424,28 @@ export class AscProvider implements AndroidAnalysisPort {
         },
       );
     } catch (cause: unknown) {
-      let failure = this.#failure(cause, operation, configuration, deadline);
+      let failure = ascTimeoutIfInterrupted(
+        classifyProviderFailure(
+          cause,
+          this.#failureDialect(operation, configuration, deadline),
+        ),
+        this.#failureContext(operation, configuration, deadline),
+      );
       for (const cleanup of retainOwnedCommandCleanup(
         cause,
         this.#resourceOwner,
         "asc",
         operation,
       ))
-        failure = analysisErrorWithCleanupFailure(
+        failure = analysisErrorWithCleanupDependencies(
           failure,
           cleanup,
           operation,
-        ).bindCleanupDependencies([failure, cleanup]);
+        );
       if (observation?.kind === "failed") {
         const primary = observation.error;
         throw failure.cleanupIncomplete
-          ? analysisErrorWithCleanupFailure(
-              primary,
-              failure,
-              operation,
-            ).bindCleanupDependencies([primary, failure])
+          ? analysisErrorWithCleanupDependencies(primary, failure, operation)
           : primary.retainSecondaryFailure(failure);
       }
       throw failure;
@@ -448,55 +482,47 @@ export class AscProvider implements AndroidAnalysisPort {
       ]);
   }
 
-  #failure(
-    cause: unknown,
+  #failureContext(
     operation: string,
     configuration: AscConfiguration,
     deadline: ProviderStartupDeadline,
-  ): AnalysisError {
-    const context = {
+  ) {
+    return {
       operation,
       timeoutMs: configuration.timeoutMs,
       maxOutputBytes: configuration.maxOutputBytes,
       signal: deadline.signal,
       interruption: deadline.interruption,
     };
-    if (!(cause instanceof RegularFileCleanupFailure))
-      return ascExecutionFailure(cause, context);
-    const cancellation = regularFileCancellation(cause);
-    const primary =
-      cancellation !== undefined
-        ? ascInterruptionFailure(cancellation.reason, context)
-        : cause.outcome.kind === "failed"
-          ? ascExecutionFailure(cause.outcome.cause, context)
-          : new ProviderAdapterError("asc", operation, { cause });
-    const cleanup = new ProviderCleanupError(
-      "asc",
-      [cause.path],
-      { reason: String(cause.cleanupCause) },
-      { operation, cause },
-    );
-    const lease = this.#fileLeases.get(cause.owner);
-    if (lease !== undefined) new AnalysisCleanupLeaseGroup(cleanup, [lease]);
-    return analysisErrorWithCleanupFailure(
-      primary,
-      cleanup,
-      operation,
-    ).bindCleanupDependencies([primary, cleanup]);
   }
 
-  #scopeFailure(cause: unknown, operation: string): AnalysisError {
-    if (cause instanceof AnalysisError) return cause;
-    if (cause instanceof ArtifactResourceRetryFailure) {
-      const failure = new ProviderCleanupError(
-        "asc",
-        cause.cleanup?.resources ?? this.#resources.cleanupResources,
-        { reason: cause.message },
-        { operation, cause },
-      );
-      new AnalysisCleanupLeaseGroup(failure, cause.cleanupLeases);
-      return failure;
-    }
-    return new ProviderAdapterError("asc", operation, { cause });
+  #failureDialect(
+    operation: string,
+    configuration: AscConfiguration,
+    deadline: ProviderStartupDeadline,
+  ): ProviderFailureDialect {
+    return ascFailureDialect(
+      this.#failureContext(operation, configuration, deadline),
+      {
+        fileLeaseFor: (owner) => this.#fileLeases.get(owner),
+        cleanupResources: () => this.#resources.cleanupResources,
+      },
+    );
+  }
+
+  #scopeDialect(operation: string): ProviderFailureDialect {
+    return ascFailureDialect(
+      {
+        operation,
+        timeoutMs: 0,
+        maxOutputBytes: 0,
+        signal: this.#shutdown.signal,
+        interruption: undefined,
+      },
+      {
+        fileLeaseFor: (owner) => this.#fileLeases.get(owner),
+        cleanupResources: () => this.#resources.cleanupResources,
+      },
+    );
   }
 }

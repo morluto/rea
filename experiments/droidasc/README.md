@@ -30,9 +30,13 @@ node experiments/droidasc/benchmark.mjs \
   --rounds 3 --warm-runs 2 --output /absolute/path/to/new-results
 ```
 
-For the smaller control, use ApiDemos v6.0.18, digest below, and
+`--python` overrides `REA_ASC_PYTHON`, which is the default ASC interpreter;
+both must name an existing executable absolute path. An explicit `--backends
+jadx` run does not require an ASC interpreter. For the smaller control, use
+ApiDemos v6.0.18, digest below, and
 `--query io.appium.android.apis.ApiDemos`. `node benchmark.mjs --self-test` checks
-the harness's format, Unicode, resource and oracle assertions without engines.
+the harness's format, Unicode, resource, oracle and ASC Python selection
+assertions without engines.
 Each fresh worker constructs the production Android factory/router and shared
 `AndroidAnalysisService`, explicitly selecting its backend. Real CLI/MCP parity
 is verified separately by `npm run verify:asc` and `npm run verify:android`.

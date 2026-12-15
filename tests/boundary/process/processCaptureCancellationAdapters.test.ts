@@ -17,6 +17,7 @@ import {
 } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const fixture = fileURLToPath(
   new URL("../../fixtures/processCaptureCancellation.mjs", import.meta.url),
@@ -37,9 +38,11 @@ const readMarker = async (root: string): Promise<Marker> => {
         JSON.parse(await readFile(join(root, "ready.json"), "utf8")),
       );
     } catch (cause: unknown) {
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
+      if (!(
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      ))
         throw cause;
     }
     await delay(25);
@@ -59,19 +62,32 @@ const isRunning = async (pid: number): Promise<boolean> => {
 };
 
 const waitForExit = async (pid: number): Promise<void> => {
-  await expect
-    .poll(() => isRunning(pid), { timeout: 3_000, interval: 25 })
-    .toBe(false);
+  await expect.poll(() => isRunning(pid), { interval: 25 }).toBe(false);
 };
 
 const cleanupFixture = async (marker: Marker | undefined): Promise<void> => {
   if (marker === undefined) return;
   // Teardown uses the fixture's capture run token, never a bare PID kill.
-  await cleanupOwnedProcessGroup({
+  const result = await cleanupOwnedProcessGroup({
     runId: marker.runId,
     leaderPid: marker.rootPid,
     processGroupId: marker.rootPid,
   });
+  if (!result.cleaned)
+    throw new Error(`Fixture cleanup failed: ${result.reason}`);
+};
+
+const finishCleanup = async (steps: readonly (() => Promise<unknown>)[]) => {
+  const failures: unknown[] = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (cause: unknown) {
+      failures.push(cause);
+    }
+  }
+  if (failures.length > 0)
+    throw new AggregateError(failures, "Fixture cleanup failed");
 };
 
 itWithCaptureCapability.each(["SIGINT", "SIGTERM"] as const)(
@@ -110,9 +126,14 @@ itWithCaptureCapability.each(["SIGINT", "SIGTERM"] as const)(
     });
     let marker: Marker | undefined;
     onTestFinished(async () => {
-      await cleanupFixture(marker);
-      if (cli.exitCode === null && cli.signalCode === null) cli.kill("SIGKILL");
-      await closed;
+      await finishCleanup([
+        () => cleanupFixture(marker),
+        async () => {
+          if (cli.exitCode === null && cli.signalCode === null)
+            cli.kill("SIGKILL");
+          await closed;
+        },
+      ]);
     });
     marker = await readMarker(root);
     expect(await isRunning(marker.rootPid)).toBe(true);
@@ -250,16 +271,21 @@ itWithCaptureCapability(
       },
     );
     const server = createServer({ kind: "session", session }, { logger });
-    const client = new Client({
-      name: "process-settlement-cancellation",
-      version: "1",
-    });
+    const client = new Client(
+      {
+        name: "process-settlement-cancellation",
+        version: "1",
+      },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     let marker: Marker | undefined;
     onTestFinished(async () => {
-      await cleanupFixture(marker);
-      await client.close();
-      await server.close();
-      await session.close();
+      await finishCleanup([
+        () => cleanupFixture(marker),
+        () => client.close(),
+        () => server.close(),
+        () => session.close(),
+      ]);
     });
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();

@@ -1,16 +1,31 @@
-import type { FileCloseResourceOwner } from "../application/AnalysisProvider.js";
-import type { DoctorProviderInspection } from "../application/Doctor.js";
+import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
+import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
+import type {
+  DoctorFailureClassification,
+  DoctorProviderCheck,
+  DoctorProviderInspection,
+} from "../ports/DoctorProviderInspection.js";
 import { AscProvider } from "./AscProvider.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+
+/** Caller settings read by the optional Python/core readiness probe. */
+export const ASC_DOCTOR_SETTINGS = [
+  "REA_ASC_PYTHON",
+  "REA_ASC_OPERATION_TIMEOUT_MS",
+  "REA_ASC_MAX_APK_BYTES",
+  "REA_ASC_MAX_DEX_BYTES",
+  "REA_ASC_MAX_OUTPUT_BYTES",
+] as const;
 
 /** Optional Python/core discovery never opens a target or installs a dependency. */
 export const inspectAscProvider = async (
   environment: Readonly<Record<string, string | undefined>>,
-  resourceOwner: FileCloseResourceOwner,
+  resourceOwner: RetainedResourceScope,
+  host: HostPlatform = HOST_PLATFORM,
   signal?: AbortSignal,
 ): Promise<DoctorProviderInspection> => {
-  const provider = new AscProvider(environment);
+  const provider = new AscProvider(environment, undefined, host);
   const close = async () => {
     try {
       await provider.close();
@@ -32,11 +47,11 @@ export const inspectAscProvider = async (
           failure instanceof AnalysisError &&
           cleanup instanceof AnalysisError
         )
-          throw analysisErrorWithCleanupFailure(
+          throw analysisErrorWithCleanupDependencies(
             failure,
             cleanup,
             "doctor",
-          ).bindCleanupDependencies([failure, cleanup]);
+          );
         throw new AggregateError(
           [failure, cleanup],
           "ASC discovery and cleanup failed",
@@ -47,8 +62,9 @@ export const inspectAscProvider = async (
     },
   );
   const available = availability.status === "available";
-  const code = availability.code;
-  const classification =
+  const classification = (
+    code: typeof availability.code,
+  ): DoctorFailureClassification =>
     code === "unsupported_host"
       ? "unsupported_host"
       : code === "open_options_invalid"
@@ -56,14 +72,27 @@ export const inspectAscProvider = async (
         : code === "runtime_unavailable" || code === "version_unresolved"
           ? "runtime_failure"
           : "missing_dependency";
-  const remediation =
-    code === "unsupported_host"
-      ? "Use ASC on Linux or macOS, or select the existing JADX backend on a supported host. Installing Python does not enable ASC on this host."
-      : code === "open_options_invalid"
-        ? "Correct the selected REA_ASC_PYTHON or REA_ASC_* budget reported above, then rerun rea doctor --provider asc."
-        : code === "runtime_unavailable" || code === "version_unresolved"
-          ? "Inspect the selected interpreter and its DroidASC imports/diagnostics, then retry rea doctor --provider asc."
-          : "Set REA_ASC_PYTHON to an existing Python 3.10+ environment containing DroidASC, then run rea doctor --provider asc. REA does not install it.";
+  const check: DoctorProviderCheck =
+    availability.status === "available"
+      ? {
+          name: "configuration",
+          ok: true,
+          code: null,
+          detail:
+            "Selected Python imports the required DroidASC core interfaces; this does not qualify APK capacity or JADX-equivalent class identities.",
+          remediation: null,
+          classification: "healthy",
+          details: availability.diagnostics,
+        }
+      : {
+          name: "configuration",
+          ok: false,
+          code: availability.code,
+          detail: availability.reason,
+          remediation: availability.remediation,
+          classification: classification(availability.code),
+          details: availability.diagnostics,
+        };
   return {
     id: "asc",
     configured: environment.REA_ASC_PYTHON !== undefined,
@@ -83,18 +112,6 @@ export const inspectAscProvider = async (
           ),
         )
       : {},
-    checks: [
-      {
-        name: "configuration",
-        ok: available,
-        code: availability.code,
-        detail: available
-          ? "Selected Python imports the required DroidASC core interfaces; this does not qualify APK capacity or JADX-equivalent class identities."
-          : availability.reason,
-        remediation: available ? null : remediation,
-        classification,
-        details: availability.diagnostics,
-      },
-    ],
+    checks: [check],
   };
 };

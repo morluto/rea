@@ -4,24 +4,26 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
-  formatCommandForDisplay,
+  hopperSetupSupport,
   installLinuxHopper,
-  linuxPackageManagerCommands,
+  LINUX_HOPPER_SETUP_HOSTS,
+  linuxHopperInstallDisclosure,
   linuxSharedLibrariesAvailable,
   parseLinuxDistribution,
   supportsReaHost,
+  unsupportedLinuxHopperSetupRemediation,
   LinuxHopperTemporaryCleanupOwner,
   systemLinuxHopperInstallHost,
   type LinuxDistribution,
-  type LinuxHopperDownload,
   type LinuxHopperInstallHost,
   type LinuxHopperLauncherStatus,
-  type LinuxPackageFamily,
   type LinuxPackageInstallFailure,
   type LinuxPackageInstallOutcome,
 } from "./LinuxHopper.js";
+import type { HopperDownload } from "./HopperDownload.js";
 import { err, ok } from "../domain/result.js";
 import {
+  type LinuxPackageFamily,
   HopperReleaseError,
   type LinuxHopperRelease,
 } from "./HopperReleaseFeed.js";
@@ -30,19 +32,6 @@ import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import * as nativeCommands from "../process/ExecFileOutput.js";
 import * as pythonRuntime from "./LinuxHopperPython.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-
-describe("Linux package-manager command display", () => {
-  it("preserves argument boundaries for paths with spaces and quotes", () => {
-    expect(
-      formatCommandForDisplay("pkexec", [
-        "pacman",
-        "-U",
-        "/tmp/rea test/hopper.arch",
-        "apostrophe'path",
-      ]),
-    ).toBe('pkexec pacman -U "/tmp/rea test/hopper.arch" "apostrophe\'path"');
-  });
-});
 
 class RecordingLinuxHost implements LinuxHopperInstallHost {
   distributionValue: LinuxDistribution | undefined = {
@@ -74,9 +63,13 @@ class RecordingLinuxHost implements LinuxHopperInstallHost {
     Promise.resolve(this.distributionValue);
   release = (family: LinuxPackageFamily) =>
     Promise.resolve(ok(releasesFor(new Uint8Array([1, 2, 3]))[family]));
-  download = (url: string): Promise<LinuxHopperDownload> => {
+  download = (url: string): Promise<HopperDownload> => {
     this.downloads.push(url);
-    return Promise.resolve({ ok: this.archiveOk, bytes: this.archive });
+    return Promise.resolve(
+      this.archiveOk
+        ? ok(this.archive)
+        : err({ url, kind: "http_status", httpStatus: 503 }),
+    );
   };
   createTemporaryDirectory = (): Promise<string> =>
     Promise.resolve("/tmp/rea test");
@@ -144,23 +137,54 @@ class RecordingLinuxHost implements LinuxHopperInstallHost {
   };
 }
 
+const TESTED_DISTRIBUTIONS = [
+  ['ID=ubuntu\nVERSION_ID="24.04"\n', "deb"],
+  ["ID=fedora\nVERSION_ID=41\n", "rpm"],
+  ['ID=nobara\nVERSION_ID="44"\nID_LIKE="rhel centos fedora"\n', "rpm"],
+  ["ID=arch\n", "arch"],
+  ["ID=cachyos\nID_LIKE=arch\n", "arch"],
+  ['ID=omarchy\nID_LIKE=arch\nVERSION_ID="4.0.4"\n', "arch"],
+] as const;
+
 describe("Linux Hopper host classification", () => {
-  it.each([
-    ['ID=ubuntu\nVERSION_ID="24.04"\n', "deb"],
-    ["ID=fedora\nVERSION_ID=41\n", "rpm"],
-    ['ID=nobara\nVERSION_ID="44"\nID_LIKE="rhel centos fedora"\n', "rpm"],
-    ["ID=arch\n", "arch"],
-    ["ID=cachyos\nID_LIKE=arch\n", "arch"],
-    ['ID=omarchy\nID_LIKE=arch\nVERSION_ID="4.0.4"\n', "arch"],
-  ] as const)(
+  it.each(TESTED_DISTRIBUTIONS)(
     "accepts an explicitly supported distribution",
     (document, family) => {
-      expect(parseLinuxDistribution(document)).toMatchObject({
+      expect(parseLinuxDistribution(document, "x64")).toMatchObject({
         packageFamily: family,
         hopperSetupSupported: true,
       });
     },
   );
+
+  it.each(TESTED_DISTRIBUTIONS)(
+    "keeps the x86_64-only Hopper package off an arm64 host running %s",
+    (document, family) => {
+      const distribution = parseLinuxDistribution(document, "arm64");
+      expect(distribution).toMatchObject({
+        packageFamily: family,
+        hopperSetupSupported: false,
+      });
+      expect(supportsReaHost(distribution)).toBe(true);
+    },
+  );
+
+  it("reports an unreadable macOS version as unknown rather than below the floor", () => {
+    expect(hopperSetupSupport("darwin", undefined, undefined)).toEqual({
+      supported: false,
+      remediation:
+        "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+    });
+    expect(hopperSetupSupport("darwin", "Big Sur", undefined)).toEqual({
+      supported: false,
+      remediation:
+        "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
+    });
+    expect(hopperSetupSupport("darwin", "11.7", undefined)).toEqual({
+      supported: false,
+      remediation: "Upgrade to macOS 12 or newer.",
+    });
+  });
 
   it("detects unresolved or loader-reported shared libraries", () => {
     expect(
@@ -193,7 +217,9 @@ describe("Linux Hopper host classification", () => {
   ])(
     "rejects vendor/version combinations without a tested Hopper installer",
     (document) => {
-      expect(parseLinuxDistribution(document).hopperSetupSupported).toBe(false);
+      expect(parseLinuxDistribution(document, "x64").hopperSetupSupported).toBe(
+        false,
+      );
     },
   );
 
@@ -207,14 +233,69 @@ describe("Linux Hopper host classification", () => {
   ])(
     "hosts REA on a distribution Hopper has no tested package for: %s",
     (document) => {
-      const distribution = parseLinuxDistribution(document);
+      const distribution = parseLinuxDistribution(document, "x64");
       expect(distribution.hopperSetupSupported).toBe(false);
       expect(supportsReaHost(distribution)).toBe(true);
     },
   );
 
+  it("names the detected host when automated Hopper setup does not apply", () => {
+    const bazzite = parseLinuxDistribution(
+      'ID=bazzite\nID_LIKE="fedora"\nVERSION_ID=43\n',
+      "x64",
+    );
+    expect(bazzite).toMatchObject({
+      id: "bazzite",
+      versionId: "43",
+      packageFamily: "rpm",
+      architecture: "x64",
+      hopperSetupSupported: false,
+    });
+    const bazziteRemediation = unsupportedLinuxHopperSetupRemediation(bazzite);
+    for (const fact of [
+      "bazzite",
+      "43",
+      "rpm",
+      "x64",
+      LINUX_HOPPER_SETUP_HOSTS,
+    ])
+      expect(bazziteRemediation).toContain(fact);
+    expect(bazziteRemediation).toMatch(/existing supported provider/i);
+
+    const ubuntuArm64 = parseLinuxDistribution(
+      'ID=ubuntu\nVERSION_ID="24.04"\n',
+      "arm64",
+    );
+    const ubuntuArm64Remediation =
+      unsupportedLinuxHopperSetupRemediation(ubuntuArm64);
+    for (const fact of [
+      "ubuntu",
+      "24.04",
+      "deb",
+      "arm64",
+      LINUX_HOPPER_SETUP_HOSTS,
+    ])
+      expect(ubuntuArm64Remediation).toContain(fact);
+    expect(ubuntuArm64Remediation).toMatch(/existing supported provider/i);
+
+    const nixos = parseLinuxDistribution("ID=nixos\n", "x64");
+    const nixosRemediation = unsupportedLinuxHopperSetupRemediation(nixos);
+    expect(nixosRemediation).toContain("nixos");
+    expect(nixosRemediation).toContain("x64");
+    expect(nixosRemediation).not.toContain("undefined");
+    expect(nixosRemediation).toContain(LINUX_HOPPER_SETUP_HOSTS);
+
+    const unreadableRemediation =
+      unsupportedLinuxHopperSetupRemediation(undefined);
+    expect(unreadableRemediation).toMatch(/could not be read/i);
+    expect(unreadableRemediation).toContain(LINUX_HOPPER_SETUP_HOSTS);
+    expect(unreadableRemediation).toMatch(/existing supported provider/i);
+  });
+
   it("withholds host support from a distribution with no package family", () => {
-    expect(supportsReaHost(parseLinuxDistribution("ID=nixos\n"))).toBe(false);
+    expect(supportsReaHost(parseLinuxDistribution("ID=nixos\n", "x64"))).toBe(
+      false,
+    );
     expect(supportsReaHost(undefined)).toBe(false);
   });
 });
@@ -241,22 +322,35 @@ describe("Linux Hopper installation", () => {
   ] as const)(
     "selects the %s native package manager and dependencies",
     (family, executable, packages) => {
-      expect(
-        linuxPackageManagerCommands(family, "/tmp/Hopper package", true),
-      ).toContainEqual(
-        expect.objectContaining({
-          executable,
-          args: expect.arrayContaining([...packages]),
-        }),
+      const root = linuxHopperInstallDisclosure(family, true).commands;
+      const nonRoot = linuxHopperInstallDisclosure(family, false).commands;
+      expect(root.some((command) => command.startsWith(`${executable} `))).toBe(
+        true,
       );
+      for (const dependency of packages)
+        expect(
+          root.some((command) => command.split(" ").includes(dependency)),
+        ).toBe(true);
       expect(
-        linuxPackageManagerCommands(family, "/tmp/Hopper package", false),
-      ).toContainEqual(
-        expect.objectContaining({
-          executable: "pkexec",
-          args: expect.arrayContaining([executable, "/tmp/Hopper package"]),
-        }),
-      );
+        nonRoot.some(
+          (command) =>
+            command.startsWith(`pkexec ${executable} `) &&
+            command.includes(`"<verified-hopper.${family}>"`),
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it.each([true, false])(
+    "keeps installed apt dependencies at their versions while Hopper may upgrade (root: %s)",
+    (isRoot) => {
+      const prefix = isRoot ? "" : "pkexec ";
+      expect(
+        linuxHopperInstallDisclosure("deb", isRoot).commands.slice(0, 2),
+      ).toEqual([
+        `${prefix}apt-get install -y --no-upgrade xvfb xauth python3 libx11-6 libxtst6`,
+        `${prefix}apt-get install -y "<verified-hopper.deb>"`,
+      ]);
     },
   );
 });
@@ -347,10 +441,25 @@ describe("Linux Hopper installation failure classification", () => {
     expect(await installFixture(host)).toMatchObject({
       status: "failed",
       reason,
+      ...(scenario === "unsupported host"
+        ? { distribution: host.distributionValue }
+        : {}),
       ...(scenario === "package manager failure"
         ? { packageFailure: host.packageFailure }
         : {}),
+      ...(scenario === "package request failure"
+        ? {
+            download: {
+              request: "package",
+              url: host.downloads[0],
+              kind: "http_status",
+              httpStatus: 503,
+            },
+          }
+        : {}),
     });
+    if (scenario === "package request failure")
+      expect(host.cleaned).toEqual([]);
     if (host.installed.length > 0)
       expect(host.cleaned).toEqual(["/tmp/rea test"]);
   });
@@ -361,11 +470,14 @@ describe("Linux Hopper cleanup and failure details", () => {
     const directory = await createTestTempDirectory("rea-hopper-status-");
     const launcher = join(directory, "Hopper");
     await writeFile(launcher, "fixture launcher");
-    const host = systemLinuxHopperInstallHost({
-      ...process.env,
-      HOME: directory,
-      XDG_CACHE_HOME: join(directory, "cache"),
-    });
+    const host = systemLinuxHopperInstallHost(
+      {
+        ...process.env,
+        HOME: directory,
+        XDG_CACHE_HOME: join(directory, "cache"),
+      },
+      async () => undefined,
+    );
     const command = vi
       .spyOn(nativeCommands, "execFileOutput")
       .mockResolvedValue({
@@ -483,7 +595,10 @@ describe("Linux Hopper temporary cleanup ownership", () => {
         attempts += 1;
         throw new Error("still busy");
       }),
-    ).toContain("/tmp/rea-hopper");
+    ).toMatchObject({
+      reason: expect.stringContaining("/tmp/rea-hopper"),
+      resources: ["/tmp/rea-hopper"],
+    });
     expect(
       await owner.retry(async () => {
         attempts += 1;
@@ -514,3 +629,135 @@ function releasesFor(
 }
 
 const installFixture = (host: RecordingLinuxHost) => installLinuxHopper(host);
+
+it("retains archive staging failure after download and cleans the owned temporary directory", async () => {
+  const host = new RecordingLinuxHost();
+  host.writeArchive = async () => {
+    throw Object.assign(new Error("archive write denied"), { code: "EACCES" });
+  };
+  expect(await installLinuxHopper(host)).toMatchObject({
+    status: "failed",
+    reason: "archive_write",
+    operationFailure: {
+      operation: "archive_write",
+      path: "/tmp/rea test/hopper.deb",
+      systemCode: "EACCES",
+      detail: "archive write denied",
+    },
+  });
+  expect(host.downloads).toHaveLength(1);
+  expect(host.installed).toEqual([]);
+  expect(host.cleaned).toEqual(["/tmp/rea test"]);
+});
+
+it("keeps an installed launcher inspection failure distinct from confirmed absence", async () => {
+  const host = new RecordingLinuxHost();
+  host.launcherStatusValue = {
+    status: "inspection_failed",
+    operation: "hash",
+    path: "/opt/hopper/bin/Hopper",
+    detail: "read denied",
+    systemCode: "EACCES",
+  };
+  expect(await installLinuxHopper(host)).toMatchObject({
+    status: "failed",
+    reason: "launcher_inspection",
+    operationFailure: { operation: "hash", systemCode: "EACCES" },
+  });
+  host.launcherStatusValue = "missing";
+  expect(await installLinuxHopper(host)).toMatchObject({
+    status: "failed",
+    reason: "launcher_missing",
+  });
+});
+
+it("reports missing ldd as unresolved launcher inspection while retaining actual absence", async () => {
+  const root = await createTestTempDirectory(
+    "rea-hopper-inspection-diagnostic-",
+  );
+  const launcher = join(root, "inert-launcher");
+  await writeFile(launcher, "inert fixture; never executed");
+  const host = systemLinuxHopperInstallHost(
+    { PATH: root },
+    async () => undefined,
+  );
+  try {
+    expect(await host.launcherStatus(launcher, "0".repeat(64))).toMatchObject({
+      status: "inspection_failed",
+      operation: "dependencies",
+      path: launcher,
+      systemCode: "ENOENT",
+    });
+    expect(
+      await host.launcherStatus(join(root, "absent"), "0".repeat(64)),
+    ).toBe("missing");
+  } finally {
+    await host.close?.();
+  }
+});
+
+it.each(["physical", "abort-name", "caller", "node-wrapper"] as const)(
+  "attributes a rejected archive write through cleanup (%s)",
+  async (kind) => {
+    const host = new RecordingLinuxHost();
+    const controller = new AbortController();
+    const reason = { caller: "stop during archive write" };
+    const physical = Object.assign(new Error("archive write denied"), {
+      code: "EACCES",
+      name: kind === "abort-name" ? "AbortError" : "Error",
+    });
+    const wrapped = Object.assign(
+      new Error("operation aborted", { cause: reason }),
+      {
+        name: "AbortError",
+        code: "ABORT_ERR",
+      },
+    );
+    host.writeArchive = async () => {
+      controller.abort(reason);
+      throw kind === "caller"
+        ? reason
+        : kind === "node-wrapper"
+          ? wrapped
+          : physical;
+    };
+    host.cleanupFails = true;
+    const result = await installLinuxHopper(host, {
+      signal: controller.signal,
+    });
+    const cancelled = kind === "caller" || kind === "node-wrapper";
+    expect(result).toMatchObject({
+      status: "failed",
+      reason: cancelled ? "cancelled" : "archive_write",
+      cleanupFailure: {
+        path: "/tmp/rea test",
+        reason: "temporary path is busy",
+      },
+    });
+    if (result.status !== "failed") throw new Error("Expected failed write");
+    if (cancelled) expect(result.cancellationReason).toBe(reason);
+    else
+      expect(result.operationFailure).toMatchObject({
+        operation: "archive_write",
+        systemCode: "EACCES",
+        detail: physical.message,
+      });
+    expect(host.installed).toEqual([]);
+    expect(host.cleaned).toEqual(["/tmp/rea test"]);
+  },
+);
+
+it("preserves the package producer's cancellation when a later caller reason differs", async () => {
+  const host = new RecordingLinuxHost();
+  const controller = new AbortController();
+  const producerReason = { producer: "package operation cancelled" };
+  host.installPackage = async () => {
+    controller.abort({ caller: "later stop" });
+    return { status: "cancelled", cause: producerReason };
+  };
+  const result = await installLinuxHopper(host, { signal: controller.signal });
+  expect(result).toMatchObject({ status: "failed", reason: "cancelled" });
+  if (result.status !== "failed") throw new Error("Expected cancellation");
+  expect(result.cancellationReason).toBe(producerReason);
+  expect(host.cleaned).toEqual(["/tmp/rea test"]);
+});

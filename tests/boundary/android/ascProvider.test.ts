@@ -7,9 +7,14 @@ import { expect, it as test, onTestFinished, vi } from "vitest";
 import { AscProvider } from "../../../src/android/AscProvider.js";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
+import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import { err, ok } from "../../../src/domain/result.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
+import { ANDROID_CLASS_SEARCH_PAGE } from "../../../src/domain/android/androidAnalysis.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -38,18 +43,21 @@ const query = operation === "probe" ? undefined : JSON.parse(field("--query-json
 const provider = {name:"droidasc",version:null,python_executable:process.execPath,
   fingerprint_scope:"Imported entry modules, not the complete dependency tree.",
   modules:[{name:"droidasc.fixture",path:${JSON.stringify(worker)},sha256:"${"b".repeat(64)}"}]};
+const mode = ${JSON.stringify(mode)};
+const totalClasses = mode === "wide" ? 1200 : 4;
+const classes = mode === "wide"
+  ? Array.from({length: totalClasses}, (_, i) => ({dex:0,descriptor:"Lfixture/Class"+i+";",name:"fixture.Class"+i}))
+  : [{dex:0,descriptor:"Lfixture/Target;",name:"fixture.Target"},
+    {dex:0,descriptor:"Lfixture/Target;",name:"fixture.Target"},
+    {dex:0,descriptor:"Lfixture/Other;",name:"fixture.Other"},
+    {dex:0,descriptor:"Lfixture/target;",name:"fixture.target"}];
 const result = operation === "probe" ? {complete:true,provider,error:null} : {
   complete:true,input:{path:field("--apk"),sha256:field("--expected-sha256")},
-  operation,query,provider,total_classes:4,
+  operation,query,provider,total_classes:totalClasses,
   coverage:{root_dex_entries:1,examined_entries:["classes.dex"],excluded_entries:1,
     scope:"Root ZIP DEX definitions; no embedded DEX, split merge or resources."},
   dexes:[{entry:"classes.dex",logical_name:"classes.dex",entry_sha256:"${"c".repeat(64)}",sha256:"${"c".repeat(64)}"}],
-  classes:[{dex:0,descriptor:"Lfixture/Target;",name:"fixture.Target"},
-    {dex:0,descriptor:"Lfixture/Target;",name:"fixture.Target"},
-    {dex:0,descriptor:"Lfixture/Other;",name:"fixture.Other"},
-    {dex:0,descriptor:"Lfixture/target;",name:"fixture.target"}]
-    .filter(cls=>cls.name.includes(query)),occurrences:[],error:null};
-const mode = ${JSON.stringify(mode)};
+  classes:classes.filter(cls=>cls.name.includes(query)),occurrences:[],error:null};
 if (mode === "malformed") result.classes[0].dex = 9;
 if (mode === "namespace") result.provider.modules.unshift({name:"droidasc",path:null,sha256:null});
 if (mode === "wrong-identity") result.input.sha256 = "${"d".repeat(64)}";
@@ -109,7 +117,7 @@ it("returns raw DEX definition matches and provenance without claiming JADX inve
     provider: { id: "asc", version: null },
     parameters: { path: apk, query: "Target" },
     subject: {
-      digest: {
+      identity: {
         sha256: createHash("sha256")
           .update(await readFile(apk))
           .digest("hex"),
@@ -148,6 +156,129 @@ it("returns raw DEX definition matches and provenance without claiming JADX inve
     error: { _tag: "AnalysisCapabilityUnavailableError", providerId: "asc" },
   });
   expect(launches).toHaveLength(1);
+});
+
+it("elides ASC raw classes from retained search summaries while retaining complete Evidence", async () => {
+  const { provider, apk } = await fixture("wide");
+  const recorded: Evidence[] = [];
+  const service = new AndroidAnalysisService(provider, (evidence) => {
+    recorded.push(evidence);
+    return ok("added");
+  });
+  const result = await service.execute("search_android_classes", {
+    path: apk,
+    query: "",
+  });
+  if (!result.ok) throw result.error;
+  const summary = result.value;
+  const normalized = summary.normalized_result as unknown as {
+    readonly matches: readonly string[];
+    readonly total_classes: number;
+    readonly next_offset: number | null;
+    readonly coverage: string;
+    readonly inventory_kind: string;
+  };
+  expect(normalized).toMatchObject({
+    total_classes: 1200,
+    next_offset: 256,
+    coverage: "partial",
+    inventory_kind: "dex_definitions",
+  });
+  expect(normalized.matches).toHaveLength(256);
+  expect(normalized.matches[0]).toBe("fixture.Class0");
+  expect(recorded).toHaveLength(1);
+  const complete = recorded[0]!;
+  const raw = summary.raw_result as Record<string, unknown>;
+  expect(raw).not.toHaveProperty("classes");
+  expect(raw).toMatchObject({
+    classes_omitted: 1200,
+    complete_evidence_id: complete.evidence_id,
+  });
+  expect(JSON.stringify(summary.raw_result)).not.toContain("fixture.Class");
+  expect(summary.evidence_links).toEqual([complete.evidence_id]);
+  expect(summary.parameters).toEqual({ path: apk, query: "" });
+  expect(complete.normalized_result).toEqual(summary.normalized_result);
+  expect(JSON.stringify(complete.raw_result)).toContain("fixture.Class0");
+  expect(
+    (complete.raw_result as unknown as { readonly classes: readonly unknown[] })
+      .classes,
+  ).toHaveLength(1200);
+});
+
+it("keeps complete ASC raw classes inline when no retaining writer exists", async () => {
+  const { service, apk } = await fixture("wide");
+  const result = await service.execute("search_android_classes", {
+    path: apk,
+    query: "",
+    limit: 2000,
+  });
+  if (!result.ok) throw result.error;
+  expect(result.value.normalized_result).toMatchObject({
+    total_classes: 1200,
+    next_offset: null,
+    coverage: "complete",
+  });
+  const raw = result.value.raw_result as unknown as {
+    readonly classes: readonly unknown[];
+  };
+  expect(raw.classes).toHaveLength(1200);
+  expect(result.value.raw_result).not.toHaveProperty("classes_omitted");
+  expect(result.value.evidence_links).toEqual([]);
+});
+
+it("withholds the ASC inline summary when recording complete Evidence fails", async () => {
+  const { provider, apk } = await fixture("wide");
+  const writeFailure = new EvidenceIntegrityError(
+    "The complete ASC search Evidence could not be retained",
+  );
+  const recorded: Evidence[] = [];
+  const service = new AndroidAnalysisService(provider, (evidence) => {
+    recorded.push(evidence);
+    return err(writeFailure);
+  });
+  const result = await service.execute("search_android_classes", {
+    path: apk,
+    query: "",
+  });
+  expect(result).toEqual({ ok: false, error: writeFailure });
+  expect(recorded).toHaveLength(1);
+  expect(JSON.stringify(recorded[0]!.raw_result)).toContain("fixture.Class0");
+  expect(JSON.stringify(recorded[0]!.raw_result)).not.toContain(
+    "classes_omitted",
+  );
+  expect(recorded[0]!.evidence_links).toEqual([]);
+});
+
+it("delivers a bounded ASC search summary through MCP while keeping complete raw classes retained", async () => {
+  const { provider, apk } = await fixture("wide");
+  const harness = await createApplicationMcpHarness({
+    serverOptions: { androidAnalysis: provider },
+    clientIdentity: { name: "android-asc-search-summary", version: "1" },
+  });
+  const response = await harness.client.callTool({
+    name: "search_android_classes",
+    arguments: { path: apk, query: "" },
+  });
+  expect(response.isError).not.toBe(true);
+  const evidence = parseEvidence(response.structuredContent);
+  const raw = evidence.raw_result as Record<string, unknown>;
+  expect(raw).not.toHaveProperty("classes");
+  expect(raw).toMatchObject({ classes_omitted: 1200 });
+  expect(JSON.stringify(evidence.raw_result)).not.toContain("fixture.Class");
+  expect(Buffer.byteLength(JSON.stringify(evidence))).toBeLessThan(64 * 1024);
+  expect(evidence.evidence_links).toHaveLength(1);
+  expect(raw.complete_evidence_id).toBe(evidence.evidence_links[0]);
+  const complete = harness.session.evidenceById(evidence.evidence_links[0]!);
+  if (complete === undefined) throw new Error("Missing retained ASC Evidence");
+  expect(
+    (
+      complete.raw_result as unknown as {
+        readonly classes: readonly unknown[];
+      }
+    ).classes,
+  ).toHaveLength(1200);
+  expect(JSON.stringify(complete.raw_result)).toContain("fixture.Class0");
+  await harness.close();
 });
 
 it.each(["malformed", "wrong-identity", "incomplete"])(
@@ -261,9 +392,11 @@ it.each([
 );
 
 it("reports the configuration owner's unsupported host without re-deriving it from Python settings", async () => {
-  const descriptor = Object.getOwnPropertyDescriptor(process, "platform")!;
-  Object.defineProperty(process, "platform", { value: "win32" });
-  const provider = new AscProvider({ REA_ASC_PYTHON: process.execPath });
+  const provider = new AscProvider(
+    { REA_ASC_PYTHON: process.execPath },
+    undefined,
+    { platform: "win32", architecture: "x64" },
+  );
   try {
     await expect(provider.inspectAvailability()).resolves.toMatchObject({
       status: "unavailable",
@@ -274,7 +407,6 @@ it("reports the configuration owner's unsupported host without re-deriving it fr
       },
     });
   } finally {
-    Object.defineProperty(process, "platform", descriptor);
     await provider.close();
   }
 });
@@ -334,7 +466,11 @@ it("rejects a changed admitted target before any producer acquisition", async ()
   await expect(
     provider.execute(target.value, {
       operation: "search_android_classes",
-      input: { path: apk, query: "Target" },
+      input: {
+        path: apk,
+        query: "Target",
+        limit: ANDROID_CLASS_SEARCH_PAGE,
+      },
     }),
   ).resolves.toMatchObject({
     ok: false,
@@ -368,7 +504,7 @@ it("preserves an opaque caller cancellation reason and releases the active owned
     { signal: controller.signal },
   );
   await expect
-    .poll(() => readFile(marker, "utf8").catch(() => ""), { timeout: 10_000 })
+    .poll(() => readFile(marker, "utf8").catch(() => ""))
     .toBe("started");
   controller.abort(reason);
   const result = await pending;
@@ -387,7 +523,7 @@ it("close cancels active and queued work and prevents replacement acquisition", 
     query: "Target",
   });
   await expect
-    .poll(() => readFile(marker, "utf8").catch(() => ""), { timeout: 10_000 })
+    .poll(() => readFile(marker, "utf8").catch(() => ""))
     .toBe("started");
   const second = service.execute("search_android_classes", {
     path: apk,
@@ -543,7 +679,11 @@ it("retains a hash descriptor and the exact late cancellation reason until its o
       target.value,
       {
         operation: "search_android_classes",
-        input: { path: apk, query: "Target" },
+        input: {
+          path: apk,
+          query: "Target",
+          limit: ANDROID_CLASS_SEARCH_PAGE,
+        },
       },
       { signal: controller.signal },
     );

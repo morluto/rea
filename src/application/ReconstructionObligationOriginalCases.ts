@@ -2,7 +2,7 @@ import type { Evidence } from "../domain/evidence.js";
 import type { ReconstructionObligation } from "../domain/reconstructionObligationLedgerSchemas.js";
 import { evidenceSupportsOriginalAuthority } from "./ReconstructionObligationAuthority.js";
 import type { ReconstructionObligationCandidate } from "./ReconstructionObligationCandidates.js";
-import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import { uniqueSortedBy } from "../domain/canonicalOrdering.js";
 
 type Binding = NonNullable<ReconstructionObligation["binding"]>;
 type Diagnostic = ReconstructionObligation["diagnostics"][number];
@@ -12,30 +12,26 @@ export const originalCasesFor = (
   candidate: ReconstructionObligationCandidate,
   binding: Binding | null,
 ): ReconstructionObligation["observed_cases"] =>
-  [
-    ...new Map(
-      [...candidate.observed_cases, ...(binding?.original_cases ?? [])].map(
-        (observed) => [
-          `${observed.kind}:${observed.evidence_id}:${observed.location}`,
-          observed,
-        ],
-      ),
-    ).values(),
-  ].sort((left, right) =>
-    compareUnicodeCodePoints(
-      `${left.kind}:${left.evidence_id}:${left.location}`,
-      `${right.kind}:${right.evidence_id}:${right.location}`,
-    ),
+  uniqueSortedBy(
+    [...candidate.observed_cases, ...(binding?.original_cases ?? [])],
+    ({ kind, evidence_id, location }) => `${kind}:${evidence_id}:${location}`,
   );
 
 /** Report original cases that are absent or lack comparable Evidence authority. */
 export const originalCaseDiagnostics = (
   candidate: ReconstructionObligationCandidate,
-  binding: Binding | null,
+  originalCases: ReconstructionObligation["observed_cases"],
   evidenceById: ReadonlyMap<string, Evidence>,
 ): Diagnostic[] => {
   const diagnostics: Diagnostic[] = [];
-  const originalCases = originalCasesFor(candidate, binding);
+  // Retain optional case rows, but never leave one of their Evidence links
+  // unresolved merely because its kind is not required for closure.
+  for (const { kind, evidence_id: evidenceId } of originalCases)
+    if (!evidenceById.has(evidenceId))
+      diagnostics.push({
+        code: "missing-original-case",
+        detail: `Original ${kind} case references Evidence ${evidenceId}, which is absent from the bundle.`,
+      });
   for (const caseKind of candidate.required_case_kinds) {
     const cases = originalCases.filter(({ kind }) => kind === caseKind);
     if (cases.length === 0) {
@@ -45,14 +41,6 @@ export const originalCaseDiagnostics = (
       });
       continue;
     }
-    // A valid entry for this case kind does not resolve another entry's
-    // reference; every referenced Evidence ID must be in the bundle.
-    for (const { evidence_id: evidenceId } of cases)
-      if (!evidenceById.has(evidenceId))
-        diagnostics.push({
-          code: "missing-original-case",
-          detail: `Original ${caseKind} case references Evidence ${evidenceId}, which is absent from the bundle.`,
-        });
     if (
       !cases.some(({ evidence_id: evidenceId }) => {
         const evidence = evidenceById.get(evidenceId);

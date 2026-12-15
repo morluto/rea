@@ -1,9 +1,13 @@
-import type { AndroidAnalysisPort } from "./AndroidAnalysisPort.js";
-import type { ExecutionOptions } from "../AnalysisProvider.js";
+import type { AndroidAnalysisPort } from "../../ports/android/AndroidAnalysisPort.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AndroidRequest } from "../../domain/android/androidAnalysis.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
-import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import {
+  OwnerCancellation,
+  cancelledBy,
+} from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import { err } from "../../domain/result.js";
 
@@ -14,7 +18,10 @@ export class AndroidBackendRouter implements AndroidAnalysisPort {
   readonly #failures = new Map<string, unknown>();
   #closed = false;
   #closing: Promise<void> | undefined;
-  #reported: WeakRef<ProviderCleanupError>[] = [];
+  #reported: {
+    readonly error: WeakRef<ProviderCleanupError>;
+    readonly release: AnalysisCleanupRelease;
+  }[] = [];
 
   constructor(
     providers: Readonly<Record<"jadx" | "asc", AndroidAnalysisPort>>,
@@ -34,7 +41,7 @@ export class AndroidBackendRouter implements AndroidAnalysisPort {
   ) {
     if (this.#closed)
       return Promise.resolve(
-        err(new AnalysisCancelledError(request.operation)),
+        err(cancelledBy(request.operation, OwnerCancellation.ownerClosed)),
       );
     return this.#providers[request.input.backend ?? "jadx"].execute(
       target,
@@ -95,13 +102,16 @@ export class AndroidBackendRouter implements AndroidAnalysisPort {
           return resources();
         },
       });
+      const release = new AnalysisCleanupRelease();
+      error.bindCleanupReleaseClaim(release);
       this.#reported = [
-        ...this.#reported.filter((item) => item.deref() !== undefined),
-        new WeakRef(error),
+        ...this.#reported.filter((item) => item.error.deref() !== undefined),
+        { error: new WeakRef(error), release },
       ];
       throw error;
     }
-    for (const item of this.#reported) item.deref()?.resolveCleanup();
+    for (const item of this.#reported)
+      if (item.error.deref() !== undefined) item.release.confirm();
     this.#reported = [];
   }
 }

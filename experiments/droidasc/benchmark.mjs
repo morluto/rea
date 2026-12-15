@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { accessSync, constants as fsConstants, statSync } from "node:fs";
 import { writeFile, mkdir, stat } from "node:fs/promises";
 import os from "node:os";
-import { dirname, resolve, join } from "node:path";
+import { dirname, isAbsolute, resolve, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import {
@@ -102,7 +103,7 @@ async function worker(config) {
       JAVA_HOME: config.java_home,
       REA_JADX_HEAP_MIB: String(config.jadx_heap_mib),
       REA_JADX_OPERATION_TIMEOUT_MS: String(config.timeout_ms),
-      REA_ASC_PYTHON: config.python,
+      ...(config.python === undefined ? {} : { REA_ASC_PYTHON: config.python }),
       REA_ASC_OPERATION_TIMEOUT_MS: String(config.timeout_ms),
       REA_ASC_MAX_APK_BYTES: String(config.max_apk_bytes),
       REA_ASC_MAX_DEX_BYTES: String(config.max_dex_bytes),
@@ -222,19 +223,50 @@ function checkedResult(observation, query, expected, independent) {
   return checked;
 }
 
-function benchmarkConfiguration(selected, target) {
+export function resolveBenchmarkPython(selected, environment, backends) {
+  if (!backends.includes("asc")) return undefined;
+  const source = selected.python !== undefined ? "--python" : "REA_ASC_PYTHON";
+  const python = selected.python ?? environment.REA_ASC_PYTHON;
+  if (python === undefined)
+    throw new Error(
+      "ASC benchmark requires --python /absolute/path/to/python or REA_ASC_PYTHON, or select --backends jadx to skip ASC.",
+    );
+  if (python.length === 0 || !isAbsolute(python) || python.includes("\0"))
+    throw new Error(
+      `${source} must select one explicit absolute Python executable path without NUL characters.`,
+    );
+  try {
+    accessSync(python, fsConstants.X_OK);
+    if (!statSync(python).isFile()) throw new Error("not a regular file");
+  } catch (cause) {
+    throw new Error(
+      `${source} is not an existing executable regular Python file: ${python}`,
+      { cause },
+    );
+  }
+  return python;
+}
+
+export function benchmarkConfiguration(
+  selected,
+  target,
+  environment = process.env,
+) {
   const { apk, before, query, descriptor } = target;
+  const rounds = Number(selected.rounds ?? 3),
+    backends = (selected.backends ?? "asc,jadx").split(",");
+  const python = resolveBenchmarkPython(selected, environment, backends);
   const config = {
     apk,
     sha256: before,
     query,
     descriptor,
-    python: selected.python ?? "python3",
+    ...(python === undefined ? {} : { python }),
     jadx_jar: resolve(
       selected["jadx-jar"] ??
         "_reference/apk-integration/jadx-headless-mcp-0.7.1-all.jar",
     ),
-    java_home: selected["java-home"] ?? process.env.JAVA_HOME,
+    java_home: selected["java-home"] ?? environment.JAVA_HOME,
     jadx_heap_mib: Number(selected["jadx-heap-mib"] ?? 2048),
     max_apk_bytes: Number(selected["max-apk-bytes"] ?? 256 * 1024 * 1024),
     max_dex_bytes: Number(selected["max-dex-bytes"] ?? 512 * 1024 * 1024),
@@ -244,8 +276,6 @@ function benchmarkConfiguration(selected, target) {
     sample_interval_ms: Number(selected["sample-interval-ms"] ?? 25),
     warm_runs: Number(selected["warm-runs"] ?? 2),
   };
-  const rounds = Number(selected.rounds ?? 3),
-    backends = (selected.backends ?? "asc,jadx").split(",");
   for (const value of [
     rounds,
     config.warm_runs,
@@ -464,6 +494,58 @@ function selfTest() {
   );
   assert.equal(processCpuSeconds("01:02.50"), 62.5);
   assert.equal(processCpuSeconds("1-02:03:04"), 93784);
+  const target = {
+    apk: "/fixture/app.apk",
+    before: "a".repeat(64),
+    query: "fixture.Target",
+    descriptor: "Lfixture/Target;",
+  };
+  const originalPython = process.env.REA_ASC_PYTHON;
+  try {
+    delete process.env.REA_ASC_PYTHON;
+    assert.throws(
+      () => benchmarkConfiguration({}, target),
+      /REA_ASC_PYTHON|--python/,
+      "Missing ASC Python must fail before benchmark rounds",
+    );
+    process.env.REA_ASC_PYTHON = process.execPath;
+    assert.equal(
+      benchmarkConfiguration({}, target).config.python,
+      process.execPath,
+      "Ambient REA_ASC_PYTHON is the default ASC interpreter",
+    );
+    assert.equal(
+      benchmarkConfiguration({ python: process.execPath }, target).config
+        .python,
+      process.execPath,
+      "Explicit --python selects the ASC interpreter",
+    );
+    process.env.REA_ASC_PYTHON = "relative/python";
+    assert.throws(
+      () => benchmarkConfiguration({}, target),
+      /absolute/u,
+      "Invalid REA_ASC_PYTHON must fail clearly",
+    );
+    assert.throws(
+      () => benchmarkConfiguration({ python: "relative/python" }, target),
+      /absolute/u,
+      "Explicit --python must satisfy absolute path validation",
+    );
+    assert.equal(
+      benchmarkConfiguration({ python: process.execPath }, target).config
+        .python,
+      process.execPath,
+      "Explicit --python wins over an invalid ambient setting",
+    );
+    assert.equal(
+      benchmarkConfiguration({ backends: "jadx" }, target).config.python,
+      undefined,
+      "A JADX-only benchmark does not require ASC Python",
+    );
+  } finally {
+    if (originalPython === undefined) delete process.env.REA_ASC_PYTHON;
+    else process.env.REA_ASC_PYTHON = originalPython;
+  }
 
   assert.throws(
     () =>

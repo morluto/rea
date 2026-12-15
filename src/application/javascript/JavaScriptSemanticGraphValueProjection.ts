@@ -3,6 +3,7 @@ import {
   semanticPropertyPointer,
 } from "../../domain/javascript/javascriptSemanticSlots.js";
 import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
+import { semanticPrimitiveCandidates } from "../../domain/javascript/javascriptSemanticPrimitives.js";
 import type { JavaScriptSemanticBinding } from "../../domain/javascript/javascriptSemanticIr.js";
 import type {
   JavaScriptSemanticProperty,
@@ -33,6 +34,121 @@ export const projectSemanticValues = (
       target: bindingNode,
       path: [],
     });
+    if (binding.initializerValue !== undefined)
+      projectInitializerCandidates(
+        context,
+        binding,
+        binding.initializerValue,
+        binding.value,
+        [],
+      );
+  }
+};
+
+/** Preserve possible initializer flow when later effects make a slot unknown. */
+const projectInitializerCandidates = (
+  context: SemanticFlowProjectionContext,
+  binding: JavaScriptSemanticBinding,
+  initial: JavaScriptSemanticValue,
+  current: JavaScriptSemanticValue,
+  path: readonly string[],
+): void => {
+  const initialContainer = semanticContainer(initial);
+  const currentContainer = semanticContainer(current);
+  if (initialContainer === null || currentContainer === null) return;
+  const currentByName = new Map<string, JavaScriptSemanticProperty>();
+  for (const property of currentContainer.slots)
+    if (!currentByName.has(property.name))
+      currentByName.set(property.name, property);
+  for (const initialProperty of initialContainer.slots) {
+    const currentProperty = currentByName.get(initialProperty.name);
+    if (
+      initialProperty.presence !== "present" ||
+      currentProperty === undefined ||
+      currentProperty.presence === "absent"
+    )
+      continue;
+    const propertyPath = [...path, initialProperty.name];
+    if (currentProperty.value.status === "unknown") {
+      const slot = semanticPropertySlot(
+        context,
+        binding.bindingId,
+        propertyPath,
+        currentProperty,
+      );
+      projectUnknownInitializer({
+        context,
+        binding,
+        initial: initialProperty.value,
+        unknown: currentProperty.value,
+        target: slot,
+        path: propertyPath,
+      });
+    } else {
+      projectInitializerCandidates(
+        context,
+        binding,
+        initialProperty.value,
+        currentProperty.value,
+        propertyPath,
+      );
+    }
+  }
+};
+
+/** Retain initializer descendants as candidates without asserting the unknown receiver still exists. */
+const projectUnknownInitializer = (input: {
+  context: SemanticFlowProjectionContext;
+  binding: JavaScriptSemanticBinding;
+  initial: JavaScriptSemanticValue;
+  unknown: Extract<
+    JavaScriptSemanticValue,
+    { status: "unknown" | "ambiguous" | "cycle" }
+  >;
+  target: ReturnType<typeof semanticPropertySlot>;
+  path: readonly string[];
+}): void => {
+  const { context, binding, initial, unknown, target, path } = input;
+  if (target === null) return;
+  for (const value of semanticPrimitiveCandidates(initial) ?? []) {
+    const literal = addLiteralDefinition(
+      input,
+      value,
+      `property:${semanticPropertyPointer(path)}`,
+      "candidate",
+    );
+    if (literal !== null)
+      addSemanticGraphUnknown(context.state, {
+        node_id: literal.node_id,
+        family: "data-flow",
+        relation_kinds: ["defines"],
+        reason: "unknown-value",
+        detail: `The initializer may no longer determine this property: ${unknown.reason}`,
+        candidate_node_ids: [target.node_id],
+        evidence: unknownSemanticEvidence(
+          context.file,
+          binding.definitions[0]?.location ?? null,
+        ),
+      });
+  }
+  const container = semanticContainer(initial);
+  if (container === null) return;
+  for (const property of container.slots) {
+    if (property.presence !== "present") continue;
+    const propertyPath = [...path, property.name];
+    const slot = writePropertySlot(input, propertyPath, {
+      name: property.name,
+      presence: "unknown-coverage",
+      value: unknown,
+    });
+    projectUnknownInitializer({
+      context,
+      binding,
+      initial: property.value,
+      unknown,
+      target: slot,
+      path: propertyPath,
+    });
   }
 };
 
@@ -49,41 +165,16 @@ const projectValue = (input: ValueProjectionInput): void => {
   const role =
     path.length === 0 ? "binding" : `property:${semanticPropertyPointer(path)}`;
   if (target === null) return;
-  if (value.status === "literal") {
-    const literal = addLiteralNode(context, binding, value.value, role);
-    addSemanticGraphRelation(context.state, {
-      source: literal,
-      target,
-      relation: "defines",
-      resolution: "resolved",
-    });
-  } else if (value.status === "union")
-    for (const primitive of value.values) {
-      const literal = addLiteralNode(context, binding, primitive, role);
-      addSemanticGraphRelation(context.state, {
-        source: literal,
-        target,
-        relation: "defines",
-        resolution: "candidate",
-      });
-    }
+  if (value.status === "literal")
+    addLiteralDefinition(input, value.value, role, "resolved");
+  else if (value.status === "union")
+    for (const primitive of value.values)
+      addLiteralDefinition(input, primitive, role, "candidate");
   else if (value.status === "object" || value.status === "array") {
     const container = semanticContainer(value);
     for (const property of container.slots) {
       const propertyPath = [...path, property.name];
-      const slot = semanticPropertySlot(
-        context,
-        binding.bindingId,
-        propertyPath,
-        property,
-      );
-      if (property.presence === "absent") continue;
-      addSemanticGraphRelation(context.state, {
-        source: target,
-        target: slot,
-        relation: "writes-property",
-        resolution: property.presence === "present" ? "resolved" : "candidate",
-      });
+      const slot = writePropertySlot(input, propertyPath, property);
       if (property.presence === "present")
         projectValue({
           context,
@@ -134,18 +225,42 @@ const projectValue = (input: ValueProjectionInput): void => {
   }
 };
 
-const addLiteralNode = (
-  context: SemanticFlowProjectionContext,
-  binding: JavaScriptSemanticBinding,
+const writePropertySlot = (
+  {
+    context,
+    binding,
+    target,
+  }: Pick<ValueProjectionInput, "context" | "binding" | "target">,
+  path: readonly string[],
+  property: JavaScriptSemanticProperty,
+) => {
+  const slot = semanticPropertySlot(context, binding.bindingId, path, property);
+  if (property.presence !== "absent")
+    addSemanticGraphRelation(context.state, {
+      source: target,
+      target: slot,
+      relation: "writes-property",
+      resolution: property.presence === "present" ? "resolved" : "candidate",
+    });
+  return slot;
+};
+
+const addLiteralDefinition = (
+  {
+    context,
+    binding,
+    target,
+  }: Pick<ValueProjectionInput, "context" | "binding" | "target">,
   value: string | number | boolean | null,
   role: string,
+  resolution: "resolved" | "candidate",
 ) => {
   const encodedValue = JSON.stringify(value);
   const valueDigest = `value-sha256:${digestCanonicalValue(value, "Semantic literal")}`;
   const valueKey =
     encodedValue.length <= valueDigest.length ? encodedValue : valueDigest;
   const stringLabel = "string literal";
-  return retainSemanticGraphNode(context.state, context.file, {
+  const literal = retainSemanticGraphNode(context.state, context.file, {
     kind: "literal",
     // Identity needs an exact value commitment, not another payload copy.
     // Keep the complete literal in properties for queries and Evidence export.
@@ -159,6 +274,13 @@ const addLiteralNode = (
       context.bindingNodes.get(binding.bindingId)?.function_node_id ?? null,
     properties: { value },
   });
+  addSemanticGraphRelation(context.state, {
+    source: literal,
+    target,
+    relation: "defines",
+    resolution,
+  });
+  return literal;
 };
 
 /** Create one canonical slot for a root binding and exact static property path. */

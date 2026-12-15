@@ -1,22 +1,20 @@
-import { createHash } from "node:crypto";
-
 import { z } from "zod";
 
-import {
-  createAnalysisExecution,
-  type AnalysisExecution,
-} from "../application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
+import type { AndroidAnalysisExecution } from "../ports/android/AndroidAnalysisPort.js";
 import {
   AnalysisError,
-  type AnalysisCapturedOutput,
+  type AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
   AnalysisTimeoutError,
+  cancelledBy,
+  carriedReason,
+  sessionSettingConstraint,
 } from "../domain/analysisErrorCore.js";
 import {
   androidResultSchemas,
@@ -29,11 +27,44 @@ import {
   jsonValueSchema,
   type JsonValue,
 } from "../domain/jsonValue.js";
+import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
+import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import type { ProviderProcessSnapshot } from "../process/ProviderProcess.js";
-import { OwnedCommandFailure } from "../process/OwnedCommand.js";
-import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
+import {
+  regularFileCancellation,
+  RegularFileCleanupFailure,
+} from "../filesystem/OwnedRegularFile.js";
 import { stableFileHashCause } from "../filesystem/StableFileHash.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import {
+  AnalysisCleanupLeaseGroup,
+  ArtifactResourceRetryFailure,
+  type AnalysisCleanupLease,
+} from "../resources/index.js";
+import {
+  DEFAULT_ASC_MAX_APK_BYTES,
+  DEFAULT_ASC_MAX_DEX_BYTES,
+  DEFAULT_ASC_MAX_OUTPUT_BYTES,
+  MAXIMUM_ASC_MAX_APK_BYTES,
+  MAXIMUM_ASC_MAX_DEX_BYTES,
+  MAXIMUM_ASC_MAX_OUTPUT_BYTES,
+  MINIMUM_ASC_MAX_APK_BYTES,
+  MINIMUM_ASC_MAX_DEX_BYTES,
+  MINIMUM_ASC_MAX_OUTPUT_BYTES,
+  ascEnvironmentLimit,
+  type AscConfiguration,
+} from "./AscConfiguration.js";
+import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import {
+  classifyProviderOutcome,
+  type ProviderDialectOutcome,
+  type ProviderOutcomeContext,
+} from "../process/classifyProviderOutcome.js";
 
 export const ASC_PROVIDER_IDENTITY = {
   id: "asc",
@@ -101,37 +132,37 @@ const LIMITATIONS = [
   "Input, advertised expanded DEX and JSON output budgets do not enforce a process RSS limit. Shared target admission and streaming hashes have separate costs; no OS sandbox or memory cap is claimed.",
 ] as const;
 
-/** Preserve physical output with an explicit complete/incomplete capture state. */
-export const capturedAscOutput = (
-  snapshot: ProviderProcessSnapshot,
-): AnalysisCapturedOutput => ({
-  stdout: snapshot.stdout.text,
-  stderr: snapshot.stderr.text,
-  truncated:
-    snapshot.diagnosticTruncated === true || snapshot.outputIncomplete === true,
-  stdout_bytes: snapshot.stdout.observedBytes,
-  stderr_bytes: snapshot.stderr.observedBytes,
-  exit_code: snapshot.exitCode ?? null,
-  signal: snapshot.signal ?? null,
-});
-
 /** Decode a complete byte-counted worker response once, preserving bad output. */
 export const parseAscOutput = (
   snapshot: ProviderProcessSnapshot,
   operation: string,
 ): JsonValue => {
+  if (
+    snapshot.stdout.invalidUtf8 === true ||
+    snapshot.stderr.invalidUtf8 === true
+  )
+    throw new AnalysisOutputError(
+      operation,
+      "ASC worker returned malformed JSON or UTF-8.",
+      { capturedOutput: capturedProviderOutput(snapshot) },
+    );
+  const decoded = parseJsonWithDuplicatePolicy(snapshot.stdout.text, "reject");
+  if (!decoded.ok)
+    throw new AnalysisOutputError(
+      operation,
+      "ASC worker returned malformed JSON or UTF-8.",
+      {
+        cause: decoded.cause ?? decoded.duplicate,
+        capturedOutput: capturedProviderOutput(snapshot),
+      },
+    );
   try {
-    if (
-      snapshot.stdout.invalidUtf8 === true ||
-      snapshot.stderr.invalidUtf8 === true
-    )
-      throw new Error("Worker output is not valid UTF-8");
-    return jsonValueSchema.parse(JSON.parse(snapshot.stdout.text));
+    return jsonValueSchema.parse(decoded.value);
   } catch (cause: unknown) {
     throw new AnalysisOutputError(
       operation,
       "ASC worker returned malformed JSON or UTF-8.",
-      { cause, capturedOutput: capturedAscOutput(snapshot) },
+      { cause, capturedOutput: capturedProviderOutput(snapshot) },
     );
   }
 };
@@ -141,10 +172,13 @@ export const parseAscProbe = (
   raw: JsonValue,
   snapshot: ProviderProcessSnapshot,
   operation: string,
+  limits?: Partial<
+    Pick<AscConfiguration, "maxApkBytes" | "maxDexBytes" | "maxOutputBytes">
+  >,
 ): z.infer<typeof providerSchema> => {
   const probe = probeSchema.parse(raw);
   if (!probe.complete || probe.error !== null || snapshot.exitCode !== 0) {
-    const options = { capturedOutput: capturedAscOutput(snapshot) };
+    const options = { capturedOutput: capturedProviderOutput(snapshot) };
     const message =
       probe.error?.message ??
       "ASC did not return a complete successful observation.";
@@ -161,13 +195,37 @@ export const parseAscProbe = (
           "Select a supported standalone APK/DEX format or use the existing JADX workflow explicitly.",
       });
     if (probe.error?.kind === "capacity")
-      throw new AnalysisResourceConstraintError(
-        operation,
-        "capacity",
-        message,
-        null,
-        { ...options, retryable: false },
-      );
+      throw sessionSettingConstraint(operation, "capacity", message, null, {
+        ...options,
+        remediationAction:
+          "Reduce the requested ASC query scope or raise the named REA_ASC_* budget within the host budget, then retry; repeating the unchanged request fails the same way.",
+        limit: message.includes("max-apk-bytes")
+          ? ascEnvironmentLimit(
+              "REA_ASC_MAX_APK_BYTES",
+              limits?.maxApkBytes ?? DEFAULT_ASC_MAX_APK_BYTES,
+              "bytes",
+              DEFAULT_ASC_MAX_APK_BYTES,
+              MINIMUM_ASC_MAX_APK_BYTES,
+              MAXIMUM_ASC_MAX_APK_BYTES,
+            )
+          : message.includes("max-dex-bytes")
+            ? ascEnvironmentLimit(
+                "REA_ASC_MAX_DEX_BYTES",
+                limits?.maxDexBytes ?? DEFAULT_ASC_MAX_DEX_BYTES,
+                "bytes",
+                DEFAULT_ASC_MAX_DEX_BYTES,
+                MINIMUM_ASC_MAX_DEX_BYTES,
+                MAXIMUM_ASC_MAX_DEX_BYTES,
+              )
+            : ascEnvironmentLimit(
+                "REA_ASC_MAX_OUTPUT_BYTES",
+                limits?.maxOutputBytes ?? DEFAULT_ASC_MAX_OUTPUT_BYTES,
+                "bytes",
+                DEFAULT_ASC_MAX_OUTPUT_BYTES,
+                MINIMUM_ASC_MAX_OUTPUT_BYTES,
+                MAXIMUM_ASC_MAX_OUTPUT_BYTES,
+              ),
+      });
     if (probe.error?.kind === "identity" || probe.error?.kind === "input")
       throw new AnalysisInputError(operation, options, [
         { path: ["path"], reason: "invalid_value", message },
@@ -197,8 +255,11 @@ export const normalizeAscClassSearch = (
   snapshot: ProviderProcessSnapshot,
   target: BinaryTarget,
   request: Extract<AndroidRequest, { operation: "search_android_classes" }>,
-): AnalysisExecution => {
-  const provider = parseAscProbe(raw, snapshot, request.operation);
+  limits?: Partial<
+    Pick<AscConfiguration, "maxApkBytes" | "maxDexBytes" | "maxOutputBytes">
+  >,
+): AndroidAnalysisExecution => {
+  const provider = parseAscProbe(raw, snapshot, request.operation, limits);
   const report = classSchema.parse(raw);
   if (
     report.input.path !== target.path ||
@@ -234,16 +295,22 @@ export const normalizeAscClassSearch = (
   const modules = [...provider.modules]
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map(({ name, sha256 }) => ({ name, sha256 }));
+  const allMatches = report.classes.map((cls) => cls.name);
+  const matchOffset = request.input.offset ?? 0;
+  const matchLimit = request.input.limit;
+  const matches = allMatches.slice(matchOffset, matchOffset + matchLimit);
+  const nextOffset =
+    matchOffset + matches.length < allMatches.length
+      ? matchOffset + matches.length
+      : null;
   const occurrences = new Map<string, number>();
-  for (const cls of report.classes)
-    occurrences.set(cls.name, (occurrences.get(cls.name) ?? 0) + 1);
+  for (const name of matches)
+    occurrences.set(name, (occurrences.get(name) ?? 0) + 1);
   const result = androidResultSchemas.search_android_classes.parse({
     engine: {
       name: "DroidASC",
       version: null,
-      artifact_sha256: createHash("sha256")
-        .update(JSON.stringify(modules))
-        .digest("hex"),
+      artifact_sha256: sha256Hex(JSON.stringify(modules)),
       source_revision: null,
       worker_count: 1,
       heap_limit_mib: null,
@@ -251,25 +318,35 @@ export const normalizeAscClassSearch = (
     inventory_kind: "dex_definitions",
     query: request.input.query,
     total_classes: report.total_classes,
-    matches: report.classes.map((cls) => cls.name),
+    matches,
+    next_offset: nextOffset,
     duplicate_names: [...occurrences]
       .filter(([, count]) => count > 1)
       .map(([name, count]) => ({ name, occurrences: count })),
-    coverage: "complete",
+    coverage: matches.length < allMatches.length ? "partial" : "complete",
   });
-  return createAnalysisExecution(result, ASC_PROVIDER_IDENTITY, {
-    subject: target,
-    rawResult: raw,
-    limitations: [
-      ...LIMITATIONS,
-      report.coverage.scope,
-      provider.fingerprint_scope,
-    ],
-    locations: report.dexes.map(({ entry }) => ({
-      kind: "artifact-path" as const,
-      path: entry,
-    })),
-  });
+  const rawRecord = jsonObjectSchema.parse(raw);
+  const rawSummary = { ...rawRecord };
+  delete rawSummary["classes"];
+  return {
+    ...createAnalysisExecution(result, ASC_PROVIDER_IDENTITY, {
+      subject: target,
+      rawResult: raw,
+      limitations: [
+        ...LIMITATIONS,
+        report.coverage.scope,
+        provider.fingerprint_scope,
+      ],
+      locations: report.dexes.map(({ entry }) => ({
+        kind: "artifact-path" as const,
+        path: entry,
+      })),
+    }),
+    searchRawSummary: {
+      ...rawSummary,
+      classes_omitted: report.classes.length,
+    },
+  };
 };
 
 /** Raw replies survive invalid output, late cancellation and failed owned cleanup. */
@@ -277,11 +354,11 @@ export const ascPartialObservation = (
   target: BinaryTarget,
   request: AndroidRequest,
   raw: JsonValue,
-  completed?: AnalysisExecution,
+  completed?: AndroidAnalysisExecution,
 ) =>
   createEvidence(target, ASC_PROVIDER_IDENTITY, {
     operation: request.operation,
-    parameters: jsonObjectSchema.parse(request.input),
+    parameters: request.input,
     result: completed?.result ?? { status: "partial", complete: false },
     rawResult: completed?.rawResult ?? raw,
     confidence: "observed",
@@ -300,78 +377,142 @@ export interface AscFailureContext {
   readonly interruption: "cancelled" | "timeout" | undefined;
 }
 
-export const ascInterruptionFailure = (
-  reason: unknown,
+/** Provider-owned inputs to ASC's shared failure dialect. */
+export interface AscFailureDialectOptions {
+  readonly fileLeaseFor?: (
+    owner: OwnedFileHandle,
+  ) => AnalysisCleanupLease | undefined;
+  readonly cleanupResources?: () => readonly string[];
+}
+
+/** Keep the deadline's interruption distinct from a caller cancellation. */
+export const ascTimeoutIfInterrupted = (
+  failure: AnalysisError,
   context: AscFailureContext,
 ): AnalysisError =>
-  context.interruption === "timeout" && reason === context.signal.reason
+  failure instanceof AnalysisCancelledError &&
+  context.interruption === "timeout" &&
+  failure.cause === context.signal.reason
     ? new AnalysisTimeoutError(context.operation, context.timeoutMs, {
-        cause: reason,
+        cause: failure.cause,
+        ...(failure.capturedOutput === undefined
+          ? {}
+          : { capturedOutput: failure.capturedOutput }),
+        ...(failure.partialObservation === undefined
+          ? {}
+          : { partialObservation: failure.partialObservation }),
       })
-    : new AnalysisCancelledError(context.operation, { cause: reason });
+    : failure;
 
-/** Translate physical command/read facts without replacing earlier protocol failures. */
-export const ascExecutionFailure = (
-  cause: unknown,
+/**
+ * ASC's dialect for the shared provider-failure classifier. The shared
+ * classifier owns raw outcome classification; ASC supplies only its Python
+ * input/output controls, malformed producer output, file-close cleanup and the
+ * deadline/cancellation distinction.
+ */
+export const ascFailureDialect = (
   context: AscFailureContext,
-): AnalysisError => {
-  const { operation } = context;
-  const cancelled =
-    cause instanceof OwnedCommandFailure
-      ? cause.cancellation
-      : regularFileCancellation(cause);
-  if (cancelled !== undefined) {
-    const failure = ascInterruptionFailure(cancelled.reason, context);
-    if (cause instanceof OwnedCommandFailure && cause.snapshot !== null)
-      return failure instanceof AnalysisTimeoutError
-        ? new AnalysisTimeoutError(operation, context.timeoutMs, {
-            cause: cancelled.reason,
-            capturedOutput: capturedAscOutput(cause.snapshot),
-          })
-        : new AnalysisCancelledError(operation, {
-            cause: cancelled.reason,
-            capturedOutput: capturedAscOutput(cause.snapshot),
-          });
-    return failure;
-  }
-  if (cause instanceof AnalysisError) {
-    if (
-      cause instanceof AnalysisCancelledError &&
-      context.interruption === "timeout" &&
-      cause.cause === context.signal.reason
-    )
-      return new AnalysisTimeoutError(operation, context.timeoutMs, {
-        cause: cause.cause,
-        partialObservation: cause.partialObservation,
-      });
-    return cause;
-  }
-  if (cause instanceof OwnedCommandFailure) {
-    const options = {
-      cause,
-      ...(cause.snapshot === null
-        ? {}
-        : { capturedOutput: capturedAscOutput(cause.snapshot) }),
-    };
-    if (cause.reason === "timeout")
-      return new AnalysisTimeoutError(operation, context.timeoutMs, options);
-    if (cause.reason === "output-limit")
-      return new AnalysisResourceConstraintError(
-        operation,
-        "memory",
+  options: AscFailureDialectOptions = {},
+): ProviderFailureDialect => {
+  const { operation, timeoutMs, maxOutputBytes, signal, interruption } =
+    context;
+  const interrupted = (
+    reason: unknown,
+  ): AnalysisTimeoutError | AnalysisCancelledError =>
+    interruption === "timeout" && reason === signal.reason
+      ? new AnalysisTimeoutError(operation, timeoutMs, { cause: reason })
+      : cancelledBy(operation, carriedReason(reason));
+  const command = (): Omit<ProviderOutcomeContext, "providerId"> => ({
+    operation,
+    capturedOutput: capturedProviderOutput,
+    timeout: { ms: timeoutMs },
+    outputLimit: {
+      reason:
         "ASC combined output exceeded REA_ASC_MAX_OUTPUT_BYTES; complete results were not retained.",
-        { max_output_bytes: context.maxOutputBytes },
-        options,
-      );
-    return new ProviderAdapterError("asc", operation, options);
-  }
-  if (cause instanceof z.ZodError || cause instanceof SyntaxError)
-    return new AnalysisOutputError(
-      operation,
-      "ASC returned malformed JSON or violated the worker protocol.",
-      { cause },
-    );
-  return new ProviderAdapterError("asc", operation, {
-    cause: stableFileHashCause(cause),
+      limits: { max_output_bytes: maxOutputBytes },
+      recovery: {
+        remediationAction: `Raise REA_ASC_MAX_OUTPUT_BYTES above ${String(maxOutputBytes)} bytes or narrow the query, then retry; repeating the unchanged request fails the same way.`,
+      },
+      limit: ascEnvironmentLimit(
+        "REA_ASC_MAX_OUTPUT_BYTES",
+        maxOutputBytes,
+        "bytes",
+        DEFAULT_ASC_MAX_OUTPUT_BYTES,
+        MINIMUM_ASC_MAX_OUTPUT_BYTES,
+        MAXIMUM_ASC_MAX_OUTPUT_BYTES,
+      ),
+    },
+    dialect: (
+      observed: ProviderDialectOutcome,
+      details: AnalysisErrorOptions,
+    ) =>
+      new ProviderAdapterError("asc", operation, {
+        ...details,
+        cause: observed.cause,
+      }),
   });
+  const dialect: ProviderFailureDialect = {
+    providerId: "asc",
+    operation,
+    attribute: (failure) => ascTimeoutIfInterrupted(failure, context),
+    command,
+    commandCleanup: (_failure, _primary, outcome) =>
+      classifyProviderOutcome(outcome, { providerId: "asc", ...command() }),
+    recognise: (cause, details) => {
+      if (cause instanceof RegularFileCleanupFailure) {
+        const cancellation = regularFileCancellation(cause);
+        const nested =
+          cause.outcome.kind === "failed"
+            ? regularFileCancellation(cause.outcome.cause)
+            : undefined;
+        const primary =
+          cancellation !== undefined
+            ? interrupted(cancellation.reason)
+            : nested !== undefined
+              ? interrupted(nested.reason)
+              : cause.outcome.kind === "failed"
+                ? classifyProviderFailure(cause.outcome.cause, dialect)
+                : new ProviderAdapterError("asc", operation, { cause });
+        const cleanup = new ProviderCleanupError(
+          "asc",
+          [cause.path],
+          { reason: String(cause.cleanupCause) },
+          { operation, cause },
+        );
+        const lease = options.fileLeaseFor?.(cause.owner);
+        if (lease !== undefined)
+          new AnalysisCleanupLeaseGroup(cleanup, [lease]);
+        return analysisErrorWithCleanupDependencies(
+          primary,
+          cleanup,
+          operation,
+        );
+      }
+      if (cause instanceof ArtifactResourceRetryFailure) {
+        const failure = new ProviderCleanupError(
+          "asc",
+          cause.cleanup?.resources ?? options.cleanupResources?.() ?? [],
+          { reason: cause.message },
+          { operation, cause },
+        );
+        new AnalysisCleanupLeaseGroup(failure, cause.cleanupLeases);
+        return failure;
+      }
+      const cancellation = regularFileCancellation(cause);
+      if (cancellation !== undefined) return interrupted(cancellation.reason);
+      if (cause instanceof z.ZodError || cause instanceof SyntaxError)
+        return new AnalysisOutputError(
+          operation,
+          "ASC returned malformed JSON or violated the worker protocol.",
+          { ...details, cause },
+        );
+      return undefined;
+    },
+    unclassified: (cause, details) =>
+      new ProviderAdapterError("asc", operation, {
+        ...details,
+        cause: stableFileHashCause(cause),
+      }),
+  };
+  return dialect;
 };

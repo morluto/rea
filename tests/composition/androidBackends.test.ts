@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { AndroidAnalysisPort } from "../../src/application/android/AndroidAnalysisPort.js";
+import type { AndroidAnalysisPort } from "../../src/ports/android/AndroidAnalysisPort.js";
 import { AndroidBackendRouter } from "../../src/application/android/AndroidBackendRouter.js";
 import { androidRequestSchema } from "../../src/domain/android/androidAnalysis.js";
 import { AnalysisCapabilityUnavailableError } from "../../src/domain/analysisErrorCore.js";
@@ -99,11 +99,17 @@ it.each(["jadx", "asc"] as const)(
       },
     });
     let denied = true;
+    let released = false;
+    failure.bindCleanupReleaseClaim({
+      get cleanupReleased() {
+        return released;
+      },
+    });
     failed.port.close = async () => {
       failed.calls.push("close");
       if (denied) throw failure;
       resources = [];
-      failure.resolveCleanup();
+      released = true;
     };
     const router = new AndroidBackendRouter({ jadx: jadx.port, asc: asc.port });
     await expect(router.close()).rejects.toBe(failure);
@@ -128,6 +134,20 @@ it("keeps a mixed cleanup aggregate live until all original backend owners relea
   let ascDenied = true;
   const jadxFailure = new ProviderCleanupError("jadx", ["jadx:workspace"], {});
   const ascFailure = new ProviderCleanupError("asc", ["asc:descriptor"], {});
+  const releases = {
+    jadx: { released: false },
+    asc: { released: false },
+  };
+  jadxFailure.bindCleanupReleaseClaim({
+    get cleanupReleased() {
+      return releases.jadx.released;
+    },
+  });
+  ascFailure.bindCleanupReleaseClaim({
+    get cleanupReleased() {
+      return releases.asc.released;
+    },
+  });
   for (const [fixture, failure, denied] of [
     [jadx, jadxFailure, () => jadxDenied],
     [asc, ascFailure, () => ascDenied],
@@ -135,7 +155,7 @@ it("keeps a mixed cleanup aggregate live until all original backend owners relea
     fixture.port.close = async () => {
       fixture.calls.push("close");
       if (denied()) throw failure;
-      failure.resolveCleanup();
+      releases[fixture === jadx ? "jadx" : "asc"].released = true;
     };
   }
   const router = new AndroidBackendRouter({ jadx: jadx.port, asc: asc.port });
