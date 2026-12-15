@@ -210,6 +210,48 @@ it("records listing and per-run errors without claiming complete coverage", asyn
   });
 });
 
+it("retains valid recent runs after malformed records in the same listing", async () => {
+  const recent = new Date().toISOString();
+  const run = (id: number, created_at: unknown = recent) => ({
+    id,
+    run_attempt: 1,
+    status: "completed",
+    created_at,
+  });
+  const fixture = await createFixture([
+    {
+      workflow_runs: [
+        run(81),
+        null,
+        run(82, { toString: null, valueOf: null }),
+        run(83, "2025-02-30T00:00:00Z"),
+        run(84, new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString()),
+        run(0),
+        run(85),
+      ],
+    },
+    { workflow_runs: [] },
+    completedJobs(81, 1, "First", "success", recent, 10),
+    completedJobs(85, 1, "Later", "success", recent, 20),
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage).toMatchObject({
+    runsListed: 7,
+    selectedRuns: 2,
+    collectedRuns: 2,
+  });
+  expect(manifest.runs.map((record: { id: number }) => record.id)).toEqual([
+    81, 85,
+  ]);
+  expect(manifest.errors).toMatchObject([
+    { scope: "workflow:CI", runId: null },
+    { scope: "workflow:CI", runId: 82 },
+    { scope: "workflow:CI", runId: 83 },
+    { scope: "workflow:CI", runId: 0 },
+  ]);
+});
+
 it("retains a partial manifest when its collection budget is exhausted", async () => {
   const fixture = await createFixture([
     {

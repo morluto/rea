@@ -36,6 +36,11 @@ export const documentationSections = [
         "/mcp-prompts",
         "getting-started/",
       ),
+      guideAtRoute(
+        "A temporary MCP session",
+        "/temporary-mcp-session",
+        "getting-started/",
+      ),
     ],
   },
   {
@@ -633,6 +638,8 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
+      guideAtRoute("REA guide", "/rea-guide"),
+      guideAtRoute("Architecture patterns", "/architecture-patterns"),
     ],
   },
   {

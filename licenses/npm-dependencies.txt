@@ -1650,46 +1650,46 @@ minimatch@11.0.10 | development | BlueOak-1.0.0
   Package: https://www.npmjs.com/package/@toon-format/toon/v/4.4.0
   Archive: https://registry.npmjs.org/@toon-format/toon/-/toon-4.4.0.tgz
   Integrity: sha512-A6UcsVoWbNdhdLNhJbe6JpRlocmf/DZGG57fur3bd8oQtsjBaKWo2hHbOU2zTuy+byUmLIOyP1xJeitopCZzpQ==
-@tsrs/darwin-arm64@7.1.0-beta.tsrs8 | development, optional | Apache-2.0
+@tsrs/darwin-arm64@7.1.0-rc.1 | development, optional | Apache-2.0
   Lockfile path: node_modules/@tsrs/darwin-arm64
-  Package: https://www.npmjs.com/package/@tsrs/darwin-arm64/v/7.1.0-beta.tsrs8
-  Archive: https://registry.npmjs.org/@tsrs/darwin-arm64/-/darwin-arm64-7.1.0-beta.tsrs8.tgz
-  Integrity: sha512-NkYXTjAfcuofm7cD02uZuJjuESnP2oa5HX91eL5iA2kS3QGsFgL8TjLr/Nz5vJgrZ4fpuJJpPspbsi1NSNKXhg==
-@tsrs/darwin-x64@7.1.0-beta.tsrs8 | development, optional | Apache-2.0
+  Package: https://www.npmjs.com/package/@tsrs/darwin-arm64/v/7.1.0-rc.1
+  Archive: https://registry.npmjs.org/@tsrs/darwin-arm64/-/darwin-arm64-7.1.0-rc.1.tgz
+  Integrity: sha512-gJ/897Ua83wKmqt0Lw/z4H5rPG7UaxPUG5W8aeKj5cMjHZooBhCjF+16OxU8D+AdAsOOjeOpMZVTQF9PRfAMFA==
+@tsrs/darwin-x64@7.1.0-rc.1 | development, optional | Apache-2.0
   Lockfile path: node_modules/@tsrs/darwin-x64
-  Package: https://www.npmjs.com/package/@tsrs/darwin-x64/v/7.1.0-beta.tsrs8
-  Archive: https://registry.npmjs.org/@tsrs/darwin-x64/-/darwin-x64-7.1.0-beta.tsrs8.tgz
-  Integrity: sha512-k1uJk2jqVoN8uPGrsWOzWxpS8EMp3KBn7teIypea+fK34AgBpfv9wEdVhL6FqGhHEjS8/W+7BCaLzX2pE9BELA==
-@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs8 | development, optional | Apache-2.0
+  Package: https://www.npmjs.com/package/@tsrs/darwin-x64/v/7.1.0-rc.1
+  Archive: https://registry.npmjs.org/@tsrs/darwin-x64/-/darwin-x64-7.1.0-rc.1.tgz
+  Integrity: sha512-ysQ1Ovn140HiGwncBEbIpFcvQMGUBwx+uo+mKs2jHclW1Jo1lZTx86MRY6I6YEFmsaLziMsWps4yB+kN/Msayw==
+@tsrs/linux-arm64-gnu@7.1.0-rc.1 | development, optional | Apache-2.0
   Lockfile path: node_modules/@tsrs/linux-arm64-gnu
-  Package: https://www.npmjs.com/package/@tsrs/linux-arm64-gnu/v/7.1.0-beta.tsrs8
-  Archive: https://registry.npmjs.org/@tsrs/linux-arm64-gnu/-/linux-arm64-gnu-7.1.0-beta.tsrs8.tgz
-  Integrity: sha512-1O5+62cjjn2kh5dPZG2h2aMlnLTi44b8i3DXcqbelftUoognYM6lV3vzC9rWLpt8OelUrs53qTlePNZZ94oSzw==
-@tsrs/linux-arm64-musl@7.1.0-beta.tsrs8 | development, optional | Apache-2.0
+  Package: https://www.npmjs.com/package/@tsrs/linux-arm64-gnu/v/7.1.0-rc.1
+  Archive: https://registry.npmjs.org/@tsrs/linux-arm64-gnu/-/linux-arm64-gnu-7.1.0-rc.1.tgz
+  Integrity: sha512-4yMdpgtRKTOaHecLLZYdZGbPw6kVIA9almzUwUHg/CMbwW2x2u7epmAH9ECSKdic8Bi7Vq58OZejLZFc+dVr4g==
+@tsrs/linux-arm64-musl@7.1.0-rc.1 | development, optional | Apache-2.0
   Lockfile path: node_modules/@tsrs/linux-arm64-musl
-  Package: https://www.npmjs.com/package/@tsrs/linux-arm64-musl/v/7.1.0-beta.tsrs8
-  Archive: https://registry.npmjs.org/@tsrs/linux-arm64-musl/-/linux-arm64-musl-7.1.0-beta.tsrs8.tgz
-  Integrity: sha512-Upl2GYdiV7oFRw5u5/J3GNjy5MuHL8gN+NZo2bi4QvhgxTwu4LXAseNt4mtJw7WP4pvQjmVHBqbtfojW6DghyA==
-@tsrs/linux-x64-gnu@7.1.0-beta.tsrs8 | development, optional | Apache-2.0
+  Package: https://www.npmjs.com/package/@tsrs/linux-arm64-musl/v/7.1.0-rc.1
+  Archive: https://registry.npmjs.org/@tsrs/linux-arm64-musl/-/linux-arm64-musl-7.1.0-rc.1.tgz
+  Integrity: sha512-DtI6gDqzBqhE5DgF1I7R1mzf4PH7mMbITs/sNrEFr+BrEjNYl6T2K+mBb+C6SfakCOlh0s6GeAW2L+1E69jjjg==
+@tsrs/linux-x64-gnu@7.1.0-rc.1 | development, optional | Apache-2.0
   Lockfile path: node_modules/@tsrs/linux-x64-gnu
-  Package: https://www.npmjs.com/package/@tsrs/linux-x64-gnu/v/7.1.0-beta.tsrs8
-  Archive: https://registry.npmjs.org/@tsrs/linux-x64-gnu/-/linux-x64-gnu-7.1.0-beta.tsrs8.tgz
-  Integrity: sha512-sXVb2+gGVC/uJykt0LznsTJSceOrr4JSs/8o5kUUEH2tCQRPOP9s1yEz9L9SI5R84WG1AJ/OgBbQ3U8gVDqrsA==
-@tsrs/linux-x64-musl@7.1.0-beta.tsrs8 | development, optional | Apache-2.0
+  Package: https://www.npmjs.com/package/@tsrs/linux-x64-gnu/v/7.1.0-rc.1
+  Archive: https://registry.npmjs.org/@tsrs/linux-x64-gnu/-/linux-x64-gnu-7.1.0-rc.1.tgz
+  Integrity: sha512-3vSK1dH9VhHanVctgcc1p46SxWTa9flmCNUlTnSVJ/BV4yCKbJnZzAPE82lwlCcHd/ClvrV+vseQCefEzCyi5w==
+@tsrs/linux-x64-musl@7.1.0-rc.1 | development, optional | Apache-2.0
   Lockfile path: node_modules/@tsrs/linux-x64-musl
-  Package: https://www.npmjs.com/package/@tsrs/linux-x64-musl/v/7.1.0-beta.tsrs8
-  Archive: https://registry.npmjs.org/@tsrs/linux-x64-musl/-/linux-x64-musl-7.1.0-beta.tsrs8.tgz
-  Integrity: sha512-26V3qrE8e9uIvFPhEf5O+T4umg1qaer2AGeCJ3DXiM7+S231Wj3r2kohnj03Ua+RrJZBhRHU/VLj3e48AOG6uQ==
-@tsrs/win32-arm64@7.1.0-beta.tsrs8 | development, optional | Apache-2.0
+  Package: https://www.npmjs.com/package/@tsrs/linux-x64-musl/v/7.1.0-rc.1
+  Archive: https://registry.npmjs.org/@tsrs/linux-x64-musl/-/linux-x64-musl-7.1.0-rc.1.tgz
+  Integrity: sha512-q/bo8MvfB63RXHeE/T9S8Q+5vwIpoupeUmIZnx7nzDm7M0Z+IsFfehxVq6cF9/FvHi+YIdooZXodnmOjPegw+w==
+@tsrs/win32-arm64@7.1.0-rc.1 | development, optional | Apache-2.0
   Lockfile path: node_modules/@tsrs/win32-arm64
-  Package: https://www.npmjs.com/package/@tsrs/win32-arm64/v/7.1.0-beta.tsrs8
-  Archive: https://registry.npmjs.org/@tsrs/win32-arm64/-/win32-arm64-7.1.0-beta.tsrs8.tgz
-  Integrity: sha512-PlaLsYMlofXw/eoPwc+IKgseGnqyw4FRjKeK4h7oADz4bE7i+xFDtFzXLz0cwon55yfMDmc/qKnC2Q6RDKjPhQ==
-@tsrs/win32-x64@7.1.0-beta.tsrs8 | development, optional | Apache-2.0
+  Package: https://www.npmjs.com/package/@tsrs/win32-arm64/v/7.1.0-rc.1
+  Archive: https://registry.npmjs.org/@tsrs/win32-arm64/-/win32-arm64-7.1.0-rc.1.tgz
+  Integrity: sha512-cHQvsXByxRLii+isWc1wIWbrE4fTqcZuimrjFyCywBPVSRLq3coyUCONbSWsVTKNx0gOqtZbwClnf6iMFrANqg==
+@tsrs/win32-x64@7.1.0-rc.1 | development, optional | Apache-2.0
   Lockfile path: node_modules/@tsrs/win32-x64
-  Package: https://www.npmjs.com/package/@tsrs/win32-x64/v/7.1.0-beta.tsrs8
-  Archive: https://registry.npmjs.org/@tsrs/win32-x64/-/win32-x64-7.1.0-beta.tsrs8.tgz
-  Integrity: sha512-P7AToBIB8wurmEIU5d61Rfvrgn7wUPMQfQ5KQC6RdYp6uZDBBm4WY4v/01wTocHLGl03o658aPTahnUaiTei5g==
+  Package: https://www.npmjs.com/package/@tsrs/win32-x64/v/7.1.0-rc.1
+  Archive: https://registry.npmjs.org/@tsrs/win32-x64/-/win32-x64-7.1.0-rc.1.tgz
+  Integrity: sha512-HuiELWrMuOq+sIaRhmhu3va70rLGbqwfO51qsuUyHeBBROmygtM/SpOA4APxSFgKC1Z5kVp9gPkpiEZ97hqKzw==
 @turbo/darwin-64@2.11.13 | development, optional | MIT
   Lockfile path: node_modules/@turbo/darwin-64
   Package: https://www.npmjs.com/package/@turbo/darwin-64/v/2.11.13
@@ -2225,11 +2225,11 @@ readable-stream@3.6.2 | runtime, optional | MIT
   Package: https://www.npmjs.com/package/readable-stream/v/3.6.2
   Archive: https://registry.npmjs.org/readable-stream/-/readable-stream-3.6.2.tgz
   Integrity: sha512-9u/sniCrY3D5WdsERHzHE4G2YCXqoG5FTHUiCC4SIbr6XcLZBY05ya9EKjYek9O5xOAwjGq+1JdGBAS7Q9ScoA==
-boolbase@1.0.0 | development | ISC
+boolbase@2.0.0 | development | ISC
   Lockfile path: node_modules/boolbase
-  Package: https://www.npmjs.com/package/boolbase/v/1.0.0
-  Archive: https://registry.npmjs.org/boolbase/-/boolbase-1.0.0.tgz
-  Integrity: sha512-JZOSA7Mo9sNGB8+UjSgzdLtokWAky1zbztM3WRLCbZ70/3cTANmQmOdR7y2g+J0e2WXywy1yS468tY+IruqEww==
+  Package: https://www.npmjs.com/package/boolbase/v/2.0.0
+  Archive: https://registry.npmjs.org/boolbase/-/boolbase-2.0.0.tgz
+  Integrity: sha512-DkVaaQHymRhpYEYo9x1oo7Q7B0Y6KJUsjm3c9eTyFDby4MHLBTwZ6ZDWBel5zrYxj1WsZgC5oLpiz+93MluXeA==
 brace-expansion@5.0.12 | runtime | MIT
   Lockfile path: node_modules/brace-expansion
   Package: https://www.npmjs.com/package/brace-expansion/v/5.0.12
@@ -2425,16 +2425,16 @@ cross-spawn@8.0.0 | runtime | MIT
   Package: https://www.npmjs.com/package/cross-spawn/v/8.0.0
   Archive: https://registry.npmjs.org/cross-spawn/-/cross-spawn-8.0.0.tgz
   Integrity: sha512-2/KkEzBTPqb9q9+cS43hbAmkAeD9WDSNAwXbwJz4bRbntJnMpFamzCCDfhzgGIp8HnZ8dkSmhPpcHGWTGlqd3g==
-css-select@5.2.2 | development | BSD-2-Clause
+css-select@7.0.0 | development | BSD-2-Clause
   Lockfile path: node_modules/css-select
-  Package: https://www.npmjs.com/package/css-select/v/5.2.2
-  Archive: https://registry.npmjs.org/css-select/-/css-select-5.2.2.tgz
-  Integrity: sha512-TizTzUddG/xYLA3NXodFM0fSbNizXjOKhqiQQwvhlspadZokn1KDy0NZFS0wuEubIYAV5/c1/lAr0TaaFXEXzw==
-css-what@6.2.2 | development | BSD-2-Clause
+  Package: https://www.npmjs.com/package/css-select/v/7.0.0
+  Archive: https://registry.npmjs.org/css-select/-/css-select-7.0.0.tgz
+  Integrity: sha512-snmjEVXy+1LnwXdxhYvTMj1d9tOh4HxkA1YmoayVBeeyR2C14Pum7fcxJIm4SswYspVy866eYNwlH6xC3/VH5g==
+css-what@8.1.0 | development | BSD-2-Clause
   Lockfile path: node_modules/css-what
-  Package: https://www.npmjs.com/package/css-what/v/6.2.2
-  Archive: https://registry.npmjs.org/css-what/-/css-what-6.2.2.tgz
-  Integrity: sha512-u/O3vwbptzhMs3L1fQE82ZSLHQQfto5gyZzwteVIEyeaY5Fc7R4dapF/BvRoSYFeqfBk4m0V1Vafq5Pjv25wvA==
+  Package: https://www.npmjs.com/package/css-what/v/8.1.0
+  Archive: https://registry.npmjs.org/css-what/-/css-what-8.1.0.tgz
+  Integrity: sha512-P7VMq265N8+Qgb8o6dPpyGgq4oPa8kLaLKOadQva5Tk+JwPALXRh9TIqN3U4moxXJIUFrMFbgqg9D54FuWpGgQ==
 csstype@3.2.3 | development | MIT
   Lockfile path: node_modules/csstype
   Package: https://www.npmjs.com/package/csstype/v/3.2.3
@@ -2525,31 +2525,31 @@ diff3@0.0.3 | runtime | MIT
   Package: https://www.npmjs.com/package/diff3/v/0.0.3
   Archive: https://registry.npmjs.org/diff3/-/diff3-0.0.3.tgz
   Integrity: sha512-iSq8ngPOt0K53A6eVr4d5Kn6GNrM2nQZtC740pzIriHtn4pOQ2lyzEXQMBeVcWERN0ye7fhBsk9PbLLQOnUx/g==
-dom-serializer@2.0.0 | development | MIT
+dom-serializer@3.2.0 | development | MIT
   Lockfile path: node_modules/dom-serializer
-  Package: https://www.npmjs.com/package/dom-serializer/v/2.0.0
-  Archive: https://registry.npmjs.org/dom-serializer/-/dom-serializer-2.0.0.tgz
-  Integrity: sha512-wIkAryiqt/nV5EQKqQpo3SToSOV9J0DnbJqwK7Wv/Trc92zIAYZ4FlMu+JPFW1DfGFt81ZTCGgDEabffXeLyJg==
-entities@4.5.0 | development | BSD-2-Clause
+  Package: https://www.npmjs.com/package/dom-serializer/v/3.2.0
+  Archive: https://registry.npmjs.org/dom-serializer/-/dom-serializer-3.2.0.tgz
+  Integrity: sha512-qSwy2wBIDAEcElArdIvo2TIarfWJuyKrtmNFPQ43l3ADeEdvXxTcmjFKb+Xw+1ryolATMQLCsecVnypTnFeHKg==
+entities@9.0.0 | development | BSD-2-Clause
   Lockfile path: node_modules/dom-serializer/node_modules/entities
-  Package: https://www.npmjs.com/package/entities/v/4.5.0
-  Archive: https://registry.npmjs.org/entities/-/entities-4.5.0.tgz
-  Integrity: sha512-V0hjH4dGPh9Ao5p0MoRY6BVqtwCjhz6vI5LT8AJ55H+4g9/4vbHx1I54fS0XuclLhDHArPQCiMjDxjaL8fPxhw==
-domelementtype@2.3.0 | development | BSD-2-Clause
+  Package: https://www.npmjs.com/package/entities/v/9.0.0
+  Archive: https://registry.npmjs.org/entities/-/entities-9.0.0.tgz
+  Integrity: sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==
+domelementtype@3.0.0 | development | BSD-2-Clause
   Lockfile path: node_modules/domelementtype
-  Package: https://www.npmjs.com/package/domelementtype/v/2.3.0
-  Archive: https://registry.npmjs.org/domelementtype/-/domelementtype-2.3.0.tgz
-  Integrity: sha512-OLETBj6w0OsagBwdXnPdN0cnMfF9opN69co+7ZrbfPGrdpPVNBUj02spi6B1N7wChLQiPn4CSH/zJvXw56gmHw==
-domhandler@5.0.3 | development | BSD-2-Clause
+  Package: https://www.npmjs.com/package/domelementtype/v/3.0.0
+  Archive: https://registry.npmjs.org/domelementtype/-/domelementtype-3.0.0.tgz
+  Integrity: sha512-umCQid3jKbDmVjx8jGaW7uUykm4DEUeyV21hPxNMo2nV955DhUThwqyOIDtreepP31hl84X7G5U9ZfsWvIB3Pg==
+domhandler@6.0.1 | development | BSD-2-Clause
   Lockfile path: node_modules/domhandler
-  Package: https://www.npmjs.com/package/domhandler/v/5.0.3
-  Archive: https://registry.npmjs.org/domhandler/-/domhandler-5.0.3.tgz
-  Integrity: sha512-cgwlv/1iFQiFnU96XXgROh8xTeetsnJiDsTc7TYCLFd9+/WNkIqPTxiM/8pSd8VIrhXGTf1Ny1q1hquVqDJB5w==
-domutils@3.2.2 | development | BSD-2-Clause
+  Package: https://www.npmjs.com/package/domhandler/v/6.0.1
+  Archive: https://registry.npmjs.org/domhandler/-/domhandler-6.0.1.tgz
+  Integrity: sha512-gYzvtM72ZtxQO0T048kd6HWSbbGCNOUwcnfQ01cqIJ4X2IYKFFHZ5mKvrQETcFXxsRObZulDaKmy//R7TPtsBg==
+domutils@4.1.2 | development | BSD-2-Clause
   Lockfile path: node_modules/domutils
-  Package: https://www.npmjs.com/package/domutils/v/3.2.2
-  Archive: https://registry.npmjs.org/domutils/-/domutils-3.2.2.tgz
-  Integrity: sha512-6kZKyUajlDuqlHKVX1w7gyslj9MPIXzIFiz/rGu35uC1wMi+kMhQwGhl4lt9unC9Vb9INnY9Z3/ZA3+FhASLaw==
+  Package: https://www.npmjs.com/package/domutils/v/4.1.2
+  Archive: https://registry.npmjs.org/domutils/-/domutils-4.1.2.tgz
+  Integrity: sha512-oSgrKh9KaGyxAsJSThQksmgAExC1H+pns6jiR63KYshmOIO96L5mt77RwcjsVT9SyRH/AyjLOVqORK49HQ+XAg==
 dot-prop@5.3.0 | development | MIT
   Lockfile path: node_modules/dot-prop
   Package: https://www.npmjs.com/package/dot-prop/v/5.3.0
@@ -2890,11 +2890,6 @@ hast-util-whitespace@3.0.0 | development | MIT
   Package: https://www.npmjs.com/package/hast-util-whitespace/v/3.0.0
   Archive: https://registry.npmjs.org/hast-util-whitespace/-/hast-util-whitespace-3.0.0.tgz
   Integrity: sha512-88JUN06ipLwsnv+dVn+OIYOvAuvBMy/Qoi6O7mQHxdPXpjy+Cd6xRkWwux7DKO+4sYILtLBRIKgsdpS2gQc7qw==
-he@1.2.0 | development | MIT
-  Lockfile path: node_modules/he
-  Package: https://www.npmjs.com/package/he/v/1.2.0
-  Archive: https://registry.npmjs.org/he/-/he-1.2.0.tgz
-  Integrity: sha512-F/1DnUGPopORZi0ni+CvrCgHQ5FyEAHRLSApuYWMmrbSwoN2Mn/7k+Gl38gJnR7yyDZk6WLXwiGod1JOWNDKGw==
 hookable@5.5.3 | development | MIT
   Lockfile path: node_modules/hookable
   Package: https://www.npmjs.com/package/hookable/v/5.5.3
@@ -3490,11 +3485,16 @@ node-abi@3.98.0 | runtime, optional | MIT
   Package: https://www.npmjs.com/package/node-abi/v/3.98.0
   Archive: https://registry.npmjs.org/node-abi/-/node-abi-3.98.0.tgz
   Integrity: sha512-Llh8noNw7s15m+rmIrZnZQbe4gLyasL9loT74rC92PkmwWKeEedKvc7o6pjp8B3MhrYT/Cl846NOYZbz1wmddw==
-node-html-parser@6.1.13 | development | MIT
+node-html-parser@9.0.22 | development | MIT
   Lockfile path: node_modules/node-html-parser
-  Package: https://www.npmjs.com/package/node-html-parser/v/6.1.13
-  Archive: https://registry.npmjs.org/node-html-parser/-/node-html-parser-6.1.13.tgz
-  Integrity: sha512-qIsTMOY4C/dAa5Q5vsobRpOOvPfC4pB61UVW2uSwZNUp0QU/jCekTal1vMmbO0DgdHeLUJpv/ARmDqErVxA3Sg==
+  Package: https://www.npmjs.com/package/node-html-parser/v/9.0.22
+  Archive: https://registry.npmjs.org/node-html-parser/-/node-html-parser-9.0.22.tgz
+  Integrity: sha512-R7HD3fEyVwkK7bTGYVEZSJF6XhTOvshPDSenuDVv7wDqXlnGxddVsyT3KkWFneKuTX0n2jnru3Hq01xEDbEPXA==
+entities@8.1.0 | development | BSD-2-Clause
+  Lockfile path: node_modules/node-html-parser/node_modules/entities
+  Package: https://www.npmjs.com/package/entities/v/8.1.0
+  Archive: https://registry.npmjs.org/entities/-/entities-8.1.0.tgz
+  Integrity: sha512-kxL7msIffSuh9aaFAMD7rxAIuTRMAHMeBtgHW2yUdWw732ZNh4MehkF2gdjvtdmikkaIP9bFDDJOPlsvm7avrA==
 node-releases@2.0.64 | development | MIT
   Lockfile path: node_modules/node-releases
   Package: https://www.npmjs.com/package/node-releases/v/2.0.64
@@ -3510,11 +3510,11 @@ npm-run-path@6.0.0 | development | MIT
   Package: https://www.npmjs.com/package/npm-run-path/v/6.0.0
   Archive: https://registry.npmjs.org/npm-run-path/-/npm-run-path-6.0.0.tgz
   Integrity: sha512-9qny7Z9DsQU8Ou39ERsPU4OZQlSTP47ShQzuKZ6PRXpYLtIFgl/DEBYEXKlvcEa+9tHVcK8CF81Y2V72qaZhWA==
-nth-check@2.1.1 | development | BSD-2-Clause
+nth-check@3.0.1 | development | BSD-2-Clause
   Lockfile path: node_modules/nth-check
-  Package: https://www.npmjs.com/package/nth-check/v/2.1.1
-  Archive: https://registry.npmjs.org/nth-check/-/nth-check-2.1.1.tgz
-  Integrity: sha512-lqjrjmaOoAnWfMmBPL+XNnynZh2+swxiX3WUE0s4yEHI6m+AwrK2UZOimIRl3X/4QctVqS8AiZjFqyOGrMXb/w==
+  Package: https://www.npmjs.com/package/nth-check/v/3.0.1
+  Archive: https://registry.npmjs.org/nth-check/-/nth-check-3.0.1.tgz
+  Integrity: sha512-GX0gsdbGVCgnRgbeGaubfjpBXyYRWOOCVeYh08bSQvDZqxz5ndXs1OTfAt/h36G1xvI94YIspsI0sVFqAV9+RQ==
 object-inspect@1.13.4 | development | MIT
   Lockfile path: node_modules/object-inspect
   Package: https://www.npmjs.com/package/object-inspect/v/1.13.4
@@ -4255,11 +4255,11 @@ tslib@2.8.1 | runtime | 0BSD
   Package: https://www.npmjs.com/package/tslib/v/2.8.1
   Archive: https://registry.npmjs.org/tslib/-/tslib-2.8.1.tgz
   Integrity: sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==
-tsrs@7.1.0-beta.tsrs8 | development | Apache-2.0
+tsrs@7.1.0-rc.1 | development | Apache-2.0
   Lockfile path: node_modules/tsrs
-  Package: https://www.npmjs.com/package/tsrs/v/7.1.0-beta.tsrs8
-  Archive: https://registry.npmjs.org/tsrs/-/tsrs-7.1.0-beta.tsrs8.tgz
-  Integrity: sha512-lMOk3lNL2ai+EWnWRK5F6q3HpQ1mhc3omkk59fbJWQPM++pVizqlS1SL2ZRcXKf2B7wyrir2R+XhQlIvpFXTcQ==
+  Package: https://www.npmjs.com/package/tsrs/v/7.1.0-rc.1
+  Archive: https://registry.npmjs.org/tsrs/-/tsrs-7.1.0-rc.1.tgz
+  Integrity: sha512-WZeipgB6Gz/F4OdmjTDUdmotxKAhK8jgLrVOtxF+vY8EpSwItCi1VAjNJ5uISmh6pJkQovK08iJpSU1BZk012Q==
 tsx@4.23.15 | development | MIT
   Lockfile path: node_modules/tsx
   Package: https://www.npmjs.com/package/tsx/v/4.23.15

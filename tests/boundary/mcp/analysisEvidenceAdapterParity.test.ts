@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
+import { buildProductArchive } from "../../../src/artifacts/macosPkg/MacosPkg.fixture.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
   CLI_REGISTRATION_ORDER,
@@ -40,6 +41,7 @@ import {
   minimalContractResult,
 } from "../../fixtures/minimalContractResult.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
+import { gzipTarFixture, RELEASE_TAR_MEMBERS } from "../../fixtures/tar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { buildMultiPayload, buildUImage } from "../../fixtures/uimage.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
@@ -54,11 +56,12 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
  *
  * KNOWN_DIFFERENCES records the exact Evidence and failure fields where the
  * adapters still differ. Both adapters must retain the caller’s exact spelling.
+ * The macOS PKG cases keep the /./ segment and the suffix the reader needs.
  *
  * Simulated providers use authored results where the JSON Schema cannot
  * express the complete runtime contract. Archive cases use the production
- * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage and UBI
- * fixtures.
+ * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage, UBI and
+ * gzip tar fixtures.
  */
 
 /** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
@@ -533,6 +536,7 @@ it("covers every recorded difference with an operation the CLI runs", () => {
 
 const fixtureImages = {
   macho: () => minimalMachoImage(64),
+  pkg: buildProductArchive,
   vbmeta: sampleAndroidVbmeta,
   "android-sparse": mixedAndroidSparseImage,
   "ubi-image": twoVolumeUbiImage,
@@ -549,6 +553,7 @@ const fixtureImages = {
     }),
   "dtbo-v0": () => sampleAndroidDtboV0().image,
   "dtbo-v1": () => sampleAndroidDtboV1Mixed().image,
+  tar: () => gzipTarFixture(RELEASE_TAR_MEMBERS),
 };
 
 type ParityCase = readonly [
@@ -561,11 +566,13 @@ const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
   if (name === "inspect_artifact" || name === "extract_artifact") {
     const cases: ParityCase[] = [
       [name, operation, "zip"],
+      [`${name} (pkg)`, operation, "pkg"],
       [`${name} (vbmeta)`, operation, "vbmeta"],
       [`${name} (android-sparse)`, operation, "android-sparse"],
       [`${name} (ubi-image)`, operation, "ubi-image"],
       [`${name} (uimage)`, operation, "uimage"],
       [`${name} (dtbo-v0)`, operation, "dtbo-v0"],
+      [`${name} (tar)`, operation, "tar"],
     ];
     if (name === "inspect_artifact")
       cases.push([`${name} (dtbo-v1)`, operation, "dtbo-v1"]);
@@ -582,12 +589,14 @@ mcpTest.for(parityCases)(
   ) => {
     const name = contract.name;
     const directory = await createTestTempDirectory("rea-adapter-parity-");
-    const path = join(directory, "fixture");
+    // A macOS package requires both XAR magic and the .pkg suffix.
+    const filename = carrier === "pkg" ? "fixture.pkg" : "fixture";
+    const path = join(directory, filename);
     const realArtifact = carrier !== "macho";
     if (carrier === "zip") await writeOrderedZip(path, ["member.txt"]);
     else await writeFile(path, fixtureImages[carrier]());
     // Both adapters select the same file through the same noncanonical spelling.
-    const target = `${directory}/./fixture`;
+    const target = `${directory}/./${filename}`;
     const input = {
       ...callInput(contract, description, directory, target),
       ...(name === "extract_artifact"

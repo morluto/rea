@@ -78,6 +78,8 @@ export class Utf8NdjsonLineBuffer {
     if (!chunk.includes(10) && this.#nextNewline < 0) {
       const refused = this.#refuseTail(maximumBytes);
       if (refused !== undefined) yield err(refused);
+      else if (chunk.length > 0)
+        this.#fragments[this.#fragments.length - 1] = Buffer.from(chunk);
       return;
     }
     this.#buffer =
@@ -100,19 +102,32 @@ export class Utf8NdjsonLineBuffer {
       this.#buffer = rest.length === 0 ? Buffer.alloc(0) : rest;
       this.#nextNewline = this.#buffer.indexOf(10);
       const line = this.#decode(encodedLine);
-      yield line;
-      if (!line.ok) return;
+      if (!line.ok) {
+        this.#buffer = Buffer.from(rest);
+        yield line;
+        return;
+      }
+      // A consumer may return the iterator and immediately reuse its input.
+      // Only detach on interruption, never once per line in a normal drain.
+      let resumed = false;
+      try {
+        yield line;
+        resumed = true;
+      } finally {
+        if (!resumed && this.#buffer === rest) this.#buffer = Buffer.from(rest);
+      }
     }
     const refused = this.#refuseTail(maximumBytes);
     if (refused !== undefined) {
       yield err(refused);
       return;
     }
-    // A short tail is a view into the drained frames. Copy it once after
-    // draining, when doing so releases more bytes than it copies.
+    // A single input chunk can still alias the tail after a full drain.
     if (
-      this.#buffer.buffer.byteLength >
-      Math.max(Buffer.poolSize, 2 * this.#buffer.length)
+      this.#buffer.length > 0 &&
+      (this.#buffer.buffer === chunk.buffer ||
+        this.#buffer.buffer.byteLength >
+          Math.max(Buffer.poolSize, 2 * this.#buffer.length))
     ) {
       const tail = Buffer.allocUnsafeSlow(this.#buffer.length);
       this.#buffer.copy(tail);

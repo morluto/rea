@@ -61,11 +61,11 @@ msgstr "Yazan N0zoM1z0 · 10 Ekim 2026"
 #: website/public/blog/index.html:326
 #: website/public/blog/reverse-engineering-models/index.html:977
 #: website/public/blog/touhou-reconstruction/index.html:1141
-#: website/public/contributors/index.html:2538
+#: website/public/contributors/index.html:2758
 #: website/public/examples/dino-lab/index.html:534
 #: website/public/faq/index.html:801
 #: website/public/first-investigation/index.html:596
-#: website/public/get-started/index.html:1953
+#: website/public/get-started/index.html:1963
 #: website/public/guides/browser/index.html:569
 #: website/public/guides/ghidra-ida-ai-agent/index.html:482
 #: website/public/guides/index.html:392
@@ -3138,38 +3138,38 @@ msgstr "Terminal"
 #: website/public/get-started/index.html:304
 #: website/public/get-started/index.html:327
 #: website/public/get-started/index.html:357
-#: website/public/get-started/index.html:382
-#: website/public/get-started/index.html:405
-#: website/public/get-started/index.html:420
-#: website/public/get-started/index.html:454
-#: website/public/get-started/index.html:491
-#: website/public/get-started/index.html:505
-#: website/public/get-started/index.html:523
-#: website/public/get-started/index.html:575
-#: website/public/get-started/index.html:589
-#: website/public/get-started/index.html:621
-#: website/public/get-started/index.html:650
-#: website/public/get-started/index.html:816
-#: website/public/get-started/index.html:846
-#: website/public/get-started/index.html:873
-#: website/public/get-started/index.html:888
-#: website/public/get-started/index.html:968
-#: website/public/get-started/index.html:995
-#: website/public/get-started/index.html:1150
-#: website/public/get-started/index.html:1212
-#: website/public/get-started/index.html:1235
-#: website/public/get-started/index.html:1259
-#: website/public/get-started/index.html:1307
-#: website/public/get-started/index.html:1382
-#: website/public/get-started/index.html:1408
-#: website/public/get-started/index.html:1425
-#: website/public/get-started/index.html:1668
-#: website/public/get-started/index.html:1727
-#: website/public/get-started/index.html:1746
-#: website/public/get-started/index.html:1770
-#: website/public/get-started/index.html:1816
-#: website/public/get-started/index.html:1846
-#: website/public/get-started/index.html:1868
+#: website/public/get-started/index.html:386
+#: website/public/get-started/index.html:409
+#: website/public/get-started/index.html:424
+#: website/public/get-started/index.html:458
+#: website/public/get-started/index.html:495
+#: website/public/get-started/index.html:509
+#: website/public/get-started/index.html:527
+#: website/public/get-started/index.html:579
+#: website/public/get-started/index.html:593
+#: website/public/get-started/index.html:625
+#: website/public/get-started/index.html:654
+#: website/public/get-started/index.html:820
+#: website/public/get-started/index.html:850
+#: website/public/get-started/index.html:877
+#: website/public/get-started/index.html:892
+#: website/public/get-started/index.html:972
+#: website/public/get-started/index.html:999
+#: website/public/get-started/index.html:1154
+#: website/public/get-started/index.html:1216
+#: website/public/get-started/index.html:1239
+#: website/public/get-started/index.html:1263
+#: website/public/get-started/index.html:1311
+#: website/public/get-started/index.html:1386
+#: website/public/get-started/index.html:1412
+#: website/public/get-started/index.html:1429
+#: website/public/get-started/index.html:1678
+#: website/public/get-started/index.html:1737
+#: website/public/get-started/index.html:1756
+#: website/public/get-started/index.html:1780
+#: website/public/get-started/index.html:1826
+#: website/public/get-started/index.html:1856
+#: website/public/get-started/index.html:1878
 msgctxt "page:get-started/index.html"
 msgid "Copy"
 msgstr "Kopyala"
@@ -3187,7 +3187,7 @@ msgstr ""
 
 #. {ph0}: <code>nodejs</code>
 #. {ph1}: <code>node -v</code>
-#: website/public/get-started/index.html:433
+#: website/public/get-started/index.html:437
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3199,7 +3199,7 @@ msgstr ""
 
 #. {ph0}: <a href="https://nodejs.org/en/download">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:439
+#: website/public/get-started/index.html:443
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3233,13 +3233,13 @@ msgstr "{ph0}Yardım alma{ph1}"
 #. {ph5}: <i>
 #. {ph6}: </i>
 #. {ph7}: </span >
-#: website/public/get-started/index.html:841
+#: website/public/get-started/index.html:845
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
 msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Kodlama ajanınız"
 
-#: website/public/get-started/index.html:869
+#: website/public/get-started/index.html:873
 msgctxt "page:get-started/index.html"
 msgid "Or run setup yourself"
 msgstr "Veya kurulumu kendiniz çalıştırın"
@@ -3306,7 +3306,7 @@ msgstr ""
 "Komutu {ph0} {ph1} ile yapıştırın (macOS: {ph2} {ph3}; Linux terminalleri: "
 "{ph4} {ph5} {ph6}), ardından Enter’a basın."
 
-#: website/public/get-started/index.html:907
+#: website/public/get-started/index.html:911
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose your client and review the setup plan. REA adds its MCP connection "
@@ -3317,7 +3317,7 @@ msgstr ""
 "yedeğini alarak MCP bağlantısını ve buna uygun inceleme becerisini ekler. "
 "Değişiklikleri uygulamadan önce onayınızı ister."
 
-#: website/public/get-started/index.html:942
+#: website/public/get-started/index.html:946
 msgctxt "page:get-started/index.html"
 msgid "How do I restart my client?"
 msgstr "İstemcimi nasıl yeniden başlatırım?"
@@ -3326,7 +3326,7 @@ msgstr "İstemcimi nasıl yeniden başlatırım?"
 #. {ph1}: </strong>
 #. {ph2}: <kbd>⌘</kbd>
 #. {ph3}: <kbd>Q</kbd>
-#: website/public/get-started/index.html:943
+#: website/public/get-started/index.html:947
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3342,7 +3342,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:950
+#: website/public/get-started/index.html:954
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3352,7 +3352,7 @@ msgstr ""
 "{ph0}Terminal ajanları{ph1} (Claude Code, Codex, Gemini CLI): oturumdan "
 "çıkın ve yeniden başlatın."
 
-#: website/public/get-started/index.html:1057
+#: website/public/get-started/index.html:1061
 msgctxt "page:get-started/index.html"
 msgid "How do I get a folder's full path?"
 msgstr "Bir klasörün tam yolunu nasıl alabilirim?"
@@ -3361,7 +3361,7 @@ msgstr "Bir klasörün tam yolunu nasıl alabilirim?"
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1059
+#: website/public/get-started/index.html:1063
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3376,7 +3376,7 @@ msgstr ""
 #. {ph1}: </strong>
 #. {ph2}: <em>
 #. {ph3}: </em>
-#: website/public/get-started/index.html:1064
+#: website/public/get-started/index.html:1068
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3388,7 +3388,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:1068
+#: website/public/get-started/index.html:1072
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3398,13 +3398,13 @@ msgstr ""
 "{ph0}Herhangi bir sistem:{ph1} klasörü bir terminal penceresine sürükleyin; "
 "yolu görünür."
 
-#: website/public/get-started/index.html:1073
-#: website/public/get-started/index.html:1839
+#: website/public/get-started/index.html:1077
+#: website/public/get-started/index.html:1849
 msgctxt "page:get-started/index.html"
 msgid "In a terminal, put quotes around a path that contains spaces."
 msgstr "Terminalde, boşluk içeren yolları tırnak içine alın."
 
-#: website/public/get-started/index.html:1661
+#: website/public/get-started/index.html:1671
 msgctxt "page:get-started/index.html"
 msgid ""
 "Analyze a JavaScript or Electron application folder or ASAR archive without "
@@ -3413,14 +3413,14 @@ msgstr ""
 "Uygulamayı çalıştırmadan bir JavaScript veya Electron uygulama klasörünü "
 "veya ASAR arşivini analiz edin:"
 
-#: website/public/get-started/index.html:1667
+#: website/public/get-started/index.html:1677
 msgctxt "page:get-started/index.html"
 msgid "Static application analysis"
 msgstr "Statik uygulama analizi"
 
 #. {ph0}: <code>.asar</code>
 #. {ph1}: <code>"D:/apps/example"</code>
-#: website/public/get-started/index.html:1679
+#: website/public/get-started/index.html:1689
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3430,13 +3430,13 @@ msgstr ""
 "Yolu, açtığınız uygulama dizini veya {ph0} dosyasıyla değiştirin. Windows’ta"
 " {ph1} gibi bir yol burada çalışır."
 
-#: website/public/get-started/index.html:1685
+#: website/public/get-started/index.html:1695
 msgctxt "page:get-started/index.html"
 msgid "Where do I find an app's .asar file?"
 msgstr "Bir uygulamanın .asar dosyasını nerede bulurum?"
 
 #. {ph0}: <code>resources</code>
-#: website/public/get-started/index.html:1686
+#: website/public/get-started/index.html:1696
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Electron apps usually keep it in a {ph0} folder:"
@@ -3447,7 +3447,7 @@ msgstr "Electron uygulamaları genellikle bir {ph0} klasöründe saklar:"
 #. {ph2}: <code
 #. >C:\Users\&lt;you&gt;\AppData\Local\Programs\&lt;App&gt;\resources\app.asar</code
 #. >
-#: website/public/get-started/index.html:1691
+#: website/public/get-started/index.html:1701
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Windows:{ph1} {ph2}"
@@ -3459,7 +3459,7 @@ msgstr "{ph0}Windows:{ph1} {ph2}"
 #. >/Applications/&lt;App&gt;.app/Contents/Resources/app.asar</code >
 #. {ph3}: <em>
 #. {ph4}: </em>
-#: website/public/get-started/index.html:1697
+#: website/public/get-started/index.html:1707
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3472,21 +3472,21 @@ msgstr ""
 #. {ph0}: <strong>
 #. {ph1}: </strong>
 #. {ph2}: <code>/opt/&lt;App&gt;/resources/app.asar</code>
-#: website/public/get-started/index.html:1705
+#: website/public/get-started/index.html:1715
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux:{ph1} often {ph2}"
 msgstr "{ph0}Linux:{ph1} genellikle {ph2}"
 
 #. {ph0}: <code>app.asar</code>
-#: website/public/get-started/index.html:1710
+#: website/public/get-started/index.html:1720
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Some apps install elsewhere. Search the app's folder for {ph0}."
 msgstr ""
 "Bazı uygulamalar başka bir yere yüklenir. Uygulama klasöründe {ph0} arayın."
 
-#: website/public/get-started/index.html:1715
+#: website/public/get-started/index.html:1725
 msgctxt "page:get-started/index.html"
 msgid ""
 "The result identifies the app, shows connections between modules and gives "
@@ -3498,36 +3498,36 @@ msgstr ""
 "işaretlenir."
 
 #. {ph0}: <code>rea</code>
-#: website/public/get-started/index.html:1720
+#: website/public/get-started/index.html:1730
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "If you'd like a permanent {ph0} command in your shell:"
 msgstr "Kabuğunuzda kalıcı bir {ph0} komutu istiyorsanız:"
 
-#: website/public/get-started/index.html:1726
+#: website/public/get-started/index.html:1736
 msgctxt "page:get-started/index.html"
 msgid "Install the CLI"
 msgstr "CLI’yı kurun"
 
 #. {ph0}: <a href="../guides/javascript/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1738
+#: website/public/get-started/index.html:1748
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Continue with the JavaScript application guide{ph1}"
 msgstr "{ph0}JavaScript uygulama rehberiyle devam edin{ph1}"
 
-#: website/public/get-started/index.html:1255
+#: website/public/get-started/index.html:1259
 msgctxt "page:get-started/index.html"
 msgid "Connect your Ghidra installation"
 msgstr "Ghidra kurulumunuzu bağlayın"
 
-#: website/public/get-started/index.html:1225
+#: website/public/get-started/index.html:1229
 msgctxt "page:get-started/index.html"
 msgid "Connect Ghidra on Windows"
 msgstr "Ghidra’yı Windows’ta bağlayın"
 
-#: website/public/get-started/index.html:1226
+#: website/public/get-started/index.html:1230
 msgctxt "page:get-started/index.html"
 msgid ""
 "Windows x64 has experimental, read-only support for native x86 and x64 PE "
@@ -3538,7 +3538,7 @@ msgstr ""
 "uygulamaları ile DLL’ler için deneysel, salt okunur destek sunar. Mevcut bir"
 " Ghidra 12.2 kurulumu ve 64 bit JDK 25 veya daha yenisini kullanın:"
 
-#: website/public/get-started/index.html:1249
+#: website/public/get-started/index.html:1253
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace the two paths with your installations, then review setup's plan."
@@ -3546,7 +3546,7 @@ msgstr ""
 "İki yolu kurulumlarınızla değiştirin, ardından kurulum planını gözden "
 "geçirin."
 
-#: website/public/get-started/index.html:1128
+#: website/public/get-started/index.html:1132
 msgctxt "page:get-started/index.html"
 msgid ""
 "Connect Hopper on macOS or Linux. Run the setup command above; it detects an"
@@ -3556,18 +3556,18 @@ msgstr ""
 "çalıştırın; mevcut kurulumu algılar veya onayınız için bir kurulum planı "
 "sunar."
 
-#: website/public/get-started/index.html:1797
+#: website/public/get-started/index.html:1807
 msgctxt "page:get-started/index.html"
 msgid "Getting help"
 msgstr "Yardım alma"
 
-#: website/public/get-started/index.html:1799
+#: website/public/get-started/index.html:1809
 msgctxt "page:get-started/index.html"
 msgid "If your agent doesn't see REA"
 msgstr "Ajanınız REA’yı görmüyorsa"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/get-started/index.html:1800
+#: website/public/get-started/index.html:1810
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3577,22 +3577,22 @@ msgstr ""
 "Kurulumdan sonra istemciyi yeniden başlatın veya yeniden bağlayın. REA "
 "bağlantısını {ph0} ile kontrol edin; Codex için:"
 
-#: website/public/get-started/index.html:1811
+#: website/public/get-started/index.html:1821
 msgctxt "page:get-started/index.html"
 msgid "If a provider needs attention"
 msgstr "Bir analiz aracı sorun bildiriyorsa"
 
-#: website/public/get-started/index.html:1812
+#: website/public/get-started/index.html:1822
 msgctxt "page:get-started/index.html"
 msgid "Check the provider you're using. For Ghidra:"
 msgstr "Kullandığınız analiz aracını kontrol edin. Ghidra için:"
 
-#: website/public/get-started/index.html:1815
+#: website/public/get-started/index.html:1825
 msgctxt "page:get-started/index.html"
 msgid "Check one provider"
 msgstr "Bir analiz aracını kontrol edin"
 
-#: website/public/get-started/index.html:1827
+#: website/public/get-started/index.html:1837
 msgctxt "page:get-started/index.html"
 msgid "The report gives the failed check and a suggested next step."
 msgstr "Rapor, başarısız olan kontrolü ve önerilen sonraki adımı gösterir."
@@ -3601,7 +3601,7 @@ msgstr "Rapor, başarısız olan kontrolü ve önerilen sonraki adımı gösteri
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1893
+#: website/public/get-started/index.html:1903
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3614,7 +3614,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/get-started/index.html:1897
+#: website/public/get-started/index.html:1907
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3628,7 +3628,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1904
+#: website/public/get-started/index.html:1914
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3642,7 +3642,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1908
+#: website/public/get-started/index.html:1918
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3677,17 +3677,17 @@ msgctxt "page:get-started/index.html"
 msgid "Copy Node.js installation command for Windows"
 msgstr "Windows için Node.js kurulum komutunu kopyala"
 
-#: website/public/get-started/index.html:382
+#: website/public/get-started/index.html:386
 msgctxt "page:get-started/index.html"
 msgid "Copy Homebrew Node.js installation command"
 msgstr "Homebrew ile Node.js kurulum komutunu kopyala"
 
-#: website/public/get-started/index.html:405
+#: website/public/get-started/index.html:409
 msgctxt "page:get-started/index.html"
 msgid "Copy fnm installation command for Linux"
 msgstr "Linux için fnm kurulum komutunu kopyala"
 
-#: website/public/get-started/index.html:420
+#: website/public/get-started/index.html:424
 msgctxt "page:get-started/index.html"
 msgid "Copy Node.js 24 commands for Linux"
 msgstr "Linux için Node.js 24 komutlarını kopyala"
@@ -3703,27 +3703,27 @@ msgctxt "page:get-started/index.html"
 msgid "REA getting started guide"
 msgstr "REA başlangıç rehberi"
 
-#: website/public/get-started/index.html:846
+#: website/public/get-started/index.html:850
 msgctxt "page:get-started/index.html"
 msgid "Copy REA installation prompt"
 msgstr "REA kurulum istemini kopyala"
 
-#: website/public/get-started/index.html:1668
+#: website/public/get-started/index.html:1678
 msgctxt "page:get-started/index.html"
 msgid "Copy JavaScript analysis command"
 msgstr "JavaScript analiz komutunu kopyala"
 
-#: website/public/get-started/index.html:1727
+#: website/public/get-started/index.html:1737
 msgctxt "page:get-started/index.html"
 msgid "Copy CLI installation command"
 msgstr "CLI kurulum komutunu kopyala"
 
-#: website/public/get-started/index.html:1816
+#: website/public/get-started/index.html:1826
 msgctxt "page:get-started/index.html"
 msgid "Copy provider diagnosis command"
 msgstr "Analiz aracı tanılama komutunu kopyala"
 
-#: website/public/get-started/index.html:1953
+#: website/public/get-started/index.html:1963
 msgctxt "page:get-started/index.html"
 msgid "Back to top"
 msgstr "Başa dön"
@@ -10974,19 +10974,6 @@ msgctxt "page:first-investigation/index.html"
 msgid "A supplied example · {ph0} and npm · Your coding agent"
 msgstr "Hazır bir örnek · {ph0} ve npm · Kodlama ajanınız"
 
-#. {ph0}: <span translate="no">Node.js</span>
-#. {ph1}: <a href="../get-started/">
-#. {ph2}: </a >
-#: website/public/first-investigation/index.html:261
-#, python-brace-format
-msgctxt "page:first-investigation/index.html"
-msgid ""
-"Use a coding agent such as Claude Code, Codex or Cursor. You’ll need {ph0} "
-"and npm; the {ph1}setup guide lists supported versions{ph2}."
-msgstr ""
-"Claude Code, Codex veya Cursor gibi bir kodlama ajanı kullanın. {ph0} ve npm"
-" gerekir; {ph1}desteklenen sürümler kurulum rehberinde{ph2}."
-
 #. {ph0}: <span class="flow-label" >
 #. {ph1}: <span translate="no">renderer.js</span>
 #. {ph2}: </span >
@@ -11096,20 +11083,6 @@ msgstr ""
 msgctxt "page:get-started/index.html"
 msgid "Don't have {ph0}, or not sure?"
 msgstr "{ph0} yok mu, emin değil misiniz?"
-
-#. {ph0}: <code>node -v</code>
-#. {ph1}: <span translate="no">Node.js</span>
-#: website/public/get-started/index.html:316
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"If {ph0} prints v22.23.4+, v24.22.1+ or v26.12.1+, you're ready. If it "
-"prints an older version or \"not recognized\" / \"command not found\", "
-"install {ph1} 24 LTS:"
-msgstr ""
-"{ph0}, v22.23.4+, v24.22.1+ veya v26.12.1+ gösterirse hazırsınız. Daha eski "
-"bir sürüm ya da \"not recognized\" / \"command not found\" hatası gösterirse"
-" {ph1} 24 LTS kurun:"
 
 #. {ph0}: <span translate="no">export.js</span>
 #: website/public/guides/browser/index.html:481
@@ -12779,18 +12752,18 @@ msgstr ""
 " on this system\"{ph1} derse bunun yerine {ph3} kullanın. npm için {ph4} "
 "kullanın:"
 
-#: website/public/get-started/index.html:446
+#: website/public/get-started/index.html:450
 msgctxt "page:get-started/index.html"
 msgid "Make a working folder for your agent"
 msgstr "Ajanınız için bir çalışma klasörü oluşturun"
 
-#: website/public/get-started/index.html:447
+#: website/public/get-started/index.html:451
 msgctxt "page:get-started/index.html"
 msgid "In your terminal, make a folder for the exercise, then move into it:"
 msgstr ""
 "Terminalde alıştırma için bir klasör oluşturun, ardından bu klasöre geçin:"
 
-#: website/public/get-started/index.html:466
+#: website/public/get-started/index.html:470
 msgctxt "page:get-started/index.html"
 msgid ""
 "Keep this terminal open for the next step. If you already have a working "
@@ -12799,12 +12772,12 @@ msgstr ""
 "Bir sonraki adım için bu terminali açık tutun. Zaten bir çalışma klasörünüz "
 "varsa onun yerine o klasörü açın."
 
-#: website/public/get-started/index.html:473
+#: website/public/get-started/index.html:477
 msgctxt "page:get-started/index.html"
 msgid "2. Choose a coding agent"
 msgstr "2. Bir kodlama ajanı seçin"
 
-#: website/public/get-started/index.html:474
+#: website/public/get-started/index.html:478
 msgctxt "page:get-started/index.html"
 msgid ""
 "Your agent is the AI you talk to. REA supplies the inspection tools it uses."
@@ -12814,12 +12787,12 @@ msgstr ""
 "araçlar sağlar. Aşağıdan bir istemci uygulaması seçin; daha önce "
 "kullanmadıysanız talimatlarını açın."
 
-#: website/public/get-started/index.html:486
+#: website/public/get-started/index.html:490
 msgctxt "page:get-started/index.html"
 msgid "Codex · use your ChatGPT account"
 msgstr "Codex · ChatGPT hesabınızı kullanın"
 
-#: website/public/get-started/index.html:534
+#: website/public/get-started/index.html:538
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose “Sign in with ChatGPT”, complete the browser sign-in, then return to "
@@ -12831,39 +12804,39 @@ msgstr ""
 
 #. {ph0}: <a href="https://learn.chatgpt.com/docs/codex/cli" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:539
+#: website/public/get-started/index.html:543
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Codex installation and sign-in{ph1}"
 msgstr "{ph0}Codex kurulumu ve giriş{ph1}"
 
-#: website/public/get-started/index.html:546
+#: website/public/get-started/index.html:550
 msgctxt "page:get-started/index.html"
 msgid "Cursor, Windsurf or VS Code · use an editor"
 msgstr "Cursor, Windsurf veya VS Code · bir editör kullanın"
 
-#: website/public/get-started/index.html:548
+#: website/public/get-started/index.html:552
 msgctxt "page:get-started/index.html"
 msgid "Install the editor for your operating system and sign in."
 msgstr "İşletim sisteminize uygun editörü kurun ve giriş yapın."
 
-#: website/public/get-started/index.html:551
+#: website/public/get-started/index.html:555
 msgctxt "page:get-started/index.html"
 msgid "Open the rea-work folder you made in step 1."
 msgstr "1. adımda oluşturduğunuz rea-work klasörünü açın."
 
-#: website/public/get-started/index.html:570
+#: website/public/get-started/index.html:574
 msgctxt "page:get-started/index.html"
 msgid "Claude Code · use your Claude account"
 msgstr "Claude Code · Claude hesabınızı kullanın"
 
-#: website/public/get-started/index.html:571
+#: website/public/get-started/index.html:575
 msgctxt "page:get-started/index.html"
 msgid "Install using the command for your operating system:"
 msgstr "İşletim sisteminize uygun komutla kurun:"
 
 #. {ph0}: <code>claude</code>
-#: website/public/get-started/index.html:600
+#: website/public/get-started/index.html:604
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12877,13 +12850,13 @@ msgstr ""
 
 #. {ph0}: <a href="https://code.claude.com/docs/en/setup" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:605
+#: website/public/get-started/index.html:609
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Claude Code installation and account options{ph1}"
 msgstr "{ph0}Claude Code kurulumu ve hesap seçenekleri{ph1}"
 
-#: website/public/get-started/index.html:612
+#: website/public/get-started/index.html:616
 msgctxt "page:get-started/index.html"
 msgid "Claude Desktop · use a desktop chat"
 msgstr "Claude Desktop · masaüstü sohbetini kullanın"
@@ -12893,7 +12866,7 @@ msgstr "Claude Desktop · masaüstü sohbetini kullanın"
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md#claude-desktop" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:636
+#: website/public/get-started/index.html:640
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12905,7 +12878,7 @@ msgstr ""
 
 #. {ph0}: <code>opencode</code>
 #. {ph1}: <code>/connect</code>
-#: website/public/get-started/index.html:661
+#: website/public/get-started/index.html:665
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12917,23 +12890,23 @@ msgstr ""
 
 #. {ph0}: <a href="https://opencode.ai/docs/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:666
+#: website/public/get-started/index.html:670
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}OpenCode installation and model setup{ph1}"
 msgstr "{ph0}OpenCode kurulumu ve model ayarları{ph1}"
 
-#: website/public/get-started/index.html:673
+#: website/public/get-started/index.html:677
 msgctxt "page:get-started/index.html"
 msgid "All supported clients and setup IDs"
 msgstr "Desteklenen tüm istemciler ve kurulum kimlikleri"
 
-#: website/public/get-started/index.html:682
+#: website/public/get-started/index.html:686
 msgctxt "page:get-started/index.html"
 msgid "Client"
 msgstr "İstemci"
 
-#: website/public/get-started/index.html:683
+#: website/public/get-started/index.html:687
 msgctxt "page:get-started/index.html"
 msgid "Setup ID"
 msgstr "Kurulum kimliği"
@@ -12944,7 +12917,7 @@ msgstr "Kurulum kimliği"
 #. {ph2}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#released-package-and-main" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:796
+#: website/public/get-started/index.html:800
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12954,13 +12927,13 @@ msgstr ""
 "{ph0}İstemci yapılandırması ve sorun giderme{ph1} · {ph2}Yayımlanmış "
 "sürümlerde kullanılabilirlik{ph3}"
 
-#: website/public/get-started/index.html:808
+#: website/public/get-started/index.html:812
 msgctxt "page:get-started/index.html"
 msgid "Grok Bot · connect on its hosted computer"
 msgstr "Grok Bot · barındırıldığı bilgisayarda bağlayın"
 
 #. {ph0}: <code>rea</code>
-#: website/public/get-started/index.html:809
+#: website/public/get-started/index.html:813
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -12973,28 +12946,28 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/client-configuration.md#other-client-settings" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:827
+#: website/public/get-started/index.html:831
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Grok Bot connector instructions{ph1}"
 msgstr "{ph0}Grok Bot bağlantı talimatları{ph1}"
 
-#: website/public/get-started/index.html:837
+#: website/public/get-started/index.html:841
 msgctxt "page:get-started/index.html"
 msgid "3. Connect REA"
 msgstr "3. REA’yı bağlayın"
 
-#: website/public/get-started/index.html:838
+#: website/public/get-started/index.html:842
 msgctxt "page:get-started/index.html"
 msgid "Copy this into your coding agent:"
 msgstr "Bu istemi kodlama ajanınıza yapıştırın:"
 
-#: website/public/get-started/index.html:884
+#: website/public/get-started/index.html:888
 msgctxt "page:get-started/index.html"
 msgid "For one specific client, add its setup ID:"
 msgstr "Belirli bir istemci için kurulum kimliğini ekleyin:"
 
-#: website/public/get-started/index.html:912
+#: website/public/get-started/index.html:916
 msgctxt "page:get-started/index.html"
 msgid ""
 "MCP is the connection that lets your agent call REA. The skill gives it a "
@@ -13003,14 +12976,14 @@ msgstr ""
 "MCP, ajanınızın REA araçlarını çağırmasını sağlayan bağlantıdır. Beceri ise "
 "yazılım incelemesi için bir iş akışı sunar."
 
-#: website/public/get-started/index.html:986
+#: website/public/get-started/index.html:990
 msgctxt "page:get-started/index.html"
 msgid "4. Try your first investigation"
 msgstr "4. İlk incelemenizi deneyin"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/get-started/index.html:987
+#: website/public/get-started/index.html:991
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13022,7 +12995,7 @@ msgstr ""
 "uygulamasıdır. Ajanınız, Electron’u kurmadan veya başlatmadan kodunu "
 "inceleyebilir."
 
-#: website/public/get-started/index.html:994
+#: website/public/get-started/index.html:998
 msgctxt "page:get-started/index.html"
 msgid "Your coding agent"
 msgstr "Kodlama ajanınız"
@@ -13036,7 +13009,7 @@ msgstr "Kodlama ajanınız"
 #. {ph5}: </span >
 #. {ph6}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph7}: </span>
-#: website/public/get-started/index.html:1004
+#: website/public/get-started/index.html:1008
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13050,7 +13023,7 @@ msgstr ""
 "dosyasının nereye yazıldığını, hangi alanları içerdiğini ve ilgili dosyaları"
 " ve satırları göster.{ph5}{ph6}{ph7}"
 
-#: website/public/get-started/index.html:1018
+#: website/public/get-started/index.html:1022
 msgctxt "page:get-started/index.html"
 msgid "Look for a short explanation with file and line references:"
 msgstr "Dosya ve satır referanslarıyla kısa bir açıklama arayın:"
@@ -13059,7 +13032,7 @@ msgstr "Dosya ve satır referanslarıyla kısa bir açıklama arayın:"
 #. {ph1}: <code>notes.csv</code>
 #. {ph2}: <code>id</code>
 #. {ph3}: <code>title</code>
-#: website/public/get-started/index.html:1020
+#: website/public/get-started/index.html:1024
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13073,13 +13046,13 @@ msgstr ""
 
 #. {ph0}: <a href="../first-investigation/#check" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1027
+#: website/public/get-started/index.html:1031
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Check a prediction in the guided exercise →{ph1}"
 msgstr "{ph0}Rehberli alıştırmada bir tahmini kontrol edin →{ph1}"
 
-#: website/public/get-started/index.html:1033
+#: website/public/get-started/index.html:1037
 msgctxt "page:get-started/index.html"
 msgid "Download the example yourself, or use your own app"
 msgstr "Örneği kendiniz indirin veya kendi uygulamanızı kullanın"
@@ -13087,14 +13060,14 @@ msgstr "Örneği kendiniz indirin veya kendi uygulamanızı kullanın"
 #. {ph0}: <a class="button" href="../examples/notes-example.zip"
 #. download="notes-example.zip" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1036
+#: website/public/get-started/index.html:1040
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download example ZIP{ph1}"
 msgstr "{ph0}Örnek ZIP dosyasını indirin{ph1}"
 
 #. {ph0}: <code>notes-example</code>
-#: website/public/get-started/index.html:1044
+#: website/public/get-started/index.html:1048
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13105,7 +13078,7 @@ msgstr ""
 " yolunu ve aynı dışa aktarma sorusunu verin."
 
 #. {ph0}: <code>/absolute/path/to/app</code>
-#: website/public/get-started/index.html:1050
+#: website/public/get-started/index.html:1054
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13115,12 +13088,12 @@ msgstr ""
 "{ph0} konumundaki uygulamayı REA ile incele. Verileri nasıl dışa aktardığını"
 " bul ve ilgili dosyaları ve satırları göster."
 
-#: website/public/get-started/index.html:1080
+#: website/public/get-started/index.html:1084
 msgctxt "page:get-started/index.html"
 msgid "Analyze another kind of software"
 msgstr "Başka bir yazılım türünü analiz edin"
 
-#: website/public/get-started/index.html:1081
+#: website/public/get-started/index.html:1085
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose the section for your target. A provider is the local analysis tool "
@@ -13129,13 +13102,13 @@ msgstr ""
 "Hedefinize uygun bölümü seçin. Analiz aracı, REA’nın bu tür yazılımlar için "
 "kullandığı yerel programdır."
 
-#: website/public/get-started/index.html:1086
+#: website/public/get-started/index.html:1090
 msgctxt "page:get-started/index.html"
 msgid "Native executables and libraries · Hopper, Ghidra or IDA"
 msgstr ""
 "Yerel çalıştırılabilir dosyalar ve kütüphaneler · Hopper, Ghidra veya IDA"
 
-#: website/public/get-started/index.html:1089
+#: website/public/get-started/index.html:1093
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install one analysis tool on the computer running REA. The host is your "
@@ -13144,42 +13117,42 @@ msgstr ""
 "REA’nın çalıştığı bilgisayara bir analiz aracı kurun. Ana sistem, işletim "
 "sisteminizdir; hedef ise incelemek istediğiniz programdır."
 
-#: website/public/get-started/index.html:1098
+#: website/public/get-started/index.html:1102
 msgctxt "page:get-started/index.html"
 msgid "Provider"
 msgstr "Analiz aracı"
 
-#: website/public/get-started/index.html:1107
+#: website/public/get-started/index.html:1111
 msgctxt "page:get-started/index.html"
 msgid "Unavailable"
 msgstr "Kullanılamıyor"
 
-#: website/public/get-started/index.html:1113
+#: website/public/get-started/index.html:1117
 msgctxt "page:get-started/index.html"
 msgid "x64 · experimental"
 msgstr "x64 · deneysel"
 
-#: website/public/get-started/index.html:1119
+#: website/public/get-started/index.html:1123
 msgctxt "page:get-started/index.html"
 msgid "Verified profiles"
 msgstr "Doğrulanmış profiller"
 
-#: website/public/get-started/index.html:1120
+#: website/public/get-started/index.html:1124
 msgctxt "page:get-started/index.html"
 msgid "Verified headless profile"
 msgstr "Doğrulanmış arayüzsüz profil"
 
-#: website/public/get-started/index.html:1121
+#: website/public/get-started/index.html:1125
 msgctxt "page:get-started/index.html"
 msgid "See provider guide"
 msgstr "Analiz aracı rehberine bakın"
 
-#: website/public/get-started/index.html:1127
+#: website/public/get-started/index.html:1131
 msgctxt "page:get-started/index.html"
 msgid "Hopper · let setup install or connect it"
 msgstr "Hopper · kurulum sizin için yüklesin veya bağlasın"
 
-#: website/public/get-started/index.html:1133
+#: website/public/get-started/index.html:1137
 msgctxt "page:get-started/index.html"
 msgid ""
 "Choose Hopper in setup and review its separate installation plan. On macOS, "
@@ -13190,7 +13163,7 @@ msgstr ""
 "ilk açıldığında demo modunu seçin veya lisansınızı etkinleştirin. Linux’ta "
 "kurulum, desteklenen demoyu ve ona özel ekran ortamını hazırlar."
 
-#: website/public/get-started/index.html:1161
+#: website/public/get-started/index.html:1165
 msgctxt "page:get-started/index.html"
 msgid ""
 "If macOS asks for Automation permission, allow the app that starts REA in "
@@ -13203,18 +13176,18 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#hopper" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1166
+#: website/public/get-started/index.html:1170
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Hopper setup and troubleshooting{ph1}"
 msgstr "{ph0}Hopper kurulumu ve sorun giderme{ph1}"
 
-#: website/public/get-started/index.html:1174
+#: website/public/get-started/index.html:1178
 msgctxt "page:get-started/index.html"
 msgid "Ghidra · install the free analysis tool and Java"
 msgstr "Ghidra · ücretsiz analiz aracını ve Java’yı kurun"
 
-#: website/public/get-started/index.html:1178
+#: website/public/get-started/index.html:1182
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install a 64-bit JDK 25 or newer, including the Java compiler. Choose the "
@@ -13224,7 +13197,7 @@ msgstr ""
 "Bilgisayarınızın mimarisine uygun paketi seçin."
 
 #. {ph0}: <code>ghidra_…_PUBLIC_….zip</code>
-#: website/public/get-started/index.html:1183
+#: website/public/get-started/index.html:1187
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13237,7 +13210,7 @@ msgstr ""
 #. {ph0}: <code>ghidraRun</code>
 #. {ph1}: <code>ghidraRun.bat</code>
 #. {ph2}: <code>GHIDRA_INSTALL_DIR</code>
-#: website/public/get-started/index.html:1188
+#: website/public/get-started/index.html:1192
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13253,7 +13226,7 @@ msgstr ""
 #. href="https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.2_build"
 #. >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1194
+#: website/public/get-started/index.html:1198
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Download a JDK{ph1} · {ph2}Download Ghidra 12.2{ph3}"
@@ -13261,7 +13234,7 @@ msgstr "{ph0}JDK indirin{ph1} · {ph2}Ghidra 12.2’yi indirin{ph3}"
 
 #. {ph0}: <code>java.home</code>
 #. {ph1}: <code>JAVA_HOME</code>
-#: website/public/get-started/index.html:1204
+#: website/public/get-started/index.html:1208
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13271,7 +13244,7 @@ msgstr ""
 "Java’yı kontrol edin. İlk komut {ph0} değerini gösterir; {ph1} için bu "
 "klasörü kullanın. İkinci komut derleyicinin kurulu olduğunu doğrular:"
 
-#: website/public/get-started/index.html:1320
+#: website/public/get-started/index.html:1324
 msgctxt "page:get-started/index.html"
 msgid ""
 "Keep these commands in the same terminal session. Rerun setup after setting "
@@ -13289,7 +13262,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/windows-
 #. ghidra-p0.md" >
 #. {ph3}: </a >
-#: website/public/get-started/index.html:1325
+#: website/public/get-started/index.html:1329
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13299,12 +13272,12 @@ msgstr ""
 "{ph0}Ghidra kurulumu ve mimari gereksinimleri{ph1} · {ph2}Windows Ghidra "
 "rehberi{ph3}"
 
-#: website/public/get-started/index.html:1338
+#: website/public/get-started/index.html:1342
 msgctxt "page:get-started/index.html"
 msgid "IDA · connect an existing installation"
 msgstr "IDA · mevcut bir kurulumu bağlayın"
 
-#: website/public/get-started/index.html:1339
+#: website/public/get-started/index.html:1343
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the IDA provider guide to prepare an upstream MCP registration. Choose "
@@ -13315,7 +13288,7 @@ msgstr ""
 "kaydını hazırlayın. Özgün ikili dosyanın açık olduğu grafik arayüze "
 "bağlanmayı veya ayrı bir veritabanı açan arayüzsüz denetleyiciyi seçin."
 
-#: website/public/get-started/index.html:1344
+#: website/public/get-started/index.html:1348
 msgctxt "page:get-started/index.html"
 msgid ""
 "Verified profiles include the Windows legacy GUI and headless supervisor, "
@@ -13327,7 +13300,7 @@ msgstr ""
 "arayüzsüz denetleyicidir. İsteğe bağlı yerel GUI köprüsünün kendi sürüm ve "
 "platform gereksinimleri vardır."
 
-#: website/public/get-started/index.html:1439
+#: website/public/get-started/index.html:1443
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the JSON registration file you prepared with the provider guide, then "
@@ -13340,7 +13313,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/ida-
 #. provider.md" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1443
+#: website/public/get-started/index.html:1447
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}IDA profiles, registration examples and verified platforms{ph1}"
@@ -13348,7 +13321,7 @@ msgstr ""
 "{ph0}IDA profilleri, bağlantı kaydı örnekleri ve doğrulanmış "
 "platformlar{ph1}"
 
-#: website/public/get-started/index.html:1451
+#: website/public/get-started/index.html:1455
 msgctxt "page:get-started/index.html"
 msgid ""
 "Once connected, give your agent the original executable's full path and name"
@@ -13359,18 +13332,18 @@ msgstr ""
 
 #. {ph0}: <a href="../guides/native/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1463
+#: website/public/get-started/index.html:1467
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Follow a native analysis example{ph1}"
 msgstr "{ph0}Yerel analiz örneğini izleyin{ph1}"
 
-#: website/public/get-started/index.html:1468
+#: website/public/get-started/index.html:1472
 msgctxt "page:get-started/index.html"
 msgid "Websites, Android, .NET, firmware and other targets"
 msgstr "Web siteleri, Android, .NET, donanım yazılımları ve diğer hedefler"
 
-#: website/public/get-started/index.html:1471
+#: website/public/get-started/index.html:1475
 msgctxt "page:get-started/index.html"
 msgid ""
 "Open the guide for the target you have. Each guide gives the additional "
@@ -13379,31 +13352,30 @@ msgstr ""
 "Elinizdeki hedefin rehberini açın. Her rehber ek araçları, desteklenen "
 "sistemleri ve ilk komutu gösterir."
 
-#: website/public/get-started/index.html:1479
+#: website/public/get-started/index.html:1483
 msgctxt "page:get-started/index.html"
 msgid "Target"
 msgstr "Hedef"
 
-#: website/public/get-started/index.html:1480
+#: website/public/get-started/index.html:1484
 msgctxt "page:get-started/index.html"
 msgid "Tools to prepare"
 msgstr "Hazırlanacak araçlar"
 
-#: website/public/get-started/index.html:1481
+#: website/public/get-started/index.html:1485
 msgctxt "page:get-started/index.html"
 msgid "Guide"
 msgstr "Rehber"
 
-#: website/public/get-started/index.html:1486
+#: website/public/get-started/index.html:1490
 msgctxt "page:get-started/index.html"
 msgid "JavaScript / Electron"
 msgstr "JavaScript / Electron"
 
 #. {ph0}: <a href="../guides/javascript/">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:1488
-#: website/public/get-started/index.html:1493
 #: website/public/get-started/index.html:1498
+#: website/public/get-started/index.html:1503
 #: website/public/get-started/index.html:1508
 #: website/public/get-started/index.html:1518
 #: website/public/get-started/index.html:1528
@@ -13417,72 +13389,73 @@ msgstr "JavaScript / Electron"
 #: website/public/get-started/index.html:1608
 #: website/public/get-started/index.html:1618
 #: website/public/get-started/index.html:1628
+#: website/public/get-started/index.html:1638
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Open guide{ph1}"
 msgstr "{ph0}Rehberi açın{ph1}"
 
-#: website/public/get-started/index.html:1491
+#: website/public/get-started/index.html:1501
 msgctxt "page:get-started/index.html"
 msgid "Website"
 msgstr "Web sitesi"
 
-#: website/public/get-started/index.html:1496
+#: website/public/get-started/index.html:1506
 msgctxt "page:get-started/index.html"
 msgid ".NET / Flutter / packages"
 msgstr ".NET / Flutter / paketler"
 
-#: website/public/get-started/index.html:1506
+#: website/public/get-started/index.html:1516
 msgctxt "page:get-started/index.html"
 msgid "Android APK"
 msgstr "Android APK"
 
-#: website/public/get-started/index.html:1516
+#: website/public/get-started/index.html:1526
 msgctxt "page:get-started/index.html"
 msgid "Android device"
 msgstr "Android cihazı"
 
-#: website/public/get-started/index.html:1526
+#: website/public/get-started/index.html:1536
 msgctxt "page:get-started/index.html"
 msgid "Android resources"
 msgstr "Android kaynakları"
 
-#: website/public/get-started/index.html:1536
+#: website/public/get-started/index.html:1546
 msgctxt "page:get-started/index.html"
 msgid "JEB project"
 msgstr "JEB projesi"
 
-#: website/public/get-started/index.html:1546
+#: website/public/get-started/index.html:1556
 msgctxt "page:get-started/index.html"
 msgid "Firmware"
 msgstr "Donanım yazılımı"
 
-#: website/public/get-started/index.html:1556
+#: website/public/get-started/index.html:1566
 msgctxt "page:get-started/index.html"
 msgid "WASM"
 msgstr "WASM"
 
-#: website/public/get-started/index.html:1586
+#: website/public/get-started/index.html:1596
 msgctxt "page:get-started/index.html"
 msgid "ELF / Linux crash"
 msgstr "ELF / Linux çökmesi"
 
-#: website/public/get-started/index.html:1596
+#: website/public/get-started/index.html:1606
 msgctxt "page:get-started/index.html"
 msgid "HAR / SAZ / mitmproxy"
 msgstr "HAR / SAZ / mitmproxy"
 
-#: website/public/get-started/index.html:1606
+#: website/public/get-started/index.html:1616
 msgctxt "page:get-started/index.html"
 msgid "PCAP / PCAPNG"
 msgstr "PCAP / PCAPNG"
 
-#: website/public/get-started/index.html:1616
+#: website/public/get-started/index.html:1626
 msgctxt "page:get-started/index.html"
 msgid "Logic signals"
 msgstr "Mantık sinyalleri"
 
-#: website/public/get-started/index.html:1626
+#: website/public/get-started/index.html:1636
 msgctxt "page:get-started/index.html"
 msgid "Process behavior"
 msgstr "Süreç davranışı"
@@ -13501,7 +13474,7 @@ msgstr "Süreç davranışı"
 #. {ph5}: </a >
 #. {ph6}: <a href="../guides/">
 #. {ph7}: </a>
-#: website/public/get-started/index.html:1638
+#: website/public/get-started/index.html:1648
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13511,18 +13484,18 @@ msgstr ""
 "{ph0}Flutter rehberi{ph1} · {ph2}Paketler ve kaynaklar{ph3} · {ph4}EVM bayt "
 "kodu{ph5} · {ph6}Tüm inceleme rehberleri{ph7}"
 
-#: website/public/get-started/index.html:1658
+#: website/public/get-started/index.html:1668
 msgctxt "page:get-started/index.html"
 msgid "Use REA from a terminal"
 msgstr "REA’yı terminalden kullanın"
 
-#: website/public/get-started/index.html:1660
+#: website/public/get-started/index.html:1670
 msgctxt "page:get-started/index.html"
 msgid "CLI commands, global installation and curl"
 msgstr "CLI komutları, genel kurulum ve curl"
 
 #. {ph0}: <code>main</code>
-#: website/public/get-started/index.html:1757
+#: website/public/get-started/index.html:1767
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13532,7 +13505,7 @@ msgstr ""
 "{ph0} yerine hedefin işlev listesinden bir işlev adı veya adresi yazın. Önce"
 " Ghidra’nın yapılandırılması gerekir."
 
-#: website/public/get-started/index.html:1804
+#: website/public/get-started/index.html:1814
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the client check in step 3 with your setup ID. In editor clients, enable"
@@ -13542,12 +13515,12 @@ msgstr ""
 "istemcilerinde MCP ayarlarında REA’yı etkinleştirin ve ajan sohbetinde "
 "araçlarına izin verin."
 
-#: website/public/get-started/index.html:1832
+#: website/public/get-started/index.html:1842
 msgctxt "page:get-started/index.html"
 msgid "Windows, WSL and paths with spaces"
 msgstr "Windows, WSL ve boşluk içeren yollar"
 
-#: website/public/get-started/index.html:1833
+#: website/public/get-started/index.html:1843
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use Windows PowerShell for Windows clients and analysis tools. If your agent"
@@ -13559,19 +13532,19 @@ msgstr ""
 "orada Linux yollarını kullanın. Arayüzsüz analiz araçları REA ile aynı "
 "sistemde çalışır."
 
-#: website/public/get-started/index.html:1842
+#: website/public/get-started/index.html:1852
 msgctxt "page:get-started/index.html"
 msgid "Windows setup command:"
 msgstr "Windows kurulum komutu:"
 
-#: website/public/get-started/index.html:1859
+#: website/public/get-started/index.html:1869
 msgctxt "page:get-started/index.html"
 msgid "Update or remove REA"
 msgstr "REA’yı güncelleyin veya kaldırın"
 
 #. {ph0}: <code>rea update</code>
 #. {ph1}: <code>npx rea-agents@latest uninstall</code>
-#: website/public/get-started/index.html:1879
+#: website/public/get-started/index.html:1889
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13584,7 +13557,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#diagnose-update-and-remove" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1885
+#: website/public/get-started/index.html:1895
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Update and uninstall details{ph1}"
@@ -13595,41 +13568,41 @@ msgctxt "page:get-started/index.html"
 msgid "Copy Windows REA setup command"
 msgstr "Windows için REA kurulum komutunu kopyala"
 
-#: website/public/get-started/index.html:454
-#: website/public/get-started/index.html:491
-#: website/public/get-started/index.html:505
-#: website/public/get-started/index.html:523
-#: website/public/get-started/index.html:575
-#: website/public/get-started/index.html:589
-#: website/public/get-started/index.html:621
-#: website/public/get-started/index.html:650
-#: website/public/get-started/index.html:816
-#: website/public/get-started/index.html:873
-#: website/public/get-started/index.html:888
-#: website/public/get-started/index.html:968
-#: website/public/get-started/index.html:1150
-#: website/public/get-started/index.html:1212
-#: website/public/get-started/index.html:1235
-#: website/public/get-started/index.html:1259
-#: website/public/get-started/index.html:1307
-#: website/public/get-started/index.html:1382
-#: website/public/get-started/index.html:1408
-#: website/public/get-started/index.html:1425
-#: website/public/get-started/index.html:1746
-#: website/public/get-started/index.html:1770
-#: website/public/get-started/index.html:1846
-#: website/public/get-started/index.html:1868
+#: website/public/get-started/index.html:458
+#: website/public/get-started/index.html:495
+#: website/public/get-started/index.html:509
+#: website/public/get-started/index.html:527
+#: website/public/get-started/index.html:579
+#: website/public/get-started/index.html:593
+#: website/public/get-started/index.html:625
+#: website/public/get-started/index.html:654
+#: website/public/get-started/index.html:820
+#: website/public/get-started/index.html:877
+#: website/public/get-started/index.html:892
+#: website/public/get-started/index.html:972
+#: website/public/get-started/index.html:1154
+#: website/public/get-started/index.html:1216
+#: website/public/get-started/index.html:1239
+#: website/public/get-started/index.html:1263
+#: website/public/get-started/index.html:1311
+#: website/public/get-started/index.html:1386
+#: website/public/get-started/index.html:1412
+#: website/public/get-started/index.html:1429
+#: website/public/get-started/index.html:1756
+#: website/public/get-started/index.html:1780
+#: website/public/get-started/index.html:1856
+#: website/public/get-started/index.html:1878
 msgctxt "page:get-started/index.html"
 msgid "Copy command"
 msgstr "Komutu kopyala"
 
-#: website/public/get-started/index.html:995
+#: website/public/get-started/index.html:999
 msgctxt "page:get-started/index.html"
 msgid "Copy Notes investigation prompt"
 msgstr "Notes inceleme istemini kopyala"
 
 #. {ph0}: <code>sudo apt install curl unzip</code>
-#: website/public/get-started/index.html:397
+#: website/public/get-started/index.html:401
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13639,12 +13612,12 @@ msgstr ""
 "curl ve unzip yoksa önce onları kurun. Debian veya Ubuntu’da {ph0} "
 "çalıştırın; diğer dağıtımlarda paket yöneticinizi kullanın."
 
-#: website/public/get-started/index.html:416
+#: website/public/get-started/index.html:420
 msgctxt "page:get-started/index.html"
 msgid "Close the terminal, open it again, then:"
 msgstr "Terminali kapatın, yeniden açın, ardından:"
 
-#: website/public/get-started/index.html:552
+#: website/public/get-started/index.html:556
 msgctxt "page:get-started/index.html"
 msgid ""
 "Open its AI chat and choose Agent mode. In Windsurf or Devin Desktop, open "
@@ -13660,7 +13633,7 @@ msgstr ""
 #. {ph3}: </a >
 #. {ph4}: <a href="https://code.visualstudio.com/docs/setup/copilot" >
 #. {ph5}: </a >
-#: website/public/get-started/index.html:558
+#: website/public/get-started/index.html:562
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13670,19 +13643,19 @@ msgstr ""
 "{ph0}Cursor kurulumu{ph1} · {ph2}Windsurf / Devin Desktop kurulumu{ph3} · "
 "{ph4}VS Code ve Copilot kurulumu{ph5}"
 
-#: website/public/get-started/index.html:646
+#: website/public/get-started/index.html:650
 msgctxt "page:get-started/index.html"
 msgid "OpenCode · choose an AI model"
 msgstr "OpenCode · bir yapay zekâ modeli seçin"
 
-#: website/public/get-started/index.html:1366
+#: website/public/get-started/index.html:1370
 msgctxt "page:get-started/index.html"
 msgid "Prepare the IDA registration file"
 msgstr "IDA bağlantı kayıt dosyasını hazırlayın"
 
 #. {ph0}: <code>ida-mcp.json</code>
 #. {ph1}: <code>.txt</code>
-#: website/public/get-started/index.html:1367
+#: website/public/get-started/index.html:1371
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13698,7 +13671,7 @@ msgstr ""
 #. {ph0}: <code>idb_open</code>
 #. {ph1}: <code>idb_list</code>
 #. {ph2}: <code>idb_close</code>
-#: website/public/get-started/index.html:1374
+#: website/public/get-started/index.html:1378
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13711,7 +13684,7 @@ msgstr ""
 #. {ph0}: <code>command</code>
 #. {ph1}: <code>args</code>
 #. {ph2}: <code>env</code>
-#: website/public/get-started/index.html:1397
+#: website/public/get-started/index.html:1401
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13723,22 +13696,22 @@ msgstr ""
 "değerlerini dosyaya kopyalayın. REA’dan inceleme istemeden önce özgün ikili "
 "dosyayı IDA’da açın ve IDA tarafındaki eklentiyi başlatın."
 
-#: website/public/get-started/index.html:1566
+#: website/public/get-started/index.html:1576
 msgctxt "page:get-started/index.html"
 msgid "SQLite database"
 msgstr "SQLite veritabanı"
 
-#: website/public/get-started/index.html:1576
+#: website/public/get-started/index.html:1586
 msgctxt "page:get-started/index.html"
 msgid "EVM bytecode"
 msgstr "EVM bayt kodu"
 
-#: website/public/get-started/index.html:487
+#: website/public/get-started/index.html:491
 msgctxt "page:get-started/index.html"
 msgid "Install Codex using the command for your operating system:"
 msgstr "Codex’i işletim sisteminize uygun komutla kurun:"
 
-#: website/public/get-started/index.html:516
+#: website/public/get-started/index.html:520
 msgctxt "page:get-started/index.html"
 msgid ""
 "After installation, reopen your terminal and return to the working folder. "
@@ -13747,25 +13720,12 @@ msgstr ""
 "Kurulumdan sonra terminali yeniden açın ve çalışma klasörüne dönün. Ardından"
 " Codex’i başlatın:"
 
-#. {ph0}: <a href="https://nodejs.org/en/download" >
-#. {ph1}: </a >
-#: website/public/get-started/index.html:371
-#, python-brace-format
-msgctxt "page:get-started/index.html"
-msgid ""
-"For a first installation, download the {ph0}Node.js 24 LTS macOS installer "
-"(.pkg){ph1}, open it and follow the installer. Then reopen Terminal."
-msgstr ""
-"İlk kurulum için {ph0}Node.js 24 LTS macOS yükleyicisini (.pkg){ph1} "
-"indirin, açın ve kurulum adımlarını izleyin. Ardından Terminal’i yeniden "
-"açın."
-
-#: website/public/get-started/index.html:378
+#: website/public/get-started/index.html:382
 msgctxt "page:get-started/index.html"
 msgid "Already use Homebrew?"
 msgstr "Zaten Homebrew kullanıyor musunuz?"
 
-#: website/public/get-started/index.html:613
+#: website/public/get-started/index.html:617
 msgctxt "page:get-started/index.html"
 msgid ""
 "Install Claude Desktop on Windows or macOS and sign in. Quit it completely, "
@@ -13777,7 +13737,7 @@ msgstr ""
 
 #. {ph0}: <a href="#check-connection">
 #. {ph1}: </a>
-#: website/public/get-started/index.html:632
+#: website/public/get-started/index.html:636
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13787,7 +13747,7 @@ msgstr ""
 "Planı inceleyip onaylayın, Claude’u yeniden açın, ardından {ph0}3. adımdaki "
 "bağlantı kontrolünü yapın{ph1}."
 
-#: website/public/get-started/index.html:1271
+#: website/public/get-started/index.html:1275
 msgctxt "page:get-started/index.html"
 msgid ""
 "Replace both paths with your existing installations. For a fresh macOS or "
@@ -13798,12 +13758,12 @@ msgstr ""
 "macOS veya Linux arm64 kurulumunda, devam etmeden önce bilgisayarınız için "
 "yerel decompiler’ı derleyin."
 
-#: website/public/get-started/index.html:1277
+#: website/public/get-started/index.html:1281
 msgctxt "page:get-started/index.html"
 msgid "Build Ghidra's native decompiler"
 msgstr "Ghidra’nın yerel decompiler’ını derleyin"
 
-#: website/public/get-started/index.html:1278
+#: website/public/get-started/index.html:1282
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS, the build needs Xcode Command Line Tools, make and bison. Use the "
@@ -13815,7 +13775,7 @@ msgstr ""
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#missing-macos-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1283
+#: website/public/get-started/index.html:1287
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Intel{ph1}"
@@ -13824,7 +13784,7 @@ msgstr "{ph0}macOS · Intel{ph1}"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#macos-arm64-native-decompiler" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1289
+#: website/public/get-started/index.html:1293
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}macOS · Apple Silicon{ph1}"
@@ -13834,13 +13794,13 @@ msgstr "{ph0}macOS · Apple Silicon{ph1}"
 #. href="https://github.com/NationalSecurityAgency/ghidra/blob/Ghidra_12.2_build/GhidraDocs/GettingStarted.md#building-
 #. native-components" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1295
+#: website/public/get-started/index.html:1299
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Linux arm64 · native build instructions{ph1}"
 msgstr "{ph0}Linux arm64 · yerel derleme talimatları{ph1}"
 
-#: website/public/get-started/index.html:1303
+#: website/public/get-started/index.html:1307
 msgctxt "page:get-started/index.html"
 msgid "Then check Ghidra and save its paths for your client:"
 msgstr ""
@@ -14231,7 +14191,7 @@ msgid "Other install options: {ph0}{ph1} →{ph2}"
 msgstr "Diğer kurulum seçenekleri: {ph0}{ph1} →{ph2}"
 
 #. {ph0}: <code>rea setup</code>
-#: website/public/get-started/index.html:1784
+#: website/public/get-started/index.html:1794
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14246,7 +14206,7 @@ msgstr ""
 #. setup" >
 #. {ph1}: </a >
 #. {ph2}: <code>6.4.0</code>
-#: website/public/get-started/index.html:1350
+#: website/public/get-started/index.html:1354
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14261,7 +14221,7 @@ msgstr ""
 #. {ph0}: <code>node scripts/rea.mjs doctor --provider ida --json</code>
 #. {ph1}: <code>node scripts/rea.mjs setup</code>
 #. {ph2}: <code>npx</code>
-#: website/public/get-started/index.html:1359
+#: website/public/get-started/index.html:1363
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14273,7 +14233,7 @@ msgstr ""
 
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
-#: website/public/get-started/index.html:1788
+#: website/public/get-started/index.html:1798
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14284,7 +14244,7 @@ msgstr ""
 " yolunu kullanın. Linux'ta varsayılan kurulum komutu {ph1} şeklindedir."
 
 #. {ph0}: <code>/absolute/path/to/program</code>
-#: website/public/get-started/index.html:1456
+#: website/public/get-started/index.html:1460
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14348,7 +14308,7 @@ msgctxt "page:contributors/index.html"
 msgid "Find a contributor"
 msgstr "Katkıda bulunan arayın"
 
-#: website/public/contributors/index.html:2497
+#: website/public/contributors/index.html:2717
 msgctxt "page:contributors/index.html"
 msgid "No matching contributors. Try another username."
 msgstr "Eşleşen katkıda bulunan yok. Başka bir kullanıcı adı deneyin."
@@ -14369,7 +14329,7 @@ msgctxt "page:contributors/index.html"
 msgid "GitHub username"
 msgstr "GitHub kullanıcı adı"
 
-#: website/public/contributors/index.html:2538
+#: website/public/contributors/index.html:2758
 msgctxt "page:contributors/index.html"
 msgid "Back to top"
 msgstr "Başa dön"
@@ -15250,7 +15210,7 @@ msgstr ""
 "işleyici bulgularıyla birlikte verilmiştir."
 
 #. {ph0}: <code>--client</code>
-#: website/public/get-started/index.html:674
+#: website/public/get-started/index.html:678
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15268,7 +15228,7 @@ msgstr ""
 #. {ph5}: <code>workbuddy</code>
 #. {ph6}: <code>zcode</code>
 #. {ph7}: <code>freebuff</code>
-#: website/public/get-started/index.html:790
+#: website/public/get-started/index.html:794
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -15292,7 +15252,7 @@ msgstr ""
 "IDA kurulumunu kullanın. macOS arayüzsüz profili, kaynaktan derlenmiş bir "
 "REA veya bu profili içeren bir sürüm gerektirir."
 
-#: website/public/get-started/index.html:1109
+#: website/public/get-started/index.html:1113
 msgctxt "page:get-started/index.html"
 msgid "x86_64 installer on supported distributions"
 msgstr "Desteklenen dağıtımlarda x86_64 yükleyicisi"
@@ -15319,7 +15279,7 @@ msgstr ""
 " için {ph2}Android analiz aracı rehberine{ph3} bakın. WSL gibi bir Linux "
 "ortamı da bir seçenektir."
 
-#: website/public/get-started/index.html:1139
+#: website/public/get-started/index.html:1143
 msgctxt "page:get-started/index.html"
 msgid ""
 "Automated Linux setup requires an x86_64 host running Ubuntu 24.04+, Fedora "
@@ -15387,7 +15347,7 @@ msgstr ""
 "Güncellemenin gösterdiği kurulum yenileme komutunu çalıştırın. Tek seferlik "
 "CLI komutları için {ph0} ifadesinden sonra komutu yazın."
 
-#: website/public/get-started/index.html:1860
+#: website/public/get-started/index.html:1870
 msgctxt "page:get-started/index.html"
 msgid ""
 "To refresh your agent connection, run the latest setup command again, review"
@@ -15401,11 +15361,11 @@ msgstr ""
 #: website/public/blog/index.html:300
 #: website/public/blog/reverse-engineering-models/index.html:951
 #: website/public/blog/touhou-reconstruction/index.html:1115
-#: website/public/contributors/index.html:2512
+#: website/public/contributors/index.html:2732
 #: website/public/examples/dino-lab/index.html:508
 #: website/public/faq/index.html:775
 #: website/public/first-investigation/index.html:570
-#: website/public/get-started/index.html:1927
+#: website/public/get-started/index.html:1937
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/ghidra-ida-ai-agent/index.html:456
 #: website/public/guides/index.html:366
@@ -15432,11 +15392,11 @@ msgstr ""
 #: website/public/blog/index.html:303
 #: website/public/blog/reverse-engineering-models/index.html:954
 #: website/public/blog/touhou-reconstruction/index.html:1118
-#: website/public/contributors/index.html:2515
+#: website/public/contributors/index.html:2735
 #: website/public/examples/dino-lab/index.html:511
 #: website/public/faq/index.html:778
 #: website/public/first-investigation/index.html:573
-#: website/public/get-started/index.html:1930
+#: website/public/get-started/index.html:1940
 #: website/public/guides/browser/index.html:546
 #: website/public/guides/ghidra-ida-ai-agent/index.html:459
 #: website/public/guides/index.html:369
@@ -15461,11 +15421,11 @@ msgstr "Ürün"
 #: website/public/blog/index.html:305
 #: website/public/blog/reverse-engineering-models/index.html:956
 #: website/public/blog/touhou-reconstruction/index.html:1120
-#: website/public/contributors/index.html:2517
+#: website/public/contributors/index.html:2737
 #: website/public/examples/dino-lab/index.html:513
 #: website/public/faq/index.html:780
 #: website/public/first-investigation/index.html:575
-#: website/public/get-started/index.html:1932
+#: website/public/get-started/index.html:1942
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/ghidra-ida-ai-agent/index.html:461
 #: website/public/guides/index.html:371
@@ -15491,11 +15451,11 @@ msgstr "{ph0}Başlangıç{ph1}"
 #: website/public/blog/index.html:306
 #: website/public/blog/reverse-engineering-models/index.html:957
 #: website/public/blog/touhou-reconstruction/index.html:1121
-#: website/public/contributors/index.html:2518
+#: website/public/contributors/index.html:2738
 #: website/public/examples/dino-lab/index.html:514
 #: website/public/faq/index.html:781
 #: website/public/first-investigation/index.html:576
-#: website/public/get-started/index.html:1933
+#: website/public/get-started/index.html:1943
 #: website/public/guides/browser/index.html:549
 #: website/public/guides/ghidra-ida-ai-agent/index.html:462
 #: website/public/guides/index.html:372
@@ -15521,11 +15481,11 @@ msgstr "{ph0}Rehberler{ph1}"
 #: website/public/blog/index.html:307
 #: website/public/blog/reverse-engineering-models/index.html:958
 #: website/public/blog/touhou-reconstruction/index.html:1122
-#: website/public/contributors/index.html:2519
+#: website/public/contributors/index.html:2739
 #: website/public/examples/dino-lab/index.html:515
 #: website/public/faq/index.html:782
 #: website/public/first-investigation/index.html:577
-#: website/public/get-started/index.html:1934
+#: website/public/get-started/index.html:1944
 #: website/public/guides/browser/index.html:550
 #: website/public/guides/ghidra-ida-ai-agent/index.html:463
 #: website/public/guides/index.html:373
@@ -15551,11 +15511,11 @@ msgstr "{ph0}Örnekler{ph1}"
 #: website/public/blog/index.html:309
 #: website/public/blog/reverse-engineering-models/index.html:960
 #: website/public/blog/touhou-reconstruction/index.html:1124
-#: website/public/contributors/index.html:2521
+#: website/public/contributors/index.html:2741
 #: website/public/examples/dino-lab/index.html:517
 #: website/public/faq/index.html:784
 #: website/public/first-investigation/index.html:579
-#: website/public/get-started/index.html:1936
+#: website/public/get-started/index.html:1946
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/ghidra-ida-ai-agent/index.html:465
 #: website/public/guides/index.html:375
@@ -15579,11 +15539,11 @@ msgstr "{ph0}Belgeler{ph1}"
 #: website/public/blog/index.html:313
 #: website/public/blog/reverse-engineering-models/index.html:964
 #: website/public/blog/touhou-reconstruction/index.html:1128
-#: website/public/contributors/index.html:2525
+#: website/public/contributors/index.html:2745
 #: website/public/examples/dino-lab/index.html:521
 #: website/public/faq/index.html:788
 #: website/public/first-investigation/index.html:583
-#: website/public/get-started/index.html:1940
+#: website/public/get-started/index.html:1950
 #: website/public/guides/browser/index.html:556
 #: website/public/guides/ghidra-ida-ai-agent/index.html:469
 #: website/public/guides/index.html:379
@@ -15608,11 +15568,11 @@ msgstr "Topluluk"
 #: website/public/blog/index.html:317
 #: website/public/blog/reverse-engineering-models/index.html:968
 #: website/public/blog/touhou-reconstruction/index.html:1132
-#: website/public/contributors/index.html:2529
+#: website/public/contributors/index.html:2749
 #: website/public/examples/dino-lab/index.html:525
 #: website/public/faq/index.html:792
 #: website/public/first-investigation/index.html:587
-#: website/public/get-started/index.html:1944
+#: website/public/get-started/index.html:1954
 #: website/public/guides/browser/index.html:560
 #: website/public/guides/ghidra-ida-ai-agent/index.html:473
 #: website/public/guides/index.html:383
@@ -15638,11 +15598,11 @@ msgstr "{ph0}X{ph1}"
 #: website/public/blog/index.html:318
 #: website/public/blog/reverse-engineering-models/index.html:969
 #: website/public/blog/touhou-reconstruction/index.html:1133
-#: website/public/contributors/index.html:2530
+#: website/public/contributors/index.html:2750
 #: website/public/examples/dino-lab/index.html:526
 #: website/public/faq/index.html:793
 #: website/public/first-investigation/index.html:588
-#: website/public/get-started/index.html:1945
+#: website/public/get-started/index.html:1955
 #: website/public/guides/browser/index.html:561
 #: website/public/guides/ghidra-ida-ai-agent/index.html:474
 #: website/public/guides/index.html:384
@@ -15668,11 +15628,11 @@ msgstr "{ph0}Katkıda bulunanlar{ph1}"
 #: website/public/blog/index.html:322
 #: website/public/blog/reverse-engineering-models/index.html:973
 #: website/public/blog/touhou-reconstruction/index.html:1137
-#: website/public/contributors/index.html:2534
+#: website/public/contributors/index.html:2754
 #: website/public/examples/dino-lab/index.html:530
 #: website/public/faq/index.html:797
 #: website/public/first-investigation/index.html:592
-#: website/public/get-started/index.html:1949
+#: website/public/get-started/index.html:1959
 #: website/public/guides/browser/index.html:565
 #: website/public/guides/ghidra-ida-ai-agent/index.html:478
 #: website/public/guides/index.html:388
@@ -15693,7 +15653,7 @@ msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}MIT lisansı{ph1}"
 
-#: website/public/get-started/index.html:1761
+#: website/public/get-started/index.html:1771
 msgctxt "page:get-started/index.html"
 msgid ""
 "On macOS or Linux, prepare Node.js first. Review an installer from a release"
@@ -17391,7 +17351,7 @@ msgstr "Kural ne?"
 
 #. {ph0}: <a href="../guides/new-to-ai-agents/" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:479
+#: website/public/get-started/index.html:483
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "Never used an AI agent? {ph0}Start with the beginner's guide{ph1}."
@@ -18367,7 +18327,7 @@ msgstr ""
 #. {ph4}: </span >
 #. {ph5}: <span class="terminal-cursor" aria-hidden="true">
 #. {ph6}: </span>
-#: website/public/get-started/index.html:855
+#: website/public/get-started/index.html:859
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -18384,7 +18344,7 @@ msgstr ""
 "söyle.{ph4}{ph5}{ph6}"
 
 #. {ph0}: <code>y</code>
-#: website/public/get-started/index.html:899
+#: website/public/get-started/index.html:903
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -18399,7 +18359,7 @@ msgstr ""
 "tuşunu, devam etmek için Enter'ı kullanın. Hiçbir istemci seçili değilse "
 "hiçbir ajan REA'yı kullanamaz."
 
-#: website/public/get-started/index.html:916
+#: website/public/get-started/index.html:920
 msgctxt "page:get-started/index.html"
 msgid ""
 "For the first exercise, you can skip the optional Hopper installation. When "
@@ -18410,12 +18370,12 @@ msgstr ""
 "bittiğinde son satırı sonraki adımı söyler. Bu genellikle istemcinizi "
 "yeniden başlatmaktır."
 
-#: website/public/get-started/index.html:956
+#: website/public/get-started/index.html:960
 msgctxt "page:get-started/index.html"
 msgid "After restarting, ask your agent:"
 msgstr "Yeniden başlattıktan sonra ajanınıza şunu sorun:"
 
-#: website/public/get-started/index.html:958
+#: website/public/get-started/index.html:962
 msgctxt "page:get-started/index.html"
 msgid ""
 "Check that REA is connected. Then tell me in plain words what I can ask you "
@@ -18424,14 +18384,14 @@ msgstr ""
 "REA'nın bağlı olduğunu kontrol et. Sonra onunla senden neler "
 "isteyebileceğimi bir örnekle birlikte basit bir dille anlat."
 
-#: website/public/get-started/index.html:964
+#: website/public/get-started/index.html:968
 msgctxt "page:get-started/index.html"
 msgid "Check the connection from a terminal"
 msgstr "Bağlantıyı terminalden kontrol edin"
 
 #. {ph0}: <code>codex</code>
 #. {ph1}: <code>"healthy": true</code>
-#: website/public/get-started/index.html:979
+#: website/public/get-started/index.html:983
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -18440,12 +18400,12 @@ msgstr ""
 "{ph0} yerine istemcinizin kurulum kimliğini yazın. Başarılı bir kontrol "
 "{ph1} sonucunu verir."
 
-#: website/public/get-started/index.html:923
+#: website/public/get-started/index.html:927
 msgctxt "page:get-started/index.html"
 msgid "A finished setup looks like this"
 msgstr "Tamamlanmış bir kurulum böyle görünür"
 
-#: website/public/get-started/index.html:937
+#: website/public/get-started/index.html:941
 msgctxt "page:get-started/index.html"
 msgid ""
 "If it says no AI agent is connected yet, run setup again, make sure your "
@@ -18489,6 +18449,89 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#. {ph0}: <a href="../get-started/">
+#. {ph1}: </a>
+#. {ph2}: <code>ps</code>
+#: website/public/first-investigation/index.html:261
+#, python-brace-format
+msgctxt "page:first-investigation/index.html"
+msgid ""
+"Ask your agent to check the {ph0}setup guide{ph1}. Linux needs {ph2} from "
+"procps. On macOS the first run may need Swift. Windows needs x64 Node.js."
+msgstr ""
+"Kodlama asistanınızdan {ph0}kurulum kılavuzunu{ph1} incelemesini isteyin. "
+"Linux’ta procps paketindeki {ph2} gerekir. macOS’te ilk çalıştırmada Swift "
+"gerekebilir. Windows’ta Node.js’in x64 sürümü gerekir."
+
+#. {ph0}: <code>node -v</code>
+#. {ph1}: <span translate="no">Node.js</span>
+#: website/public/get-started/index.html:316
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"If {ph0} prints v22.23.4+, v24.22.1+ or v26.12.1+, you're ready. For an "
+"older version or a missing command, follow the {ph1} instructions for your "
+"system below."
+msgstr ""
+"{ph0} çıktısı v22.23.4+, v24.22.1+ veya v26.12.1+ ise hazırsınız. Sürüm daha"
+" eskiyse veya komut bulunamıyorsa aşağıda sisteminize uygun {ph1} kurulum "
+"adımlarını izleyin."
+
+#. {ph0}: <a href="https://nodejs.org/en/download/archive/v22.24.0" >
+#. {ph1}: </a >
+#. {ph2}: <a href="https://nodejs.org/en/download" >
+#. {ph3}: </a >
+#: website/public/get-started/index.html:371
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS 12–13.4, use {ph0}Node.js 22{ph1} (22.23.4+). On 13.5+, run "
+"{ph2}the Node.js 24 LTS installer (.pkg){ph3}. Reopen Terminal."
+msgstr ""
+"macOS 12–13.4 sürümlerinde {ph0}Node.js 22{ph1} (22.23.4+) kullanın. 13.5 ve"
+" sonraki sürümlerde {ph2}Node.js 24 LTS yükleyicisini (.pkg){ph3} "
+"çalıştırın. Terminal’i yeniden açın."
+
+#. {ph0}: <a
+#. href="https://github.com/morluto/rea/blob/main/docs/reference/supported-
+#. targets.md#host-compatibility" >
+#. {ph1}: </a >
+#: website/public/get-started/index.html:1491
+#, python-brace-format
+msgctxt "page:get-started/index.html"
+msgid "Node.js + npm {ph0}and system tools{ph1}"
+msgstr "Node.js + npm {ph0}ve sistem araçları{ph1}"
+
+#, python-brace-format
+#~ msgctxt "page:first-investigation/index.html"
+#~ msgid ""
+#~ "Use a coding agent such as Claude Code, Codex or Cursor. You’ll need {ph0} "
+#~ "and npm; the {ph1}setup guide lists supported versions{ph2}."
+#~ msgstr ""
+#~ "Claude Code, Codex veya Cursor gibi bir kodlama ajanı kullanın. {ph0} ve npm"
+#~ " gerekir; {ph1}desteklenen sürümler kurulum rehberinde{ph2}."
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "If {ph0} prints v22.23.4+, v24.22.1+ or v26.12.1+, you're ready. If it "
+#~ "prints an older version or \"not recognized\" / \"command not found\", "
+#~ "install {ph1} 24 LTS:"
+#~ msgstr ""
+#~ "{ph0}, v22.23.4+, v24.22.1+ veya v26.12.1+ gösterirse hazırsınız. Daha eski "
+#~ "bir sürüm ya da \"not recognized\" / \"command not found\" hatası gösterirse"
+#~ " {ph1} 24 LTS kurun:"
+
+#, python-brace-format
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "For a first installation, download the {ph0}Node.js 24 LTS macOS installer "
+#~ "(.pkg){ph1}, open it and follow the installer. Then reopen Terminal."
+#~ msgstr ""
+#~ "İlk kurulum için {ph0}Node.js 24 LTS macOS yükleyicisini (.pkg){ph1} "
+#~ "indirin, açın ve kurulum adımlarını izleyin. Ardından Terminal’i yeniden "
+#~ "açın."
 
 #, python-brace-format
 #~ msgctxt "page:index.html"
