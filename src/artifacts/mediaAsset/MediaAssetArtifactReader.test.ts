@@ -149,7 +149,7 @@ describe("Ogg Opus headers", () => {
     [opusHeadPacket(1, 255, [1, 2, 0]), "more coupled streams"],
     [opusHeadPacket(1, 255, [255, 1, 0]), "exceeds 255"],
     [opusHeadPacket(2, 255, [1, 0, 0, 1]), "output 1 selects index 1"],
-  ] as const)("reports contradictory Opus routing %s (%s)", async (head, reason) => {
+  ] as const)("reports routing %s (%s)", async (head, reason) => {
     const result = await read(
       "ogg-opus",
       Buffer.concat([
@@ -273,7 +273,7 @@ describe("Ogg Opus headers", () => {
     [2, 1, 2, "Unexpected beginning-of-stream"],
     [6, 1, 0, "stream ends on OpusHead"],
     [3, 1, 0, "continuing a previous packet"],
-  ] as const)("stops at a broken header (%i, %i, %i): %s", async (flags, seq, next, reason) => {
+  ] as const)("stops at %i/%i/%i (%s)", async (flags, seq, next, reason) => {
     const result = await read(
       "ogg-opus",
       Buffer.concat([
@@ -303,6 +303,28 @@ describe("Ogg Opus headers", () => {
     expect(result.metadata).toMatchObject({ vendor: "enc" });
   });
 
+  it.each([0, 1, 236])(
+    "requires an isolated OpusHead packet (%i extra bytes)",
+    async (size) => {
+      const head = opusHeadPacket();
+      const extra = Buffer.alloc(size);
+      const page = oggPage(0, 0n, Buffer.concat([head, extra]), 2, {
+        segmentSizes: head.length + size === 255 ? [255] : [head.length, size],
+      });
+      const result = await read(
+        "ogg-opus",
+        Buffer.concat([
+          page,
+          oggPage(1, 0n, opusTagsPacket(Buffer.from("enc")), 0),
+          oggPage(2, 960n, Buffer.from([1]), 4),
+        ]),
+      );
+      expect(result.metadata).toMatchObject({ vendor: null, pages_read: 1 });
+      expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+    },
+  );
+
   it.each([true, false])(
     "does not cross the OpusTags stream end (split: %s)",
     async (split) => {
@@ -324,7 +346,10 @@ describe("Ogg Opus headers", () => {
         vendor: split ? null : "enc",
         pages_read: 2,
       });
-      expect([...result.contents.keys()]).toEqual(["pages/0.bin", "pages/1.bin"]);
+      expect([...result.contents.keys()]).toEqual([
+        "pages/0.bin",
+        "pages/1.bin",
+      ]);
       expect(result.coverage[0]?.status).toBe("unknown");
     },
   );
@@ -489,7 +514,7 @@ describe("RIFF XMA2 headers", () => {
     [2, 3, "one or two channels"],
     [32, 32_769, "playback starts beyond"],
     [36, 32_769, "playback ends beyond"],
-  ] as const)("reports fmt offset %i value %i (%s)", async (at, value, reason) => {
+  ] as const)("reports fmt[%i] = %i (%s)", async (at, value, reason) => {
     const bytes = riffXma2Fixture();
     if (at === 2 || at === 18) bytes.writeUInt16LE(value, 20 + at);
     else bytes.writeUInt32LE(value, 20 + at);

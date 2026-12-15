@@ -111,8 +111,8 @@ interface OggPageRecord {
   readonly packetLength: number;
   /** The first packet does not end on this page: every lacing value is 255. */
   readonly continues: boolean;
-  /** Payload bytes after the first packet ends: further packets on the page. */
-  readonly bytesAfterFirstPacket: number;
+  /** A further lacing entry starts another packet, even when it is empty. */
+  readonly startsAnotherPacket: boolean;
 }
 
 type ReadBoundedRange = (
@@ -142,13 +142,14 @@ const readOggPage = async (
   let payloadBytes = 0;
   let firstPacketBytes = 0;
   let firstPacketEnded = false;
+  let startsAnotherPacket = false;
   for (let index = 0; index < segments; index++) {
     const lacing = segmentTable[index]!;
     payloadBytes += lacing;
     if (!firstPacketEnded) {
       firstPacketBytes += lacing;
       if (lacing < 255) firstPacketEnded = true;
-    }
+    } else startsAnotherPacket = true;
   }
   const headerLength = 27 + segments;
   const length = headerLength + payloadBytes;
@@ -164,7 +165,7 @@ const readOggPage = async (
     packetOffset: at + headerLength,
     packetLength: firstPacketBytes,
     continues: !firstPacketEnded,
-    bytesAfterFirstPacket: payloadBytes - firstPacketBytes,
+    startsAnotherPacket,
   };
 };
 
@@ -204,10 +205,12 @@ const opusIndexedRouting = (
   if (decoded > 255)
     limitations.push("OpusHead exceeds 255 decoded channels.");
   // Repeated indices are permitted and 255 denotes silence.
-  const invalid = indices.findIndex((index) => index !== 255 && index >= decoded);
+  const invalid = indices.findIndex(
+    (index) => index !== 255 && index >= decoded,
+  );
   if (invalid !== -1)
     limitations.push(
-      `OpusHead output ${String(invalid)} selects index ${String(indices[invalid])} outside the ${String(decoded)} decoded channels.`,
+      `OpusHead output ${String(invalid)} selects index ${String(indices[invalid])} but the decoded channel count is ${String(decoded)}.`,
     );
   return {
     channel_mapping_table: {
@@ -288,6 +291,17 @@ export const oggOpusLayout = async (
       at = retainPage(page);
       if (page.granule !== 0n)
         limitations.push("The OpusHead granule position must be zero.");
+      // A later page cannot establish the second packet if the first
+      // packet is still open or another packet already began here.
+      if (page.continues || page.startsAnotherPacket) {
+        limitations.push(
+          page.continues
+            ? "OpusHead continues beyond its page; OpusTags was not located."
+            : "Another packet starts on the OpusHead page; later pages were not interpreted as OpusTags.",
+        );
+        brokenHeader = true;
+        break;
+      }
       if ((page.headerType & OGG_CONTINUED_PACKET) !== 0) {
         limitations.push("OpusHead is marked as continuing a previous packet.");
         brokenHeader = true;
@@ -392,16 +406,9 @@ export const oggOpusLayout = async (
     throw malformed("ogg-opus", "no Ogg pages were read", 0);
   }
   let truncated = cutOff !== undefined;
-  // RFC 7845 section 3: OpusHead is alone on its page, and the audio data
-  // begins on a fresh page after OpusTags. Bytes that break this are not read
-  // as header fields; they are named here.
-  if (headPage.continues || headPage.bytesAfterFirstPacket > 0)
-    limitations.push(
-      "The OpusHead page carries more than the single OpusHead packet RFC 7845 allows; only the OpusHead packet was read.",
-    );
   // Completing OpusTags ends the walk immediately after retaining that page.
   const lastTagsPage = tagsComplete ? lastCommentPage : undefined;
-  if (lastTagsPage !== undefined && lastTagsPage.bytesAfterFirstPacket > 0)
+  if (lastTagsPage?.startsAnotherPacket === true)
     limitations.push(
       `The page at offset ${String(lastTagsPage.offset)} that ends OpusTags also starts another packet; RFC 7845 requires audio to begin on a fresh page.`,
     );
