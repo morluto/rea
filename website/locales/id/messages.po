@@ -9887,7 +9887,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Kembali ke atas"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "Salin bagian sebagai Markdown"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "Salin secara manual"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Disalin"

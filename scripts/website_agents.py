@@ -3,8 +3,9 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
@@ -17,6 +18,33 @@ from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_url, writ
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+class SectionMarkdown(MarkdownConverter):
+    def convert_pre(self, el, text, parent_tags):
+        # Examples can themselves contain Markdown fences.
+        longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+        fence = "`" * max(3, longest + 1)
+        code = text.removesuffix("\n")
+        return f"\n\n{fence}\n{code}\n{fence}\n\n"
+
+
+def section_payload(main, canonical):
+    """Reuse the reading page's cleaned markup and absolute resource URLs."""
+    converter = SectionMarkdown(heading_style="ATX", bullets="-", escape_underscores=False)
+    sections = {}
+    for section in main.select("section.article-section[id]"):
+        if not section.find("h2", recursive=False):
+            continue
+        for hidden in section.select("[hidden]"):
+            hidden.decompose()
+        source = canonical + "#" + quote(section["id"], safe="")
+        sections[section["id"]] = converter.convert_soup(section).strip() + "\n\n" + source
+    if not sections:
+        return ""
+    # Keep Markdown links out of the plain-text URL scan and escape HTML script delimiters.
+    payload = json.dumps(sections, ensure_ascii=False).replace("<", "\\u003c").replace("/", "\\/")
+    return f'<script type="application/json" id="section-markdown">{payload}</script>\n'
 
 
 def prepare_discovery(root, site):
@@ -96,6 +124,13 @@ def prepare_markdown(site):
         header = yaml.safe_dump({"title": title, "url": canonical}, allow_unicode=True, sort_keys=False)
         markdown = converter.convert_soup(main).strip()
         path.with_suffix(".md").write_text(f"---\n{header}---\n\n{markdown}\n", encoding="utf-8")
+        # Keep the complete page export independent of the section controls.
+        parts = path.relative_to(site).parts
+        if parts[0] == (soup.html or {}).get("lang"):
+            parts = parts[1:]
+        if parts[0] in {"guides", "get-started", "first-investigation", "faq"}:
+            payload = section_payload(main, canonical)
+            source = source.replace("</body>", payload + "</body>", 1)
         alternate = page_url(site, path.with_suffix(".md"))
         links = (
             f'<link rel="alternate" type="text/markdown" href="{alternate}" />\n'

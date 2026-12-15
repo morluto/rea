@@ -9863,7 +9863,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "Нагору"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "Копіювати розділ у форматі Markdown"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "Копіювати вручну"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "Скопійовано"
