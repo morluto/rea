@@ -1,3 +1,7 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import { requireMcpOutput } from "./mcp-verifier-results.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -6,8 +10,6 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { createBrowserScenarioProvider } from "../../dist/composition/browserScenario.js";
 import { PlaywrightScenarioEvents } from "../../dist/browser/PlaywrightScenarioEvents.js";
@@ -168,6 +170,8 @@ const verifyTransports = async (executable, origin) => {
     [
       entrypoint,
       "capture-browser-scenario",
+      "--detail",
+      "complete",
       JSON.stringify(scenario),
       "--json",
     ],
@@ -179,17 +183,15 @@ const verifyTransports = async (executable, origin) => {
     ),
     origin,
   );
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
-    env,
-    stderr: "pipe",
-  });
-  const client = new Client({ name: "popup-real-e2e", version: "1" });
+  const transport = browserVerifierMcpTransport(entrypoint, env);
+  const client = browserVerifierMcpClient("popup-real-e2e");
   try {
     await client.connect(transport);
     const captured = await client.callTool(
-      { name: "capture_browser_scenario", arguments: scenario },
+      {
+        name: "capture_browser_scenario",
+        arguments: { ...scenario, detail: "complete" },
+      },
       { timeout: 60_000 },
     );
     assert.notEqual(captured.isError, true, JSON.stringify(captured));

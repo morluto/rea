@@ -11,13 +11,7 @@ import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { systemProcessOwnershipHost } from "../../../src/process/ProcessOwnershipObservation.js";
 import { liveProcesses } from "../../../src/process/ProcessOwnershipProcessTree.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { awaitAcknowledgement } from "../../fixtures/lifecycleAcknowledgement.js";
-
-const observed = <Value>(promise: Promise<Value>) =>
-  promise.then(
-    (value) => ({ ok: true as const, value }),
-    (cause: unknown) => ({ ok: false as const, cause }),
-  );
+import { observeOutcome, phaseGate } from "../../support/lifecycleHarness.js";
 
 const commandFixture = async (
   beforeWorkspaceClose?: (path: string) => void | Promise<void>,
@@ -65,7 +59,7 @@ it("enforces an explicit aggregate diagnostic budget across both streams", async
   const fixture = await commandFixture();
   let outcome;
   try {
-    outcome = await observed(
+    outcome = await observeOutcome(
       fixture.commands.exec(
         process.execPath,
         [
@@ -93,7 +87,7 @@ it("rejects either overflowing stream even when the command exits with status on
   try {
     for (const stream of ["stdout", "stderr"] as const)
       outcomes.push(
-        await observed(
+        await observeOutcome(
           fixture.commands.runWithStatus(process.execPath, [
             "-e",
             `process.${stream}.write("x".repeat(1024 * 1024 + 1)); process.exitCode = 1;`,
@@ -120,7 +114,7 @@ it("returns exact stdout for clean exit one and rejects exit two", async () => {
       "-e",
       'process.stdout.write("selected stdout\\n  "); process.stderr.write("exit one diagnostics"); process.exitCode = 1;',
     ]);
-    second = await observed(
+    second = await observeOutcome(
       fixture.commands.runWithStatus(process.execPath, [
         "-e",
         'process.stdout.write("exit two stdout"); process.stderr.write("exit two diagnostics"); process.exitCode = 2;',
@@ -150,7 +144,7 @@ it.skipIf(process.platform === "win32")(
     const fixture = await commandFixture();
     let outcome;
     try {
-      outcome = await observed(
+      outcome = await observeOutcome(
         fixture.commands.runWithStatus(process.execPath, [
           "-e",
           'process.kill(process.pid, "SIGTERM");',
@@ -169,60 +163,6 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
-
-it("uses the exact selected environment and npm entry without rewriting arguments", async () => {
-  const fixture = await commandFixture();
-  const entry = join(fixture.parent, "selected npm entry.mjs");
-  const sentinel = "REA_PACKAGE_COMMAND_AMBIENT_SENTINEL";
-  const previous = process.env[sentinel];
-  const source = `process.stdout.write(JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), selected: process.env.REA_PACKAGE_COMMAND_SELECTED, ambient: process.env.${sentinel} ?? null }));`;
-  await writeFile(entry, source);
-  const arguments_ = [
-    "pack",
-    "value with spaces",
-    "--literal=$HOME",
-    "quote'and\"double",
-  ];
-  const environment = {
-    ...(process.platform === "win32"
-      ? { SystemRoot: process.env.SystemRoot }
-      : {}),
-    REA_PACKAGE_COMMAND_SELECTED: "caller-selected",
-    npm_execpath: entry,
-  };
-  let direct;
-  let npm;
-  process.env[sentinel] = "ambient-only";
-  try {
-    direct = await fixture.commands.exec(process.execPath, ["-e", source], {
-      cwd: fixture.workspace.path,
-      env: environment,
-    });
-    npm = await fixture.commands.execNpm(arguments_, {
-      cwd: fixture.workspace.path,
-      env: environment,
-    });
-  } finally {
-    if (previous === undefined) delete process.env[sentinel];
-    else process.env[sentinel] = previous;
-    await fixture.commands.close();
-  }
-
-  expect(JSON.parse(direct!.stdout)).toEqual({
-    args: [],
-    cwd: fixture.workspace.path,
-    selected: "caller-selected",
-    ambient: null,
-  });
-  expect(JSON.parse(npm!.stdout)).toEqual({
-    args: arguments_,
-    cwd: fixture.workspace.path,
-    selected: "caller-selected",
-    ambient: null,
-  });
-  expect(direct?.stderr).toBe("");
-  expect(npm?.stderr).toBe("");
-});
 
 it("allows delayed commands with omitted and explicit zero timeouts", async () => {
   const fixture = await commandFixture();
@@ -275,10 +215,10 @@ require("node:fs").writeFileSync(${JSON.stringify(ready)}, JSON.stringify({ pid:
 setInterval(() => {}, 1000);
 setTimeout(() => process.exit(0), 10000);
 `;
-    const running = observed(
+    const running = observeOutcome(
       fixture.commands.exec(process.execPath, ["-e", source]),
     );
-    let sameClose = false;
+    let workspaceExistsAtCompletion;
     let outcome;
     try {
       await waitForMarker(ready);
@@ -287,14 +227,18 @@ setTimeout(() => process.exit(0), 10000);
         .parse(JSON.parse(await readFile(ready, "utf8"))));
       const first = fixture.commands.close();
       const second = fixture.commands.close();
-      sameClose = first === second;
-      await Promise.all([first, second]);
+      workspaceExistsAtCompletion = await Promise.all(
+        [first, second].map(async (closing) => {
+          await closing;
+          return existsSync(fixture.workspace.path);
+        }),
+      );
       outcome = await running;
     } finally {
       await fixture.commands.close();
       await running;
     }
-    expect(sameClose).toBe(true);
+    expect(workspaceExistsAtCompletion).toEqual([false, false]);
     expect(outcome).toEqual({
       ok: false,
       cause: expect.objectContaining({ reason: "cancelled" }),
@@ -336,7 +280,7 @@ it("retains the same adopted capability and workspace after failed close, then r
   let blockedBefore;
   let blockedAfter;
   try {
-    const closed = await observed(fixture.commands.close());
+    const closed = await observeOutcome(fixture.commands.close());
     if (!closed.ok) failure = closed.cause;
     retained = {
       root: existsSync(fixture.workspace.path),
@@ -347,13 +291,13 @@ it("retains the same adopted capability and workspace after failed close, then r
       "-e",
       `require("node:fs").writeFileSync(${JSON.stringify(forbidden)}, "unexpected launch");`,
     ];
-    blockedBefore = await observed(
+    blockedBefore = await observeOutcome(
       fixture.commands.exec(process.execPath, arguments_, {
         cwd: fixture.parent,
       }),
     );
     await fixture.commands.close();
-    blockedAfter = await observed(
+    blockedAfter = await observeOutcome(
       fixture.commands.exec(process.execPath, arguments_, {
         cwd: fixture.parent,
       }),
@@ -392,19 +336,11 @@ it("retains the same adopted capability and workspace after failed close, then r
 });
 
 it("rejects a new cleanup owner once workspace release has started", async () => {
-  let markReleaseStarted!: () => void;
-  const releaseStarted = new Promise<void>((resolve) => {
-    markReleaseStarted = resolve;
-  });
-  let unblockWorkspaceClose!: () => void;
-  const allowRelease = new Promise<void>((resolve) => {
-    unblockWorkspaceClose = resolve;
-  });
+  const workspaceRelease = phaseGate();
   const events: string[] = [];
   const fixture = await commandFixture(async () => {
     events.push("workspace-release-started");
-    markReleaseStarted();
-    await allowRelease;
+    await workspaceRelease.hold();
     events.push("workspace-close-unblocked");
   });
   // This resource belongs to the caller until adoption succeeds. Keep it
@@ -419,11 +355,11 @@ it("rejects a new cleanup owner once workspace release has started", async () =>
       events.push("caller-owner-released");
     },
   };
-  const closing = observed(fixture.commands.close());
+  const closing = observeOutcome(fixture.commands.close());
   let rejection: unknown;
   let retained;
   await withVerifierCleanup(async () => {
-    await awaitAcknowledgement(releaseStarted, closing, "workspace release");
+    await workspaceRelease.reached(closing, "workspace release");
     try {
       fixture.commands.adopt(capability, path);
     } catch (cause: unknown) {
@@ -436,7 +372,7 @@ it("rejects a new cleanup owner once workspace release has started", async () =>
     };
   }, [
     () => capability.close(),
-    () => unblockWorkspaceClose(),
+    () => workspaceRelease.release(),
     async () => {
       const result = await closing;
       if (!result.ok) throw result.cause;

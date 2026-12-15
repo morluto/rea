@@ -1,11 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import type { RetainedResourceScope } from "../../src/application/AnalysisProvider.js";
-import { AnalysisCleanupLease } from "../../src/artifacts/AnalysisCleanupLease.js";
-import {
-  ArtifactResourceScope,
-  type ArtifactResourceOwner,
-} from "../../src/artifacts/ArtifactResourceScope.js";
+import type { RetainedResourceScope } from "../../src/ports/AnalysisProvider.js";
+import { AnalysisCleanupLease } from "../../src/resources/AnalysisCleanupLease.js";
+import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import {
   prepareOwnedCommand,
   runOwnedCommand,
@@ -26,6 +23,8 @@ interface VerifierCommandContext {
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly timeout?: number | undefined;
   readonly windowsHide?: boolean | undefined;
+  /** Preserve a pre-quoted Windows command-interpreter invocation exactly. */
+  readonly windowsVerbatimArguments?: boolean | undefined;
   /** Acquire a real owned stdin pipe; closed-pipe sends EOF before awaiting output. */
   readonly stdin?: "pipe" | "closed-pipe";
 }
@@ -61,12 +60,15 @@ export interface VerifierCommands {
     arguments_: readonly string[],
     options?: VerifierCommandOptions,
   ): Promise<VerifierCommandOutput>;
+  /** Retain a live resource until close, independently of ordinary command execution. */
   adopt(owner: VerifierCleanupOwner, resource: string): void;
   readonly cleanupResources: readonly string[];
   close(): Promise<void>;
 }
 
 export interface VerifierCommandsOptions {
+  /** Caller-identified native executable to launch by its exact application path. */
+  readonly windowsNativeExecutable?: string;
   readonly launcher?: (
     input: OwnedProviderProcessSpawnOptions,
   ) => Promise<SpawnedOwnedProviderProcess>;
@@ -89,8 +91,10 @@ export class VerifierCommandExitError extends Error {
 
 const launchVerifierCommand = async (
   input: OwnedProviderProcessSpawnOptions,
+  windowsNativeExecutable?: string,
 ): Promise<SpawnedOwnedProviderProcess> => {
-  if (process.platform !== "win32") return spawnOwnedProviderProcess(input);
+  if (process.platform !== "win32" || input.command === windowsNativeExecutable)
+    return spawnOwnedProviderProcess(input);
   input.signal?.throwIfAborted();
   const child = createWindowsOwnedCommand({
     WindowsOwnedProcess,
@@ -102,6 +106,8 @@ const launchVerifierCommand = async (
       ...input.env,
       REA_PROCESS_RUN_ID: input.runId,
     },
+    verbatimArguments: input.windowsVerbatimArguments === true,
+    ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
   });
   // These labels describe the launch; cleanup authority is the exact native job.
   return {
@@ -141,6 +147,10 @@ const commandLimits = (options: VerifierCommandOptions) => {
     throw new Error(
       "Owned verifier commands require hidden Windows process launch",
     );
+  if (options.windowsVerbatimArguments === true && process.platform !== "win32")
+    throw new Error(
+      "Verbatim Windows arguments are only supported on Windows hosts",
+    );
   return {
     timeoutMs: timeout === 0 ? null : timeout,
     diagnosticBytes:
@@ -152,13 +162,17 @@ const commandLimits = (options: VerifierCommandOptions) => {
   };
 };
 
+type AdoptedVerifierOwner = {
+  readonly kind: "lease";
+  readonly resource: string;
+  readonly lease: AnalysisCleanupLease;
+};
+
 class VerifierCommandOwner implements VerifierCommands {
   readonly #resources = new ArtifactResourceScope();
   readonly #controller = new AbortController();
-  readonly #adopted = new WeakMap<
-    VerifierCleanupOwner,
-    ArtifactResourceOwner
-  >();
+  readonly #adopted = new WeakMap<VerifierCleanupOwner, AdoptedVerifierOwner>();
+  readonly #liveAdopted = new Set<AdoptedVerifierOwner>();
   readonly #resourceOwner: RetainedResourceScope;
   #closed = false;
   #released = false;
@@ -170,13 +184,21 @@ class VerifierCommandOwner implements VerifierCommands {
     ) => Promise<SpawnedOwnedProviderProcess>,
   ) {
     this.#resourceOwner = {
-      retain: (owner, resource) => this.adopt(owner, resource),
+      retain: (owner, resource) =>
+        this.#resources.retain(this.#adoptedOwner(owner, resource)),
       run: (work) => this.#resources.run(work),
     };
   }
 
   get cleanupResources(): readonly string[] {
-    return this.#resources.cleanupResources;
+    return [
+      ...new Set([
+        ...this.#resources.cleanupResources,
+        ...[...this.#liveAdopted].flatMap(({ lease, resource }) =>
+          lease.released ? [] : (lease.cleanupResources ?? [resource]),
+        ),
+      ]),
+    ];
   }
 
   exec(
@@ -205,6 +227,9 @@ class VerifierCommandOwner implements VerifierCommands {
             expectedCommand: null,
             runId: `rea-verifier-command-${randomUUID()}`,
             sweepTokenOwnedProcesses: true,
+            ...(options.windowsVerbatimArguments === true
+              ? { windowsVerbatimArguments: true }
+              : {}),
           },
           limits,
           { signal, launcher: this.launcher },
@@ -233,6 +258,15 @@ class VerifierCommandOwner implements VerifierCommands {
   }
 
   adopt(owner: VerifierCleanupOwner, resource: string): void {
+    const retained = this.#adoptedOwner(owner, resource);
+    if (this.#closed) this.#resources.retain(retained);
+    else this.#liveAdopted.add(retained);
+  }
+
+  #adoptedOwner(
+    owner: VerifierCleanupOwner,
+    resource: string,
+  ): AdoptedVerifierOwner {
     if (this.#released)
       throw new Error("Verifier command resource release has completed");
     let retained = this.#adopted.get(owner);
@@ -244,15 +278,18 @@ class VerifierCommandOwner implements VerifierCommands {
       };
       this.#adopted.set(owner, retained);
     }
-    // An admitted command can transfer a late preparation/cleanup capability
-    // while close is joining it. Acquisition must precede this scope's release.
-    this.#resources.retain(retained);
+    return retained;
   }
 
   close(): Promise<void> {
     this.#closed = true;
     this.#controller.abort(new Error("Verifier command owner closed"));
     if (this.#closing !== undefined) return this.#closing;
+    // Live adoption owns a lifetime, not a failed cleanup. Only closure moves
+    // these leases into the retry scope; command failures enter it immediately.
+    // Late transfers during admitted work still join that same close below.
+    for (const owner of this.#liveAdopted) this.#resources.retain(owner);
+    this.#liveAdopted.clear();
     let attempt: Promise<void>;
     attempt = this.#resources
       .close()
@@ -270,7 +307,8 @@ class VerifierCommandOwner implements VerifierCommands {
 
 /** Allocate command ownership without acquiring or deleting an evidence root. */
 export async function createVerifierCommands({
-  launcher = launchVerifierCommand,
+  windowsNativeExecutable,
+  launcher = (input) => launchVerifierCommand(input, windowsNativeExecutable),
 }: VerifierCommandsOptions = {}): Promise<VerifierCommands> {
   return new VerifierCommandOwner(launcher);
 }

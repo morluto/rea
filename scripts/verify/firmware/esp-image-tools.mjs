@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { createVerifierCommands } from "../../lib/verify-commands.mjs";
+import {
+  FIXTURE_TOOLS,
+  fixtureCommand,
+} from "../../../tests/conformance/ghidra/fixture-toolchain.mjs";
 
-// Optional verification tools only; the runtime reader starts no tool.
-const compiler = process.env.REA_RISCV_CLANG ?? "clang";
-const linker = process.env.REA_RISCV_LLD ?? "ld.lld";
+// Optional verification tools only; the runtime reader starts no tool. The
+// lanes check the RISC-V commands with requireLaneToolchain("esp") before
+// they create a workspace.
+const compiler = fixtureCommand(FIXTURE_TOOLS.riscvClang);
+const linker = fixtureCommand(FIXTURE_TOOLS.riscvLinker);
 const python = process.env.REA_ESPTOOL_PYTHON ?? "python3";
 // Optional: an Xtensa ESP32 build when Espressif's GCC is supplied.
 export const xtensa = process.env.REA_XTENSA_ESP32_GCC;
@@ -72,20 +78,14 @@ export const spell = (v4, later) => {
   return v5 ? later : v4;
 };
 
-/** Check every tool before any work and report their versions. */
+/**
+ * Check esptool, espsecure and the optional Xtensa compiler, and report the
+ * versions; the lane has already checked the RISC-V toolchain.
+ */
 export const checkTools = async (script = "verify:esp-images") => {
   lane = script;
-  const compilerVersion = await prerequisite(
-    `a Clang with the RISC-V target (tried ${compiler})`,
-    "REA_RISCV_CLANG",
-    async () => {
-      const targets = await execute(compiler, ["--print-targets"], options);
-      assert.match(targets.stdout, /^\s*riscv32\b/mu, "No riscv32 target.");
-      return firstLine(await execute(compiler, ["--version"], options));
-    },
-  );
-  await prerequisite(`ld.lld (tried ${linker})`, "REA_RISCV_LLD", () =>
-    execute(linker, ["--version"], options),
+  const compilerVersion = firstLine(
+    await execute(compiler, ["--version"], options),
   );
   const versionText = await prerequisite(
     `a Python that runs esptool (tried ${python} -m esptool)`,
@@ -209,13 +209,24 @@ export const imageInfo = async (file, chip) => {
     secureVersion: field("Secure version"),
     bootloaderVersion: field("Bootloader version"),
     compileTime: field("Compile time"),
+    flashSize: field("Flash size"),
+    flashFreq: field("Flash freq"),
+    flashMode: field("Flash mode"),
   };
 };
 
 const inspectArtifact = (file, flags) =>
   execute(
     process.execPath,
-    [entrypoint, "inspect-artifact", file, ...flags, "--json"],
+    [
+      entrypoint,
+      "inspect-artifact",
+      "--detail",
+      "complete",
+      file,
+      ...flags,
+      "--json",
+    ],
     { ...options, env: { ...process.env, REA_LOG_LEVEL: "silent" } },
   );
 
@@ -323,4 +334,66 @@ export const assertAgrees = (name, oracle, rea) => {
     assert.equal(digest.status === "valid", oracle.hash.valid, name);
   }
   assertDescriptorAgrees(name, oracle, rea.root.descriptor);
+};
+
+/** Read a file as an ESP8266 image; its bytes do not name the chip. */
+export const ESP8266_SELECTION = ["--target-format", "esp8266-image"];
+
+/** esptool `ESP8266ROM.FLASH_SIZES`, `FLASH_FREQUENCY` and `FLASH_MODES`. */
+const ESP8266_FLASH_SIZES = new Map([
+  [0, "512KB"],
+  [1, "256KB"],
+  [2, "1MB"],
+  [3, "2MB"],
+  [4, "4MB"],
+  [5, "2MB-c1"],
+  [6, "4MB-c1"],
+  [8, "8MB"],
+  [9, "16MB"],
+]);
+const FLASH_FREQUENCIES = new Map([
+  [0x0, "40m"],
+  [0x1, "26m"],
+  [0x2, "20m"],
+  [0xf, "80m"],
+]);
+const FLASH_MODES = ["QIO", "QOUT", "DIO", "DOUT"];
+
+/** REA's ESP8266 facts agree with `image-info --chip esp8266` field by field. */
+export const assertEsp8266Agrees = (name, oracle, rea) => {
+  assert.equal(rea.inventory.manifest.root_format, "esp8266-image", name);
+  assert.equal(rea.root.kind, "esp8266-image", name);
+  const { header, checksum } = rea.root;
+  assert.equal(header.entry_addr, oracle.entry, `${name} entry`);
+  assert.equal(header.segment_count, oracle.segments.length, name);
+  assert.equal(
+    ESP8266_FLASH_SIZES.get(header.spi_size),
+    oracle.flashSize,
+    `${name} flash size`,
+  );
+  assert.equal(
+    FLASH_FREQUENCIES.get(header.spi_speed),
+    oracle.flashFreq,
+    `${name} flash freq`,
+  );
+  assert.equal(FLASH_MODES[header.spi_mode], oracle.flashMode, name);
+  assert.deepEqual(
+    rea.segments.map(({ format_metadata: segment }) => ({
+      index: segment.index,
+      length: segment.data_len,
+      address: segment.load_addr,
+      headerOffset: segment.header_offset,
+    })),
+    oracle.segments,
+    `${name} segments`,
+  );
+  assert.ok(
+    rea.segments.every(
+      ({ format_metadata: segment }) => segment.classification === "unknown",
+    ),
+    `${name} classes`,
+  );
+  assert.equal(checksum.stored, oracle.checksum.stored, `${name} checksum`);
+  assert.equal(checksum.computed, oracle.checksum.computed, name);
+  assert.equal(checksum.status === "valid", oracle.checksum.valid, name);
 };

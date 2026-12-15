@@ -1,13 +1,19 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { copyFile, lstat, mkdir, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
 const output = ".cache/ci-build-cache";
 const plan = ".cache/ci-build-plan.json";
 
-function readTasks() {
+function readTasks(source) {
   const { tasks } = z
     .object({
       tasks: z
@@ -20,7 +26,7 @@ function readTasks() {
         )
         .min(1),
     })
-    .parse(JSON.parse(readFileSync(0, "utf8")));
+    .parse(JSON.parse(source));
   const identities = new Set();
   for (const { taskId } of tasks) {
     if (identities.has(taskId))
@@ -32,7 +38,9 @@ function readTasks() {
 
 async function copyEntry(hash) {
   const entries = [];
+  let missingRequired = false;
   for (const suffix of [".tar.zst", "-meta.json", "-manifest.json"]) {
+    const optional = suffix === "-manifest.json";
     const name = `${hash}${suffix}`;
     const source = join(".turbo/cache", name);
     const entry = await lstat(source).catch((error) => {
@@ -41,36 +49,29 @@ async function copyEntry(hash) {
       if (error.code === "ENOENT") return undefined;
       throw error;
     });
-    if (!entry) continue;
+    if (!entry) {
+      missingRequired ||= !optional;
+      continue;
+    }
     if (!entry.isFile())
       throw new Error(
         `Portable build cache entry must be a regular file: ${source}`,
       );
-    entries.push({ suffix, name, source, size: entry.size });
+    entries.push({ optional, name, source, size: entry.size });
   }
   // Publish whole reusable entries only. Consumers rebuild missing tasks.
-  if (
-    ![".tar.zst", "-meta.json"].every((suffix) =>
-      entries.some((entry) => entry.suffix === suffix),
-    )
-  )
-    return undefined;
+  if (missingRequired) return undefined;
   const copied = [];
-  let missing = false;
   for (const entry of entries) {
     try {
       await copyFile(entry.source, join(output, entry.name));
       copied.push(entry);
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
-      if (entry.suffix === "-manifest.json") continue;
-      missing = true;
-      break;
+      if (entry.optional) continue;
+      for (const file of copied) await rm(join(output, file.name));
+      return undefined;
     }
-  }
-  if (missing) {
-    for (const entry of copied) await rm(join(output, entry.name));
-    return undefined;
   }
   return {
     files: copied.length,
@@ -120,16 +121,22 @@ async function snapshot(tasks) {
   );
 }
 
-const [mode, ...extra] = process.argv.slice(2);
-if (extra.length || !["key", "snapshot"].includes(mode))
-  throw new Error(
-    "Usage: portable-build-cache.mjs key|snapshot < turbo-dry-plan.json",
-  );
-// Invalidate this mode's previous result before parsing its input. Failed
-// validation must not leave stale plans or snapshots for downstream reuse.
-if (mode === "snapshot") await rm(output, { recursive: true, force: true });
-else await rm(plan, { force: true });
-const tasks = readTasks();
+const [mode, input, ...extra] = process.argv.slice(2);
+if (extra.length || !input || !["key", "snapshot"].includes(mode))
+  throw new Error("Usage: portable-build-cache.mjs key|snapshot <plan.json>");
+// Read the complete plan file first so invalidation can delete the retained
+// plan even when that path is also the input. If the read fails, still clear
+// this mode's previous output so a missing or unreadable file cannot leave a
+// stale plan or snapshot. Failed validation must also not leave stale output
+// for downstream reuse.
+let source;
+try {
+  source = await readFile(input, "utf8");
+} finally {
+  if (mode === "snapshot") await rm(output, { recursive: true, force: true });
+  else await rm(plan, { force: true });
+}
+const tasks = readTasks(source);
 if (mode === "key") {
   const prefix = z
     .string()

@@ -4,6 +4,8 @@ import java.io.ByteArrayInputStream;
 import java.io.PrintWriter;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Locale;
 
 import com.google.gson.JsonNull;
@@ -49,7 +51,8 @@ public final class ReaFileOffsetSourceProbe extends HeadlessScript {
         var entry = address.add(0x910);
         currentProgram.getFunctionManager().createFunction("foreign_only", entry,
             new AddressSet(entry), SourceType.USER_DEFINED);
-        rejected(resolve, bridge, "no loaded source mapping", "file-offset:0x910", new JsonObject());
+        rejectedCode(resolve, bridge, "file_offset_unmapped", "no loaded source mapping",
+            "file-offset:0x910", new JsonObject());
         rejectedCode(reverse, bridge, "file_mapping_absent",
             "has no authoritative mapping to the admitted target file", reverseInput("0x140100910"));
 
@@ -71,6 +74,36 @@ public final class ReaFileOffsetSourceProbe extends HeadlessScript {
         require(selected.getEntryPoint().equals(toAddr(0x140001010L)), "original target selected despite other sources");
         var mapped = (JsonObject)reverse.invoke(bridge, reverseInput("0x140001010"));
         require(mapped.get("file_offset").getAsLong() == 0x210, "original target round trip");
+
+        // An imported universal Mach-O slice starts at a nonzero container offset.
+        var base = bridge.getClass().getDeclaredField("targetFileOffsetBase");
+        base.setAccessible(true);
+        base.set(bridge, 0x4000L);
+        var shifted = (Function)resolve.invoke(bridge, "file-offset:0x4210", new JsonObject());
+        require(shifted.getEntryPoint().equals(toAddr(0x140001010L)), "slice base subtracted from the selector");
+        mapped = (JsonObject)reverse.invoke(bridge, reverseInput("0x140001010"));
+        require(mapped.get("file_offset").getAsLong() == 0x4210, "slice base added to the file offset");
+        rejectedCode(resolve, bridge, "file_offset_unmapped", "no loaded source mapping",
+            "file-offset:0x210", new JsonObject());
+        base.set(bridge, 9007199254740991L - 0x20fL);
+        rejectedCode(reverse, bridge, "file_offset_unrepresentable", "beyond the exact JSON integer range",
+            reverseInput("0x140001010"));
+        base.set(bridge, 0L);
+
+        // The session descriptor admits only an exact non-negative JSON integer base.
+        var readDescriptor = bridge.getClass().getDeclaredMethod("readDescriptor", Path.class);
+        readDescriptor.setAccessible(true);
+        Path descriptorFile = Files.createTempFile("rea-descriptor", ".json");
+        descriptorFile.toFile().deleteOnExit();
+        for (String invalid : new String[] { "-1", "1.5", "9007199254740992", "true" }) {
+            Files.writeString(descriptorFile, descriptorWithBase(invalid));
+            rejected(readDescriptor, null, "REA session descriptor is invalid", descriptorFile);
+        }
+        Files.writeString(descriptorFile, descriptorWithBase("16384"));
+        Object descriptor = readDescriptor.invoke(null, descriptorFile);
+        var descriptorBase = descriptor.getClass().getDeclaredMethod("targetFileOffsetBase");
+        descriptorBase.setAccessible(true);
+        require((long)descriptorBase.invoke(descriptor) == 16384L, "descriptor slice base admitted");
 
         // Inject backend failures after real source/function resolution. This
         // verifies context propagation, not a naturally failing decompiler.
@@ -100,8 +133,15 @@ public final class ReaFileOffsetSourceProbe extends HeadlessScript {
         var duplicate = memory.createFileBytes("duplicate.bin", 0, bytes.length,
             new ByteArrayInputStream(bytes), monitor);
         memory.createInitializedBlock("duplicate", toAddr(0x140201000L), duplicate, 0x200, 0x200, false);
-        rejected(resolve, bridge, "multiple loaded mappings", "file-offset:0x210", new JsonObject());
+        rejectedCode(resolve, bridge, "file_offset_ambiguous", "multiple loaded mappings",
+            "file-offset:0x210", new JsonObject());
         println("REA_FILE_OFFSET_SOURCE_OK foreign/partial/uninitialized/unmapped rejected; original round trip; duplicate ambiguity; injected backend failure context retained");
+    }
+
+    private String descriptorWithBase(String base) {
+        return "{\"transport\":\"unix-socket\",\"endpoint_path\":\"/tmp/rea.sock\",\"token\":\"t\","
+            + "\"run_id\":\"r\",\"target_sha256\":\"" + "a".repeat(64) + "\",\"provider_version\":\"12.2\","
+            + "\"profile_digest\":\"p\",\"target_file_offset_base\":" + base + "}";
     }
 
     private JsonObject reverseInput(String address) {

@@ -1,15 +1,14 @@
 import type { FileHandle } from "node:fs/promises";
 
-import type { EspFlashImageMetadata } from "../domain/artifactFormatMetadata.js";
+import type { EspFlashImageMetadata } from "../domain/formatMetadata/firmwareMetadata.js";
 import type { EspFlashWrittenExtent } from "../domain/firmware/espFlashLayout.js";
 import {
-  ESP8266_REFUSAL,
+  ESP8266_REGION_REFUSAL,
   createEspImageDecoder,
   recognizeEspImage,
 } from "../domain/firmware/espImage.js";
 import { firstUnerased } from "../domain/firmware/espImageStructures.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
+import { readArtifactFileChunks } from "../resources/index.js";
 
 const LABEL = "ESP flash image";
 const HEADER_BYTES = 24;
@@ -31,15 +30,11 @@ const chunks = (
   start: number,
   length: number,
 ): AsyncIterable<Buffer> =>
-  readFileHandleChunks(handle, {
-    start,
-    end: start + length - 1,
-    signal,
-    cancellationFailure: (reason) =>
-      new ArtifactReaderFailure("cancelled", `${LABEL} read cancelled`, {
-        cause: reason,
-      }),
-  }) as AsyncIterable<Buffer>;
+  readArtifactFileChunks(
+    handle,
+    { start, end: start + length - 1, signal },
+    () => `${LABEL} read cancelled`,
+  ) as AsyncIterable<Buffer>;
 
 /** Up to `length` bytes at a file offset; fewer at the end of the file. */
 export const readEspFlashRange = async (
@@ -86,16 +81,28 @@ interface WrittenSegment {
 
 /** The segments region boundaries cut, kept where some region covers them. */
 const coveredSegments = (ranges: readonly FileRange[]): WrittenSegment[] => {
-  const cuts = [
-    ...new Set(ranges.flatMap(({ start, length }) => [start, start + length])),
-  ].sort((left, right) => left - right);
-  return cuts.slice(1).flatMap((end, index) => {
+  const deltas = new Map<number, number>();
+  for (const { start, length } of ranges) {
+    if (length <= 0) continue;
+    deltas.set(start, (deltas.get(start) ?? 0) + 1);
+    deltas.set(start + length, (deltas.get(start + length) ?? 0) - 1);
+  }
+  const cuts = [...deltas.keys()].sort((left, right) => left - right);
+  const segments: WrittenSegment[] = [];
+  let active = 0;
+  for (let index = 0; index + 1 < cuts.length; index += 1) {
     const start = cuts[index]!;
-    const covered = ranges.some(
-      (range) => range.start <= start && end <= range.start + range.length,
-    );
-    return covered ? [{ start, end, first: -1, last: -1, bytes: 0 }] : [];
-  });
+    active += deltas.get(start) ?? 0;
+    if (active > 0)
+      segments.push({
+        start,
+        end: cuts[index + 1]!,
+        first: -1,
+        last: -1,
+        bytes: 0,
+      });
+  }
+  return segments;
 };
 
 const tally = (
@@ -217,7 +224,7 @@ export const decodeEspFlashImage = async (
     return noImage("erased", []);
   const recognized = recognizeEspImage(prefix, region.length);
   if (recognized === "esp8266")
-    return noImage("unrecognized", [ESP8266_REFUSAL]);
+    return noImage("unrecognized", [ESP8266_REGION_REFUSAL]);
   if (recognized !== "esp-image")
     return noImage("unrecognized", [
       "The region does not begin with a recognized ESP image header; it may be encrypted or hold other data.",

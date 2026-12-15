@@ -8,6 +8,7 @@ import {
   type GhidraSessionFailureFactory,
 } from "./GhidraSessionError.js";
 import type { GhidraSessionInfo } from "./GhidraSessionValues.js";
+import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 
 /** Inputs needed to complete the post-connection bridge handshake. */
 export interface GhidraStartupHandshakeOptions {
@@ -21,8 +22,22 @@ export interface GhidraStartupHandshakeOptions {
     value: JsonValue,
   ) => Result<GhidraSessionInfo, GhidraSessionError>;
   readonly failure: GhidraSessionFailureFactory;
-  readonly startupTimeoutMs: number;
 }
+
+/** Capture one startup deadline observation for every phase that times out. */
+export const ghidraStartupTimeout = (
+  deadline: ProviderStartupDeadline,
+  failure: GhidraSessionFailureFactory,
+  cause?: unknown,
+): GhidraSessionError => {
+  const error = failure("timeout", GHIDRA_STARTUP_DEADLINE_ELAPSED, cause, {
+    timeoutMs: deadline.timeoutMs,
+  });
+  const elapsedMs = deadline.timeoutElapsedMs;
+  return elapsedMs === undefined
+    ? error
+    : error.withDiagnostics({ ...error.diagnostics, elapsed_ms: elapsedMs });
+};
 
 /** Ping and validate the bridge after its socket is attached. */
 export async function completeGhidraStartupHandshake(
@@ -42,6 +57,25 @@ export async function completeGhidraStartupHandshake(
       options.deadline.interruption !== undefined
         ? interruptionFailure(options)
         : ping.error;
+    if (
+      failure.kind === "remote" &&
+      (failure.remoteCode === "import_identity_unavailable" ||
+        failure.remoteCode === "import_identity_mismatch")
+    ) {
+      const admitted = options.failure(
+        "admission",
+        failure.message,
+        new GhidraAdmissionError(failure.remoteCode, undefined, {
+          cause: failure,
+        }),
+        { remoteCode: failure.remoteCode },
+      );
+      return err(
+        failure.cleanupFailure === undefined
+          ? admitted
+          : admitted.withCleanupFailure(failure.cleanupFailure),
+      );
+    }
     return err(failure);
   }
   const parsed = options.parseSessionInfo(ping.value);
@@ -67,6 +101,4 @@ const interruptionFailure = (
         options.deadline.signal.reason,
         { cancellation: { reason: options.deadline.signal.reason } },
       )
-    : options.failure("timeout", GHIDRA_STARTUP_DEADLINE_ELAPSED, undefined, {
-        timeoutMs: options.startupTimeoutMs,
-      });
+    : ghidraStartupTimeout(options.deadline, options.failure);

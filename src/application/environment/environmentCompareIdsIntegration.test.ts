@@ -1,30 +1,25 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  environmentStateServeFixture,
-  environmentServeSource,
-} from "../../../tests/fixtures/environmentServe.js";
-import {
-  timedCaptureEvidence,
-  type TimedCaptureRow,
-} from "../../../tests/fixtures/analysisView.js";
-import { compareEnvironment } from "./environmentCompare.js";
+import { compareRows } from "../../../tests/fixtures/environmentServe.js";
 
-const compareRows = (
-  recorded: readonly TimedCaptureRow[],
-  probe: readonly TimedCaptureRow[],
-) => {
-  const capture = timedCaptureEvidence(recorded);
-  const fixture = environmentStateServeFixture(capture);
-  const report = compareEnvironment({
-    source: environmentServeSource(fixture),
-    captureValue: capture,
-    probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],
-    operation: "environment-compare",
+describe("environment comparison collection matching", () => {
+  it("does not match two live object keys to one environment entry", () => {
+    const probe = compareRows(
+      [
+        ["GET", "/api/items", [{ id: 1, name: "A" }]],
+        ["GET", "/api/counts", { counts: { "1": 5 } }],
+      ],
+      [
+        ["GET", "/api/items", [{ id: 101, name: "A" }]],
+        ["GET", "/api/counts", { counts: { "1": 5, "101": 5 } }],
+      ],
+    );
+    expect(probe.results.map((step) => step.equal)).toEqual([true, false]);
+    expect(probe.results[1]?.differences).toMatchObject([
+      { category: "missing-field", pointer: "/counts/101" },
+    ]);
   });
-  if (!report.ok) throw report.error;
-  return report.value.probes[0]!;
-};
+});
 
 describe("environment comparison identifier semantics", () => {
   it("reports changed business tokens and numeric arrays through the application comparison boundary", () => {

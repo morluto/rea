@@ -3,7 +3,7 @@ import { expect } from "vitest";
 import type { Result } from "../../src/domain/result.js";
 import type { AnalysisError } from "../../src/domain/analysisErrorBase.js";
 
-export interface DescriptorCloseFailure {
+interface DescriptorCloseFailure {
   path: string;
   denied: boolean;
   handles: FileHandle[];
@@ -44,15 +44,29 @@ export const descriptorFailurePath = (
   }
 };
 
-/** Inject a retryable close failure while retaining the actual OS descriptor. */
-export const withDescriptorCloseFailure = (
+/** Observe a real open after it succeeds while the caller retains the handle. */
+export const withObservedOpens = (
   filesystem: typeof import("node:fs/promises"),
-  cleanup: DescriptorCloseFailure,
+  observer: {
+    opened: ((path: unknown, handle: FileHandle) => void) | undefined;
+  },
 ) => ({
   ...filesystem,
   open: async (...args: Parameters<typeof filesystem.open>) => {
     const handle = await filesystem.open(...args);
-    if (args[0] === cleanup.path) {
+    observer.opened?.(args[0], handle);
+    return handle;
+  },
+});
+
+/** Inject a retryable close failure while retaining the actual OS descriptor. */
+export const withDescriptorCloseFailure = (
+  filesystem: typeof import("node:fs/promises"),
+  cleanup: DescriptorCloseFailure,
+) =>
+  withObservedOpens(filesystem, {
+    opened: (path, handle) => {
+      if (path !== cleanup.path) return;
       cleanup.handles.push(handle);
       const close = handle.close.bind(handle);
       handle.close = async () => {
@@ -60,7 +74,5 @@ export const withDescriptorCloseFailure = (
           throw new Error("Descriptor close deliberately denied");
         await close();
       };
-    }
-    return handle;
-  },
-});
+    },
+  });
