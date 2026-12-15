@@ -1,4 +1,4 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 import {
   DEFAULT_MCP_TOOLS_LIST_PAGE_BYTES,

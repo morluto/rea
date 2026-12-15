@@ -32,9 +32,12 @@ export interface EvidenceRequestResolutionOptions {
   /**
    * Producers whose complete records this consumer reads. A selected
    * inspect_analysis_view summary of one of them stands for its retained
-   * parent, which replaces it before admission.
+   * parent, which replaces it before admission. Use a field selector when
+   * the request carries sources with different producers.
    */
-  readonly completeProducers?: readonly string[];
+  readonly completeProducers?:
+    | readonly string[]
+    | ((path: EvidenceInputPath) => readonly string[] | undefined);
   /** Optional format-owner admission, after lookup and before source use. */
   readonly readEvidence?: (
     input: unknown,
@@ -136,10 +139,14 @@ export function resolveEvidenceRequest(
           );
         selected = found.value;
       }
-      if (options.completeProducers !== undefined) {
-        const parent = summaryParent(
+      const completeProducers =
+        typeof options.completeProducers === "function"
+          ? options.completeProducers(path)
+          : options.completeProducers;
+      if (completeProducers !== undefined) {
+        const parent = resolveSummaryParent(
           selected,
-          options.completeProducers,
+          (operation) => completeProducers.includes(operation),
           read,
           options.referenceScope,
         );
@@ -174,16 +181,16 @@ export function resolveEvidenceRequest(
 }
 
 /**
- * The retained parent a summary of one of `producers` names, or `selected`
+ * The retained parent a summary of an accepted producer names, or `selected`
  * itself. Only the parent's identity is read from the summary; the parent
  * comes from the ledger and is admitted by its format owner like any record.
  */
-const summaryParent = (
-  selected: unknown,
-  producers: readonly string[],
-  lookup: EvidenceLookup,
-  referenceScope: EvidenceReferenceError["referenceScope"],
-): Result<unknown, EvidenceReferenceError> => {
+export const resolveSummaryParent = <Selected>(
+  selected: Selected,
+  acceptsProducer: (operation: string) => boolean,
+  lookup: EvidenceLookup | undefined,
+  referenceScope?: EvidenceReferenceError["referenceScope"],
+): Result<Selected | Evidence, EvidenceReferenceError> => {
   if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
     return ok(selected);
   const summary = selected.normalized_result;
@@ -191,7 +198,7 @@ const summaryParent = (
     !isRecord(summary) ||
     summary.kind !== "summary" ||
     typeof summary.parent_operation !== "string" ||
-    !producers.includes(summary.parent_operation) ||
+    !acceptsProducer(summary.parent_operation) ||
     typeof summary.parent_evidence_id !== "string"
   )
     return ok(selected);

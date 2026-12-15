@@ -517,102 +517,104 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
   });
 });
 
-const expectSavePolicy = (
-  expression: unknown,
-  restore: string,
-  requiresCode: boolean,
+const expectSnapshotPolicy = (
+  job: string,
+  id: string,
+  conditions: { restore: unknown; check: unknown; save: unknown },
 ) => {
-  const condition = z.string().parse(expression);
-  for (const [success, allowed, hit, code, expected] of [
-    [true, true, "", true, true],
-    [true, true, "false", true, true],
-    [false, true, "false", true, false],
-    [true, false, "false", true, false],
-    [true, true, "true", true, false],
-    [true, true, "false", false, !requiresCode],
+  const save = z.string().parse(conditions.save);
+  for (const [tier, code] of [
+    ["full", true],
+    ["fast", true],
+    ["fast", false],
+    ["warm", true],
   ] as const) {
-    expect(
-      evaluatePolicy(condition, {
-        success: () => success,
-        needs: { changes: { outputs: { code: String(code) } } },
-        steps: {
-          "npm-cache": { outputs: { "can-save": String(allowed) } },
-          [restore]: { outputs: { "cache-hit": hit } },
-        },
-      }),
-      `${restore} save with success=${success}, allowed=${allowed}, hit=${JSON.stringify(hit)}, code=${code}`,
-    ).toBe(expected);
+    // The deep job itself requires full qualification on a code change.
+    if (job === "static-deep" && tier !== "full") continue;
+    const needs = { changes: { outputs: { tier, code: String(code) } } };
+    for (const step of ["restore", "check"] as const) {
+      const condition = z.string().parse(conditions[step] ?? "true");
+      expect(
+        evaluatePolicy(condition, { needs, success: () => true }),
+        `${step} with tier=${tier}, code=${code}`,
+      ).toBe(code);
+    }
+    for (const [success, allowed] of [
+      [true, true],
+      [false, true],
+      [true, false],
+    ] as const) {
+      for (const hit of ["", "false", "true"]) {
+        expect(
+          evaluatePolicy(save, {
+            success: () => success,
+            needs,
+            steps: {
+              "npm-cache": { outputs: { "can-save": String(allowed) } },
+              [id]: { outputs: { "cache-hit": hit } },
+            },
+          }),
+          `save with tier=${tier}, code=${code}, success=${success}, allowed=${allowed}, hit=${JSON.stringify(hit)}`,
+        ).toBe(code && success && allowed && hit !== "true");
+      }
+    }
   }
 };
 
-it("shares static task snapshots only after validation using the npm cache owner's write authority", async () => {
-  const ci = workflows.find(({ file }) => file === "ci.yml");
-  const steps = ci?.workflow.jobs?.static?.steps ?? [];
-  expect(
-    steps.find((step) => step.uses === "./.github/actions/npm-cache")?.id,
-  ).toBe("npm-cache");
-  const restore = steps.find((step) => step.id === "static-cache");
-  const save = steps.find(
-    (step) => step.name === "Save validated static task cache",
-  );
-  expect(restore?.uses).toMatch(/^actions\/cache\/restore@/u);
-  expect(restore?.if).toBe("needs.changes.outputs.code == 'true'");
-  expect(restore?.with).toMatchObject({ path: ".turbo/cache/" });
-  expect(save?.uses).toMatch(/^actions\/cache\/save@/u);
-  expectSavePolicy(save?.if, "static-cache", true);
-  expect(save?.with).toEqual({
-    path: ".turbo/cache/",
-    key: "${{ steps.static-cache.outputs.cache-primary-key }}",
-  });
-  const fastCheck = steps.findIndex(
-    (step) => step.run === "npm run check:ci:fast",
-  );
-  expect(fastCheck).toBeGreaterThanOrEqual(0);
-  expect(steps.indexOf(save!)).toBeGreaterThan(fastCheck);
-  const deep = ci?.workflow.jobs?.["static-deep"]?.steps ?? [];
-  const deepSave = deep.find(
-    (step) => step.name === "Save validated deep static task cache",
-  );
-  const build = ci?.workflow.jobs?.build?.steps ?? [];
-  const knipRestore = build.find((step) => step.id === "knip-cache");
-  const knipSave = build.find(
-    (step) => step.name === "Save Knip analysis cache",
-  );
-  const knipCheck = build.findIndex(
-    (step) => step.run === "node scripts/run-turbo.mjs run knip",
-  );
-  expect(deepSave?.uses).toMatch(/^actions\/cache\/save@/u);
-  expectSavePolicy(deepSave?.if, "static-cache", false);
-  const deepCheck = deep.findIndex(
-    (step) => step.run === "npm run check:ci:deep:job",
-  );
-  expect(deepCheck).toBeGreaterThanOrEqual(0);
-  expect(deep.indexOf(deepSave!)).toBeGreaterThan(deepCheck);
-  expect(knipCheck).toBeGreaterThan(
-    build.findIndex((step) => step.run === "npm run test:prepare"),
-  );
-  expect(build.indexOf(knipRestore!)).toBeLessThan(knipCheck);
-  expect(build.indexOf(knipSave!)).toBeGreaterThan(knipCheck);
-  const knipWith = z
-    .object({
-      path: z.string(),
-      key: z.string(),
-      "restore-keys": z.string(),
-    })
-    .parse(knipRestore?.with);
-  expect(knipWith.path).toBe("node_modules/.cache/knip");
-  expect(knipWith.key).toContain("${{ github.sha }}");
-  expect(knipWith["restore-keys"]).not.toContain("github.sha");
-  expect(knipWith["restore-keys"].startsWith("knip-meta-v1-")).toBe(true);
-  expectSavePolicy(knipSave?.if, "knip-cache", true);
-  expect(knipSave?.with).toEqual({
-    path: "node_modules/.cache/knip",
-    key: "${{ steps.knip-cache.outputs.cache-primary-key }}",
-  });
-  expect(
-    steps.find((step) => step.run === "node scripts/ci/cache-retention.mjs"),
-  ).toBeUndefined();
-});
+it.each([
+  ["static", "static-cache", "npm run check:ci:fast"],
+  ["static-deep", "static-cache", "npm run check:ci:deep:job"],
+  ["build", "knip-cache", "node scripts/run-turbo.mjs run knip"],
+] as const)(
+  "shares static task snapshots in %s only after successful validation",
+  (job, id, command) => {
+    const ci = workflows.find(({ file }) => file === "ci.yml");
+    const steps = ci?.workflow.jobs?.[job]?.steps ?? [];
+    const path =
+      id === "knip-cache" ? "node_modules/.cache/knip" : ".turbo/cache/";
+    const restore = steps.find((step) => step.id === id);
+    if (!restore) throw new Error(`Missing ${id} restore in ${job}`);
+    expect(restore.uses).toMatch(/^actions\/cache\/restore@/u);
+    expect(restore.with?.path).toBe(path);
+    const prefix = z.string().min(1).parse(restore.with?.["restore-keys"]);
+    expect(prefix).not.toContain("github.sha");
+    expect(restore.with?.key).toBe(prefix + "${{ github.sha }}");
+
+    const saves = steps.filter(
+      (step) =>
+        step.uses?.startsWith("actions/cache/save@") &&
+        step.with?.path === path,
+    );
+    expect(saves).toHaveLength(1);
+    const save = saves[0]!;
+    expect(save.with?.key).toBe(
+      `\${{ steps.${id}.outputs.cache-primary-key }}`,
+    );
+    expect(
+      steps.find((step) => step.uses === "./.github/actions/npm-cache")?.id,
+    ).toBe("npm-cache");
+
+    const check = steps.findIndex((step) => step.run === command);
+    expect(check).toBeGreaterThan(steps.indexOf(restore));
+    expect(check).toBeLessThan(steps.indexOf(save));
+    expect(steps[check]?.["continue-on-error"] ?? false).toBe(false);
+    expectSnapshotPolicy(job, id, {
+      restore: restore.if,
+      check: steps[check]?.if,
+      save: save.if,
+    });
+    if (job === "build") {
+      const prepare = steps.findIndex(
+        (step) => step.run === "npm run test:prepare",
+      );
+      expect(prepare).toBeGreaterThanOrEqual(0);
+      expect(prepare).toBeLessThan(check);
+    }
+    expect(
+      steps.find((step) => step.run === "node scripts/ci/cache-retention.mjs"),
+    ).toBeUndefined();
+  },
+);
 
 it("deletes superseded caches only from the trusted follow-up workflow", async () => {
   const workflow = z

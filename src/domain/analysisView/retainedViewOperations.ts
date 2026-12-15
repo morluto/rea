@@ -47,13 +47,15 @@ export const eachOf = <const Operation extends string, const Value>(
 
 /**
  * Every parent operation with retained views, declared once. The projector
- * table in `analysisView.ts` must name exactly these operations, and the agent
- * result budget applies to the operations marked `agentBudget`.
+ * table in `analysisView.ts` and the summary schema table in
+ * `retainedSummaryViewResults.ts` must name exactly these operations, and
+ * the agent result budget applies to the operations marked `agentBudget`.
  */
 export const RETAINED_VIEW_OPERATIONS = {
   ...eachOf(NATIVE_OBSERVATION_OPERATIONS, ANALYSIS_AGENT_BUDGET),
   ...eachOf(NATIVE_INVENTORY_OPERATIONS, ANALYSIS_AGENT_BUDGET),
   inspect_byte_entropy: AGENT_BUDGET,
+  inspect_file_strings: AGENT_BUDGET,
   inspect_binary_layout: AGENT_BUDGET,
   analyze_javascript_application: AGENT_BUDGET,
   analyze_function: ANALYSIS_CONTRACT_DETAIL,
@@ -61,6 +63,7 @@ export const RETAINED_VIEW_OPERATIONS = {
   inspect_pcap_capture: AGENT_BUDGET,
   inspect_evtx_archive: AGENT_BUDGET,
   procedure_pseudo_code: ANALYSIS_AGENT_BUDGET,
+  read_bytes: ANALYSIS_AGENT_BUDGET,
   inspect_native_instruction: ANALYSIS_CONTRACT_DETAIL,
   trace_feature: ANALYSIS_AGENT_BUDGET,
   procedure_references: ANALYSIS_AGENT_BUDGET,

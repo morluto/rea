@@ -213,6 +213,11 @@ const EVIDENCE_FILE_CLASSIFICATIONS = {
   // A missing, non-file or already-existing path is the caller's selection.
   "not-file": classified("invalid_request", "invalid_input", "change_first"),
   exists: classified("invalid_request", "invalid_input", "change_first"),
+  "destination-changed": classified(
+    "invalid_request",
+    "invalid_input",
+    "change_first",
+  ),
   "wrong-kind": classified("invalid_request", "invalid_input", "change_first"),
   missing: classified("invalid_request", "invalid_input", "change_first"),
   "symlink-traversal": classified(
@@ -231,6 +236,11 @@ const EVIDENCE_FILE_CLASSIFICATIONS = {
     "change_first",
   ),
   "storage-limit": classified(
+    "resource_constraint",
+    "resource_constraint",
+    "change_first",
+  ),
+  "hardlink-publication-refused": classified(
     "resource_constraint",
     "resource_constraint",
     "change_first",
@@ -312,6 +322,7 @@ const BINARY_TARGET_CLASSIFICATIONS = {
   wasm_requires_static_inspection:
     unavailableBinaryTarget("unsupported_target"),
   file_format_rejected: unavailableBinaryTarget("unsupported_target"),
+  target_in_use: classified("target_unavailable", "unavailable", "same_call"),
   load_selection_rejected: classified(
     "invalid_request",
     "invalid_input",
@@ -522,8 +533,14 @@ export const classifyAnalysisError = (
       error.constraint ?? "unconstrained",
       error.systemCode !== undefined,
     );
-  if (error instanceof EvidenceFileError)
-    return EVIDENCE_FILE_CLASSIFICATIONS[error.reason];
+  if (error instanceof EvidenceFileError) {
+    // The catalogue documents this variant; the writer owns its runtime retry policy.
+    const classification =
+      EVIDENCE_FILE_CLASSIFICATIONS[error.fileFailure.reason];
+    return error.fileFailure.reason === "hardlink-publication-refused"
+      ? { ...classification, retry: error.fileFailure.recovery.retry }
+      : classification;
+  }
   if (error instanceof ResourceSnapshotMismatchError)
     return RESOURCE_SNAPSHOT_NOT_APPLICABLE;
   if (error instanceof EvidenceReferenceError && error.reason === "missing")

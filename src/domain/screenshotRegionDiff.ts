@@ -12,6 +12,13 @@ import { AnalysisInputError } from "./analysisErrorCore.js";
 import { decodeLimit } from "./parseFailure.js";
 import { parseLimitConstraint } from "./parseFailureAnalysisError.js";
 
+type ScreenshotPixelObserver = (
+  x: number,
+  y: number,
+  changed: boolean,
+  offset: number,
+) => void;
+
 interface ScreenshotDimensions {
   readonly width: number;
   readonly height: number;
@@ -93,8 +100,15 @@ export const compareScreenshotRegions = (
   after: ScreenshotPixels,
   threshold: number,
   regions?: readonly WebScreenshotRegion[],
+  observePixel?: ScreenshotPixelObserver,
 ) => {
-  const full = compareRegion(before, after, threshold, fullImageRegion(before));
+  const full = compareRegion(
+    before,
+    after,
+    threshold,
+    fullImageRegion(before),
+    observePixel,
+  );
   const { region: _region, ...metrics } = full;
   const context = {
     ...metrics,
@@ -126,6 +140,7 @@ const compareRegion = (
   after: ScreenshotPixels,
   threshold: number,
   region: WebScreenshotRegion,
+  observePixel?: ScreenshotPixelObserver,
 ): WebScreenshotRegionDiff => {
   let changedPixels = 0;
   let maximumDelta = 0;
@@ -147,6 +162,7 @@ const compareRegion = (
         maximumDelta = Math.max(maximumDelta, delta);
         if (delta > threshold) changed = true;
       }
+      observePixel?.(x, y, changed, offset);
       if (changed) {
         changedPixels += 1;
         minX = Math.min(minX, x);
