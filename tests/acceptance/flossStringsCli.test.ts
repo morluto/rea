@@ -13,6 +13,8 @@ import {
 } from "../fixtures/floss/flossStub.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
+// distinct-adapter: CLI checks relative paths, flag mapping to FLOSS arguments and exit codes. MCP checks tool annotations and decoded-string Evidence.
+
 const completeFlossEvidenceSchema = contractNamed(
   FLOSS_TOOL_CONTRACTS,
   "inspect_floss_strings",
