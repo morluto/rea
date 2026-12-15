@@ -154,10 +154,6 @@ it.each(["fast", "full"] as const)(
   "requires coverage and both actual mutation preflights in %s qualification",
   async (tier) => {
     const jobs = await workflow();
-    expect(jobs["reverse-tools-quality"]?.if).toBe(
-      "needs.changes.outputs.reverse_tools == 'true'",
-    );
-    expect(jobs.required?.needs).toContain("reverse-tools-quality");
     const steps = jobs["reverse-tools-quality"]?.steps ?? [];
     const commands = steps
       .filter(
