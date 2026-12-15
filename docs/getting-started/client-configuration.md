@@ -370,8 +370,10 @@ in the file the installed app reads:
   private copy when it exists. Before the package has saved one, they use the
   `%APPDATA%` file it still reads; with neither file, setup creates the
   private copy.
-- Current builds of that package move its data to
-  `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc` and read
+- Current builds of that package and of the Microsoft Store package
+  (package family `AnthropicPBC.Claude_fnn82j28hfe8t`) move their data to
+  `%LOCALAPPDATA%\Claude-Data\<package family in lowercase>`, such as
+  `%LOCALAPPDATA%\Claude-Data\claude_pzs8sxrjxfjjc`, and read
   `claude_desktop_config.json` there
   ([#8968](https://github.com/morluto/rea/issues/8968)). Once that folder
   exists, setup and doctor use that file and no longer create or read the
@@ -379,19 +381,30 @@ in the file the installed app reads:
   package-private and `%APPDATA%` files that older setups wrote. Setup, doctor
   and uninstall report an unresolved location instead when
   `%LOCALAPPDATA%\Claude-3p\claude_desktop_config.json` also exists (a
-  third-party deployment), or when the `Claude-Data` folder remains but the
-  package is not installed for your Windows account.
-- If `%LOCALAPPDATA%\Packages` holds a `Claude_<publisher ID>` package from
-  another publisher, an `AnthropicPBC.Claude_<publisher ID>` package, or cannot
-  be read, REA cannot establish which file Claude
-  Desktop reads. Setup, doctor and uninstall report that instead of falling
-  back to `%APPDATA%`. Doctor then reports `claude_desktop` as invalid, and
-  uninstall stops before removing anything for any client.
-  The reported `AnthropicPBC.Claude_fnn82j28hfe8t` build can use the `Claude-3p`
-  deployment directory. REA recognizes that package as an unresolved location;
-  it does not assume that it reads the legacy AppData file or automatically
-  register in `Claude-3p`. See [#4432](https://github.com/morluto/rea/issues/4432)
-  for the reported build and manual registration evidence.
+  third-party deployment; an empty `Claude-3p` folder, which the Store package
+  creates either way, does not count), or when neither package is installed
+  for your Windows account but a known `Claude-Data` folder remains.
+- Which file the Store package reads before it moves its data has not been
+  observed; it has been reported using the `Claude-3p` deployment directory
+  ([#4432](https://github.com/morluto/rea/issues/4432)). REA reports an
+  unresolved location until
+  `%LOCALAPPDATA%\Claude-Data\anthropicpbc.claude_fnn82j28hfe8t` exists. If
+  Claude Desktop has never been started, start it once, quit it fully, then
+  rerun setup.
+- If both packages are installed, or `%LOCALAPPDATA%\Packages` holds another
+  `Claude_<publisher ID>` or `AnthropicPBC.Claude_<publisher ID>` package, or
+  cannot be read, REA cannot establish which file Claude Desktop reads. Setup,
+  doctor and uninstall report that instead of falling back to `%APPDATA%`.
+  Doctor then reports `claude_desktop` as invalid, and uninstall stops before
+  removing anything for any client.
+
+The Store package's identity, its `Claude-Data` folder and that folder's
+exclusion from write virtualization were observed on Windows 11 with Store
+build 18.19841.1.0. Claude Desktop's MCP log showed REA starting from the
+`mcpServers.rea` entry in that folder's `claude_desktop_config.json`, the only
+Claude Desktop configuration holding one. REA resolved that file both inside
+the app, where it reported the redirected view, and with read-only `doctor`.
+Setup and uninstall against the real Store app are unverified.
 
 Quit Claude Desktop fully before approving setup; closing its window is not
 enough. A running Claude Desktop can rewrite its configuration from memory and
@@ -428,8 +441,8 @@ ordinary terminal and retry the registration there.
 Uninstall removes REA's entry from both the private copy and the `%APPDATA%`
 file, including registrations that earlier releases wrote to `%APPDATA%`.
 
-REA recognizes only the MSIX package. A non-MSIX Claude Desktop installed
-beside it, which would read the `%APPDATA%` file, is not detected.
+REA recognizes only the MSIX packages. A non-MSIX Claude Desktop installed
+beside them, which would read the `%APPDATA%` file, is not detected.
 
 The package identity, both file locations, the redirected view, and these
 setup and doctor results were observed on Windows 11 with the MSIX build
