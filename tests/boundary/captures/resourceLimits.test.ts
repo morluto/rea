@@ -1,3 +1,4 @@
+import { disableFixtureCoreDumpPython } from "../../fixtures/resourceFailureFixture.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFile } from "node:fs/promises";
@@ -121,16 +122,17 @@ it.skipIf(process.platform !== "linux")(
     await writeFile(
       command,
       `#!/usr/bin/python3
-import ctypes, signal, sys
+import signal, sys
+
+${disableFixtureCoreDumpPython}
 if '--version' in sys.argv:
     print('TShark (Wireshark) 4.6.9 (resource fixture)')
 else:
-    # PR_SET_DUMPABLE=0: the intended SIGXFSZ death must not reach systemd-coredump.
-    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)
     signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
     print('before file limit', file=sys.stderr, flush=True)
     with open('overflow', 'wb', buffering=0) as output:
         output.write(b'x' * 4096)
+        disable_fixture_core_dump()
         output.write(b'x')
 `,
       { mode: 0o700 },
