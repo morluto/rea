@@ -1,3 +1,4 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import type { Result } from "../domain/result.js";
 import { Deadline } from "../domain/deadline.js";
 
@@ -10,6 +11,10 @@ export const waitForAbortableDelay = (
   signal?: AbortSignal,
 ): Promise<AbortableWaitResult> => {
   if (signal?.aborted === true) return Promise.resolve("aborted");
+  // Node converts overflow to 1 ms. NaN also prevents a polling target
+  // from ever comparing as elapsed, repeatedly waking until startup expires.
+  if (Number.isNaN(milliseconds) || milliseconds > MAX_NODE_TIMER_DELAY_MS)
+    return Promise.reject(new RangeError("Invalid provider delay"));
   return new Promise((resolve) => {
     const settle = (result: AbortableWaitResult): void => {
       clearTimeout(timer);
