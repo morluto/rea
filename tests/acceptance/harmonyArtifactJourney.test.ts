@@ -1,3 +1,4 @@
+import { evidenceResult } from "../support/mcp/toolResult.js";
 import { artifactMcpCall } from "../../scripts/lib/artifact-e2e.mjs";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -196,9 +197,9 @@ test("preserves Harmony archive formats through the public CLI/MCP lifecycle", a
         name: "project_harmony_application_graph",
         arguments: { inventory_evidence: [inventoryEvidence] },
       });
-      expect(projected.isError, JSON.stringify(projected)).not.toBe(true);
-      const graph = harmonyApplicationProjectionResultSchema.parse(
-        parseEvidence(projected.structuredContent).normalized_result,
+      const graph = evidenceResult(
+        projected,
+        harmonyApplicationProjectionResultSchema,
       );
       expectHarmonyProjection(graph, format, sha256, javascriptPaths);
       const projectionInput = workspace.path("projection-input.json");

@@ -405,34 +405,32 @@ export const timedCaptureEvidence = (
             startOffsetSeconds,
           ],
           index,
-        ) => ({
-          startedDateTime: new Date(
+        ) => {
+          const startedDateTime = new Date(
             Date.parse("2026-10-17T18:00:00.000Z") +
               (startOffsetSeconds ?? index) * 1000,
-          ).toISOString(),
-          time: durationMs,
-          request: {
-            method,
-            url: `http://app.example${path}`,
-            bodySize:
-              sent === undefined ? 0 : Buffer.byteLength(JSON.stringify(sent)),
-            ...(sent === undefined
-              ? {}
-              : {
-                  postData: {
-                    mimeType: "application/json",
-                    text: JSON.stringify(sent),
-                  },
-                }),
-          },
-          response: {
-            status,
-            content: {
-              mimeType: "application/json",
-              text: typeof body === "string" ? body : JSON.stringify(body),
+          ).toISOString();
+          const text = sent === undefined ? undefined : JSON.stringify(sent);
+          return {
+            startedDateTime,
+            time: durationMs,
+            request: {
+              method,
+              url: `http://app.example${path}`,
+              bodySize: text === undefined ? 0 : Buffer.byteLength(text),
+              ...(text === undefined
+                ? {}
+                : { postData: { mimeType: "application/json", text } }),
             },
-          },
-        }),
+            response: {
+              status,
+              content: {
+                mimeType: "application/json",
+                text: typeof body === "string" ? body : JSON.stringify(body),
+              },
+            },
+          };
+        },
       ),
     ),
   );

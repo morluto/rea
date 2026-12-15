@@ -7,6 +7,7 @@ import {
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
 import { createEvidence, type Evidence } from "./evidence.js";
+import { excerptEnd } from "./excerpt.js";
 import type { JsonValue } from "./jsonValue.js";
 import { jsonValueByteLength } from "./jsonValueByteLength.js";
 import { unknownTarget } from "./targetIdentity.js";
@@ -59,10 +60,7 @@ const shortened = (text: string, bytes: number): string => {
       low = length;
     else high = length - 1;
   }
-  // Never split a surrogate pair.
-  const end =
-    low > 0 && /[\uD800-\uDBFF]/u.test(text.charAt(low - 1)) ? low - 1 : low;
-  return text.slice(0, end) + ELLIPSIS;
+  return text.slice(0, excerptEnd(text, low)) + ELLIPSIS;
 };
 
 /**

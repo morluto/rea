@@ -1,4 +1,7 @@
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  artifactFileByteSource,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import {
   DEFAULT_GODOT_READER_LIMITS,
@@ -15,6 +18,7 @@ import { setImmediate } from "node:timers/promises";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
   assertArtifactReadActive,
   artifactReaderLimitFailure,
@@ -32,7 +36,8 @@ import {
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const PACK_DIR_ENCRYPTED = 1;
 const PACK_REL_FILEBASE = 2;
@@ -40,8 +45,6 @@ const PACK_SPARSE_BUNDLE = 4;
 const PACK_FILE_ENCRYPTED = 1;
 const PACK_FILE_REMOVAL = 2;
 const DIRECTORY_CHUNK_BYTES = 64 * 1024;
-const UTF8 = strictUtf8Decoder("preserve");
-
 /** One descriptor, one validated directory, and bounded positional member reads. */
 export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMetadata> {
   override readonly format = "godot-pck" as const;
@@ -54,14 +57,9 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
     private readonly limits: GodotReaderLimits = DEFAULT_GODOT_READER_LIMITS,
     private readonly expandedBytes?: number,
   ) {
-    const admission =
-      admitted !== undefined && "kind" in admitted ? admitted : undefined;
-    super(
-      path,
-      "Godot PCK",
-      admitted !== undefined && "kind" in admitted ? admitted.source : admitted,
-    );
-    this.#location = admission?.location;
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, "Godot PCK", source);
+    this.#location = format?.location;
   }
 
   override formatMetadata(): GodotPckMetadata | undefined {
@@ -254,7 +252,11 @@ const readGodotPckHeader = async (
   admittedLocation?: GodotPckLocation,
 ): Promise<GodotPckMetadata> => {
   const location =
-    admittedLocation ?? (await locateGodotPck(handle, size, signal));
+    admittedLocation ??
+    (await locateGodotPck(
+      artifactFileByteSource(handle, size, signal),
+      signal,
+    ));
   if (location === undefined)
     throw formatFailure("no standalone header or executable trailer");
   const { start, end, embedded } = location;
@@ -336,7 +338,7 @@ const pckMemberPath = (raw: Buffer): { sourcePath: string; path: string } => {
   while (end > 0 && raw[end - 1] === 0) end--;
   let sourcePath: string;
   try {
-    sourcePath = UTF8.decode(raw.subarray(0, end));
+    sourcePath = decodeStrictUtf8(raw.subarray(0, end), "preserve");
   } catch (cause: unknown) {
     throw malformedArtifact("godot-pck", "Godot PCK path is not valid UTF-8", {
       cause,
@@ -389,7 +391,7 @@ class PckCursor {
     if (length > this.end - this.position)
       throw truncatedArtifact(
         "godot-pck",
-        "Godot PCK is malformed: directory entry exceeds the pack",
+        "Godot PCK is truncated: directory entry exceeds the pack",
         {
           offset: this.position,
           availableBytes: Math.max(0, this.end - this.position),
@@ -460,8 +462,7 @@ const toSafeOffset = (
     throw formatFailure(`${subject} offset exceeds the pack`);
   return base + Number(offset);
 };
-const formatFailure = (detail: string): ArtifactReaderFailure =>
-  malformedArtifact("godot-pck", `Godot PCK is malformed: ${detail}`);
+const formatFailure = malformedArtifactFor("godot-pck", "Godot PCK");
 const metadataLimit = (
   limits: GodotReaderLimits,
   required: number,

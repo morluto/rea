@@ -1,3 +1,4 @@
+import { concatBytes as concat } from "../../tests/fixtures/bufferConcat.js";
 import {
   uint32LE as u32,
   int32LE as i32,
@@ -7,7 +8,6 @@ import type { PythonPycCodeLayout } from "../domain/python/pythonPyc.js";
 const FLAG_REF = 0x80;
 
 const u8 = (value: number): Buffer => Buffer.from([value]);
-const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
 
 /** 16-byte CPython 3.7+ pyc header. Hash-based pycs store an 8-byte source hash. */
 export const pythonPycHeader = (
@@ -43,6 +43,12 @@ export const signedInt64Constants = (): Buffer[] =>
     payload.writeBigInt64LE(value);
     return Buffer.concat([Buffer.from([0x49]), payload]);
   });
+
+export const marshalInt32 = (value: number): Buffer =>
+  concat(u8(0x69), i32(value));
+
+export const marshalUnicode = (bytes: Buffer): Buffer =>
+  concat(u8(0x75), u32(bytes.length), bytes);
 
 const marshalNone = (): Buffer => u8(0x4e);
 const marshalBytes = (value: Buffer, flagged = false): Buffer =>

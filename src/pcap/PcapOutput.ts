@@ -1,3 +1,4 @@
+import { consumeCount } from "../domain/valueCounts.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import {
@@ -641,14 +642,6 @@ const countValue = (
   if (previous === undefined && retained !== undefined)
     chargeRetainedString(retained, value);
   counts.set(value, (previous ?? 0) + 1);
-};
-
-const consumeCount = (counts: Map<string, number>, value: string): boolean => {
-  const remaining = counts.get(value) ?? 0;
-  if (remaining === 0) return false;
-  if (remaining === 1) counts.delete(value);
-  else counts.set(value, remaining - 1);
-  return true;
 };
 
 const dnsQueryKey = (

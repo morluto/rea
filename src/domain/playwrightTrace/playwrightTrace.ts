@@ -4,7 +4,10 @@ import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { localPathStringSchema } from "../localPath.js";
 import { MAX_JSON_DEPTH, jsonValueSchema } from "../jsonValue.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
-import { parameterBudgetLimit } from "../parameterBudget.js";
+import {
+  parameterBudgetDefaultsFor,
+  parameterBudgetLimit,
+} from "../parameterBudget.js";
 
 export const PLAYWRIGHT_TRACE_OPERATION = "inspect_playwright_trace" as const;
 export const PLAYWRIGHT_TRACE_PROVIDER = {
@@ -78,18 +81,9 @@ export type PlaywrightTraceLimitsInput = z.infer<
   typeof playwrightTraceLimitsSchema
 >;
 
-/** Omitted fields resolve to their defaults; explicit values are kept. */
-export const playwrightTraceLimits = (
-  selected?: PlaywrightTraceLimitsInput,
-): PlaywrightTraceLimits => {
-  const resolved: Record<string, number> = {};
-  for (const field of Object.keys(
-    PLAYWRIGHT_TRACE_LIMIT_BOUNDS,
-  ) as PlaywrightTraceLimitField[])
-    resolved[field] =
-      selected?.[field] ?? PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field].default_value;
-  return resolved as PlaywrightTraceLimits;
-};
+export const playwrightTraceLimits = parameterBudgetDefaultsFor(
+  PLAYWRIGHT_TRACE_LIMIT_BOUNDS,
+);
 
 /** The per-call control that stopped a trace import. */
 export const playwrightTraceLimit = (
@@ -109,10 +103,6 @@ export const playwrightTraceLimitRecovery = (
 ) => ({
   retryable: false as const,
   limit: playwrightTraceLimit(field, limits),
-  remediationAction:
-    limits[field] < PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field].maximum
-      ? `Pass a larger trace_limits.${field} (up to ${String(PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field].maximum)}) on the next call for the same complete trace; no restart is required. Reply paging does not raise it.`
-      : `trace_limits.${field} is at its maximum of ${String(limits[field])}; select a smaller complete recorder chunk.`,
 });
 
 export const traceMemberSchema = z.strictObject({

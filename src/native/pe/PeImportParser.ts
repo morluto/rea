@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import {
   fitsPeRvaSpan as fitsRva,
   appendPeConsumedSpan as consume,
@@ -11,7 +12,7 @@ import {
   BinaryMappingFailure,
   BinaryReader,
   BinaryResourceFailure,
-  isBinaryFormatOrStringLimitFailure,
+  binaryReadFailureMessage as failureMessage,
   createFileMappingIndex,
   imageFileMappings,
 } from "../../domain/binaryContainer.js";
@@ -69,8 +70,6 @@ const peImportLimit = (
 ): BinaryResourceFailure =>
   new BinaryResourceFailure("structure", allowance, message, limit);
 
-const hex = (value: bigint | number): string => `0x${value.toString(16)}`;
-
 const dllBudget = (count: number, max: number): void => {
   if (count > max)
     throw peImportLimit(
@@ -100,11 +99,6 @@ const createRetention = (maximum: number) => {
         `Import names exceed max_text_bytes (${String(maximum)})`,
       );
   };
-};
-
-const failureMessage = (cause: unknown): string => {
-  if (isBinaryFormatOrStringLimitFailure(cause)) return cause.message;
-  throw cause;
 };
 
 const coverage = (

@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 
 import type {
   McubootEntryMetadata,
@@ -11,6 +14,7 @@ import {
   ArtifactReaderFailure,
   artifactParseFailure,
   malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
 } from "../resources/index.js";
 import {
@@ -45,6 +49,7 @@ type McubootEntry = PositionalArtifactEntry & {
  */
 export class McubootArtifactReader extends PositionalArtifactReader<McubootMetadata> {
   override readonly format = "mcuboot" as const;
+  protected override readonly malformedEntryLabel = "MCUboot image";
   readonly #integrity: ArtifactIntegrityPolicyName;
 
   constructor(
@@ -56,26 +61,19 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     this.#integrity = integrity;
   }
 
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact(
-      "mcuboot",
-      `MCUboot image ended early: ${entry.path}`,
-    );
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<McubootMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const headerPrefix = await readArtifactFileBytes(
+    const readBytes = createExactArtifactRead(
       "mcuboot",
       handle,
-      0,
-      Math.min(initial.size, MCUBOOT_HEADER_MIN_BYTES),
       initial.size,
       signal,
+    );
+    const headerPrefix = await readBytes(
+      0,
+      Math.min(initial.size, MCUBOOT_HEADER_MIN_BYTES),
     );
     const parsedHeader = parseMcubootHeader(headerPrefix);
     if (!parsedHeader.ok)
@@ -96,14 +94,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     let protectedArea: ParsedMcubootTlvArea | undefined;
     let protectedBytes: Buffer = Buffer.alloc(0);
     if (header.protectedTlvSize > 0) {
-      protectedBytes = await readArtifactFileBytes(
-        "mcuboot",
-        handle,
-        payloadEnd,
-        header.protectedTlvSize,
-        initial.size,
-        signal,
-      );
+      protectedBytes = await readBytes(payloadEnd, header.protectedTlvSize);
       const parsed = parseMcubootTlvArea(
         protectedBytes,
         "protected",
@@ -111,9 +102,11 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       );
       if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
       if (parsed.value.totalBytes !== header.protectedTlvSize)
-        throw malformedArtifact(
+        throw malformedArtifactFor(
           "mcuboot",
-          `MCUboot image is malformed: byte offset ${String(payloadEnd + 2)}: protected it_tlv_tot ${String(parsed.value.totalBytes)} disagrees with ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
+          "MCUboot image",
+        )(
+          `byte offset ${String(payloadEnd + 2)}: protected it_tlv_tot ${String(parsed.value.totalBytes)} disagrees with ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
         );
       protectedArea = parsed.value;
     }
@@ -121,14 +114,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     let unprotectedArea: ParsedMcubootTlvArea | undefined;
     let imageEnd = protectedEnd;
     if (initial.size >= protectedEnd + MCUBOOT_TLV_INFO_BYTES) {
-      const infoPeek = await readArtifactFileBytes(
-        "mcuboot",
-        handle,
-        protectedEnd,
-        MCUBOOT_TLV_INFO_BYTES,
-        initial.size,
-        signal,
-      );
+      const infoPeek = await readBytes(protectedEnd, MCUBOOT_TLV_INFO_BYTES);
       const magic = (infoPeek[0] ?? 0) | ((infoPeek[1] ?? 0) << 8);
       if (magic === MCUBOOT_TLV_MAGIC) {
         const info = parseMcubootTlvInfo(
@@ -146,14 +132,7 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
               requiredBytes: protectedEnd + info.value.totalBytes,
             },
           );
-        const tlvBytes = await readArtifactFileBytes(
-          "mcuboot",
-          handle,
-          protectedEnd,
-          info.value.totalBytes,
-          initial.size,
-          signal,
-        );
+        const tlvBytes = await readBytes(protectedEnd, info.value.totalBytes);
         const parsed = parseMcubootTlvArea(
           tlvBytes,
           "unprotected",
@@ -163,9 +142,11 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         unprotectedArea = parsed.value;
         imageEnd = protectedEnd + parsed.value.totalBytes;
       } else if (magic === MCUBOOT_PROTECTED_TLV_MAGIC) {
-        throw malformedArtifact(
+        throw malformedArtifactFor(
           "mcuboot",
-          `MCUboot image is malformed: byte offset ${String(protectedEnd)}: unexpected protected TLV magic 0x6908 after ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
+          "MCUboot image",
+        )(
+          `byte offset ${String(protectedEnd)}: unexpected protected TLV magic 0x6908 after ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
         );
       }
     }
@@ -198,13 +179,9 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       let checked = 0;
       while (checked < trailingBytes) {
         this.assertOpen(signal);
-        const chunk = await readArtifactFileBytes(
-          "mcuboot",
-          handle,
+        const chunk = await readBytes(
           imageEnd + checked,
           Math.min(READ_CHUNK_BYTES, trailingBytes - checked),
-          initial.size,
-          signal,
         );
         if (chunk.some((byte) => byte !== 0xff)) {
           trailingErasedOnly = false;
