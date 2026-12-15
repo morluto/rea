@@ -74,7 +74,7 @@ export const isLiteralLoopbackHostname = (hostname: string): boolean =>
   hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "::1";
 
 const HTTP_ENDPOINT_MESSAGE =
-  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page and related observation tools, not by observe_web_execution, inspect_web_event_listeners, capture_browser_scenario connect mode, or Electron tools";
+  "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page and related observation tools, not by capture_browser_scenario connect mode or Electron tools";
 const INSPECTOR_ENDPOINT_MESSAGE =
   "Inspector endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1";
 const BROWSER_SOCKET_PATH = "/devtools/browser/";
@@ -404,22 +404,20 @@ export const browserUrlTargetIdentity = (
     : unknownTarget("not-observed");
 };
 
-/** Normalize endpoint candidates without discarding local query or fragment data. */
-export const sanitizeEndpointCandidate = (value: string): string => {
-  return sanitizeBrowserUrl(value).url;
+/** A safe display value when the recorded endpoint cannot be recovered exactly. */
+export const REDACTED_ENDPOINT_VALUE = "[redacted endpoint]";
+
+/** Redact only transport userinfo. Null means a safe exact spelling is unknown. */
+export const sanitizeEndpointCandidate = (value: string): string | null => {
+  if (!value.includes("@")) return value;
+  const { credentials } = parseRecordedTransportUrl(value);
+  if (credentials === null) return value;
+  if (credentials !== "ambiguous")
+    return value.slice(0, credentials.start) + value.slice(credentials.end);
+  const absolute = URL.parse(value);
+  return absolute === null ? null : credentialFreeHref(absolute);
 };
 
-/**
- * Remove URL userinfo from text that opens with a URL authority. A fragment
- * such as `https://user:secret@`, the start of a URL whose host comes later,
- * is not yet a URL that `sanitizeBrowserUrl` can parse.
- */
-export const removeTransportCredentials = (text: string): string => {
-  // Userinfo ends at an `@`; skip the URL parse for the many texts without one.
-  if (!text.includes("@")) return text;
-  const { credentials } = parseRecordedTransportUrl(text);
-  if (credentials === null) return text;
-  return credentials === "ambiguous"
-    ? sanitizeBrowserUrl(text).url
-    : `${text.slice(0, credentials.start)}${text.slice(credentials.end)}`;
-};
+/** Keep a partial expression's literal safe even if its URL is unresolved. */
+export const removeTransportCredentials = (text: string): string =>
+  sanitizeEndpointCandidate(text) ?? REDACTED_ENDPOINT_VALUE;

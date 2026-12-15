@@ -208,11 +208,15 @@ export const analysisRefusalRemediation = (
         ? `${base}${value}`
         : `${base}${value} ${ceiling.narrowing}`;
     }
-    case "adjustable_budget":
-      return adjustableBudgetRemediation(
-        adjustableBudgetFacts(refusal.operation, refusal.budget),
-        callerLifetime,
-      );
+    case "adjustable_budget": {
+      const facts = adjustableBudgetFacts(refusal.operation, refusal.budget);
+      const recovery = adjustableBudgetRemediation(facts, callerLifetime);
+      const context =
+        facts.setting === undefined
+          ? undefined
+          : analysisSettingDefinition(facts.setting).budgetRecoveryContext;
+      return context === undefined ? recovery : `${recovery} ${context}`;
+    }
     case "ambiguous_selector": {
       const { field, candidates } = refusal.selector;
       return `Set ${fieldName(field)} to exactly one of the ${String(candidates.length)} candidates in details.refusal.candidates, then retry ${refusal.operation}. ${UNCHANGED}`;

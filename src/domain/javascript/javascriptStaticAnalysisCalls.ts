@@ -6,7 +6,7 @@ import {
 import * as t from "@babel/types";
 import {
   intrinsicPrototypeMemberMayHaveChanged,
-  isIntrinsicMapLookup,
+  isIntrinsicKeyedCollectionLookup,
 } from "./javascriptSemanticIntrinsicInstances.js";
 import {
   traverseJavaScriptAst,
@@ -20,6 +20,7 @@ import {
   stripQueryAndFragment,
 } from "../artifactPathSyntax.js";
 import {
+  REDACTED_ENDPOINT_VALUE,
   removeTransportCredentials,
   sanitizeEndpointCandidate,
 } from "../browserObservation.js";
@@ -252,15 +253,18 @@ export const inspectCall = (
     (name === "loadURL" || name.endsWith(".loadURL")) &&
     renderer !== undefined
   ) {
-    if (first === undefined) accumulator.unknownFindings += 1;
+    // The same URL is also the call's network endpoint: omit its userinfo
+    // here too, and keep a target with no safe exact spelling unknown.
+    const url = first === undefined ? null : sanitizeEndpointCandidate(first);
+    if (url === null) accumulator.unknownFindings += 1;
     else
       addLocatedFinding(context, {
         collection: accumulator.roles,
-        key: `role\0renderer\0${first}`,
+        key: `role\0renderer\0${url}`,
         node,
         value: {
           role: "renderer",
-          path: first,
+          path: url,
           resolution_context: "module-specifier",
           mechanism: `call:${name}`,
           ...renderer,
@@ -710,7 +714,7 @@ const inspectEndpointCall = (
       ) === undefined
     )
       return;
-    const mapLookup = isIntrinsicMapLookup(node, bindings);
+    const mapLookup = isIntrinsicKeyedCollectionLookup(node, bindings);
     if (mapLookup === true) return;
     if (mapLookup === undefined) {
       context.accumulator.pendingNetworkCalls.push({ node, name });
@@ -840,7 +844,7 @@ export const finishPartialNetworkEndpoints = (
   for (const { node, name } of context.accumulator.pendingNetworkCalls) {
     const authority = networkRequestAuthority(node, bindings, context);
     if (authority === undefined) {
-      if (!isIntrinsicMapLookup(node, bindings, index))
+      if (!isIntrinsicKeyedCollectionLookup(node, bindings, index))
         inspectLiteralEndpointCall(node, name, context);
       continue;
     }
@@ -974,7 +978,7 @@ const urlTextPieces = (input: t.Node): UrlTextPiece[] => {
 };
 
 /** A literal that ends inside a URL authority, before any `@`. */
-const OPEN_AUTHORITY = /^(?:[a-z][a-z\d+.-]*:)?\/\/[^/?#\\@]*$/iu;
+const OPEN_AUTHORITY = /^((?:[a-z][a-z\d+.-]*:)?\/\/|[/\\]{2,})[^/?#\\@]*$/iu;
 
 /**
  * A literal that ends inside a URL authority, such as `"https://user:"`,
@@ -1012,8 +1016,8 @@ const removeSplitUserinfo = (
       open = undefined;
     }
     const current = redacted.get(piece!)!;
-    if (OPEN_AUTHORITY.test(current))
-      open = { index, from: current.indexOf("//") + "//".length };
+    const prefix = OPEN_AUTHORITY.exec(current)?.[1];
+    if (prefix !== undefined) open = { index, from: prefix.length };
   }
 };
 
@@ -1391,35 +1395,36 @@ export const addReference = (
 export const addEndpoint = (
   context: FindingContext,
   input: EndpointInput,
-): void =>
+): void => {
+  const sanitized =
+    input.resolution === "partial"
+      ? input.value
+      : sanitizeEndpointCandidate(input.value);
+  const value = sanitized ?? REDACTED_ENDPOINT_VALUE;
+  const resolution = sanitized === null ? "partial" : input.resolution;
   addLocatedFinding(context, {
     collection: context.accumulator.endpoints,
     key:
       input.sdkProfile === undefined
-        ? `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`
+        ? `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${resolution ?? "exact"}\0${value}`
         : `endpoint\0sdk\0${JSON.stringify([
             input.sdkProfile,
             input.method ?? null,
-            input.resolution ?? null,
+            resolution ?? null,
             input.mechanism,
-            input.value,
+            value,
             input.argumentKeys ?? [],
             input.bindingEvidence ?? null,
           ])}`,
     node: input.node,
     value: {
       kind: input.kind,
-      value:
-        input.resolution === "partial"
-          ? input.value
-          : sanitizeEndpointCandidate(input.value),
+      value,
       mechanism: input.mechanism,
       ...(input.interpretation === undefined
         ? {}
         : { interpretation: input.interpretation }),
-      ...(input.resolution === undefined
-        ? {}
-        : { resolution: input.resolution }),
+      ...(resolution === undefined ? {} : { resolution }),
       ...(input.method === undefined ? {} : { method: input.method }),
       ...(input.sdkProfile === undefined
         ? {}
@@ -1437,6 +1442,7 @@ export const addEndpoint = (
       location: range(input.node),
     },
   });
+};
 
 export const addSourceMapDirectives = (
   source: string,

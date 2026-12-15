@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "./hexLiteral.js";
 import { nulTerminatedPrintableAscii } from "./printableAscii.js";
 import type {
   PsxExeEntryMetadata,
@@ -47,8 +48,6 @@ const REGIONS: ReadonlyMap<
   ["Sony Computer Entertainment Inc. for Japan area", "japan"],
   ["Sony Computer Entertainment Inc. for Europe area", "europe"],
 ]);
-
-const hex = (value: number): string => `0x${value.toString(16)}`;
 
 /** Whether the prefix starts with the eight magic bytes. */
 export const hasPsxExeMagic = (prefix: Uint8Array): boolean =>

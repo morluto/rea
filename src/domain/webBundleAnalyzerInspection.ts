@@ -24,7 +24,7 @@ import {
 } from "./javascript/javascriptSemanticTraversal.js";
 import { indexJavaScriptBindingsWithReceiversSteps } from "./javascript/javascriptSemanticAnalysis.js";
 import type { JavaScriptOpenReceiverFact } from "./javascript/javascriptSemanticReceiverFacts.js";
-import { isIntrinsicMapLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
+import { isIntrinsicKeyedCollectionLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
 import { isUnmodifiedGlobalReference } from "./javascript/javascriptSemanticGlobalReference.js";
 import {
   stringValue,
@@ -46,7 +46,7 @@ import {
   resolveSpecifier,
   isUrlLikeModuleSpecifier,
 } from "./webBundleAnalyzerAst.js";
-import { createJavaScriptClientSdkScan } from "./javascript/javascriptClientSdkEndpoints.js";
+import { createJavaScriptClientSdkScan } from "./javascript/javascriptClientSdkScan.js";
 import { createJavaScriptRpcScan } from "./javascript/javascriptRpcEndpoints.js";
 import { semanticStaticModuleSource } from "./javascript/javascriptModuleDeclaration.js";
 import { addFindingOnce } from "./javascript/javascriptStaticAnalysisFindings.js";
@@ -103,13 +103,15 @@ export const analyzeScript = (
   const isMapLookup = (
     node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   ): boolean => {
-    const proof = isIntrinsicMapLookup(node, index.bindings);
+    const proof = isIntrinsicKeyedCollectionLookup(node, index.bindings);
     if (proof !== undefined) return proof;
     if (!mutationFactsIndexed) {
       completeSemanticSteps(index.indexMemberMutationFactsSteps());
       mutationFactsIndexed = true;
     }
-    return isIntrinsicMapLookup(node, index.bindings, index) === true;
+    return (
+      isIntrinsicKeyedCollectionLookup(node, index.bindings, index) === true
+    );
   };
   const isXhrRequest = createXhrOpenRequestQuery(index);
   const rpc = createJavaScriptRpcScan(
@@ -149,6 +151,15 @@ export const analyzeScript = (
       endpoint.resolution === "partial"
         ? endpoint.value
         : sanitizeEndpointCandidate(endpoint.value);
+    if (value === null) {
+      addUnresolvedEndpoint(
+        script,
+        accumulator,
+        endpoint.mechanism,
+        endpoint.node,
+      );
+      continue;
+    }
     const key = compositeKey([
       "sdk-finding",
       script.script_key,
@@ -395,6 +406,7 @@ const addEndpointCandidate = (
   accumulator: AnalysisAccumulator,
 ): void => {
   const value = sanitizeEndpointCandidate(rawValue);
+  if (value === null) return;
   const detector = `call:${name}:unverified-network-receiver`;
   const key = compositeKey([
     "endpoint-candidate",
@@ -441,6 +453,15 @@ const addProvenRequestEndpoint = (
     });
     return;
   }
+  addUnresolvedEndpoint(script, accumulator, mechanism, node);
+};
+
+const addUnresolvedEndpoint = (
+  script: IncludedScript,
+  accumulator: AnalysisAccumulator,
+  mechanism: string,
+  node: t.Node,
+): void => {
   const site = location(script.script_key, node);
   addFindingOnce(
     accumulator,
@@ -470,6 +491,11 @@ const addFinding = (
   },
 ): void => {
   const value = sanitizeEndpointCandidate(rawValue);
+  if (value === null) {
+    if (collection === "endpoints")
+      addUnresolvedEndpoint(script, accumulator, mechanism, node);
+    return;
+  }
   const key = `finding\0${mechanism}\0${script.script_key}\0${value}`;
   addFindingOnce(accumulator, key, () =>
     accumulator[collection].push({

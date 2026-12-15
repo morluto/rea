@@ -210,6 +210,7 @@ export abstract class BinarySessionRecords {
         this.activeAnalysisBinding()?.target,
       ),
       this.fileResources,
+      { operation: "close_binary" },
     );
   }
 
