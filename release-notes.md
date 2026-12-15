@@ -172,6 +172,7 @@
 * **android:** advertise portable DEX descriptor patterns ([#15392](https://github.com/morluto/rea/issues/15392)) ([1c00958](https://github.com/morluto/rea/commit/1c00958431c4b3d691e2607890473acabe12cbb3))
 * **android:** declare Android mapping and JNI fixed allowances ([#15183](https://github.com/morluto/rea/issues/15183)) ([31cec30](https://github.com/morluto/rea/commit/31cec30f51fb59b28a1849a67d09ab79b1c40094))
 * **android:** disable JVM perf data for JADX Java launches ([#3772](https://github.com/morluto/rea/issues/3772)) ([ad44193](https://github.com/morluto/rea/commit/ad441936092ed05e3e8e8290e74f96ddccbc6d20))
+* **android:** request complete reference evidence in the real verifier ([#19547](https://github.com/morluto/rea/issues/19547)) ([efa748c](https://github.com/morluto/rea/commit/efa748c33595470601ba723f5ad71c83b2a0380e))
 * **api-contract:** report structured retained-facts allowance ([#15256](https://github.com/morluto/rea/issues/15256)) ([3f62602](https://github.com/morluto/rea/commit/3f6260249cdba6e665264308e48bc9d5daaeb049))
 * **apk:** skip cancelled signature scans during queue handoff ([#19461](https://github.com/morluto/rea/issues/19461)) ([eaab0df](https://github.com/morluto/rea/commit/eaab0dfe3e9b67adb57d60d47eb79bd9da6695ba))
 * **apktool:** name apktool.yml when an Apktool 3 string escape is invalid ([#15530](https://github.com/morluto/rea/issues/15530)) ([8e4e067](https://github.com/morluto/rea/commit/8e4e06704fa4c66045b38f02f088a9c799e7cec9))
@@ -2747,6 +2748,7 @@
 * correct which artifact format registrations are enforced ([#19021](https://github.com/morluto/rea/issues/19021)) ([790b1bb](https://github.com/morluto/rea/commit/790b1bb15ea75a23e0c143e4db31bf3878072f6d))
 * **development:** add an artifact format guide and contributor skill ([#16506](https://github.com/morluto/rea/issues/16506)) ([cbf9e00](https://github.com/morluto/rea/commit/cbf9e0000be1213b339fbc69f51187cbb2601cb6))
 * **dsh:** document token-limit recovery after setup ([#19395](https://github.com/morluto/rea/issues/19395)) ([ed1033a](https://github.com/morluto/rea/commit/ed1033a2d6f8626e2f82f1dfd9b7ff01282c846d))
+* explain host compatibility and prerequisites by OS and architecture ([#19548](https://github.com/morluto/rea/issues/19548)) ([35baeec](https://github.com/morluto/rea/commit/35baeec040dc7a0a175884efdc30076a369853b9))
 * **firmware:** document inspect_firmware_mmio ([f06019c](https://github.com/morluto/rea/commit/f06019cf097e546bace17320f6c7f3883964dccc))
 * **firmware:** list the filters each firmware-mmio collection accepts ([baafd35](https://github.com/morluto/rea/commit/baafd3535d82bb76079661fe31c25a6f31176b08))
 * **ghidra-dos:** note overlay and disk-image coverage boundary ([#19332](https://github.com/morluto/rea/issues/19332)) ([8c3ef10](https://github.com/morluto/rea/commit/8c3ef10bfe5e847818ac017f02c45dc3536bf6c2))
@@ -3822,6 +3824,7 @@
 
 * bound the reverse-tools mutation preflight heap ([844e89f](https://github.com/morluto/rea/commit/844e89f119117f89fcd132feae3e498714118341))
 * **deps:** update Node and Go setup actions ([#16908](https://github.com/morluto/rea/issues/16908)) ([2f8f484](https://github.com/morluto/rea/commit/2f8f484a7c1ccb7e1418b6fe03e0a33acb19885b))
+* **ghidra:** verify real CLI and MCP analysis on Linux arm64 on demand ([#19545](https://github.com/morluto/rea/issues/19545)) ([b10101a](https://github.com/morluto/rea/commit/b10101abf032478f84fd66ba703b8e3afd8c6365))
 * **hooks:** check the advertised-schema summary before pushing source changes ([#15428](https://github.com/morluto/rea/issues/15428)) ([866ff01](https://github.com/morluto/rea/commit/866ff0104f26dbed9c2efad3b3428ced7a33f3c9))
 * report progress from fast built test shards ([#14685](https://github.com/morluto/rea/issues/14685)) ([68a7e55](https://github.com/morluto/rea/commit/68a7e551277c9d5a6e014c4698880de847e95d9e))
 * run native host checks for process ownership changes ([#19445](https://github.com/morluto/rea/issues/19445)) ([8484551](https://github.com/morluto/rea/commit/8484551fbb1d00cafe77460425f727d003ccb4d3))
