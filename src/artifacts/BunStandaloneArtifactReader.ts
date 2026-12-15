@@ -1,3 +1,4 @@
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import {
   DEFAULT_BUN_READER_LIMITS,
   type BunReaderLimits,
@@ -95,21 +96,21 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<BunStandaloneMetadata, ArtifactEntry>> {
     const source = await this.verifyCarrier(signal);
+    const input = artifactFileByteSource(
+      source.handle,
+      source.initial.size,
+      signal,
+    );
     const probe =
       this.#admission?.probe ??
-      (await probeBunStandaloneGraph(
-        source.handle,
-        source.initial.size,
-        signal,
-        this.limits,
-      ));
+      (await probeBunStandaloneGraph(input, signal, this.limits));
     if (probe.status === "absent")
       throw bunFormatFailure("no Bun section or trailer");
     if (probe.failure !== undefined) throw probe.failure;
     if (probe.claim === undefined)
       throw bunFormatFailure("graph claim was not admitted");
     const located = await loadBunStandaloneGraph(
-      source.handle,
+      input,
       probe.claim,
       signal,
       this.limits,
