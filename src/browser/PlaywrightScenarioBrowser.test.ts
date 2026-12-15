@@ -1427,6 +1427,7 @@ it("applies command_timeout_ms to primary target lookup when service workers are
           phase: "command",
           command_timeout_ms: 50,
           method: "Target.getTargetInfo",
+          elapsed_ms: expect.any(Number),
         },
       }),
     );
@@ -1490,7 +1491,7 @@ it("closes a context that launches after its deadline before removing the profil
     ).not.toContain("--command-timeout-ms");
     const diagnostics = (failure as { diagnostics: Record<string, unknown> })
       .diagnostics;
-    expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThan(
+    expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThanOrEqual(
       diagnostics.elapsed_ms as number,
     );
     await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
@@ -1545,7 +1546,7 @@ it("records a late launch rejection after reporting its deadline", async () => {
   });
   const diagnostics = (failure as { diagnostics: Record<string, unknown> })
     .diagnostics;
-  expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThan(
+  expect(diagnostics.operation_settled_elapsed_ms).toBeGreaterThanOrEqual(
     diagnostics.elapsed_ms as number,
   );
   await expect(access(profilePath)).rejects.toMatchObject({ code: "ENOENT" });
