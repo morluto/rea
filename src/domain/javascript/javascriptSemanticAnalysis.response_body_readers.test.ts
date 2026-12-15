@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 
-import { responseReaderFacts } from "./javascriptSemanticResponseConsumers.fixture.js";
+import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import {
+  responseConsumers,
+  responseReaderFacts,
+} from "./javascriptSemanticResponseConsumers.fixture.js";
 
 /**
  * Only `fetch` resolves to a `Response`, and only once its promise settles.
@@ -35,11 +39,13 @@ it.each([
 it.each(["text", "arrayBuffer"] as const)(
   "keeps a replaced %s response reader uncertain",
   (method) => {
-    const result = analyzeJavaScriptSemantics(`async function f(replacement) {
+    const result = responseConsumers(
+      analyzeJavaScriptSemantics(`async function f(replacement) {
       const res = await fetch("https://api.test/x");
       res.${method} = replacement;
       return res.${method}();
-    }`).requestOperations.filter(({ kind }) => kind === "response-consumer");
+    }`),
+    );
     expect(result).toMatchObject([
       { method, endpoint: null, resolution: "partial" },
     ]);
@@ -99,12 +105,13 @@ it.each([
   ],
   ["indirect global eval", '(0, eval)("Response.prototype.json = () => 1");'],
 ] as const)("keeps a response consumer uncertain after %s", (_name, effect) => {
-  const result =
+  const result = responseConsumers(
     analyzeJavaScriptSemantics(`async function f(flag, key, replacement) {
     const res = await fetch("https://api.test/x");
     ${effect}
     return res.json();
-  }`).requestOperations.filter(({ kind }) => kind === "response-consumer");
+  }`),
+  );
   expect(result).toMatchObject([
     { method: "json", endpoint: null, resolution: "partial" },
   ]);
@@ -128,7 +135,7 @@ it.each([
   "keeps a response consumer complete with %s",
   (_name, before, after) => {
     expect(
-      consumersFor(`async function f(replacement) {
+      responseReaderFacts(`async function f(replacement) {
     const res = await fetch("https://api.test/x");
     ${before}
     ${after}
@@ -266,7 +273,7 @@ it.each([
 ] as const)(
   "tracks captured Response identity for $label",
   ({ source, endpoint, resolution }) => {
-    expect(consumersFor(source)).toEqual([
+    expect(responseReaderFacts(source)).toEqual([
       { method: "json", endpoint, resolution },
     ]);
   },
@@ -274,7 +281,7 @@ it.each([
 
 it("keeps a response consumer before a later global eval", () => {
   expect(
-    consumersFor(`const res = await fetch("https://api.test/x");
+    responseReaderFacts(`const res = await fetch("https://api.test/x");
     res.json();
     (0, eval)("Response.prototype.json = () => 1");`),
   ).toEqual([
@@ -284,7 +291,7 @@ it("keeps a response consumer before a later global eval", () => {
 
 it("does not attribute an old receiver's method write to a later fetch", () => {
   expect(
-    consumersFor(`async function f(res) {
+    responseReaderFacts(`async function f(res) {
     res.json = () => 0;
     res = await fetch("https://api.test/new");
     return res.json();
@@ -300,7 +307,7 @@ it("does not attribute an old receiver's method write to a later fetch", () => {
 
 it("does not attribute a captured old receiver's later write to a new fetch", () => {
   expect(
-    consumersFor(`async function f(res) {
+    responseReaderFacts(`async function f(res) {
     const old = res;
     res = await fetch("https://api.test/new");
     old.json = () => 0;
@@ -326,7 +333,7 @@ it.each([
   ],
 ] as const)("retains uncertainty after %s", (_name, effect) => {
   expect(
-    consumersFor(`async function f(res, flag) {
+    responseReaderFacts(`async function f(res, flag) {
     ${effect}
     return res.json();
   }`),
@@ -334,7 +341,7 @@ it.each([
 });
 
 it("does not retain an endpoint when the fetch assignment is conditional", () => {
-  const [consumer] = consumersFor(`async function f(res, flag) {
+  const [consumer] = responseReaderFacts(`async function f(res, flag) {
     if (flag) res = await fetch("https://api.test/new");
     return res.json();
   }`);
@@ -342,7 +349,7 @@ it("does not retain an endpoint when the fetch assignment is conditional", () =>
 });
 
 it("retains uncertainty across repeated response readers in a function", () => {
-  const consumers = consumersFor(`async function f() {
+  const consumers = responseReaderFacts(`async function f() {
     const res = await fetch("https://api.test/new");
     await res.text();
     await res.json();
