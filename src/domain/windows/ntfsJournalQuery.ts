@@ -6,6 +6,7 @@ import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { parameterBudgetLimit } from "../parameterBudget.js";
 
 export const NTFS_JOURNAL_OPERATION = "inspect_ntfs_journal" as const;
 export const NTFS_JOURNAL_PROVIDER = {
@@ -28,14 +29,12 @@ export const NTFS_JOURNAL_FILE_BYTES = {
 /** The per-call control that stopped an acquisition read. */
 export const ntfsJournalFileBytesLimit = (
   effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "max_file_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  ...NTFS_JOURNAL_FILE_BYTES,
-  applies_at: "next_call",
-});
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
+    "max_file_bytes",
+    { ...NTFS_JOURNAL_FILE_BYTES, unit: "bytes" },
+    effectiveValue,
+  );
 const offset = z.int().nonnegative();
 export const ntfsJournalRowLimitSchema = z
   .int()

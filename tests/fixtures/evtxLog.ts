@@ -9,6 +9,15 @@ const RECORDS_PER_CHUNK = Math.floor(
   (CHUNK_BYTES - CHUNK_HEADER_BYTES) / RECORD_BYTES,
 );
 
+/** Fixture header checksum, excluding bytes 0x78 through 0x7f. */
+export const evtxChunkChecksum = (bytes: Buffer): number =>
+  crc32(
+    Buffer.concat([
+      bytes.subarray(0, 0x78),
+      bytes.subarray(0x80, CHUNK_HEADER_BYTES),
+    ]),
+  );
+
 /**
  * An EVTX 3.2 file shaped like a `wevtutil epl` export: a 4 KiB header block,
  * signed chunks holding records 1..`records` in file order, then any spare
@@ -35,15 +44,7 @@ export const evtxLog = (
       cursor += RECORD_BYTES;
     }
     chunk.writeUInt32LE(cursor, 0x30);
-    chunk.writeUInt32LE(
-      crc32(
-        Buffer.concat([
-          chunk.subarray(0, 0x78),
-          chunk.subarray(0x80, CHUNK_HEADER_BYTES),
-        ]),
-      ),
-      0x7c,
-    );
+    chunk.writeUInt32LE(evtxChunkChecksum(chunk), 0x7c);
     chunks.push(chunk);
   }
   const header = Buffer.alloc(HEADER_BLOCK_BYTES);

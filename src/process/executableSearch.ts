@@ -172,7 +172,7 @@ const windowsPathEntries = (value: string): readonly string[] => {
 /** Image extensions Windows starts directly; anything else needs a host such as cmd.exe. */
 const WINDOWS_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([".com", ".exe"]);
 
-/** Batch launchers cmd.exe starts; these count as an explicit extension, and allowBatch admits only them. */
+/** Launchers cmd.exe starts; a dot before these names an explicit extension. */
 const WINDOWS_BATCH_EXTENSIONS: ReadonlySet<string> = new Set([".bat", ".cmd"]);
 
 /** A PATHEXT entry that is not a filename extension, so the search is unknown. */
@@ -233,11 +233,11 @@ export const windowsPathCandidates = (
       );
   if (invalid !== undefined)
     return err({ kind: "invalid_extension", extension: invalid });
-  const runnable = (extension: string) => {
-    const normalized = extension.toLowerCase();
+  const runnable = (extension: string): boolean => {
+    const lower = extension.toLowerCase();
     return (
-      WINDOWS_IMAGE_EXTENSIONS.has(normalized) ||
-      (search.allowBatch === true && WINDOWS_BATCH_EXTENSIONS.has(normalized))
+      WINDOWS_IMAGE_EXTENSIONS.has(lower) ||
+      (search.allowBatch === true && WINDOWS_BATCH_EXTENSIONS.has(lower))
     );
   };
   const spelled = (command: string): string[] => {

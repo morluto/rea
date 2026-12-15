@@ -1,7 +1,11 @@
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { buffer, text } from "node:stream/consumers";
+import { Worker } from "node:worker_threads";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -9,8 +13,8 @@ import {
   encodeUnityLzmaWithEndMarker,
   type UnityFsMember,
 } from "../../tests/fixtures/unityfs.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
-import type { ArtifactEntry } from "../resources/ArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 
 const withReader = async <T>(
@@ -32,6 +36,20 @@ const members: readonly UnityFsMember[] = [
   { path: "main.resS", data: "resource bytes" },
   { path: "empty.sharedAssets", data: "" },
 ];
+
+const expectLzmaMemberContents = (bytes: Buffer) =>
+  withReader(bytes, async (reader) => {
+    const entries = await collectEntries(reader);
+    expect(entries).toHaveLength(members.length);
+    for (const [index, entry] of entries.entries()) {
+      const stream = await reader.open(entry);
+      expect(await text(stream)).toBe(
+        typeof members[index]!.data === "string"
+          ? members[index]!.data
+          : members[index]!.data.toString("utf8"),
+      );
+    }
+  });
 
 describe("UnityFsArtifactReader", () => {
   it("preserves a directory node as a directory rather than declaring encryption", async () => {
@@ -202,12 +220,7 @@ describe("UnityFS unavailable and malformed directories", () => {
     await withReader(
       buildUnityFs(members, { flags: 0x1400 | 0x43 }),
       async (reader) => {
-        const coverage: unknown[] = [];
-        const entries: ArtifactEntry[] = [];
-        for await (const entry of reader.entries(undefined, {
-          onCoverage: (value) => coverage.push(value),
-        }))
-          entries.push(entry);
+        const { entries, coverage } = await collectEntriesWithCoverage(reader);
         expect(entries).toEqual([]);
         expect(reader.formatMetadata()).toMatchObject({
           directory_status: "encrypted",
@@ -235,41 +248,17 @@ describe("UnityFS unavailable and malformed directories", () => {
   });
 
   it("decodes an LZMA-compressed member block", async () => {
-    await withReader(
+    await expectLzmaMemberContents(
       buildUnityFs(members, { blockCompression: 1 }),
-      async (reader) => {
-        const entries = await collectEntries(reader);
-        expect(entries).toHaveLength(members.length);
-        for (const [index, entry] of entries.entries()) {
-          const stream = await reader.open(entry);
-          expect(await text(stream)).toBe(
-            typeof members[index]!.data === "string"
-              ? members[index]!.data
-              : members[index]!.data.toString("utf8"),
-          );
-        }
-      },
     );
   });
 
   it("decodes an LZMA member block that includes an end marker", async () => {
-    await withReader(
+    await expectLzmaMemberContents(
       buildUnityFs(members, {
         blockCompression: 1,
         encodeBlock: encodeUnityLzmaWithEndMarker,
       }),
-      async (reader) => {
-        const entries = await collectEntries(reader);
-        expect(entries).toHaveLength(members.length);
-        for (const [index, entry] of entries.entries()) {
-          const stream = await reader.open(entry);
-          expect(await text(stream)).toBe(
-            typeof members[index]!.data === "string"
-              ? members[index]!.data
-              : members[index]!.data.toString("utf8"),
-          );
-        }
-      },
     );
   });
 
@@ -293,12 +282,7 @@ describe("UnityFS unavailable and malformed directories", () => {
     await withReader(
       buildUnityFs(members, { blocksInfoCompression: 4 }),
       async (reader) => {
-        const entries: ArtifactEntry[] = [];
-        const coverage: unknown[] = [];
-        for await (const entry of reader.entries(undefined, {
-          onCoverage: (value) => coverage.push(value),
-        }))
-          entries.push(entry);
+        const { entries, coverage } = await collectEntriesWithCoverage(reader);
         expect(entries).toEqual([]);
         expect(reader.formatMetadata()).toMatchObject({
           directory_status: "unsupported-compression",
@@ -371,5 +355,70 @@ describe("UnityFsArtifactReader member streams", () => {
         reader.open({ ...entry, adapterKey: "unityfs-entry:99" }),
       ).rejects.toMatchObject({ reason: "integrity" });
     });
+  });
+
+  it("rejects a member cancelled during LZMA worker termination without caching it, then caches a fresh read", async () => {
+    const expected = Buffer.from(
+      "unityfs lzma finalization payload ".repeat(16),
+    );
+    const bundle = buildUnityFs([{ path: "lzma-member.bin", data: expected }], {
+      blockCompression: 1,
+    });
+    let workersStarted = 0;
+    let workerTerminations = 0;
+    const terminationGate = phaseGate();
+    const on = Worker.prototype.on;
+    const onSpy = vi.spyOn(Worker.prototype, "on").mockImplementation(function (
+      this: Worker,
+      event: string | symbol,
+      listener: (...args: unknown[]) => void,
+    ) {
+      if (event === "message") workersStarted += 1;
+      return on.call(this, event, listener);
+    });
+    const terminate = Worker.prototype.terminate;
+    const terminateSpy = vi
+      .spyOn(Worker.prototype, "terminate")
+      .mockImplementation(async function (this: Worker) {
+        workerTerminations += 1;
+        if (workerTerminations === 1) await terminationGate.hold();
+        return await terminate.call(this);
+      });
+
+    try {
+      await withReader(bundle, async (reader) => {
+        const [entry] = await collectEntries(reader);
+        if (entry === undefined) throw new Error("expected one entry");
+
+        const controller = new AbortController();
+        const reason = new Error("abort during worker termination");
+        const firstRead = buffer(await reader.open(entry, controller.signal));
+        try {
+          await terminationGate.reached(firstRead, "LZMA worker termination");
+          controller.abort(reason);
+        } finally {
+          terminationGate.release();
+        }
+
+        await expect(firstRead).rejects.toMatchObject({
+          reason: "cancelled",
+          cause: reason,
+        });
+        expect(workersStarted).toBe(1);
+        expect(workerTerminations).toBe(1);
+
+        const secondBytes = await buffer(await reader.open(entry));
+        expect(secondBytes.equals(expected)).toBe(true);
+        expect(workersStarted).toBe(2);
+
+        const thirdBytes = await buffer(await reader.open(entry));
+        expect(thirdBytes.equals(expected)).toBe(true);
+        expect(workersStarted).toBe(2);
+      });
+    } finally {
+      terminationGate.release();
+      terminateSpy.mockRestore();
+      onSpy.mockRestore();
+    }
   });
 });

@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import {
   succeeded,
   ownMember,
@@ -9,7 +10,6 @@ import {
   type JsonObject,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import type {
@@ -63,11 +63,6 @@ export class OmittedFields {
     return view.shape === "item" || view.shape === "list"
       ? relaxed(view, this.#omitted.get(view.type))
       : view;
-  }
-
-  /** The views with the fields reads showed omitted no longer required. */
-  views(views: readonly StateView[]): StateView[] {
-    return views.map((view) => this.view(view));
   }
 
   #note(type: string, field: string): void {

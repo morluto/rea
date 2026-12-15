@@ -3,7 +3,7 @@ import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { createInspectionResources } from "../../fixtures/inspectionResources.js";
+import { createTestArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import {
   chmod,
@@ -33,18 +33,13 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 
-const inspectionOwner = () => {
-  const resources = createInspectionResources();
-  onTestFinished(() => resources.close());
-  return resources.owner;
-};
 const inspectJadxAvailability = (
   environment: Parameters<typeof inspectAvailability>[0],
   signal?: AbortSignal,
 ) =>
   inspectAvailability(environment, {
     host: HOST_PLATFORM,
-    resourceOwner: inspectionOwner(),
+    resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
     signal,
   });
 
@@ -60,7 +55,7 @@ const resolveConfiguration = async (
     HOST_PLATFORM,
   );
   await validateJadxConfiguration(configuration, environment, operation, {
-    resourceOwner: inspectionOwner(),
+    resourceOwner: createTestArtifactResourceScope().forCloseOwners(),
   });
   return configuration;
 };

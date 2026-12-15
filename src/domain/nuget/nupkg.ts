@@ -4,7 +4,7 @@ import {
 } from "../parameterBudget.js";
 import { z } from "zod";
 
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
 
@@ -49,8 +49,7 @@ export type NugetNupkgBudget = keyof typeof NUGET_NUPKG_BUDGETS;
 export const nugetNupkgBudgetLimit =
   parameterBudgetLimitFor<NugetNupkgBudget>(NUGET_NUPKG_BUDGETS);
 
-/** Path-derived NuGet folder roles; restore-time asset selection is not observed. */
-export const NUGET_NUPKG_ENTRY_ROLES = [
+const NUGET_NUPKG_FOLDER_ROLES = [
   "lib",
   "ref",
   "runtimes",
@@ -62,6 +61,11 @@ export const NUGET_NUPKG_ENTRY_ROLES = [
   "content",
   "contentFiles",
   "tools",
+] as const;
+
+/** Path-derived NuGet folder roles; restore-time asset selection is not observed. */
+export const NUGET_NUPKG_ENTRY_ROLES = [
+  ...NUGET_NUPKG_FOLDER_ROLES,
   "nuspec",
   "opc",
   "unknown",
@@ -69,19 +73,9 @@ export const NUGET_NUPKG_ENTRY_ROLES = [
 export type NugetNupkgEntryRole = (typeof NUGET_NUPKG_ENTRY_ROLES)[number];
 
 // A Map so arbitrary payload folder names never resolve inherited properties.
-const FOLDER_ROLES: ReadonlyMap<string, NugetNupkgEntryRole> = new Map([
-  ["lib", "lib"],
-  ["ref", "ref"],
-  ["runtimes", "runtimes"],
-  ["native", "native"],
-  ["analyzers", "analyzers"],
-  ["buildtransitive", "buildTransitive"],
-  ["buildmultitargeting", "buildMultiTargeting"],
-  ["build", "build"],
-  ["contentfiles", "contentFiles"],
-  ["content", "content"],
-  ["tools", "tools"],
-]);
+const FOLDER_ROLES: ReadonlyMap<string, NugetNupkgEntryRole> = new Map(
+  NUGET_NUPKG_FOLDER_ROLES.map((role) => [role.toLowerCase(), role] as const),
+);
 
 /** Logical ZIP path with unified separators and without a leading `./`. */
 export const nugetNupkgLogicalPath = (name: string): string =>
@@ -101,10 +95,10 @@ export const nugetNupkgEntryRole = (name: string): NugetNupkgEntryRole => {
     lower.endsWith(".rels")
   )
     return "opc";
-  if (lower.endsWith(".nuspec")) return "nuspec";
   const slash = lower.indexOf("/");
-  const head = slash === -1 ? lower : lower.slice(0, slash);
-  return FOLDER_ROLES.get(head) ?? "unknown";
+  // NuGet reads only a root .nuspec as the manifest (PackageHelper.IsManifest).
+  if (slash === -1) return lower.endsWith(".nuspec") ? "nuspec" : "unknown";
+  return FOLDER_ROLES.get(lower.slice(0, slash)) ?? "unknown";
 };
 
 /** Complete bounded inspection of one NuGet .nupkg ZIP. */
@@ -134,7 +128,6 @@ const dependencySchema = z.strictObject({
   version: nullableText,
   include: nullableText,
   exclude: nullableText,
-  development_dependency: z.boolean().nullable(),
 });
 
 const dependencyGroupSchema = z.strictObject({
@@ -155,17 +148,14 @@ const contentSchema = z.strictObject({
 
 /** Observed .nupkg identity, dependency groups, and ZIP inventory; unknowns stay null. */
 export const nugetNupkgSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   identity: z
     .strictObject({
       id: nullableText,
       version: nullableText,
       authors: nullableText,
       description: nullableText,
+      development_dependency: z.boolean().nullable(),
     })
     .nullable(),
   license: z

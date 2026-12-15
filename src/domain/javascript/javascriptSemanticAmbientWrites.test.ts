@@ -194,24 +194,28 @@ new Worker(new URL("./worker.js", import.meta.url));`;
   expect(worker?.specifier).toBe(specifier);
 });
 
-it("retains getter-derived ambient escapes once per invoked read site", () => {
-  const source = `const box={loader:require,get trigger(){this.loader.resolve=this.loader;return 0}};
+it("retains projected ambient writes and escapes at their getter read sites", () => {
+  const source = `const box={loader:require,get trigger(){this.loader.resolve=this.loader},get expose(){observe(this.loader)}};
 box.trigger;
-box.trigger;`;
+box.trigger;
+box.expose;`;
   const parsed = parseJavaScriptSource(source);
   if (parsed === null) throw new Error("Expected getter fixture");
   const index = indexFixtureReceivers(parsed.program);
   completeSemanticSteps(index.indexMemberMutationFactsSteps());
-  const effects = index.bindings.ambientEscapeEffects.filter(
-    ({ path }) =>
-      JSON.stringify(path) === JSON.stringify(["global", "require", null]),
-  );
-  expect(
-    effects.map(({ node }) =>
-      node === undefined ? null : source.slice(node.start ?? 0, node.end ?? 0),
-    ),
-  ).toEqual(["box.trigger", "box.trigger"]);
-  expect(effects[0]?.node).not.toBe(effects[1]?.node);
+  const loaderEffects = (effects: typeof index.bindings.ambientWriteEffects) =>
+    effects
+      .filter(({ path }) => path[0] === "global" && path[1] === "require")
+      .map(({ path, node }) => [path.slice(2), node?.start]);
+  expect(loaderEffects(index.bindings.ambientWriteEffects)).toEqual([
+    [["resolve"], source.indexOf("box.trigger")],
+    [["resolve"], source.lastIndexOf("box.trigger")],
+  ]);
+  expect(loaderEffects(index.bindings.ambientEscapeEffects)).toEqual([
+    [[null], source.indexOf("box.trigger")],
+    [[null], source.lastIndexOf("box.trigger")],
+    [[null], source.indexOf("box.expose")],
+  ]);
 });
 
 const globalFetchWriteSites = (body: string): string[] => {
@@ -731,6 +735,12 @@ it.each([
   expectAmbientEffectPaths,
 );
 
+const globalEscapeOnly = (source: string) => ({
+  source,
+  writes: [],
+  escapes: [["global", null]],
+});
+
 it.each([
   { source: "(function(g){})(this);", writes: [], escapes: [] },
   { source: "(function(){})(this);", writes: [], escapes: [] },
@@ -759,37 +769,13 @@ it.each([
     writes: [],
     escapes: [],
   },
-  {
-    source: "(function(g){patch(g)})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(g){arguments[0].x=1})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(g){})(...[this]);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function({x}){})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(g=d){})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(...r){})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  { source: "unknown(this);", writes: [], escapes: [["global", null]] },
+  globalEscapeOnly("(function(g){patch(g)})(this);"),
+  globalEscapeOnly("(function(g){arguments[0].x=1})(this);"),
+  globalEscapeOnly("(function(g){})(...[this]);"),
+  globalEscapeOnly("(function({x}){})(this);"),
+  globalEscapeOnly("(function(g=d){})(this);"),
+  globalEscapeOnly("(function(...r){})(this);"),
+  globalEscapeOnly("unknown(this);"),
   {
     source: "(function(g){g.x=1})(globalThis);",
     writes: [["global", "x"]],
@@ -800,16 +786,8 @@ it.each([
     writes: [["commonjs-module", "exports"]],
     escapes: [],
   },
-  {
-    source: "(function(g){patch(g)})(window);",
-    writes: [],
-    escapes: [["global", null]],
-  },
-  {
-    source: "(function(g){throw g})(this);",
-    writes: [],
-    escapes: [["global", null]],
-  },
+  globalEscapeOnly("(function(g){patch(g)})(window);"),
+  globalEscapeOnly("(function(g){throw g})(this);"),
 ])(
   "tracks arguments of directly invoked functions through parameters: $source",
   expectAmbientEffectPaths,
@@ -823,11 +801,7 @@ it.each([
     "{ throw this; }",
     "try { throw this; } finally {}",
     "try {} catch { throw this; }",
-  ].map((source) => ({
-    source,
-    writes: [],
-    escapes: [["global", null]],
-  })),
+  ].map(globalEscapeOnly),
   { source: "try { throw this; } catch {}", writes: [], escapes: [] },
 ])(
   "escapes values thrown uncaught at the top level: $source",

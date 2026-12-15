@@ -20,6 +20,7 @@ import {
 } from "./managedMetadataLayout.js";
 import {
   metadataRowCursor,
+  type MetadataRowCursor,
   readManagedCompressedUnsigned,
   decodeMetadataCodedIndex,
   type ManagedCodedIndex,
@@ -110,6 +111,9 @@ export const readModule = (
     : { ...facts, name };
 };
 
+const readAssemblyVersion = (row: MetadataRowCursor) =>
+  [row.u16(), row.u16(), row.u16(), row.u16()].join(".");
+
 export const readAssembly = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -118,9 +122,7 @@ export const readAssembly = (
   if (table === undefined || table.rowCount === 0) return null;
   const cursor = metadataRowCursor(bytes, layout, 32, 1);
   const hashAlgorithm = cursor.u32();
-  const version = [cursor.u16(), cursor.u16(), cursor.u16(), cursor.u16()].join(
-    ".",
-  );
+  const version = readAssemblyVersion(cursor);
   const flags = cursor.u32();
   const key = readMetadataBlob(
     bytes,
@@ -148,12 +150,9 @@ const assemblyRefHeader = (
   row: number,
 ) => {
   const cursor = metadataRowCursor(bytes, layout, 35, row);
-  const version = [cursor.u16(), cursor.u16(), cursor.u16(), cursor.u16()].join(
-    ".",
-  );
   return {
     cursor,
-    version,
+    version: readAssemblyVersion(cursor),
     flags: cursor.u32(),
     keyIndex: cursor.readIndex(layout.blobIndexSize),
     name: cursor.readString(layout),
@@ -239,6 +238,10 @@ export const managedMetadataTypeNames = (
     for (const { row, type } of parsedTypes.types) definitions.set(row, type);
   }
   const cache = new Map<string, ResolvedTypeName | null>();
+  const cacheUnresolved = (key: string): null => {
+    cache.set(key, null);
+    return null;
+  };
   const depthLimit = Symbol("type-name-depth-limit");
   const resolve = (
     table: 1 | 2,
@@ -250,10 +253,7 @@ export const managedMetadataTypeNames = (
     const descriptor = layout.table(table);
     if (descriptor === undefined || row < 1 || row > descriptor.rowCount)
       return null;
-    if (active.has(key)) {
-      cache.set(key, null);
-      return null;
-    }
+    if (active.has(key)) return cacheUnresolved(key);
     if (active.size >= MAX_TYPE_NESTING_DEPTH) return depthLimit;
     managedDecodeBudget(layout).reserve(128, null);
     let name: string;
@@ -261,21 +261,14 @@ export const managedMetadataTypeNames = (
     let parentRow: number | null;
     if (table === 1) {
       const reference = references(row);
-      if (reference === null || !reference.scopeValid) {
-        cache.set(key, null);
-        return null;
-      }
+      if (reference === null || !reference.scopeValid)
+        return cacheUnresolved(key);
       ({ name, namespace, enclosingRow: parentRow } = reference);
     } else {
-      if (!nesting.complete) {
-        cache.set(key, null);
-        return null;
-      }
+      if (!nesting.complete) return cacheUnresolved(key);
       const parsed = definitions.get(row);
-      if (parsedTypes !== undefined && parsed === undefined) {
-        cache.set(key, null);
-        return null;
-      }
+      if (parsedTypes !== undefined && parsed === undefined)
+        return cacheUnresolved(key);
       let flags: number;
       if (parsed !== undefined) {
         name = parsed.name;
@@ -295,10 +288,7 @@ export const managedMetadataTypeNames = (
       }
       parentRow = nesting.enclosing.get(row) ?? null;
       const isNested = (flags & 0x7) >= 2;
-      if (isNested !== (parentRow !== null)) {
-        cache.set(key, null);
-        return null;
-      }
+      if (isNested !== (parentRow !== null)) return cacheUnresolved(key);
     }
     let fullName: string | null;
     let depth = 1;

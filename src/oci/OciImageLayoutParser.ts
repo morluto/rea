@@ -1,3 +1,4 @@
+import { nonBlankString as nonempty } from "../domain/nonBlankString.js";
 import { createHash } from "node:crypto";
 
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
@@ -70,10 +71,6 @@ const BASE_LIMITATIONS = [
   OCI_IMAGE_LAYOUT_LIMITATIONS.directoryOnly,
   OCI_IMAGE_LAYOUT_LIMITATIONS.noLayerContents,
 ] as const;
-
-/** Present string as written; blank or whitespace-only values count as absent. */
-const nonempty = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
 
 const isStringArray = (value: unknown): value is readonly string[] => {
   if (!Array.isArray(value)) return false;
@@ -629,27 +626,9 @@ const historyOf = (
   return history;
 };
 
-type ConfigFacts = Pick<
-  OciImageLayoutImage,
-  | "architecture"
-  | "os"
-  | "variant"
-  | "created"
-  | "author"
-  | "user"
-  | "env"
-  | "entrypoint"
-  | "cmd"
-  | "working_dir"
-  | "exposed_ports"
-  | "volumes"
-  | "labels"
-  | "stop_signal"
-  | "rootfs_diff_ids"
-  | "history"
->;
+type ConfigFacts = Pick<OciImageLayoutImage, keyof typeof EMPTY_CONFIG_FACTS>;
 
-const EMPTY_CONFIG_FACTS: ConfigFacts = {
+const EMPTY_CONFIG_FACTS = {
   architecture: null,
   os: null,
   variant: null,
@@ -666,7 +645,7 @@ const EMPTY_CONFIG_FACTS: ConfigFacts = {
   stop_signal: null,
   rootfs_diff_ids: [],
   history: [],
-};
+} satisfies Partial<OciImageLayoutImage>;
 
 // Fixed JSON skeleton of ConfigFacts (braces, keys, colons, commas, and the
 // empty `[]` for always-array fields), leaving each nullable field's value
@@ -1901,7 +1880,7 @@ const inventoryOciImageLayout = async (
         present: lookup?.state === "listed" && lookup.entry.kind === "file",
       });
     }
-    let configFacts = EMPTY_CONFIG_FACTS;
+    let configFacts: ConfigFacts = EMPTY_CONFIG_FACTS;
     if (parsedConfigDescriptor !== undefined) {
       const configDescriptor = parsedConfigDescriptor.descriptor;
       chargeAcceptedDescriptorText(configDescriptor);

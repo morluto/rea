@@ -1,3 +1,4 @@
+import { analysisErrorRemediationAction } from "./analysisErrorPresentation.js";
 import {
   isJavaScriptMemberMutationRefusal,
   type JavaScriptMemberMutationAllowance,
@@ -35,7 +36,7 @@ import {
   isTSModuleDeclaration,
 } from "@babel/types";
 import type { HistoricalSourceGraph } from "./referenceSourceGraph.js";
-import { decodeStrictUtf8 } from "./strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
 interface ReferenceSourceImportRelationship extends Readonly<
   Pick<
@@ -288,7 +289,7 @@ const requireCallsOrRefusal = (
   } catch (cause: unknown) {
     if (!isJavaScriptMemberMutationRefusal(cause)) throw cause;
     limitations.push(
-      `CommonJS require calls in ${path} were not examined because the member-mutation phase was refused (${cause.reason}). ${cause.remediationAction ?? ""}`.trimEnd(),
+      `CommonJS require calls in ${path} were not examined because the member-mutation phase was refused (${cause.reason}). ${analysisErrorRemediationAction(cause) ?? ""}`.trimEnd(),
     );
     return new Map();
   }
@@ -305,11 +306,9 @@ export const parseReferenceSourceImports = (
   if (language !== null && !PARSEABLE_REFERENCE_SOURCE_LANGUAGES.has(language))
     return { relationships: [], parse_failures: [], limitations: [] };
 
-  let source: string;
-  try {
-    // The shared parser owns loader-specific BOM/hashbang preprocessing.
-    source = decodeStrictUtf8(bytes, "preserve");
-  } catch {
+  // The shared parser owns loader-specific BOM/hashbang preprocessing.
+  const source = decodeUtf8PreservingBomOrNull(bytes);
+  if (source === null) {
     return {
       relationships: [],
       parse_failures: [

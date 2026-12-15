@@ -76,6 +76,7 @@ import {
 } from "../domain/runtimeControlUnavailableError.js";
 import { spawnOwnedProviderProcess } from "../process/ProviderProcess.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
+import { darwinOwnershipPrerequisite } from "../providers/ownedProcessAvailability.js";
 import { prepareProcessOwnershipInspection } from "../process/ProcessOwnershipObservation.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../process/JavaScriptWorkerMemoryLimit.js";
 import {
@@ -718,7 +719,7 @@ export class WebBundleAnalysisWorker {
             : new AnalysisOutputError(
                 OPERATION,
                 "Process ownership inspection or worker startup failed",
-                { cause },
+                { cause, ...darwinOwnershipPrerequisite(cause)?.details },
               );
     return retainProcessInspectionCleanup(
       cause,
@@ -898,6 +899,7 @@ export class WebBundleAnalysisWorker {
               this.heapMb,
             ),
           });
+          const heapLimit = webBundleHeapLimit(exhaustion);
           return new AnalysisResourceConstraintError(
             OPERATION,
             "memory",
@@ -910,7 +912,12 @@ export class WebBundleAnalysisWorker {
             },
             {
               capturedOutput,
-              limit: webBundleHeapLimit(exhaustion),
+              ...(heapLimit !== undefined
+                ? { limit: heapLimit }
+                : {
+                    remediationAction:
+                      webBundleHeapExhaustedRemediation(exhaustion),
+                  }),
               ...(failure.exhaustion === undefined
                 ? {}
                 : {
@@ -920,7 +927,6 @@ export class WebBundleAnalysisWorker {
                       ),
                     },
                   }),
-              remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
             },
           );
         }

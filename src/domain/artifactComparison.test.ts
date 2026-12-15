@@ -1,3 +1,4 @@
+import { observedFileInventoryEvidence } from "../../tests/fixtures/artifactComparisonInventory.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { expect, it } from "vitest";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
@@ -31,22 +32,19 @@ const changedDimensions = (...dimensions: string[]) => ({
   changes: [{ classification: "changed", dimensions }],
 });
 
+const expectedPathChange = (
+  logicalPath: string,
+  classification: string,
+  dimension: string,
+) =>
+  expect.objectContaining({
+    logical_path: logicalPath,
+    classification,
+    dimensions: [dimension],
+  });
+
 const inventoryCarrier = (inventory: ArtifactInventoryResult) =>
-  createEvidence(
-    {
-      path: "packing-observation",
-      sha256: inventory.manifest.root_sha256,
-      format: inventory.manifest.root_format,
-    },
-    ARTIFACT_COMPARISON_EXAMPLE.left.provider,
-    {
-      operation: "inventory_artifact",
-      parameters: {},
-      result: inventory,
-      confidence: "observed",
-      authority: "shipped-artifact",
-    },
-  );
+  observedFileInventoryEvidence(inventory, "packing-observation");
 
 /** Recommit observation variants so comparisons exercise valid Evidence carriers. */
 const commit = (inventory: ArtifactInventoryResult) => {
@@ -186,11 +184,7 @@ it.each(["left", "right"] as const)(
       status: "truncated",
       summary: { changed: 0 },
       changes: expect.arrayContaining([
-        expect.objectContaining({
-          logical_path: "one.js",
-          classification: "unknown",
-          dimensions: ["availability"],
-        }),
+        expectedPathChange("one.js", "unknown", "availability"),
       ]),
     });
     expect(compareArtifacts(evidence, evidence)).toMatchObject({
@@ -232,11 +226,7 @@ it("does not infer a relation change when a retained edge's logical parent is om
     status: "truncated",
     summary: { changed: 0 },
     changes: expect.arrayContaining([
-      expect.objectContaining({
-        logical_path: "one.js",
-        classification: "unknown",
-        dimensions: ["availability"],
-      }),
+      expectedPathChange("one.js", "unknown", "availability"),
     ]),
   });
 });
@@ -259,11 +249,7 @@ it("compares complete relations when an unrelated node is omitted", () => {
   expect(result).toMatchObject({
     status: "truncated",
     changes: expect.arrayContaining([
-      expect.objectContaining({
-        logical_path: "one.js",
-        classification: "changed",
-        dimensions: ["relations"],
-      }),
+      expectedPathChange("one.js", "changed", "relations"),
     ]),
   });
 });
@@ -895,6 +881,56 @@ const ubiVolume: FormatMetadata = {
   source_ranges: [],
 };
 
+const amigaHunkEntry: FormatMetadata = {
+  kind: "amiga-hunk-entry",
+  hunk: 0,
+  role: "code",
+  memory: "any",
+  extended_flags: null,
+  declared_bytes: 4,
+  stored_bytes: 4,
+};
+
+it("compares an Amiga hunk's memory and allocated size", () => {
+  expect(
+    compareArtifacts(declared(amigaHunkEntry), declared(amigaHunkEntry)),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+  expect(
+    compareArtifacts(
+      declared(amigaHunkEntry),
+      declared({ ...amigaHunkEntry, hunk: 1, stored_bytes: 8 }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+  expect(
+    compareArtifacts(
+      declared(amigaHunkEntry),
+      declared({ ...amigaHunkEntry, memory: "chip" }),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+  });
+  expect(
+    compareArtifacts(
+      declared(amigaHunkEntry),
+      declared({ ...amigaHunkEntry, declared_bytes: 16 }),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+  });
+  // Same bytes and size, different raw memory flags: still a changed hunk.
+  expect(
+    compareArtifacts(
+      declared({ ...amigaHunkEntry, memory: "extended", extended_flags: 2 }),
+      declared({ ...amigaHunkEntry, memory: "extended", extended_flags: 4 }),
+    ),
+  ).toMatchObject({
+    status: "changed",
+    changes: [{ classification: "changed", dimensions: ["metadata"] }],
+  });
+});
+
 it("compares a UBI volume declaration without its PEB placement", () => {
   expect(
     compareArtifacts(
@@ -909,6 +945,108 @@ it("compares a UBI volume declaration without its PEB placement", () => {
   expect(
     compareArtifacts(declared(ubiVolume), declared({ ...ubiVolume, id: 1 })),
   ).toMatchObject(changedDimensions("metadata"));
+});
+
+const romfsHardlink: FormatMetadata = {
+  kind: "romfs-entry",
+  header_offset: 0x60,
+  entry_type: "hardlink",
+  spec_info: 0x40,
+  executable: false,
+  header_checksum_valid: true,
+  source_name: "alias",
+  hardlink_target: "etc/a",
+};
+
+it("compares a romfs hard link by its target path, not its header offsets", () => {
+  expect(
+    compareArtifacts(
+      recordObservation(romfsHardlink),
+      recordObservation({
+        ...romfsHardlink,
+        header_offset: 0x80,
+        spec_info: 0x50,
+      }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+  expect(
+    compareArtifacts(
+      recordObservation(romfsHardlink),
+      recordObservation({ ...romfsHardlink, hardlink_target: "etc/b" }),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
+  // An unresolved target cannot establish equality.
+  expect(
+    compareArtifacts(
+      recordObservation({ ...romfsHardlink, hardlink_target: null }),
+      recordObservation({ ...romfsHardlink, hardlink_target: null }),
+    ),
+  ).toMatchObject({
+    status: "unknown",
+    changes: [{ classification: "unknown", dimensions: ["availability"] }],
+  });
+});
+
+it("compares a romfs name stored as non-UTF-8 bytes by those bytes", () => {
+  const romfsFile: FormatMetadata = {
+    kind: "romfs-entry",
+    header_offset: 0x60,
+    entry_type: "file",
+    spec_info: 0,
+    executable: false,
+    header_checksum_valid: true,
+    source_name: "\u00e9",
+  };
+  // Byte e9 shown as Latin-1 and UTF-8 c3a9 share a display spelling.
+  expect(
+    compareArtifacts(
+      recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
+      recordObservation(romfsFile),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
+  expect(
+    compareArtifacts(
+      recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
+      recordObservation({ ...romfsFile, source_name_bytes_hex: "e9" }),
+    ),
+  ).toMatchObject({ status: "unchanged", changes: [] });
+});
+
+it("compares a romfs name by its stored spelling, not its NFC path", () => {
+  const romfsFile: FormatMetadata = {
+    kind: "romfs-entry",
+    header_offset: 0x60,
+    entry_type: "file",
+    spec_info: 0,
+    executable: false,
+    header_checksum_valid: true,
+    source_name: "\u00e9",
+  };
+  // Composed and decomposed spellings share the NFC logical path.
+  expect(
+    compareArtifacts(
+      recordObservation(romfsFile),
+      recordObservation({ ...romfsFile, source_name: "e\u0301" }),
+    ).changes,
+  ).toEqual([
+    expect.objectContaining({
+      logical_path: "record",
+      classification: "changed",
+      dimensions: ["metadata"],
+    }),
+  ]);
 });
 
 it("retains a changed declaration when content is unavailable", () => {
@@ -1018,13 +1156,7 @@ it("compares a node-less record of any compared kind by its declaration", () => 
       recordObservation(espImageSegment),
       recordObservation(movedSegment),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["metadata"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "metadata")]);
 });
 
 it("compares node-less records by declaration and keeps content changes", () => {
@@ -1039,26 +1171,14 @@ it("compares node-less records by declaration and keeps content changes", () => 
       recordObservation(runtimeOption),
       recordObservation({ ...runtimeOption, source_name: "pyi-python-flag O" }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["metadata"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "metadata")]);
   // Equal declarations do not hide a change in content that a record names.
   expect(
     compareArtifacts(
       recordObservation(runtimeOption, { content: "a" }),
       recordObservation(runtimeOption, { content: "b" }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["content"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "content")]);
 });
 
 it("compares a node-less record's occurrence fields but not its limitations", () => {
@@ -1096,13 +1216,7 @@ it("compares a node-less record's occurrence fields but not its limitations", ()
       plain,
       recordObservation(namespace, { executable: true, limitations: [caveat] }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["executable"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "executable")]);
   // Limitations describe the observation, so a caveat alone is no change.
   expect(compareArtifacts(plain, recordObservation(namespace))).toMatchObject({
     status: "unchanged",
@@ -1118,13 +1232,7 @@ it("compares a node-less record's recorded ASAR storage", () => {
       recordObservation(runtimeOption, { unpacked: false }),
       recordObservation(runtimeOption, { unpacked: true }),
     ).changes,
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: "record",
-      classification: "changed",
-      dimensions: ["metadata"],
-    }),
-  ]);
+  ).toEqual([expectedPathChange("record", "changed", "metadata")]);
   expect(
     compareArtifacts(
       recordObservation(runtimeOption, { unpacked: true }),
@@ -1232,13 +1340,7 @@ it("reports stored directory filename spelling changes on symlinks and unavailab
     ),
   ).toMatchObject({
     status: "changed",
-    changes: [
-      expect.objectContaining({
-        logical_path: nfc,
-        classification: "changed",
-        dimensions: ["metadata"],
-      }),
-    ],
+    changes: [expectedPathChange(nfc, "changed", "metadata")],
   });
 
   expect(

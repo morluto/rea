@@ -66,7 +66,8 @@ export const isApplicationDconfGroup = (
     .split("/")
     .some((segment) => names.has(segment));
 
-const homePath = (path: string, home: string) =>
+/** Strip the literal home prefix from a descendant path. */
+export const relativeHomePath = (path: string, home: string): string | null =>
   path.startsWith(`${home}/`) ? path.slice(home.length + 1) : null;
 
 /**
@@ -159,11 +160,11 @@ export const roleFacts = (
   const stateTails = named
     .map(hiddenTail)
     .filter((tail): tail is string => tail !== null);
+  const selections = [...(state.selected_paths ?? [])].sort(
+    (left, right) => right.physical.length - left.physical.length,
+  );
   const selected = new Set(
-    (state.selected_paths ?? []).flatMap((entry) => [
-      entry.path,
-      entry.physical,
-    ]),
+    selections.flatMap(({ path, physical }) => [path, physical]),
   );
   const sqliteSidecars = sqliteSidecarRoots(state.content_roots, selected);
   return {
@@ -172,20 +173,15 @@ export const roleFacts = (
     stateTails,
     sqliteSidecars,
     selectedRoots: state.content_roots.filter((root) => {
-      const relative = homePath(root, host.home);
-      const chosen = (state.selected_paths ?? []).some(
-        (entry) => entry.path === root || entry.physical === root,
-      );
+      const relative = relativeHomePath(root, host.home);
       return (
         !sqliteSidecars.has(root) &&
-        (chosen ||
+        (selected.has(root) ||
           (!stateDirectories.includes(root) &&
             (relative === null || !stateTails.includes(relative))))
       );
     }),
-    selections: [...(state.selected_paths ?? [])].sort(
-      (left, right) => right.physical.length - left.physical.length,
-    ),
+    selections,
     titles: session.windows
       .filter((window) => window.application)
       .flatMap((window) => window.titles),
@@ -235,7 +231,7 @@ export const namedInTitles = (
   titles: readonly string[],
 ): boolean => {
   const name = path.split("/").at(-1) ?? "";
-  const relative = homePath(path, home);
+  const relative = relativeHomePath(path, home);
   if (relative !== null && isWithinAny(relative, NEVER_NAMED)) return false;
   // A dot after the first character starts an extension; `.bashrc` has none.
   const bare = name.lastIndexOf(".") <= 0;
@@ -254,7 +250,7 @@ export const stateReasons = (
   changes: readonly DesktopStateChange[],
   dconfApplicationKeys: boolean,
 ): readonly DesktopStateReason[] => {
-  const relative = homePath(path, facts.home);
+  const relative = relativeHomePath(path, facts.home);
   const reasons: DesktopStateReason[] = [];
   if (
     changes.some((change) => change.in_state_directory) ||
@@ -307,10 +303,10 @@ export const selectedHomePath = (
   return (
     (selection === undefined
       ? null
-      : homePath(
+      : relativeHomePath(
           `${selection.path}${path.slice(selection.physical.length)}`,
           facts.home,
-        )) ?? homePath(path, facts.home)
+        )) ?? relativeHomePath(path, facts.home)
   );
 };
 

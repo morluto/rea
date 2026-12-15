@@ -4,20 +4,23 @@ import { authenticateEvidenceBundleValue } from "../EvidenceBundleFiles.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisInputError,
   type AnalysisInputIssue,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../../domain/analysisView/analysisViewErrors.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import type { Evidence } from "../../domain/evidence.js";
+import { jsonStringByteLength } from "../../domain/jsonStringByteLength.js";
 import {
   safeParseImmutableEvidence,
   unsupportedEvidenceFormatError,
 } from "../../domain/evidenceValidation.js";
 import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
-import { projectInputIssuesBounded } from "../../domain/inputIssueProjection.js";
+import {
+  invalidAnalysisInputValue,
+  projectInputIssuesBounded,
+} from "../../domain/inputIssueProjection.js";
 import { readJsonFile } from "../JsonFiles.js";
 import {
   evidenceFileEnvelopeKind,
@@ -41,7 +44,7 @@ export interface EvidenceFileSourceContext {
 export type EvidenceFileRecordResolver = (
   selected: Evidence,
   lookup: (evidenceId: string) => Evidence | undefined,
-) => Result<Evidence, AnalysisError>;
+) => Result<Evidence, AnalysisError> | Promise<Result<Evidence, AnalysisError>>;
 
 const ANALYSIS_VIEW_SOURCE: EvidenceFileSourceContext = {
   operation: INSPECT_ANALYSIS_VIEW_OPERATION,
@@ -56,17 +59,12 @@ const selectionError = (
   site: EvidenceFileSourceContext,
   message: string,
   remediationAction: string,
-): AnalysisInputError =>
-  new AnalysisInputError(
+) =>
+  invalidAnalysisInputValue(
     site.operation,
-    { conformsToInputContract: true, userMessage: message, remediationAction },
-    [
-      {
-        path: [...site.path, "evidence_id"],
-        reason: "invalid_value",
-        message,
-      },
-    ],
+    [...site.path, "evidence_id"],
+    message,
+    { conformsToInputContract: true, remediationAction },
   );
 
 /** Listed identities stay bounded so a large bundle cannot grow the error itself. */
@@ -116,28 +114,24 @@ const selectBundleRecord = (
 
 const listRecordIds = (records: readonly Evidence[]): string => {
   const labels: string[] = [];
-  let bytes = 0;
-  for (const record of records) {
+  let remaining = RECORD_REFERENCE_PREVIEW_BYTES;
+  const append = (label: string): boolean => {
     const separator = labels.length === 0 ? "" : ", ";
-    const remaining = RECORD_REFERENCE_PREVIEW_BYTES - bytes;
-    let label = `${record.evidence_id} (operation omitted)`;
+    const size = jsonStringByteLength(separator + label, remaining);
+    if (size > remaining) return false;
+    labels.push(label);
+    remaining -= size;
+    return true;
+  };
+  for (const record of records) {
     // UTF-8/JSON cannot use fewer bytes than the source UTF-16 code units.
     // Reject a label before copying it when even that lower bound cannot fit.
-    if (record.operation.length <= remaining) {
-      const complete = `${record.evidence_id} (${record.operation})`;
-      if (
-        Buffer.byteLength(JSON.stringify(separator + complete), "utf8") <=
-        remaining
-      )
-        label = complete;
-    }
-    const encodedBytes = Buffer.byteLength(
-      JSON.stringify(separator + label),
-      "utf8",
-    );
-    if (encodedBytes > remaining) break;
-    labels.push(label);
-    bytes += encodedBytes;
+    if (
+      record.operation.length <= remaining &&
+      append(`${record.evidence_id} (${record.operation})`)
+    )
+      continue;
+    if (!append(`${record.evidence_id} (operation omitted)`)) break;
   }
   const omitted = records.length - labels.length;
   const listed = labels.join(", ");

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { knownCoverage } from "../coverageAccumulator.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import {
@@ -75,6 +76,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "game-boy-rom",
   "gba-rom",
   "nds",
+  "lua-bytecode",
   "mega-drive-rom",
   "n64-rom",
   "psx-exe",
@@ -93,10 +95,12 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "android-sparse-image",
   "android-super-image",
   "ubi-image",
+  "romfs",
   "intel-hex",
   "srec",
   "uf2",
   "dfuse",
+  "amiga-hunk",
   "bflt",
   "esp-image",
   "fit",
@@ -126,6 +130,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "esp-nvs",
   "deb",
   "labview-rsrc",
+  "hermes-bytecode",
   "systemd-journal",
   "auditd-log",
   "kubernetes-audit-log",
@@ -216,11 +221,7 @@ const rangeSchema = z.discriminatedUnion("role", [
 
 /** Where the PE image ends on disk and which bytes follow it. */
 const peOverlayObjectSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
   machine: uint,
   size_of_headers: uint,

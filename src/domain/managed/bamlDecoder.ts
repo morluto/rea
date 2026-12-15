@@ -23,142 +23,73 @@ import {
   WPF_BAML_KNOWN_TYPES,
 } from "./wpfBamlKnownTypes.js";
 
-/** BamlRecordType names, in record type order (dotnet/wpf BamlRecords.cs). */
-const RECORD_NAMES = [
-  "Unknown",
-  "DocumentStart",
-  "DocumentEnd",
-  "ElementStart",
-  "ElementEnd",
-  "Property",
-  "PropertyCustom",
-  "PropertyComplexStart",
-  "PropertyComplexEnd",
-  "PropertyArrayStart",
-  "PropertyArrayEnd",
-  "PropertyIListStart",
-  "PropertyIListEnd",
-  "PropertyIDictionaryStart",
-  "PropertyIDictionaryEnd",
-  "LiteralContent",
-  "Text",
-  "TextWithConverter",
-  "RoutedEvent",
-  "ClrEvent",
-  "XmlnsProperty",
-  "XmlAttribute",
-  "ProcessingInstruction",
-  "Comment",
-  "DefTag",
-  "DefAttribute",
-  "EndAttributes",
-  "PIMapping",
-  "AssemblyInfo",
-  "TypeInfo",
-  "TypeSerializerInfo",
-  "AttributeInfo",
-  "StringInfo",
-  "PropertyStringReference",
-  "PropertyTypeReference",
-  "PropertyWithExtension",
-  "PropertyWithConverter",
-  "DeferableContentStart",
-  "DefAttributeKeyString",
-  "DefAttributeKeyType",
-  "KeyElementStart",
-  "KeyElementEnd",
-  "ConstructorParametersStart",
-  "ConstructorParametersEnd",
-  "ConstructorParameterType",
-  "ConnectionId",
-  "ContentProperty",
-  "NamedElementStart",
-  "StaticResourceStart",
-  "StaticResourceEnd",
-  "StaticResourceId",
-  "TextWithId",
-  "PresentationOptionsAttribute",
-  "LineNumberAndPosition",
-  "LinePosition",
-  "OptimizedStaticResource",
-  "PropertyWithStaticResourceId",
+/** BamlRecordType order (dotnet/wpf BamlRecords.cs).
+ * Fixed widths count bytes after the type byte.
+ * Variable records start with a 7-bit size that includes its own bytes.
+ */
+const RECORD_LAYOUTS = [
+  ["Unknown", null],
+  ["DocumentStart", 6],
+  ["DocumentEnd", 0],
+  ["ElementStart", 3],
+  ["ElementEnd", 0],
+  ["Property", "variable"],
+  ["PropertyCustom", "variable"],
+  ["PropertyComplexStart", 2],
+  ["PropertyComplexEnd", 0],
+  ["PropertyArrayStart", 2],
+  ["PropertyArrayEnd", 0],
+  ["PropertyIListStart", 2],
+  ["PropertyIListEnd", 0],
+  ["PropertyIDictionaryStart", 2],
+  ["PropertyIDictionaryEnd", 0],
+  ["LiteralContent", "variable"],
+  ["Text", "variable"],
+  ["TextWithConverter", "variable"],
+  ["RoutedEvent", "variable"],
+  ["ClrEvent", "variable"],
+  ["XmlnsProperty", "variable"],
+  ["XmlAttribute", "variable"],
+  ["ProcessingInstruction", "variable"],
+  ["Comment", "variable"],
+  ["DefTag", "variable"],
+  ["DefAttribute", "variable"],
+  ["EndAttributes", 0],
+  ["PIMapping", "variable"],
+  ["AssemblyInfo", "variable"],
+  ["TypeInfo", "variable"],
+  ["TypeSerializerInfo", "variable"],
+  ["AttributeInfo", "variable"],
+  ["StringInfo", "variable"],
+  ["PropertyStringReference", 4],
+  ["PropertyTypeReference", 4],
+  ["PropertyWithExtension", 6],
+  ["PropertyWithConverter", "variable"],
+  ["DeferableContentStart", 4],
+  ["DefAttributeKeyString", "variable"],
+  ["DefAttributeKeyType", 9],
+  ["KeyElementStart", 9],
+  ["KeyElementEnd", 0],
+  ["ConstructorParametersStart", 0],
+  ["ConstructorParametersEnd", 0],
+  ["ConstructorParameterType", 2],
+  ["ConnectionId", 4],
+  ["ContentProperty", 2],
+  ["NamedElementStart", 3],
+  ["StaticResourceStart", 3],
+  ["StaticResourceEnd", 0],
+  ["StaticResourceId", 2],
+  ["TextWithId", "variable"],
+  ["PresentationOptionsAttribute", "variable"],
+  ["LineNumberAndPosition", 8],
+  ["LinePosition", 4],
+  ["OptimizedStaticResource", 3],
+  ["PropertyWithStaticResourceId", 4],
 ] as const;
-type RecordName = (typeof RECORD_NAMES)[number];
+type RecordName = (typeof RECORD_LAYOUTS)[number][0];
 const RECORD = Object.fromEntries(
-  RECORD_NAMES.map((name, index) => [name, index]),
+  RECORD_LAYOUTS.map(([name], index) => [name, index]),
 ) as Record<RecordName, number>;
-
-/** Records whose size follows the type byte as a 7-bit integer that counts itself. */
-const VARIABLE_SIZED = new Set<number>(
-  (
-    [
-      "Property",
-      "PropertyCustom",
-      "LiteralContent",
-      "Text",
-      "TextWithConverter",
-      "RoutedEvent",
-      "ClrEvent",
-      "XmlnsProperty",
-      "XmlAttribute",
-      "ProcessingInstruction",
-      "Comment",
-      "DefTag",
-      "DefAttribute",
-      "PIMapping",
-      "AssemblyInfo",
-      "TypeInfo",
-      "TypeSerializerInfo",
-      "AttributeInfo",
-      "StringInfo",
-      "PropertyWithConverter",
-      "DefAttributeKeyString",
-      "TextWithId",
-      "PresentationOptionsAttribute",
-    ] as const
-  ).map((name) => RECORD[name]),
-);
-
-/** Data bytes after the type byte of each fixed-size record. */
-const FIXED_SIZE = new Map<number, number>(
-  (
-    [
-      ["DocumentStart", 6],
-      ["DocumentEnd", 0],
-      ["ElementStart", 3],
-      ["ElementEnd", 0],
-      ["PropertyComplexStart", 2],
-      ["PropertyComplexEnd", 0],
-      ["PropertyArrayStart", 2],
-      ["PropertyArrayEnd", 0],
-      ["PropertyIListStart", 2],
-      ["PropertyIListEnd", 0],
-      ["PropertyIDictionaryStart", 2],
-      ["PropertyIDictionaryEnd", 0],
-      ["EndAttributes", 0],
-      ["PropertyStringReference", 4],
-      ["PropertyTypeReference", 4],
-      ["PropertyWithExtension", 6],
-      ["DeferableContentStart", 4],
-      ["DefAttributeKeyType", 9],
-      ["KeyElementStart", 9],
-      ["KeyElementEnd", 0],
-      ["ConstructorParametersStart", 0],
-      ["ConstructorParametersEnd", 0],
-      ["ConstructorParameterType", 2],
-      ["ConnectionId", 4],
-      ["ContentProperty", 2],
-      ["NamedElementStart", 3],
-      ["StaticResourceStart", 3],
-      ["StaticResourceEnd", 0],
-      ["StaticResourceId", 2],
-      ["LineNumberAndPosition", 8],
-      ["LinePosition", 4],
-      ["OptimizedStaticResource", 3],
-      ["PropertyWithStaticResourceId", 4],
-    ] as const
-  ).map(([name, size]) => [RECORD[name], size]),
-);
 
 /** BamlAttributeUsage.RuntimeName: the property that names an element. */
 const RUNTIME_NAME_USAGE = 3;
@@ -440,14 +371,24 @@ export const decodeBaml = (
     const top = frames.at(-1);
     return top?.kind === "property" ? top.name : null;
   };
-  const addProperty = (property: BamlProperty): void => {
+  const addProperty = (
+    property: BamlProperty["property"],
+    valueKind: BamlProperty["value_kind"],
+    value: BamlProperty["value"],
+    converter: BamlProperty["converter"] = null,
+  ): void => {
     const element = currentElement()?.element;
     if (element === undefined) {
       unbalanced += 1;
       return;
     }
-    charge(property.property, property.value, property.converter);
-    element.properties.push(property);
+    charge(property, value, converter);
+    element.properties.push({
+      property,
+      value_kind: valueKind,
+      value,
+      converter,
+    });
   };
   const addContent = (text: string): void => {
     const element = currentElement()?.element;
@@ -642,10 +583,17 @@ export const decodeBaml = (
       );
     const recordStart = offset;
     const type = reader.u8(offset);
-    const name = RECORD_NAMES[type];
+    const layout = RECORD_LAYOUTS[type];
+    if (layout === undefined || layout[1] === null)
+      throw malformedInput(
+        BAML_FORMAT,
+        `Byte 0x${type.toString(16)} is not a BAML record type`,
+        { offset, field: "record.type" },
+      );
+    const [name, width] = layout;
     let dataStart = offset + 1;
     let end: number;
-    if (VARIABLE_SIZED.has(type)) {
+    if (width === "variable") {
       const size = readInt7(bytes, dataStart);
       if (!size.ok)
         throw size.error === "truncated"
@@ -669,17 +617,7 @@ export const decodeBaml = (
       end = dataStart + size.value.value;
       dataStart += size.value.size;
     } else {
-      const fixed =
-        name === undefined || name === "Unknown"
-          ? undefined
-          : FIXED_SIZE.get(type);
-      if (fixed === undefined)
-        throw malformedInput(
-          BAML_FORMAT,
-          `Byte 0x${type.toString(16)} is not a BAML record type`,
-          { offset, field: "record.type" },
-        );
-      end = dataStart + fixed;
+      end = dataStart + width;
     }
     if (end > bytes.length)
       throw truncatedInput(BAML_FORMAT, `${String(name)} record is truncated`, {
@@ -690,7 +628,7 @@ export const decodeBaml = (
           requiredBytes: end - recordStart,
         },
       });
-    const recordName = name as RecordName;
+    const recordName: RecordName = name;
     recordCounts[recordName] = (recordCounts[recordName] ?? 0) + 1;
     const cursor = new RecordCursor(reader, dataStart, end, recordName);
 
@@ -832,23 +770,14 @@ export const decodeBaml = (
         if (section !== undefined && section.keyDepth > 0)
           section.keyDepth -= 1;
         break;
-      case RECORD.DefAttributeKeyString: {
-        const valueId = cursor.i16();
-        const valuePosition = cursor.i32();
-        section?.keys.push({
-          key: stringValue(valueId),
-          valuePosition,
-          statics: [],
-          attached: false,
-        });
-        break;
-      }
+      case RECORD.DefAttributeKeyString:
       case RECORD.DefAttributeKeyType: {
-        const typeId = cursor.i16();
-        cursor.u8();
+        const valueId = cursor.i16();
+        const isType = type === RECORD.DefAttributeKeyType;
+        if (isType) cursor.u8();
         const valuePosition = cursor.i32();
         section?.keys.push({
-          key: `{x:Type ${typeName(typeId)}}`,
+          key: isType ? `{x:Type ${typeName(valueId)}}` : stringValue(valueId),
           valuePosition,
           statics: [],
           attached: false,
@@ -943,12 +872,12 @@ export const decodeBaml = (
           charge(value);
           element.name = value;
         }
-        addProperty({
+        addProperty(
           property,
-          value_kind: converter === null ? "literal" : "converted",
+          converter === null ? "literal" : "converted",
           value,
           converter,
-        });
+        );
         break;
       }
       case RECORD.PropertyCustom: {
@@ -956,12 +885,7 @@ export const decodeBaml = (
         const serializerId = cursor.i16() & ~SERIALIZER_TYPE_VALUE;
         const value = customValue(cursor, serializerId);
         if (value === null) undecodedCustomValues += 1;
-        addProperty({
-          property,
-          value_kind: "custom",
-          value,
-          converter: typeName(-serializerId),
-        });
+        addProperty(property, "custom", value, typeName(-serializerId));
         break;
       }
       case RECORD.PropertyWithExtension: {
@@ -982,14 +906,14 @@ export const decodeBaml = (
                     ? typeName(valueId)
                     : stringValue(valueId);
         const extension = typeName(-extensionId);
-        addProperty({
+        addProperty(
           property,
-          value_kind: "extension",
-          value: `{${shortName(extension)
+          "extension",
+          `{${shortName(extension)
             .replace(/Extension$/u, "")
             .replace(/^(Static|Type)$/u, "x:$1")} ${argument}}`,
-          converter: extension,
-        });
+          extension,
+        );
         if (extensionId === KNOWN.staticResource)
           reference(property, "StaticResource", argument);
         else if (extensionId === KNOWN.dynamicResource)
@@ -1015,33 +939,18 @@ export const decodeBaml = (
         if (key === undefined)
           unresolved.add(`static resource ${String(index)}`);
         const text = key ?? `#staticResource${String(index)}`;
-        addProperty({
-          property,
-          value_kind: "static-resource",
-          value: `{StaticResource ${text}}`,
-          converter: null,
-        });
+        addProperty(property, "static-resource", `{StaticResource ${text}}`);
         reference(property, "StaticResource", text);
         break;
       }
       case RECORD.PropertyStringReference: {
         const property = propertyName(cursor.i16());
-        addProperty({
-          property,
-          value_kind: "string",
-          value: stringValue(cursor.i16()),
-          converter: null,
-        });
+        addProperty(property, "string", stringValue(cursor.i16()));
         break;
       }
       case RECORD.PropertyTypeReference: {
         const property = propertyName(cursor.i16());
-        addProperty({
-          property,
-          value_kind: "type",
-          value: `{x:Type ${typeName(cursor.i16())}}`,
-          converter: null,
-        });
+        addProperty(property, "type", `{x:Type ${typeName(cursor.i16())}}`);
         break;
       }
       case RECORD.Text:
@@ -1057,12 +966,7 @@ export const decodeBaml = (
       case RECORD.RoutedEvent:
       case RECORD.ClrEvent: {
         const property = propertyName(cursor.i16());
-        addProperty({
-          property,
-          value_kind: "event",
-          value: cursor.string(),
-          converter: null,
-        });
+        addProperty(property, "event", cursor.string());
         break;
       }
       case RECORD.DefAttribute:
@@ -1077,12 +981,11 @@ export const decodeBaml = (
           else if (directive === "Uid") element.uid = value;
           else if (directive === "Class") className = value;
         }
-        addProperty({
-          property: `${type === RECORD.DefAttribute ? "x" : "PresentationOptions"}:${directive}`,
-          value_kind: "directive",
+        addProperty(
+          `${type === RECORD.DefAttribute ? "x" : "PresentationOptions"}:${directive}`,
+          "directive",
           value,
-          converter: null,
-        });
+        );
         break;
       }
       default:
@@ -1106,11 +1009,15 @@ export const decodeBaml = (
   for (const name of assemblies.values()) charge(name);
   for (const { name, assemblyId } of types.values())
     charge(name, assemblyName(assemblyId));
-  // Undeclared IDs and unbalanced scopes leave parts of the tree unattributed.
+  // Undeclared IDs, unbalanced scopes, and unread trailing bytes leave parts of the file unattributed.
   const coverage = new CoverageAccumulator().recordComplete();
+  if (offset < bytes.length)
+    coverage.recordOmission("trailing bytes after DocumentEnd");
   if (unresolved.size > 0) coverage.recordOmission("undeclared IDs");
   if (unbalanced > 0) coverage.recordOmission("records outside an element");
   if (frames.length > 0) coverage.recordOmission("scopes open at DocumentEnd");
+  if (undecodedCustomValues > 0)
+    coverage.recordOmission("undecoded binary-serialized values");
   const root = elements[0];
   const rootClass =
     root !== undefined &&

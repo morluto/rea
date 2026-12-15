@@ -65,7 +65,10 @@ const createApplicationProjection =
       rawInput,
       applicationInventoryProjectionInputSchema,
       lookup,
-      execution,
+      {
+        ...execution,
+        completeProducers: ["inventory_artifact", "inspect_artifact"],
+      },
     );
     if (!request.ok) return request;
     const source = readApplicationInventoryProjection(
@@ -101,21 +104,6 @@ const createApplicationProjection =
       sources: source.value.evidence,
     });
   };
-
-export const projectInventoryEvidence = <
-  Output extends InventoryProjectionResult & JsonValue,
->(
-  options: InventoryProjectionSpec<Output> & {
-    readonly rawInput: unknown;
-    readonly lookup?: EvidenceLookup;
-    readonly execution?: Pick<ExecutionOptions, "signal">;
-  },
-): Result<InventoryProjectionEvidenceResult, AnalysisError> =>
-  createApplicationProjection(options)(
-    options.rawInput,
-    options.lookup,
-    options.execution,
-  );
 
 /** Project authenticated APK inventory Evidence into Android application Evidence. */
 export const projectAndroidApplicationEvidence = createApplicationProjection({

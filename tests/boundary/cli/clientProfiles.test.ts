@@ -105,7 +105,15 @@ cliTest(
 
     const applied = await setup(["--yes"]);
     expect(applied.exitCode, applied.stderr).toBe(0);
-    expect(applied.json).toMatchObject({ status: "ready" });
+    expect(applied.json).toMatchObject({
+      status: "ready",
+      nextStep: {
+        action: "restart_clients",
+        clients: ["claude_code"],
+        message: "Restart Claude Code to load REA, then ask it to use REA.",
+        exampleRequest: expect.any(String),
+      },
+    });
     expect(await readFile(backup, "utf8")).toBe(original);
     expect(parse(await readFile(config, "utf8"))).toMatchObject({
       theme: "dark",
@@ -127,6 +135,11 @@ cliTest(
     expect(repeat.json).toMatchObject({
       status: "ready",
       appliedActions: [],
+      nextStep: {
+        action: "open_clients",
+        clients: ["claude_code"],
+        message: "Open Claude Code and ask it to use REA.",
+      },
     });
     expect(await readFile(backup, "utf8")).toBe(original);
     const doctor = await run([

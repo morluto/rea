@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "./browserScenarioEmptyEvents.mjs";
 import { jsonValueSchema } from "../../src/domain/jsonValue.js";
 import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisViewRequest.js";
 import { createHash } from "node:crypto";
@@ -246,6 +247,13 @@ const exchangeEvents = (
   return { events, next };
 };
 
+const completeScenarioCapture = () => ({
+  status: "complete",
+  equality_eligible: true,
+  missing_sections: [],
+  truncated_sections: [],
+});
+
 const step = (index: number) => ({
   step_index: index,
   step_id: index === 0 ? "initial" : "browse",
@@ -263,12 +271,7 @@ const step = (index: number) => ({
     history: { state: "not_requested" },
     storage: { state: "not_requested" },
   },
-  completeness: {
-    status: "complete",
-    equality_eligible: true,
-    missing_sections: [],
-    truncated_sections: [],
-  },
+  completeness: completeScenarioCapture(),
   status: "completed",
   error: null,
 });
@@ -317,12 +320,7 @@ export const scenarioCaptureFixture = (
         network_transaction_range: null,
       },
     },
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
+    completeness: completeScenarioCapture(),
     limitations: [],
   });
 };
@@ -394,12 +392,7 @@ export const scenarioCaptureFor = (
     event_sequence_start: 1,
     event_sequence_end: 0,
     artifacts: notRequestedArtifacts,
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
+    completeness: completeScenarioCapture(),
   });
   return browserScenarioCaptureSchema.parse({
     browser: {
@@ -424,22 +417,8 @@ export const scenarioCaptureFor = (
         step(index + 1, action.step_id, action.action),
       ),
     ],
-    events: {
-      retained: 0,
-      dropped: 0,
-      items: [],
-      omissions: {
-        by_kind: [],
-        network_transactions: [],
-        network_transaction_range: null,
-      },
-    },
-    completeness: {
-      status: "complete",
-      equality_eligible: true,
-      missing_sections: [],
-      truncated_sections: [],
-    },
+    events: emptyBrowserScenarioEvents(),
+    completeness: completeScenarioCapture(),
     limitations: [],
   });
 };

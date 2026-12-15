@@ -28,6 +28,7 @@ export interface CursorPluginBundleInput {
     };
   };
   readonly packageVersion: string;
+  readonly skillContent?: string;
   readonly logoExists: boolean;
   readonly skillNames: readonly string[];
   readonly skillFrontmatter: {
