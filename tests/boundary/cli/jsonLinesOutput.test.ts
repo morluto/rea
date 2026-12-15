@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { jsonLinesErrorRecord } from "../../../src/cli/jsonLines.js";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
-import { logCliCommand } from "../../../src/cliLogging.js";
+import { CliOutcome, logCliCommand } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const capture = (args: readonly string[]) => {
@@ -376,7 +376,10 @@ describe("JSON Lines counting and transport", () => {
         checks: [{ ok: false, name: "source" }],
         diagnostics: { path: "/caller/path" },
       };
-      await stream.output.write(failure, metadata);
+      await stream.output.write(
+        new CliOutcome(failure, { kind: "completedReport" }),
+        metadata,
+      );
       expect(lines(stream.text())).toEqual([
         jsonLinesErrorRecord(
           full
@@ -521,7 +524,7 @@ describe("Command-owned JSON Lines parser diagnostics", () => {
         const cli = createCommandCli(stream.output);
         registerCliCommand(cli, "rows", {
           args: z.object({ required: z.string() }),
-          run: () => [{ id: "row" }],
+          run: () => new CliOutcome([{ id: "row" }]),
         });
 
         let status = 0;
@@ -568,7 +571,7 @@ describe("Command-owned JSON Lines outcomes", () => {
     const cli = createCommandCli(stream.output);
     registerCliCommand(cli, "rows", {
       args: z.object({ required: z.string() }),
-      run: () => [{ id: "row" }],
+      run: () => new CliOutcome([{ id: "row" }]),
     });
 
     const serve = async (args: string[]) => {

@@ -10,7 +10,7 @@ import {
 } from "../contracts/sessionToolSchemas.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { Logger } from "pino";
@@ -66,7 +66,7 @@ export const registerAnalysisViewCommands = (
     }),
     run: ({ args }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(logger, CLI_COMMANDS.inspectEvidenceBundle, async () => {
+        logProjected(logger, CLI_COMMANDS.inspectEvidenceBundle, async () => {
           const input = await parseCliJsonInput(
             args.inputJson,
             CLI_COMMANDS.inspectEvidenceBundle,

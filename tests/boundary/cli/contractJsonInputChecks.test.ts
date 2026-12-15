@@ -1,5 +1,8 @@
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
@@ -40,8 +43,8 @@ it("admits a checked JSON input through its check only, and the rest through the
   if (command === undefined) throw new Error("command is not registered");
   const parse = (key: "args" | "options", value: unknown) =>
     command[key]!.parse(value);
-  const run = (options: unknown) =>
-    (Reflect.get(command, "run") as (value: unknown) => Promise<unknown>)({
+  const run = (options: Record<string, unknown>) =>
+    commandPayload(command)({
       args: parse("args", { document: '{"records":[1,2,3]}' }),
       options,
     });
