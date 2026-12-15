@@ -1501,32 +1501,55 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
   }
 });
 
-it("requires every client schema engine in the build job of every code change", async () => {
-  const steps = z
-    .array(
-      z
-        .object({
-          if: z.string().optional(),
-          run: z.string().optional(),
-          env: z.record(z.string(), z.string()).optional(),
-          "continue-on-error": z.unknown().optional(),
-        })
-        .passthrough(),
-    )
-    .parse((await workflow()).jobs.build?.steps);
-  const checks = steps.filter((step) =>
-    step.run?.includes("node scripts/verify-advertised-schemas.mjs"),
-  );
+it("requires every client schema engine and adds meta-validation only for full builds", async () => {
+  const steps = stepsSchema.parse((await workflow()).jobs.build?.steps);
+  const script = "scripts/verify-advertised-schemas.mjs";
+  const checks = steps.filter((step) => step.run?.includes(script));
   expect(checks).toHaveLength(1);
-  const [check] = checks;
-  expect(check?.if).toBe("needs.changes.outputs.code == 'true'");
-  expect(check?.["continue-on-error"]).toBeUndefined();
-  expect(check?.env?.REA_REQUIRE_SCHEMA_ENGINES).toBe("1");
-  // Full qualification adds the Python jsonschema meta-validation.
-  expect(check?.env?.SCHEMA_CHECK_OPTIONS).toBe(
-    "${{ needs.changes.outputs.tier == 'full' && '--complete' || '' }}",
-  );
-  expect(check?.run).toContain("$SCHEMA_CHECK_OPTIONS");
+  const check = checks[0]!;
+  expect(check["continue-on-error"] ?? false).toBe(false);
+  expect(check.env?.REA_REQUIRE_SCHEMA_ENGINES).toBe("1");
+  const options = check.env?.SCHEMA_CHECK_OPTIONS?.trim();
+  // A bare expression in env is passed to the shell as literal text.
+  expect(options).toMatch(/^\$\{\{.*\}\}$/su);
+
+  const context = (tier: string, code: string) => ({
+    needs: { changes: { outputs: { tier, code } } },
+  });
+  expect(stepConditionValue(check.if, context("fast", "false"))).toBe(false);
+  for (const tier of ["fast", "warm", "full"]) {
+    const build = context(tier, "true");
+    expect(stepConditionValue(check.if, build), tier).toBe(true);
+    expect(
+      stepConditionValue(check.if, { ...build, success: () => false }),
+      tier,
+    ).toBe(false);
+    const value = z.string().parse(conditionValue(options, build));
+    const args = tier === "full" ? ["--complete"] : [];
+    expect(value, tier).toBe(args.join(" "));
+    if (process.platform === "win32") continue;
+
+    // The verifier rejects an empty argument. Exercise the shell expansion
+    // and make sure a failed check reaches the runner.
+    const mock = `
+      PATH=/dev/null
+      node() {
+        printf '%s\\0' "$REA_REQUIRE_SCHEMA_ENGINES" "$@"
+        return "$fixture_exit"
+      }
+    `;
+    const run = (exit: number) =>
+      executeWorkflowFixture("bash", ["-e", "-c", mock + check.run], {
+        env: {
+          ...check.env,
+          SCHEMA_CHECK_OPTIONS: value,
+          fixture_exit: String(exit),
+        },
+      });
+    const stdout = ["1", script, ...args, ""].join("\0");
+    await expect(run(0), tier).resolves.toMatchObject({ stdout });
+    await expect(run(17), tier).rejects.toMatchObject({ code: 17, stdout });
+  }
 });
 
 it.skipIf(process.platform === "win32").each([
