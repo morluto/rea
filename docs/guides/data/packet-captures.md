@@ -6,7 +6,7 @@ field/filter interface when the installed TShark supports their encapsulation
 and dissectors. This tool does not acquire traffic, open an interface or control
 a device. HAR/SAZ/mitmproxy web-capture workflows remain separate.
 
-Supply an existing TShark 4.x installation **on Linux**, with util-linux
+Supply an existing TShark 4.x or 5.x installation **on Linux**, with util-linux
 `prlimit` available at `/usr/bin/prlimit`. Override its absolute path with
 `REA_TSHARK_PRLIMIT_COMMAND` if required. Unsupported hosts, including macOS
 and Windows, are refused before inspection because this integration requires
@@ -170,7 +170,7 @@ fields, filtering, decode-as, both pass modes, a packet limit before matching
 frames, Evidence persistence, failure diagnostics, source identity and cleanup.
 An optional positional REA entrypoint verifies an installed package.
 
-The real-tool lane requires Linux and TShark 4.x. A separate kernel-limit
+The real-tool lane requires Linux and TShark 4.x or 5.x. A separate kernel-limit
 regression checks the inherited soft/hard limits and verifies an oversized
 allocation is refused before it can consume memory. The Ubuntu workflow uses
 its distribution package; check its outcome before claiming that build verified.

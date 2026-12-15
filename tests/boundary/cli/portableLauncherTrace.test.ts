@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { describe, expect } from "vitest";
 import { prepareLauncherProbe } from "../../fixtures/portableLauncher.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -25,10 +27,10 @@ describe.runIf(process.platform === "win32")(
   "portable PowerShell launcher hop tracing",
   () => {
     processTest(
-      "emits ordered launcher hop events before the child entry when REA_PORTABLE_LAUNCHER_TRACE=1",
+      "emits ordered launcher hop events while the parent keeps raw stdin open",
       async ({ processes }) => {
         const root = await createLauncherFixture();
-        const result = await processes.run(
+        const child = processes.spawn(
           WINDOWS_POWERSHELL,
           [
             "-NoProfile",
@@ -40,7 +42,6 @@ describe.runIf(process.platform === "win32")(
             "mcp",
           ],
           {
-            input: "",
             env: {
               ...process.env,
               REA_PORTABLE_LAUNCHER_TRACE: "1",
@@ -48,8 +49,14 @@ describe.runIf(process.platform === "win32")(
             windowsHide: true,
           },
         );
-        expect(result.exitCode).toBe(0);
-        const events = result.stderr
+        // The SDK keeps this pipe open while it waits for the launcher.
+        child.stdout.resume();
+        const [[exitCode], stderr] = await Promise.all([
+          once(child, "close"),
+          text(child.stderr),
+        ]);
+        expect(exitCode, stderr).toBe(0);
+        const events = stderr
           .split(/\r?\n/u)
           .filter((line) => line.trim().length > 0)
           .map(
@@ -65,6 +72,7 @@ describe.runIf(process.platform === "win32")(
           .filter((event): event is string => event !== undefined);
         expect(launcherEvents).toEqual([
           "ps1_started",
+          "ps1_arguments_ready",
           "ps1_spawning_node",
           "ps1_node_started",
           "bootstrap_started",

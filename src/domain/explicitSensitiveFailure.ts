@@ -1,7 +1,10 @@
 import { unescapeJsonPointerToken } from "./jsonPointer.js";
 import { redactSelectorRecovery } from "./selectorRecovery.js";
 import { BrowserObservationError } from "./browserObservationError.js";
-import { EvidenceFileError } from "./evidenceErrors.js";
+import {
+  EvidenceFileError,
+  hardlinkPublicationRecovery,
+} from "./evidenceErrors.js";
 import type { AnalysisError } from "./analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
@@ -260,7 +263,7 @@ const redactFailure = (
       value !== undefined && text(value) !== value ? undefined : value;
     const retainedPath = identity(error.path);
     const publishedPath = identity(error.published?.path);
-    return new EvidenceFileError(error.operation, error.reason, {
+    const options = {
       ...context,
       ...(error.systemCode === undefined ||
       text(error.systemCode) !== error.systemCode
@@ -284,7 +287,20 @@ const redactFailure = (
       ...(error.contentIssues === undefined
         ? {}
         : { contentIssues: error.contentIssues.map(issueProjection) }),
-    });
+    };
+    return error.fileFailure.reason === "hardlink-publication-refused"
+      ? new EvidenceFileError("write", error.fileFailure.reason, {
+          ...options,
+          recovery: hardlinkPublicationRecovery(
+            error.fileFailure.recovery,
+            text,
+          ),
+        })
+      : new EvidenceFileError(
+          error.operation,
+          error.fileFailure.reason,
+          options,
+        );
   }
   if (error instanceof AnalysisCancelledError) {
     const { cause: _redacted, ...cancellationContext } = context;

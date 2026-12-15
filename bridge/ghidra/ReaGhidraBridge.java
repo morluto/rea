@@ -876,6 +876,11 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String softFloat = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getString("REA MIPS soft-float storage", null);
         if (softFloat != null) result.add("mips_soft_float_storage", JsonParser.parseString(softFloat));
+        // Written by ReaGhidraXtensaCall0 after analysis; REA requires it
+        // exactly when the committed profile declares the call0 prototype.
+        String call0 = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getString("REA Xtensa calling convention", null);
+        if (call0 != null) result.add("xtensa_calling_convention", JsonParser.parseString(call0));
         // Written by ReaGhidraRiscvCallingConvention after analysis; REA requires it
         // exactly when the committed profile declares a RISC-V calling-convention policy.
         String riscvCallingConvention = currentProgram.getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
@@ -3634,6 +3639,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 throw new RequestFailure(code, "declarations define no struct, union, enum or typedef");
             Map<String, FunctionDefinitionDataType> functionTypes = callerFunctionTypes(
                 defined, parser, parsedDeclarations.soleParameterIdentifiers(), code);
+            for (FunctionDefinitionDataType definition : functionTypes.values())
+                ReaGhidraXtensaCall0.applyDefault(currentProgram, definition);
             DataTypeManager types = currentProgram.getDataTypeManager();
             Set<DataType> parsed = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
             parsed.addAll(defined.values());
@@ -5328,6 +5335,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
         JsonArray parameters = new JsonArray();
         result.add("parameters", parameters);
+        result.add("parameter_list", parameterList(function, prototype));
 
         JsonArray jumpTables = new JsonArray();
         result.add("jump_tables", jumpTables);
@@ -5644,6 +5652,29 @@ public final class ReaGhidraBridge extends HeadlessScript {
         conflict.addProperty("instruction_address", canonicalAddress(instruction.getAddress()));
         conflict.addProperty("instruction", renderInstruction(instruction));
         return conflict;
+    }
+
+    /**
+     * Ghidra fixes prototype inputs from a non-default signature: an empty one
+     * reaches the decompiler as a void-input lock (FunctionPrototype), and each
+     * valid parameter is type-locked (LocalSymbolMap). Any other list was
+     * recovered from observed uses and may omit parameters. Variable arguments
+     * are the decompiler prototype's own flag, not text read from pseudocode.
+     */
+    private static JsonObject parameterList(Function function, FunctionPrototype prototype) {
+        int count = prototype.getNumParams();
+        boolean signature = count > 0 || (
+            function.getSignatureSource() != SourceType.DEFAULT &&
+            function.getParameterCount() == 0
+        );
+        for (int index = 0; signature && index < count; index += 1) {
+            HighSymbol parameter = prototype.getParam(index);
+            signature = parameter != null && parameter.isTypeLocked();
+        }
+        JsonObject result = new JsonObject();
+        result.addProperty("basis", signature ? "signature" : "recovered");
+        result.addProperty("variadic", prototype.isVarArg());
+        return result;
     }
 
     private static JsonObject unavailableNativeValueFlow(String reason) {

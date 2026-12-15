@@ -3,7 +3,7 @@ import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
-import { analysisTextPage } from "./analysisViewText.js";
+import { byteBoundedTextItemView } from "./analysisViewText.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import type { FunctionDossier } from "../native/functionDossier.js";
@@ -284,12 +284,12 @@ export const projectNativeFunctionView = (
       );
     return facetPage(valueFlowStatus(flow));
   }
-  if (view.facet === "pseudocode") {
-    const page = analysisTextPage(dossier.pseudocode, view.offset, view.limit);
-    return page.ok
-      ? ok({ kind: "native" as const, view, ...page.value, ...common })
-      : page;
-  }
+  if (view.facet === "pseudocode")
+    return byteBoundedTextItemView(dossier.pseudocode, {
+      kind: "native" as const,
+      view,
+      ...common,
+    });
   const rows = nativeRows(dossier, view.facet);
   if (rows === undefined)
     return facetPage({
