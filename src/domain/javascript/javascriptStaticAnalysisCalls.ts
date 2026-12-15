@@ -6,7 +6,7 @@ import {
 import * as t from "@babel/types";
 import {
   intrinsicPrototypeMemberMayHaveChanged,
-  isIntrinsicMapLookup,
+  isIntrinsicKeyedCollectionLookup,
 } from "./javascriptSemanticIntrinsicInstances.js";
 import {
   traverseJavaScriptAst,
@@ -711,7 +711,7 @@ const inspectEndpointCall = (
       ) === undefined
     )
       return;
-    const mapLookup = isIntrinsicMapLookup(node, bindings);
+    const mapLookup = isIntrinsicKeyedCollectionLookup(node, bindings);
     if (mapLookup === true) return;
     if (mapLookup === undefined) {
       context.accumulator.pendingNetworkCalls.push({ node, name });
@@ -841,7 +841,7 @@ export const finishPartialNetworkEndpoints = (
   for (const { node, name } of context.accumulator.pendingNetworkCalls) {
     const authority = networkRequestAuthority(node, bindings, context);
     if (authority === undefined) {
-      if (!isIntrinsicMapLookup(node, bindings, index))
+      if (!isIntrinsicKeyedCollectionLookup(node, bindings, index))
         inspectLiteralEndpointCall(node, name, context);
       continue;
     }

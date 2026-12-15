@@ -748,6 +748,11 @@ const mergeRelatedList = (
 const presentedRelatedInputs = (
   error: AnalysisError,
 ): AnalysisRelatedInputs | undefined => {
+  if (
+    error instanceof EvidenceFileError &&
+    error.fileFailure.reason === "hardlink-publication-refused"
+  )
+    return error.fileFailure.recovery.related;
   if (error instanceof BinaryTargetError) {
     if (error.constraint === "directory_requires_file")
       return {
@@ -829,11 +834,16 @@ const evidenceFileMessage = ({
   reason,
   published,
   systemCode,
+  fileFailure,
 }: EvidenceFileError): string => {
   if (published !== undefined)
     return "The output file was published, but staging cleanup remains incomplete.";
   if (reason === "path-limit")
     return "Filesystem path-length constraints prevented reading or atomic publication at the selected path. Choose a shorter local path.";
+  if (fileFailure.reason === "hardlink-publication-refused") {
+    const observed = systemCode === undefined ? "" : ` (${systemCode})`;
+    return `Atomic publication was refused during hard-link creation${observed}. ${fileFailure.recovery.remediationAction}`;
+  }
   if (reason === "storage-limit")
     return systemCode === "EFBIG"
       ? "The host file-size limit prevented Evidence publication. Increase the inherited file-size allowance and retry."
