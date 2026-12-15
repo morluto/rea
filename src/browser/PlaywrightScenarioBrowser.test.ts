@@ -1890,7 +1890,10 @@ it("keeps discovered transport credentials out of projected handshake timeouts",
 });
 
 it("uses coordinated Chromium launch only when non-cookie storage seeds exist", async () => {
-  const createCoordinatedStub = (failConnect = false, failNewContext = false) => {
+  const createCoordinatedStub = (
+    failConnect = false,
+    failNewContext = false,
+  ) => {
     const contextClose = vi.fn(async () => undefined);
     const browserClose = vi.fn(async () => undefined);
     const proxyClose = vi.fn(async () => undefined);
@@ -2066,7 +2069,8 @@ it("uses coordinated Chromium launch only when non-cookie storage seeds exist", 
         {},
         {
           launcher: {
-            launchPersistentContext: failedStub.launchPersistentContext as never,
+            launchPersistentContext:
+              failedStub.launchPersistentContext as never,
             connectOverCDP: failedStub.connectOverCDP as never,
           },
           launchCoordinatedBrowser: failedStub.launchCoordinatedBrowser,
@@ -2179,6 +2183,220 @@ it("closes late-settling coordinated Chromium instances before removing their pr
       await opened?.cleanup.close();
     } finally {
       vi.useRealTimers();
+    }
+  }
+});
+
+it("retains retryable coordinated process cleanup ownership when startup fails", async () => {
+  const leases: AnalysisCleanupLease[] = [];
+  let failProcessCleanup = true;
+  let capturedProfilePath: string | undefined;
+  const startupCleanup = vi.fn(async () => {
+    if (failProcessCleanup) throw new Error("process sweep unavailable");
+  });
+  const seededScenario = browserScenarioSchema.parse({
+    ...launchScenario,
+    storage: {
+      local_storage: [
+        {
+          origin: "https://example.test",
+          entries: [
+            { name: "probe", value: { source: "literal", value: "v" } },
+          ],
+        },
+      ],
+    },
+  });
+
+  const failure = await openPlaywrightScenarioBrowser(
+    seededScenario,
+    {},
+    {
+      retainCleanup: (lease) => leases.push(lease),
+      launcher: {
+        launchPersistentContext: async () => {
+          throw new Error("Unexpected launchPersistentContext");
+        },
+        connectOverCDP: async () => {
+          throw new Error("Unexpected connectOverCDP");
+        },
+      },
+      launchCoordinatedBrowser: async ({ profilePath, onStartupCleanup }) => {
+        capturedProfilePath = profilePath;
+        onStartupCleanup?.(startupCleanup);
+        throw new Error("DevToolsActivePort timed out");
+      },
+    },
+  ).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+
+  expect(failure).toMatchObject({
+    cleanupIncomplete: true,
+    cleanup: {
+      reason: "process sweep unavailable",
+      resources: ["browser_process", "browser_profile"],
+    },
+    diagnostics: {
+      cleanup_error: {
+        code: "cleanup_incomplete",
+        details: {
+          reason: "cleanup_failed",
+          resources: ["browser_process", "browser_profile"],
+        },
+      },
+    },
+  });
+  expect(startupCleanup).toHaveBeenCalledOnce();
+  expect(leases).toHaveLength(1);
+  expect(leases[0]).toMatchObject({
+    released: false,
+    cleanupResources: ["browser_process", "browser_profile"],
+  });
+  await expect(access(capturedProfilePath!)).resolves.toBeUndefined();
+
+  failProcessCleanup = false;
+  await leases[0]!.release();
+  expect(startupCleanup).toHaveBeenCalledTimes(2);
+  expect(leases[0]?.released).toBe(true);
+  await expect(access(capturedProfilePath!)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("bounds coordinated newContext and newPage calls by command_timeout_ms and closes late results", async () => {
+  for (const stalledStep of ["newContext", "newPage"] as const) {
+    vi.useFakeTimers();
+    const leases: AnalysisCleanupLease[] = [];
+    const contextGate = phaseGate<void, BrowserContext>();
+    const pageGate = phaseGate<void, Page>();
+    const latePageClose = vi.fn(async () => undefined);
+    const lateContextClose = vi.fn(async () => undefined);
+    const createdContextClose = vi.fn(async () => undefined);
+    const latePage = { close: latePageClose } as unknown as Page;
+    const activeContext = {
+      pages: () => [],
+      newPage: vi.fn(() => pageGate.hold()),
+      close: createdContextClose,
+    } as unknown as BrowserContext;
+    const lateContext = {
+      pages: () => [],
+      newPage: vi.fn(async () => latePage),
+      close: lateContextClose,
+    } as unknown as BrowserContext;
+    const browserClose = vi.fn(async () => undefined);
+    const proxyClose = vi.fn(async () => undefined);
+    const processClose = vi.fn(async () => undefined);
+    const coordinator = {
+      enable: vi.fn(),
+      releaseTarget: vi.fn(),
+      releaseAll: vi.fn(),
+    };
+    let capturedProfilePath: string | undefined;
+    const browser = {
+      contexts: () => (stalledStep === "newPage" ? [activeContext] : []),
+      newContext: vi.fn(() =>
+        stalledStep === "newContext"
+          ? contextGate.hold()
+          : Promise.resolve(activeContext),
+      ),
+      isConnected: () => true,
+      close: browserClose,
+      version: () => "158.0.0.0",
+    } as unknown as Browser;
+    const scenario = browserScenarioSchema.parse({
+      ...launchScenario,
+      command_timeout_ms: 40,
+      storage: {
+        local_storage: [
+          {
+            origin: "https://example.test",
+            entries: [
+              { name: "probe", value: { source: "literal", value: "v" } },
+            ],
+          },
+        ],
+      },
+    });
+    const opening = openPlaywrightScenarioBrowser(
+      scenario,
+      {},
+      {
+        retainCleanup: (lease) => leases.push(lease),
+        launcher: {
+          launchPersistentContext: async () => {
+            throw new Error("Unexpected launchPersistentContext");
+          },
+          connectOverCDP: vi.fn(async () => browser) as never,
+        },
+        launchCoordinatedBrowser: async ({ profilePath }) => {
+          capturedProfilePath = profilePath;
+          return {
+            chromeWsEndpoint: "ws://127.0.0.1:42424/devtools/browser/abc",
+            proxy: {
+              endpoint: "ws://127.0.0.1:51515/devtools/browser/proxy",
+              coordinator,
+              close: proxyClose,
+            },
+            closeProcess: processClose,
+            close: async () => {
+              await proxyClose();
+              await processClose();
+            },
+          };
+        },
+      },
+    ).catch((cause: unknown) => cause);
+
+    try {
+      if (stalledStep === "newContext")
+        await contextGate.reached(opening, "coordinated newContext");
+      else await pageGate.reached(opening, "coordinated newPage");
+
+      await vi.advanceTimersByTimeAsync(40);
+      const failure = await opening;
+      expect(failure).toMatchObject({
+        reason: "timeout",
+        diagnostics: {
+          phase: "command",
+          command_timeout_ms: 40,
+          method:
+            stalledStep === "newContext"
+              ? "Browser.newContext"
+              : "BrowserContext.newPage",
+        },
+      });
+      expect(proxyClose).toHaveBeenCalledOnce();
+      expect(processClose).toHaveBeenCalledOnce();
+      await expect(access(capturedProfilePath!)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(leases).toHaveLength(1);
+      expect(leases[0]).toMatchObject({
+        cleanupResources: [
+          stalledStep === "newContext" ? "browser_context" : "browser_page",
+        ],
+      });
+
+      if (stalledStep === "newContext") {
+        contextGate.release(lateContext);
+        await leases[0]!.release();
+        expect(lateContextClose).toHaveBeenCalledOnce();
+      } else {
+        pageGate.release(latePage);
+        await leases[0]!.release();
+        expect(latePageClose).toHaveBeenCalledOnce();
+      }
+    } finally {
+      contextGate.release(lateContext);
+      pageGate.release(latePage);
+      try {
+        await opening;
+        await Promise.all(leases.map((lease) => lease.release()));
+      } finally {
+        vi.useRealTimers();
+      }
     }
   }
 });

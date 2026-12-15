@@ -281,7 +281,11 @@ export async function verifyScenarioStorage({
   const site = await startStorageSite();
   return withVerifierCleanup(async () => {
     await verifyLaunchStorage(executable, site.origin);
-    await verifyLaunchPopupStorage(executable, site.origin, site.sameSiteOrigin);
+    await verifyLaunchPopupStorage(
+      executable,
+      site.origin,
+      site.sameSiteOrigin,
+    );
     await verifyConnectedStorage(endpoint, targetId, site.origin);
     return {
       mocked: false,
@@ -312,11 +316,7 @@ const consoleRecords = (capture) =>
       }),
   );
 
-const verifyLaunchPopupStorage = async (
-  executable,
-  origin,
-  sameSiteOrigin,
-) => {
+const verifyLaunchPopupStorage = async (executable, origin, sameSiteOrigin) => {
   const childOrigin = origin.replace("127.0.0.1", "localhost");
   const popupScenario = (seededOrigin, buttonId, childQuery = "") =>
     browserScenarioSchema.parse({

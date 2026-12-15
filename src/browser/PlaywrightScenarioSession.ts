@@ -388,7 +388,10 @@ export class PlaywrightScenarioSession implements BrowserScenarioSessionPort {
         ownsContext: scenario.browser.mode === "launch",
         trackPopupDiscovery: storage !== undefined,
         ...(storage !== undefined && scenario.browser.mode === "launch"
-          ? { onPopupDiscovered: (popup) => storage?.recordDiscoveredPopup(popup) }
+          ? {
+              onPopupDiscovered: (popup) =>
+                storage?.recordDiscoveredPopup(popup),
+            }
           : {}),
         enabled: new Set(scenario.capture.events),
         secrets,

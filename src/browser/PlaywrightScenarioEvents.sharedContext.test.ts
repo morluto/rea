@@ -145,7 +145,9 @@ it.each(["shared", "owned"])(
 
     const captured = events.result().items;
     expect(
-      captured.filter((item) => item.kind === "console").map((item) => item.text),
+      captured
+        .filter((item) => item.kind === "console")
+        .map((item) => item.text),
     ).toEqual(ownsContext ? ["early-blank-console"] : ["early-blank-console"]);
     expect(captured.filter(({ kind }) => kind === "popup-opened")).toHaveLength(
       1,

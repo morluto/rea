@@ -255,7 +255,9 @@ export class PlaywrightScenarioStorage {
     private readonly signal: AbortSignal | undefined,
     private readonly commandTimeoutMs: number,
     private readonly ownsContext: boolean,
-    private readonly coordinator: BrowserStartupCoordinator | undefined = undefined,
+    private readonly coordinator:
+      | BrowserStartupCoordinator
+      | undefined = undefined,
   ) {}
 
   static async create(

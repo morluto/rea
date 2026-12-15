@@ -863,10 +863,7 @@ export class PlaywrightScenarioEvents {
     return this.secrets.sanitizeUrl(value);
   }
 
-  private console(
-    message: ConsoleMessage,
-    source: "page" | "context",
-  ): void {
+  private console(message: ConsoleMessage, source: "page" | "context"): void {
     let counts = this.consoleDeliveries.get(message);
     if (counts === undefined) {
       counts = { page: 0, context: 0 };

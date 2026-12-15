@@ -1033,10 +1033,19 @@ const openCoordinatedScenarioBrowser = async (input: {
   } = input;
   const chromiumSandbox = chromiumSandboxEnabled(environment, platform);
   let coordinated: CoordinatedChromiumInstance | undefined;
+  let startupProcessCleanup: (() => Promise<void>) | undefined;
   let browser: ScenarioBrowserHandle | undefined;
   let createdContext: BrowserContext | undefined;
   let contextClosed = false;
   let launchStarted = false;
+  const launchAbortController = new AbortController();
+  const forwardAbort = (): void => {
+    launchAbortController.abort(signal?.reason);
+  };
+  if (signal !== undefined) {
+    if (signal.aborted) launchAbortController.abort(signal.reason);
+    else signal.addEventListener("abort", forwardAbort, { once: true });
+  }
 
   try {
     await chmod(profilePath, 0o700);
@@ -1057,7 +1066,10 @@ const openCoordinatedScenarioBrowser = async (input: {
           platform,
           env: allowedBrowserEnvironment(environment, platform),
           commandTimeoutMs,
-          signal,
+          signal: launchAbortController.signal,
+          onStartupCleanup: (cleanupFn) => {
+            startupProcessCleanup = cleanupFn;
+          },
         }),
       commandTimeoutMs,
       "launch",
@@ -1066,10 +1078,37 @@ const openCoordinatedScenarioBrowser = async (input: {
       { profile_preparation_elapsed_ms: profilePreparationElapsedMs },
     );
   } catch (cause: unknown) {
-    const cleanup = new AnalysisCleanupLease(async () => {
-      await releaseLateScenarioCommand(cause);
-      await removeDirectory(profilePath);
-    }, ["browser_profile"]);
+    if (!launchAbortController.signal.aborted)
+      launchAbortController.abort(cause);
+    let lateReleased = false;
+    let processCleaned = false;
+    let profileRemoved = false;
+    const cleanup = new AnalysisCleanupLease(
+      async () => {
+        if (!lateReleased) {
+          await releaseLateScenarioCommand(cause);
+          lateReleased = true;
+        }
+        if (!processCleaned && startupProcessCleanup !== undefined) {
+          await startupProcessCleanup();
+          processCleaned = true;
+        }
+        if (!profileRemoved) {
+          await removeDirectory(profilePath);
+          profileRemoved = true;
+        }
+      },
+      {
+        get cleanupResources() {
+          return [
+            ...(!processCleaned && startupProcessCleanup !== undefined
+              ? ["browser_process"]
+              : []),
+            ...(!profileRemoved ? ["browser_profile"] : []),
+          ];
+        },
+      },
+    );
     const primary =
       launchStarted && !(cause instanceof AnalysisError)
         ? new ProviderAdapterError(
@@ -1087,6 +1126,8 @@ const openCoordinatedScenarioBrowser = async (input: {
           )
         : cause;
     return await failBrowserOpen(cleanup, primary, retainCleanup);
+  } finally {
+    signal?.removeEventListener("abort", forwardAbort);
   }
 
   const cleanup = new PlaywrightScenarioBrowserCleanupOwner({
@@ -1150,21 +1191,36 @@ const openCoordinatedScenarioBrowser = async (input: {
         detail: "Playwright Chromium connection does not support newContext.",
       });
     const newContext = browser.newContext.bind(browser);
-    createdContext = await newContext({
-      acceptDownloads: false,
-      viewport: {
-        width: fullScenario.environment.viewport.width,
-        height: fullScenario.environment.viewport.height,
-      },
-      deviceScaleFactor: fullScenario.environment.viewport.device_scale_factor,
-      locale: fullScenario.environment.locale,
-      timezoneId: fullScenario.environment.timezone,
-      colorScheme: fullScenario.environment.color_scheme,
-      reducedMotion: fullScenario.environment.reduced_motion,
-      serviceWorkers: fullScenario.environment.service_workers,
-    });
+    createdContext = await withScenarioCommandDeadline(
+      () =>
+        newContext({
+          acceptDownloads: false,
+          viewport: {
+            width: fullScenario.environment.viewport.width,
+            height: fullScenario.environment.viewport.height,
+          },
+          deviceScaleFactor:
+            fullScenario.environment.viewport.device_scale_factor,
+          locale: fullScenario.environment.locale,
+          timezoneId: fullScenario.environment.timezone,
+          colorScheme: fullScenario.environment.color_scheme,
+          reducedMotion: fullScenario.environment.reduced_motion,
+          serviceWorkers: fullScenario.environment.service_workers,
+        }),
+      commandTimeoutMs,
+      "command",
+      "Browser.newContext",
+    );
     throwIfScenarioCancelled(signal);
-    const page = createdContext.pages()[0] ?? (await createdContext.newPage());
+    const context = createdContext;
+    const page =
+      context.pages()[0] ??
+      (await withScenarioCommandDeadline(
+        () => context.newPage(),
+        commandTimeoutMs,
+        "command",
+        "BrowserContext.newPage",
+      ));
     throwIfScenarioCancelled(signal);
     return {
       context: createdContext,
@@ -1176,8 +1232,24 @@ const openCoordinatedScenarioBrowser = async (input: {
       cleanup,
     };
   } catch (cause: unknown) {
-    if (browser === undefined)
-      ownLateScenarioCommand(cause, retainCleanup, "browser_connection");
+    const lateResource =
+      browser === undefined
+        ? "browser_connection"
+        : createdContext === undefined
+          ? "browser_context"
+          : "browser_page";
+    ownLateScenarioCommand(cause, retainCleanup, lateResource, async () => {
+      try {
+        await releaseLateScenarioCommand(cause);
+      } catch (lateError: unknown) {
+        if (
+          lateResource !== "browser_connection" &&
+          browser?.isConnected() === false
+        )
+          return;
+        throw lateError;
+      }
+    });
     return await failBrowserOpen(cleanup.cleanupLease, cause, retainCleanup);
   }
 };

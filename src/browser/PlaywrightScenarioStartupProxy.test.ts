@@ -112,7 +112,9 @@ describe("parseDevToolsActivePort", () => {
     "45123\n/devtools/browser/bad id",
     "45123\n/devtools/browser/abc\nextra",
   ])("rejects malformed DevToolsActivePort content (%j)", (content) => {
-    expect(() => parseDevToolsActivePort(content)).toThrow(/DevToolsActivePort/);
+    expect(() => parseDevToolsActivePort(content)).toThrow(
+      /DevToolsActivePort/,
+    );
   });
 });
 
@@ -156,6 +158,48 @@ describe("createPlaywrightScenarioStartupProxy", () => {
       req.end();
     });
     expect(rawStatus).toBe(404);
+  });
+
+  it("rejects HTTP discovery and WebSocket upgrades with unexpected Host or Origin headers", async () => {
+    const upstream = await startFakeUpstream();
+    const proxy = await startProxy(upstream.wsUrl);
+    const parsed = new URL(proxy.endpoint);
+
+    const reboundHostStatus = await new Promise<number | undefined>(
+      (resolve) => {
+        const req = httpRequest(
+          `http://127.0.0.1:${parsed.port}/json/version`,
+          { headers: { host: `evil.test:${parsed.port}` } },
+          (res) => resolve(res.statusCode),
+        );
+        req.end();
+      },
+    );
+    expect(reboundHostStatus).toBe(403);
+
+    const originHeaderStatus = await new Promise<number | undefined>(
+      (resolve) => {
+        const req = httpRequest(
+          `http://127.0.0.1:${parsed.port}/json/version`,
+          { headers: { origin: `http://127.0.0.1:${parsed.port}` } },
+          (res) => resolve(res.statusCode),
+        );
+        req.end();
+      },
+    );
+    expect(originHeaderStatus).toBe(403);
+
+    const reboundWs = new WebSocket(proxy.endpoint, {
+      headers: { host: `evil.test:${parsed.port}` },
+    });
+    await expect(once(reboundWs, "error")).resolves.toBeDefined();
+    reboundWs.terminate();
+
+    const browserOriginWs = new WebSocket(proxy.endpoint, {
+      headers: { origin: "https://evil.test" },
+    });
+    await expect(once(browserOriginWs, "error")).resolves.toBeDefined();
+    browserOriginWs.terminate();
   });
 
   it("holds Runtime.runIfWaitingForDebugger and subsequent session messages only for enabled canAccessOpener page targets", async () => {
@@ -233,9 +277,9 @@ describe("createPlaywrightScenarioStartupProxy", () => {
       }),
     );
     await waitForMessages(upstream.received, 3);
-    expect(upstream.received.map((item) => (item as { id: number }).id)).toEqual([
-      1, 2, 3,
-    ]);
+    expect(
+      upstream.received.map((item) => (item as { id: number }).id),
+    ).toEqual([1, 2, 3]);
 
     // Now send Playwright's Runtime.runIfWaitingForDebugger followed by another
     // command on s-opener; both must stay queued in FIFO order until releaseTarget.
@@ -258,9 +302,9 @@ describe("createPlaywrightScenarioStartupProxy", () => {
 
     proxy.coordinator.releaseTarget("t-opener");
     await waitForMessages(upstream.received, 5);
-    expect(upstream.received.map((item) => (item as { id: number }).id)).toEqual([
-      1, 2, 3, 4, 5,
-    ]);
+    expect(
+      upstream.received.map((item) => (item as { id: number }).id),
+    ).toEqual([1, 2, 3, 4, 5]);
   });
 
   it("passes through immediately when targetId was already released before Runtime.runIfWaitingForDebugger arrives", async () => {

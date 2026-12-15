@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -132,11 +136,21 @@ const rawDataText = (data: WebSocket.RawData): string => {
   return data.toString("utf8");
 };
 
-const addressPort = (address: ReturnType<ReturnType<typeof createServer>["address"]>): number => {
+const addressPort = (
+  address: ReturnType<ReturnType<typeof createServer>["address"]>,
+): number => {
   if (address === null || typeof address === "string")
     throw new Error("Startup proxy did not bind a TCP loopback port.");
   return address.port;
 };
+
+const isAllowedLoopbackRequest = (
+  request: IncomingMessage,
+  expectedHost: string,
+): boolean =>
+  expectedHost.length > 0 &&
+  request.headers.host === expectedHost &&
+  request.headers.origin === undefined;
 
 /**
  * Create a local loopback CDP proxy for coordinated launch scenarios.
@@ -195,9 +209,14 @@ export const createPlaywrightScenarioStartupProxy = async (
   };
 
   const wsPath = `/devtools/browser/${randomUUID()}`;
+  let expectedHost = "";
   let endpoint = "";
   const httpServer = createServer(
     (request: IncomingMessage, response: ServerResponse) => {
+      if (!isAllowedLoopbackRequest(request, expectedHost)) {
+        response.writeHead(403).end();
+        return;
+      }
       const requestPath = new URL(request.url ?? "/", "http://127.0.0.1")
         .pathname;
       if (request.method === "GET" && requestPath === "/json/version") {
@@ -214,6 +233,10 @@ export const createPlaywrightScenarioStartupProxy = async (
   });
 
   httpServer.on("upgrade", (request, socket, head) => {
+    if (!isAllowedLoopbackRequest(request, expectedHost)) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      return;
+    }
     const requestPath = new URL(request.url ?? "/", "http://127.0.0.1")
       .pathname;
     if (closed || requestPath !== wsPath) {
@@ -242,7 +265,10 @@ export const createPlaywrightScenarioStartupProxy = async (
     let upstreamOpen = false;
     let bridgeClosed = false;
 
-    const flushSession = (sessionId: string, entry: GatedSessionQueue): void => {
+    const flushSession = (
+      sessionId: string,
+      entry: GatedSessionQueue,
+    ): void => {
       if (bridgeClosed || gatedSessions.get(sessionId) !== entry) return;
       while (entry.queue.length > 0) {
         const message = entry.queue.shift();
@@ -371,7 +397,9 @@ export const createPlaywrightScenarioStartupProxy = async (
       resolve();
     });
   });
-  endpoint = `ws://127.0.0.1:${String(addressPort(httpServer.address()))}${wsPath}`;
+  const port = addressPort(httpServer.address());
+  expectedHost = `127.0.0.1:${String(port)}`;
+  endpoint = `ws://${expectedHost}${wsPath}`;
 
   return {
     endpoint,
@@ -397,6 +425,9 @@ export interface CoordinatedChromiumLaunchInput {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly commandTimeoutMs: number;
   readonly signal?: AbortSignal | undefined;
+  readonly onStartupCleanup?:
+    | ((cleanup: () => Promise<void>) => void)
+    | undefined;
 }
 
 export interface CoordinatedChromiumInstance {
@@ -445,6 +476,7 @@ export const launchCoordinatedScenarioChromium = async (
     env,
     commandTimeoutMs,
     signal,
+    onStartupCleanup,
   } = input;
   if (signal?.aborted === true)
     throw new BrowserObservationError(OPERATION, "cancelled", {
@@ -454,9 +486,7 @@ export const launchCoordinatedScenarioChromium = async (
   const runId = randomUUID();
   const args = [
     ...CHROMIUM_BASE_ARGS,
-    ...(headless
-      ? ["--headless", "--hide-scrollbars", "--mute-audio"]
-      : []),
+    ...(headless ? ["--headless", "--hide-scrollbars", "--mute-audio"] : []),
     ...(chromiumSandbox ? [] : ["--no-sandbox"]),
     ...(platform === "android"
       ? ["--single-process", "--disable-dev-shm-usage"]
@@ -523,14 +553,15 @@ export const launchCoordinatedScenarioChromium = async (
 
   const evidenceOwner = new ProcessOwnershipEvidenceOwner();
   const terminateLaunchedProcess = async (): Promise<void> => {
-    if (exited || child.pid === undefined) return;
+    if (child.pid === undefined) return;
     if (platform === "win32") {
       const result = await cleanupWindowsProcessTree(child.pid);
       if (!result.cleaned) throw new Error(result.reason);
-      await Promise.race([
-        exitPromise,
-        delay(PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS),
-      ]);
+      if (!exited)
+        await Promise.race([
+          exitPromise,
+          delay(PLAYWRIGHT_CLEANUP_CONFIRMATION_TIMEOUT_MS),
+        ]);
       return;
     }
     const ownership: OwnedProcessGroup = {
@@ -545,7 +576,51 @@ export const launchCoordinatedScenarioChromium = async (
     if (!result.cleaned) throw new Error(result.reason);
   };
 
-  let chromeWsEndpoint: string;
+  let chromeWsEndpoint: string | undefined;
+  let proxy: PlaywrightScenarioStartupProxy | undefined;
+  let processClosed = false;
+  const closeProcess = async (): Promise<void> => {
+    if (processClosed) return;
+    proxy?.coordinator.releaseAll();
+    if (chromeWsEndpoint !== undefined) {
+      await sendGracefulBrowserClose(
+        chromeWsEndpoint,
+        GRACEFUL_BROWSER_CLOSE_WAIT_MS,
+      );
+      if (!exited)
+        await Promise.race([
+          exitPromise,
+          delay(GRACEFUL_BROWSER_CLOSE_WAIT_MS),
+        ]);
+    }
+    await terminateLaunchedProcess();
+    processClosed = true;
+  };
+  const close = async (): Promise<void> => {
+    let proxyFailure: unknown;
+    if (proxy !== undefined) {
+      try {
+        await proxy.close();
+      } catch (cause: unknown) {
+        proxyFailure = cause;
+      }
+    }
+    let processFailure: unknown;
+    try {
+      await closeProcess();
+    } catch (cause: unknown) {
+      processFailure = cause;
+    }
+    if (proxyFailure !== undefined && processFailure !== undefined)
+      throw new AggregateError(
+        [proxyFailure, processFailure],
+        "Coordinated Chromium cleanup failed",
+      );
+    if (proxyFailure !== undefined) throw proxyFailure;
+    if (processFailure !== undefined) throw processFailure;
+  };
+  onStartupCleanup?.(close);
+
   try {
     chromeWsEndpoint = await pollDevToolsActivePort({
       profilePath,
@@ -560,61 +635,39 @@ export const launchCoordinatedScenarioChromium = async (
     });
   } catch (cause: unknown) {
     settled = true;
-    await terminateLaunchedProcess().catch(() => undefined);
+    if (onStartupCleanup !== undefined) throw cause;
+    try {
+      await close();
+    } catch (cleanupError: unknown) {
+      throw new AggregateError(
+        [cause, cleanupError],
+        "Coordinated Chromium startup and cleanup failed",
+      );
+    }
     throw cause;
   }
   settled = true;
 
-  let proxy: PlaywrightScenarioStartupProxy;
   try {
     proxy = await createPlaywrightScenarioStartupProxy(chromeWsEndpoint);
   } catch (cause: unknown) {
-    await sendGracefulBrowserClose(
-      chromeWsEndpoint,
-      GRACEFUL_BROWSER_CLOSE_WAIT_MS,
-    );
-    await terminateLaunchedProcess().catch(() => undefined);
+    if (onStartupCleanup !== undefined) throw cause;
+    try {
+      await close();
+    } catch (cleanupError: unknown) {
+      throw new AggregateError(
+        [cause, cleanupError],
+        "Coordinated Chromium proxy setup and cleanup failed",
+      );
+    }
     throw cause;
   }
 
-  let processClosed = false;
-  const closeProcess = async (): Promise<void> => {
-    if (processClosed) return;
-    proxy.coordinator.releaseAll();
-    await sendGracefulBrowserClose(
-      chromeWsEndpoint,
-      GRACEFUL_BROWSER_CLOSE_WAIT_MS,
-    );
-    if (!exited)
-      await Promise.race([exitPromise, delay(GRACEFUL_BROWSER_CLOSE_WAIT_MS)]);
-    await terminateLaunchedProcess();
-    processClosed = true;
-  };
   return {
     chromeWsEndpoint,
     proxy,
     closeProcess,
-    close: async () => {
-      let proxyFailure: unknown;
-      try {
-        await proxy.close();
-      } catch (cause: unknown) {
-        proxyFailure = cause;
-      }
-      let processFailure: unknown;
-      try {
-        await closeProcess();
-      } catch (cause: unknown) {
-        processFailure = cause;
-      }
-      if (proxyFailure !== undefined && processFailure !== undefined)
-        throw new AggregateError(
-          [proxyFailure, processFailure],
-          "Coordinated Chromium cleanup failed",
-        );
-      if (proxyFailure !== undefined) throw proxyFailure;
-      if (processFailure !== undefined) throw processFailure;
-    },
+    close,
   };
 };
 

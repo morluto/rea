@@ -50,8 +50,9 @@ vi.mock("./CdpTargetSession.js", () => ({
     owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner,
   ) => {
     // Admit fake events as CdpConnection does: subscribers read `registered`.
-    const { fakeCdpEvents } =
-      await import("../../tests/fixtures/fakeCdpEvents.js");
+    const { fakeCdpEvents } = await import(
+      "../../tests/fixtures/fakeCdpEvents.js"
+    );
     const events = fakeCdpEvents();
     mocks.policyEvent = events.emit;
     const connection = {
@@ -87,7 +88,9 @@ vi.mock("./PlaywrightScenarioStorage.js", () => ({
 
 vi.mock("./PlaywrightScenarioEvents.js", () => ({
   PlaywrightScenarioEvents: class {
-    constructor(options: { readonly onPopupDiscovered?: (page: Page) => void }) {
+    constructor(options: {
+      readonly onPopupDiscovered?: (page: Page) => void;
+    }) {
       mocks.onPopupDiscovered = options.onPopupDiscovered;
     }
 
@@ -249,9 +252,8 @@ const fixture = () => {
     ),
     settle: vi.fn<PlaywrightScenarioStorage["settle"]>(async () => undefined),
     limitations: vi.fn<PlaywrightScenarioStorage["limitations"]>(() => []),
-    recordDiscoveredPopup: vi.fn<
-      PlaywrightScenarioStorage["recordDiscoveredPopup"]
-    >(),
+    recordDiscoveredPopup:
+      vi.fn<PlaywrightScenarioStorage["recordDiscoveredPopup"]>(),
     close: vi.fn<PlaywrightScenarioStorage["close"]>(
       async (stopLoading = false) => ({
         loadingStopped: stopLoading,
@@ -431,13 +433,7 @@ it.each([
     expect(session.storageLimitations()).toEqual([]);
     await session.close();
     expect(session.storageLimitations()).toEqual(
-      seeded
-        ? [
-            expect.stringContaining(
-              "unknown for",
-            ),
-          ]
-        : [],
+      seeded ? [expect.stringContaining("unknown for")] : [],
     );
   },
 );
@@ -1591,9 +1587,9 @@ it.each([false, true])(
         cleanupIncomplete: true,
         cleanupResources: ["browser_transport"],
       });
-      if (!(
-        rejected instanceof Error && rejected.cause instanceof AggregateError
-      ))
+      if (
+        !(rejected instanceof Error && rejected.cause instanceof AggregateError)
+      )
         throw new Error("Expected both physical cleanup errors");
       expect(rejected.cause.errors).toHaveLength(2);
       expect(rejected.cause.errors[0]).toBe(storageFailure);

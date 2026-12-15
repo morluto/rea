@@ -785,8 +785,7 @@ class FakeBrowserCdp implements StorageBrowserConnection {
   private resultFor(method: CdpCommand, params?: unknown): unknown {
     if (method === "Page.addScriptToEvaluateOnNewDocument")
       return { identifier: "script" };
-    if (method === "Page.createIsolatedWorld")
-      return { executionContextId: 9 };
+    if (method === "Page.createIsolatedWorld") return { executionContextId: 9 };
     if (method === "Storage.getStorageKey")
       return { storageKey: this.storageKey };
     if (method === "Page.getFrameTree") return { frameTree: this.frameTree };
@@ -1442,9 +1441,9 @@ it.each([false, true])(
       .map((c) => c.method);
     expect(popupMethods).toContain("Page.createIsolatedWorld");
     expect(popupMethods).toContain("Runtime.evaluate");
-    expect(
-      popupMethods.indexOf("Page.createIsolatedWorld"),
-    ).toBeLessThan(popupMethods.indexOf("Runtime.evaluate"));
+    expect(popupMethods.indexOf("Page.createIsolatedWorld")).toBeLessThan(
+      popupMethods.indexOf("Runtime.evaluate"),
+    );
     expect(popupMethods.indexOf("Runtime.evaluate")).toBeLessThan(
       popupMethods.indexOf("Page.addScriptToEvaluateOnNewDocument"),
     );
@@ -1461,7 +1460,9 @@ it.each([false, true])(
     const reusedInput = browserScenarioSchema.parse({
       browser: { mode: "launch", executable_path: process.execPath },
       start_url: { url: `${secondOrigin}/` },
-      actions: [{ step_id: "wait", action: "wait_for_timeout", duration_ms: 1 }],
+      actions: [
+        { step_id: "wait", action: "wait_for_timeout", duration_ms: 1 },
+      ],
       storage: {
         session_storage: [
           {
