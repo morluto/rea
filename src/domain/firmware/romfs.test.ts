@@ -522,6 +522,37 @@ describe("romfs domain parser", () => {
     expect(result.value.entries[0]?.sourceName).toBe("bad/name");
   });
 
+  it("keeps filenames whose percent escapes are ordinary name characters", async () => {
+    // A romfs filename is not a URL path: `%XX` is literal text, while a
+    // backslash or a root directory Windows reads as a drive still renames it.
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "report%2F2024.txt", content: "one" },
+        { kind: "file", name: "v1%2e0.txt", content: "two" },
+        { kind: "file", name: "a%5Cb", content: "three" },
+        { kind: "file", name: "a\\b", content: "four" },
+        { kind: "directory", name: "C:", children: [] },
+      ],
+    });
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.entries.map((entry) => entry.path)).toEqual([
+      "report%2F2024.txt",
+      "v1%2e0.txt",
+      "a%5Cb",
+      "entry-3",
+      "entry-4",
+    ]);
+    expect(
+      result.value.entries.map((entry) => entry.limitations.length),
+    ).toEqual([0, 0, 0, 1, 1]);
+    expect(result.value.entries[3]?.sourceName).toBe("a\\b");
+  });
+
   it("keeps non-UTF-8 filename bytes as a structured fact", async () => {
     const built = buildRomfsImage({
       entries: [

@@ -1340,6 +1340,15 @@ Source and built blobs have separate labels to prevent merge collisions.
 Fast built-dependent shards log completed module counts and up to five of the
 oldest active files every 30 seconds. Look for `[test-shard]` in an interrupted
 job's log. This progress is available before Vitest writes its blob report.
+Fast built shards ask the test runner to stop 28 minutes after the first
+step starts, leaving about two minutes for cleanup and upload. On failure,
+look for `shard-progress-<job index>/shard.jsonl` in the run artifacts.
+Each line records a file, a `queued` or `ended` event and milliseconds since
+the reporter process started. Match events by file. An unmatched queue
+entry means no end was recorded, and does not establish why the run stopped.
+This diagnostic never feeds timing history. Hard cancellation can prevent
+upload, so use the live log if the artifact is missing.
+
 Each test job emits a blob report; the merge job produces JUnit and JSON diagnostics, a module timing
 report, plus aggregate coverage during full qualification. It retains available
 reports even when a shard fails, uploads available diagnostics, and writes the
