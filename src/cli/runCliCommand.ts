@@ -177,8 +177,8 @@ export const runCliCommand = async (
             recordedCommands: RECORDED_CLI_COMMAND_REGISTRATIONS,
           };
           // Refusal recovery is rendered in this command's spelling.
-          const outcome = await runWithAnalysisRefusalSpelling(
-            cliRefusalSpelling(projection),
+          const rawValue = await runWithAnalysisRefusalSpelling(
+            cliRefusalSpelling(projection, entry.name),
             () =>
               entry.definition.run({
                 ...parsed.value,
@@ -186,8 +186,8 @@ export const runCliCommand = async (
                 stdoutIsTerminal,
               }),
           );
-          if (outcome.failure !== undefined) process.exitCode ||= 1;
-          const delivered = outcome.projectFailure((value) =>
+          if (rawValue.failure !== undefined) process.exitCode ||= 1;
+          const delivered = rawValue.projectFailure((value) =>
             projectCliCommandOutput(value, projection),
           );
           if (!output.handled)
