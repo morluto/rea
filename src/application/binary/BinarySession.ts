@@ -1449,13 +1449,9 @@ export class BinarySession
         ),
       );
     const generation = this.#transitionGeneration;
-    const call = this.#execute(
-      name,
-      arguments_,
-      options,
-      this.#transition,
+    const call = this.#execute(name, arguments_, options, this.#transition, {
       recoveryParameters,
-    );
+    });
     this.#calls.set(call, generation);
     return call.finally(() => this.#calls.delete(call));
   }
@@ -1521,7 +1517,9 @@ export class BinarySession
         await operation({
           resourceScope: this.resourceScope,
           execute: (name, arguments_, options) =>
-            this.#execute(name, arguments_, options, Promise.resolve()),
+            this.#execute(name, arguments_, options, Promise.resolve(), {
+              callerOperation: operationName,
+            }),
           lookupCachedExecution: (name, arguments_, options) =>
             this.lookupCachedExecution(name, arguments_, options),
           retainResolvedExecution: (name, arguments_, execution, options) =>
@@ -1539,7 +1537,15 @@ export class BinarySession
     arguments_: Readonly<Record<string, JsonValue>>,
     options: ExecutionOptions | undefined,
     transition: Promise<void>,
-    recoveryParameters?: Readonly<Record<string, JsonValue>>,
+    {
+      callerOperation,
+      recoveryParameters,
+    }: {
+      readonly callerOperation?: string;
+      readonly recoveryParameters?:
+        | Readonly<Record<string, JsonValue>>
+        | undefined;
+    } = {},
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const transitioned = await this.#waitForTransition(
       name,
@@ -1567,6 +1573,7 @@ export class BinarySession
     const prepared = prepareSessionExecution({
       active: sessionBinding,
       operation: name,
+      callerOperation,
       parameters: arguments_,
       snapshotContext: options?.snapshotContext,
       nativeSourceAdmitted: sessionBinding?.nativeSourceAdmitted === true,
