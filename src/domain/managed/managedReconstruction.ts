@@ -334,10 +334,14 @@ export const resolveManagedReconstructionImport = (
   );
   if (!source.ok) return source;
 
+  const pending = new Set(input.methods.map(({ token }) => token));
   const methodsByToken = new Map<string, Member>();
-  for (const method of source.value.result.methods)
-    if (!methodsByToken.has(method.token))
-      methodsByToken.set(method.token, method);
+  for (const method of source.value.result.methods) {
+    const { token } = method;
+    if (!pending.delete(token)) continue;
+    methodsByToken.set(token, method);
+    if (pending.size === 0) break;
+  }
 
   const methods: ImportedMethod[] = [];
   for (const [index, candidate] of input.methods.entries()) {
