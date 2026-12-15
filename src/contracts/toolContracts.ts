@@ -20,6 +20,7 @@ import { MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS } from "./managed/managedFeatu
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "./deb/debPackageToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "./nuget/nupkgToolContracts.js";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "./vsix/vsixPackageToolContracts.js";
+import { ROKU_PACKAGE_TOOL_CONTRACTS } from "./roku/rokuPackageToolContracts.js";
 import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "./oci/ociImageLayoutToolContracts.js";
 import { YARA_TOOL_CONTRACTS } from "./yara/yaraToolContracts.js";
 import { ERLANG_BEAM_TOOL_CONTRACTS } from "./erlang/beamToolContracts.js";
@@ -86,6 +87,7 @@ const CATALOG_CONTRACT_GROUPS = {
   NUGET_NUPKG_TOOL_CONTRACTS,
   VSIX_PACKAGE_TOOL_CONTRACTS,
   BAML_TOOL_CONTRACTS,
+  ROKU_PACKAGE_TOOL_CONTRACTS,
   OCI_IMAGE_LAYOUT_TOOL_CONTRACTS,
   YARA_TOOL_CONTRACTS,
   ERLANG_BEAM_TOOL_CONTRACTS,

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Inspect Roku developer package ZIPs offline: manifest identity, SceneGraph components and BrightScript declarations, with configurable report budgets and complete retained facts. [#17064](https://github.com/morluto/rea/pull/17064). Thanks @anant8140. Accept consistent optional ZIP64 tails and preserve unsupported XML reasons separately from malformed documents. Apply shared persistent member-count and producer-output settings while preserving explicit Roku budgets and their refusal provenance. Honor the CLI's selected environment and admit exact final report sizes for component inheritance. Admit reports at their exact finalized JSON size, including completed and unterminated BrightScript functions.
+
 ### Features
 
 - Reuse completed per-source JavaScript analysis within an investigation scope, preserving input-specific facts and transfer budgets. Skip oversized cache entries before encoding and serialize cache writes with cleanup. Fit graph facts before parent retention admission while preserving source omissions, tied ceiling attribution, and independent cache entries. [#19315](https://github.com/morluto/rea/pull/19315). Thanks @xu91102.

@@ -256,6 +256,7 @@ const viewResultBase = {
     "recover_protobuf_descriptors",
     "inventory_managed_features",
     "inspect_oci_image_layout",
+    "inspect_roku_package",
     "inspect_erlang_beam",
     "inspect_devicetree",
     "inspect_esp_nvs",
