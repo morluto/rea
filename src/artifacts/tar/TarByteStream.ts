@@ -84,10 +84,11 @@ export class PlainTarStream implements TarByteStream {
     return bytes;
   }
 
-  skip(length: number): Promise<number> {
+  async skip(length: number, signal?: AbortSignal): Promise<number> {
+    assertArtifactReadActive(signal);
     const skipped = Math.min(length, this.size - this.#position);
     this.#position += skipped;
-    return Promise.resolve(skipped);
+    return skipped;
   }
 
   trailingCarrierNonZero(): Promise<TrailingCarrierBytes> {
@@ -454,6 +455,7 @@ export class GzipTarStream implements TarByteStream {
     length: number,
     signal: AbortSignal | undefined,
   ): Promise<Buffer | undefined> {
+    assertArtifactReadActive(signal);
     if (this.#pending.length === 0) {
       const next = await this.#next(signal);
       if (next === undefined) return undefined;

@@ -2,10 +2,8 @@ import {
   DEFAULT_BUN_READER_LIMITS,
   type BunReaderLimits,
 } from "../../domain/artifactReaderLimits.js";
-import { open, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { bufferByteSource } from "../../domain/byteSource.js";
 import { expect, it, vi } from "vitest";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   CPU_ARM64,
   CPU_X86_64,
@@ -24,7 +22,6 @@ import {
   elfBunSection,
   elfAppendedBunPayload,
   elfPrefix,
-  observeBunFixtureReads,
 } from "./BunStandalone.fixture.js";
 
 const presentGraphFailure = (
@@ -35,60 +32,38 @@ const presentGraphFailure = (
   failure: { reason, message: expect.stringContaining(text) },
 });
 
-async function locate(bytes: Buffer) {
-  const path = join(await createTestTempDirectory("rea-bun-parser-"), "app");
-  await writeFile(path, bytes);
-  const handle = await open(path, "r");
-  try {
-    const result = await locateBunGraphFixture(handle, bytes.length);
-    if (result.status === "present" && result.graph !== undefined) {
-      const graph = result.graph;
-      return {
-        ...result,
-        graph: {
-          ...graph,
-          data: {
-            length: graph.data.length,
-            read: async (offset: number, length: number) =>
-              Buffer.from(
-                bytes.subarray(
-                  graph.payloadOffset + offset,
-                  graph.payloadOffset + offset + length,
-                ),
-              ),
-          },
-        },
-      };
-    }
-    return result;
-  } finally {
-    await handle.close();
-  }
+const locate = (bytes: Buffer) =>
+  locateBunGraphFixture(bufferByteSource(bytes));
+
+async function probe(bytes: Buffer, limits?: BunReaderLimits) {
+  const input = bufferByteSource(bytes, 0);
+  let bytesRead = 0;
+  const result = await probeBunStandaloneGraph(
+    {
+      size: input.size,
+      async readRange(offset, length) {
+        const range = await input.readRange(offset, length);
+        bytesRead += range.length;
+        return range;
+      },
+    },
+    undefined,
+    limits,
+  );
+  return { result, bytesRead };
 }
 
-/** Probe while counting bytes read through the handle. */
-async function probe(bytes: Buffer, limits?: BunReaderLimits) {
-  const path = join(await createTestTempDirectory("rea-bun-parser-"), "app");
-  await writeFile(path, bytes);
-  const handle = await open(path, "r");
-  let bytesRead = 0;
-  const counted = observeBunFixtureReads(handle, (count) => {
-    bytesRead += count;
+it("reports lost read coverage when the Bun carrier ends inside an admitted range", async () => {
+  await expect(
+    probeBunStandaloneGraph({
+      size: 128,
+      readRange: async () => Buffer.alloc(0),
+    }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
   });
-  try {
-    return {
-      result: await probeBunStandaloneGraph(
-        counted,
-        bytes.length,
-        undefined,
-        limits,
-      ),
-      bytesRead,
-    };
-  } finally {
-    await handle.close();
-  }
-}
+});
 
 it.each([
   ["Mach-O", machoBunSection],

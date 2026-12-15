@@ -184,6 +184,7 @@ export class DrainingStdioTransport implements Transport {
   }
 
   async start(): Promise<void> {
+    if (this.closed) throw new Error("MCP stdio transport closed");
     if (this.started) throw new Error("DrainingStdioTransport already started");
     this.started = true;
     this.inner.onmessage = (message: JSONRPCMessage) => {
@@ -213,6 +214,7 @@ export class DrainingStdioTransport implements Transport {
       this.stdout.off("error", this.onStdoutError);
       throw cause;
     }
+    if (this.closed) return;
     this.stdin.pipe(this.proxyInput, { end: false });
     this.stdin.on("error", this.onStdinError);
     this.stdin.on("end", this.onStdinEnd);

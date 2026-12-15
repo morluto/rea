@@ -3,7 +3,7 @@ import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.j
 
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
-import type { ConfigurationError } from "../domain/configurationErrors.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import type { Result } from "../domain/result.js";
 import { readRuntimeSetting } from "./runtimeAnalysisSettings.js";
 
@@ -141,7 +141,6 @@ export const bridgeRequestOversizeError = (
         : { payload_bytes_at_least: payload.bytesAtLeast }),
     },
     {
-      remediationAction: recovery,
       retryable: false,
       limit: bridgeRequestLimit(limit),
       requestSent: false,
@@ -156,23 +155,26 @@ export const bridgeRequestLimitMismatchError = (
   bridgeBytes: number,
   peer: BridgePeer,
   sent = peer === "Cutter" ? "No command was sent." : "No request was sent.",
-): AnalysisResourceConstraintError => {
-  const recovery = bridgeMaxRequestBytesRecovery(limit, peer);
-  return new AnalysisResourceConstraintError(
-    operation,
-    "transport",
-    `The ${peer} bridge ceiling is ${String(bridgeBytes)} bytes and the REA client ceiling is ${String(limit.maximumBytes)} bytes. ${sent} An out-of-band ${peer} process defaults to ${String(DEFAULT_BRIDGE_MAX_REQUEST_BYTES)} bytes when ${BRIDGE_MAX_REQUEST_BYTES_SETTING} is unset. ${recovery}`,
-    {
-      bridge_max_request_bytes: bridgeBytes,
-      client_max_request_bytes: limit.maximumBytes,
+): ConfigurationError => {
+  const recovery = [
+    bridgeMaxRequestBytesRecovery(limit, peer),
+    bridgeMaxRequestBytesSchema.safeParse(String(bridgeBytes)).success
+      ? `Set bridge.max_request_bytes to ${String(bridgeBytes)} with update_analysis_settings to match the ${peer} bridge, or set ${BRIDGE_MAX_REQUEST_BYTES_SETTING} to ${String(limit.maximumBytes)} for the ${peer} bridge and restart it.`
+      : `The advertised ${peer} ceiling is outside the admitted range. Set ${BRIDGE_MAX_REQUEST_BYTES_SETTING} to ${String(limit.maximumBytes)} for the ${peer} bridge and restart it to match the REA client.`,
+  ].join(" ");
+  const message = `The ${peer} bridge ceiling is ${String(bridgeBytes)} bytes and the REA client ceiling is ${String(limit.maximumBytes)} bytes. ${sent} An out-of-band ${peer} process defaults to ${String(DEFAULT_BRIDGE_MAX_REQUEST_BYTES)} bytes when ${BRIDGE_MAX_REQUEST_BYTES_SETTING} is unset. ${recovery}`;
+  return new ConfigurationError(message, {
+    userMessage: message,
+    remediationAction: recovery,
+    diagnostics: {
+      operation,
+      request_sent: false,
+      reported_limits: {
+        bridge_max_request_bytes: bridgeBytes,
+        client_max_request_bytes: limit.maximumBytes,
+      },
     },
-    {
-      remediationAction: recovery,
-      retryable: false,
-      limit: bridgeRequestLimit(limit),
-      requestSent: false,
-    },
-  );
+  });
 };
 
 /** Refuse a Cutter response that exceeds the same configured frame ceiling. */
@@ -186,7 +188,6 @@ export const bridgeResponseOversizeError = (
     `Cutter bridge response exceeded its framed transport limit of ${String(limit.maximumBytes)} bytes. ${recovery}`,
     limitFacts(limit),
     {
-      remediationAction: recovery,
       retryable: false,
       limit: bridgeRequestLimit(limit),
       requestSent: true,

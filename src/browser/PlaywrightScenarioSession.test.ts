@@ -40,9 +40,9 @@ vi.mock("./CdpTargetSession.js", () => ({
     operation: Parameters<
       import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner["register"]
     >[1],
-    _signal: unknown,
-    _limits: unknown,
-    owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner,
+    {
+      owner,
+    }: { owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner },
   ) => {
     // Admit fake events as CdpConnection does: subscribers read `registered`.
     const { fakeCdpEvents } =

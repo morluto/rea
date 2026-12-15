@@ -1,3 +1,4 @@
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import { cliPublicationInvocation } from "./cliEvidencePublication.js";
 import type { Logger } from "pino";
 
@@ -28,10 +29,7 @@ import type {
 } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import { cliProgressReporter } from "./cliProgress.js";
-import {
-  projectCliAnalysisResult,
-  projectCliInputFields,
-} from "./projectCliAnalysisResult.js";
+import { projectCliInputFields } from "./projectCliAnalysisResult.js";
 
 /** A closeable one-shot service that inspects one contract input. */
 export interface EvidenceInspectionService {
@@ -123,7 +121,7 @@ export const inspectWithService =
       context.operation,
       context.signal,
       spellings.others,
-    ).then(projectCliAnalysisResult);
+    ).then(cliOutcomeFromResult);
   };
 
 /**
@@ -160,7 +158,7 @@ export const runOnSessionTarget =
           signal,
           openBinaryTargetSelection(opening),
         ));
-    if (delivery === undefined) return projectCliAnalysisResult(result);
+    if (delivery === undefined) return cliOutcomeFromResult(result);
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
@@ -235,7 +233,7 @@ export const runDirectOnTarget =
           : {}),
       },
     );
-    if (delivery === undefined) return projectCliAnalysisResult(result);
+    if (delivery === undefined) return cliOutcomeFromResult(result);
     if (
       options.requireSourceEvidence === true &&
       result.ok &&
@@ -362,7 +360,7 @@ export const analyzeWithService =
       providerId,
       context.operation,
       context.signal,
-    ).then(projectCliAnalysisResult);
+    ).then(cliOutcomeFromResult);
   };
 
 /**

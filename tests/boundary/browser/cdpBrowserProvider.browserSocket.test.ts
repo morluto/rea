@@ -455,8 +455,7 @@ const expectDiscoveryTimeout = async (
   const opening = openCdpEndpoint(
     browserObservationEndpointSchema.parse(url),
     "list_browser_targets",
-    controller.signal,
-    50,
+    { signal: controller.signal, discoveryTimeoutMs: 50 },
   );
   try {
     await reached.reached(opening, "discovery producer request");

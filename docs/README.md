@@ -11,6 +11,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Client configuration and troubleshooting](getting-started/client-configuration.md)
 - [CLI and Evidence](getting-started/cli.md)
 - [Guided MCP prompts and completion](getting-started/mcp-prompts.md)
+- [A temporary MCP session](getting-started/temporary-mcp-session.md)
 
 ## Desktop applications
 
@@ -228,6 +229,8 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Directory identity](reference/directory-identity.md)
 - [Reconstruction obligation ledgers](reference/reconstruction-obligation-ledgers.md)
 - [Reconstruction coverage](reconstruction-coverage.md)
+- [REA guide](rea-guide.md)
+- [Architecture patterns](architecture-patterns.md)
 
 ## Development and verification
 

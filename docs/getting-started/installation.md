@@ -157,10 +157,12 @@ into the file it updates.
 
 After setup, REA reports which agents can use it and which analysis tools are
 ready, then names the next step: restart the agents it changed, open an agent
-that was already connected, or run setup again to choose an agent. When no tool
-for compiled programs is ready, it adds one line naming the tool to add for
-your operating system (Ghidra on Windows; Hopper or Ghidra elsewhere) and its
-guide section; `--json` carries the same line as `nextStep.addAnalysisTool`.
+that was already connected, or run setup again to choose an agent. If no tool
+for compiled programs is ready, setup suggests Ghidra when the computer
+passes the host check and REA confirms that Ghidra is missing. Setup
+also suggests Hopper where its installer is available.
+The same advice appears in `--json` as `nextStep.addAnalysisTool`.
+An unsupported or unknown host can still finish connecting an agent.
 Failed steps and diagnostics remain in terminal history.
 
 Select exact clients in scripts with repeatable `--client` flags. Each explicit
