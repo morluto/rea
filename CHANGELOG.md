@@ -50,6 +50,8 @@
 
 - Use the inspected plist's own path, format and digest as its Evidence subject. Consumers that need the session executable should read the session target. [#15134](https://github.com/morluto/rea/pull/15134). Thanks @lennartorlando.
 
+- Distinguish UEFI extraction gaps for volume limits, malformed lengths, and decode-output limits. Consumers that match `size-truncated` should also handle `volume-limit`, `malformed-length`, and `decode-output-limit`. Decode-limit gaps name the effective bound. [#16174](https://github.com/morluto/rea/pull/16174). Thanks @shengzhaowei.
+
 ### Fixes
 
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.

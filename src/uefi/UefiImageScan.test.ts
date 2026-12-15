@@ -9,9 +9,10 @@ import {
   buildGuidedSection,
   buildLzmaGuidedSection,
 } from "../../tests/fixtures/uefiImage.js";
+import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 import { AMD_ZLIB_HEADER_LENGTH } from "./FfsSections.js";
 import { scanUefiImage } from "./UefiImageScan.js";
-import type { UefiLzmaDecoder } from "./UefiScanContext.js";
+import { UefiScanContext, type UefiLzmaDecoder } from "./UefiScanContext.js";
 
 const noDecoder: UefiLzmaDecoder = async () => ({
   ok: false,
@@ -734,9 +735,43 @@ it("names an LZMA output-limit failure decode-output-limit", async () => {
   expect(summary.omissions).toEqual([
     expect.objectContaining({
       kind: "decode-output-limit",
-      detail: expect.stringMatching(
-        /^lzma decode failed.+output limit reached$/u,
+      detail: expect.stringContaining(
+        `${String(UEFI_FIRMWARE_LIMITS.lzmaOutputBytes)}-byte per-stream decoded-output ceiling`,
       ),
     }),
+  ]);
+});
+
+it("names the remaining aggregate budget when the decoder reaches it", async () => {
+  const context = new UefiScanContext(
+    { maxDepth: 3, maxVolumes: 64, maxFiles: 64 },
+    async ({ maxOutputBytes }) => {
+      expect(maxOutputBytes).toBe(17);
+      return {
+        ok: false,
+        reason: "output-limit",
+        message: "output limit reached",
+      };
+    },
+    () => {},
+  );
+  context.decodedBytes = UEFI_FIRMWARE_LIMITS.decodedBytes - 17;
+  const bytes = Buffer.from("fixture");
+
+  await expect(
+    context.resolveDecodedSection(
+      { bytes, sourceStream: null, range: { offset: 0, length: bytes.length } },
+      "fixture",
+      0,
+      "lzma",
+    ),
+  ).resolves.toBeNull();
+  expect(context.omissions).toMatchObject([
+    {
+      kind: "decode-output-limit",
+      detail: expect.stringContaining(
+        "17-byte remaining aggregate decoded-output budget",
+      ),
+    },
   ]);
 });

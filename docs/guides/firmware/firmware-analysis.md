@@ -134,7 +134,7 @@ budget withheld, the parameter that stopped them and its maximum. A
 `depth-limited` gap names `max_depth`. A `volume-limit` gap names
 `max_volumes`, a `malformed-length` gap names a declared FFS or section
 length the image does not contain, and a `decode-output-limit` gap names the
-LZMA or aggregate decoded-output ceiling that stopped decoding. A target
+effective per-stream ceiling or remaining aggregate decoded-output budget. A target
 offset that maps nothing is refused with `inspect_uefi_firmware` as the way
 to find valid offsets.
 
