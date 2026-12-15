@@ -302,6 +302,7 @@
 * **compression:** check LZ4 cancellation before allocating decoded output ([#19438](https://github.com/morluto/rea/issues/19438)) ([0b40a5f](https://github.com/morluto/rea/commit/0b40a5fe9d242184701c369b39d23f17c5e888d1))
 * **compression:** terminate Unity LZMA worker when abort propagation is stopped ([#19477](https://github.com/morluto/rea/issues/19477)) ([19d8055](https://github.com/morluto/rea/commit/19d8055b7c0b3997a86a4fc18abea1e908dd74d4))
 * **config:** leave environment WABT directory admission to the WASM lane ([75b8a9f](https://github.com/morluto/rea/commit/75b8a9f9ebcd55d3e56cf9d1d112e03c0f347e61))
+* **config:** persist REA_KUNA_COMMAND in the user config file ([#19151](https://github.com/morluto/rea/issues/19151)) ([67faf7f](https://github.com/morluto/rea/commit/67faf7f6eb16eec95d1dd3e79bd6a3368e17d174))
 * **config:** point invalid requests back to the rea config command ([#19452](https://github.com/morluto/rea/issues/19452)) ([bb5df4d](https://github.com/morluto/rea/commit/bb5df4dd4ea43a4b6d5e1865f966a5d4fb841918))
 * **config:** refuse edits when the backup path is not a regular file ([#19401](https://github.com/morluto/rea/issues/19401)) ([e8edbef](https://github.com/morluto/rea/commit/e8edbefca2f98ed4a6973f2ae99bbfbeb834fe5a))
 * **config:** validate target and loader options before printing MCP registrations ([#9279](https://github.com/morluto/rea/issues/9279)) ([66f0882](https://github.com/morluto/rea/commit/66f0882ece9c4c7b96d7d5633a9622dee27d7de4))
