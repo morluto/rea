@@ -1,4 +1,4 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -21,7 +21,7 @@ import {
   COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
   type McpOutputSchemaProfile,
 } from "../../../src/contracts/mcpSchemaPresentation.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { createSchemaClient } from "../../support/mcp/mcpFixture.js";
 
 const createServer = (outputSchemaProfile: McpOutputSchemaProfile) =>
   new EvidenceMcpServer(
@@ -37,10 +37,7 @@ it("rejects canonical-invalid output when output schema advertisements are off",
   const server = createServer("off");
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const client = new Client(
-    { name: "schema-profile-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = createSchemaClient("schema-profile-test");
   const contract = {
     ...toolContract("comment"),
     name: "output_schema_fixture",
@@ -86,10 +83,7 @@ it("strips nested guidance from compact output schemas and preserves result fiel
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const client = new Client(
-    { name: "compact-output-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = createSchemaClient("compact-output-test");
   const contract = {
     ...toolContract("comment"),
     name: "compact_output_schema_fixture",
@@ -198,21 +192,20 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
       z.string().optional(),
     ]),
   );
-  const outputSchema = z.strictObject({
-    value: z.string(),
-    payload: z.object({
-      inner: z.string(),
-      count: z.number().int(),
-      ...nestedDetail,
-    }),
-  });
+  const outputSchema = z
+    .strictObject({
+      value: z.string(),
+      payload: z.object({
+        inner: z.string(),
+        count: z.number().int(),
+        ...nestedDetail,
+      }),
+    })
+    .describe("Fixture result envelope.");
   const server = createServer("compact");
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const client = new Client(
-    { name: "reduced-output-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = createSchemaClient("reduced-output-test");
   const contract = {
     ...toolContract("comment"),
     name: "reduced_output_schema_fixture",
@@ -255,6 +248,7 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
     const tools = (await client.listTools()).tools;
     const advertised = tools.find((tool) => tool.name === contract.name)!
       .outputSchema as Record<string, unknown>;
+    expect(advertised.description).toContain("Fixture result envelope.");
     expect(advertised.description).toContain("reduced form");
     expect((advertised.properties as Record<string, unknown>).payload).toEqual({
       type: "object",
@@ -270,6 +264,10 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
       validateFormats: false,
     }).compile(advertised);
     expect(validateAdvertised(malformed)).toBe(true);
+    expect(validateAdvertised([])).toBe(false);
+    expect(validateAdvertised({ payload: malformed.payload })).toBe(false);
+    expect(validateAdvertised({ value: malformed.value })).toBe(false);
+    expect(validateAdvertised({ ...malformed, extra: true })).toBe(false);
 
     const success = await client.callTool({
       name: contract.name,
@@ -324,10 +322,7 @@ it("omits output schemas by default and still delivers validated structured resu
     { kind: "session", session },
     { environment: { HOME: process.env.HOME }, logger: silentLogger },
   );
-  const client = new Client(
-    { name: "default-output-profile", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = createSchemaClient("default-output-profile");
   onTestFinished(async () => {
     await client.close();
     await server.close();

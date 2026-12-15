@@ -1,15 +1,21 @@
+import type { z } from "zod";
+
+import { appendToMapList } from "../appendToMapList.js";
+import { isSuccessfulHttpStatus } from "../httpResponseStatus.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { escapeJsonPointerToken, jsonPointerTokens } from "../jsonPointer.js";
 import {
   iterateUrlQueryParameters,
   parseUrlQueryParameterNames,
 } from "../recordedTransportUrl.js";
-import type { OffsetDateTimeInstant } from "../offsetDateTime.js";
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
+import type * as reportRows from "./environmentStateReportRows.js";
 import type { ListQuery } from "./environmentStateListQuery.js";
-import { canonicalJson } from "../comparisonSemantics.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import type { JsonValue } from "../jsonValue.js";
+import { equalJsonValues as same, type JsonValue } from "../jsonValue.js";
 import type { StateWritePlan } from "./environmentStateWriteRules.js";
 import {
   respellClock,
@@ -18,26 +24,12 @@ import {
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import { counterAt, withCounter } from "./environmentStateCounters.js";
 
-/** How records are ordered: by recorded start time, or by record order when any start time is missing. */
-export type StateTimeline = "recorded-start-time" | "record-order";
+type StateFields = typeof reportRows.stateReportRows;
+type RecordedView = Readonly<z.output<typeof reportRows.recordedViewSchema>>;
+type DocumentView = Readonly<z.output<typeof reportRows.documentViewSchema>>;
 
-/** What extraction reads of one primary-origin record; times are timeline coordinates. */
-export interface StateRecordFacts {
-  readonly ordinal: number;
-  readonly method: string;
-  readonly path: string;
-  /** WHATWG query spelling including `?`, or undefined when the request had none. */
-  readonly query: string | undefined;
-  readonly status: number | null;
-  readonly timing: {
-    readonly start:
-      | { readonly instant: OffsetDateTimeInstant; readonly ms: number }
-      | undefined;
-    /** Exact completion, independent of the millisecond chronology policy. */
-    readonly end: OffsetDateTimeInstant | undefined;
-    readonly endMs: number | undefined;
-  };
-}
+export const requestLine = (record: StateRecordFacts): string =>
+  record.path + (record.query ?? "");
 
 /** The manifest tool facts extraction uses. */
 export interface StateToolFacts {
@@ -75,18 +67,7 @@ export interface StateBudget {
   readonly release: () => void;
 }
 
-export type RecordedViewReason =
-  | "query-body"
-  | "method-replay"
-  | "no-init-recording"
-  | "body-unusable"
-  | "no-identity"
-  | "path-varies"
-  | "query-varies"
-  | "fields-differ"
-  | "envelope-varies"
-  | "list-differs"
-  | "rendered-oversize";
+export type RecordedViewReason = RecordedView["reason"];
 
 /**
  * Recorded response text, and a document value rendered back to JSON, stay within this many UTF-8
@@ -95,13 +76,7 @@ export type RecordedViewReason =
  */
 export const STATE_BODY_LIMIT_BYTES = 256 * 1024;
 
-export interface StateType {
-  readonly collection_template: string;
-  readonly id_field: string;
-  readonly id_basis: "path-parameter" | "field-name";
-  readonly init_before_ordinal: number | null;
-  readonly volatile_fields: string[];
-}
+export type StateType = Readonly<z.output<StateFields["types"]>[number]>;
 
 export type JsonObject = Record<string, JsonValue>;
 
@@ -117,12 +92,9 @@ export interface StateEntity {
   readonly record_ordinals: number[];
 }
 
-export interface StateDocument {
-  readonly tool: string;
-  readonly path: string;
-  readonly value: JsonValue;
-  readonly record_ordinal: number;
-}
+export type StateDocument = Readonly<
+  z.output<StateFields["documents"]>[number]
+>;
 
 interface EntityViewPlan {
   readonly tool: string;
@@ -250,17 +222,8 @@ export const allLines = (view: StateListView): readonly number[] =>
 export type StateView =
   | StateItemView
   | StateListView
-  | {
-      readonly tool: string;
-      readonly shape: "document";
-      readonly checked_record_ordinals: number[];
-      readonly per_response_members?: string[] | undefined;
-    }
-  | {
-      readonly tool: string;
-      readonly shape: "recorded";
-      readonly reason: RecordedViewReason;
-    };
+  | DocumentView
+  | RecordedView;
 
 export interface ExtractedState {
   readonly types: StateType[];
@@ -350,15 +313,7 @@ export const setOwnMember = (
   });
 };
 
-/** Equal JSON values; object member order carries no meaning. */
-export const same = (
-  left: JsonValue | undefined,
-  right: JsonValue | undefined,
-): boolean =>
-  left === undefined || right === undefined
-    ? left === right
-    : canonicalJson(left, "Environment state") ===
-      canonicalJson(right, "Environment state");
+export { same };
 
 /** A path segment percent-decoded, or as written when it does not decode. */
 export const decodedSegment = (segment: string): string => {
@@ -449,8 +404,14 @@ export const isQueryPost = (method: string, path: string): boolean =>
 export const changesState = (method: string, path: string): boolean =>
   WRITE_METHODS.has(method) && !isQueryPost(method, path);
 
+/** A 2xx record: the only status whose response shows what a request did. */
+export const succeeded = (record: Pick<StateRecordFacts, "status">): boolean =>
+  isSuccessfulHttpStatus(record.status);
+
 /** Whether a record may change state: a successful or unanswered request that `changesState` names. */
-export const isStateWrite = (record: StateRecordFacts): boolean =>
+export const isStateWrite = (
+  record: Pick<StateRecordFacts, "method" | "path" | "status">,
+): boolean =>
   changesState(record.method, record.path) &&
   (record.status === null || (record.status >= 200 && record.status < 400));
 
@@ -510,9 +471,7 @@ export const apiBaseLengths = (
   for (const template of templates) {
     const segments = segmentsOf(template);
     const first = segments[0] ?? "";
-    const group = groups.get(first);
-    if (group === undefined) groups.set(first, [segments]);
-    else group.push(segments);
+    appendToMapList(groups, first, segments);
   }
   return new Map(
     [...groups.entries()].map(([first, members]) => {
@@ -556,24 +515,6 @@ export const stateValueRetentionBytes = (value: JsonValue): number => {
       ENTRY_BYTES,
     );
   return ENTRY_BYTES;
-};
-
-/** Whether a JSON value nests more than `limit` levels below its root. */
-export const deeperThan = (value: JsonValue, limit: number): boolean => {
-  const pending: { readonly value: JsonValue; readonly depth: number }[] = [
-    { value, depth: 0 },
-  ];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    if (next.depth > limit) return true;
-    const children = Array.isArray(next.value)
-      ? next.value
-      : isObject(next.value)
-        ? Object.values(next.value)
-        : [];
-    for (const child of children)
-      pending.push({ value: child, depth: next.depth + 1 });
-  }
-  return false;
 };
 
 export const pointerTo = (name: string): string =>
@@ -751,12 +692,15 @@ export const listItems = (
 /** An observed item count, retaining the original value separately for rendering. */
 export const recordedItemCount = (
   value: JsonValue | undefined,
-): number | undefined =>
-  typeof value === "number"
-    ? value
-    : typeof value === "string" && /^\d+$/u.test(value)
-      ? Number(value)
-      : undefined;
+): number | undefined => {
+  if (typeof value === "number")
+    return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  if (typeof value === "string" && /^\d+$/u.test(value)) {
+    const number = Number(value);
+    return Number.isSafeInteger(number) ? number : undefined;
+  }
+  return undefined;
+};
 
 /** Spell a changed count with the recorded numeric/string type and digit width. */
 export const formatItemCount = (
@@ -846,30 +790,28 @@ export const renderStateList = (
   whole = true,
 ): JsonValue => {
   const shown = listItems(base, view.pointer);
-  const listed = shown?.length;
-  const counted = view.counters.reduce(
-    (body, name) => {
-      const observed = counterAt(base, name);
-      if (listed === undefined || recordedItemCount(observed) !== listed)
-        return body;
-      return withCounter(body, name, formatItemCount(items.length, observed!));
-    },
-    replaceAt(base, view.pointer, [...items]),
-  );
-  if (!whole || shown === undefined || !isObject(counted)) return counted;
-  const lists = (view.listed_ids ?? []).filter(
-    ({ member, field }) =>
-      isObject(base) &&
-      listsIds(ownMember(base, member), shown, field) &&
-      items.every((item) => ownMember(item, field) !== undefined),
-  );
-  if (lists.length === 0) return counted;
-  const body: JsonObject = { ...counted };
-  for (const { member, field } of lists)
+  const replaced = replaceAt(base, view.pointer, [...items]);
+  if (shown === undefined) return replaced;
+  const counted = view.counters.reduce((body, name) => {
+    const observed = counterAt(base, name);
+    return recordedItemCount(observed) === shown.length
+      ? withCounter(body, name, formatItemCount(items.length, observed!))
+      : body;
+  }, replaced);
+  if (!whole || !isObject(base) || !isObject(counted)) return counted;
+  let body: JsonObject | undefined;
+  for (const { member, field } of view.listed_ids ?? []) {
+    if (
+      !listsIds(ownMember(base, member), shown, field) ||
+      !items.every((item) => ownMember(item, field) !== undefined)
+    )
+      continue;
+    body ??= { ...counted };
     setOwnMember(
       body,
       member,
       items.map((item) => ownMember(item, field)!),
     );
-  return body;
+  }
+  return body ?? counted;
 };

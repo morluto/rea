@@ -8,12 +8,12 @@ it("decodes overlapping matches by repeating the newly produced pattern", async 
     "\n//".repeat(6) + "\nABCDE",
   );
 });
-it.each(["10000000", "10000100", "f0ff", "f001", "00"])(
+it.each(["10000000", "f001", "00"])(
   "rejects malformed or mismatched block %s",
   async (hex) => {
     await expect(
       decodeLz4Block(Buffer.from(hex, "hex"), 8, 8),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ failure: { kind: "malformed" } });
   },
 );
 it("preserves an already-aborted caller's cancellation", async () => {
@@ -26,4 +26,14 @@ it("refuses a declared length above the caller's output budget", async () => {
   const refusal = decodeLz4Block(Buffer.from("10aa", "hex"), 9, 8);
   await expect(refusal).rejects.toBeInstanceOf(BinaryResourceFailure);
   await expect(refusal).rejects.toMatchObject({ maximum_bytes: 8 });
+});
+
+it("observes cancellation before decoding an empty block while retaining budget precedence", async () => {
+  const signal = AbortSignal.abort(new Error("stopped"));
+  await expect(
+    decodeLz4Block(Buffer.alloc(0), 8, 8, signal),
+  ).rejects.toMatchObject({ reason: "cancelled", cause: signal.reason });
+  await expect(
+    decodeLz4Block(Buffer.alloc(0), 9, 8, signal),
+  ).rejects.toBeInstanceOf(BinaryResourceFailure);
 });

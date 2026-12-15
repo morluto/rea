@@ -3,7 +3,7 @@ import {
   MAX_NODE_TIMER_DELAY_MS,
 } from "../domain/analysisResourceLimits.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
-import type { EvmWorkerLimits } from "./EvmWorkerLimits.js";
+import type { LinuxResourceLimits } from "../process/LinuxResourceLimits.js";
 import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCapabilityUnavailableError,
@@ -31,7 +31,7 @@ const OPERATION = "inspect_evm_interface";
 /** Both a structured worker refusal and reply-file admission name this allowance. */
 export const evmReplyBudgetFailure = (
   reason: string,
-  options: AnalysisErrorOptions,
+  options: Omit<AnalysisErrorOptions, "limit">,
   limits: EvmProducerLimits = selectedEvmProducerLimits(undefined),
 ) =>
   new AnalysisResourceConstraintError(
@@ -66,7 +66,7 @@ export interface EvmFileSizeFailureEvidence {
 interface EvmFailureContext {
   readonly phase: "configuration" | "artifact-read" | "worker";
   readonly path: string;
-  readonly workerLimits?: EvmWorkerLimits | undefined;
+  readonly workerLimits?: LinuxResourceLimits | undefined;
   readonly limiter?: string | undefined;
   readonly fileFailure?: EvmFileSizeFailureEvidence | undefined;
   readonly timeoutMs?: number | undefined;
@@ -104,7 +104,7 @@ export const evmFailureDialect = (
             path,
             description: "bytecode carrier",
             retainCompletedIdentity: true,
-            fileSize: (limit, details) =>
+            fileSize: (limit, { limit: _ignored, ...details }) =>
               new AnalysisResourceConstraintError(
                 OPERATION,
                 "file-size",
@@ -202,14 +202,15 @@ const evmCommandContext = (
         fileFailure?.verified === true &&
         outcome.exitCode === EVM_FILE_SIZE_FAILURE_EXIT &&
         outcome.signal === null
-      )
+      ) {
+        const { limit: _ignored, ...restDetails } = details;
         return new AnalysisResourceConstraintError(
           OPERATION,
           "file-size",
           "Owned EVM worker reported EFBIG while writing its reply; the exact write failure cause is unknown. Effective worker limits are unknown. Configured soft limits are retained separately.",
           configuredWorkerLimits(workerLimits),
           {
-            ...details,
+            ...restDetails,
             retryable: false,
             remediationAction: evmProducerLimitRecovery(
               producerLimits,
@@ -217,6 +218,7 @@ const evmCommandContext = (
             ),
           },
         );
+      }
       return unclassified({
         diagnostics: evmWorkerDiagnostics(context),
       });
@@ -234,21 +236,29 @@ const evmWorkerDiagnostics = ({
   path,
   ...(workerLimits === undefined
     ? {}
-    : { configured_resource_limits: { ...workerLimits } }),
+    : {
+        configured_resource_limits: {
+          addressSpaceBytes: workerLimits.address_space_bytes,
+          cpuSeconds: workerLimits.cpu_seconds,
+          fileSizeBytes: workerLimits.file_bytes,
+        },
+      }),
   ...(fileFailure === undefined
     ? {}
     : { file_size_failure_marker: { ...fileFailure } }),
 });
 
 /** Configured soft limits; the effective limits the worker ran under are unknown. */
-const configuredWorkerLimits = (workerLimits: EvmWorkerLimits | undefined) =>
+const configuredWorkerLimits = (
+  workerLimits: LinuxResourceLimits | undefined,
+) =>
   workerLimits === undefined
     ? null
     : {
         configured_soft_limits: {
-          address_space_bytes: workerLimits.addressSpaceBytes,
-          cpu_seconds: workerLimits.cpuSeconds,
-          file_size_bytes: workerLimits.fileSizeBytes,
+          address_space_bytes: workerLimits.address_space_bytes,
+          cpu_seconds: workerLimits.cpu_seconds,
+          file_size_bytes: workerLimits.file_bytes,
         },
         effective_soft_limits: null,
       };

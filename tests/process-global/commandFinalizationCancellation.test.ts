@@ -15,6 +15,7 @@ import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorPro
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { CutterBridgeService } from "../../src/cutter/CutterBridgeService.js";
 import { AnalysisOutputError } from "../../src/domain/analysisErrorCore.js";
+import { cutterDiscoveryLimitations } from "../../src/domain/cutterDiscovery.js";
 import * as analysisView from "../../src/domain/analysisView/analysisView.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../src/domain/evidenceBundle.js";
@@ -88,6 +89,7 @@ const cutterDiscoveryFixture = () =>
     bridge_directory: "/caller/Cutter bridge/token=literal%2F/证据",
     discovery_status: "sessions_found",
     bridge_directory_security: "unverified_platform_acl",
+    limitations: cutterDiscoveryLimitations("sessions_found"),
   });
 
 const finalCloseGate = () => {
@@ -453,12 +455,14 @@ it.each([
       (...args) => {
         const projection = originalPrepare(...args);
         const originalProject = projection.project;
-        vi.spyOn(projection, "project").mockImplementation((parent) => {
-          project(parent);
-          projected = originalProject.call(projection, parent);
-          if (phase === "projection") queueInterrupt();
-          return projected;
-        });
+        vi.spyOn(projection, "project").mockImplementation(
+          (parent, pageBytes) => {
+            project(parent);
+            projected = originalProject.call(projection, parent, pageBytes);
+            if (phase === "projection") queueInterrupt();
+            return projected;
+          },
+        );
         return projection;
       },
     );
@@ -507,9 +511,14 @@ it.each([
         signal === "control"
           ? { operation: "inspect_analysis_view" }
           : {
-              code: phase.endsWith("failure")
-                ? "evidence_integrity_mismatch"
-                : "cancelled",
+              // A missing source is the caller's selection; a failed
+              // authentication is altered Evidence.
+              code:
+                phase === "source-resolution-failure"
+                  ? "invalid_request"
+                  : phase.endsWith("failure")
+                    ? "evidence_integrity_mismatch"
+                    : "cancelled",
             },
       );
       expect(process.exitCode ?? 0).toBe(

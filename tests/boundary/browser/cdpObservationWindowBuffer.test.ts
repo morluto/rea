@@ -9,7 +9,11 @@ import {
   startFakeCdpBrowser,
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
-import { trackBrowser, waitFor } from "./cdpBrowserProvider.support.js";
+import {
+  clockReply,
+  trackBrowser,
+  waitFor,
+} from "./cdpBrowserProvider.support.js";
 
 const clockResponseEvents: NonNullable<FakeOptions["commandEvents"]> = (
   command,
@@ -26,6 +30,20 @@ const clockResponseEvents: NonNullable<FakeOptions["commandEvents"]> = (
             loaderId: "loader-before-window",
             url: `${origin}/initial`,
           },
+        },
+      },
+    ];
+  if (command.method === "Network.enable")
+    return [
+      {
+        method: "Network.requestWillBeSent",
+        sessionId: command.sessionId,
+        params: {
+          requestId: "failure-window",
+          type: "Document",
+          frameId: "frame-main",
+          timestamp: 18,
+          request: { url: `${origin}/document`, method: "GET" },
         },
       },
     ];
@@ -96,17 +114,6 @@ const clockResponseEvents: NonNullable<FakeOptions["commandEvents"]> = (
         },
       },
       {
-        method: "Network.requestWillBeSent",
-        sessionId: command.sessionId,
-        params: {
-          requestId: "failure-window",
-          type: "Document",
-          frameId: "frame-main",
-          timestamp: 21,
-          request: { url: `${origin}/document`, method: "GET" },
-        },
-      },
-      {
         method: "Network.loadingFailed",
         sessionId: command.sessionId,
         params: {
@@ -137,14 +144,13 @@ it("buffers clock-response events while dropping lifecycle history before the cl
   const browser = await startFakeCdpBrowser({
     eventsBeforeReply: [
       "Page.enable",
+      "Network.enable",
       "Performance.getMetrics",
       "Page.setLifecycleEventsEnabled",
     ],
     commandResult: (command) => {
       if (command.method === "Performance.enable") return {};
-      if (command.method === "Performance.getMetrics")
-        return { metrics: [{ name: "Timestamp", value: 20 }] };
-      return undefined;
+      return clockReply(command);
     },
     commandEvents: clockResponseEvents,
   });
@@ -254,11 +260,7 @@ it("keeps pre-clock buffer exhaustion primary over later terminal events", async
   const browser = await startFakeCdpBrowser({
     eventsBeforeReply: ["Performance.getMetrics"],
     commandResult: (command) =>
-      command.method === "Performance.enable"
-        ? {}
-        : command.method === "Performance.getMetrics"
-          ? { metrics: [{ name: "Timestamp", value: 20 }] }
-          : undefined,
+      command.method === "Performance.enable" ? {} : clockReply(command),
     commandEvents: (command, origin) => {
       if (command.method !== "Performance.getMetrics") return undefined;
       return [
@@ -318,10 +320,7 @@ it("keeps pre-clock buffer exhaustion primary over later terminal events", async
 it("ignores unrelated protocol payloads before charging the timeline buffer", async () => {
   const browser = await startFakeCdpBrowser({
     eventsBeforeReply: ["Performance.getMetrics"],
-    commandResult: (command) =>
-      command.method === "Performance.getMetrics"
-        ? { metrics: [{ name: "Timestamp", value: 20 }] }
-        : undefined,
+    commandResult: clockReply,
     commandEvents: (command, origin) => {
       if (command.method !== "Performance.getMetrics") return undefined;
       return [

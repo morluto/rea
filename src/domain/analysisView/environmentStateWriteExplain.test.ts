@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { numberedUuid as ID } from "../../../tests/fixtures/numberedUuid.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { JsonObject } from "./environmentStateRules.js";
 import {
@@ -1003,8 +1004,6 @@ it("searches a wide request body for a copied value in linear time", () => {
   expect(ruleFor(result.rules, "note")).toBeUndefined();
 });
 
-const ID = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const steps = (...ids: number[]): JsonValue =>
   ids.map((id, index) => ({ id: ID(id), text: `Step ${String(index)}` }));
 
@@ -1354,3 +1353,17 @@ it("trims a created clock's fraction, and its sibling clock's, when held entitie
     format: trimmed,
   });
 });
+
+it.each([
+  ["2024-02-29", "2024-02-29T00:00:00Z", false],
+  ["2024-02-30", "2024-03-01T00:00:00Z", true],
+  ["2023-02-29", "2023-03-01T00:00:00Z", true],
+])(
+  "only pins the date-only member %s when it denotes a real date",
+  (dateEnd, dateEndUtc, editable) => {
+    const { body } = explainCreate(
+      created({ id: "42", dateEnd, dateEndUtc }, { dateEnd }),
+    );
+    expect(body.accepted.includes("dateEnd")).toBe(editable);
+  },
+);

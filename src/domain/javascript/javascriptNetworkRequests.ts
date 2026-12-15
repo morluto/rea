@@ -4,6 +4,10 @@ import type {
   JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
 import * as t from "@babel/types";
+import {
+  stringValue,
+  unwrapJavaScriptExpression,
+} from "./javascriptAstValues.js";
 import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
 import { isIntrinsicInstanceMethodCall } from "./javascriptSemanticIntrinsicInstances.js";
 
@@ -13,6 +17,30 @@ export const isFetchCall = (
 ): boolean =>
   (t.isCallExpression(node) || t.isOptionalCallExpression(node)) &&
   isUnmodifiedGlobalReference(node.callee, bindings, "fetch");
+
+/** Read a `new Request(literal)` input's source literal without constructing it. */
+export const literalRequestConstructorUrl = (
+  input: t.Node,
+  bindings: JavaScriptSemanticAnalysisState,
+): string | undefined => {
+  const target = unwrapJavaScriptExpression(input).node;
+  if (
+    t.isNewExpression(target) &&
+    isUnmodifiedGlobalReference(target.callee, bindings, "Request")
+  )
+    return stringValue(target.arguments[0]);
+  return undefined;
+};
+
+/** Read a proven Fetch Request input's source literal without constructing it. */
+export const literalFetchRequestConstructorUrl = (
+  call: t.Node,
+  input: t.Node,
+  bindings: JavaScriptSemanticAnalysisState,
+): string | undefined =>
+  isFetchCall(call, bindings)
+    ? literalRequestConstructorUrl(input, bindings)
+    : undefined;
 
 /** Browser request identity requires an intact intrinsic, not a method spelling. */
 export const isBrowserNetworkRequest = (

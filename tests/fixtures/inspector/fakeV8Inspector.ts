@@ -1,6 +1,15 @@
 import { createServer } from "node:http";
+import { promisify } from "node:util";
 
 import { WebSocket, WebSocketServer } from "ws";
+
+/**
+ * Spell a script pathname the way Node's `/json/list` reports a target URL:
+ * `file://` plus the raw pathname, with quotes and backslashes replaced by
+ * underscores. It is not a WHATWG file URL, so spaces and `%` stay literal.
+ */
+export const nodeDiscoveryTargetUrl = (path: string): string =>
+  `file://${path.replace(/["\\]/gu, "_")}`;
 
 interface InspectorCommand {
   readonly id: number;
@@ -133,11 +142,7 @@ export const startFakeV8Inspector = async (
     async close() {
       for (const socket of sockets) socket.terminate();
       await new Promise<void>((resolve) => webSockets.close(() => resolve()));
-      await new Promise<void>((resolve, reject) =>
-        http.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      );
+      await promisify(http.close).call(http);
     },
   };
 };

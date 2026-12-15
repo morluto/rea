@@ -266,7 +266,6 @@ it.each(expressionWrappers)(
       ]),
     ).toEqual([
       ["setting", "candidate"],
-      ["/api/header-shaped", "candidate"],
       ["https://api.example.test/config-shaped", "candidate"],
       ["/api/items", "candidate"],
       ["changed-setting", "candidate"],

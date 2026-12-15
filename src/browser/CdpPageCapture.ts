@@ -42,12 +42,17 @@ import { capturedSvgNodeKind } from "./CdpCaptureDomNamespaces.js";
 import {
   allowedSanitizedUrl,
   delayWithCancellation,
+  reportCapture,
 } from "./CdpCaptureValues.js";
 import {
   captureScripts,
   finalizeScriptInventory,
 } from "./CdpPageCaptureScripts.js";
-import { captureWorkers } from "./CdpPageCaptureWorkers.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
+import {
+  captureWorkers,
+  webPageFrameSections,
+} from "./CdpPageCaptureWorkers.js";
 import type { WebSourceMapRequest } from "./WebSourceMapFetcher.js";
 
 export interface CaptureContext {
@@ -191,6 +196,15 @@ const captureAuthorizedPage = async (
   if (frameCapture.root === undefined || captureDocument === undefined)
     throw new BrowserObservationError("inspect_web_page", "protocol_error");
   assertObservedCaptureValid(state);
+  const frameIds = new Set(frames.map((frame) => frame.frame_id));
+  await observeCdpFrameTargetCoverage(
+    context,
+    context.target.id,
+    frameIds,
+    state.events.completeness,
+    limitations,
+    webPageFrameSections,
+  );
   const resourceCapture = await capturePageResources(state);
   const resources = stableWebResources(
     resourceCapture.items.map(publicResource),
@@ -202,11 +216,11 @@ const captureAuthorizedPage = async (
     events: state.events,
     rawResources: resourceCapture.items,
     resources,
-    frameIds: new Set(frames.map((frame) => frame.frame_id)),
+    frameIds,
   });
   const workers = await captureWorkers(
     { context, allowedOrigins, limitations, events: state.events },
-    new Set(frames.map((frame) => frame.frame_id)),
+    frameIds,
   );
   const storageCapture = await captureStorage(
     context,
@@ -221,7 +235,7 @@ const captureAuthorizedPage = async (
       storageCapture.keysExclusion,
       null,
     );
-  await report(context.progress, 3, "Normalizing browser evidence");
+  await reportCapture(context.progress, 3, "Normalizing browser evidence");
   await assertCompletedDocument(state);
   // Body IDs were enumerated before asynchronous CDP reads. Events remain
   // enabled through the final capture, so account for eligible responses that
@@ -353,7 +367,7 @@ const authorizeObservationWindow = async (
 ): Promise<void> => {
   const { context, allowedOrigins, events } = state;
   const { connection, sessionId, signal } = context;
-  await report(context.progress, 1, "Enabling passive CDP domains");
+  await reportCapture(context.progress, 1, "Enabling passive CDP domains");
   await connection.send("Page.enable", {}, sessionId, signal);
   const initialFrameResult = await authorizedMainFrame({
     connection: context.connection,
@@ -368,7 +382,7 @@ const authorizeObservationWindow = async (
     throw new BrowserObservationError("inspect_web_page", "protocol_error");
   events.beginAuthorizedFrame(CdpTargetDocument.watch(context, document));
   await enableObservationDomains(state);
-  await report(context.progress, 2, "Observing page events");
+  await reportCapture(context.progress, 2, "Observing page events");
   await delayWithCancellation(
     context.input.observation_ms,
     context.operation,
@@ -401,12 +415,7 @@ const capturePageDom = async (state: CaptureState): Promise<DomCapture> => {
     );
     return emptyDomCapture;
   }
-  const capture = captureDom(
-    result,
-    allowedOrigins,
-    context.input,
-    state.events.completeness,
-  );
+  const capture = captureDom(result, allowedOrigins, state.events.completeness);
   let step = capture.next();
   let descriptionUnavailable = false;
   const pendingController = new AbortController();
@@ -534,8 +543,11 @@ const accessibilityForFrames = async (
       limitations,
     );
     if (reply.ok) results.push(reply.value);
-    else if (reply.error._tag === "CdpCommandUnavailable") unavailable = true;
-    else
+    else if (reply.error._tag === "CdpCommandUnavailable") {
+      // Method availability belongs to the attached target session.
+      unavailable = true;
+      break;
+    } else
       events.completeness.exclude(
         "accessibility",
         "invalid_protocol_value",
@@ -589,16 +601,3 @@ const normalizedTarget = (
     attached: target.attached,
   };
 };
-
-const report = async (
-  progress: ProgressReporter | undefined,
-  completed: number,
-  message: string,
-): Promise<void> =>
-  await progress?.report({
-    phase: "browser_observation",
-    completed,
-    total: 3,
-    message,
-    ...(completed === 3 ? { terminal: true } : {}),
-  });

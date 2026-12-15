@@ -1,3 +1,4 @@
+import { gamecubeDolTargetFixture } from "../domain/gamecubeDol.fixture.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { describe, expect, it, vi } from "vitest";
@@ -16,6 +17,8 @@ import {
 } from "../../tests/fixtures/idaMcp.js";
 import { inspectIdaRegistration } from "./IdaDoctor.js";
 import { IdaProvider } from "./IdaProvider.js";
+import { IDA_NOT_CONFIGURED_REMEDIATION } from "./IdaConfiguration.js";
+import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 
 it.each([
   { state: "unconfigured", selected: false, content: undefined },
@@ -55,6 +58,11 @@ it.each([
       expect(snapshot.availability.diagnostics).not.toHaveProperty(
         "configuration_remediation",
       );
+      // An unset registration keeps IDA's explanation in the repair itself.
+      if (!selected && snapshot.availability.status === "unavailable")
+        expect(snapshot.availability.remediation).toBe(
+          IDA_NOT_CONFIGURED_REMEDIATION,
+        );
       // Doctor reports the runtime's repair for a selected registration.
       if (selected && snapshot.availability.status === "unavailable") {
         const doctor = await inspectIdaRegistration(path, {
@@ -195,25 +203,7 @@ describe("IDA provider target support", () => {
     if (!config.ok) throw new Error("expected valid configuration");
     const provider = new IdaProvider(config.value, {});
     expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/game.dol",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "gamecube-dol",
-        architecture: "powerpc",
-        availableArchitectures: ["powerpc"],
-        byteOrder: "big",
-        bits: 32,
-        entryPoint: "0x80003100",
-        entryPointSource: "dol-header",
-        dol: {
-          sections: [],
-          bss: { address: 0, size: 0 },
-          bssOverlaps: [],
-          bssGaps: [],
-          entryPoint: 0x8000_3100,
-        },
-      }),
+      provider.inspectTargetSupport(gamecubeDolTargetFixture()),
     ).toMatchObject({
       status: "unsupported",
       code: "target_format_unsupported",
@@ -232,8 +222,7 @@ describe("IDA provider target support", () => {
         format: "raw-binary",
         architecture: "arm",
         availableArchitectures: ["arm"],
-        entryPoint: "0x8000000",
-        entryPointSource: "0x8000000",
+        rawLoad: rawLoadAtEntry("0x8000000"),
       }),
     ).toMatchObject({
       status: "unsupported",
@@ -448,6 +437,13 @@ it("applies runtime regex budgets through a bound IDA client and recovers in the
     expect(failed).toMatchObject({
       ok: false,
       error: {
+        _tag: "AnalysisResourceConstraintError",
+        operation: "search_strings",
+        resource: "cpu",
+        reportedLimits: {
+          matching_deadline_ms: 100,
+          matching_deadline_source: "runtime",
+        },
         limit: {
           setting: "regex.matching_deadline_ms",
           effective_value: 100,

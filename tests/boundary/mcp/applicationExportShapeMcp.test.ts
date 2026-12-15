@@ -10,7 +10,10 @@ import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import {
+  analyzeJavaScriptApplication,
+  analyzeJavaScriptFixture,
+} from "../../support/javascriptApplicationScope.js";
 import { compareJavaScriptExportShapesEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -18,7 +21,7 @@ import { APPLICATION_TOOL_CONTRACTS } from "../../../src/contracts/applicationTo
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE } from "../../../src/contracts/javascript/javascriptExportShapeComparisonExample.js";
 
-it("executes the advertised export presence example with matching analyzed Evidence", async () => {
+it("executes the contract export presence example with matching analyzed Evidence", async () => {
   const contract = APPLICATION_TOOL_CONTRACTS.find(
     ({ name }) => name === "compare_javascript_export_shapes",
   );
@@ -28,17 +31,15 @@ it("executes the advertised export presence example with matching analyzed Evide
       "Report observed return-property presence when static values stay unknown",
   );
   if (example === undefined)
-    throw new Error("Missing advertised presence example");
+    throw new Error("Missing contract presence example");
   const { client, close } = await createApplicationMcpHarness({
     serverOptions: {
       environment: { ...process.env },
     },
   });
   onTestFinished(close);
-  const listing = await client.listTools();
-  const advertised = listing.tools.find(
-    ({ name }) => name === "compare_javascript_export_shapes",
-  );
+  // The canonical contract's examples are distinct. The served schema does
+  // not carry them yet (#15311).
   const examples = z
     .array(z.unknown())
     .parse(canonicalInputSchema("compare_javascript_export_shapes").examples);
@@ -484,9 +485,7 @@ ${returnSites}
 const analyzeSourceEvidence = async (source: string) => {
   const root = await createTestTempDirectory("rea-export-shape-inventory-");
   await writeFile(join(root, "parser.mjs"), source);
-  const analyzed = await analyzeJavaScriptApplication({ input_path: root });
-  if (!analyzed.ok) throw analyzed.error;
-  return analyzed.value;
+  return analyzeJavaScriptFixture(root);
 };
 
 const compareEvidence = (

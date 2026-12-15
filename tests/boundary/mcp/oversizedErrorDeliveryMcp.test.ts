@@ -1,22 +1,36 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+  Client,
+  InMemoryTransport,
+  isInitializeRequest,
+  SUPPORTED_PROTOCOL_VERSIONS,
+} from "@modelcontextprotocol/client";
 import {
   STDIO_DEFAULT_MAX_BUFFER_SIZE,
   type CallToolResult,
 } from "@modelcontextprotocol/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import type { EvidenceWriter } from "../../../src/application/investigation/InvestigationRecordPort.js";
 import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
 import type { Evidence } from "../../../src/domain/evidence.js";
 import { err, ok } from "../../../src/domain/result.js";
+import { isDeepStrictEqual } from "node:util";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
+import * as toolResultEncoding from "../../../src/server/toolResultEncoding.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
+// An invalid budget seed leaves delivery unbudgeted, so the response frame
+// is the only bound and the transport retains a failure that exceeds it.
+// Under a budget, the delivery summarizes such a failure first
+// (failureBudgetMcp.test.ts).
+const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE, {
+  [AGENT_RESULT_BUDGET_ENVIRONMENT]: "unbudgeted",
+});
 const UNTRUSTED_TARGET_CONTENT = {
   provenance: { untrusted_content: true, source: "analysis_target" },
 };
@@ -36,6 +50,108 @@ const failureWithName = (
     ]),
     targetContent,
   );
+
+it.each(SUPPORTED_PROTOCOL_VERSIONS)(
+  "reuses a projected error through MCP %s and re-encodes budget or provenance mismatches",
+  async (version) => {
+    const projectedDelivery = createToolResultDelivery(8192);
+    const smaller = createToolResultDelivery(4096);
+    const server = new EvidenceMcpServer(
+      { name: "projected-error-server", version: "1" },
+      { capabilities: {} },
+      undefined,
+      projectedDelivery,
+    );
+    server.registerTool(
+      "record_unknown",
+      { inputSchema: z.object({}) },
+      async () => failureWithName(0, false, projectedDelivery),
+    );
+    server.registerTool(
+      "export_evidence_bundle",
+      { inputSchema: z.object({}) },
+      async () => failureWithName(0, false, smaller),
+    );
+    server.registerTool(
+      "list_strings",
+      { inputSchema: z.object({}) },
+      async () => failureWithName(0, false, projectedDelivery),
+    );
+    for (const [name, selectedDelivery] of [
+      ["overflow_matching_budget", projectedDelivery],
+      ["overflow_mismatched_budget", smaller],
+    ] as const) {
+      server.registerTool(name, { inputSchema: z.object({}) }, async () =>
+        failureWithName(16 * 1024, true, selectedDelivery),
+      );
+    }
+    const client = new Client(
+      { name: "projected-error-client", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const send = clientTransport.send.bind(clientTransport);
+    const initialize = vi
+      .spyOn(clientTransport, "send")
+      .mockImplementation((message, options) =>
+        send(
+          isInitializeRequest(message)
+            ? {
+                ...message,
+                params: { ...message.params, protocolVersion: version },
+              }
+            : message,
+          options,
+        ),
+      );
+    const encode = vi.spyOn(toolResultEncoding, "encodeToolResult");
+    try {
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      expect(client.getNegotiatedProtocolVersion()).toBe(version);
+      for (const [name, encodings] of [
+        ["record_unknown", 1],
+        ["export_evidence_bundle", 2],
+        ["list_strings", 2],
+      ] as const) {
+        encode.mockClear();
+        const result = await client.callTool({ name, arguments: {} });
+        expect(parseMcpToolError(result)).toMatchObject({
+          error: { code: "invalid_request" },
+        });
+        expect(encode).toHaveBeenCalledTimes(encodings);
+        if (name === "list_strings")
+          expect(result._meta).toEqual(UNTRUSTED_TARGET_CONTENT);
+      }
+      for (const [name, budgets] of [
+        ["overflow_matching_budget", [projectedDelivery.resultBudgetBytes]],
+        [
+          "overflow_mismatched_budget",
+          [smaller.resultBudgetBytes, projectedDelivery.resultBudgetBytes],
+        ],
+      ] as const) {
+        encode.mockClear();
+        const result = await client.callTool({ name, arguments: {} });
+        expect(parseMcpToolError(result)).toMatchObject({
+          error: { code: "resource_constraint" },
+        });
+        // Delivery can try a compact projection before transport sees the error.
+        // Count only encodings of the original diagnostic.
+        const initial = encode.mock.calls[0]![0];
+        expect(initial).toMatchObject({ error: { code: "invalid_request" } });
+        const original = encode.mock.calls.filter(([value]) =>
+          isDeepStrictEqual(value, initial),
+        );
+        expect(original.map(([, budget]) => budget)).toEqual(budgets);
+      }
+    } finally {
+      initialize.mockRestore();
+      encode.mockRestore();
+      await Promise.all([client.close(), server.close()]);
+    }
+  },
+);
 
 // The delivered error carries its JSON once, as text, so only a diagnostic
 // larger than the whole budget is oversized.
@@ -132,6 +248,7 @@ const exerciseDeliveryFailure = async (
       type: "text",
       text: "still connected",
     });
+    return reportedLimits;
   } finally {
     await Promise.all([client.close(), server.close()]);
   }
@@ -152,11 +269,16 @@ it("keeps the SDK connection usable when oversized-error retention is unavailabl
 
 it("retains the complete oversized diagnostic before removing its private structured carrier", async () => {
   const retained: Evidence[] = [];
-  await exerciseDeliveryFailure((evidence) => {
+  const reportedLimits = await exerciseDeliveryFailure((evidence) => {
     retained.push(evidence);
     return ok("added");
   }, "retained");
   expect(retained).toHaveLength(1);
+  // The delivered reference names the record that was actually retained.
+  expect(reportedLimits.evidence_reference).toEqual({
+    kind: "retained-evidence",
+    evidence_id: retained[0]?.evidence_id,
+  });
   expect(retained[0]?.normalized_result).toEqual(
     oversizedFailure().structuredContent,
   );

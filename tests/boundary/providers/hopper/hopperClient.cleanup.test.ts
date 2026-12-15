@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { access } from "node:fs/promises";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,6 +17,8 @@ import {
   hopperFixturePath as fixturePath,
   startHopperFixtureClient as startClient,
 } from "./hopperClient.fixture.js";
+import { stopProviderProcessFixture } from "../../../fixtures/providerProcess.js";
+import { expectProcessRunning } from "../../../support/process/observePosixProcess.js";
 
 class OwnedFixtureLauncher implements BridgeLauncher {
   ownership:
@@ -140,7 +142,7 @@ describe("HopperClient cleanup", () => {
       const unrelatedPid = unrelated.pid;
       if (unrelatedPid === undefined)
         throw new Error("Unrelated Hopper fixture has no PID");
-      expect(() => process.kill(unrelatedPid, 0)).not.toThrow();
+      await expectProcessRunning(unrelatedPid);
       expect(diagnostics).toContainEqual({
         type: "owned-shutdown",
         status: "verified-cleanup",
@@ -151,7 +153,7 @@ describe("HopperClient cleanup", () => {
       });
       expect(JSON.stringify(diagnostics)).not.toContain(runId);
     } finally {
-      await stopUnrelatedFixture(unrelated);
+      await stopProviderProcessFixture(unrelated);
     }
   });
 
@@ -173,11 +175,3 @@ describe("HopperClient cleanup", () => {
     expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
   });
 });
-const stopUnrelatedFixture = async (child: ChildProcess): Promise<void> => {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) => {
-    child.once("exit", () => resolve());
-  });
-  child.kill("SIGKILL");
-  await exited;
-};

@@ -1,3 +1,4 @@
+import type { Result } from "../domain/result.js";
 import { Deadline } from "../domain/deadline.js";
 
 /** Result of an abort-aware interval wait. */
@@ -46,6 +47,7 @@ export class ProviderStartupDeadline {
   readonly #onExternalAbort: () => void;
   #timer: NodeJS.Timeout | undefined;
   #interruption: "cancelled" | "timeout" | undefined;
+  #timeoutElapsedMs: number | undefined;
 
   constructor(
     readonly timeoutMs: number,
@@ -59,10 +61,7 @@ export class ProviderStartupDeadline {
     this.#onExternalAbort = () => {
       if (this.#controller.signal.aborted) return;
       if (this.#budget.expired()) {
-        this.#interruption = "timeout";
-        this.#abort(
-          new DOMException("Provider startup deadline elapsed", "TimeoutError"),
-        );
+        this.#expire();
         return;
       }
       this.#interruption = "cancelled";
@@ -86,6 +85,13 @@ export class ProviderStartupDeadline {
     return (
       this.#interruption ?? (this.#budget.expired() ? "timeout" : undefined)
     );
+  }
+
+  /** Elapsed startup time at the first recorded observation of expiry. */
+  get timeoutElapsedMs(): number | undefined {
+    return this.interruption === "timeout"
+      ? (this.#timeoutElapsedMs ??= this.#budget.elapsedMs())
+      : undefined;
   }
 
   /** Milliseconds still available to the next startup phase. */
@@ -125,6 +131,16 @@ export class ProviderStartupDeadline {
     return poll();
   }
 
+  /** Settle readiness under this deadline while leaving failed startup primary. */
+  async finishStartup<Value, Failure>(
+    start: () => Promise<Result<Value, Failure>>,
+    interrupt: () => Promise<Result<never, Failure>>,
+  ): Promise<Result<Value, Failure>> {
+    const outcome = await start();
+    if (!outcome.ok) return outcome;
+    return this.interruption === undefined ? outcome : interrupt();
+  }
+
   /**
    * Begin finalizing a failed or interrupted startup. The finalize budget
    * starts now and only the caller's signal interrupts it, so work that
@@ -142,6 +158,14 @@ export class ProviderStartupDeadline {
   dispose(): void {
     this.#clearTimer();
     this.#externalSignal?.removeEventListener("abort", this.#onExternalAbort);
+  }
+
+  #expire(): void {
+    this.#interruption = "timeout";
+    this.#timeoutElapsedMs ??= this.#budget.elapsedMs();
+    this.#abort(
+      new DOMException("Provider startup deadline elapsed", "TimeoutError"),
+    );
   }
 
   #abort(reason: unknown): void {
@@ -166,10 +190,7 @@ export class ProviderStartupDeadline {
       this.#timer = undefined;
       if (this.#controller.signal.aborted) return;
       if (this.#budget.expired()) {
-        this.#interruption = "timeout";
-        this.#abort(
-          new DOMException("Provider startup deadline elapsed", "TimeoutError"),
-        );
+        this.#expire();
         return;
       }
       this.#armDeadlineTimer(this.remainingMs());

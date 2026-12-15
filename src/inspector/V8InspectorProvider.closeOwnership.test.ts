@@ -1,10 +1,10 @@
-import { createServer } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createInspectorDiscoveryFixture } from "../../tests/fixtures/inspector/inspectorDiscoveryFixture.js";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { expect, it, onTestFinished, vi } from "vitest";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { WebSocketServer } from "ws";
 import {
   withVerifierCleanup,
@@ -24,35 +24,11 @@ import {
 } from "./V8InspectorProvider.js";
 
 const inspectorCloseFixture = async () => {
-  const root = await mkdtemp(join(tmpdir(), "rea-inspector-close-owner-"));
+  const root = await createTestTempDirectory("rea-inspector-close-owner-");
   const scriptPath = join(root, "target.js");
   await writeFile(scriptPath, "globalThis.fixture = true;\n");
   const scriptUrl = pathToFileURL(scriptPath).href;
-  let endpoint = "";
-  const server = createServer((request, response) => {
-    response.setHeader("content-type", "application/json");
-    if (request.url === "/json/version")
-      response.end(
-        JSON.stringify({
-          Browser: "Node.js/v24.18.0",
-          "Protocol-Version": "1.3",
-          "V8-Version": "fixture",
-        }),
-      );
-    else if (request.url === "/json/list")
-      response.end(
-        JSON.stringify([
-          {
-            id: "fixture",
-            type: "node",
-            url: scriptUrl,
-            attached: false,
-            webSocketDebuggerUrl: endpoint.replace("http:", "ws:") + "/fixture",
-          },
-        ]),
-      );
-    else response.writeHead(404).end();
-  });
+  const { server, listen } = createInspectorDiscoveryFixture(scriptUrl);
   const sockets = new WebSocketServer({ server, path: "/fixture" });
   let acceptedConnections = 0;
   const connectionWaiters = new Map<number, () => void>();
@@ -109,14 +85,9 @@ const inspectorCloseFixture = async () => {
         if (server.listening)
           await new Promise<void>((resolve) => server.close(() => resolve()));
       },
-      () => rm(root, { recursive: true, force: true }),
     ]);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string")
-    throw new Error("Inspector fixture did not bind a TCP port");
-  endpoint = `http://127.0.0.1:${String(address.port)}`;
+  const endpoint = await listen();
   const input = observeJavaScriptRuntimeInputSchema.parse({
     inspector_endpoint: endpoint,
     target_id: "fixture",

@@ -18,6 +18,7 @@ import { KunaDocumentError } from "./KunaDocumentError.js";
 import { kunaAddressFromJsonNumber } from "./KunaJson.js";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { detachText } from "../kernel/detachText.js";
 
 /**
  * stream-json 3's synchronous tokenizer behind `parser`, which its
@@ -117,9 +118,7 @@ const SLICED_STRING_MIN_LENGTH = 13;
  * losslessly, including lone surrogates.
  */
 const detached = (text: string): string =>
-  text.length < SLICED_STRING_MIN_LENGTH
-    ? text
-    : Buffer.from(text, "utf16le").toString("utf16le");
+  text.length < SLICED_STRING_MIN_LENGTH ? text : detachText(text);
 
 /**
  * Validate a Kuna JSON document as Kuna writes it, without buffering it.
@@ -573,6 +572,8 @@ export abstract class KunaJsonDocumentReader<Parsed> extends Writable {
           heap_size_limit_bytes: heap.heap_size_limit,
         },
         {
+          // Live heap headroom was measured; no configured budget was exceeded.
+          measuredExhaustion: true,
           remediationAction:
             "Close other targets in this REA process, or start REA with a larger Node.js heap (--max-old-space-size), then reopen the target.",
         },

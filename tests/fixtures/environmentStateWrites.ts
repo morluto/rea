@@ -1,3 +1,4 @@
+import { numberedUuid } from "./numberedUuid.js";
 import { projectAnalysisView } from "../../src/domain/analysisView/analysisView.js";
 import type { AnalysisViewResult } from "../../src/domain/analysisView/analysisViewResult.js";
 import type { TemplateRule } from "../../src/domain/analysisView/environmentManifestRules.js";
@@ -6,6 +7,8 @@ import type { JsonValue } from "../../src/domain/jsonValue.js";
 import {
   analysisViewCaptureEvidence,
   environmentManifestCaptureFixture,
+  captureParent,
+  timedCaptureEvidence,
   type TimedCaptureRow,
 } from "./analysisView.js";
 
@@ -200,9 +203,7 @@ export const ASSET_ROWS: readonly TimedCaptureRow[] = [
   ["GET", "/api/books/4", ASSET_FOURTH],
 ];
 
-/** A UUID-shaped value numbered `n`. */
-export const numberedUuid = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+export { numberedUuid } from "./numberedUuid.js";
 
 /** A book with a version the application renews on every update and chapter rows it rewrites with new ids. */
 export const versionedBook = (
@@ -451,19 +452,20 @@ export const environmentStateViewOf = (
   capture: Evidence,
   templateRules: readonly TemplateRule[] = [],
 ): EnvironmentStateView => {
-  const result = projectAnalysisView(
-    {
-      predicateType: capture.predicate_type,
-      evidenceId: capture.evidence_id,
-      operation: capture.operation,
-      normalizedResult: capture.normalized_result,
-      subject: capture.subject,
-      limitations: [],
-      parameters: capture.parameters,
-    },
-    { kind: "environment-state", template_rules: [...templateRules] },
-  );
+  const result = projectAnalysisView(captureParent(capture), {
+    kind: "environment-state",
+    template_rules: [...templateRules],
+  });
   if (!result.ok || result.value.kind !== "environment-state")
     throw new Error("Expected an environment state");
   return result.value;
+};
+
+/** The write plan inferred for one tool from a timed capture. */
+export const planOf = (rows: readonly TimedCaptureRow[], tool: string) => {
+  const plan = environmentStateViewOf(timedCaptureEvidence(rows)).writes.find(
+    (candidate) => candidate.tool === tool,
+  );
+  if (plan === undefined) throw new Error(`No write plan for ${tool}`);
+  return plan;
 };

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import type { ProviderProcessSupervisor } from "./ProviderProcess.js";
 
@@ -9,28 +10,39 @@ export class WorkerFrameSignal {
 
   wake(outcome: FrameOutcome): void {
     for (const wake of this.#waiters) wake(outcome);
-    this.clear();
   }
 
   clear(): void {
-    this.#waiters.clear();
+    this.wake("failure");
+  }
+
+  wait(signal: AbortSignal): Promise<FrameOutcome | "interrupted"> {
+    if (signal.aborted) return Promise.resolve("interrupted");
+    return new Promise((resolve) => {
+      const settle = (outcome: FrameOutcome | "interrupted"): void => {
+        this.#waiters.delete(settle);
+        listener[Symbol.dispose]();
+        resolve(outcome);
+      };
+      const onAbort = () => settle("interrupted");
+      this.#waiters.add(settle);
+      const listener = addAbortListener(signal, onAbort);
+    });
   }
 
   async waitForOutputClose(
-    supervisor: ProviderProcessSupervisor,
+    supervisor: Pick<ProviderProcessSupervisor, "waitForOutputClose">,
     signal: AbortSignal,
   ): Promise<FrameOutcome | "closed" | "interrupted"> {
-    let wakeFrame!: (outcome: FrameOutcome) => void;
-    const frameAvailable = new Promise<FrameOutcome>((resolve) => {
-      wakeFrame = resolve;
-      this.#waiters.add(wakeFrame);
-    });
     const outputCloseController = new AbortController();
     const interruptOutputClose = () =>
       outputCloseController.abort(signal.reason);
+    const listener = signal.aborted
+      ? undefined
+      : addAbortListener(signal, interruptOutputClose);
     if (signal.aborted) interruptOutputClose();
-    else signal.addEventListener("abort", interruptOutputClose, { once: true });
     try {
+      const frameAvailable = this.wait(outputCloseController.signal);
       const outputClose = supervisor
         .waitForOutputClose(undefined, outputCloseController.signal)
         .then((closed): "closed" | "interrupted" =>
@@ -39,8 +51,7 @@ export class WorkerFrameSignal {
       return await Promise.race([frameAvailable, outputClose]);
     } finally {
       outputCloseController.abort(OwnerCancellation.noLongerNeeded);
-      signal.removeEventListener("abort", interruptOutputClose);
-      this.#waiters.delete(wakeFrame);
+      listener?.[Symbol.dispose]();
     }
   }
 }

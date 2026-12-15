@@ -6,7 +6,7 @@ import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 
 import { BinaryLayoutService } from "../../src/application/binaryDiagnostics/BinaryLayoutService.js";
 import { createCli } from "../../src/cli.js";
-import * as composition from "../../src/composition/binaryDiagnostics.js";
+import * as binaryLayoutComposition from "../../src/composition/binaryDiagnostics/binaryLayout.js";
 import { resolvedAnalysisError } from "../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { PwntoolsLayoutProvider } from "../../src/native/pwntools/PwntoolsLayoutProvider.js";
@@ -80,9 +80,10 @@ const runCli = async (
   provider: PwntoolsLayoutProvider,
   path: string,
 ): Promise<unknown> => {
-  vi.spyOn(composition, "createBinaryLayoutService").mockReturnValue(
-    new BinaryLayoutService(provider),
-  );
+  vi.spyOn(
+    binaryLayoutComposition,
+    "createBinaryLayoutService",
+  ).mockReturnValue(new BinaryLayoutService(provider));
   let stdout = "";
   await createCli({}).serve(["inspect-binary-layout", path, "--json"], {
     env: {},
@@ -289,7 +290,13 @@ it.runIf(supportedHost)(
     if (result.ok)
       throw new Error("Cancelled inspection must not publish success");
     expect(result.error.cause).toBe(reason);
-    expect(result.error.partialObservation).toBeDefined();
+    // The decoded layout of the selected file survives the cancellation.
+    expect(result.error.partialObservation).toMatchObject({
+      format: "elf",
+      image_type: "ET_REL",
+      artifact: { path, bytes: 128 },
+      diagnostics: { stdout: "decoder output" },
+    });
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "cancelled",
       details: {
@@ -469,7 +476,13 @@ it.runIf(supportedHost)(
       details: { diagnostics: { primary_error: { code: "cancelled" } } },
     });
     expect(result.error.cleanupPrimary?.cause).toBe(reason);
-    expect(result.error.partialObservation).toBeDefined();
+    // The decoded layout of the selected file survives the cancellation.
+    expect(result.error.partialObservation).toMatchObject({
+      format: "elf",
+      image_type: "ET_REL",
+      artifact: { path, bytes: 128 },
+      diagnostics: { stdout: "decoder output" },
+    });
     expect(result.error.capturedOutput?.stdout).toBe("decoder output");
     expect(result.error.cleanupResources).toEqual([root.path]);
     removalAllowed = true;

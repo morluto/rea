@@ -33,6 +33,18 @@ const runCli = async (arguments_: readonly string[]): Promise<unknown> => {
   return JSON.parse(stdout) as unknown;
 };
 
+const fileReadFailure = (path: string, message: unknown) => ({
+  ok: false,
+  error: {
+    code: "invalid_request",
+    input_path: path,
+    input_reason: "read-failed",
+    details: {
+      issues: [{ path: [], reason: "invalid_value", message }],
+    },
+  },
+});
+
 describe("CLI JSON file selection", () => {
   it("accepts a symlink to a regular JSON file", async () => {
     const root = await createTestTempDirectory("rea-json-input-symlink-");
@@ -64,46 +76,18 @@ describe("CLI JSON file selection", () => {
       expect(outcome.state).toBe("completed");
       if (outcome.state !== "completed")
         throw new Error("JSON read waited for a FIFO writer");
-      expect(outcome.result).toMatchObject({
-        ok: false,
-        error: {
-          code: "invalid_request",
-          input_path: selected,
-          input_reason: "read-failed",
-          details: {
-            issues: [
-              {
-                path: [],
-                reason: "invalid_value",
-                message: expect.stringContaining("(ENOTFILE)"),
-              },
-            ],
-          },
-        },
-      });
+      expect(outcome.result).toMatchObject(
+        fileReadFailure(selected, expect.stringContaining("(ENOTFILE)")),
+      );
     },
   );
 
   it.skipIf(process.platform === "win32")(
     "rejects a character device before parsing JSON bytes",
     async () => {
-      expect(await parseCliJsonInput("/dev/null", "test-input")).toMatchObject({
-        ok: false,
-        error: {
-          code: "invalid_request",
-          input_path: "/dev/null",
-          input_reason: "read-failed",
-          details: {
-            issues: [
-              {
-                path: [],
-                reason: "invalid_value",
-                message: expect.stringContaining("(ENOTFILE)"),
-              },
-            ],
-          },
-        },
-      });
+      expect(await parseCliJsonInput("/dev/null", "test-input")).toMatchObject(
+        fileReadFailure("/dev/null", expect.stringContaining("(ENOTFILE)")),
+      );
     },
   );
 });
@@ -117,6 +101,7 @@ describe("CLI JSON streamed input", () => {
       "false",
       "-0",
       "1e400",
+      JSON.stringify({ "": "", next: ["", "a\u0000\n", ""] }),
       '{"__proto__":{"observed":true},"constructor":2,"duplicate":1,"duplicate":3}',
       JSON.stringify({
         text: `${"x".repeat(65_524)}😀漢字�`,
@@ -141,6 +126,15 @@ describe("CLI JSON streamed input", () => {
     }
   });
 
+  const invalidFile = (path: string) => ({
+    ok: false,
+    error: {
+      code: "invalid_request",
+      input_path: path,
+      input_reason: "invalid-json",
+    },
+  });
+
   it.each([
     "",
     "[1,]",
@@ -152,20 +146,13 @@ describe("CLI JSON streamed input", () => {
     "01",
     "NaN",
     '"\u0001"',
-  ])("rejects strict JSON syntax violations in files (%j)", async (text) => {
+  ])("rejects streamed JSON syntax violations (%j)", async (text) => {
     const root = await createTestTempDirectory("rea-json-input-invalid-");
     const path = join(root, "input.json");
-    for (const prefix of ["", " ".repeat(9 * 1024 * 1024)]) {
-      await writeFile(path, `${prefix}${text}`);
-      expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-        ok: false,
-        error: {
-          code: "invalid_request",
-          input_path: path,
-          input_reason: "invalid-json",
-        },
-      });
-    }
+    await writeFile(path, `${" ".repeat(9 * 1024 * 1024)}${text}`);
+    expect(await parseCliJsonInput(path, "test-input")).toMatchObject(
+      invalidFile(path),
+    );
   });
 
   it("keeps malformed source excerpts out of native and streamed file diagnostics", async () => {
@@ -174,10 +161,7 @@ describe("CLI JSON streamed input", () => {
     for (const prefix of ["", " ".repeat(9 * 1024 * 1024)]) {
       await writeFile(path, `${prefix}{"$ref":"https://u:p@h","":NaN}`);
       const result = await parseCliJsonInput(path, "test-input");
-      expect(result).toMatchObject({
-        ok: false,
-        error: { input_reason: "invalid-json" },
-      });
+      expect(result).toMatchObject(invalidFile(path));
       expect(JSON.stringify(result)).not.toContain("u:p@h");
     }
   });
@@ -249,23 +233,12 @@ describe("CLI JSON input", () => {
     async (kind, code) => {
       const root = await createTestTempDirectory("rea-json-input-cause-");
       const path = kind === "a directory" ? root : join(root, "missing.json");
-      expect(await parseCliJsonInput(path, "test-input")).toMatchObject({
-        ok: false,
-        error: {
-          code: "invalid_request",
-          input_path: path,
-          input_reason: "read-failed",
-          details: {
-            issues: [
-              {
-                path: [],
-                reason: "invalid_value",
-                message: `The JSON input file could not be read (${code}): ${path}`,
-              },
-            ],
-          },
-        },
-      });
+      expect(await parseCliJsonInput(path, "test-input")).toMatchObject(
+        fileReadFailure(
+          path,
+          `The JSON input file could not be read (${code}): ${path}`,
+        ),
+      );
     },
   );
 
@@ -344,7 +317,7 @@ describe("CLI JSON standard input", () => {
     });
   });
 
-  it("rejects oversized stdin with too-large", async () => {
+  it("reports the fixed JSON stdin ceiling and the file input option", async () => {
     const stream = Readable.from([Buffer.alloc(8 * 1024 * 1024 + 1, 0x78)]);
     const result = await parseCliJsonInput("-", "test-input", undefined, {
       stdin: stream,
@@ -355,8 +328,18 @@ describe("CLI JSON standard input", () => {
         code: "resource_constraint",
         input_path: "-",
         input_reason: "too-large",
+        retry_class: "never",
+        remediation: {
+          action: expect.stringContaining("Pass a local JSON file path"),
+        },
         details: {
           resource: "memory",
+          refusal: {
+            kind: "fixed_ceiling",
+            allowance: "The CLI JSON stdin allowance",
+            limit: 8 * 1024 * 1024,
+            unit: "bytes",
+          },
         },
       },
     });

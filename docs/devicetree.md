@@ -1,10 +1,19 @@
 # Flattened devicetree inspection
 
 `inspect_devicetree` / `rea inspect-devicetree` reads a local DTB without an
-engine, target execution or external tools. It supports FDT versions 16 and 17;
-other versions return `unsupported_target`. Corrupt recognized blobs return
-`invalid_request`, and exhausted budgets return `resource_constraint` without
-partial success.
+engine, target execution or external tools. It supports FDT versions 16 and 17.
+As [DTSpec §5.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#versioning)
+requires, a later version whose `last_comp_version` is 17 or lower is read with
+the version 17 header layout. Other versions return `unsupported_target`.
+Corrupt recognized blobs return `invalid_request`, and exhausted budgets return
+`resource_constraint` without partial success.
+
+[DTSpec §5.4.1](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html#lexical-structure)
+requires zero padding after structure node names and property values. For
+example, [libfdt's node rename](https://github.com/dgibson/dtc/blob/c954f9dd835764ec69d3d9afb467c4541b47b66d/libfdt/fdt_rw.c#L253-L273)
+can leave bytes from the old name after the new terminator. REA reports the
+count and first file offset of nonzero padding while retaining the tree's
+observations when all fields fit.
 
 ```bash
 rea inspect-devicetree /artifacts/board.dtb --json
@@ -59,24 +68,36 @@ facts and do not reopen the file. Each page carries fixed-size context
 large `bootargs` value does not repeat on every page. Source indices are scoped to the selected
 collection and parent Evidence; property indices are scoped to their node.
 
-| Input budget     | Default | Ceiling |
-| ---------------- | ------: | ------: |
-| `max_file_bytes` |   4 MiB |  16 MiB |
-| `max_nodes`      |   8,192 |  65,536 |
-| `max_properties` |  32,768 | 262,144 |
-| `max_depth`      |      64 |     256 |
+| Input budget        | Default | Ceiling |
+| ------------------- | ------: | ------: |
+| `max_file_bytes`    |   4 MiB |  16 MiB |
+| `max_nodes`         |   8,192 |  65,536 |
+| `max_properties`    |  32,768 | 262,144 |
+| `max_depth`         |      64 |     256 |
+| `max_decoded_bytes` |  32 MiB | 256 MiB |
 
-Decoded names, paths, values and row overhead share a fixed 32 MiB representation
-allowance, charged before expansion. It has no runtime override.
+`max_decoded_bytes` bounds the estimated decoded names, paths, values and row
+overhead, charged before expansion. Its minimum is 1,024 bytes.
+
+A budget refusal reports `details.limit` with `control_kind: "parameter"`, the
+field in `parameter`, its effective value, range and default, and
+`applies_at: "next_call"`. `details.reported_limits` keeps the parser's
+`boundary` and `maximum`. For example, `--max-nodes 1` reports
+`{ "boundary": "max_nodes", "maximum": 1 }` and a `max_nodes` limit with
+effective value 1 if the blob contains more than one node.
 
 The reservation count also uses `max_properties`. CLI flags use kebab case,
-for example `--max-nodes 16384`. View pages contain at most 256 rows.
+for example `--max-nodes 16384`. View pages contain at most 256 rows and may
+return fewer to fit the analysis-view byte budget. Follow `coverage.next_offset`
+to continue with the same limit. A row that exceeds the view budget by itself is
+returned alone if it fits the adapter's response limit.
 
 ## Verification
 
-Synthetic tests cover v16/v17, malformed headers/blocks/names/tokens, resource
-limits, derived values, and CLI/MCP delivery including retained pages after
-removing the input. The optional real lane requires **dtc 1.8.1**:
+Synthetic tests cover v16/v17, a later version backwards compatible with v17,
+malformed headers/blocks/names/tokens, resource limits, derived values, and
+CLI/MCP delivery including retained pages after removing the input. The
+optional real lane requires **dtc 1.8.1**:
 
 ```bash
 npm run build:cached

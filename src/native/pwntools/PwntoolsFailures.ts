@@ -44,6 +44,11 @@ export interface PwntoolsFailureContext {
     | "runtime"
     | "request"
     | undefined;
+  /**
+   * Input ceiling that applies when producer_limits.input_bytes is omitted;
+   * undefined when omitting it would fail configuration.
+   */
+  readonly omittedInputBytes?: number | undefined;
 }
 
 const pwntoolsInputLimitFact = (
@@ -107,7 +112,7 @@ const fileSizeAllowance = (
 ): string => {
   const cap = String(selectedBytes);
   const inherited =
-    "A tighter inherited limit is retained. Increase producer_limits.file_bytes on the next call; no restart is required. pwntools_timeout_ms does not raise the file-size allowance.";
+    "Increase producer_limits.file_bytes on the next call only when that requested policy was limiting. A larger request cannot raise a tighter inherited limit. pwntools_timeout_ms does not raise the file-size allowance.";
   return reportedBytes === undefined
     ? `The file-size cap is ${cap} bytes (producer_limits.file_bytes). The effective file_size_bytes limit was not reported. ${inherited}`
     : `The effective file-size allowance is ${String(reportedBytes)} bytes (file_size_bytes). The file-size cap is ${cap} bytes (producer_limits.file_bytes). ${inherited}`;
@@ -178,11 +183,24 @@ export const pwntoolsFailureDialect = (
                     limits.input_bytes,
                     context.inputBytesSource,
                   ),
-                  limit: analysisSettingLimit(
-                    "pwntools.max_input_bytes",
-                    limits.input_bytes,
-                    context.inputBytesSource,
-                  ),
+                  // Report the control that stopped the read: a per-call
+                  // producer_limits.input_bytes, or the registered setting. A
+                  // parameter limit needs a usable default; when omitting the
+                  // parameter would fail configuration there is none, so the
+                  // setting-shaped limit (which carries no default) stays.
+                  limit:
+                    context.inputBytesSource === "request" &&
+                    context.omittedInputBytes !== undefined
+                      ? producerLimitControl(
+                          "input_bytes",
+                          limits.input_bytes,
+                          context.omittedInputBytes,
+                        )
+                      : analysisSettingLimit(
+                          "pwntools.max_input_bytes",
+                          limits.input_bytes,
+                          context.inputBytesSource,
+                        ),
                 },
                 [
                   {
@@ -226,12 +244,6 @@ const pwntoolsCommandContext = (
     limits.file_bytes,
   );
   const fileSizeRecovery = `Review the reported worker file-size limits and write failure. ${allowance} Repeating the unchanged request fails the same way.`;
-  // An omitted file_bytes follows this call's selected output allowance.
-  const fileSizeLimit = producerLimitControl(
-    "file_bytes",
-    limits.file_bytes,
-    limits.output_bytes,
-  );
   const timeoutMs = context.timeoutMs ?? PWNTOOLS_LIMITS.command_timeout_ms;
   const deadline = nativeDeadlineRecovery({
     timeoutMs,
@@ -286,8 +298,9 @@ const pwntoolsCommandContext = (
         ? {
             limits: reportedLimits,
             detail: `${reportFailure} ${allowance}`.trim(),
-            recovery: { remediationAction: fileSizeRecovery },
-            limit: fileSizeLimit,
+            recovery: {
+              remediationAction: `Review the reported worker file-size limit and observed signal. ${allowance} The signal alone does not establish exhaustion.`,
+            },
           }
         : {
             limits: reportedLimits,
@@ -296,11 +309,6 @@ const pwntoolsCommandContext = (
             recovery: {
               remediationAction: `Review the reported worker CPU limit and observed signal; the signal alone does not establish exhaustion. Increase producer_limits.cpu_seconds above ${String(limits.cpu_seconds)} on the next call when that policy was limiting. No restart is required; a tighter inherited limit remains enforced. pwntools_timeout_ms does not raise CPU admission.`,
             },
-            limit: producerLimitControl(
-              "cpu_seconds",
-              limits.cpu_seconds,
-              PWNTOOLS_LIMITS.cpu_seconds,
-            ),
           },
     launchUnavailable: (failure, details) =>
       pwntoolsUnavailable(
@@ -319,6 +327,7 @@ const pwntoolsCommandContext = (
           ? outcome.exitCode
           : undefined;
       const marked = failureEvidence.marker?.resource;
+      const { limit: _ignoredLimit, ...restDetails } = details;
       if (
         marked === "file-size" &&
         reservedExit === PWNTOOLS_FILE_SIZE_FAILURE_EXIT
@@ -329,22 +338,30 @@ const pwntoolsCommandContext = (
           `The owned Python bridge reported EFBIG while writing a file; the exact write failure cause is unknown.${reportFailure} ${allowance}`,
           reportedLimits,
           {
-            ...details,
+            ...restDetails,
+            diagnostics: {
+              ...restDetails.diagnostics,
+              configured_file_bytes: limits.file_bytes,
+            },
+            measuredExhaustion: true,
             remediationAction: fileSizeRecovery,
-            limit: fileSizeLimit,
           },
         );
-      if (marked === "memory" && reservedExit === PWNTOOLS_MEMORY_FAILURE_EXIT)
+      if (
+        marked === "memory" &&
+        reservedExit === PWNTOOLS_MEMORY_FAILURE_EXIT
+      ) {
         return new AnalysisResourceConstraintError(
           context.operation,
           "memory",
           `The owned Python bridge reported a memory allocation failure without a structured reply; the exact allocation cause is unknown.${reportFailure} The selected producer_limits.address_space_bytes allowance is ${String(limits.address_space_bytes)} bytes; tighter inherited limits remain enforced.`,
           reportedLimits,
           {
-            ...details,
+            ...restDetails,
             remediationAction: `Review the reported worker memory limits and available host memory. ${budgetRecovery}`,
           },
         );
+      }
       // The shared owner already carries the command's output as
       // `details.capturedOutput` and reports the examined exit facts.
       return unclassified({

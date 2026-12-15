@@ -5,7 +5,8 @@ import {
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
-import { isAbsolute, win32 } from "node:path";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
+import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 import { findWindowsExecutable } from "../process/WindowsExecutable.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -32,7 +33,10 @@ const VERSION_TIMEOUT_MS = 10_000;
 
 const ADB_VERSION_REMEDIATION = `Set ${ADB_BINARY_ENV} to an Android SDK Platform-Tools adb binary whose \`adb version\` reports its version, or put one on PATH.`;
 /** Repair when the selected adb binary does not exist. */
-const ADB_MISSING_REMEDIATION = `Set ${ADB_BINARY_ENV} to an absolute path to an existing adb binary.`;
+const ADB_MISSING_REMEDIATION = toolSetupRemediation(
+  "adb",
+  `Set ${ADB_BINARY_ENV} to an absolute path to an existing adb binary.`,
+);
 /** Repair when execution of the adb binary selected by the environment is denied. */
 const ADB_NOT_EXECUTABLE_REMEDIATION = `Set ${ADB_BINARY_ENV} to an absolute path to the adb executable file, not a directory, and check execute permission on it and search permission on its parent directories.`;
 const VERSION_MAX_OUTPUT_BYTES = 64 * 1024;
@@ -65,11 +69,7 @@ export const resolveAdbBinary = async (
       pathSource: "path",
       environment: selectedEnvironment,
     };
-  if (
-    !(platform === "win32"
-      ? win32.isAbsolute(configured)
-      : isAbsolute(configured))
-  )
+  if (!isQualifiedCallerPath(configured, platform))
     throw new AdbConfigurationFailure(
       "not_absolute",
       `${ADB_BINARY_ENV} must be an absolute path to the adb binary`,

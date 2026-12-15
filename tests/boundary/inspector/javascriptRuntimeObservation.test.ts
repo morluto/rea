@@ -29,7 +29,10 @@ import {
 } from "../../../src/domain/evidence.js";
 import { javascriptRuntimeReconciliationResultSchema } from "../../../src/domain/javascript/javascriptRuntimeReconciliationSchemas.js";
 import { parseRuntimeCapture } from "../../../src/domain/javascript/javascriptRuntimeReconciliationCaptureParsing.js";
-import { startFakeV8Inspector } from "../../fixtures/inspector/fakeV8Inspector.js";
+import {
+  nodeDiscoveryTargetUrl,
+  startFakeV8Inspector,
+} from "../../fixtures/inspector/fakeV8Inspector.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 import { createNodeDiscoveryTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -274,8 +277,8 @@ test("lists all connectable targets on the selected endpoint across directories"
   const fixture = await runtimeFixture();
   const outside = await temporaryFile("outside.js");
   const fake = await startFakeV8Inspector({
-    targetUrl: pathToFileURL(fixture.entry).href,
-    additionalTargets: [{ url: pathToFileURL(outside).href }],
+    targetUrl: nodeDiscoveryTargetUrl(fixture.entry),
+    additionalTargets: [{ url: nodeDiscoveryTargetUrl(outside) }],
     additionalTargetCount: 205,
   });
   try {
@@ -285,19 +288,27 @@ test("lists all connectable targets on the selected endpoint across directories"
     if (!listed.ok) throw listed.error;
     const targets = listed.value.targets;
     expect(targets).toHaveLength(207);
-    expect(new Set(targets.map(({ target_id }) => target_id)).size).toBe(207);
-    expect(
-      targets.find(({ target_id }) => target_id === fake.targetId)?.location,
-    ).toMatchObject({ kind: "file", file_path: fixture.entry });
-    expect(
-      targets.find(({ target_id }) => target_id === fake.targetIds[1])
-        ?.location,
-    ).toMatchObject({ kind: "file", file_path: outside });
-    expect(
-      targets.find(
-        ({ target_id }) => target_id === "00000000-0000-4000-8000-000000000207",
-      )?.location,
-    ).toMatchObject({ kind: "file", file_path: fixture.entry });
+    expect(new Set(targets.map(({ target_id }) => target_id))).toEqual(
+      new Set(fake.targetIds),
+    );
+    // Node discovery turns backslashes into underscores on Windows.
+    for (const [targetId, path] of [
+      [fake.targetId, fixture.entry],
+      [fake.targetIds[1], outside],
+      ["00000000-0000-4000-8000-000000000207", fixture.entry],
+    ] as const) {
+      expect(
+        targets.find(({ target_id }) => target_id === targetId)?.location,
+      ).toMatchObject(
+        process.platform === "win32"
+          ? {
+              kind: "unresolved",
+              reported_url: nodeDiscoveryTargetUrl(path),
+              reason: "unverifiable-file-location",
+            }
+          : { kind: "file", file_path: path },
+      );
+    }
   } finally {
     await fake.close();
   }
@@ -395,6 +406,45 @@ test("preserves attachment facts and refuses attached or unconnectable Inspector
     await fake.close();
   }
 });
+
+// Node reports the raw pathname: spaces and % stay literal, and quotes or
+// backslashes become underscores that cannot identify the original path.
+test.skipIf(process.platform === "win32")(
+  "resolves discovery paths with spaces and percent signs but not quote spellings",
+  async () => {
+    const root = await createNodeDiscoveryTempDirectory("rea-v8-spelling-");
+    const spaced = join(root, "with space %41.js");
+    const quoted = join(root, 'with "quote".js');
+    await writeFile(spaced, "export {};\n");
+    await writeFile(quoted, "export {};\n");
+    expect(nodeDiscoveryTargetUrl(spaced)).toBe(`file://${spaced}`);
+    expect(nodeDiscoveryTargetUrl(quoted)).toBe(
+      `file://${join(root, "with _quote_.js")}`,
+    );
+    const fake = await startFakeV8Inspector({
+      targetUrl: nodeDiscoveryTargetUrl(spaced),
+      additionalTargets: [{ url: nodeDiscoveryTargetUrl(quoted) }],
+    });
+    try {
+      const result = await new V8InspectorProvider().listTargets({
+        inspector_endpoint: fake.endpoint,
+      });
+      if (!result.ok) throw result.error;
+      expect(result.value.targets.map(({ location }) => location)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "file", file_path: spaced }),
+          {
+            kind: "unresolved",
+            reported_url: nodeDiscoveryTargetUrl(quoted),
+            reason: "unverifiable-file-location",
+          },
+        ]),
+      );
+    } finally {
+      await fake.close();
+    }
+  },
+);
 
 test("captures complete metadata with two enable commands", async () => {
   const fixture = await runtimeFixture();

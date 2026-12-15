@@ -26,10 +26,11 @@ it.each([
   },
 );
 
-it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl", string]>([
-  ["no value as TOON", null, "toon", ""],
+it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl" | "md", string]>([
+  ["no value as TOON", undefined, "toon", ""],
   ["no value as JSON", undefined, "json", ""],
-  ["no value as YAML", null, "yaml", ""],
+  ["no value as YAML", undefined, "yaml", ""],
+  ["no value as Markdown", undefined, "md", ""],
   ["a scalar as TOON", 12, "toon", "12"],
   ["text as TOON", "text", "toon", "text"],
   [
@@ -47,8 +48,6 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl", string]>([
     "toon",
     "[2]{id,name}:\n  1,a\n  2,b",
   ],
-  ["JSON object text as JSON", '  {"a":1}  ', "json", '{\n  "a": 1\n}'],
-  ["JSON array text as JSON", "[1,2]", "json", "[\n  1,\n  2\n]"],
   ["malformed JSON text as JSON", "{not json", "json", '"{not json"'],
   ["plain text as JSON", "plain", "json", '"plain"'],
   [
@@ -72,6 +71,23 @@ it.each<[string, unknown, "toon" | "json" | "yaml" | "jsonl", string]>([
   ],
 ])("formats %s", (_name, value, format, expected) => {
   expect(formatCliOutput(value, format)).toBe(expected);
+});
+
+it.each(['  {"a":9007199254740993}  ', "[1e400]"])(
+  "keeps top-level JSON-looking strings unchanged: %s",
+  (value) => {
+    expect(JSON.parse(formatCliOutput(value, "json"))).toBe(value);
+  },
+);
+
+it("keeps large integers in sparse Markdown records", () => {
+  const records = Array.from({ length: 8 }, (_, index) => ({
+    [`count_${index}`]: 9007199254740993n + BigInt(index),
+  }));
+  const markdown = formatCliOutput(records, "md");
+  expect(markdown).toContain("| Record");
+  expect(markdown).toContain("9007199254740993");
+  expect(markdown).toContain("9007199254741000");
 });
 
 const parseDelimited = (source: string, delimiter: string): string[][] => {
@@ -180,6 +196,37 @@ it.each(["  =1+1", "+1", "-1", "@SUM(A1:A2)"])(
     expect(row.target).toBe(value);
   },
 );
+
+it("keeps a null word size null and a native word size numeric", () => {
+  const wasm = { format: "wasm", bits: null };
+  const native = { format: "elf", bits: 64 };
+  expect(formatCliOutput(wasm, "json")).toBe(
+    '{\n  "format": "wasm",\n  "bits": null\n}',
+  );
+  expect(formatCliOutput(native, "json")).toBe(
+    '{\n  "format": "elf",\n  "bits": 64\n}',
+  );
+  expect(formatCliOutput(wasm, "yaml")).toBe("format: wasm\nbits: null\n");
+  expect(formatCliOutput(native, "yaml")).toBe("format: elf\nbits: 64\n");
+  expect(formatCliOutput(wasm, "toon")).toBe("format: wasm\nbits: null");
+  expect(formatCliOutput(native, "toon")).toBe("format: elf\nbits: 64");
+  expect(formatCliOutput(wasm, "md")).toContain("| bits   | null  |");
+  expect(formatCliOutput(native, "md")).toContain("| bits   | 64    |");
+  for (const format of ["csv", "tsv"] as const) {
+    const rows = formatCliOutput([wasm, native], format, {
+      fields: ["bits"],
+      metadata: {},
+    });
+    const lineEnding = format === "csv" ? "\r\n" : "\n";
+    const body = rows.slice(rows.indexOf(lineEnding) + lineEnding.length);
+    expect(
+      parseDelimited(
+        body.replace(/\r?\n$/u, ""),
+        format === "csv" ? "," : "\t",
+      ),
+    ).toEqual([["bits"], [""], ["64"]]);
+  }
+});
 
 it("refuses formula-leading column headers", () => {
   expect(

@@ -1,8 +1,10 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { parseEvidence } from "../../dist/domain/evidence.js";
@@ -90,13 +92,11 @@ export async function verifyBrowserUrlUserInfo(endpoint, origin) {
         "0",
       ]),
     );
-    transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
-      env: { ...process.env, REA_LOG_LEVEL: "silent" },
-      stderr: "pipe",
-    });
-    client = new Client({ name: "browser-url-userinfo-e2e", version: "1" });
+    transport = browserVerifierMcpTransport(
+      fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+      { ...process.env, REA_LOG_LEVEL: "silent" },
+    );
+    client = browserVerifierMcpClient("browser-url-userinfo-e2e");
     await client.connect(transport);
     const mcp = await client.callTool({
       name: "inspect_web_page",

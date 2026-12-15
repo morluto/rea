@@ -45,7 +45,7 @@ import {
   type IdaConfiguration,
 } from "./IdaConfiguration.js";
 import {
-  jsonObjectSchema,
+  ownedJsonObjectSchema,
   jsonValueSchema,
   type JsonValue,
 } from "../domain/jsonValue.js";
@@ -59,9 +59,14 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import {
+  McpHttpMessageLimitError,
   McpHttpUtf8Error,
+  type McpHttpResponseFailure,
   validateMcpHttpResponse,
 } from "../providers/Utf8McpResponse.js";
+
+/** A completed upstream tool reply that reported failure, as opposed to an unreadable or missing reply. */
+export class IdaToolRejection extends AnalysisProtocolError {}
 
 /** Injectable MCP boundary used by the provider and transport conformance tests. */
 export interface IdaMcpConnection {
@@ -98,8 +103,8 @@ export type IdaMcpConnectionDependencies = Readonly<{
   platform: NodeJS.Platform;
   /** Owned process acquisition for a stdio registration. */
   launcher?: OwnedMcpLauncher;
-  /** Largest stdio JSON-RPC message accepted from the upstream server. */
-  maxStdioMessageBytes?: number;
+  /** Largest JSON-RPC message accepted from the upstream server, over stdio or HTTP. */
+  maxMessageBytes?: number;
 }>;
 
 const toolResultSchema = mcpToolResultSchema.extend({
@@ -117,7 +122,7 @@ const toolResultSchema = mcpToolResultSchema.extend({
     .optional(),
 });
 
-const IDA_STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+const IDA_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
 const IDA_STDERR_TAIL_BYTES = 16_384;
 
 /**
@@ -200,14 +205,14 @@ const parseIdaTextReply = (text: string): JsonValue => {
  */
 export const decodeIdaToolResult = (
   input: unknown,
-  protocol?: "native",
+  protocol?: "native" | "hexrays",
   diagnostic: IdaDiagnosticRedactor = createIdaDiagnosticRedactor(),
 ): JsonValue => {
   const result = toolResultSchema.parse(input);
   const blocks = mcpTextBlocks(result.content);
   if (result.isError === true) {
     const reason = diagnostic.blocks(blocks);
-    throw new AnalysisProtocolError(
+    throw new IdaToolRejection(
       diagnostic.message("IDA MCP tool failed: ", reason),
       {
         diagnostics: { reason },
@@ -235,7 +240,7 @@ export const decodeIdaToolResult = (
     return parseIdaTextReply(text);
   }
   if (result.structuredContent !== undefined) {
-    const value = jsonObjectSchema.parse(result.structuredContent);
+    const value = ownedJsonObjectSchema.parse(result.structuredContent);
     return Object.keys(value).length === 1 && Object.hasOwn(value, "result")
       ? value.result!
       : value;
@@ -274,17 +279,18 @@ const httpQuotedOctet = (code: number): boolean =>
   (code >= 33 && code <= 126) ||
   (code >= 128 && code <= 255);
 
+const HTTP_TOKEN_PATTERN = /[!#$%&'*+.^_`|~0-9A-Za-z-]+/y;
+
 /** Consume one complete RFC 9110 media type; never discard a malformed parameter. */
 const parseIdaContentType = (
   text: string,
 ): Result<IdaContentType, "malformed" | "ambiguous"> => {
   let cursor = 0;
-  const token = new RegExp("[!#$%&'*+.^_`|~0-9A-Za-z-]+", "y");
   const readToken = (): string | undefined => {
-    token.lastIndex = cursor;
-    const match = token.exec(text);
+    HTTP_TOKEN_PATTERN.lastIndex = cursor;
+    const match = HTTP_TOKEN_PATTERN.exec(text);
     if (match === null) return undefined;
-    cursor = token.lastIndex;
+    cursor = HTTP_TOKEN_PATTERN.lastIndex;
     return match[0];
   };
   const readOws = (): void => {
@@ -414,7 +420,8 @@ const diagnosticFetch =
     responses: ResponseBodyCleanup,
     acquisitions: ArtifactResourceScope,
     stopped: () => boolean,
-    rejectTransport: (failure: McpHttpUtf8Error) => void,
+    rejectTransport: (failure: McpHttpResponseFailure) => void,
+    maxMessageBytes: number,
   ): typeof fetch =>
   async (input, init) => {
     const beganBeforeStop = !stopped();
@@ -442,7 +449,10 @@ const diagnosticFetch =
           new Error("IDA MCP connection closed before response acquisition")
         );
       }
-      const response = validateMcpHttpResponse(acquired, rejectTransport);
+      const response = validateMcpHttpResponse(acquired, rejectTransport, {
+        label: "IDA MCP",
+        maxMessageBytes,
+      });
       const readText = response.text.bind(response);
       let safeBody: string | undefined;
       if (!response.ok) {
@@ -518,7 +528,8 @@ export const createIdaMcpConnection = (
   let closing: Promise<void> | undefined;
   let stderr = Buffer.alloc(0);
   let stderrBytes = 0;
-  let httpUtf8Failure: McpHttpUtf8Error | undefined;
+  let httpResponseFailure: McpHttpResponseFailure | undefined;
+  const maxMessageBytes = dependencies.maxMessageBytes ?? IDA_MAX_MESSAGE_BYTES;
   const capturedTransportOutput = () => {
     let start = 0;
     if (stderrBytes > stderr.length)
@@ -567,18 +578,24 @@ export const createIdaMcpConnection = (
     // The owned transport records the exceeded output ceiling before it closes
     // the connection, so the SDK's closed-request error is not the reason.
     const observed = stdio?.observedFailure();
+    const httpFailure =
+      cause instanceof McpHttpUtf8Error ||
+      cause instanceof McpHttpMessageLimitError
+        ? cause
+        : cause instanceof SdkError &&
+            cause.code === SdkErrorCode.ConnectionClosed
+          ? httpResponseFailure
+          : undefined;
     const outputLimit =
-      observed?.kind === "output_limit" ? observed : undefined;
+      observed?.kind === "output_limit"
+        ? observed
+        : httpFailure instanceof McpHttpMessageLimitError
+          ? { ceiling: httpFailure.ceiling, cause: httpFailure }
+          : undefined;
     if (cause instanceof IdaDiagnosticResourceError) throw cause;
-    if (cause instanceof McpHttpUtf8Error) throw cause;
+    if (httpFailure instanceof McpHttpUtf8Error) throw httpFailure;
     // The Windows command lookup already classified its own deadline.
     if (cause instanceof AnalysisTimeoutError) throw cause;
-    if (
-      httpUtf8Failure !== undefined &&
-      cause instanceof SdkError &&
-      cause.code === SdkErrorCode.ConnectionClosed
-    )
-      throw httpUtf8Failure;
     let failure: Error;
     if (cause instanceof IdaHttpJsonError)
       failure = new Error(cause.message, { cause });
@@ -626,7 +643,7 @@ export const createIdaMcpConnection = (
         {
           cause: outputLimit.cause,
           capturedOutput,
-          // REA bounds each stdio message at a fixed size with no runtime override.
+          // REA bounds each stdio or HTTP message at a fixed size with no runtime override.
           retryable: false,
           fixedAllowance: {
             ...outputLimit.ceiling,
@@ -647,10 +664,25 @@ export const createIdaMcpConnection = (
   const retainStderr = (chunk: unknown): void => {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
     stderrBytes += bytes.length;
-    const combined = Buffer.concat([stderr, bytes]);
-    stderr = Buffer.from(
-      combined.subarray(Math.max(0, combined.length - IDA_STDERR_TAIL_BYTES)),
-    );
+    if (bytes.length >= IDA_STDERR_TAIL_BYTES) {
+      stderr = Buffer.from(
+        bytes.subarray(bytes.length - IDA_STDERR_TAIL_BYTES),
+      );
+      return;
+    }
+    const total = stderr.length + bytes.length;
+    if (total <= IDA_STDERR_TAIL_BYTES) {
+      stderr =
+        stderr.length === 0
+          ? Buffer.from(bytes)
+          : Buffer.concat([stderr, bytes], total);
+      return;
+    }
+    const keepFromStderr = IDA_STDERR_TAIL_BYTES - bytes.length;
+    const next = Buffer.allocUnsafe(IDA_STDERR_TAIL_BYTES);
+    stderr.copy(next, 0, stderr.length - keepFromStderr);
+    bytes.copy(next, keepFromStderr);
+    stderr = next;
   };
   const transport: OwnedMcpStdioTransport | StreamableHTTPClientTransport =
     "command" in config
@@ -674,8 +706,7 @@ export const createIdaMcpConnection = (
             provider: "ida",
             operation: "ida_mcp_close",
             label: "IDA MCP",
-            maxFrameBytes:
-              dependencies.maxStdioMessageBytes ?? IDA_STDIO_MAX_MESSAGE_BYTES,
+            maxFrameBytes: maxMessageBytes,
             // Upstream servers release IDA databases on end of input; keep the
             // SDK's two-second grace before the owned group is stopped.
             gracefulInputCloseMs: 2_000,
@@ -699,9 +730,10 @@ export const createIdaMcpConnection = (
             acquisitions,
             () => stopping,
             (failure) => {
-              httpUtf8Failure ??= failure;
+              httpResponseFailure ??= failure;
               void transport.close().catch(() => undefined);
             },
+            maxMessageBytes,
           ),
         });
   const stdio =

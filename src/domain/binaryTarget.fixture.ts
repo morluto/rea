@@ -3,16 +3,21 @@ export const elf = (
   class_: number,
   endian: number,
   machine: number,
+  { type = 0, flags = 0 }: { type?: number; flags?: number } = {},
 ): Buffer => {
   const bytes = Buffer.alloc(class_ === 1 ? 52 : 64);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, class_, endian, 1]);
   if (endian === 1) {
+    bytes.writeUInt16LE(type, 16);
     bytes.writeUInt16LE(machine, 18);
     bytes.writeUInt32LE(1, 20);
+    bytes.writeUInt32LE(flags, class_ === 1 ? 36 : 48);
     bytes.writeUInt16LE(class_ === 1 ? 52 : 64, class_ === 1 ? 40 : 52);
   } else {
+    bytes.writeUInt16BE(type, 16);
     bytes.writeUInt16BE(machine, 18);
     bytes.writeUInt32BE(1, 20);
+    bytes.writeUInt32BE(flags, class_ === 1 ? 36 : 48);
     bytes.writeUInt16BE(class_ === 1 ? 52 : 64, class_ === 1 ? 40 : 52);
   }
   return bytes;
@@ -62,7 +67,7 @@ export interface PeCodeViewFixture {
   readonly type?: "RSDS" | "NB10";
   readonly guid?: string;
   readonly age?: number;
-  readonly pdbPath?: string;
+  readonly pdbPath?: string | Buffer;
 }
 
 /** Build a bounded PE image with optional managed metadata or CodeView debug data. */
@@ -84,7 +89,10 @@ export const pe = (
     const type = codeView.type ?? "RSDS";
     const pdbPath = codeView.pdbPath ?? "app.pdb";
     const age = codeView.age ?? 1;
-    const pathBuf = Buffer.from(`${pdbPath}\0`, "utf8");
+    const pathBuf =
+      typeof pdbPath === "string"
+        ? Buffer.from(`${pdbPath}\0`, "utf8")
+        : Buffer.concat([pdbPath, Buffer.alloc(1)]);
     if (type === "RSDS") {
       codeViewData = Buffer.alloc(24 + pathBuf.length);
       codeViewData.write("RSDS", 0, "ascii");
@@ -169,6 +177,19 @@ export const dosMz = (moduleSize = 128): Buffer => {
   bytes.set([0xb8, 0x00, 0x4c, 0xcd, 0x21], 32);
   // This is module data, not an e_lfanew field in a Windows DOS stub.
   if (size >= 64) bytes.writeUInt32LE(0xfedcba98, 60);
+  return bytes;
+};
+
+/** Build a DOS image with padding after its two relocation entries. */
+export const dosMzWithHeaderPadding = (): Buffer => {
+  const bytes = Buffer.alloc(128);
+  bytes.write("MZ", 0, "ascii");
+  bytes.writeUInt16LE(128, 2);
+  bytes.writeUInt16LE(1, 4);
+  bytes.writeUInt16LE(2, 6);
+  bytes.writeUInt16LE(4, 8);
+  bytes.writeUInt16LE(28, 24);
+  bytes.write("ABCD", 60, "ascii");
   return bytes;
 };
 

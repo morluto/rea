@@ -1,7 +1,28 @@
-// These boundaries require native Windows launch verification even where
-// broad process ownership would otherwise suppress host fanout on the fast tier.
-export const WINDOWS_EXECUTABLE_SELECTION_INPUTS = [
-  "src/process/WindowsExecutable*.ts",
+// These owners dispatch to native process controls. Select the hosts before
+// the fast tier narrows shared paths to a single owner. Keep these in earlyInputs
+// so a host check does not compete with a named provider lane.
+const NATIVE_PROCESS_INPUTS = [
+  "src/platform/HostPlatform.ts",
+  "src/process/OwnedCommand.ts",
+  "src/process/ProviderProcess.ts",
+  "src/process/ProcessOwnership.ts",
+  "src/process/ProcessOwnershipObservation.ts",
+  "src/providers/ownedProcessAvailability.ts",
+  "src/process/capture/ProcessCaptureCapability.ts",
+];
+const DARWIN_PROCESS_INPUTS = [
+  ...NATIVE_PROCESS_INPUTS,
+  "src/process/Darwin*.ts",
+  "src/process/packagedDarwinHelper.ts",
+  "src/process/ProcessRunTokenObservations.ts",
+  "src/process/capture/ProcessCaptureLifecycle.ts",
+  "src/process/capture/ProcessHarness.ts",
+];
+const WINDOWS_PROCESS_INPUTS = [
+  ...NATIVE_PROCESS_INPUTS,
+  "src/process/Windows*.ts",
+  "src/process/JavaScriptWorkerMemoryLimit.ts",
+  "src/process/PrivateRuntimeRoot.ts",
   "src/adb/AdbConfiguration.ts",
   "src/apktool/ApktoolConfiguration.ts",
   "src/application/UpdateCommandRunner.ts",
@@ -19,6 +40,44 @@ export const SHARED_BOUNDARY =
 const CAPTURE_SHARED_INPUTS = [
   "src/process/LinuxResourceLimits*",
   "scripts/ci/require-provider-tests.mjs",
+  "scripts/lib/capture-verifier-address-space.mjs",
+];
+// Process owners that the real Rizin gates or their helpers import. They sit
+// on the shared process boundary, which several lanes name, so they select the
+// Rizin lane early rather than through single-owner path evidence.
+const RIZIN_SHARED_INPUTS = [
+  "src/process/ownedDebuggerSession.ts",
+  "src/process/ProviderProcess.ts",
+];
+const GHIDRA_ARM_INPUTS = [
+  "scripts/verify-real-ghidra-arm.mjs",
+  "scripts/lib/arm-objcopy.*",
+  "tests/conformance/ghidra/arm-*",
+  "tests/conformance/c/arm.c",
+  "src/application/ArmElfAttributes.ts",
+  "src/application/ElfDeclarationReader.ts",
+  "src/application/BinaryTargetExecutableProbes.ts",
+  "src/domain/elfDeclaredRanges.ts",
+  "src/domain/elfSectionHeader.ts",
+  "src/ghidra/GhidraArmProfile.ts",
+  "src/ghidra/GhidraProcessorAdmission.ts",
+];
+const GHIDRA_PROJECT_COVERAGE_INPUTS = [
+  "scripts/verify-real-ghidra-project-coverage.mjs",
+  "tests/conformance/ghidra/selected-project-coverage.c",
+  "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
+];
+const PROVIDER_VERIFICATION_PREPARE_ACTION =
+  ".github/actions/prepare-provider-verification/action.{yml,yaml}";
+const UBUNTU_ARCHIVE_ACTION =
+  ".github/actions/ubuntu-archive/action.{yml,yaml}";
+
+const CLI_LAUNCHER_INPUTS = [
+  "scripts/rea.mjs",
+  "scripts/lib/cli-compiled-runtime.mjs",
+  "scripts/lib/cli-process-environment.mjs",
+  "scripts/lib/runtime-admission.mjs",
+  "scripts/lib/runtime-admission.d.mts",
 ];
 
 // Ownership of the native-host, real-provider and website verification lanes.
@@ -31,6 +90,8 @@ const PATH_SCOPES = {
     "scripts/run-python-tests.py",
   ],
   packet_capture: [
+    UBUNTU_ARCHIVE_ACTION,
+    ".github/actions/host-apt-packages/action.{yml,yaml}",
     "tests/boundary/captures/**",
     "tests/boundary/cli/captureCleanup.test.ts",
     "tests/boundary/mcp/packetCaptureMcp.test.ts",
@@ -68,6 +129,8 @@ const PATH_SCOPES = {
     ...CAPTURE_SHARED_INPUTS,
     "scripts/verify-signal-recording.mjs",
     ".github/workflows/real-signal-recording.yml",
+    UBUNTU_ARCHIVE_ACTION,
+    ".github/actions/host-apt-packages/action.{yml,yaml}",
   ],
   readiness: [
     "tests/conformance/readiness/**",
@@ -78,6 +141,7 @@ const PATH_SCOPES = {
     "src/application/reverse/**",
     "src/application/binary/BinarySession.ts",
     "src/cutter/**",
+    "src/domain/analysisResourceLimits.ts",
     "src/gdb/**",
     "src/frida/frida-bindings.d.ts",
     "src/objdump/**",
@@ -87,7 +151,7 @@ const PATH_SCOPES = {
     "src/rizin/**",
     "src/contracts/*ToolContracts.ts",
     "src/server/externalMutationAdmission.ts",
-    "src/server/providerEnvironment.ts",
+    "src/server/createServer.ts",
     "src/process/ExecFileOutput.ts",
     "src/process/ExecFileOutput.test.ts",
     "tests/composition/analysis-sessions/binarySession.test.ts",
@@ -96,6 +160,7 @@ const PATH_SCOPES = {
     "tests/boundary/filesystem/mutationWorkflow.test.ts",
     "src/server/externalMutationToolHandler.ts",
     "src/server/serviceToolBindings.ts",
+    "src/server/debuggerToolBindings.ts",
     "tests/boundary/mcp/rizin*.test.ts",
     "tests/boundary/mcp/debuggerExternalMutationLifecycleMcp.test.ts",
     "tests/fixtures/debuggerMcp.ts",
@@ -104,7 +169,6 @@ const PATH_SCOPES = {
     "tests/boundary/providers/GdbSession*.test.ts",
     "tests/boundary/providers/GdbCommandQueue.test.ts",
     "tests/boundary/providers/gdbTestHelpers.ts",
-    "tests/boundary/providers/RizinDebugSessionCoverage.part*.test.ts",
     "tests/boundary/providers/RizinDebugSession*.test.ts",
     "tests/boundary/providers/RizinInferiorTty.test.ts",
     "tests/boundary/providers/RizinDecoderInputs.test.ts",
@@ -115,7 +179,6 @@ const PATH_SCOPES = {
     "tests/boundary/cli/reverseEngineeringCommands.test.ts",
     "tests/boundary/mcp/cutter*.test.ts",
     "tests/boundary/mcp/gdb*.test.ts",
-    "tests/boundary/mcp/debuggerCancellationMcp.test.ts",
     "tests/boundary/mcp/rizinDebuggerCancellationMcp.test.ts",
     "tests/boundary/mcp/rizinPendingOutput.test.ts",
     "tests/boundary/mcp/reverseEngineeringPartialMcp.test.ts",
@@ -124,6 +187,7 @@ const PATH_SCOPES = {
     "tests/support/reverseEngineering*.ts",
     "tests/support/ownedRizinCommandEvidenceTests.ts",
     "tests/support/reverseDebuggerMcpTestHelpers.ts",
+    "tests/support/requiredRizin.ts",
     "tests/processOwnershipRunner.ts",
     "tests/composition/reverseEngineering*.test.ts",
     "vitest.reverse-tools.config.ts",
@@ -132,6 +196,7 @@ const PATH_SCOPES = {
     "stryker.semantics.config.mjs",
     "tsconfig.reverse-tools-mutation.json",
     "scripts/prepare-reverse-tools-mutation.mjs",
+    "scripts/verify/mutation-target-tsconfig.mjs",
     "scripts/lib/reverse-tools-mutation-targets.mjs",
   ],
   // Apple artifact CLI/MCP lane on macOS, including its focused regressions.
@@ -142,6 +207,58 @@ const PATH_SCOPES = {
     "tests/acceptance/inesContainer.test.ts",
     "tests/boundary/filesystem/inesArtifact.test.ts",
     "tests/boundary/filesystem/inesCancellation.test.ts",
+    "src/artifacts/HandheldRomArtifactReader*.ts",
+    "src/domain/gameBoyRomHeader*.ts",
+    "src/domain/gbaRomHeader*.ts",
+    "src/artifacts/NdsRomArtifactReader*.ts",
+    "src/domain/ndsRom*.ts",
+    "src/artifacts/LuaBytecodeArtifactReader*.ts",
+    "src/domain/luaBytecode*.ts",
+    "docs/guides/artifacts/lua-bytecode.md",
+    "src/artifacts/Image4ArtifactReader*.ts",
+    "src/domain/apple/image4*.ts",
+    "docs/guides/apple/image4-containers.md",
+    "src/artifacts/MqlProgramArtifactReader*.ts",
+    "src/domain/mqlProgram*.ts",
+    "docs/guides/artifacts/mql-programs.md",
+    "src/artifacts/DotnetResourcesArtifactReader*.ts",
+    "src/artifacts/DotnetAssemblyArtifactReader*.ts",
+    "src/domain/managed/baml*.ts",
+    "src/domain/managed/protobufDescriptors.ts",
+    "src/dotnet/protobuf/**",
+    "src/application/managed/ProtobufDescriptorsService*.ts",
+    "src/domain/analysisView/protobufDescriptorsView.ts",
+    "docs/guides/managed/protobuf-descriptors.md",
+    "src/domain/managed/managedFeatureInventory.ts",
+    "src/dotnet/features/**",
+    "src/application/managed/ManagedFeatureInventoryService*.ts",
+    "src/domain/analysisView/managedFeatureInventoryView.ts",
+    "docs/guides/managed/feature-inventory.md",
+    "src/domain/native/uniffiLibrary*.ts",
+    "src/native/uniffi/**",
+    "src/application/binaryDiagnostics/UniffiLibraryService*.ts",
+    "src/domain/analysisView/uniffiLibraryView.ts",
+    "docs/guides/native/uniffi-libraries.md",
+    "src/domain/managed/wpfBamlKnownTypes.ts",
+    "src/dotnet/baml/**",
+    "src/application/managed/BamlService*.ts",
+    "src/domain/analysisView/bamlDocumentView.ts",
+    "docs/guides/managed/baml.md",
+    "src/artifacts/dotnet/ManagedImageLocation*.ts",
+    "src/domain/formatMetadata/dotnetAssemblyMetadata.ts",
+    "tests/boundary/providers/native/artifactProvider.dotnetAssembly.test.ts",
+    "src/domain/managed/dotnetResources*.ts",
+    "src/domain/formatMetadata/dotnetResourcesMetadata.ts",
+    "docs/guides/managed/dotnet-resources.md",
+    "src/artifacts/MegaDriveRomArtifactReader*.ts",
+    "src/domain/megaDriveRom*.ts",
+    "src/artifacts/N64RomArtifactReader*.ts",
+    "src/domain/n64Rom*.ts",
+    "src/artifacts/PsxExeArtifactReader*.ts",
+    "src/domain/psxExe*.ts",
+    "src/artifacts/RomfsArtifactReader*.ts",
+    "src/domain/firmware/romfs*.ts",
+    "docs/guides/firmware/romfs-images.md",
     "src/hopper/BridgeLauncher.ts",
     "src/hopper/HopperErrors.ts",
     "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",
@@ -158,6 +275,9 @@ const PATH_SCOPES = {
     "bridge/native/**",
     "bridge/process/**",
     "scripts/verify/apple/**",
+    "scripts/ci/darwin-gated-tests.mjs",
+    "scripts/ci/darwin-gate-candidates.mjs",
+    "tests/boundary/filesystem/ciDarwinGatedTests.test.ts",
     "tests/acceptance/artifactDmgAttachmentRecoveryCli.test.ts",
     "tests/boundary/providers/native/nativeDmgArtifactReader.test.ts",
     "tests/process-global/dmgCancellationReason.test.ts",
@@ -180,6 +300,7 @@ const PATH_SCOPES = {
     "tests/boundary/cli/nativeMachoArm64_32Cli.test.ts",
     "tests/boundary/cli/nativeMachoEncryptionCli.test.ts",
     "tests/boundary/mcp/nativeSignatureTargetBindingMcp.test.ts",
+    "tests/boundary/cli/nativeBundleExecutableProvenanceCliMcp.test.ts",
     "src/process/capture/FilesystemSnapshot.test.ts",
     "tests/process-global/filesystemSnapshotFallbackCancellation.test.ts",
     "tests/boundary/process/darwinProcessRunTokenReader.test.ts",
@@ -190,14 +311,15 @@ const PATH_SCOPES = {
   ],
   // Four-host installed-package matrix and the Windows curated lane.
   package: [
-    ...WINDOWS_EXECUTABLE_SELECTION_INPUTS,
+    "src/application/DoctorDiagnostics.ts",
+    "src/ghidra/GhidraNativePlatform.ts",
     // Selected-file spelling requires the real Windows identity workflow.
     "src/application/binaryDiagnostics/ByteEntropyService.ts",
     "tests/acceptance/byteEntropyWindowsIdentity.test.ts",
     // Both host compilers must be exercised when their installation, options,
     // or entrypoints change; Linux's accelerated checker cannot stand in for Go.
     "scripts/run-typescript.*",
-    "scripts/run-turbo.mjs",
+    "scripts/run-turbo.*",
     "turbo.json",
     "tsconfig.json",
     "tsconfig.build.json",
@@ -208,7 +330,9 @@ const PATH_SCOPES = {
     ".github/actions/publish-mcp/**",
     ".github/actions/prepare-release-package/**",
     ".github/workflows/release-recovery.yml",
+    ".github/workflows/release-abandon.yml",
     "scripts/ci/release-recovery.mjs",
+    "scripts/ci/release-attempt.*",
     "scripts/ci/verified-package.mjs",
     "scripts/ci/qualified-package-envelope.mjs",
     "scripts/ci/prepare-npm-publication.mjs",
@@ -220,6 +344,7 @@ const PATH_SCOPES = {
     "tests/boundary/mcp/packageCatalogVerification.test.ts",
     "scripts/verify-published-package.mjs",
     "tests/boundary/filesystem/releaseRecovery.test.ts",
+    "tests/boundary/filesystem/releaseAttempt.test.ts",
     "tests/boundary/filesystem/mcpRegistryPublication.test.ts",
     "tests/boundary/filesystem/npmRelease.test.ts",
     "tests/boundary/process/releaseArtifactCanary.test.ts",
@@ -236,6 +361,12 @@ const PATH_SCOPES = {
     "scripts/run-exclusive-command.mjs",
     "tests/process-global/runnerCancellation.test.ts",
     "tests/process-global/windowsOwnedCommand.test.ts",
+    "tests/process-global/portableCommand.test.ts",
+    "tests/boundary/cli/portableLauncherTrace.test.ts",
+    "tests/process-global/portableInventory.test.ts",
+    "tests/process-global/curatedWindowsLane.test.ts",
+    "tests/acceptance/windowsProcessModulePathsCli.test.ts",
+    "src/desktop/AgentEnvBridgeSources.ts",
     "src/ghidra/GhidraBridgeSources.ts",
     "native/windows/**",
     "src/process/capture/FilesystemSnapshot.ts",
@@ -247,20 +378,22 @@ const PATH_SCOPES = {
     "scripts/verify-package-*",
     "scripts/verify-packed-bridge.*",
     "scripts/verify-windows-*.mjs",
-    ".github/actions/windows-cross-compiler/action.yml",
-    ".github/actions/ubuntu-archive/action.yml",
+    "scripts/package-portable-windows.mjs",
+    "scripts/verify-portable-windows.mjs",
+    "scripts/lib/portable-*",
+    "docs/getting-started/portable-windows.md",
+    ".github/actions/windows-cross-compiler/action.{yml,yaml}",
+    UBUNTU_ARCHIVE_ACTION,
+    ".github/actions/host-apt-packages/action.{yml,yaml}",
     "scripts/build-windows-native.mjs",
     "scripts/windows-capabilities.mjs",
     "scripts/prepack.mjs",
     "scripts/prepare.mjs",
     "scripts/lib/release-proposal.*",
     "scripts/lib/release-pull-request.mjs",
-    "patches/release-please+17.3.0.patch",
+    "patches/release-please+17.11.2.patch",
     "tests/boundary/filesystem/releaseProposal.test.ts",
-    "scripts/rea.mjs",
-    "scripts/lib/cli-process-environment.mjs",
-    "scripts/lib/runtime-admission.mjs",
-    "scripts/lib/runtime-admission.d.mts",
+    ...CLI_LAUNCHER_INPUTS,
     "install.sh",
     "src/config/**",
     "src/hopperPaths/**",
@@ -287,6 +420,8 @@ const PATH_SCOPES = {
     "src/contracts/sessionPathInputs.test.ts",
     "tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts",
     "tests/boundary/mcp/rawBinaryMcp.test.ts",
+    "tests/boundary/filesystem/windowsTargetSeparators.test.ts",
+    "tests/boundary/mcp/serverIdentity.test.ts",
     "src/contracts/advertisedDialect*.ts",
     "tests/boundary/mcp/advertisedDialect.test.ts",
     // The advertised absolute-path pattern is host-specific (#7151).
@@ -295,10 +430,13 @@ const PATH_SCOPES = {
     // Live advertisement, independent of the POSIX-generated catalog.
     "tests/boundary/mcp/toolSchemaValidity.test.ts",
     "tests/boundary/filesystem/safeOutputTree.test.ts",
+    "tests/boundary/filesystem/safeOutputTreePublication.test.ts",
     "tests/boundary/providers/native/artifactProvider.archiveSafety.test.ts",
+    "tests/boundary/providers/native/artifactExtractionWindowsNames.test.ts",
     "tests/boundary/providers/native/artifactProvider.extractionCompleteness.test.ts",
     "tests/boundary/filesystem/setupUnavailableProvider.test.ts",
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
+    "tests/boundary/filesystem/clientCmdShimOwnership.test.ts",
     "tests/boundary/filesystem/claudeDesktopSkillUninstallWindows.test.ts",
     "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
     "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
@@ -323,8 +461,11 @@ const PATH_SCOPES = {
     "src/ghidra/GhidraInstallation.test.ts",
     "tests/boundary/filesystem/ghidraJavaProbe.test.ts",
     "tests/boundary/providers/ghidra/ghidraTransport.test.ts",
+    "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
+    "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
     "tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts",
     "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
+    "tests/boundary/providers/adb/adbInputSnapshotOwnership.test.ts",
     "tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts",
     "src/windows/WindowsNativeLoader.test.ts",
     "src/windows/WindowsOwnedProcess.test.ts",
@@ -396,12 +537,14 @@ const PATH_SCOPES = {
     "scripts/verify-real-browser.mjs",
     "scripts/verify-browser-network.mjs",
     "scripts/verify-browser-request.mjs",
+    "scripts/verify-screenshot-regions.mjs",
     "scripts/verify-browser-scripts.mjs",
     "scripts/verify-browser-modules.mjs",
     "scripts/verify-browser-dom-destinations.mjs",
     "scripts/lib/browser-*.mjs",
     "scripts/fixtures/browser-network-site.mjs",
     "scripts/fixtures/browser-request-site.mjs",
+    "scripts/fixtures/visual-coding-page.html",
     "scripts/fixtures/browser-script-site.mjs",
     "scripts/fixtures/browser-module-site.mjs",
     "scripts/fixtures/browser-verifier-site.mjs",
@@ -410,8 +553,11 @@ const PATH_SCOPES = {
     "src/domain/browser*.ts",
     "src/domain/webCaptureDiffSchemas.ts",
     "src/domain/webScreenshot.ts",
+    "src/domain/pngVisualDiff*.ts",
+    "src/domain/screenshotRegion*.ts",
     "src/domain/webScript*.ts",
     "src/domain/webModule*.ts",
+    "src/domain/environment/**",
     "src/domain/analysisView/environment*.ts",
     "src/domain/analysisView/{EnvironmentManifest*,EnvironmentState*}.ts",
     "src/domain/analysisView/{scenarioCaptureRecords,recordedResponseBody,recordedExchangeBody,recordedMediaType,webNetworkRouteTemplates,WebNetworkProjectionAccumulator}.ts",
@@ -427,9 +573,13 @@ const PATH_SCOPES = {
     "src/application/WebScriptExportService.ts",
     "src/contracts/webScriptToolContracts.ts",
     "src/server/serviceToolBindings.ts",
+    "src/server/browserToolBindings.ts",
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
-    "src/cliBrowserScenarioCommands.ts",
+    "src/cli/browserScenarioCommands.ts",
+    "src/application/BrowserEvidence.ts",
+    "src/contracts/browserToolContracts.ts",
+    "src/cli/browserAdvancedCommands.ts",
     "src/cli/environmentCommands.ts",
     "src/cli.ts",
     "src/contracts/cliCommandNames.ts",
@@ -438,7 +588,9 @@ const PATH_SCOPES = {
   ],
   binary_layout: [
     ".github/workflows/real-binary-layout.yml",
-    ".github/actions/ubuntu-archive/action.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
+    UBUNTU_ARCHIVE_ACTION,
+    ".github/actions/host-apt-packages/action.{yml,yaml}",
     "bridge/pwntools/**",
     "src/native/pwntools/**",
     "src/config/pwntoolsInputLimit*.ts",
@@ -446,7 +598,7 @@ const PATH_SCOPES = {
     "src/application/binaryDiagnostics/**",
     "src/ports/binaryDiagnostics/**",
     "src/contracts/native/binaryDiagnosticsToolContracts.ts",
-    "src/composition/binaryDiagnostics.ts",
+    "src/composition/binaryDiagnostics/**",
     "src/server/serviceToolBindings.ts",
     "src/server/createServer.ts",
     "src/cli/binaryDiagnosticsCommands.ts",
@@ -495,6 +647,7 @@ const PATH_SCOPES = {
   ],
   apk_signature: [
     ".github/workflows/real-apk-signature.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "src/domain/apkSignature/**",
     "src/apkSignature/**",
     "src/application/apkSignature/**",
@@ -530,10 +683,7 @@ const PATH_SCOPES = {
     "src/contracts/cliCommandNames.ts",
     "src/contracts/toolContracts.ts",
     "src/contracts/toolEffects.ts",
-    "scripts/rea.mjs",
-    "scripts/lib/cli-process-environment.mjs",
-    "scripts/lib/runtime-admission.mjs",
-    "scripts/lib/runtime-admission.d.mts",
+    ...CLI_LAUNCHER_INPUTS,
     "src/process/**",
     "src/resources/SafeOutputTree.ts",
     "scripts/verify/javascript/recovery.mjs",
@@ -553,7 +703,7 @@ const PATH_SCOPES = {
     "src/contracts/native/binaryDiagnosticsToolContracts.ts",
     "src/contracts/toolEffects.ts",
     "src/contracts/toolOutputSchemaGroups.ts",
-    "src/composition/binaryDiagnostics.ts",
+    "src/composition/binaryDiagnostics/**",
     "src/server/createServer.ts",
     "src/server/sessionAvailabilityPolicy.ts",
     "src/cli/binaryDiagnosticsCommands.ts",
@@ -620,6 +770,7 @@ const PATH_SCOPES = {
     "src/contracts/webRuntimeToolContracts.ts",
     "src/contracts/toolEffects.ts",
     "src/server/serviceToolBindings.ts",
+    "src/server/browserToolBindings.ts",
     "src/server/createServer.ts",
     "src/cli/webRuntimeCommands.ts",
     "src/cli/commandCancellation.ts",
@@ -659,6 +810,7 @@ const PATH_SCOPES = {
     "src/server/http/**",
     "src/{cli,contracts/cliCommandNames,cli/environmentCommands}.ts",
     "src/config/{environmentName,mcpHttpEndpoint}.ts",
+    "src/domain/environment/**",
     "src/domain/analysisView/{environmentManifest*,EnvironmentManifest*,environmentState*,EnvironmentState*,recordedResponseBody,scenarioCaptureRecords,WebNetworkProjectionAccumulator,analysisViewDataAdmission}.ts",
     "src/process/{OwnedCommand,ProviderProcess,PrivateRuntimeRoot}.ts",
     "src/process/ProcessOwnership*.ts",
@@ -672,17 +824,23 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    ...GHIDRA_ARM_INPUTS,
+    ...GHIDRA_PROJECT_COVERAGE_INPUTS,
     "bridge/ghidra/**",
     "src/ghidra/GhidraBridgeSources.ts",
     "src/ghidra/GhidraJavaProperties.ts",
     "src/ghidra/GhidraReleasePolicy.ts",
     "scripts/verify-ghidra-bridge-sources.mjs",
+    "scripts/verify-real-ghidra-xtensa.mjs",
+    "scripts/verify-ghidra-prototype-conflicts.mjs",
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
     "tests/conformance/ghidra/ReaDecodeProbe.java",
+    "tests/conformance/ghidra/ReaParameterListProbe.java",
     "scripts/verify-ghidra-loader-relocation.mjs",
     "tests/conformance/ghidra/ReaLoaderRelocationProbe.java",
     "tests/conformance/ghidra/loader-relocation*.c",
+    "tests/conformance/ghidra/ReaPrototypeConflictProbe.java",
     ".github/workflows/ghidra-bridge-sources.yml",
   ],
   go_binary: [
@@ -700,6 +858,28 @@ const PATH_SCOPES = {
     "scripts/verify-go-binary.mjs",
     "scripts/lib/mcp-verifier-results.mjs",
   ],
+  rizin_provider: [
+    ".github/workflows/real-rizin.yml",
+    "src/rizin/**",
+    "src/domain/reverseEngineering.ts",
+    "src/cli/reverseEngineeringCommands.ts",
+    "src/contracts/reverseEngineeringToolContracts.ts",
+    "src/contracts/rizinDebugToolContracts.ts",
+    "src/domain/evidence.ts",
+    ...RIZIN_SHARED_INPUTS,
+    // The gates in real-rizin.yml and every file they import directly;
+    // ciChangeScope.test.ts reads those imports and fails on one not listed.
+    "tests/boundary/providers/RizinDecoderInputs.test.ts",
+    "tests/boundary/providers/RizinInferiorTty.test.ts",
+    "tests/boundary/providers/RizinTestInferiorTty.ts",
+    "tests/boundary/providers/RizinDebugSessionCoverage.fixtures.ts",
+    "tests/support/requiredRizin.ts",
+    "tests/support/reverseDebuggerMcpTestHelpers.ts",
+    "tests/support/process/observePosixProcess.ts",
+    "tests/support/process/pidFile.ts",
+    "tests/fixtures/mcpToolError.ts",
+    "tests/fixtures/temporaryDirectory.ts",
+  ],
   android_metadata: [
     ".github/workflows/real-android-metadata.yml",
     "bridge/android/**",
@@ -713,12 +893,22 @@ const PATH_SCOPES = {
   website: [
     "website/**",
     "scripts/*website*.py",
+    "scripts/read-authored-skill-manifest.mjs",
     "README*.md",
     "docs/readme/README*.md",
     ".github/workflows/website-check.yml",
+    ".github/workflows/website-contributors.yml",
     ".github/workflows/website-pages.yml",
   ],
 };
+
+// Only the broad PR matrix waits for static checks. Shared qualification and
+// selected PR tests can start as soon as their runtime artifact is available.
+export function testShardJob(event, tier, mode) {
+  return event === "pull_request" && tier === "fast" && mode === "full"
+    ? "test-shard-broad"
+    : "test-shard";
+}
 
 // Each lane owns its path inputs, selection policy, and required jobs. The
 // workflow stays explicit; contract tests bind it to this registry.
@@ -731,17 +921,21 @@ export const CI_LANES = {
   code: {
     paths: [],
     required: {
-      fast: ["build", "test-shard", "test-source"],
-      full: ["build", "test-shard"],
+      fast: ["build", "test-shard", "test-source", "test"],
+      full: ["build", "test-shard", "test"],
     },
     // A selected PR subset runs its source tests in the test-shard groups.
-    selectedTests: ["build", "test-shard"],
+    selectedTests: ["build", "test-shard", "test"],
   },
   runtime: sameJobs([], ["windows-native-build", "package-e2e"]),
   package: sameJobs(PATH_SCOPES.package, ["windows-curated"], {
     testInputs: true,
+    earlyInputs: WINDOWS_PROCESS_INPUTS,
   }),
-  apple: sameJobs(PATH_SCOPES.apple, ["apple-artifacts"], { testInputs: true }),
+  apple: sameJobs(PATH_SCOPES.apple, ["apple-artifacts"], {
+    testInputs: true,
+    earlyInputs: DARWIN_PROCESS_INPUTS,
+  }),
   fixtures: sameJobs([], ["conformance-fixtures"]),
   readiness: sameJobs(PATH_SCOPES.readiness, ["reconstruction-readiness"]),
   docs: sameJobs([], ["docs"]),
@@ -781,15 +975,31 @@ export const CI_LANES = {
   web_source_map: sameJobs(PATH_SCOPES.web_source_map, ["web_source_map"]),
   agentenv: sameJobs(PATH_SCOPES.agentenv, ["agentenv"]),
   nativeaot: sameJobs(PATH_SCOPES.nativeaot, ["nativeaot"]),
-  ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"]),
+  ghidra_bridge: sameJobs(PATH_SCOPES.ghidra_bridge, ["ghidra_bridge"], {
+    earlyInputs: [...GHIDRA_PROJECT_COVERAGE_INPUTS, ...GHIDRA_ARM_INPUTS],
+  }),
   go_binary: sameJobs(PATH_SCOPES.go_binary, ["go_binary"]),
+  rizin_provider: sameJobs(PATH_SCOPES.rizin_provider, ["rizin_provider"], {
+    testInputs: true,
+    earlyInputs: RIZIN_SHARED_INPUTS,
+  }),
   android_metadata: sameJobs(
     PATH_SCOPES.android_metadata,
     ["android_metadata"],
     { testInputs: true },
   ),
   website: sameJobs(PATH_SCOPES.website, ["website"], {
-    earlyInputs: [".agents/skills/reverse-engineer-anything/**"],
+    earlyInputs: [
+      ".agents/skills/reverse-engineer-anything/**",
+      "scripts/lib/verifier-source-loader.mjs",
+      "src/domain/skillManifest.ts",
+      "src/domain/result.ts",
+      "src/domain/strictUtf8.ts",
+      "package.json",
+      "package-lock.json",
+      ".nvmrc",
+      ".npmrc",
+    ],
   }),
 };
 // An input owner omitted from the registry must never silently lose a lane.
@@ -799,8 +1009,8 @@ for (const [name, paths] of Object.entries(PATH_SCOPES))
 export const CI_FLAGS = Object.keys(CI_LANES);
 
 // Verifier entrypoints that only manual, licensed, or self-hosted workflows
-// run. No selected CI lane executes them, so their edits need only the static
-// checks and the source-test suite. Shared helpers under scripts/lib remain
+// run unless an explicit lane earlyInput owns one. Other edits need only the
+// static checks and the source-test suite. Shared helpers under scripts/lib remain
 // broad inputs.
 export const MANUAL_VERIFIERS = [
   "scripts/verify-real-electron.mjs",
@@ -818,4 +1028,12 @@ export const MANUAL_VERIFIERS = [
   "scripts/verify-packaged-wasm-artifact.mjs",
   "scripts/lib/ghidra-*-snapshot-e2e.mjs",
   "scripts/lib/real-ghidra-snapshot-lifecycle.mjs",
+];
+
+// The OpenCode verifier also runs in the pull-request registration workflow.
+// Keep edits to it out of the manual-only verifier path.
+export const AUTOMATIC_VERIFIERS = [
+  "scripts/verify-opencode-client.mjs",
+  "scripts/verify-real-ghidra-arm.mjs",
+  "scripts/verify-real-ghidra-xtensa.mjs",
 ];

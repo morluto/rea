@@ -5,6 +5,7 @@ import {
 } from "node:http";
 
 import type { Duplex } from "node:stream";
+import { promisify } from "node:util";
 
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -70,12 +71,7 @@ export const startFakeCdpBrowser = async (
       );
       return;
     }
-    if (options.handshakeDelayMs === undefined) {
-      accept();
-      return;
-    }
-    const timer = setTimeout(accept, options.handshakeDelayMs);
-    socket.once("close", () => clearTimeout(timer));
+    accept();
   });
   webSockets.on("connection", (socket: WebSocket, request: IncomingMessage) => {
     const directPage = request.url?.startsWith("/devtools/page/") === true;
@@ -155,11 +151,7 @@ export const startFakeCdpBrowser = async (
       for (const socket of heldUpgrades) socket.destroy();
       for (const socket of sockets) socket.terminate();
       await new Promise<void>((resolve) => webSockets.close(() => resolve()));
-      await new Promise<void>((resolve, reject) =>
-        http.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      );
+      await promisify(http.close).call(http);
     },
   };
 };
@@ -186,11 +178,16 @@ const respondToHttpRequest = (
   const portNumber = port();
   if (serveSourceMap(request, response, options)) return;
   const finish = (body: string): void => {
-    if (options.discoveryDelayMs === undefined) {
+    if (options.discoveryGate === undefined) {
       response.end(body);
       return;
     }
-    setTimeout(() => response.end(body), options.discoveryDelayMs);
+    void options.discoveryGate.hold(request.url ?? "").then(
+      () => {
+        if (!response.destroyed) response.end(body);
+      },
+      () => response.destroy(),
+    );
   };
   if (request.url === "/json/version") {
     finish(
