@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 
@@ -112,10 +113,11 @@ export const readFileHandleChunks = (
     if (readState === "idle" && !source.destroyed)
       source.destroy(cancellationFailure());
   };
-  options.signal?.addEventListener("abort", onAbort, { once: true });
-  source.once("close", () =>
-    options.signal?.removeEventListener("abort", onAbort),
-  );
+  const listener =
+    options.signal === undefined
+      ? undefined
+      : addAbortListener(options.signal, onAbort);
+  source.once("close", () => listener?.[Symbol.dispose]());
   if (options.signal?.aborted) onAbort();
   return Object.assign(source, {
     readCoverage: (): FileHandleReadCoverage =>
