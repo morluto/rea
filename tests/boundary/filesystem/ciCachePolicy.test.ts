@@ -780,63 +780,60 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(String(windowsNativeKey?.run)).toContain("date -u +%Y-%m-%d");
 });
 
-it("replaces Windows cross-build artifacts on retries under their consumer names", async () => {
+it("publishes verified Windows artifacts under unique names used by downstream jobs", () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const jobs = ci?.workflow.jobs;
   const producer = jobs?.["windows-native-build"]?.steps ?? [];
   const verifiedAt = producer.findIndex(
     (step) => step.name === "Verify cross-built Windows test fixtures",
   );
-  const uploadPositions = producer.flatMap((step, index) =>
-    step.uses?.startsWith("actions/upload-artifact@") ? [index] : [],
-  );
   expect(verifiedAt).toBeGreaterThanOrEqual(0);
-  expect(uploadPositions).toHaveLength(3);
-  for (const index of uploadPositions)
+
+  const uploads = producer.flatMap((step, index) =>
+    step.uses?.startsWith("actions/upload-artifact@") ? [{ step, index }] : [],
+  );
+  const fixtures = new Set<string>();
+  for (const { step, index } of uploads) {
     expect(index).toBeGreaterThan(verifiedAt);
-  const uploads = uploadPositions.map((index) => producer[index]?.with);
-  expect(uploads).toMatchObject([
-    {
-      name: "windows-native-inspection-fixture",
+    expect(step.with).toMatchObject({
       overwrite: true,
       "if-no-files-found": "error",
-    },
-    {
-      name: "windows-process-boundary-fixture",
-      overwrite: true,
-      "if-no-files-found": "error",
-    },
-    {
-      name: "windows-native-controls",
-      overwrite: true,
-      "if-no-files-found": "error",
-    },
-  ]);
-  const names = new Set(uploads.map((upload) => upload?.name));
-  for (const packageScope of ["false", "true"]) {
+    });
+    fixtures.add(z.string().min(1).parse(step.with?.name));
+  }
+  expect(fixtures.size).toBe(uploads.length);
+  expect(fixtures).toEqual(
+    new Set([
+      "windows-native-inspection-fixture",
+      "windows-process-boundary-fixture",
+      "windows-native-controls",
+    ]),
+  );
+
+  for (const [job, packageScope] of [
+    ["package-e2e", "false"],
+    ["windows-curated", "true"],
+  ] as const) {
     const context = {
       needs: {
         changes: { outputs: { runtime: "true", package: packageScope } },
       },
     };
-    const published = uploadPositions
-      .filter((index) =>
-        evaluatePolicy(String(producer[index]?.if ?? "true"), context),
-      )
-      .map((index) => producer[index]?.with?.name);
-    expect(published).toEqual(
-      packageScope === "true" ? [...names] : ["windows-native-controls"],
-    );
-  }
-  for (const job of ["package-e2e", "windows-curated"]) {
-    const downloads = jobs?.[job]?.steps?.filter(
-      (step) =>
-        step.uses?.startsWith("actions/download-artifact@") &&
-        names.has(step.with?.name),
-    );
-    expect(downloads?.map((step) => step.with?.name).sort()).toEqual(
-      job === "package-e2e" ? ["windows-native-controls"] : [...names].sort(),
-    );
+    const published = uploads
+      .filter(({ step }) => evaluatePolicy(String(step.if ?? "true"), context))
+      .map(({ step }) => step.with?.name);
+    const expected =
+      packageScope === "true" ? [...fixtures] : ["windows-native-controls"];
+    expect(published.sort()).toEqual(expected.sort());
+    const downloads = jobs?.[job]?.steps?.flatMap((step) => {
+      const name = step.with?.name;
+      return step.uses?.startsWith("actions/download-artifact@") &&
+        typeof name === "string" &&
+        fixtures.has(name)
+        ? [name]
+        : [];
+    });
+    expect(downloads?.sort()).toEqual(expected);
   }
 });
 

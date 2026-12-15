@@ -75,6 +75,9 @@ it("cancels an outstanding connection attempt with the caller's reason", async (
   await once(server, "listening");
   try {
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) =>
+      event.stopImmediatePropagation(),
+    );
     const reason = { caller: "stop connecting" };
     const pending = connectLocalSocketOnce(
       { host: "127.0.0.1", port: (server.address() as AddressInfo).port },
