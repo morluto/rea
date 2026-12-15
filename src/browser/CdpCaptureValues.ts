@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
@@ -94,15 +95,16 @@ export const delayWithCancellation = async (
     const delay = Math.min(remaining, MAX_NODE_TIMER_DELAY_MS);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        signal?.removeEventListener("abort", onAbort);
+        listener?.[Symbol.dispose]();
         resolve();
       }, delay);
       const onAbort = (): void => {
         clearTimeout(timer);
-        signal?.removeEventListener("abort", onAbort);
+        listener?.[Symbol.dispose]();
         reject(cancelledBy(operation, carriedReason(signal?.reason)));
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      const listener =
+        signal === undefined ? undefined : addAbortListener(signal, onAbort);
       if (signal?.aborted === true) onAbort();
     });
     remaining -= delay;
