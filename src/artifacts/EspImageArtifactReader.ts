@@ -23,6 +23,7 @@ import {
 } from "../domain/firmware/espImageStructures.js";
 import {
   ArtifactReaderFailure,
+  readArtifactFileChunks,
   malformedArtifact,
 } from "../resources/index.js";
 import { readEspFlashRange } from "./EspFlashRegionReads.js";
@@ -31,7 +32,6 @@ import {
   type PositionalArtifactEntries,
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
-import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 /** ESP32-family images, or images whose caller named the ESP8266 chip. */
@@ -176,16 +176,11 @@ export class EspImageArtifactReader extends PositionalArtifactReader<EspImageRea
         ? createEsp8266ImageDecoder(initial.size)
         : createEspImageDecoder(initial.size);
     if (initial.size > 0)
-      for await (const chunk of readFileHandleChunks(handle, {
-        end: initial.size - 1,
-        signal,
-        cancellationFailure: (reason) =>
-          new ArtifactReaderFailure(
-            "cancelled",
-            `${espImageLabel(this.format)} read cancelled`,
-            { cause: reason },
-          ),
-      }) as AsyncIterable<Buffer>) {
+      for await (const chunk of readArtifactFileChunks(
+        handle,
+        { end: initial.size - 1, signal },
+        () => `${espImageLabel(this.format)} read cancelled`,
+      ) as AsyncIterable<Buffer>) {
         this.assertOpen(signal);
         decoder.write(chunk);
         if (decoder.satisfied) break;

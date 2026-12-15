@@ -5,8 +5,6 @@ import { access, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { JADX_RELEASE } from "../../../dist/android/JadxRelease.js";
@@ -20,10 +18,8 @@ import { resolveJadxConfigurationInputs } from "../../../dist/android/JadxConfig
 import { HOST_PLATFORM } from "../../../dist/platform/HostPlatform.js";
 import { validateVerifierJadxConfiguration } from "../../lib/jadx-configuration-inspection.mjs";
 import { verifyWindowsAndroidLifecycle } from "./windows-lifecycle.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "../../lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
+import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const apk = process.env.REA_ANDROID_TEST_APK;
@@ -86,7 +82,7 @@ await verifyAndroidBridgeCatalog({
 const tasks = [
   {
     name: "inspect_android_package",
-    args: await completeEvidenceCliArguments(["inspect-android-package", path]),
+    args: ["inspect-android-package", path],
     input: { path },
   },
   {
@@ -96,21 +92,17 @@ const tasks = [
   },
   {
     name: "inspect_android_class",
-    args: await completeEvidenceCliArguments([
-      "inspect-android-class",
-      path,
-      fixture.class_name,
-    ]),
+    args: ["inspect-android-class", path, fixture.class_name],
     input: { path, class_name: fixture.class_name },
   },
   {
     name: "inspect_android_method",
-    args: await completeEvidenceCliArguments([
+    args: [
       "inspect-android-method",
       path,
       fixture.class_name,
       fixture.method_name,
-    ]),
+    ],
     input: {
       path,
       class_name: fixture.class_name,
@@ -137,7 +129,12 @@ const cliResults = new Map();
 for (const task of tasks) {
   const response = await execute(
     process.execPath,
-    [entrypoint, ...task.args, "--format", "json"],
+    [
+      entrypoint,
+      ...(await completeEvidenceCliArguments(task.args)),
+      "--format",
+      "json",
+    ],
     {
       cwd: repository,
       env: environment,
@@ -151,22 +148,13 @@ for (const task of tasks) {
   cliResults.set(task.name, evidence);
   console.log(`PASS CLI ${task.name}`);
 }
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
+const mcpOptions = {
+  entrypoint,
   cwd: repository,
   env: environment,
-  stderr: "pipe",
-});
-let stderr = "";
-transport.stderr?.on("data", (chunk) => {
-  stderr += chunk.toString();
-});
-const client = completeEvidenceClient(
-  new Client({ name: "rea-real-android-verifier", version: "1" }),
-);
-try {
-  await client.connect(transport, { timeout: 30_000 });
+  name: "rea-real-android-verifier",
+};
+await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
   for (const task of tasks) {
     const response = await client.callTool(
       { name: task.name, arguments: task.input },
@@ -203,13 +191,15 @@ try {
     process.execPath,
     [
       entrypoint,
-      "trace-android-references",
-      path,
-      overloadedInput.class_name,
-      "--method-name",
-      overloadedInput.method_name,
-      "--overload-index",
-      "0",
+      ...(await completeEvidenceCliArguments([
+        "trace-android-references",
+        path,
+        overloadedInput.class_name,
+        "--method-name",
+        overloadedInput.method_name,
+        "--overload-index",
+        "0",
+      ])),
       "--format",
       "json",
     ],
@@ -239,12 +229,7 @@ try {
   );
   console.log("PASS real overloaded method references through CLI/MCP");
   await verifyAndroidClassSearch({ client, path, sha256: fixture.sha256 });
-} catch (cause) {
-  process.stderr.write(stderr);
-  throw cause;
-} finally {
-  await client.close();
-}
+});
 const packageResult = cliResults.get(
   "inspect_android_package",
 ).normalized_result;

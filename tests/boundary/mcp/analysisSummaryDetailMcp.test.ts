@@ -2,8 +2,8 @@ import { textBytes } from "../../support/mcp/toolResult.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { byteEntropySchema } from "../../../src/domain/native/byteEntropy.js";
-import { byteEntropySummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { byteEntropySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/byteEntropySummarySchema.js";
+import type { Client } from "@modelcontextprotocol/client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -18,7 +18,7 @@ import { inspectionTestProvider } from "../../fixtures/binaryDiagnostics/inspect
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const contract = toolContract("analyze_javascript_application");
 
@@ -42,19 +42,16 @@ const connect = async (
         },
     binaryLayout === undefined ? {} : { binaryLayout },
   );
-  const client = new Client(
-    { name: "analysis-summary-detail", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "analysis-summary-detail", version: "1" },
+    resources,
+  );
   return client;
 };
 

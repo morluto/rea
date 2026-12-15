@@ -13,23 +13,22 @@ import type { JsonValue } from "../jsonValue.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import { err, ok } from "../result.js";
 import {
-  createAnalysisViewResultReader,
+  createReportProjector,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
   completeDelivery,
   summaryDelivery,
-  ownedView,
-  type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   pageViewCoverage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { analysisTextPage } from "./analysisViewText.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 
 const DEFAULT_PAGE_BYTES = 1024 * 1024;
 const DEFAULT_MATCH_LIMIT = 64;
@@ -88,9 +87,6 @@ export const webSourceLocationCompleteDeliveryShape = completeDelivery();
 export const webSourceLocationSummaryDeliveryShape = summaryDelivery(
   webSourceLocationViewRequestSchema,
 );
-const readReport = createAnalysisViewResultReader(
-  webSourceLocationResultSchema,
-);
 type Match = z.output<typeof webSourceMapMatchSchema>;
 const metadata = (
   match: Match,
@@ -137,17 +133,8 @@ const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
           default_value: DEFAULT_PAGE_BYTES,
           applies_at: "next_call",
         },
-        remediationAction:
-          maxBytes < MAX_SOURCE_MAP_ENCODED_BYTES
-            ? `Select a smaller source-location limit or increase view.max_bytes (maximum ${String(MAX_SOURCE_MAP_ENCODED_BYTES)}) and retry this retained parent. A single metadata row may require a larger allowance; complete Evidence remains available for export.`
-            : "view.max_bytes is already at its supported maximum. Select a smaller source-location limit or export complete parent Evidence; a single metadata row that cannot fit requires export.",
       },
     ),
-  );
-const viewBytes = (value: unknown, maxBytes: number) =>
-  jsonValueByteLength(
-    { ...(value as Record<string, JsonValue>), view_digest: "0".repeat(64) },
-    maxBytes,
   );
 
 type Report = z.output<typeof webSourceLocationResultSchema>;
@@ -162,15 +149,10 @@ const viewContext = (parent: AnalysisViewParent, report: Report) => {
   const shared = {
     ...viewParentIdentity(parent, "trace_web_source_location"),
     artifact: { path: identity.source.path, sha256: identity.source.sha256 },
-    limitations: boundedViewMessages(
-      [
-        ...parent.limitations,
-        ...limitations,
-        "Match pages preserve retained lookup alternatives; exhausting a page does not establish execution or deployment authenticity. Complete map text and diagnostics remain in parent Evidence.",
-      ],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, [
+      ...limitations,
+      "Match pages preserve retained lookup alternatives; exhausting a page does not establish execution or deployment authenticity. Complete map text and diagnostics remain in parent Evidence.",
+    ]),
     unknowns: [] as string[],
   };
   return { shared, context };
@@ -217,7 +199,7 @@ const projectSourceText = (
     match: selected,
     ...page,
   };
-  return viewBytes(result, view.max_bytes) <= view.max_bytes
+  return viewPageBytesWithDigest(result, view.max_bytes) <= view.max_bytes
     ? ok(result)
     : tooLarge(view.max_bytes, shared.parent_evidence_id);
 };
@@ -253,7 +235,7 @@ const projectMatches = (
   // Reserve maximum numeric coverage widths once; row admission remains linear in returned rows.
   result.coverage.examined = Number.MAX_SAFE_INTEGER;
   result.coverage.next_offset = Number.MAX_SAFE_INTEGER;
-  let bytes = viewBytes(result, maxBytes);
+  let bytes = viewPageBytesWithDigest(result, maxBytes);
   if (bytes > maxBytes) return tooLarge(maxBytes, shared.parent_evidence_id);
   for (
     let index = offset;
@@ -276,21 +258,20 @@ const projectMatches = (
   return ok(result);
 };
 /** Query authenticated source-location facts without reopening any selected artifact. */
-export const projectWebSourceLocationView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof webSourceLocationViewRequestSchema>
-  >(admitted, "summary", "source-location");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "Source-location Evidence supports summary and source-location views.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const context = viewContext(parent, parsed.value);
-  return view.kind !== "summary" && view.collection === "source-text"
-    ? projectSourceText(context, parsed.value.matches, view)
-    : projectMatches(context, parsed.value.matches, view);
-};
+export const projectWebSourceLocationView = createReportProjector(
+  webSourceLocationResultSchema,
+  ["summary", "source-location"],
+  "Source-location Evidence supports summary and source-location views.",
+  (
+    parent,
+    view:
+      | SummaryAnalysisView
+      | z.output<typeof webSourceLocationViewRequestSchema>,
+    retainedReport,
+  ) => {
+    const context = viewContext(parent, retainedReport);
+    return view.kind !== "summary" && view.collection === "source-text"
+      ? projectSourceText(context, retainedReport.matches, view)
+      : projectMatches(context, retainedReport.matches, view);
+  },
+);

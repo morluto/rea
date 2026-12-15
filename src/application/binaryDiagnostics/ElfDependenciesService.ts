@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDependenciesPort } from "../../ports/binaryDiagnostics/ElfDependenciesPort.js";
@@ -26,13 +27,7 @@ import {
 const OPERATION = "inspect_elf_dependencies";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class ElfDependenciesService {
-  constructor(readonly provider: ElfDependenciesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class ElfDependenciesService extends BinaryDiagnosticService<ElfDependenciesPort> {
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -86,21 +81,13 @@ export class ElfDependenciesService {
   }
 }
 
-const rangesOf = (
-  report: ElfDependencies,
-): { offset: number; bytes: number }[] => {
-  const found: { offset: number; bytes: number }[] = [];
-  const add = (
-    range: { offset: number; bytes: number } | null | undefined,
-  ): void => {
-    if (range !== null && range !== undefined) found.push(range);
-  };
-  add(report.interpreter.location);
-  add(report.dynamic.location);
-  add(report.version_requirements.location);
-  add(report.version_definitions.location);
-  return found;
-};
+const rangesOf = (report: ElfDependencies) =>
+  [
+    report.interpreter.location,
+    report.dynamic.location,
+    report.version_requirements.location,
+    report.version_definitions.location,
+  ].filter((range) => range !== null && range !== undefined);
 
 const validReport = (
   report: ElfDependencies,

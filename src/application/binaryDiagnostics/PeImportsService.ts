@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeImportsPort } from "../../ports/binaryDiagnostics/PeImportsPort.js";
@@ -17,13 +18,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_pe_imports";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class PeImportsService {
-  constructor(readonly provider: PeImportsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class PeImportsService extends BinaryDiagnosticService<PeImportsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -36,7 +31,6 @@ export class PeImportsService {
         provider: this.provider,
         invalidOutputMessage:
           "PE import provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedPeEvidence(

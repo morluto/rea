@@ -1,8 +1,7 @@
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { projectPeBinaryFailure } from "./PeBinaryFailure.js";
 import {
-  closeArtifactResources,
-  type StableArtifactSnapshot,
-  readStableArtifact,
+  closeArtifactScope,
   assertArtifactReadActive,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -12,7 +11,6 @@ import {
   peOverlayFileLimit,
   type InspectPeOverlayInput,
 } from "../../domain/native/peOverlay.js";
-import { err, ok } from "../../domain/result.js";
 import { PE_OVERLAY_PROVIDER } from "../../domain/investigationProviders.js";
 import { parsePeOverlay } from "./PeOverlayParser.js";
 
@@ -24,35 +22,21 @@ export class PeOverlayProvider implements PeOverlayPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      PE_OVERLAY_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, PE_OVERLAY_PROVIDER, OPERATION);
   }
 
-  async inspect(input: InspectPeOverlayInput, options?: ExecutionOptions) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
+  inspect(input: InspectPeOverlayInput, options?: ExecutionOptions) {
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      (bytes, artifact) => {
         assertArtifactReadActive(options?.signal);
-        const report = parsePeOverlay(snapshot.bytes, {
-          path: input.path,
-          sha256: snapshot.sha256,
-          bytes: snapshot.bytes.length,
-        });
+        const report = parsePeOverlay(bytes, artifact);
         assertArtifactReadActive(options?.signal);
-        return ok(report);
-      });
-    } catch (cause) {
-      return err(
+        return report;
+      },
+      (cause, input, snapshot) =>
         projectPeBinaryFailure(
           cause,
           input,
@@ -65,7 +49,6 @@ export class PeOverlayProvider implements PeOverlayPort {
           },
           snapshot,
         ),
-      );
-    }
+    );
   }
 }

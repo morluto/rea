@@ -160,9 +160,6 @@ const cycloneDxSerialNumber = (evidenceDigest: string): string => {
 const FILE_NAME_UNKNOWN =
   "The parent does not record artifact.file_name; the source host's filename semantics are unknown. The CycloneDX file component retains the complete recorded artifact path as its name.";
 
-const presentSum = (sum: string | null): string | undefined =>
-  sum !== null && sum.length > 0 ? sum : undefined;
-
 const bomRefsFor = (
   purls: readonly (string | undefined)[],
   fallbackPrefix: string,
@@ -174,13 +171,6 @@ const bomRefsFor = (
     seen.set(key, count + 1);
     return count === 0 ? key : `${key}#${String(count)}`;
   });
-};
-
-/** First-seen bom-refs, including a recorded self-edge. */
-const uniqueRefs = (refs: readonly (string | undefined)[]): string[] => {
-  const selected = new Set<string>();
-  for (const ref of refs) if (ref !== undefined) selected.add(ref);
-  return [...selected];
 };
 
 /** An empty, `.` or `..` segment: empty, rooted, relative or trailing-slash paths. */
@@ -250,10 +240,9 @@ const goComponentProperties = (
   published: PublishedGoModule,
 ): CycloneDxProperty[] => {
   const properties: CycloneDxProperty[] = [];
-  const component = published.component;
-  const sum = presentSum(component.sum);
-  if (sum !== undefined) properties.push({ name: "rea:go:sum", value: sum });
-  const original = published.original;
+  const { component, original } = published;
+  if (component.sum)
+    properties.push({ name: "rea:go:sum", value: component.sum });
   if (original === null) return properties;
   if (published.originalPath === "qualified")
     properties.push({
@@ -265,9 +254,8 @@ const goComponentProperties = (
     { name: "rea:go:original-path", value: original.path },
     { name: "rea:go:original-version", value: original.version },
   );
-  const originalSum = presentSum(original.sum);
-  if (originalSum !== undefined)
-    properties.push({ name: "rea:go:original-sum", value: originalSum });
+  if (original.sum)
+    properties.push({ name: "rea:go:original-sum", value: original.sum });
   // The component name is the replacement path, except an empty path, which
   // cannot be a CycloneDX name. Keep the recorded path either way.
   if (published.componentPath === "path-only")
@@ -572,7 +560,7 @@ const projectGoCycloneDx = (
       : [
           {
             ref: mainRef,
-            dependsOn: uniqueRefs(refs.slice(1)),
+            dependsOn: refs.slice(1),
           },
         ];
   const sourceCoverage: SourceCoverage =
@@ -612,6 +600,11 @@ const rustPackageBytes = (pkg: RustPackage): number =>
     ? PACKAGE_URL_OCCURRENCES * packageUrlBytes("cargo", pkg.name, pkg.version)
     : 0);
 
+/** First-seen validated dependency indices, including a recorded self-edge. */
+const rustDependencyTargets = (pkg: RustPackage): number[] => [
+  ...new Set(pkg.dependencies),
+];
+
 const rustScope = (
   kind: RustPackage["kind"],
 ): "required" | "excluded" | undefined =>
@@ -622,15 +615,6 @@ const cratesIoPackageUrl = (pkg: RustPackage): string | undefined =>
   pkg.source === CRATES_IO_SOURCE
     ? cargoPackageUrl(pkg.name, pkg.version)
     : undefined;
-
-const rustIdentityUnknowns = (packages: readonly RustPackage[]): string[] =>
-  packages.flatMap((pkg) =>
-    pkg.source === CRATES_IO_SOURCE
-      ? []
-      : [
-          `Rust package ${pkg.name} ${pkg.version} from source ${pkg.source} has no Package URL because pkg:cargo names a crates.io package.`,
-        ],
-  );
 
 const projectRustCycloneDx = (
   parent: AnalysisViewParent,
@@ -648,36 +632,41 @@ const projectRustCycloneDx = (
   // Edges expand small indices into full refs, so a report inside its own limit
   // can describe a document far past V8's string limit. Count before expanding.
   const expandedBytes = documentBytesAtLeast(minimumBytes, packages, (pkg) =>
-    [...new Set(pkg.dependencies)].reduce(
-      (sum, target) => sum + (refs[target]?.length ?? 0),
+    rustDependencyTargets(pkg).reduce(
+      (sum, target) => sum + refs[target]!.length,
       0,
     ),
   );
   if (expandedBytes > CYCLONEDX_DOCUMENT_BYTE_LIMIT)
     return documentAllowanceExceeded(expandedBytes, "lower_bound");
-  const components = packages.map((pkg, index) =>
-    libraryComponent(
-      refs[index]!,
-      pkg.name,
-      pkg.version,
-      purls[index],
-      [
-        { name: "rea:cargo:source", value: pkg.source },
-        {
-          name: "rea:cargo:kind",
-          value: pkg.kind ?? "omitted",
-        },
-      ],
-      rustScope(pkg.kind),
-    ),
-  );
-  const dependencies =
-    packages.length === 0
-      ? undefined
-      : packages.map((pkg, index) => ({
-          ref: refs[index]!,
-          dependsOn: uniqueRefs(pkg.dependencies.map((target) => refs[target])),
-        }));
+  const components: CycloneDxDocument["components"] = [];
+  const dependencies: NonNullable<CycloneDxDocument["dependencies"]> = [];
+  const identityUnknowns: string[] = [];
+  for (const [index, pkg] of packages.entries()) {
+    const ref = refs[index]!;
+    const purl = purls[index];
+    if (purl === undefined)
+      identityUnknowns.push(
+        `Rust package ${pkg.name} ${pkg.version} from source ${pkg.source} has no Package URL because pkg:cargo names a crates.io package.`,
+      );
+    components.push(
+      libraryComponent(
+        ref,
+        pkg.name,
+        pkg.version,
+        purl,
+        [
+          { name: "rea:cargo:source", value: pkg.source },
+          { name: "rea:cargo:kind", value: pkg.kind ?? "omitted" },
+        ],
+        rustScope(pkg.kind),
+      ),
+    );
+    dependencies.push({
+      ref,
+      dependsOn: rustDependencyTargets(pkg).map((target) => refs[target]!),
+    });
+  }
   const metadata = report.auditable_metadata;
   const rootIndex = metadata?.root_package_index ?? null;
   const rootRef = rootIndex === null ? undefined : refs[rootIndex];
@@ -690,11 +679,11 @@ const projectRustCycloneDx = (
     metadata === null
       ? { aggregate: "unknown", records: "absent" }
       : { aggregate: "unknown", records: "present" },
-    [...reportedUnknowns.values, ...rustIdentityUnknowns(packages)],
+    [...reportedUnknowns.values, ...identityUnknowns],
     reportedUnknowns.required,
     [COMPOSITION_LIMITATION, RUST_KIND_LIMITATION],
     components,
-    dependencies,
+    dependencies.length === 0 ? undefined : dependencies,
     rootRef === undefined ? [] : [{ name: "rea:cargo:root", value: rootRef }],
     rootRef,
   );

@@ -128,8 +128,5 @@ export const rustDependencyParameterLimit = (
 ): AnalysisParameterLimit | undefined => {
   if (!Object.hasOwn(RUST_DEPENDENCY_BUDGETS, name)) return undefined;
   const budget = RUST_DEPENDENCY_BUDGETS[name as RustDependencyBudgetName];
-  return {
-    ...parameterBudgetLimit(name, budget, effectiveValue),
-    ...(typeof required === "number" ? { required_value: required } : {}),
-  };
+  return parameterBudgetLimit(name, budget, effectiveValue, required);
 };

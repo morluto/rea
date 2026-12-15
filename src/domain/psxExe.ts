@@ -1,3 +1,5 @@
+import { hexLiteral as hex } from "./hexLiteral.js";
+import { nulTerminatedPrintableAscii } from "./printableAscii.js";
 import type {
   PsxExeEntryMetadata,
   PsxExeMetadata,
@@ -47,8 +49,6 @@ const REGIONS: ReadonlyMap<
   ["Sony Computer Entertainment Inc. for Europe area", "europe"],
 ]);
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
-
 /** Whether the prefix starts with the eight magic bytes. */
 export const hasPsxExeMagic = (prefix: Uint8Array): boolean =>
   prefix.length >= PSX_EXE_MAGIC.length &&
@@ -86,16 +86,6 @@ export const psxExeRecognition = (
       reason: truncatedHeader(fileSize).message.replace(/\.$/u, ""),
     };
   return { state: "recognized" };
-};
-
-const regionMarker = (header: Uint8Array): string => {
-  let text = "";
-  for (let at = PSX_EXE_FIELD.regionMarker; at < PSX_EXE_HEADER_BYTES; at++) {
-    const byte = header[at] ?? 0;
-    if (byte === 0) break;
-    text += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : "?";
-  }
-  return text;
 };
 
 export interface PsxExeRegion {
@@ -169,7 +159,9 @@ export const parsePsxExe = (
     base: word(PSX_EXE_FIELD.stackBase),
     offset: word(PSX_EXE_FIELD.stackOffset),
   };
-  const marker = regionMarker(header);
+  const marker = nulTerminatedPrintableAscii(
+    header.subarray(PSX_EXE_FIELD.regionMarker, PSX_EXE_HEADER_BYTES),
+  );
   const region = REGIONS.get(marker) ?? null;
   const textLength = Math.min(text.size, available);
 

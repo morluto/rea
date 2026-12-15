@@ -2,7 +2,7 @@ import {
   completedStableArtifactObservation,
   type StableArtifactSnapshot,
   projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   readStableArtifact,
   withStableArtifactHandle,
   artifactFileCompletion,
@@ -16,6 +16,7 @@ import {
   appleIpsBudgetLimit,
   type AppleIpsBudget,
   type InspectAppleIpsInput,
+  type AppleIpsPartialObservation,
 } from "../../domain/native/appleIps.js";
 import type { AppleIpsPort } from "../../ports/binaryDiagnostics/AppleIpsPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -47,11 +48,7 @@ export class AppleIpsProvider implements AppleIpsPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      APPLE_IPS_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, APPLE_IPS_PROVIDER, OPERATION);
   }
 
   async inspect(input: InspectAppleIpsInput, options?: ExecutionOptions) {
@@ -163,7 +160,10 @@ export class AppleIpsProvider implements AppleIpsPort {
           input.join_path !== undefined &&
             activePath === input.join_path &&
             joinArtifact !== undefined
-            ? { ...completedReport, join_artifact: joinArtifact }
+            ? ({
+                ...completedReport,
+                join_artifact: joinArtifact,
+              } satisfies AppleIpsPartialObservation)
             : completedReport,
         );
       }

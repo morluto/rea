@@ -91,12 +91,13 @@ export async function verifyGhidraLargeResults({
       entry.address,
     );
 
-    // read_bytes admits at most MAX_READ_BYTES_LENGTH, sized so a complete
-    // read fits the minimum MCP response; the annotation and dossier probes
-    // below cover the oversized-delivery path.
+    // read_bytes admits at most MAX_READ_BYTES_LENGTH, and detail "complete"
+    // delivers the full read within the minimum MCP response; the annotation
+    // and dossier probes below cover the oversized-delivery path.
     const read = await call("read_bytes", {
       address: payload.address,
       length: MAX_READ_BYTES_LENGTH,
+      detail: "complete",
     });
     // Two annotation strings repeated in text and structured content must
     // exceed the receive budget even without obsolete Evidence envelopes.
@@ -205,6 +206,8 @@ export async function verifyGhidraLargeResults({
         payload.address,
         "--length",
         String(MAX_READ_BYTES_LENGTH),
+        "--detail",
+        "complete",
         "--provider",
         "ghidra",
         "--json",

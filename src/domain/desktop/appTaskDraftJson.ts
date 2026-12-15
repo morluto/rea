@@ -1,3 +1,4 @@
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   escapeJsonPointerToken,
   jsonPointerTokens,
@@ -107,9 +108,8 @@ export const generatedIdsInAdditions = (
   return found;
 };
 
-/** Count checks a JSON file's draft suggests, and count guards it offers. */
+/** Count checks a JSON file's draft suggests. */
 const MAX_COUNTS = 2;
-const MAX_COUNT_GUARDS = 1;
 /** Pointers a note lists. */
 const MAX_LISTED = 5;
 
@@ -147,9 +147,7 @@ export const ownNamesUnreadOtherwise = (
   );
   const read = new Set<string>();
   const reads = (pointer: string) => {
-    const parts = pointer.split("/");
-    for (let end = 1; end < parts.length; end += 1)
-      read.add(parts.slice(0, end).join("/"));
+    for (const prefix of slashPrefixes(pointer)) read.add(prefix);
   };
   const kept = checks.filter((check, index) => {
     if (records[index] !== undefined) return false;
@@ -269,7 +267,6 @@ export const jsonCounts = (
     // generation-cap: suggested count checks
     .slice(0, MAX_COUNTS);
   // Edits stop at the first guard, and each list is read once, however many records they touch.
-  const guards: Suggestion[] = [];
   const tried = new Set<string>();
   for (const pointer of change.changed) {
     const segments = pointer.split("/");
@@ -282,14 +279,11 @@ export const jsonCounts = (
       const arrays = namedArrays(list);
       if (arrays?.seed === undefined) continue;
       const seed = memberCount(arrays.seed);
-      if (seed > 1 && seed === memberCount(arrays.end)) {
-        guards.push(countOf(file, counted, seed));
-        break;
-      }
+      if (seed > 1 && seed === memberCount(arrays.end))
+        return { checks, guards: [countOf(file, counted, seed)] };
     }
-    if (guards.length === MAX_COUNT_GUARDS) break;
   }
-  return { checks, guards };
+  return { checks, guards: [] };
 };
 
 /** A record added whole that a pointer goes through: the innermost array holding a record on its way, the record's segment and place there, the path into it, and its like records, those of its kind (`kindOf`), at each end. */
@@ -478,12 +472,6 @@ export const recordGuards = (
   // generation-cap: suggested guards
   return guards.slice(0, MAX_GUARDS);
 };
-
-/** Pointers without a listed ancestor: a record removed whole is checked gone by its own pointer. */
-export const outermost = (pointers: readonly string[]): readonly string[] =>
-  pointers.filter(
-    (pointer) => !pointers.some((other) => pointer.startsWith(`${other}/`)),
-  );
 
 /** The checks that tell a file's ends apart: none the seed already passes, nor an absence the end fills, as a place by position another record took. */
 export const decisive = (

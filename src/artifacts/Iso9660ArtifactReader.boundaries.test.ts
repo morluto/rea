@@ -7,7 +7,11 @@ import {
   DEFAULT_ISO9660_READER_LIMITS,
   type Iso9660ReaderLimits,
 } from "../domain/artifactReaderLimits.js";
-import { buildIso9660Image } from "../domain/iso9660/iso9660.fixture.js";
+import {
+  bothEndian16,
+  bothEndian32,
+  buildIso9660Image,
+} from "../domain/iso9660/iso9660.fixture.js";
 import { artifactReaderLifecycleCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -57,16 +61,6 @@ const multiExtentImage = () =>
       { path: "file", bytes: Buffer.alloc(SECTOR + 1), extents: [SECTOR, 1] },
     ],
   });
-
-const bothEndian16 = (bytes: Buffer, at: number, value: number): void => {
-  bytes.writeUInt16LE(value, at);
-  bytes.writeUInt16BE(value, at + 2);
-};
-
-const bothEndian32 = (bytes: Buffer, at: number, value: number): void => {
-  bytes.writeUInt32LE(value, at);
-  bytes.writeUInt32BE(value, at + 4);
-};
 
 const rejectsAt = async (
   bytes: Buffer,

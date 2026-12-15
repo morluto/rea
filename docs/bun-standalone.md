@@ -39,6 +39,17 @@ section graph requires a complete Mach-O load command table. An absent
 trailer without a named section does not establish a Bun graph. Unknown enum values
 remain raw, with a null name.
 
+Bun 1.4.3 and later can write one linked bytecode payload for all modules
+(`flags` bit 13, `HAS_LINKED_BYTECODE_PAYLOAD`). Each module's bytecode pointer
+then runs from its cache entry to the end of that payload, so the pointers nest.
+When every bytecode pointer ends at the same offset, each `.bytecode` child ends
+where the next module's cache entry starts. The bytes from the first module's
+cache entry to the end of the payload are then inventoried, charged against
+`artifact_limits.expanded_bytes`, and extracted once. Each such child carries a
+limitation, because its entry refers to other bytes of the payload, and
+`bytecode_bytes` keeps Bun's declared length. Other shapes keep the declared
+ranges.
+
 Sourcemaps are stored Bun regions, not necessarily standalone JSON source maps.
 Extracted contents retain their original encoding. Use JavaScript analysis only on
 compatible source files; bytecode is retained as evidence, not decoded.

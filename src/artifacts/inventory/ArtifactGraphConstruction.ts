@@ -1,4 +1,7 @@
-import { appendToMapList } from "../../domain/appendToMapList.js";
+import {
+  appendToMapList,
+  groupByNonNullKey,
+} from "../../domain/appendToMapList.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import {
   isStandaloneArtifactFormat,
@@ -46,14 +49,10 @@ import {
 /** Index destination paths without mixing in declaration query names or choosing an owner. */
 export const indexDestinationOccurrencesByPath = (
   occurrences: readonly ArtifactOccurrence[],
-): ReadonlyMap<string, readonly ArtifactOccurrence[]> => {
-  const byPath = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    if (!hasDestinationPath(occurrence.entry_kind)) continue;
-    appendToMapList(byPath, occurrence.logical_path, occurrence);
-  }
-  return byPath;
-};
+): ReadonlyMap<string, readonly ArtifactOccurrence[]> =>
+  groupByNonNullKey(occurrences, (occurrence) =>
+    hasDestinationPath(occurrence.entry_kind) ? occurrence.logical_path : null,
+  );
 
 /**
  * Create an occurrence before its bytes are read. A container suffix is not a
@@ -541,10 +540,14 @@ export const classifyArtifactContent = (
   readonly format: ArtifactOccurrence["artifact_format"];
   readonly contentFormat: ArtifactNode["format"];
   readonly contentArchitecture: ArtifactNode["architecture"];
+  readonly malformedPe?: true | undefined;
 } => {
   const { prefix, asarHeader } = evidence;
-  const { format: contentFormat, architecture: contentArchitecture } =
-    classifyArtifactHeader(evidence, fileSize);
+  const {
+    format: contentFormat,
+    architecture: contentArchitecture,
+    malformedPe,
+  } = classifyArtifactHeader(evidence, fileSize);
   const byPath = classifyArtifactPath(path);
   let role: ReturnType<typeof classifyArtifactPath>;
   if (
@@ -568,7 +571,12 @@ export const classifyArtifactContent = (
       role = { kind: "container", format: "asar" };
     else role = artifactRoleForFormat(path, contentFormat);
   } else role = artifactRoleForFormat(path, contentFormat);
-  return { ...role, contentFormat, contentArchitecture };
+  return {
+    ...role,
+    contentFormat,
+    contentArchitecture,
+    ...(malformedPe === true ? { malformedPe: true } : {}),
+  };
 };
 
 const artifactRoleForFormat = (
@@ -612,7 +620,9 @@ export const classifyArtifactBytes = (
 export const classifyArtifactHeader = (
   evidence: ArtifactClassificationEvidence,
   fileSize: number,
-): Pick<ArtifactNode, "format" | "architecture"> => {
+): Pick<ArtifactNode, "format" | "architecture"> & {
+  readonly malformedPe?: true | undefined;
+} => {
   const {
     prefix,
     suffix,
@@ -672,16 +682,20 @@ export const classifyArtifactHeader = (
             : undefined;
         const record =
           (observed?.length ?? 0) > (inline?.length ?? 0) ? observed : inline;
-        if (record !== undefined && parsePeRecordStructure(record).ok) {
-          // Target admission's parser owns the machine and optional-header
-          // agreement; a structure it refuses keeps an unknown architecture.
-          const facts = parsePeRecordFacts(record, undefined);
+        const structure =
+          record === undefined ? undefined : parsePeRecordStructure(record);
+        if (structure?.ok) {
+          // Target admission owns machine and optional-header agreement.
+          const facts = parsePeRecordFacts(structure.value, undefined);
           return {
             format: "pe",
             architecture: facts.ok ? facts.value.metadata.architecture : null,
           };
         }
+        return { format: "unknown", architecture: null, malformedPe: true };
       }
+      if (windowsHeader.signature === "PE")
+        return { format: "unknown", architecture: null, malformedPe: true };
       return only("unknown");
     }
     if (mzEvidence.dos.ok) return only("dos-mz");

@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { BinaryHardeningPort } from "../../ports/binaryDiagnostics/BinaryHardeningPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -17,13 +18,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 const OPERATION = "inspect_binary_hardening";
 
 /** Shared caller validation, output parsing, and Evidence provenance. */
-export class BinaryHardeningService {
-  constructor(readonly provider: BinaryHardeningPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class BinaryHardeningService extends BinaryDiagnosticService<BinaryHardeningPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -36,7 +31,6 @@ export class BinaryHardeningService {
         provider: this.provider,
         invalidOutputMessage:
           "Binary hardening provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           // Several slices have no single family; each image keeps its own.

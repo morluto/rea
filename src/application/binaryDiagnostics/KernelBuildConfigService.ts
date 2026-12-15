@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { KernelBuildConfigPort } from "../../ports/binaryDiagnostics/KernelBuildConfigPort.js";
@@ -21,13 +22,7 @@ const OPERATION = "inspect_kernel_build_config";
 const MARKER_BYTES = KERNEL_BUILD_CONFIG_MARKER_BYTES;
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class KernelBuildConfigService {
-  constructor(readonly provider: KernelBuildConfigPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class KernelBuildConfigService extends BinaryDiagnosticService<KernelBuildConfigPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -41,7 +36,6 @@ export class KernelBuildConfigService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "Kernel build config provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(

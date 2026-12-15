@@ -2,7 +2,13 @@ import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.
 import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticIntrinsicInstances.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
-import { javascriptBootstrapAt } from "./javascriptBootstrap.js";
+import {
+  javascriptBootstrapAt,
+  runsAtBootstrapStartup,
+  type WebpackLoaderMemberWrites,
+  type WebpackStartupLoader,
+} from "./javascriptBootstrap.js";
+import { webpackLoaderMemberWrites } from "./javascriptBundledRequireOrigin.js";
 import {
   identifierBindingId,
   type JavaScriptSemanticAnalysisState,
@@ -17,6 +23,7 @@ import {
   collectJavaScriptExports,
   fingerprintJavaScriptAst,
 } from "./javascriptAstFingerprint.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { addFindingOnce } from "./javascriptStaticAnalysisFindings.js";
 import {
@@ -149,11 +156,17 @@ export const inspectBundlerBootstrap = (
   );
   const entries: string[] = [];
   let unknownEntries = 0;
+  let writes: WebpackLoaderMemberWrites | undefined;
+  const loader: WebpackStartupLoader = {
+    bindingIds: new Set([bootstrap.loaderBindingId]),
+    selectingWrites: () =>
+      (writes ??= webpackLoaderMemberWrites(loader.bindingIds, bindings)),
+  };
   traverseJavaScriptAst(bootstrap.body, {
     enter: (node, _parent, ancestors) => {
       if (
         !t.isCallExpression(node) ||
-        ancestors().some((node) => t.isFunction(node)) ||
+        !runsAtBootstrapStartup(ancestors(), loader, bindings) ||
         !t.isIdentifier(node.callee) ||
         identifierBindingId(bindings, node.callee) !== bootstrap.loaderBindingId
       )
@@ -284,10 +297,11 @@ const recoverBundlerModule = (
       : (identifierBindingId(bindings, loader) ?? null);
   if (requireBindingId !== null)
     accumulator.factoryRequireBindingIds.add(requireBindingId);
-  const asyncChunks = collectBundlerAsyncChunkKeys(
+  const asyncChunks = collectBundlerCallArgumentValues(
     factory,
     requireBindingId,
     bindings,
+    "e",
     roles.unusedDefaults,
   );
   if (typeof factory.start === "number" && typeof factory.end === "number") {
@@ -382,22 +396,6 @@ const runtimeMetadata = (
   };
 };
 
-const collectBundlerAsyncChunkKeys = (
-  factory: BundlerFunction,
-  requireBindingId: string | null,
-  bindings: JavaScriptSemanticAnalysisState,
-  unusedDefaults: ReadonlySet<t.Node>,
-): StaticValues =>
-  requireBindingId === null
-    ? { values: [], unknown: 0 }
-    : collectBundlerCallArgumentValues(
-        factory,
-        requireBindingId,
-        bindings,
-        "e",
-        unusedDefaults,
-      );
-
 const collectBundlerCallArgumentValues = (
   factory: BundlerFunction,
   bindingId: string | null,
@@ -441,13 +439,13 @@ const isBundlerFunction = (
   t.isArrowFunctionExpression(node) ||
   t.isObjectMethod(node);
 
-const uniqueValues = (values: readonly string[], unknown = 0): StaticValues => {
-  const unique = [...new Set(values)].sort(compareUnicodeCodePoints);
-  return {
-    values: unique,
-    unknown,
-  };
-};
+const uniqueValues = (
+  values: readonly string[],
+  unknown = 0,
+): StaticValues => ({
+  values: uniqueSorted(values),
+  unknown,
+});
 
 /** Complete factory exports once the shared alias-aware write index is ready. */
 export const finishBundlerExports = (

@@ -23,6 +23,7 @@ import {
   type EvidenceSubjectTarget,
 } from "../../domain/evidence.js";
 import { readEvidence } from "../../domain/evidenceValidation.js";
+import type { EvidenceInputPath } from "../../domain/evidenceInputContract.js";
 import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import {
   type AnalysisInputIssue,
@@ -40,6 +41,26 @@ import type { JavaScriptApplicationGraph } from "../../domain/javascript/javascr
 import type { JavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticGraph.js";
 import { javascriptRuntimeReconciliationResultSchema } from "../../domain/javascript/javascriptRuntimeReconciliationSchemas.js";
 import { managedApplicationGraphResultSchema } from "../../domain/managed/managedApplicationGraph.js";
+
+const STATIC_APPLICATION_PRODUCERS = [
+  "analyze_javascript_application",
+] as const;
+
+/** A static application summary can stand for the graph in these fields. */
+export const applicationGraphSummaryProducers = (
+  path: EvidenceInputPath,
+): readonly string[] | undefined => {
+  const [field, index, member] = path;
+  const graphInput =
+    path.length === 1 &&
+    (field === "application" || field === "left" || field === "right");
+  const staticLayer =
+    path.length === 3 &&
+    field === "static_layers" &&
+    typeof index === "number" &&
+    member === "analysis";
+  return graphInput || staticLayer ? STATIC_APPLICATION_PRODUCERS : undefined;
+};
 
 /** Supported immutable source for an application-level graph workflow. */
 export interface ApplicationGraphEvidenceSource {

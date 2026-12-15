@@ -9,7 +9,10 @@ import {
   namedUnit,
 } from "../../../src/native/dwarf/DwarfUnits.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const dwarfUnitsContract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -19,13 +22,7 @@ const dwarfUnitsContract = contractNamed(
 fileInspectionTest(
   "advertises inspect_dwarf_units and reads a compile unit",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_dwarf_units",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_dwarf_units");
     const root = await createTestTempDirectory("rea-dwarf-units-mcp-");
     const path = join(root, "program");
     const unit = namedUnit({ name: "main.c" });
