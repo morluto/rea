@@ -14,6 +14,7 @@ import {
   producerLimitControl,
   resolveProducerLimits,
 } from "../domain/producerResourceLimits.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { TSHARK_PROVIDER_IDENTITY } from "./TsharkProviderIdentity.js";
 import {
   producerOutputBytesLimit,
@@ -74,10 +75,7 @@ import {
 } from "../domain/captures/packetCapture.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
-import {
-  runOwnedCommand,
-  OwnedCommandFailure,
-} from "../process/OwnedCommand.js";
+import { runOwnedCommand } from "../process/OwnedCommand.js";
 import { classifyProviderOutcome } from "../process/classifyProviderOutcome.js";
 import { providerOutcomeOf } from "../process/ProviderOutcome.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
@@ -89,7 +87,10 @@ import {
   parseWiresharkVersion,
   selectWiresharkTool,
 } from "../pcap/PcapConfiguration.js";
-import { prepareLinuxLimiter } from "../process/LinuxLimiterAdmission.js";
+import {
+  prepareLinuxLimiter,
+  PRLIMIT_COMMAND_ENV,
+} from "../process/LinuxLimiterAdmission.js";
 
 const OPERATION = "inspect_packet_capture";
 /** Fixed budgets for each limiter probe (`--version`, `--help`). */
@@ -591,7 +592,8 @@ export class TsharkCaptureProvider implements PacketCapturePort {
 
   /** Keep a failed probe's own output and reason; its budgets are fixed. */
   #limiterProbeFailure(cause: unknown, operation: string): unknown {
-    if (!(cause instanceof OwnedCommandFailure)) return cause;
+    const outcome = providerOutcomeOf(cause);
+    if (outcome === undefined) return cause;
     const context = this.#resources.commandContext(
       {
         selected: LIMITER_PROBE_LIMITS,
@@ -605,12 +607,20 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       undefined,
       operation,
     );
-    return classifyProviderOutcome(providerOutcomeOf(cause), {
+    return classifyProviderOutcome(outcome, {
       ...context,
       timeout: { ms: LIMITER_PROBE_LIMITS.command_timeout_ms },
       outputLimit: {
         limits: { output_bytes: LIMITER_PROBE_LIMITS.output_bytes },
-        recovery: { retryable: false },
+        recovery: fixedAllowanceOptions(
+          "The Linux resource-limiter probe output allowance",
+          "capture",
+          {
+            limit: LIMITER_PROBE_LIMITS.output_bytes,
+            unit: "bytes",
+            narrowing: `Set ${PRLIMIT_COMMAND_ENV} to a util-linux prlimit whose version and help output fit the allowance.`,
+          },
+        ),
       },
     });
   }

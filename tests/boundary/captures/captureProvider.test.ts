@@ -136,6 +136,8 @@ else { if(readFileSync('capture', 'utf8') !== 'recording bytes') throw Error('wr
       // Limiter probes run without the prlimit `--` terminator.
       const probe = !input.arguments.includes("--");
       if (probe) probeEnvironments.push(input.hostEnvironment);
+      if (mode === "probe-launch-capacity" && probe)
+        throw spawnFailure("EAGAIN", input.command);
       const producer = !probe && !input.arguments.includes("--version");
       if (mode === "launch-failure" && producer)
         throw spawnFailure("E2BIG", input.command);
@@ -859,10 +861,31 @@ it("refuses limiter help output that is not valid UTF-8", async () => {
   expect(result.error.capturedOutput?.stdout).toContain("--core");
 });
 
+it("preserves host capacity failures while starting a limiter probe", async () => {
+  const f = await fixture("probe-launch-capacity");
+  const result = await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
+  if (result.ok) throw new Error("Expected launcher capacity failure");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    resource: "capacity",
+    diagnostics: { boundary: "host-capacity" },
+    retryable: true,
+  });
+  expect(f.calls()).toBe(1);
+});
+
 it("reports the failed help probe's own output", async () => {
   const f = await fixture("probe-help-overflow");
   const result = await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
   if (result.ok) throw new Error("Expected limiter probe failure");
+  expect(result.error).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    fixedAllowance: { limit: 64 * 1024, unit: "bytes" },
+    retryable: false,
+  });
+  expect(analysisErrorRemediationAction(result.error)).toContain(
+    "REA_TSHARK_PRLIMIT_COMMAND",
+  );
   expect(result.error.capturedOutput?.stdout).toMatch(/^h+$/u);
   expect(result.error.capturedOutput?.stdout).not.toContain("util-linux");
 });
