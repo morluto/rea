@@ -807,6 +807,13 @@ Trivial helper assertions need no replacement. Remove abandoned production
 scaffolding only after checking runtime and verifier consumers, including
 compiled imports.
 
+For workflow tests, assert behavior across jobs, workflows, or scripts. For
+example, check that every declared CI lane contributes to the required result.
+Do not pin runner labels, timeouts, package order, or literal commands unless
+the value is itself part of the contract. When a script consumes a workflow
+input, test which inputs the script accepts or rejects rather than copying the
+workflow text. Use the workflow validation lane for YAML syntax.
+
 Assert error codes, structured limit facts, source provenance, and observed
 recovery behavior instead of freezing explanatory sentences or banning obsolete
 phrases. Keep exact checks for protocol values, setting and parameter names,
