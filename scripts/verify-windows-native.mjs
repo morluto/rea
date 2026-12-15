@@ -7,6 +7,7 @@ import { once } from "node:events";
 import {
   access,
   copyFile,
+  lstat,
   mkdir,
   readFile,
   rename,
@@ -252,6 +253,37 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       abiVersion: 1,
     });
     report.controls.renamedHostNodeApi = true;
+    const { supportedClients } = await import(
+      pathToFileURL(join(packageRoot, "dist/application/SupportedClients.js"))
+    );
+    const { configureClientConfiguration } = await import(
+      pathToFileURL(
+        join(packageRoot, "dist/application/SetupClientConfiguration.js"),
+      )
+    );
+    const configHome = join(workspace, "linked-config-home");
+    const [client] = supportedClients(configHome, "win32", {}, {}, "cursor");
+    assert(client);
+    const targetConfig = join(configHome, "settings.json");
+    const originalConfig = '{ "theme": "keep" }';
+    await mkdir(dirname(client.configPath), { recursive: true });
+    await writeFile(targetConfig, originalConfig);
+    await symlink(targetConfig, client.configPath, "file");
+    const configured = await configureClientConfiguration(client, {}, [
+      process.execPath,
+      join(packageRoot, "scripts/rea.mjs"),
+      "mcp",
+    ]);
+    assert.equal(configured.status, "configured", JSON.stringify(configured));
+    assert((await lstat(client.configPath)).isSymbolicLink());
+    const updatedConfig = JSON.parse(await readFile(targetConfig, "utf8"));
+    assert.equal(updatedConfig.theme, "keep");
+    assert(updatedConfig.mcpServers?.rea);
+    assert.equal(
+      await readFile(client.configPath + ".rea.backup", "utf8"),
+      originalConfig,
+    );
+    report.controls.ownedClientConfigSymlink = true;
     const sourceDirectory = join(workspace, "source");
     await mkdir(sourceDirectory);
     const source = join(sourceDirectory, "target.bin");
