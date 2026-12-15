@@ -510,6 +510,9 @@ it("cancels a response body that arrives after its fetch host aborts synchronous
 
 it("retains cleanup when a response arrives after fetch cancellation", async () => {
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = new Error("caller cancelled during fetch");
   const fetching = phaseGate<void, Response>();
   const [body, sibling] = new ReadableStream<Uint8Array>({
