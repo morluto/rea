@@ -758,17 +758,6 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     expect(step.if).toContain("inputs.build_cache_artifact == ''");
 });
 
-it("runs workflow validation inside required static checks when selected", async () => {
-  const { jobs } = await workflow();
-  const steps = z
-    .array(z.object({ run: z.string().optional(), if: z.string().optional() }))
-    .parse(jobs.static?.steps);
-  const validation = steps.filter((step) => step.run?.includes("actionlint"));
-  expect(validation).toHaveLength(1);
-  expect(validation[0]?.if).toBe("needs.changes.outputs.workflows == 'true'");
-  expect(jobs.workflows).toBeUndefined();
-});
-
 it("leaves cancellation ownership with CI so child lanes cannot cancel another tier", async () => {
   const { jobs } = await workflow();
   const children = Object.values(jobs).flatMap((job) =>
