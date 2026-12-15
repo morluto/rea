@@ -9,7 +9,6 @@ import {
 import {
   hasElfMagic,
   BinaryFormatFailure,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
@@ -165,8 +164,12 @@ const nativeInitializersFailure = (
       path: input.path,
       description: "image",
       recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, input.path);
+        const structure = nativeStructureConstraint(
+          OPERATION,
+          failure,
+          input.path,
+        );
+        if (structure !== undefined) return structure;
         if (
           origin === "owned-or-classified" &&
           failure instanceof ArtifactReaderFailure &&

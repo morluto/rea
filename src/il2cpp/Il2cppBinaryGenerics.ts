@@ -1,9 +1,9 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import type { Il2cppGenericMethodInstance } from "../domain/il2cpp/il2cppMetadata.js";
 import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
 import {
   hasPointerArrayCoverage,
-  hexAddress as hex,
   isExecutable,
   readPointer,
   readSlot,
@@ -260,6 +260,7 @@ export function* linkGenericMethodsSteps(
     facts,
     version,
     options.beforeText,
+    options.maxNativeTypeTextBytes,
   );
   // Arguments must fill the container their owner declares; a damaged spec
   // would otherwise name an instance that cannot exist. A null instance is

@@ -1,6 +1,9 @@
 import { parseMzHeaderEvidence } from "../domain/dosMz.js";
 import { describe, expect, it } from "vitest";
-import { dosMzWithHeaderPadding } from "../domain/binaryTarget.fixture.js";
+import {
+  dosMz,
+  dosMzWithHeaderPadding,
+} from "../domain/binaryTarget.fixture.js";
 import { createHash } from "node:crypto";
 import {
   compareDosFixture,
@@ -65,6 +68,27 @@ it("accepts DOS header padding after a complete relocation table", () => {
         relocationTableOffset: 28,
       },
       loadSegment: 0x1000,
+    },
+  });
+});
+
+it("addresses wrapped DOS header segments at the loaded module", () => {
+  const bytes = dosMz();
+  bytes.writeUInt16LE(0x0100, 20);
+  bytes.writeUInt16LE(0xfff0, 22);
+  bytes.writeUInt16LE(1, 6);
+  bytes.writeUInt16LE(0x0102, 28);
+  bytes.writeUInt16LE(0xfff0, 30);
+  // Loaded at segment 0x1000, the module starts at linear 0x10000.
+  expect(
+    prepareGhidraDosLoadImage(bytes, parseMzHeaderEvidence(bytes)),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      loadSegment: 0x1000,
+      expectedRelocations: [
+        { address: "0x10002", segment: 0x0ff0, offset: 0x0102 },
+      ],
     },
   });
 });

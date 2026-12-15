@@ -209,6 +209,34 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
   ]);
 });
 
+it("reports partial coverage when non-zero bytes follow the data tar end marker", async () => {
+  const visible = tarMember({ name: "./usr/bin/visible", content: "x" });
+  const hidden = tarMember({ name: "./usr/bin/hidden", content: "y" });
+  const report = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024), hidden, Buffer.alloc(1024)]),
+  );
+  expect(report.data_entries.map((entry) => entry.path)).toEqual([
+    "usr/bin/visible",
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  const trailing = [...hidden].filter((byte) => byte !== 0).length;
+  expect(report.limitations).toContain(
+    `${String(trailing)} non-zero byte(s) follow the tar end-of-archive marker in data.tar.gz; they were not inventoried.`,
+  );
+
+  const secondBlock = Buffer.alloc(512);
+  secondBlock[0] = 1;
+  const nonzeroSecond = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(512), secondBlock]),
+  );
+  expect(nonzeroSecond.coverage.status).toBe("partial");
+
+  const padded = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024 + 5120)]),
+  );
+  expect(padded.coverage.status).toBe("complete");
+});
+
 it.each(["gzip", "zstd", "xz", "none"] as const)(
   "decodes %s control and data members",
   async (compression) => {
@@ -456,15 +484,30 @@ it("aligns BSD extended-name members by their stored size", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
-it("keeps parsed control when the data tar checksum fails", async () => {
+it("keeps the control report and its trailing-byte limitation when the data tar checksum fails", async () => {
+  const controlTar = tarArchive([
+    { name: "./control", content: DEFAULT_CONTROL_TEXT },
+  ]);
   const error = await expectFailure(
-    () => parse(debPackageFixture({ corruptDataChecksum: true })),
+    () =>
+      parse(
+        debPackageFixture({
+          controlMemberBytes: gzipSync(
+            Buffer.concat([controlTar, Buffer.from([1, 0, 2])]),
+          ),
+          corruptDataChecksum: true,
+        }),
+      ),
     DebPackageFormatFailure,
   );
   expect(error.kind).toBe("malformed");
   expect(error.message).toMatch(/checksum/u);
   expect(error.partial?.control?.package).toBe("hello");
   expect(error.partial?.data_entries).toEqual([]);
+  expect(error.partial?.coverage.status).toBe("partial");
+  expect(error.partial?.limitations).toContain(
+    "2 non-zero byte(s) follow the tar end-of-archive marker in control.tar.gz; they were not inventoried.",
+  );
 });
 
 it("keeps inventoried data entries when the selected count is exceeded", async () => {
@@ -1089,6 +1132,29 @@ it.for([
   expect(error.kind).toBe("truncated");
 });
 
+it.each(["x", "L", "K"])(
+  "preserves prior data when a %s header has no following member",
+  async (type) => {
+    const bytes = tarArchive([
+      { name: "prior", content: "ok" },
+      {
+        name: "extension",
+        type,
+        content: type === "x" ? paxRecord("comment", "value") : "missing\0",
+      },
+    ]);
+    const error = await expectFailure(
+      () => parseDataTar(bytes),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("malformed");
+    expect(error.partial?.control?.package).toBe("hello");
+    expect(error.partial?.data_entries.map(({ path }) => path)).toEqual([
+      "prior",
+    ]);
+  },
+);
+
 it("reads an entry whose PAX size record overrides its header size", async () => {
   const control = Buffer.from(DEFAULT_CONTROL_TEXT, "utf8");
   const block = Buffer.alloc(Math.ceil(control.length / 512) * 512);
@@ -1368,7 +1434,7 @@ it("reports an XZ member above the LZMA2 dictionary allowance as an allowance, n
   );
 });
 
-it("resolves inherited global PAX size before member framing while preserving local overrides", async () => {
+it("resolves inherited, overridden and locally cleared PAX sizes before member framing", async () => {
   const globalPayload = Buffer.from("global-body!");
   const globalBlock = Buffer.alloc(512);
   globalBlock.set(globalPayload);
@@ -1390,7 +1456,15 @@ it("resolves inherited global PAX size before member framing while preserving lo
     }),
     tarMember({ name: "./usr/share/local-override" }),
     localBlock,
-    // Clear global PAX size so the third member uses its own ustar header size.
+    // A local deletion uses the ustar size for this member only.
+    tarMember({
+      name: "./PaxHeaders/local-deletion",
+      type: "x",
+      content: paxRecord("size", ""),
+    }),
+    tarMember({ name: "./usr/share/local-deletion", content: "abcde" }),
+    tarMember({ name: "./usr/share/inherited-again" }),
+    globalBlock,
     tarMember(globalPaxHeader(paxRecord("size", ""))),
     tarMember({ name: "./usr/share/header-sized", content: "abc" }),
     Buffer.alloc(1024),
@@ -1400,6 +1474,8 @@ it("resolves inherited global PAX size before member framing while preserving lo
   expect(report.data_entries.map((entry) => [entry.path, entry.size])).toEqual([
     ["usr/share/inherited", globalPayload.length],
     ["usr/share/local-override", localPayload.length],
+    ["usr/share/local-deletion", 5],
+    ["usr/share/inherited-again", globalPayload.length],
     ["usr/share/header-sized", 3],
   ]);
 });

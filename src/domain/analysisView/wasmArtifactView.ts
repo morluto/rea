@@ -19,8 +19,8 @@ import {
   type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  analysisTextPage,
   analysisTextPageItemSchema,
+  byteBoundedTextItemView,
 } from "./analysisViewText.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 
@@ -148,8 +148,11 @@ export const projectWasmArtifactView = createReportProjector(
       view.facet === "details"
     ) {
       const text = view.facet === "wat" ? report.wat.text : report[view.facet];
-      const page = analysisTextPage(text, view.offset, view.limit, view.facet);
-      return page.ok ? result(page.value.item, page.value.coverage) : page;
+      return byteBoundedTextItemView(
+        text,
+        { kind: "wasm" as const, view, ...shared },
+        view.facet,
+      );
     }
     const rows = report[view.facet];
     type Row = (typeof rows)[number];
