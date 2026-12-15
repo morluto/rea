@@ -18708,6 +18708,21 @@ msgctxt "runtime"
 msgid "On this page"
 msgstr ""
 
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "Buscar en las guías"
+
+#: website/public/assets/guide-search.js:62
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "No se encontraron guías"
+
+#: website/public/assets/guide-search.js:66
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "La búsqueda en las guías no está disponible"
+
 #, python-brace-format
 #~ msgctxt "page:index.html"
 #~ msgid "{ph0}{ph1}we've been working on {ph2}{ph3} {ph4}learn more{ph5}{ph6}"

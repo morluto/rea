@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 from zipfile import ZipFile
 
 from bs4 import BeautifulSoup
@@ -71,9 +71,34 @@ def prepare_discovery(root, site):
     print("Prepared agent skill archive, discovery index, AI Catalog and ARD manifest.")
 
 
+def index_guide(site, path, soup, main, indexes):
+    """Return the index URL relative to this guide, including on project Pages."""
+    parts = path.parent.relative_to(site).parts
+    language = soup.html.get("lang", "en") if soup.html else "en"
+    edition = site
+    if parts and language != "en" and parts[0] == language:
+        edition /= language
+        parts = parts[1:]
+    if not parts or parts[0] not in {"guides", "get-started", "first-investigation", "faq"}:
+        return ""
+    title = main.find("h1")
+    if not title:
+        return ""
+    route = "/".join(quote(part, safe="") for part in parts) + "/"
+    sections = [
+        [heading.get_text(" ", strip=True), quote(heading.parent["id"], safe="")]
+        for heading in main.select("section[id] > h2") if heading.parent["id"]
+    ]
+    indexes.setdefault(edition, []).append({
+        "title": title.get_text(" ", strip=True), "path": route, "sections": sections,
+    })
+    return "../" * len(parts) + "guide-search.json"
+
+
 def prepare_markdown(site):
     """Convert rendered reading pages, keeping code and resolving resource URLs."""
     converter = MarkdownConverter(heading_style="ATX", bullets="-", escape_underscores=False)
+    indexes = {}
     count = 0
     for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
         soup = BeautifulSoup(source, "html.parser")
@@ -84,6 +109,7 @@ def prepare_markdown(site):
         for node in main.select('script, style, nav, button, svg, .home-page-nav, [aria-hidden="true"]'):
             if node.parent is not None:
                 node.decompose()
+        index = index_guide(site, path, soup, main, indexes)
         # These spans are separate lines in the shared flow component's CSS.
         for node in main.select("span.flow-label, span.flow-node, span.flow-note"):
             node.name = "div"
@@ -103,6 +129,10 @@ def prepare_markdown(site):
             f'<link rel="ai-catalog" type="application/ai-catalog+json" href="{SITE_ORIGIN}/.well-known/ai-catalog.json" />\n'
             f'<link rel="related" type="application/json" title="Agent skills index" href="{SITE_ORIGIN}/.well-known/agent-skills/index.json" />\n'
         )
+        if index:
+            links += f'<meta name="guide-search" content="{index}" />\n'
         path.write_text(source.replace("</head>", links + "</head>", 1), encoding="utf-8")
         count += 1
+    for edition, guides in indexes.items():
+        write_json(edition / "guide-search.json", guides)
     print(f"Prepared Markdown for {count} reading pages.")

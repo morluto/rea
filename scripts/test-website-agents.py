@@ -80,6 +80,30 @@ class AgentPublishingChecks(unittest.TestCase):
                 prepare_discovery(root, site)
             self.assertFalse((site / ".well-known").exists())
 
+    def test_guide_index_uses_only_published_headings_in_each_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for route, lang, title in [
+                ("guides/a", "en", "First"), ("get-started", "en", "Second"),
+                ("de/guides/a", "de", "Lesen"), ("de/guides/b", "de", "Fallback"),
+                ("blog", "en", "Blog"),
+            ]:
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True)
+                policy = '<meta name="robots" content="noindex">' if title == "Fallback" else ""
+                page.write_text(f'<html lang="{lang}"><head>{policy}</head><main><h1>{title}</h1>'
+                                '<section id="a/b"><h2>&lt;Test&gt;<button>Copy</button></h2></section>'
+                                '<section><h2>Unlinked</h2></section></main></html>')
+            prepare_markdown(site)
+            guides = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual([guide["title"] for guide in guides], ["Second", "First"])
+            self.assertEqual([guide["path"] for guide in guides], ["get-started/", "guides/a/"])
+            self.assertEqual(json.loads((site / "de/guide-search.json").read_text()), [
+                {"title": "Lesen", "path": "guides/a/", "sections": [["<Test>", "a%2Fb"]]},
+            ])
+            self.assertIn('content="../../guide-search.json"', (site / "de/guides/a/index.html").read_text())
+            self.assertNotIn("guide-search", (site / "blog/index.html").read_text())
+
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

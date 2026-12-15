@@ -18242,6 +18242,21 @@ msgctxt "runtime"
 msgid "On this page"
 msgstr ""
 
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "ค้นหาคู่มือ"
+
+#: website/public/assets/guide-search.js:62
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "ไม่พบคู่มือที่ตรงกัน"
+
+#: website/public/assets/guide-search.js:66
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "ไม่สามารถค้นหาคู่มือได้"
+
 #, python-brace-format
 #~ msgctxt "page:index.html"
 #~ msgid "{ph0}{ph1}we've been working on {ph2}{ph3} {ph4}learn more{ph5}{ph6}"
