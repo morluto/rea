@@ -16,6 +16,10 @@ const BROWSER_COMPOSITION = {
   name: "browser-composition",
   path: "/dist/composition/browserObservation.js",
 };
+const BUNDLED_BROWSER_COMPOSITION = {
+  ...BROWSER_COMPOSITION,
+  bundledSource: true,
+};
 // Dependencies and composition modules used by one command family; startup
 // must not resolve them just to register the complete command catalog.
 const DEFERRED_IMPORTS = [
@@ -366,6 +370,10 @@ describe("CLI startup imports", () => {
         symbol: /export \{[^}]*\badmitOneShotOperation\b/u,
         bundledSource: true,
       },
+      {
+        ...BUNDLED_BROWSER_COMPOSITION,
+        symbol: /export \{[^}]*\bcreateBrowserObservationProvider\b/u,
+      },
     ];
     const entries = controls.map(({ symbol }) => {
       const chunk = chunks.find(({ source }) => symbol.test(source));
@@ -433,7 +441,7 @@ describe("CLI startup imports", () => {
 
 describe("CLI one-shot command imports", () => {
   it("keeps the live browser out of offline comparison and observation discovery", async () => {
-    const imports = [{ ...BROWSER_COMPOSITION, bundledSource: true }];
+    const imports = [BUNDLED_BROWSER_COMPOSITION];
     for (const name of ["compare-web-screenshots", "inspect-web-page"])
       await expect(
         resolvedPackages(
