@@ -67,6 +67,8 @@ const GHIDRA_PROJECT_COVERAGE_INPUTS = [
   "tests/conformance/ghidra/selected-project-coverage.c",
   "tests/conformance/ghidra/ReaSelectedProjectSeeds.java",
 ];
+const PROVIDER_VERIFICATION_PREPARE_ACTION =
+  ".github/actions/prepare-provider-verification/action.{yml,yaml}";
 const UBUNTU_ARCHIVE_ACTION =
   ".github/actions/ubuntu-archive/action.{yml,yaml}";
 
@@ -586,6 +588,7 @@ const PATH_SCOPES = {
   ],
   binary_layout: [
     ".github/workflows/real-binary-layout.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     UBUNTU_ARCHIVE_ACTION,
     ".github/actions/host-apt-packages/action.{yml,yaml}",
     "bridge/pwntools/**",
@@ -644,6 +647,7 @@ const PATH_SCOPES = {
   ],
   apk_signature: [
     ".github/workflows/real-apk-signature.yml",
+    PROVIDER_VERIFICATION_PREPARE_ACTION,
     "src/domain/apkSignature/**",
     "src/apkSignature/**",
     "src/application/apkSignature/**",
