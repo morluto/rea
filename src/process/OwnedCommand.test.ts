@@ -598,3 +598,19 @@ it("packs fragmented stdout without exposing spare capacity", () => {
   snapshot.fill(0);
   expect(output.bytes.equals(Buffer.concat([expected, tail]))).toBe(true);
 });
+
+it("retains no buffers for empty writes before binary output", () => {
+  const output = new OwnedCommandStdoutBytes();
+  const empty = Buffer.alloc(0);
+  for (let index = 0; index < 32; index++) output.write(empty);
+  const concat = vi.spyOn(Buffer, "concat");
+  try {
+    expect(output.bytes.length).toBe(0);
+    expect(concat.mock.calls[0]![0]).toHaveLength(0);
+  } finally {
+    concat.mockRestore();
+  }
+  const payload = Buffer.from([0, 255, 42]);
+  output.end(payload);
+  expect(output.bytes.equals(payload)).toBe(true);
+});
