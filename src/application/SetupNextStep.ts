@@ -52,7 +52,10 @@ export const changedSetupClients = (
     .filter(([, client]) => client.status === "configured")
     .map(([id]) => id);
 
-/** Clients whose REA registration is in place after setup. */
+/**
+ * Clients whose REA registration or plugin is in place after setup. Healthy
+ * plugin clients count even when this run left them unchanged.
+ */
 export const readySetupClients = (
   clients: Readonly<Record<string, ClientConfigurationResult>>,
   doctor: SetupDoctorSummary,
@@ -61,6 +64,9 @@ export const readySetupClients = (
     ...(doctor.identity?.registrations ?? [])
       .filter(({ state }) => state === "aligned")
       .map(({ client }) => client),
+    ...(doctor.pluginChecks ?? [])
+      .filter(({ name, ok }) => ok && name.startsWith("plugin:"))
+      .map(({ name }) => name.slice("plugin:".length)),
     ...changedSetupClients(clients),
   ]),
 ];

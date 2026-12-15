@@ -454,6 +454,20 @@ it("enables a disabled installation without reinstalling its marketplace", async
   ]);
 });
 
+it("reports a healthy plugin as ready on a rerun that changes nothing", async () => {
+  const f = fixture();
+  f.installed();
+  const result = await runSetup(f.setupOptions, f.host());
+  expect(result.status).toBe("ready");
+  expect(f.mutations()).toEqual([]);
+  expect(result.clients).not.toHaveProperty("codex");
+  expect(result.nextStep).toMatchObject({
+    action: "open_clients",
+    clients: ["codex"],
+  });
+  expect(result.nextStep?.message).not.toContain("Run REA setup again");
+});
+
 it("keeps client errors visible without falling back to a duplicate registration", async () => {
   const f = fixture();
   f.fail("permission denied");
