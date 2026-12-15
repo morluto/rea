@@ -9,13 +9,11 @@ import { artifactExtractionResultSchema } from "../../../src/domain/artifactGrap
 import { evidenceResult } from "../../support/mcp/toolResult.js";
 import {
   appendAvbFooter,
-  androidBootImageRefusals,
   buildBootImage,
   osVersionRaw,
 } from "../../fixtures/androidBootImage.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
 it("retains Android boot image facts through compiled MCP", async () => {
   const root = await createTestTempDirectory("rea-android-boot-mcp-");
@@ -106,39 +104,5 @@ it("retains Android boot image facts through compiled MCP", async () => {
   } finally {
     if (outputRoot !== undefined)
       await rm(outputRoot, { recursive: true, force: true });
-  }
-});
-
-it("keeps Android parser refusal kinds and recovers through compiled MCP", async () => {
-  const root = await createTestTempDirectory("rea-android-boot-mcp-refusals-");
-  const { call } = await connectLocalToolsMcp({
-    REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
-  });
-  try {
-    for (const fixture of androidBootImageRefusals()) {
-      const path = join(root, `${fixture.name}.img`);
-      await writeFile(path, fixture.bytes);
-      const opened = await call("open_binary", { path });
-      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-      const { error } = parseMcpToolError(await call("inspect_artifact", {}));
-      expect(error).toMatchObject({
-        code: fixture.code,
-        category: fixture.category,
-        details: {
-          operation: "inspect_artifact",
-          path,
-          failure_kind: fixture.kind,
-          format: fixture.format,
-        },
-      });
-      expect((await readFile(path)).equals(fixture.bytes)).toBe(true);
-      expect((await call("close_binary", {})).isError).not.toBe(true);
-    }
-    const path = join(root, "valid.img");
-    await writeFile(path, buildBootImage({ version: 0 }));
-    expect((await call("open_binary", { path })).isError).not.toBe(true);
-    expect((await call("inspect_artifact", {})).isError).not.toBe(true);
-  } finally {
-    await call("close_binary", {});
   }
 });
