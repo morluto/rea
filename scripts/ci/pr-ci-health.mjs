@@ -2,7 +2,11 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createGhApiRequest, validateRepository } from "./github-api.mjs";
+import {
+  createGhApiRequest,
+  parseGitHubTimestamp,
+  validateRepository,
+} from "./github-api.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-pr-health");
 const PAGE_SIZE = 100;
@@ -466,14 +470,14 @@ function compareRunEvidence(left, right) {
 
 function attemptTime(run) {
   const attempt = positiveInteger(run.run_attempt);
-  const created = Date.parse(run.created_at ?? "");
+  const created = parseGitHubTimestamp(run.created_at);
   if (attempt === 1) return created;
   // Retried runs retain their original creation time. Use the newer start
   // only after the retry has begun, otherwise the API may still describe
   // the previous execution.
   if (attempt === null || !["in_progress", "completed"].includes(run.status))
     return NaN;
-  const started = Date.parse(run.run_started_at ?? "");
+  const started = parseGitHubTimestamp(run.run_started_at);
   return started > created ? started : NaN;
 }
 
