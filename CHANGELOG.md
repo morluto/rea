@@ -56,8 +56,6 @@
 
 - Derive Windows shortcut target extensions with the recorded path's Win32 or verbatim namespace, preserving opaque ANSI path evidence and uncertainty for ambiguous drive/URI spellings. [#10280](https://github.com/morluto/rea/pull/10280). Thanks @XiaoBinGan.
 
-- Let Windows setup update a client configuration through a symbolic link when the current user owns both the link and its target. Thanks @twotnguyen and @vincentkoc. [#19502](https://github.com/morluto/rea/pull/19502)
-
 - Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting. [#19504](https://github.com/morluto/rea/pull/19504).
 
 - Exclude invalid calendar dates from CI job and step timing aggregates while preserving raw timestamps and valid intervals. [#19429](https://github.com/morluto/rea/pull/19429). Thanks @ShuaixinHuang.
@@ -117,6 +115,8 @@
 - Preserve literal percent escapes in ISO 9660 and Joliet filenames during inventory and extraction. [#19325](https://github.com/morluto/rea/pull/19325). Thanks @pedrocormann.
 
 - Refuse Linux process capture before loading its native PTY when the Node.js runtime does not report a glibc build and runtime. Doctor and capture share the same host requirement. [#7046](https://github.com/morluto/rea/pull/7046). Thanks @innotelinc.
+
+- Let Windows setup update a client configuration through a symbolic link when the current user owns both the link and its target. Thanks @twotnguyen and @vincentkoc. [#19502](https://github.com/morluto/rea/pull/19502)
 
 - Refuse user configuration edits when REA cannot preserve the original in a private, regular backup file. [#19386](https://github.com/morluto/rea/issues/19386). Thanks @PCTEJA.
 
