@@ -192,8 +192,7 @@ export const createServer = (
     providerEnvironment,
     settings: analysisSettings.read,
     options,
-    platform: host.platform,
-    arch: host.architecture,
+    host,
   });
   const {
     evmInterface,
