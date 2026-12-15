@@ -1,24 +1,17 @@
+import { createArtifactProducerFaults } from "../../support/process/artifactProducerFaults.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
-import { spawnFailure } from "../../support/process/spawnFailure.js";
 import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { packetFieldsCatalogSchema } from "../../../src/domain/captures/packetFields.js";
-import { OwnedCommandFailure } from "../../../src/process/OwnedCommand.js";
 import { it, expect, onTestFinished } from "vitest";
 import { writeFile, readdir, chmod, stat, symlink } from "node:fs/promises";
-import { basename, join } from "node:path";
-import { readStableArtifact } from "../../../src/resources/readStableArtifact.js";
+import { join } from "node:path";
 import { TsharkCaptureProvider } from "../../../src/captures/TsharkCaptureProvider.js";
 import { PacketCaptureService } from "../../../src/application/captures/PacketCaptureService.js";
 import { packetCaptureSchema } from "../../../src/domain/captures/packetCapture.js";
-import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import {
-  cleanupOwnedProcessGroup,
-  type ProcessCleanupResult,
-} from "../../../src/process/ProcessOwnership.js";
+import type { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
 import { registerCaptureCommands } from "../../../src/cli/captureCommands.js";
 import { silentLogger } from "../../../src/logger.js";
 import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
@@ -48,26 +41,6 @@ const withProbeCleanupGate = (
     },
   };
 };
-
-/** The decoder exits by itself; only the cleanup proof is withheld. */
-const withheldDecoderCleanup = (
-  spawned: Awaited<ReturnType<typeof spawnOwnedProviderProcess>>,
-  mayStop: () => boolean,
-): Awaited<ReturnType<typeof spawnOwnedProviderProcess>> => ({
-  ...spawned,
-  cleanup: async (): Promise<ProcessCleanupResult> =>
-    mayStop()
-      ? { cleaned: true, signaled: false }
-      : { cleaned: false, reason: "decoder owner remains unverified" },
-});
-
-const fileLimitFailure = () =>
-  new OwnedCommandFailure("process", "Synthetic SIGXFSZ snapshot", {
-    stdout: { text: "", bytes: 0, observedBytes: 0 },
-    stderr: { text: "before file limit\n", bytes: 18, observedBytes: 18 },
-    exitCode: null,
-    signal: "SIGXFSZ",
-  });
 
 // A command-boundary simulator: real process ownership/filesystem, not real TShark coverage.
 const fixture = async (
@@ -111,13 +84,33 @@ else { if(readFileSync('capture', 'utf8') !== 'recording bytes') throw Error('wr
     mode === "symlink" ? join(directory, "configured-tool") : script;
   if (mode === "symlink") await symlink(script, configuredCommand);
   if (mode === "path") await symlink(script, join(directory, "tshark"));
-  const controller = new AbortController();
-  let calls = 0;
+  const faults = createArtifactProducerFaults({
+    mode,
+    failCleanup,
+    directory,
+    script,
+    snapshot: { name: "capture", contents: "existing" },
+    diskFullMessage: "No space left on device",
+    probeArguments: ["plugins"],
+    limiterProbes: true,
+    oversizedAtCall: 4,
+  });
   const probeEnvironments: (NodeJS.ProcessEnv | undefined)[] = [];
-  let mayClean = !failCleanup;
-  let mayStopDecoder = mode !== "process-cleanup";
-  const acquired = createDeferred<void>();
-  const release = createDeferred<void>();
+  let probeMayClean = !failCleanup;
+  // Layer the limiter-probe cases over the shared producer faults.
+  const launcher: typeof spawnOwnedProviderProcess = async (input) => {
+    // Limiter probes run without the prlimit `--` terminator.
+    const probe = !input.arguments.includes("--");
+    if (probe) probeEnvironments.push(input.hostEnvironment);
+    const spawned = await faults.launcher(input);
+    if (mode === "probe-wait" && probe)
+      spawned.process.stdout?.once("data", () =>
+        faults.controls.controller.abort(),
+      );
+    return mode === "probe-cleanup" && probe
+      ? withProbeCleanupGate(spawned, () => probeMayClean)
+      : spawned;
+  };
   const provider = new TsharkCaptureProvider(
     {
       ...process.env,
@@ -131,72 +124,15 @@ else { if(readFileSync('capture', 'utf8') !== 'recording bytes') throw Error('wr
       ),
       ...settings,
     },
-    async (input) => {
-      calls++;
-      // Limiter probes run without the prlimit `--` terminator.
-      const probe = !input.arguments.includes("--");
-      if (probe) probeEnvironments.push(input.hostEnvironment);
-      if (mode === "probe-launch-capacity" && probe)
-        throw spawnFailure("EAGAIN", input.command);
-      const producer = !probe && !input.arguments.includes("--version");
-      if (mode === "launch-failure" && producer)
-        throw spawnFailure("E2BIG", input.command);
-      if (mode === "file-limit" && producer) throw fileLimitFailure();
-      const spawned = await spawnOwnedProviderProcess({
-        ...input,
-        command: process.execPath,
-        arguments: [script, ...input.arguments],
-        expectedCommand: process.execPath,
-        env: { ...input.env, REA_FIXTURE_LIMITER: basename(input.command) },
-      });
-      if ((mode === "wait" && producer) || (mode === "probe-wait" && probe))
-        spawned.process.stdout?.once("data", () => controller.abort());
-      if (mode === "process-cleanup" && producer)
-        return withheldDecoderCleanup(spawned, () => mayStopDecoder);
-      return mode === "probe-cleanup" && probe
-        ? withProbeCleanupGate(spawned, () => mayClean)
-        : spawned;
-    },
-    async () => {
-      if (mode === "workspace-full")
-        throw Object.assign(new Error("No space left on device"), {
-          code: "ENOSPC",
-        });
-      const root = await PrivateRuntimeRoot.create({
-        parent: directory,
-        prefix: "decoder-",
-      });
-      if (mode === "gated") {
-        acquired.resolve();
-        await release.promise;
-      }
-      if (mode === "snapshot-write-failure")
-        await writeFile(join(root.path, "capture"), "existing");
-      return {
-        path: root.path,
-        close: async () => {
-          if (mode === "close-abort")
-            controller.abort({ request: "cancel during workspace close" });
-          if (!mayClean) throw new Error("cleanup fixture failure");
-          await root.close();
-        },
-      };
-    },
+    launcher,
+    faults.createRuntime,
     "linux",
-    async (...args) => {
-      if (mode === "oversized-tool" && calls === 4 && args[0] === script) {
-        const { truncate } = await import("node:fs/promises");
-        await truncate(script, 64 * 1024 * 1024 + 1);
-      }
-      if (mode === "post-run-abort" && calls === 4) controller.abort();
-      return readStableArtifact(...args);
-    },
+    faults.readArtifact,
     async (limits) => ({ ...limits, file_bytes: 1048576 }),
   );
   onTestFinished(async () => {
-    release.resolve();
-    mayClean = true;
-    mayStopDecoder = true;
+    faults.controls.release();
+    faults.controls.allowCleanup();
     await provider.close();
   });
   const service = new PacketCaptureService(provider);
@@ -204,14 +140,11 @@ else { if(readFileSync('capture', 'utf8') !== 'recording bytes') throw Error('wr
     service,
     directory,
     path,
-    controller,
-    calls: () => calls,
     probeEnvironments,
-    acquired: acquired.promise,
-    release: () => release.resolve(),
+    ...faults.controls,
     allowCleanup: () => {
-      mayClean = true;
-      mayStopDecoder = true;
+      probeMayClean = true;
+      faults.controls.allowCleanup();
     },
   };
 };
@@ -767,11 +700,11 @@ it("selects TShark from PATH with the shared rule and records the selection", as
 it.each([
   [
     "bad-version",
-    "Packet capture inspection currently requires Wireshark 4.x tools",
+    "Packet capture inspection currently requires Wireshark 4.x or 5.x tools",
   ],
   [
     "foreign-version",
-    "Expected TShark 4.x; inspect the selected installation.",
+    "Expected TShark 4.x or 5.x; inspect the selected installation.",
   ],
 ] as const)(
   "refuses an unadmitted version banner before dissection: %s",
@@ -1114,7 +1047,10 @@ it("discovers installed protocols and field definitions without a capture", asyn
     expect(report).toMatchObject(expected);
     expect(report.tool.arguments).toEqual(["-G", "fields"]);
     expect(report.tool.version_diagnostics).toBe("version warning\n");
+    // Diffs in producer diagnostics are observable, so a glossary dump with
+    // warnings is not reused for later requests.
     expect(report.diagnostics).toBe("glossary warning\n");
+    expect(report.tool.plugins_diagnostics).toBe("glossary warning\n");
     expect(report.limits.output_bytes).toBe(32 * 1024 * 1024);
   }
   expect(
@@ -1218,7 +1154,9 @@ it("retains completed discovery on late cancellation and cleanup failure", async
     if (mode === "cleanup") {
       await f.service.inspectFields({});
       await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
-      expect(f.calls()).toBe(4);
+      // Two limiter probes, version probe, plugin probe and the fields dump
+      // launched; the retained cleanup ownership refuses later requests.
+      expect(f.calls()).toBe(5);
       for (let attempt = 0; attempt < 2; attempt++)
         await expect(f.service.close()).rejects.toMatchObject({
           operation: "inspect_packet_fields",

@@ -786,7 +786,7 @@ it.each([
           // The adapter-neutral remediation names the request field; only
           // the CLI renders its option.
           expect(projected.remediation.action).toContain(
-            "Increase max_heap_mb",
+            "Pass a larger max_heap_mb",
           );
           expect(projected.remediation.action).not.toContain("--max-heap-mb");
         } else {
@@ -797,7 +797,7 @@ it.each([
             "128 MiB V8 old-space heap (max_heap_mb)",
           );
           expect(projected.remediation.action).not.toContain(
-            "Increase max_heap_mb",
+            "Pass a larger max_heap_mb",
           );
         }
       }

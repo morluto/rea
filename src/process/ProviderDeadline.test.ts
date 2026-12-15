@@ -1,6 +1,11 @@
+import { getEventListeners } from "node:events";
 import { err, ok } from "../domain/result.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ProviderStartupDeadline } from "./ProviderDeadline.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import {
+  ProviderStartupDeadline,
+  waitForAbortableDelay,
+} from "./ProviderDeadline.js";
 
 beforeEach(() => {
   vi.useFakeTimers({
@@ -36,6 +41,32 @@ it.each([-3_600_000, 3_600_000])(
     }
   },
 );
+
+it("interrupts startup and polling despite earlier propagation stops", async () => {
+  const owner = new AbortController();
+  const stop = (event: Event) => event.stopImmediatePropagation();
+  owner.signal.addEventListener("abort", stop, { once: true });
+  const deadline = new ProviderStartupDeadline(1000, owner.signal);
+  try {
+    deadline.signal.addEventListener("abort", stop, { once: true });
+    const poll = deadline.wait(500);
+    const reason = new Error("cancel startup");
+    owner.abort(reason);
+    expect(deadline.interruption).toBe("cancelled");
+    expect(deadline.signal.reason).toBe(reason);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await poll).toBe("aborted");
+    const result = await deadline.finishStartup(
+      async () => ok("ready"),
+      async () => err("cancelled"),
+    );
+    expect(result).toEqual(err("cancelled"));
+    expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
+    expect(getEventListeners(deadline.signal, "abort")).toHaveLength(0);
+  } finally {
+    deadline.dispose();
+  }
+});
 
 it("preserves caller cancellation after a forward wall-clock correction", async () => {
   const controller = new AbortController();
@@ -78,10 +109,14 @@ it("classifies elapsed time before a delayed timer callback and a later abort", 
     vi.setSystemTime(Date.now() - 3_600_000);
     expect(deadline.interruption).toBe("timeout");
     expect(deadline.remainingMs()).toBe(0);
+    expect(deadline.timeoutElapsedMs).toBe(1001);
     controller.abort();
     expect(deadline.interruption).toBe("timeout");
     expect(deadline.signal.reason).toMatchObject({ name: "TimeoutError" });
     expect(vi.getTimerCount()).toBe(0);
+    vi.spyOn(performance, "now").mockReturnValue(1600);
+    deadline.finalize();
+    expect(deadline.timeoutElapsedMs).toBe(1001);
   } finally {
     deadline.dispose();
   }
@@ -125,6 +160,36 @@ it("keeps remaining milliseconds integral for downstream request budgets", () =>
   } finally {
     deadline.dispose();
   }
+});
+
+it("rejects a NaN poll without consuming the startup budget", async () => {
+  const deadline = new ProviderStartupDeadline(1000);
+  try {
+    await expect(deadline.wait(NaN)).rejects.toThrow(RangeError);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(deadline.remainingMs()).toBe(1000);
+    const next = deadline.wait(10);
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(next).resolves.toBe("elapsed");
+  } finally {
+    deadline.dispose();
+  }
+});
+
+it("rejects overflowing delays before scheduling a timer", async () => {
+  const overflow = MAX_NODE_TIMER_DELAY_MS + 1;
+  await expect(waitForAbortableDelay(overflow)).rejects.toThrow(RangeError);
+  await expect(waitForAbortableDelay(Infinity)).rejects.toThrow(RangeError);
+  expect(vi.getTimerCount()).toBe(0);
+  const owner = new AbortController();
+  const pending = waitForAbortableDelay(MAX_NODE_TIMER_DELAY_MS, owner.signal);
+  expect(vi.getTimerCount()).toBe(1);
+  owner.abort();
+  await expect(pending).resolves.toBe("aborted");
+  expect(vi.getTimerCount()).toBe(0);
+  await expect(waitForAbortableDelay(overflow, owner.signal)).resolves.toBe(
+    "aborted",
+  );
 });
 
 it("resolves a polling interval shorter than the budget as elapsed", async () => {
@@ -261,6 +326,18 @@ it("finalizes an expired startup under its own budget and the caller's signal", 
     expect(finalization.signal).toBe(caller.signal);
     expect(finalization.signal?.aborted).toBe(false);
     expect(finalization.deadline.remainingMs()).toBe(1_000);
+  } finally {
+    deadline.dispose();
+  }
+});
+
+it("does not charge time after an observed timeout to startup diagnostics", () => {
+  const deadline = new ProviderStartupDeadline(1000);
+  try {
+    const now = vi.spyOn(performance, "now").mockReturnValue(1002);
+    expect(deadline.interruption).toBe("timeout");
+    now.mockReturnValue(1300);
+    expect(deadline.timeoutElapsedMs).toBe(1002);
   } finally {
     deadline.dispose();
   }

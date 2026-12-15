@@ -1,6 +1,7 @@
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { ghidraSeedReportSchema } from "./GhidraAnalysisSeeds.js";
 import { ghidraDisabledAnalyzerReportSchema } from "./GhidraDisabledAnalyzers.js";
+import { ghidraAnalyzerOptionReportSchema } from "./GhidraAnalyzerOptions.js";
 import { z } from "zod";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -15,6 +16,7 @@ import {
   GHIDRA_RISCV_LOAD_PREPARATION,
   GHIDRA_RISCV_REFUSAL_MAX_LENGTH,
 } from "./GhidraRiscvProfile.js";
+import { GHIDRA_XTENSA_CALL0_PROTOTYPE } from "./GhidraXtensaProfile.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 /** Exact methods proved by the selected Program bridge handshake. */
@@ -106,9 +108,18 @@ const sessionInfoSchema = z
     analysis_extensions: z.array(ghidraExtensionResultSchema).optional(),
     analysis_seeds: ghidraSeedReportSchema.optional(),
     disabled_analyzers: ghidraDisabledAnalyzerReportSchema.optional(),
+    analyzer_options: ghidraAnalyzerOptionReportSchema.optional(),
     mips_soft_float_storage: z
       .object({
         policy: z.literal(GHIDRA_MIPS_SOFT_FLOAT_STORAGE),
+        functions: z.int().nonnegative(),
+        definitions: z.int().nonnegative(),
+      })
+      .strict()
+      .optional(),
+    xtensa_calling_convention: z
+      .object({
+        policy: z.literal(GHIDRA_XTENSA_CALL0_PROTOTYPE),
         functions: z.int().nonnegative(),
         definitions: z.int().nonnegative(),
       })

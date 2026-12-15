@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import type { z } from "zod";
 import { FLUTTER_PROVIDER_IDENTITY } from "./FlutterProviderIdentity.js";
 import {
@@ -104,7 +105,6 @@ const apkLimitRefusal = (
   new AnalysisResourceConstraintError(operation, boundary, message, reported, {
     retryable: false,
     limit: flutterApkLimit(field, limits),
-    remediationAction: flutterApkLimitRecovery(field, limits),
   });
 
 /**
@@ -269,19 +269,13 @@ const readerLimitFailure = (
       cause,
       retryable: false,
       limit: flutterApkLimit("metadata_read_bytes", limits),
-      remediationAction: flutterApkLimitRecovery("metadata_read_bytes", limits),
     },
   );
 };
 
 /** Name a missing or non-file selection instead of blaming package bytes. */
 const inputFailureMessage = (path: string, cause: unknown): string => {
-  if (
-    cause instanceof Error &&
-    "code" in cause &&
-    (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-  )
-    return `Selected APK does not exist: ${path}`;
+  if (isMissingPathError(cause)) return `Selected APK does not exist: ${path}`;
   if (cause instanceof NonRegularFileReadError)
     return `Selected APK is not a regular file: ${path}`;
   const message = errorMessage(cause);

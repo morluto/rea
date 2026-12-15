@@ -23,20 +23,16 @@ import {
 } from "../../../src/application/SetupClientConfiguration.js";
 import { resolveWindowsClaudeDesktopLocation } from "../../../src/application/ClaudeDesktopConfigLocation.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../../fixtures/clientRegistrationProfile.js";
+import { CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY } from "../../fixtures/claudeDesktop.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { failedConfigurationMessage } from "../../../src/application/SetupClients.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../../../src/process/CurrentEntrypointPath.js";
 
 const registrationCommand = currentClientRegistrationCommand();
-
-const cursorJsonClient = (configPath: string) =>
-  ({
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    configPath,
-    format: "json",
-  }) as const;
 
 it.skipIf(process.platform === "win32")(
   "preserves an aligned caller launcher alias without writes or a backup",
@@ -56,12 +52,7 @@ it.skipIf(process.platform === "win32")(
       },
     });
     await writeFile(configPath, original);
-    const client = {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      format: "json",
-      configPath,
-    } as const;
+    const client = cursorJsonClient(configPath);
     expect(await clientConfigurationAligned(client, {}, [real, "mcp"])).toBe(
       true,
     );
@@ -158,12 +149,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
     const requested = `${root}/link/../config.json`;
     expect(await resolveClientConfigTransactionPath(requested)).toBe(selected);
     expect(
-      await configureClientConfiguration({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath: requested,
-      }),
+      await configureClientConfiguration(cursorJsonClient(requested)),
     ).toMatchObject({ status: "configured" });
     expect(JSON.parse(await readFile(selected, "utf8"))).toMatchObject({
       mcpServers: { rea: { command: registrationCommand[0] } },
@@ -196,12 +182,7 @@ it
       `${path}/`,
     );
     expect(
-      await configureClientConfiguration({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath: requested,
-      }),
+      await configureClientConfiguration(cursorJsonClient(requested)),
     ).toMatchObject({ status: "failed" });
     const selected = await lstat(path).catch((cause: unknown) => {
       if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
@@ -713,7 +694,7 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("keeps setup and registration diagnostics blocked for an unrecognized Claude package deployment", async () => {
+it("keeps setup and registration diagnostics blocked for a Store Claude package that has not moved its data", async () => {
   const home = await createTestTempDirectory("rea-claude-deployment-unknown-");
   const environment = {
     APPDATA: join(home, "Roaming"),
@@ -723,7 +704,7 @@ it("keeps setup and registration diagnostics blocked for an unrecognized Claude 
     join(
       environment.LOCALAPPDATA,
       "Packages",
-      "AnthropicPBC.Claude_fnn82j28hfe8t",
+      CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
     ),
     { recursive: true },
   );
@@ -740,7 +721,7 @@ it("keeps setup and registration diagnostics blocked for an unrecognized Claude 
     (client) => client.name === "claude_desktop",
   );
   if (client === undefined) throw new Error("Claude client definition missing");
-  expect(client.configPathError).toContain("unrecognized Claude Desktop");
+  expect(client.configPathError).toContain("has not moved its data");
   expect(await configureClientConfiguration(client)).toMatchObject({
     status: "failed",
     reason: "path",

@@ -39,9 +39,7 @@
     }
   });
 
-  const initializeToggle = async () => {
-    const button = document.querySelector("[data-theme-toggle]");
-    if (button === null) return;
+  const initializeToggle = async (button) => {
     const { t } = await import("./i18n.js");
     const updateLabel = () => {
       const label =
@@ -62,10 +60,13 @@
       applyTheme();
     });
     updateLabel();
-    button.hidden = false;
   };
   document.addEventListener("DOMContentLoaded", () => {
-    initializeToggle().catch((cause) => {
+    const button = document.querySelector("[data-theme-toggle]");
+    if (button === null) return;
+    initializeToggle(button).catch((cause) => {
+      // Without its label and handler the switch would do nothing.
+      button.hidden = true;
       console.error("Theme toggle initialization failed", cause);
     });
   });

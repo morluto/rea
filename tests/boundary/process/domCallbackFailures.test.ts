@@ -136,12 +136,12 @@ for (const [directory, fails] of ${JSON.stringify([
     ])}) {
   const errors = [], listeners = new Map(), clicks = new Map(), writes = [];
   const root = { dataset: {} }, meta = { content: "" };
-  let ready, finish, hidden = true;
+  let ready, finish, hidden = false;
   const settled = new Promise((resolve) => { finish = resolve; });
   const button = {
     get hidden() { return hidden; },
-    set hidden(value) { hidden = value; if (!value) finish(); },
-    setAttribute(key, value) { this[key] = value; },
+    set hidden(value) { hidden = value; },
+    setAttribute(key, value) { this[key] = value; if (key === "aria-label") finish(); },
     addEventListener(type, callback) { clicks.set(type, callback); },
   };
   const path = join(directory, "theme.js");
@@ -167,7 +167,7 @@ for (const [directory, fails] of ${JSON.stringify([
   });
   assert.equal(root.dataset.theme, "dark");
   assert.equal(meta.content, "#0b0e11");
-  assert.equal(hidden, true);
+  assert.equal(hidden, false);
   ready(); // No event dispatcher awaits this return value.
   await settled;
   if (fails) {

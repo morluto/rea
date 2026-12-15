@@ -53,10 +53,17 @@ export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
   "__.SYMDEF_64 SORTED",
 ]);
 
-/** Only the fixed header's trailing ASCII spaces are padding. */
+/** Name of the optional Arm64EC symbol index in COFF import libraries. */
+const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+
+/**
+ * Only the fixed header's trailing ASCII spaces are padding. The archive
+ * reader decides whether a header sits where COFF places the EC index.
+ */
 export const readArHeader = (
   bytes: Uint8Array,
   archiveKind: "regular" | "thin" = "regular",
+  allowCoffEcIndex = false,
 ): Result<ArHeader, "header" | "size" | "name"> => {
   const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
@@ -74,9 +81,11 @@ export const readArHeader = (
   if (rawName === "//") name = { kind: "gnu-table" };
   else if (
     AR_SYMBOL_NAMES.has(rawName) ||
-    (archiveKind === "regular" && rawName === "/<ECSYMBOLS>/")
+    (allowCoffEcIndex && rawName === COFF_EC_INDEX)
   )
     name = { kind: "symbol-table", value: rawName };
+  // Elsewhere llvm-ar lists the EC index as an ordinary member under this name.
+  else if (rawName === COFF_EC_INDEX) name = { kind: "short", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
     if (length === null) return err("name");

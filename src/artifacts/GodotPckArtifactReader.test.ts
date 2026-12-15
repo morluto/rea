@@ -1,3 +1,7 @@
+import {
+  collectEntries as list,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import {
@@ -28,28 +32,17 @@ import { openRegularFile } from "../filesystem/RegularFile.js";
 
 import {
   ArtifactReaderFailure,
-  type ArtifactEntry,
   type ArtifactReaderTraversal,
-  type ArtifactTraversalOptions,
 } from "../resources/ArtifactReader.js";
 import { ArtifactEmbeddedFormatProbes } from "./ArtifactEmbeddedFormatProbes.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
+import { locateGodotPck } from "./GodotPckLocation.js";
 import { DEFAULT_GODOT_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 
 const writePck = async (bytes: Buffer): Promise<string> => {
   const path = join(await createTestTempDirectory("rea-godot-pck-"), "game");
   await writeFile(path, bytes);
   return path;
-};
-
-const list = async (
-  reader: GodotPckArtifactReader,
-  options?: ArtifactTraversalOptions,
-): Promise<ArtifactEntry[]> => {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries(undefined, options))
-    entries.push(entry);
-  return entries;
 };
 
 const withReader = async <T>(
@@ -69,6 +62,17 @@ const members: readonly GodotPckMember[] = [
   { path: "project.binary", data: "" },
   { path: "data/é.json", data: '{"session":"Session1"}' },
 ];
+
+it("reports an incomplete read inside a measured PCK source", async () => {
+  const source = {
+    size: 12,
+    readRange: async () => Buffer.from("GDP"),
+  };
+  await expect(locateGodotPck(source)).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
+});
 
 it("recovers the same PCK directory after raising encoded metadata admission", async () => {
   const bytes = buildGodotPck(4, [{ path: "a", data: "extends Node\n" }]);
@@ -341,12 +345,8 @@ describe("GodotPckArtifactReader", () => {
       await withReader(
         buildGodotPck(4, members, { packFlags: flags }),
         async (reader) => {
-          const coverage: unknown[] = [];
-          const entries: ArtifactEntry[] = [];
-          for await (const entry of reader.entries(undefined, {
-            onCoverage: (value) => coverage.push(value),
-          }))
-            entries.push(entry);
+          const { entries, coverage } =
+            await collectEntriesWithCoverage(reader);
           expect(entries).toEqual([]);
           expect(reader.formatMetadata()).toMatchObject({
             directory_status: status,
@@ -375,6 +375,9 @@ describe("GodotPckArtifactReader", () => {
       await expect(list(reader)).rejects.toMatchObject({
         reason: "truncated",
         parseFailure: { kind: "truncated", format: "godot-pck" },
+        // The sentence names the reason the reader established: a pack that runs
+        // past its own bounds is short, not structurally wrong.
+        message: expect.stringContaining("Godot PCK is truncated:"),
       });
     });
   });

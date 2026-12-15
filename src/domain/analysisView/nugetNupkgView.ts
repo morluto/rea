@@ -1,17 +1,7 @@
-import { artifactSummaryViewFields } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import { nugetNupkgSchema } from "../nuget/nupkg.js";
-import { ok } from "../result.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
-import {
-  ownedView,
-  type AdmittedView,
-  type SummaryAnalysisView,
-} from "./analysisViewShape.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { createSummaryReportProjector } from "./analysisViewParent.js";
 
 /** Package identity and counts; member rows and dependencies stay in the complete parent. */
 export const nugetNupkgSummarySchema = nugetNupkgSchema
@@ -30,46 +20,31 @@ export const nugetNupkgSummarySchema = nugetNupkgSchema
     limitation_count: z.int().nonnegative(),
   });
 
-const readReport = createAnalysisViewResultReader(nugetNupkgSchema);
-
 /** Summarize retained NuGet package facts without reopening the .nupkg. */
-export const projectNugetNupkgView = (
-  parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
-  if (view === undefined)
-    return invalidAnalysisView(
-      "NuGet package Evidence supports the summary view.",
-    );
-  const parsed = readReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const summary = {
-    artifact: report.artifact,
-    identity: report.identity,
-    license: report.license,
-    repository: report.repository,
-    nuspec: report.nuspec,
-    coverage: report.coverage,
-    dependency_group_count: report.dependency_groups.length,
-    dependency_count: report.dependency_groups.reduce(
-      (total, group) => total + group.dependencies.length,
-      0,
-    ),
-    content_count: report.contents.length,
-    limitation_count: report.limitations.length,
-  };
-  const { artifact, ...fields } = artifactSummaryViewFields(
-    view,
-    summary,
-    summary.content_count,
-  );
-  return ok({
-    ...viewParentIdentity(parent, "inspect_nuget_nupkg"),
-    artifact,
-    limitations: boundedViewLimitations(parent, report.limitations),
-    unknowns: [],
-    ...fields,
-  });
-};
+export const projectNugetNupkgView = createSummaryReportProjector(
+  nugetNupkgSchema,
+  "NuGet package Evidence supports the summary view.",
+  (parent, view, report) => {
+    const summary = {
+      artifact: report.artifact,
+      identity: report.identity,
+      license: report.license,
+      repository: report.repository,
+      nuspec: report.nuspec,
+      coverage: report.coverage,
+      dependency_group_count: report.dependency_groups.length,
+      dependency_count: report.dependency_groups.reduce(
+        (total, group) => total + group.dependencies.length,
+        0,
+      ),
+      content_count: report.contents.length,
+      limitation_count: report.limitations.length,
+    };
+    return artifactSummaryView(parent, view, {
+      operation: "inspect_nuget_nupkg",
+      summary,
+      examined: summary.content_count,
+      reportLimitations: report.limitations,
+    });
+  },
+);
