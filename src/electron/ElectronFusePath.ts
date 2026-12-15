@@ -1,9 +1,12 @@
-import { assertArtifactReadActive } from "../artifacts/ArtifactFileOperation.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { assertArtifactReadActive } from "../resources/index.js";
 import type { BigIntStats } from "node:fs";
 import { lstat, readlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, sep } from "node:path";
 
 import { isPathWithinRoot } from "../domain/localPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 
 const FRAMEWORK_NAME = "Electron Framework.framework";
 const BINARY_NAME = "Electron Framework";
@@ -203,16 +206,34 @@ const resolveInside = async (
     try {
       metadata = await lstat(absolute, { bigint: true });
     } catch (cause: unknown) {
-      if (isMissing(cause)) return { kind: "absent" };
+      if (isMissingPathError(cause)) return { kind: "absent" };
       throw cause;
     }
     if (metadata.isSymbolicLink()) {
       nodes.push({ path: absolute, metadata });
       hops += 1;
       if (hops > MAX_SYMLINK_HOPS) return { kind: "loop" };
-      const target = await readlink(absolute);
-      if (isAbsolute(target)) return { kind: "escapes" };
-      pending.unshift(...target.split("/").filter((part) => part !== ""));
+      const rawTarget = await readlink(absolute, { encoding: "buffer" });
+      let target: string;
+      try {
+        // A replacement character can alias a different, valid sibling name.
+        // Preserve a literal UTF-8 BOM too: it is part of a filesystem name.
+        target = decodeStrictUtf8(rawTarget, "preserve");
+      } catch {
+        throw new ElectronFusePathFailure(
+          "invalid_value",
+          `Framework symlink target is not valid UTF-8 (raw target bytes: ${rawTarget.toString("hex")}): ${absolute}`,
+        );
+      }
+      // Lexical only: another alias of this root (/tmp vs /private/tmp)
+      // is still an escape. Later hops stay lstat- and containment-checked.
+      const absoluteTarget = isAbsolute(target);
+      const relativeTarget = absoluteTarget
+        ? relativeInside(root, target)
+        : target;
+      if (relativeTarget === null) return { kind: "escapes" };
+      if (absoluteTarget) resolved.length = 0;
+      pending.unshift(...symlinkTargetSegments(relativeTarget));
       continue;
     }
     if (metadata.isDirectory()) {
@@ -277,7 +298,7 @@ const requireRealDirectories = async (
     try {
       metadata = await lstat(current, { bigint: true });
     } catch (cause: unknown) {
-      if (isMissing(cause))
+      if (isMissingPathError(cause))
         throw new ElectronFusePathFailure(
           "invalid_value",
           `Electron Framework binary was not found inside ${selectedPath}.`,
@@ -348,7 +369,13 @@ const relativeInside = (root: string, path: string): string | null => {
 const appendPath = (parent: string, ...segments: readonly string[]): string =>
   `${parent}${parent.endsWith(sep) ? "" : sep}${segments.join(sep)}`;
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  ["ENOENT", "ENOTDIR"].includes(String(cause.code));
+/**
+ * Preserve a link target's terminal separator as a directory requirement.
+ * The target came from this host's readlink, so this host's separators apply.
+ */
+const symlinkTargetSegments = (target: string): readonly string[] => {
+  const separator = HOST_PLATFORM.platform === "win32" ? /[\\/]/u : /\//u;
+  const parts = target.split(separator).filter((part) => part !== "");
+  if (separator.test(target.slice(-1))) parts.push(".");
+  return parts;
+};

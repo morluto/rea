@@ -1,15 +1,19 @@
 import { z } from "zod";
 
 import { emptyArraySchema } from "./emptyArraySchema.js";
+import { comparisonStatusForRows } from "./comparisonStatus.js";
+import { presentCompleteObservation } from "./schemaAnnotations.js";
 import { webPageInspectionSchema } from "./browserObservationSchemas.js";
 import { webMcpDiscoverySchema } from "./webMcpDiscovery.js";
 
 /** One normalized passive page snapshot accepted by capture comparison. */
 export const captureSnapshotSchema = z.object({
-  inspection: webPageInspectionSchema.describe(
-    "Complete normalized_result from inspect_web_page, including capture identity, observations, completeness, and limitations.",
+  inspection: presentCompleteObservation(
+    webPageInspectionSchema.describe(
+      "Complete normalized_result from inspect_web_page, including capture identity, observations, completeness, and limitations.",
+    ),
   ),
-  webmcp: webMcpDiscoverySchema
+  webmcp: presentCompleteObservation(webMcpDiscoverySchema)
     .nullable()
     .default(null)
     .describe(
@@ -35,7 +39,7 @@ const dimensionSchema = z.union([
   z
     .object({
       status: z.literal("changed"),
-      total_changes: z.number().int().min(1),
+      total_changes: z.int().min(1),
       changes: z.array(changeSchema),
       reason: z.null(),
     })
@@ -77,14 +81,9 @@ export const webCaptureDiffSchema = z
     limitations: z.array(z.string()),
   })
   .superRefine((comparison, context) => {
-    const statuses = Object.values(comparison.dimensions).map(
-      ({ status }) => status,
+    const expected = comparisonStatusForRows(
+      Object.values(comparison.dimensions),
     );
-    const expected = statuses.includes("changed")
-      ? "changed"
-      : statuses.includes("unknown")
-        ? "unknown"
-        : "unchanged";
     if (comparison.overall_status !== expected)
       context.addIssue({
         code: "custom",
