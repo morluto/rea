@@ -546,21 +546,19 @@ const moduleFormat = (
   if (hasCaseVariantJavaScriptLoaderSuffix(path)) return "unknown";
   const extension = posix.extname(path).toLowerCase();
   if (extension === ".ts" || extension === ".tsx") return "unknown";
-  const esm = ir.moduleLinks.some(({ kind }) =>
-    ["import", "export", "re-export"].includes(kind),
-  );
-  const commonJs = ir.moduleLinks.some(
-    ({ kind, loaderAuthority }) =>
+  let esm = false;
+  let commonJs = false;
+  for (const { kind, loaderAuthority } of ir.moduleLinks) {
+    if (kind === "import" || kind === "export" || kind === "re-export")
+      esm = true;
+    else if (
       loaderAuthority !== "candidate" &&
-      ["require", "commonjs-export"].includes(kind),
-  );
-  return esm && commonJs
-    ? "mixed"
-    : esm
-      ? "esm"
-      : commonJs
-        ? "commonjs"
-        : "unknown";
+      (kind === "require" || kind === "commonjs-export")
+    )
+      commonJs = true;
+    if (esm && commonJs) return "mixed";
+  }
+  return esm ? "esm" : commonJs ? "commonjs" : "unknown";
 };
 
 const isExportLink = (link: JavaScriptSemanticModuleLink): boolean =>

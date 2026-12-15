@@ -1,4 +1,4 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
@@ -11,13 +11,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
-
-const testClient = (name: string) =>
-  new Client(
-    { name, version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+import { createSchemaClient as testClient } from "../../support/mcp/mcpFixture.js";
 
 it.each(["current_address", "analyze_function"] as const)(
   "reports failed when %s completes analysis but its response cannot be delivered",

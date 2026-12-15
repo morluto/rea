@@ -12,7 +12,7 @@ import {
   FIT_EXTERNAL,
   FIT_KERNEL,
 } from "../../../src/artifacts/fit/FitImage.fixture.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 
 // The compiled stdio fixture checks advertised schemas against their dialect and
@@ -58,10 +58,7 @@ it.each(["compact"] as const)(
         ],
       });
       const extracted = await call("extract_artifact", {});
-      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-      const result = artifactExtractionResultSchema.parse(
-        parseEvidence(extracted.structuredContent).normalized_result,
-      );
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       expect(
         Buffer.compare(

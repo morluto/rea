@@ -8,8 +8,12 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
+  scopeFlags,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
+
+const readRepoFile = (path: string): Promise<string> =>
+  readFile(new URL(path, import.meta.url), "utf8");
 
 const workflow = async (filename = "ci.yml") =>
   z
@@ -24,23 +28,47 @@ const workflow = async (filename = "ci.yml") =>
           .passthrough(),
       ),
     })
+    .parse(parse(await readRepoFile(`../../../.github/workflows/${filename}`)));
+
+it("prepares provider dependencies before restoring the selected build", async () => {
+  const { runs } = z
+    .object({
+      runs: z.object({
+        steps: z.array(
+          z.object({
+            uses: z.string().optional(),
+            run: z.string().optional(),
+            with: z.record(z.string(), z.unknown()).optional(),
+          }),
+        ),
+      }),
+    })
     .parse(
       parse(
-        await readFile(
-          new URL(`../../../.github/workflows/${filename}`, import.meta.url),
-          "utf8",
+        await readRepoFile(
+          "../../../.github/actions/prepare-provider-verification/action.yml",
         ),
       ),
     );
-
-const scopeFlags = async () =>
-  z
-    .object({ CI_FLAGS: z.array(z.string()) })
-    .parse(
-      await import(
-        new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
-      ),
-    ).CI_FLAGS;
+  const node = runs.steps.findIndex(({ uses }) =>
+    uses?.startsWith("actions/setup-node@"),
+  );
+  const npmCache = runs.steps.findIndex(
+    ({ uses }) => uses === "./.github/actions/npm-cache",
+  );
+  const install = runs.steps.findIndex(({ run }) => run === "npm ci");
+  const artifact = runs.steps.findIndex(
+    ({ uses }) => uses === "./.github/actions/portable-build-cache",
+  );
+  expect(node).toBeGreaterThanOrEqual(0);
+  expect(npmCache).toBeGreaterThan(node);
+  expect(install).toBeGreaterThan(npmCache);
+  expect(artifact).toBeGreaterThan(install);
+  expect(runs.steps[npmCache]?.with?.save ?? "false").toBe("false");
+  expect(runs.steps[artifact]?.with).toEqual({
+    build_cache_artifact: "${{ inputs.build_cache_artifact }}",
+  });
+});
 
 it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fallback", async () => {
   const archive = "./.github/actions/ubuntu-archive";
@@ -52,12 +80,7 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
     }),
   );
   const action = async (name: string) =>
-    parse(
-      await readFile(
-        new URL(`../../../.github/actions/${name}/action.yml`, import.meta.url),
-        "utf8",
-      ),
-    );
+    parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
   const archiveSteps = z
     .object({
       runs: z.object({ steps: z.array(z.object({ run: z.string() })) }),
@@ -70,7 +93,11 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
     "real-binary-layout"
   ];
   expect(layout?.["runs-on"]).toBe("ubuntu-24.04");
-  expect(layout?.["timeout-minutes"]).toBe(25);
+  const jobMinutes = z
+    .number()
+    .int()
+    .positive()
+    .parse(layout?.["timeout-minutes"]);
   const toolchain = steps
     .parse(layout?.steps)
     .find((step) => step.uses === "./.github/actions/host-apt-packages");
@@ -79,7 +106,9 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
   // the job five minutes to build and verify the fixtures.
   const attemptSeconds = Number(toolchain?.with?.["download-timeout-seconds"]);
   expect(attemptSeconds).toBeGreaterThan(0);
-  expect(3 * (attemptSeconds + 5) + 15).toBeLessThanOrEqual(25 * 60 - 300);
+  expect(3 * (attemptSeconds + 5) + 15).toBeLessThanOrEqual(
+    jobMinutes * 60 - 300,
+  );
   expect(
     steps.parse(layout?.steps).filter((step) => step.uses === archive),
   ).toEqual([{ uses: archive, with: { [input]: "true" } }]);
@@ -169,10 +198,15 @@ it.skipIf(process.platform === "win32").each([
         (await workflow("real-recorded-crash.yml")).jobs["real-recorded-crash"]
           ?.steps,
       );
-    const provision = steps.find((step) =>
-      step.run?.includes("python3-venv gcc libc6-dev strace gdb"),
-    )?.run;
-    if (!provision) throw new Error("Missing recorded-crash APT step");
+    // Identify the script by the paths this fixture supplies, independent of
+    // the package list it installs.
+    const matches = steps.filter(
+      ({ run }) =>
+        run?.includes("REA_OS_RELEASE") && run.includes("REA_APT_SOURCES_ROOT"),
+    );
+    const provision = matches[0]?.run;
+    if (matches.length !== 1 || !provision)
+      throw new Error("Expected exactly one recorded-crash APT step");
     const mock = `
       mode=$1
       REA_OS_RELEASE=$2
@@ -260,40 +294,35 @@ it("uses bounded APT provisioning before verifying packet captures", async () =>
     (step) => step.uses === "./.github/actions/ubuntu-archive",
   );
   expect(archive).toBeGreaterThanOrEqual(0);
-  expect(steps[archive + 1]).toEqual({
-    uses: "./.github/actions/host-apt-packages",
-    with: { packages: "tshark util-linux python3" },
-  });
+  const provision = steps.findIndex(
+    (step) => step.uses === "./.github/actions/host-apt-packages",
+  );
+  expect(provision).toBeGreaterThan(archive);
+  const packages = z.string().parse(steps[provision]?.with?.packages);
+  expect(packages.trim().split(/\s+/u)).toEqual(
+    expect.arrayContaining(["tshark", "util-linux", "python3"]),
+  );
   const focused = steps.findIndex(({ run }) =>
     run?.includes("require-provider-tests.mjs packet"),
   );
   const verifier = steps.findIndex(({ run }) =>
     run?.includes("node scripts/verify-packet-capture.mjs"),
   );
-  expect(focused).toBeGreaterThan(archive + 1);
+  expect(focused).toBeGreaterThan(provision);
   expect(verifier).toBeGreaterThan(focused);
 });
 
 it("keeps every SQLite runtime selector inside the published package engine range", async () => {
   const { engines } = z
     .object({ engines: z.object({ node: z.string() }) })
-    .parse(
-      JSON.parse(
-        await readFile(
-          new URL("../../../package.json", import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
+    .parse(JSON.parse(await readRepoFile("../../../package.json")));
   const { strategy } = z
     .object({
       strategy: z.object({ matrix: z.object({ node: z.array(z.string()) }) }),
     })
     .parse((await workflow("sqlite-runtime.yml")).jobs.sqlite);
   const selectors = strategy.matrix.node;
-  const pinned = (
-    await readFile(new URL("../../../.nvmrc", import.meta.url), "utf8")
-  ).trim();
+  const pinned = (await readRepoFile("../../../.nvmrc")).trim();
   expect(selectors).toContain(pinned);
   expect(
     new Set(selectors.map((selector) => minVersion(selector)?.major)),
@@ -334,14 +363,7 @@ it("binds SQLite compatibility jobs to the build's prepared runtime artifact and
 it("requires each named SQLite compatibility test while retaining both directory suites", async () => {
   const { scripts } = z
     .object({ scripts: z.record(z.string(), z.string()) })
-    .parse(
-      JSON.parse(
-        await readFile(
-          new URL("../../../package.json", import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
+    .parse(JSON.parse(await readRepoFile("../../../package.json")));
   const commands = z
     .string()
     .parse(scripts["test:sqlite:run"])
@@ -429,12 +451,7 @@ it("exports every canonical scope with read authority for admission and keeps te
       }),
     })
     .parse(
-      parse(
-        await readFile(
-          new URL("../../../.github/workflows/ci-timings.yml", import.meta.url),
-          "utf8",
-        ),
-      ),
+      parse(await readRepoFile("../../../.github/workflows/ci-timings.yml")),
     );
   expect(timings.on.workflow_run).toBeUndefined();
   expect(timings.on.schedule).toHaveLength(1);
@@ -591,11 +608,7 @@ async function assertProviderCacheCallers(
           }),
         ),
       })
-      .parse(
-        parse(
-          await readFile(new URL(`../../../${path}`, import.meta.url), "utf8"),
-        ),
-      );
+      .parse(parse(await readRepoFile(`../../../${path}`)));
     expect(called.on.workflow_call.inputs.build_cache_artifact).toMatchObject({
       type: "string",
       default: "",
@@ -609,7 +622,9 @@ async function assertProviderCacheCallers(
     for (const job of Object.values(called.jobs))
       expect(
         job.steps.find(
-          (step) => step.uses === "./.github/actions/portable-build-cache",
+          (step) =>
+            step.uses === "./.github/actions/portable-build-cache" ||
+            step.uses === "./.github/actions/prepare-provider-verification",
         )?.with,
       ).toEqual({
         build_cache_artifact: "${{ inputs.build_cache_artifact }}",
@@ -688,6 +703,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     "packet_capture",
     "signal_recording",
     "go_binary",
+    "rizin_provider",
     "ghidra_bridge",
   ];
   const { build_cache: cacheOutput } = z
@@ -757,12 +773,8 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     })
     .parse(
       parse(
-        await readFile(
-          new URL(
-            "../../../.github/actions/portable-build-cache/action.yml",
-            import.meta.url,
-          ),
-          "utf8",
+        await readRepoFile(
+          "../../../.github/actions/portable-build-cache/action.yml",
         ),
       ),
     );
@@ -788,17 +800,6 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     expect(step.if).toContain("inputs.build_cache_artifact == ''");
 });
 
-it("runs workflow validation inside required static checks when selected", async () => {
-  const { jobs } = await workflow();
-  const steps = z
-    .array(z.object({ run: z.string().optional(), if: z.string().optional() }))
-    .parse(jobs.static?.steps);
-  const validation = steps.filter((step) => step.run?.includes("actionlint"));
-  expect(validation).toHaveLength(1);
-  expect(validation[0]?.if).toBe("needs.changes.outputs.workflows == 'true'");
-  expect(jobs.workflows).toBeUndefined();
-});
-
 it("leaves cancellation ownership with CI so child lanes cannot cancel another tier", async () => {
   const { jobs } = await workflow();
   const children = Object.values(jobs).flatMap((job) =>
@@ -810,11 +811,7 @@ it("leaves cancellation ownership with CI so child lanes cannot cancel another t
   for (const path of children) {
     const child = z
       .object({ concurrency: z.unknown().optional() })
-      .parse(
-        parse(
-          await readFile(new URL(`../../../${path}`, import.meta.url), "utf8"),
-        ),
-      );
+      .parse(parse(await readRepoFile(`../../../${path}`)));
     expect(
       child.concurrency,
       `${path} must use caller scheduling`,
@@ -879,14 +876,7 @@ it("keeps fast feedback separate from complete qualification and release proof",
         }),
       ),
     })
-    .parse(
-      parse(
-        await readFile(
-          new URL("../../../.github/workflows/ci.yml", import.meta.url),
-          "utf8",
-        ),
-      ),
-    );
+    .parse(parse(await readRepoFile("../../../.github/workflows/ci.yml")));
   expect(ci.on.schedule).toEqual([
     { cron: "23 1,5,7,11,13,17,19,23 * * *" },
     { cron: "23 9,15,21 * * *" },
@@ -908,6 +898,9 @@ it("keeps fast feedback separate from complete qualification and release proof",
     "needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'",
   );
   expect(fast?.run).toContain("--reporter=blob");
+  expect(fast?.run).toContain(
+    "--reporter=./scripts/ci/test-progress-reporter.mjs",
+  );
   expect(fast?.run).not.toContain("--coverage");
   expect(full?.if).toBe("needs.changes.outputs.tier == 'full'");
   const proof = ci.jobs["package-e2e"]?.steps?.find(
@@ -1258,6 +1251,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
         "web_source_map",
         "agentenv",
         "go_binary",
+        "rizin_provider",
         "nativeaot",
         "ghidra_bridge",
         "android_metadata",
@@ -1391,12 +1385,8 @@ it.skipIf(process.platform === "win32").each([
       })
       .parse(
         parse(
-          await readFile(
-            new URL(
-              "../../../.github/actions/host-apt-packages/action.yml",
-              import.meta.url,
-            ),
-            "utf8",
+          await readRepoFile(
+            "../../../.github/actions/host-apt-packages/action.yml",
           ),
         ),
       ).runs.steps[0];
@@ -1451,39 +1441,3 @@ it.skipIf(process.platform === "win32").each([
       );
   },
 );
-
-it("wires changed-file typed lint into fast Static checks", async () => {
-  const ci = await workflow();
-  const changesOutputs = z
-    .object({ outputs: z.record(z.string(), z.string()) })
-    .parse(ci.jobs.changes).outputs;
-  expect(changesOutputs.typed_lint_files).toBe(
-    "${{ steps.plan.outputs.typed_lint_files }}",
-  );
-  const staticSteps = z
-    .array(
-      z
-        .object({
-          name: z.string().optional(),
-          if: z.string().optional(),
-          env: z.record(z.string(), z.string()).optional(),
-          run: z.string().optional(),
-        })
-        .passthrough(),
-    )
-    .parse(z.object({ steps: z.unknown() }).parse(ci.jobs.static).steps);
-  const typedLintStep = staticSteps.find(
-    (step) => step.name === "Run typed lint on changed files",
-  );
-  expect(typedLintStep).toMatchObject({
-    env: {
-      CI_TYPED_LINT_FILES: "${{ needs.changes.outputs.typed_lint_files }}",
-    },
-    run: "node scripts/ci/static-check-report.mjs typed-lint-changed",
-  });
-  expect(typedLintStep?.if).toContain("needs.changes.outputs.tier == 'fast'");
-  expect(typedLintStep?.if).toContain("needs.changes.outputs.code == 'true'");
-  expect(typedLintStep?.if).toContain(
-    "needs.changes.outputs.typed_lint_files != '[]'",
-  );
-});

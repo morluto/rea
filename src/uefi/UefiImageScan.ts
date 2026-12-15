@@ -25,13 +25,13 @@ import {
 } from "./FirmwareVolume.js";
 import {
   absoluteOffset,
+  hexOffset,
   imageRegion,
   localOffsetOf,
   sliceRegion,
   type ScanRegion,
 } from "./UefiBytes.js";
 import {
-  hexOffset,
   UefiScanContext,
   type FileBuilder,
   type SectionBuilder,

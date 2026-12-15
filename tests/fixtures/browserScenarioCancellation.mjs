@@ -1,3 +1,4 @@
+import { emptyBrowserScenarioEvents } from "./browserScenarioEmptyEvents.mjs";
 import assert from "node:assert/strict";
 import { dirname, resolve } from "node:path";
 import { registerHooks } from "node:module";
@@ -51,16 +52,7 @@ class ControlledSession {
     return 0;
   }
   events() {
-    return {
-      retained: 0,
-      dropped: 0,
-      items: [],
-      omissions: {
-        by_kind: [],
-        network_transactions: [],
-        network_transaction_range: null,
-      },
-    };
+    return emptyBrowserScenarioEvents();
   }
   async perform(action, signal) {
     assert.equal(action.action, "wait_for_timeout");

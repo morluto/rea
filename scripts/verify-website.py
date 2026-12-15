@@ -1,6 +1,5 @@
 """Check website references, search metadata and the sole production publisher."""
 
-from html.parser import HTMLParser
 from pathlib import Path
 import json
 import re
@@ -11,7 +10,7 @@ from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
-from website import NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, page_url, ranked_contributors, social_image_path, sync_pages
+from website import HeadTitleParser, NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
 from website_references import markdown_references, parse_markdown, split_reference
 
@@ -36,8 +35,7 @@ def markdown_ids(path):
     """Collect GitHub heading anchors and explicit HTML IDs in local Markdown."""
     tokens = parse_markdown(path.read_text(encoding="utf-8"))
     parser = HtmlReferences()
-    identifiers = set()
-    counts = {}
+    next_suffix = {}
     for index, token in enumerate(tokens):
         if token.type == "html_block":
             parser.feed(token.content)
@@ -49,11 +47,13 @@ def markdown_ids(path):
             continue
         text = "".join(heading_text(tokens[index + 1].children or ())).lower()
         slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LN").replace(" ", "-")
-        count = counts.get(slug, 0)
-        identifiers.add(f"{slug}-{count}" if count else slug)
-        counts[slug] = count + 1
+        identifier = slug
+        while identifier in next_suffix:
+            identifier = f"{slug}-{next_suffix[slug]}"
+            next_suffix[slug] += 1
+        next_suffix[identifier] = 1
     parser.close()
-    return identifiers | parser.ids
+    return parser.ids.union(next_suffix)
 
 
 def checked_references(references, label, errors, *, obsolete_hint=""):
@@ -82,7 +82,7 @@ def check_repository_links(root):
         parser.feed(path.read_text(encoding="utf-8"))
         sources[path] = parser.references
     for path, references in sources.items():
-        label = path.relative_to(root)
+        label = path.relative_to(root).as_posix()
         for reference, url in checked_references(references, label, errors):
             if url.hostname == "github.com":
                 match = re.match(r"^/morluto/rea/(?:blob|tree)/main/(.+)$", url.path)
@@ -100,7 +100,7 @@ def check_repository_links(root):
     return errors
 
 
-class HtmlReferences(HTMLParser):
+class HtmlReferences(HeadTitleParser):
     """Collect document IDs and references without fetching external URLs."""
 
     def __init__(self):
@@ -108,9 +108,6 @@ class HtmlReferences(HTMLParser):
         self.ids = set()
         self.references = []
         self.duplicate_ids = []
-        self.in_head = False
-        self.in_title = False
-        self.titles = []
         self.meta = {}
         self.properties = {}
         self.canonicals = []
@@ -130,17 +127,13 @@ class HtmlReferences(HTMLParser):
             self.translation_fallback = attributes.get("data-translation-fallback") == "true"
         if tag == "h1":
             self.h1_count += 1
-        if tag == "head":
-            self.in_head = True
+        super().handle_starttag(tag, attrs)
         if self.in_head:
             if tag == "link" and attributes.get("rel") == "alternate" and attributes.get("hreflang"):
                 language = attributes["hreflang"]
                 if language in self.alternates:
                     self.duplicate_ids.append("hreflang:" + language)
                 self.alternates[language] = attributes.get("href") or ""
-            if tag == "title":
-                self.titles.append("")
-                self.in_title = True
             if (
                 tag == "link"
                 and "canonical" in (attributes.get("rel") or "").lower().split()
@@ -168,16 +161,9 @@ class HtmlReferences(HTMLParser):
         if attributes.get("data-copy"):
             self.copy_targets.append(attributes["data-copy"])
 
-    def handle_endtag(self, tag):
-        if tag == "head":
-            self.in_head = False
-        if tag == "title":
-            self.in_title = False
-
     def handle_data(self, data):
         self.text.append(data)
-        if self.in_title:
-            self.titles[-1] += data
+        super().handle_data(data)
 
     def noindex(self):
         """Recognize directives that exclude this page from Google's index."""
@@ -192,7 +178,7 @@ def check_search_metadata(site, pages):
     errors = []
     indexable = set()
     titles = set()
-    previews = {"assets/social-card.png"}
+    previews = {"assets/rea-social-card.png"}
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         title = page.titles[0].strip() if len(page.titles) == 1 else ""
@@ -357,7 +343,7 @@ def check_site(site):
         errors.append(f"{site}/index.html is missing; run scripts/prepare-website.py")
 
     for path, page in pages.items():
-        label = path.relative_to(site)
+        label = path.relative_to(site).as_posix()
         for identifier in page.duplicate_ids:
             errors.append(f"{label}: duplicate ID {identifier!r}")
         for identifier in page.copy_targets:
@@ -396,7 +382,7 @@ def check_site(site):
         try:
             ET.parse(path)
         except ET.ParseError as error:
-            errors.append(f"{path.relative_to(site)}: invalid SVG XML: {error}")
+            errors.append(f"{path.relative_to(site).as_posix()}: invalid SVG XML: {error}")
     indexable, metadata_errors = check_search_metadata(site, pages)
     errors.extend(metadata_errors)
     return len(pages), references, indexable, errors

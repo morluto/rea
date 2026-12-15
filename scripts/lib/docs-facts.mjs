@@ -1,6 +1,9 @@
 import { readFile, readdir, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+const leavesRelativeRoot = (path) =>
+  path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path);
+
 const repoRelative = (root, from, target) => {
   const index = target.search(/[#?]/u);
   const pathPart = index === -1 ? target : target.slice(0, index);
@@ -9,12 +12,7 @@ const repoRelative = (root, from, target) => {
     return target;
   const absolute = resolve(root, dirname(from), pathPart);
   const withinRepo = relative(root, absolute);
-  if (
-    withinRepo === ".." ||
-    withinRepo.startsWith(`..${sep}`) ||
-    isAbsolute(withinRepo)
-  )
-    return target;
+  if (leavesRelativeRoot(withinRepo)) return target;
   return `${withinRepo.split(sep).join("/")}${suffix}`;
 };
 
@@ -71,11 +69,7 @@ export const skillReferenceIssues = async (skillRoot) => {
         destination.split("#")[0],
       );
       const withinBundle = relative(resolve(skillRoot), target);
-      if (
-        withinBundle === ".." ||
-        withinBundle.startsWith(`..${sep}`) ||
-        isAbsolute(withinBundle)
-      ) {
+      if (leavesRelativeRoot(withinBundle)) {
         issues.push(
           `${path}: reference escapes installed skill bundle: ${destination}`,
         );
@@ -235,17 +229,10 @@ export const documentationFactIssues = async (root, catalog) => {
   for (const client of catalog.setup_clients)
     requireText(issues, repairPath, repair, `\`${client.id}\``);
 
-  const agents = await readFile(join(root, "AGENTS.md"), "utf8");
-  requireText(issues, "AGENTS.md", agents, "docs/public/product-catalog.json");
-
-  const templatePath = ".github/pull_request_template.md";
-  const template = await readFile(join(root, templatePath), "utf8");
-  requireText(
-    issues,
-    templatePath,
-    template,
-    "docs/public/product-catalog.json",
-  );
+  for (const path of ["AGENTS.md", ".github/pull_request_template.md"]) {
+    const content = await readFile(join(root, path), "utf8");
+    requireText(issues, path, content, "docs/public/product-catalog.json");
+  }
 
   return issues;
 };

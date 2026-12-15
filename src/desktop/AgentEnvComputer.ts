@@ -142,7 +142,7 @@ const retainGuestFiles = (
     if (part.path !== undefined) retained.set(part.path, part.bytes);
   }
   if (decodedBytes <= reportedBytes) return { ok: true, files: retained };
-  const remediation = `The computer reported ${String(reportedBytes)} file bytes, but the data/get answer decoded to ${String(decodedBytes)} bytes. The extra bytes were not kept. A reported size is only a ceiling when the answer is no larger.`;
+  const remediation = `The computer reported ${String(reportedBytes)} file bytes, but the data/get answer decoded to ${String(decodedBytes)} bytes. The extra bytes were not kept. Correct the guest's file-size report before trying again.`;
   return {
     ok: false,
     error: guestFileAnswerError(

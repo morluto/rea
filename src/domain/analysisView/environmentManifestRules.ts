@@ -1,4 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
+import type { jsonValueType } from "../jsonShape.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
   spelledLikeObserved,
@@ -6,6 +7,7 @@ import {
   type SpellingSummary,
 } from "./environmentManifestSpelling.js";
 import type { RouteRule } from "./webNetworkRouteTemplates.js";
+import { isPostgrestNamedSegment } from "./postgrestQuery.js";
 import { appendAll } from "../appendAll.js";
 
 /** Opt-in template rules applied after the four exact format rules. */
@@ -20,13 +22,7 @@ export type TemplateRule = (typeof TEMPLATE_RULES)[number];
 /** The opt-in rules whose parameters a prefix-variance parameter can share; never itself, so shared evidence does not chain. */
 type SharedRule = Exclude<TemplateRule, "prefix-variance">;
 
-export type JsonTypeName =
-  | "string"
-  | "number"
-  | "boolean"
-  | "object"
-  | "array"
-  | "null";
+export type JsonTypeName = ReturnType<typeof jsonValueType>;
 
 /** Value-free top-level JSON key types of one recorded request body. */
 export interface BodyShape {
@@ -184,14 +180,20 @@ const templateAfterUidLiteral = (parts: readonly RoutePart[]): RoutePart[] =>
       : part;
   });
 
-const templateOpaqueTokens = (parts: readonly RoutePart[]): RoutePart[] =>
-  parts.map((part) =>
+const literalNames = (parts: readonly RoutePart[]): (string | undefined)[] =>
+  parts.map((part) => (part.kind === "literal" ? part.value : undefined));
+
+const templateOpaqueTokens = (parts: readonly RoutePart[]): RoutePart[] => {
+  const literals = literalNames(parts);
+  return parts.map((part, index) =>
     part.kind === "literal" &&
     OPAQUE_TOKEN.test(part.value) &&
-    !VERSION_TOKEN.test(part.value)
+    !VERSION_TOKEN.test(part.value) &&
+    !isPostgrestNamedSegment(literals, index)
       ? param("opaque-token", [part.value])
       : part,
   );
+};
 
 const literalAt = (group: ToolGroup, position: number): string => {
   const part = group.parts[position];
@@ -204,7 +206,13 @@ const identifierLikeSiblings = (
   position: number,
 ): ReadonlySet<ToolGroup> => {
   const eligible = new Set<ToolGroup>();
-  const previous = literal[0]?.parts[position - 1];
+  const sampleParts = literal[0]?.parts;
+  if (
+    sampleParts !== undefined &&
+    isPostgrestNamedSegment(literalNames(sampleParts), position)
+  )
+    return eligible;
+  const previous = sampleParts?.[position - 1];
   const plural = previous?.kind === "literal" && previous.value.endsWith("s");
   const hyphenated: ToolGroup[] = [];
   for (const group of literal) {
@@ -235,16 +243,11 @@ const mergeLiteralSiblings = (
   const shape = withParts(
     first,
     first.parts.map((part, index) =>
-      index === position
-        ? param("sibling-variance", [literalAt(first, position)])
-        : part,
+      index === position ? param("sibling-variance", []) : part,
     ),
   );
   return [
-    mergeGroups(
-      groups.map((group) => (group === first ? shape : group)),
-      shape,
-    ),
+    mergeGroups(groups, shape),
     ...literal.filter((group) => !eligible.has(group)),
   ];
 };
@@ -362,18 +365,13 @@ const mergePairBucket = (
     first.parts.map((part, index) =>
       index === position || index === position + 1
         ? {
-            ...param("sibling-pair-variance", [literalAt(first, index)]),
+            ...param("sibling-pair-variance", []),
             pairRole: index === position ? "namespace" : "name",
           }
         : part,
     ),
   );
-  return [
-    mergeGroups(
-      bucket.map((group) => (group === first ? shape : group)),
-      shape,
-    ),
-  ];
+  return [mergeGroups(bucket, shape)];
 };
 
 /** Merge groups that differ in two adjacent literals after a plural literal, such as `/repos/{owner}/{repo}/…`. */

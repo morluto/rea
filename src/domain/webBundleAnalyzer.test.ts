@@ -799,6 +799,7 @@ describe("web bundle API classification parity", () => {
         response.headers.get("content-type");
         request?.headers.delete("cookie");
         new URL(location.href).searchParams.get("page");
+        const params = new URLSearchParams(location.search); params.get("code");
         api.headers.post("/v1/headers");
         api.searchParams.request("/search");
         new Headers().get("/users");
@@ -817,7 +818,6 @@ describe("web bundle API classification parity", () => {
     ).toEqual([
       "../search",
       "/search",
-      "/users",
       "/v1/headers",
       "cache-key",
       "https://api.example.test/headers",
@@ -1101,14 +1101,11 @@ describe("web bundle endpoint candidate classification", () => {
 });
 
 describe("web bundle cross-script finding deduplication", () => {
-  it("merges the same endpoint across scripts and keeps first occurrence order", () => {
-    const firstCapture = inspection("fetch('/shared'); fetch('/only-first');");
-    const secondScript = inspection("fetch('/shared'); fetch('/only-second');")
-      .scripts.items[0];
+  const pairedInspection = (firstSource: string, secondSource: string) => {
+    const firstCapture = inspection(firstSource);
+    const secondScript = inspection(secondSource).scripts.items[0];
     if (secondScript === undefined)
       throw new Error("Missing second script fixture");
-    const firstKey = firstCapture.scripts.items[0]?.script_key;
-    if (firstKey === undefined) throw new Error("Missing first script fixture");
     const secondKey = `scr_${"2".repeat(64)}`;
     firstCapture.scripts.items.push({
       ...secondScript,
@@ -1116,6 +1113,16 @@ describe("web bundle cross-script finding deduplication", () => {
       url: `${origin}/assets/second.js`,
     });
     firstCapture.scripts.total += 1;
+    return { firstCapture, secondKey };
+  };
+
+  it("merges the same endpoint across scripts and keeps first occurrence order", () => {
+    const { firstCapture, secondKey } = pairedInspection(
+      "fetch('/shared'); fetch('/only-first');",
+      "fetch('/shared'); fetch('/only-second');",
+    );
+    const firstKey = firstCapture.scripts.items[0]?.script_key;
+    if (firstKey === undefined) throw new Error("Missing first script fixture");
 
     const result = analyzeWebBundleFixture(firstCapture);
     const endpoints = result.observations.endpoints;
@@ -1140,23 +1147,12 @@ describe("web bundle cross-script finding deduplication", () => {
   });
 
   it("merges the same route across scripts", () => {
-    const firstCapture = inspection(
+    const { firstCapture, secondKey } = pairedInspection(
       'const routes = [{ path: "/users" }, { path: "/only-first" }];',
-    );
-    const secondScript = inspection(
       'const routes = [{ path: "/users" }, { path: "/only-second" }];',
-    ).scripts.items[0];
-    if (secondScript === undefined)
-      throw new Error("Missing second script fixture");
+    );
     const firstKey = firstCapture.scripts.items[0]?.script_key;
     if (firstKey === undefined) throw new Error("Missing first script fixture");
-    const secondKey = `scr_${"2".repeat(64)}`;
-    firstCapture.scripts.items.push({
-      ...secondScript,
-      script_key: secondKey,
-      url: `${origin}/assets/second.js`,
-    });
-    firstCapture.scripts.total += 1;
 
     const result = analyzeWebBundleFixture(firstCapture);
     const routes = result.observations.routes;
@@ -1175,19 +1171,10 @@ describe("web bundle cross-script finding deduplication", () => {
   });
 
   it("keeps the same endpoint value under different mechanisms separate", () => {
-    const firstCapture = inspection("fetch('/shared');");
-    const secondScript = inspection(
+    const { firstCapture } = pairedInspection(
+      "fetch('/shared');",
       'const xhr = new XMLHttpRequest(); xhr.open("GET", "/shared");',
-    ).scripts.items[0];
-    if (secondScript === undefined)
-      throw new Error("Missing second script fixture");
-    const secondKey = `scr_${"2".repeat(64)}`;
-    firstCapture.scripts.items.push({
-      ...secondScript,
-      script_key: secondKey,
-      url: `${origin}/assets/second.js`,
-    });
-    firstCapture.scripts.total += 1;
+    );
 
     const result = analyzeWebBundleFixture(firstCapture);
     const endpoints = result.observations.endpoints;
@@ -2011,6 +1998,16 @@ describe("web metadata key semantics", () => {
   });
 
   it("projects only exact input schema property names", () => {
+    const expectedSchemaFields = (
+      name: string,
+      propertyNames: readonly string[],
+      coverage: "partial" | "not_present" | "unknown",
+    ) => ({
+      name,
+      schema_property_names: propertyNames,
+      schema_property_names_coverage: coverage,
+    });
+
     const result = analyzeWebBundleFixture(
       inspection(`
       document.modelContext.registerTool({
@@ -2043,51 +2040,15 @@ describe("web metadata key semantics", () => {
         }),
       ),
     ).toEqual([
-      {
-        name: "literal",
-        schema_property_names: ["", "properties", "type"],
-        schema_property_names_coverage: "partial",
-      },
-      {
-        name: "missing properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "dynamic properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "null properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "missing schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "dynamic schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "null schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "spread schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "computed literal keys",
-        schema_property_names: ["", "literal"],
-        schema_property_names_coverage: "partial",
-      },
+      expectedSchemaFields("literal", ["", "properties", "type"], "partial"),
+      expectedSchemaFields("missing properties", [], "not_present"),
+      expectedSchemaFields("dynamic properties", [], "unknown"),
+      expectedSchemaFields("null properties", [], "unknown"),
+      expectedSchemaFields("missing schema", [], "not_present"),
+      expectedSchemaFields("dynamic schema", [], "unknown"),
+      expectedSchemaFields("null schema", [], "not_present"),
+      expectedSchemaFields("spread schema", [], "unknown"),
+      expectedSchemaFields("computed literal keys", ["", "literal"], "partial"),
     ]);
   });
 });
@@ -2545,3 +2506,16 @@ it.each([
     );
   },
 );
+
+it("keeps a request unresolved when credentials cannot be removed from its recorded spelling", () => {
+  const raw = "/\t/fixture:placeholder@api.example.test:443/items";
+  const source = "fetch(" + JSON.stringify(raw) + ");";
+  const result = analyzeWebBundleFixture(inspection(source));
+  expect(result.observations.endpoints).toEqual([]);
+  expect(result.unknowns).toContainEqual(
+    expect.objectContaining({
+      dimension: "endpoints",
+      call_sites: [expect.objectContaining({ mechanism: "call:fetch" })],
+    }),
+  );
+});
