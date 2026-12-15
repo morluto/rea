@@ -52,6 +52,8 @@
 
 ### Fixes
 
+- Infer the Swift runtime convention from library filenames in Apple app inventories. [#9796](https://github.com/morluto/rea/pull/9796). Thanks @liugedragon.
+
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
 
 - Preserve captured binary stdout when a producer reuses its write buffer. [#19462](https://github.com/morluto/rea/pull/19462). Thanks @ShuaixinHuang.
