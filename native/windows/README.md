@@ -53,41 +53,71 @@ refusing the new control. For example, JavaScript source staging requires
 `runtimeWriteTransient: true`. Do not replace it with immutable staging or
 path-based writes to suppress an incompatibility.
 
-From the checkout root, replace `<matching-version>` with the `version` in
-`package.json`. Verify the tarball digest against the npm registry before
-extracting.
+Run the example for your shell from the checkout root. It reads the version
+from `package.json`, checks the downloaded archive against the npm registry,
+and restores the manifest and addon. The example uses a new temporary directory
+and removes it when the commands finish.
 
 In PowerShell (Windows 10+):
 
 ```powershell
-npm view rea-agents@<matching-version> dist.integrity
-npm pack rea-agents@<matching-version>
-[Convert]::ToBase64String([System.Security.Cryptography.SHA512]::Create().ComputeHash([System.IO.File]::ReadAllBytes((Resolve-Path .\rea-agents-<matching-version>.tgz))))
-New-Item -ItemType Directory -Path .tmp-restore -Force
-tar -xzf rea-agents-<matching-version>.tgz -C .tmp-restore package/native/windows/build
-New-Item -ItemType Directory -Force -Path native/windows/build
-Copy-Item .tmp-restore/package/native/windows/build/* native/windows/build/ -Force
-Remove-Item -Recurse -Force .tmp-restore, rea-agents-<matching-version>.tgz
-npm run verify:windows-native:artifact
+$version = node -p "require('./package.json').version"
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the checkout version.' }
+$package = "rea-agents@$version"
+$manifest = 'package/native/windows/build/manifest.json'
+$addon = 'package/native/windows/build/rea-windows-x64.node'
+$stage = (New-Item -ItemType Directory -ErrorAction Stop -Path (
+  Join-Path ([IO.Path]::GetTempPath()) "rea-windows-$([guid]::NewGuid())"
+)).FullName
+try {
+  $expected = npm view $package dist.integrity
+  if ($LASTEXITCODE -ne 0) { throw 'Could not read the npm registry digest.' }
+  npm pack $package --ignore-scripts --pack-destination $stage
+  if ($LASTEXITCODE -ne 0) { throw 'Could not download the matching archive.' }
+  $archive = Join-Path $stage "rea-agents-$version.tgz"
+  $actual = node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" $archive
+  if ($LASTEXITCODE -ne 0 -or $actual -cne $expected) {
+    throw 'The archive digest does not match the npm registry.'
+  }
+  tar -xzf $archive -C $stage $manifest $addon
+  if ($LASTEXITCODE -ne 0) { throw 'Could not extract the two artifact files.' }
+  $destination = 'native/windows/build'
+  New-Item -ItemType Directory -Force -Path $destination -ErrorAction Stop | Out-Null
+  $files = (Join-Path $stage $manifest), (Join-Path $stage $addon)
+  Copy-Item -LiteralPath $files -Destination $destination -Force -ErrorAction Stop
+  npm run verify:windows-native:artifact
+  if ($LASTEXITCODE -ne 0) { throw 'The restored Windows artifact did not pass verification.' }
+} finally {
+  Remove-Item -LiteralPath $stage -Recurse -Force
+}
 ```
 
-In POSIX shell (Git Bash / WSL):
+In POSIX shell (Git Bash or WSL):
 
 ```sh
-npm view rea-agents@<matching-version> dist.integrity
-npm pack rea-agents@<matching-version>
-openssl dgst -sha512 -binary rea-agents-<matching-version>.tgz | openssl base64 -A
-mkdir -p .tmp-restore native/windows/build
-tar -xzf rea-agents-<matching-version>.tgz -C .tmp-restore package/native/windows/build
-cp .tmp-restore/package/native/windows/build/manifest.json native/windows/build/
-cp .tmp-restore/package/native/windows/build/rea-windows-x64.node native/windows/build/
-rm -rf .tmp-restore rea-agents-<matching-version>.tgz
-npm run verify:windows-native:artifact
+(
+  set -eu
+  version=$(node -p "require('./package.json').version")
+  package="rea-agents@$version"
+  manifest=package/native/windows/build/manifest.json
+  addon=package/native/windows/build/rea-windows-x64.node
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/rea-windows.XXXXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  expected=$(npm view "$package" dist.integrity)
+  npm pack "$package" --ignore-scripts --pack-destination "$stage"
+  archive="$stage/rea-agents-$version.tgz"
+  actual=$(node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" "$archive")
+  if [ "$actual" != "$expected" ]; then
+    printf '%s\n' 'The archive digest does not match the npm registry.' >&2
+    exit 1
+  fi
+  tar -xzf "$archive" -C "$stage" "$manifest" "$addon"
+  destination=native/windows/build
+  mkdir -p "$destination"
+  cp "$stage/$manifest" "$stage/$addon" "$destination/"
+  npm run verify:windows-native:artifact
+)
 ```
-
-The computed base64 digest must match the `dist.integrity` value after its
-`sha512-` prefix. Extracting only `package/native/windows/build` skips the rest of
-the package.
 
 This is a manual recovery step. REA does not fetch or install the artifact
 automatically. Alternatively, build it using the Linux/MinGW lane above.
