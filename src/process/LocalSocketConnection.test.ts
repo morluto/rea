@@ -112,3 +112,14 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+it("reports a synchronous invalid port through the connection result", async () => {
+  const result = await connectLocalSocketOnce(
+    { host: "127.0.0.1", port: -1 },
+    new AbortController().signal,
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { kind: "error", cause: { code: "ERR_SOCKET_BAD_PORT" } },
+  });
+});
