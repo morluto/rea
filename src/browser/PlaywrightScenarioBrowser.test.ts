@@ -1045,6 +1045,9 @@ it("cancels same-target queued connection before acquiring a browser", async () 
     expect(connectOverCDP).toHaveBeenCalledTimes(1);
 
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const removeAbort = vi.spyOn(controller.signal, "removeEventListener");
     const queued = openPlaywrightScenarioBrowser(
       makeScenario("page-1"),
