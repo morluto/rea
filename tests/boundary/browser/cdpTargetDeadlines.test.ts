@@ -563,10 +563,7 @@ it("reports a stalled browser-socket handshake on the discovery deadline", async
       server.url("/devtools/browser/stalled"),
     ),
     "list_browser_targets",
-    controller.signal,
-    discoveryTimeoutMs,
-    undefined,
-    commandTimeoutMs,
+    { signal: controller.signal, discoveryTimeoutMs, commandTimeoutMs },
   ).catch((cause: unknown) => cause);
   try {
     await waitFor(() => expect(server.sockets.size).toBe(1));
@@ -820,8 +817,7 @@ it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32
         server.url("/devtools/browser/max-deadline"),
       ),
       "list_browser_targets",
-      undefined,
-      MAX_NODE_TIMER_DELAY_MS,
+      { discoveryTimeoutMs: MAX_NODE_TIMER_DELAY_MS },
     ).catch((cause: unknown) => cause);
     await waitFor(() => expect(server.sockets.size).toBe(1));
     expireEveryTimer(MAX_NODE_TIMER_DELAY_MS);

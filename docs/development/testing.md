@@ -56,9 +56,13 @@ that invoke PowerShell themselves remain subject to their own policy checks.
 scripts import built modules through the package-private `#dist/*` alias, which
 Node resolves to `./dist/*` at run time and the check resolves to `./src/*`, so a
 domain signature change that breaks a listed script fails `check:fast` without a
-build. To add a script, switch its `../dist/` imports and those of the local
-modules it loads to `#dist/`, add it to the list, and fix what the check
-reports with JSDoc types. Name tool results with the
+build. The check uses a curated `files` list rather than an `include` glob.
+To add a script, migrate literal built-module imports in it and its local
+dependencies to `#dist/*`, move any sibling declaration types into the source
+as JSDoc, and remove the redundant declaration file. Add the script to the
+list, then run both typechecks and the typed-script declaration guard. Keep a
+script excluded until its required types and transitive imports pass these
+checks. Name tool results with the
 `scripts/lib/mcp-verifier-results.mjs` typedefs (`ToolName`,
 `VerifierOperationResult<N>`) so a result reads with its named contract's
 type. `tests/support/analysis-efficiency/android-mapping-retention.mjs` stays

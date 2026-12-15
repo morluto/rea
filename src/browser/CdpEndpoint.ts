@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { request, type ClientRequest, type IncomingMessage } from "node:http";
 import { isUtf8 } from "node:buffer";
 
@@ -196,7 +197,8 @@ export const withCdpDiscoveryDeadline = async <T>(
     () => abort("deadline", new Error("CDP discovery deadline exceeded")),
     timeoutMs,
   );
-  signal?.addEventListener("abort", onCallerAbort, { once: true });
+  const listener =
+    signal === undefined ? undefined : addAbortListener(signal, onCallerAbort);
   onCallerAbort();
   try {
     return await work(deadline.signal);
@@ -220,7 +222,7 @@ export const withCdpDiscoveryDeadline = async <T>(
     throw cause;
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener("abort", onCallerAbort);
+    listener?.[Symbol.dispose]();
   }
 };
 
@@ -481,13 +483,12 @@ export const readCdpJson = async (
     let request_: ClientRequest | undefined;
     let timer: NodeJS.Timeout | undefined;
     let settled = false;
-    const removeAbort = (): void =>
-      signal?.removeEventListener("abort", onAbort);
+    let subscription: ReturnType<typeof addAbortListener> | undefined;
     const finish = (error?: Error, value?: unknown): void => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
-      removeAbort();
+      subscription?.[Symbol.dispose]();
       if (error !== undefined) {
         reject(error);
         response?.destroy();
@@ -577,7 +578,7 @@ export const readCdpJson = async (
     request_.on("error", (cause: unknown) =>
       finish(endpointFailure(cause, operation, signal)),
     );
-    signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal !== undefined) subscription = addAbortListener(signal, onAbort);
     onAbort();
     if (settled) return;
     timer = setTimeout(

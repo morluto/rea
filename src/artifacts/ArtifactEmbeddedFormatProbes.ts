@@ -205,8 +205,11 @@ export class ArtifactEmbeddedFormatProbes {
     if (this.#facts.bunStandalone !== undefined)
       return this.#facts.bunStandalone;
     const observed = await probeBunStandaloneGraph(
-      this.source.handle,
-      this.source.initial.size,
+      artifactFileByteSource(
+        this.source.handle,
+        this.source.initial.size,
+        this.signal,
+      ),
       this.signal,
       this.limits.bun,
     );

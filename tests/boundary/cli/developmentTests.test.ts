@@ -9,6 +9,7 @@ import {
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
@@ -95,6 +96,69 @@ const testCommand = (root: string, ...arguments_: string[]) =>
     ["scripts/run-development-tests.mjs", ...arguments_],
     { ...process.env, NO_COLOR: "1" },
   );
+
+describe("development test runner comparison base", () => {
+  it("tells a shallow checkout to deepen history when the base ref exists", async () => {
+    const upstream = await fixture();
+    const ancestor = (await git(upstream, "rev-parse", "HEAD")).stdout.trim();
+    await git(upstream, "switch", "-c", "feature");
+    await writeFile(
+      join(upstream, "src/value.ts"),
+      "export const value = 2;\n",
+    );
+    await git(upstream, "add", "src/value.ts");
+    await commit(upstream, "feature work");
+    await git(upstream, "switch", "main");
+    await writeFile(join(upstream, "README.md"), "# Main advanced\n");
+    await git(upstream, "add", "README.md");
+    await commit(upstream, "main work");
+
+    const root = await createTestTempDirectory(
+      "rea-shallow-development-tests-",
+    );
+    await git(
+      root,
+      "clone",
+      "--quiet",
+      "--depth=1",
+      "--no-single-branch",
+      "--branch",
+      "feature",
+      pathToFileURL(upstream).href,
+      ".",
+    );
+    await git(root, "fetch", "origin", "main");
+    expect(
+      (await git(root, "rev-parse", "--is-shallow-repository")).stdout.trim(),
+    ).toBe("true");
+    await expect(
+      git(root, "rev-parse", "--verify", "origin/main"),
+    ).resolves.toBeDefined();
+    await expect(
+      testCommand(root, "changed", "--dry-run"),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "Deepen the history for both refs (for example, with git fetch --unshallow)",
+      ),
+    });
+    await expect(
+      testCommand(root, "changed", "--dry-run", "--base", "missing-ref"),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(
+        "Fetch origin/main or pass --base REVISION",
+      ),
+    });
+
+    await git(root, "fetch", "--unshallow", "origin");
+    const result = await testCommand(root, "changed", "--dry-run");
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      baseCommit: ancestor,
+      vitestArguments: expect.arrayContaining([`--changed=${ancestor}`]),
+    });
+  });
+});
 
 describe("development test runner symlink aliases", () => {
   it("rejects excluded file and directory aliases without running their targets", async ({

@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import {
   cliCommand,
   registerCliCommand,
@@ -244,7 +245,7 @@ describe("CLI advertised input schemas", () => {
     const cli = createCommandCli();
     registerCliCommand(cli, "fixture", {
       args: z.object({ scope: z.enum(["all", "selected"]).default("all") }),
-      run: () => ({ ok: true }),
+      run: () => new CliOutcome({ ok: true }),
     });
 
     presentOmittableDefaults(cli as unknown as CliInstance);
@@ -277,7 +278,7 @@ describe("omittable defaults omission rules", () => {
           .optional()
           .transform((value) => value ?? "x"),
       }),
-      run: () => ({ ok: true }),
+      run: () => new CliOutcome({ ok: true }),
     });
 
     presentOmittableDefaults(cli as unknown as CliInstance);

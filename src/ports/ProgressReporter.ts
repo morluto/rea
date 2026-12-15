@@ -98,6 +98,8 @@ export const createProgressReporter = (
       throwDeferredFailure();
       if (!Number.isFinite(update.completed) || update.completed < 0)
         throw new TypeError("Progress completed must be a nonnegative number");
+      if (update.total !== null && !Number.isFinite(update.total))
+        throw new TypeError("Progress total must be finite or null");
       if (update.total !== null && update.total < update.completed)
         throw new TypeError("Progress total cannot be less than completed");
       if (update.completed < lastCompleted)
