@@ -91,14 +91,11 @@ export class CdpRuntimeSession {
     // socket's handshake. A target socket's handshake and a browser-level
     // Target.attachToTarget each get commandTimeoutMs. One deadline around
     // both would expire a valid attach after a slow handshake.
-    const endpoint = await openCdpEndpoint(
-      input.cdp_endpoint,
-      operation,
-      options.signal,
-      undefined,
+    const endpoint = await openCdpEndpoint(input.cdp_endpoint, operation, {
+      signal: options.signal,
       owner,
       commandTimeoutMs,
-    );
+    });
     const { transport, target, allowedOrigins } = await openRuntimeTarget(
       endpoint,
       input,

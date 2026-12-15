@@ -40,9 +40,9 @@ vi.mock("./CdpTargetSession.js", () => ({
     operation: Parameters<
       import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner["register"]
     >[1],
-    _signal: unknown,
-    _limits: unknown,
-    owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner,
+    {
+      owner,
+    }: { owner: import("./CdpTargetSessionOwner.js").CdpTargetSessionOwner },
   ) => {
     // Admit fake events as CdpConnection does: subscribers read `registered`.
     const { fakeCdpEvents } =
@@ -1559,9 +1559,9 @@ it.each([false, true])(
         cleanupIncomplete: true,
         cleanupResources: ["browser_transport"],
       });
-      if (!(
-        rejected instanceof Error && rejected.cause instanceof AggregateError
-      ))
+      if (
+        !(rejected instanceof Error && rejected.cause instanceof AggregateError)
+      )
         throw new Error("Expected both physical cleanup errors");
       expect(rejected.cause.errors).toHaveLength(2);
       expect(rejected.cause.errors[0]).toBe(storageFailure);
