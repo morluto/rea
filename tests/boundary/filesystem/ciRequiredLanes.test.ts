@@ -101,6 +101,8 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
     expect(step["continue-on-error"] ?? false).toBe(false);
   const [refresh, toolchain] = provisioning;
   expect(refresh?.with?.[input]).toBe("true");
+  // The archive action rejects this opt-in outside Noble, before the first refresh.
+  expect([layout?.["runs-on"]].flat()).toEqual(["ubuntu-24.04"]);
   expect(toolchain?.with).toMatchObject({ "install-recommends": "false" });
   // Three attempts, each with its kill grace, plus 15 s of backoff must leave
   // the job five minutes to build and verify the fixtures.
