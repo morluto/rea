@@ -95,6 +95,7 @@ export type AvailabilityPolicy = {
   readonly processCaptureEnabled: boolean;
   readonly processCaptureHostRemediation?: string;
   readonly ownedProcessAvailability?: ProviderAvailability;
+  readonly processCapturePtyFailure?: string;
   readonly optionalProviderLoadFailures?: OptionalProviderLoadFailures;
   readonly commandProviderFailures?: CommandProviderLaunchFailures;
   readonly binaryLayoutEnabled?: boolean;
@@ -680,6 +681,11 @@ const workflowAvailabilityFor = (
       };
     if (policy.ownedProcessAvailability?.status === "unavailable")
       return observedAvailability(policy.ownedProcessAvailability);
+    if (policy.processCapturePtyFailure !== undefined)
+      return {
+        reason: "provider_unavailable",
+        remediation: policy.processCapturePtyFailure,
+      };
   }
   if (kind === "application") return { reason: "available", remediation: null };
   if (kind === "pcap-provider" || kind === "flutter-provider")
