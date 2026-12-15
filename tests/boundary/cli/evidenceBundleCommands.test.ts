@@ -296,7 +296,7 @@ cliTest(
     const reordered = { ...bundle, records: [...bundle.records].reverse() };
     const encoded = JSON.stringify(reordered);
     await writeFile(path, encoded);
-    const result = await runFileCli(cli, {
+    const result = await cli.run({
       arguments: ["evidence-export", path, output, "--json"],
       environment: { REA_LOG_LEVEL: "silent" },
     });
@@ -304,7 +304,7 @@ cliTest(
     expect(result.json).toMatchObject({
       code: "evidence_integrity_mismatch",
       message: expect.stringMatching(
-        /manifests are not canonical.*reordered, merged or edited by hand are refused, including by evidence-export/u,
+        /sections are not canonical: records.*export_evidence_bundle.*rerun the original analysis/u,
       ),
     });
     expect(JSON.stringify(result.json)).not.toMatch(/re-export the bundle/iu);

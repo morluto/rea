@@ -80,6 +80,8 @@
 
 - Resolve a retained summary's parent from the same Evidence bundle when a fresh session opens it. [#19479](https://github.com/morluto/rea/pull/19479). Thanks @ambujone.
 
+- Explain how to recover a refused Evidence bundle. Point callers to the original bundle, a fresh export from the session that holds the records, or rerunning the analysis. [#10154](https://github.com/morluto/rea/pull/10154).
+
 - Bound retained analysis-view text pages by serialized size across unbounded text views while keeping UTF-16 offsets, surrogate-pair boundaries, single-character continuation on oversized envelopes, and complete text reconstruction. [#19375](https://github.com/morluto/rea/pull/19375). Thanks @xu91102.
 
 - Return structured provider connection failures when a local socket cannot be created. [#19423](https://github.com/morluto/rea/pull/19423). Thanks @ShuaixinHuang01.
