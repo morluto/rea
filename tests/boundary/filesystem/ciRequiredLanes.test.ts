@@ -82,6 +82,7 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
       uses: z.string().optional(),
       with: z.record(z.string(), z.unknown()).optional(),
       "continue-on-error": z.unknown().optional(),
+      if: z.union([z.string(), z.boolean()]).optional(),
     }),
   );
   const layout = (await workflow("real-binary-layout.yml")).jobs[
@@ -97,8 +98,14 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
     .parse(layout?.steps)
     .filter(({ uses }) => uses === archive || uses === install);
   expect(provisioning.map(({ uses }) => uses)).toEqual([archive, install]);
-  for (const step of provisioning)
+  for (const step of provisioning) {
     expect(step["continue-on-error"] ?? false).toBe(false);
+    // Both steps must run after success and stop on prior failure.
+    const condition = String(step.if ?? true)
+      .replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/u, "$1")
+      .trim();
+    expect(condition).toMatch(/^(?:true|success\(\s*\))$/iu);
+  }
   const [refresh, toolchain] = provisioning;
   expect(refresh?.with?.[input]).toBe("true");
   // The archive action rejects this opt-in outside Noble, before the first refresh.
