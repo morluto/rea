@@ -585,7 +585,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             diagnostics = "\n".join(VERIFY.check_site(site)[3])
             for _, message in cases:
                 with self.subTest(message=message):
-                    self.assertIn(f"{page.relative_to(site)}: {message}", diagnostics)
+                    self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
     def test_repository_fragments_use_rendered_headings_and_html_ids(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -611,6 +611,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
                 ## ![Caf&eacute; *crème*](badge.svg)
 
+                ## Build
+                ## Build
+                ## Build 1
+                ## Build
+
+                ## Test-1
+                ## Test
+                ## Test
+
                 <p id="block-id">A block anchor.</p>
 
                 An <span id="inline-id">inline anchor</span>.
@@ -626,6 +635,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Leading rule](../docs/rule.md#ordinary-heading)
                 [Formatted](../docs/guide.md#read-the-guide-with-rea)
                 [Image alt text](../docs/guide.md#caf%C3%A9-cr%C3%A8me)
+                [Numbered build](../docs/guide.md#build-1-1)
+                [Third build](../docs/guide.md#build-2)
+                [Second test](../docs/guide.md#test-2)
                 [Block ID](../docs/guide.md#block-id)
                 [Inline ID](../docs/guide.md#inline-id)
                 [Metadata title](../docs/guide.md#title-guide)
@@ -633,7 +645,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Fenced ID](../docs/guide.md#example-id)
             """), encoding="utf-8")
 
-            source = page.relative_to(root)
+            source = "website/README.md"
             self.assertEqual(VERIFY.check_repository_links(root), [
                 f"{source}: missing Markdown fragment: ../docs/guide.md#title-guide",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-heading",

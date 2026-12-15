@@ -1,4 +1,9 @@
 import { completeSummaryView } from "./analysisViewBase.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
 import { z } from "zod";
@@ -203,13 +208,29 @@ export const projectMachoView = createReportProjector(
       source_total: source.total,
       source_exhaustive: source.exhaustive,
     };
-    const item = source.items.slice(view.offset, view.offset + view.limit);
+    type RetainedRow = (typeof source.items)[number];
+    const { rows: item, total } =
+      selectByteBoundedViewRowsWithSingleRowFallback<RetainedRow, RetainedRow>(
+        source.items,
+        view,
+        { matches: undefined, project: (row) => row },
+        {
+          parentEvidenceId: parent.evidenceId,
+          facet: `Mach-O ${view.facet}`,
+          envelope: {
+            ...common,
+            view,
+            item: [],
+            coverage: PLACEHOLDER_COVERAGE,
+          } as JsonValue,
+        },
+      );
     // The selected facet and its rows come from the same retained collection.
     const selection = { view: { ...view }, item } as MachoPageSelection;
     return ok({
       ...common,
       ...selection,
-      coverage: pageViewCoverage(view.offset, item.length, source.items.length),
+      coverage: pageViewCoverage(view.offset, item.length, total),
     });
   },
 );

@@ -281,6 +281,43 @@ it("retains available quality diagnostics after failure without keeping canceled
   expect(options["if-no-files-found"]).toBe("warn");
 });
 
+it("wires changed-file typed lint into fast Static checks", async () => {
+  const jobs = await workflow();
+  expect(jobs.changes?.outputs).toMatchObject({
+    typed_lint_files: "${{ steps.plan.outputs.typed_lint_files }}",
+  });
+  const steps =
+    jobs.static?.steps?.filter(
+      (step) =>
+        step.run?.trim() ===
+        "node scripts/ci/static-check-report.mjs typed-lint-changed",
+    ) ?? [];
+  expect(steps).toHaveLength(1);
+  const [lint] = steps;
+  expect(lint?.env?.CI_TYPED_LINT_FILES).toBe(
+    "${{ needs.changes.outputs.typed_lint_files }}",
+  );
+  expect(lint?.["continue-on-error"] ?? false).toBe(false);
+
+  const condition = z.string().parse(lint?.if);
+  const files = '["src/file.ts"]';
+  for (const [tier, code, typedLintFiles, expected] of [
+    ["fast", "true", files, true],
+    // The planner emits JSON null to request full lint when the list is too large.
+    ["fast", "true", "null", true],
+    ["fast", "true", "[]", false],
+    ["fast", "false", files, false],
+    ["full", "true", files, false],
+    ["warm", "true", files, false],
+  ] as const) {
+    const outputs = { tier, code, typed_lint_files: typedLintFiles };
+    expect(
+      evaluateCondition(condition, { needs: { changes: { outputs } } }),
+      JSON.stringify(outputs),
+    ).toBe(expected);
+  }
+});
+
 it("starts source feedback before build and requires both groups without waiving missing jobs", async () => {
   const jobs = await workflow();
   expect(
@@ -586,6 +623,9 @@ it("merges source and built reports exactly once using the workflow's shard matr
   const vitest = fileURLToPath(
     new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
   );
+  const progressReporter = fileURLToPath(
+    new URL("../../../scripts/ci/test-progress-reporter.mjs", import.meta.url),
+  );
   const blobs = new Map<string, Buffer>();
   const runs = [
     { group: "source", shard: [] },
@@ -602,6 +642,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
         "--project",
         group,
         "--reporter=blob",
+        ...(group === "built" ? [`--reporter=${progressReporter}`] : []),
         ...shard,
       ],
       {

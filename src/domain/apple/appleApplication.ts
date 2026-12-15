@@ -1,3 +1,4 @@
+import { isJavaScriptApplicationFormat } from "../javascript/javascriptApplicationFormats.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { evidenceSubjectDisplay } from "../evidence.js";
 import { z } from "zod";
@@ -259,7 +260,7 @@ const classify = (
       families.add("native");
       // An unrooted IPA library is listed only under native_libraries.
       if (!nativeLib || withinApp(path)) executables.push(component);
-    } else if (format === "javascript-bundle") {
+    } else if (isJavaScriptApplicationFormat(format)) {
       javascript.push(component);
       families.add("javascript");
     }

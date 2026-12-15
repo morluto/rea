@@ -35,6 +35,13 @@ interface ActiveExecutionBinding {
   readonly route: SessionProviderRoute;
 }
 
+/** Return the selected profile only for a capability of its provider. */
+export const profileForCapability = (
+  profile: AnalysisProfileCommitment | null,
+  capability: CapabilityDescriptor,
+): AnalysisProfileCommitment | undefined =>
+  profile?.provider.id === capability.provider.id ? profile : undefined;
+
 export interface PreparedSessionExecution {
   readonly active: ActiveExecutionBinding;
   readonly capability: CapabilityDescriptor;
@@ -200,11 +207,7 @@ export const prepareSessionExecution = (
         ),
       );
   }
-  const profile =
-    active.profile !== null &&
-    capability.provider.id === active.profile.provider.id
-      ? active.profile
-      : undefined;
+  const profile = profileForCapability(active.profile, capability);
   const cacheable =
     profile !== undefined &&
     isSnapshotCacheable(
@@ -265,7 +268,8 @@ export const bindExecutionTarget = (
     result.value.subject !== undefined &&
     result.value.subject !== null &&
     result.value.subject.sha256 !== target.sha256 &&
-    !isArtifactBundleSubject(operation, result.value.subject, target)
+    !isArtifactBundleSubject(operation, result.value.subject, target) &&
+    !isInspectedPlistSubject(operation, result.value.subject)
   )
     return err(
       new ProviderAdapterError(
@@ -286,6 +290,12 @@ export const bindExecutionTarget = (
     ? ok({ ...result.value, subject: { ...provided, selection } })
     : result;
 };
+
+/** inspect_plist observes the plist it read, not the session target. */
+const isInspectedPlistSubject = (
+  operation: AnalysisOperation,
+  subject: EvidenceSubjectTarget,
+): boolean => operation === "inspect_plist" && subject.format === "plist";
 
 const isArtifactBundleSubject = (
   operation: AnalysisOperation,

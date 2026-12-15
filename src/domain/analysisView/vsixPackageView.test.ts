@@ -3,7 +3,7 @@ import { vsixInspectionReport } from "../../../tests/fixtures/vsixInspectionRepo
 import { expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { vsixPackageSummaryViewResultSchema } from "./analysisViewResult.js";
+import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackageSummarySchema.js";
 
 const report = vsixInspectionReport();
 
