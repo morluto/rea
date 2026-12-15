@@ -78,6 +78,11 @@ export class Utf8NdjsonLineBuffer {
     if (!chunk.includes(10) && this.#nextNewline < 0) {
       const refused = this.#refuseTail(maximumBytes);
       if (refused !== undefined) yield err(refused);
+      else if (
+        chunk.length > 0 &&
+        chunk.buffer.byteLength > Math.max(Buffer.poolSize, 2 * chunk.length)
+      )
+        this.#fragments[this.#fragments.length - 1] = Buffer.from(chunk);
       return;
     }
     this.#buffer =

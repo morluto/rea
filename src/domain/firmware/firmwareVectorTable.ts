@@ -1,3 +1,4 @@
+import { hex32Literal } from "../hex32Literal.js";
 import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
 import { z } from "zod";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
@@ -35,8 +36,7 @@ export type FirmwareVectorArchitecture = z.infer<
 >;
 
 /** The spelling every address and 32-bit word in this report uses: lowercase hex of the unsigned 32-bit value. */
-export const hex32 = (value: number): string =>
-  `0x${(value >>> 0).toString(16)}`;
+export const hex32 = hex32Literal;
 
 export const DEFAULT_VECTOR_TABLE_MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const MAX_VECTOR_TABLE_FILE_BYTES = 64 * 1024 * 1024;
