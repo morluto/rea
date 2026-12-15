@@ -297,7 +297,7 @@ cliTest(
 
     const installed = await run(setup);
     expect(installed.exitCode, installed.stdout).toBe(0);
-    expect(await readFile(guide)).toEqual(expected);
+    expect((await readFile(guide)).equals(expected)).toBe(true);
     const repeated = await run(setup);
     expect(repeated.exitCode, repeated.stdout).toBe(0);
     expect(repeated.json).toMatchObject({ appliedActions: [] });
@@ -305,7 +305,7 @@ cliTest(
     await writeFile(guide, "damaged guide\n");
     const repaired = await run(setup);
     expect(repaired.exitCode, repaired.stdout).toBe(0);
-    expect(await readFile(guide)).toEqual(expected);
+    expect((await readFile(guide)).equals(expected)).toBe(true);
     expect(await readFile(`${guide}.rea.backup`, "utf8")).toBe(
       "damaged guide\n",
     );
