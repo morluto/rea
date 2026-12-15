@@ -124,7 +124,7 @@ it("preserves sibling operations, sibling reasons, and remediation action when r
       siblingReasons: {
         analyze_function: "analyze_function export failed",
       },
-      retryable: true,
+      retry: "same_call",
     },
   );
   const attributed = analysisClientFailureForOperation(
@@ -162,7 +162,6 @@ it("keeps the structured limit when a resource refusal changes operation", () =>
     "status exceeded the ceiling",
     { max_request_bytes: 8192 },
     {
-      remediationAction: "Raise the ceiling.",
       retryable: false,
       limit,
       related: {
@@ -243,7 +242,11 @@ it("reattributes a provider-owned failure through the request facts it reports",
       super(`Example ${operation} failed`, options);
     }
     override ownPresentation(): AnalysisErrorOwnPresentation {
-      return { code: "execution_failure", category: "execution_failure" };
+      return {
+        code: "execution_failure",
+        category: "execution_failure",
+        retry: "never",
+      };
     }
     override providerRequest(): ProviderRequestFailure {
       return {

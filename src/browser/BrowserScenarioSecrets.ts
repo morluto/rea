@@ -14,7 +14,10 @@ import { err, ok, type Result } from "../domain/result.js";
 import { createHash } from "node:crypto";
 import { toUSVString } from "node:util";
 
-import type { BrowserScenario } from "../domain/browserScenario.js";
+import {
+  scenarioLiteralCredentials,
+  type BrowserScenario,
+} from "../domain/browserScenario.js";
 import type {
   BrowserScenarioUrl,
   BrowserScenarioRequestValue,
@@ -348,7 +351,13 @@ export class BrowserScenarioSecrets {
       "text",
       this.textPatterns,
     );
-    this.textNeedles = secretNeedles(this.textReplacements);
+    // The single longest-match owner: at one position, `redactBytes` keeps the
+    // first candidate, so a needle that contains another wins whole.
+    this.textNeedles = secretNeedles(this.textReplacements).sort(
+      (left, right) =>
+        right.needle.length - left.needle.length ||
+        (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
+    );
     this.redactionCostPerCharacter = this.costOf(
       this.textReplacements,
       this.urlReplacements,
@@ -482,6 +491,14 @@ export class BrowserScenarioSecrets {
         );
       values.set(declaration.secret_id, value);
     }
+    // Inline credentials are redacted like declared secrets unless retained,
+    // in both the source spelling and the trimmed one fetch sends.
+    for (const { id, value } of scenarioLiteralCredentials(scenario))
+      normalizedSecretValues(value)
+        .filter((spelling) => spelling !== "")
+        .forEach((spelling, index) =>
+          values.set(index === 0 ? id : `${id}~${String(index + 1)}`, spelling),
+        );
     const plansSensitiveValues = scenario.actions.some((action) =>
       action.action === "request"
         ? action.save.some((entry) => entry.secret) ||
@@ -630,7 +647,7 @@ export class BrowserScenarioSecrets {
       minimum > available
         ? minimum
         : additions.reduce((units, value) => units + spellingUnits(value), 0);
-    if (available < 0 || spellings > available)
+    if (spellings > available)
       throw new Error(
         `${name} cannot be saved: the scenario would keep more than ${String(MAX_RETAINED_SAVED_CHARACTERS)} characters of saved values.`,
       );
@@ -760,39 +777,33 @@ export class BrowserScenarioSecrets {
       hasPercentPatterns && value.indexOf(37) >= 0
         ? normalizePercentEscapesBytes(value)
         : value;
-    const sortedCandidates = candidates
-      .map((candidate) => ({
-        ...candidate,
-        index: (candidate.percentInsensitive ? normalizedValue : value).indexOf(
-          candidate.needle,
-        ),
-      }))
-      .sort(
-        (left, right) =>
-          right.needle.length - left.needle.length ||
-          (left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
-      );
+    const indices = new Int32Array(candidates.length).fill(-2);
     const parts: Buffer[] = [];
     let offset = 0;
     while (true) {
-      let next: (typeof sortedCandidates)[number] | undefined;
-      for (const candidate of sortedCandidates) {
-        if (candidate.index >= 0 && candidate.index < offset)
-          candidate.index = (
+      let nextIndex = -1;
+      let nextPos = -1;
+      let nextLen = -1;
+      for (let i = 0; i < candidates.length; i += 1) {
+        const candidate = candidates[i]!;
+        let pos = indices[i]!;
+        if (pos === -2 || (pos >= 0 && pos < offset)) {
+          pos = (
             candidate.percentInsensitive ? normalizedValue : value
           ).indexOf(candidate.needle, offset);
-        if (
-          candidate.index >= 0 &&
-          (next === undefined ||
-            candidate.index < next.index ||
-            (candidate.index === next.index &&
-              candidate.needle.length > next.needle.length))
-        )
-          next = candidate;
+          indices[i] = pos;
+        }
+        // Candidates are longest first, so the earliest one at a position wins.
+        if (pos >= 0 && (nextIndex < 0 || pos < nextPos)) {
+          nextIndex = i;
+          nextPos = pos;
+          nextLen = candidate.needle.length;
+        }
       }
-      if (next === undefined) break;
-      parts.push(value.subarray(offset, next.index), next.marker);
-      offset = next.index + next.needle.length;
+      if (nextIndex < 0) break;
+      const next = candidates[nextIndex]!;
+      parts.push(value.subarray(offset, nextPos), next.marker);
+      offset = nextPos + nextLen;
     }
     if (parts.length === 0) return value;
     parts.push(value.subarray(offset));

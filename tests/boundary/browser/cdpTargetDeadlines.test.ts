@@ -441,6 +441,15 @@ it("gives browser-socket attach its own command deadline after the handshake", a
       `CDP command Target.attachToTarget exceeded its ${String(commandTimeoutMs)} ms command_timeout_ms`,
     );
     expect(text).not.toContain("WebSocket handshake exceeded");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "provider_timeout",
+      details: {
+        limit: {
+          parameter: "command_timeout_ms",
+          effective_value: commandTimeoutMs,
+        },
+      },
+    });
     await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   } finally {
     controller.abort();
@@ -823,9 +832,11 @@ it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32
     expect(failure.userMessage).toContain(
       `CDP browser-socket discovery exceeded its ${String(MAX_NODE_TIMER_DELAY_MS)} ms discovery_timeout_ms deadline`,
     );
-    expect(failure.remediationAction).toContain(
-      `discovery_timeout_ms is already at the maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms`,
+    const projected = projectAnalysisError(failure);
+    expect(projected.remediation?.action).toContain(
+      "discovery_timeout_ms is already at its maximum",
     );
+    expect(projected.remediation?.action).not.toContain("Pass a larger");
   } finally {
     await server.close();
   }

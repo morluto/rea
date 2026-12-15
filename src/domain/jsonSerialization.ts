@@ -1,4 +1,6 @@
+import { jsonControlEscapeLength } from "./jsonStringByteLength.js";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
+import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
 /** Exact UTF-16 code units of a JSON string, including escaping and quotes. */
 export const jsonStringCodeUnits = (value: string): number => {
@@ -6,29 +8,36 @@ export const jsonStringCodeUnits = (value: string): number => {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
     if (code === 34 || code === 92) length += 1;
-    else if (code < 32)
-      length +=
-        code === 8 || code === 9 || code === 10 || code === 12 || code === 13
-          ? 1
-          : 5;
+    else if (code < 32) length += jsonControlEscapeLength(code) - 1;
     else if (code >= 0xd800 && code <= 0xdfff) {
-      const next = value.charCodeAt(index + 1);
-      if (code <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) index += 1;
+      if (splitsSurrogatePair(value, index + 1)) index += 1;
       else length += 5;
     }
   }
   return length;
 };
 
+/** Values omitted from a JSON object's properties. */
+export const isJsonOmittedValue = (value: unknown): boolean =>
+  value === undefined ||
+  typeof value === "function" ||
+  typeof value === "symbol";
+
 /** Encode ordinary JSON as bounded string parts without a document-sized allocation. */
 export function* jsonParts(value: unknown, pretty = false): Generator<string> {
   yield* encodeValue(value, pretty, false);
 }
 
-/** Exact UTF-8 bytes of ordinary JSON without allocating the whole document. */
-export const jsonByteLength = (value: unknown): number => {
+/** Exact UTF-8 JSON bytes up to the budget, or a count that exceeds it. */
+export const jsonByteLength = (
+  value: unknown,
+  maximum = Number.POSITIVE_INFINITY,
+): number => {
   let bytes = 0;
-  for (const part of jsonParts(value)) bytes += Buffer.byteLength(part, "utf8");
+  for (const part of jsonParts(value)) {
+    bytes += Buffer.byteLength(part, "utf8");
+    if (bytes > maximum) break;
+  }
   return bytes;
 };
 
@@ -65,13 +74,12 @@ const validateRemainingJson = (
     }
     const frame = frames.at(-1);
     if (frame === undefined) return;
-    const member = nextMember(frame);
-    if (member === undefined) {
+    if (!advanceMember(frame)) {
       ancestors.delete(frame.value);
       frames.pop();
       continue;
     }
-    pending = member.item;
+    pending = frame.memberItem;
     hasPending = true;
   }
 };
@@ -135,26 +143,21 @@ export const equalJsonText = (left: unknown, right: unknown): boolean => {
     const frameA = leftFrames.at(-1);
     const frameB = rightFrames.at(-1);
     if (frameA === undefined || frameB === undefined) return true;
-    const memberA = nextMember(frameA);
-    const memberB = nextMember(frameB);
-    if (memberA === undefined || memberB === undefined) {
-      if (memberA !== memberB)
-        return finishMismatch(
-          memberA?.item,
-          memberA !== undefined,
-          memberB?.item,
-          memberB !== undefined,
-        );
+    const hasA = advanceMember(frameA);
+    const hasB = advanceMember(frameB);
+    if (!hasA || !hasB) {
+      if (hasA !== hasB)
+        return finishMismatch(frameA.memberItem, hasA, frameB.memberItem, hasB);
       ancestorsLeft.delete(frameA.value);
       ancestorsRight.delete(frameB.value);
       leftFrames.pop();
       rightFrames.pop();
       continue;
     }
-    if (memberA.key !== memberB.key)
-      return finishMismatch(memberA.item, true, memberB.item, true);
-    pendingLeft = memberA.item;
-    pendingRight = memberB.item;
+    if (frameA.memberKey !== frameB.memberKey)
+      return finishMismatch(frameA.memberItem, true, frameB.memberItem, true);
+    pendingLeft = frameA.memberItem;
+    pendingRight = frameB.memberItem;
     hasPending = true;
   }
 };
@@ -178,25 +181,16 @@ export function* bufferedJsonParts(parts: Iterable<string>): Generator<string> {
   if (buffer !== "") yield buffer;
 }
 
-function* encodeString(value: string): Generator<string> {
-  if (value.length <= 8192) {
-    yield JSON.stringify(value);
-    return;
-  }
+/** Keep a surrogate pair in the same JSON.stringify and UTF-8 write. */
+export const jsonStringChunkEnd = (value: string, start: number): number => {
+  const end = Math.min(start + 8192, value.length);
+  return splitsSurrogatePair(value, end) ? end - 1 : end;
+};
+
+function* encodeLongString(value: string): Generator<string> {
   yield '"';
   for (let start = 0; start < value.length;) {
-    let end = Math.min(start + 8192, value.length);
-    const last = value.charCodeAt(end - 1);
-    const next = value.charCodeAt(end);
-    // Keep a surrogate pair in the same JSON.stringify and UTF-8 write.
-    if (
-      end < value.length &&
-      last >= 0xd800 &&
-      last <= 0xdbff &&
-      next >= 0xdc00 &&
-      next <= 0xdfff
-    )
-      end -= 1;
+    const end = jsonStringChunkEnd(value, start);
     yield JSON.stringify(value.slice(start, end)).slice(1, -1);
     start = end;
   }
@@ -216,6 +210,8 @@ interface ContainerFrame {
   readonly depth: number;
   index: number;
   written: number;
+  memberKey: string | undefined;
+  memberItem: unknown;
 }
 
 /** Encoded text of a scalar, or undefined for a container or a long string. */
@@ -223,9 +219,7 @@ const scalarText = (value: unknown): string | undefined => {
   if (typeof value === "string")
     return value.length <= 8192 ? JSON.stringify(value) : undefined;
   if (value === null) return "null";
-  if (typeof value === "boolean") return String(value);
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return undefined;
+  return isValidJsonScalar(value) ? String(value) : undefined;
 };
 
 const openContainer = (
@@ -245,32 +239,46 @@ const openContainer = (
   const keys = array ? undefined : Object.keys(value);
   if (canonical) keys?.sort();
   const count = array ? value.length : (keys?.length ?? 0);
-  return { value, array, keys, count, depth, index: 0, written: 0 };
+  return {
+    value,
+    array,
+    keys,
+    count,
+    depth,
+    index: 0,
+    written: 0,
+    memberKey: undefined,
+    memberItem: undefined,
+  };
 };
 
-/** The next written member of a container, skipping values JSON omits. */
-const nextMember = (
-  frame: ContainerFrame,
-): { readonly key: string | undefined; readonly item: unknown } | undefined => {
+/** Advance to the next written member in-place, avoiding per-member object allocations. */
+const advanceMember = (frame: ContainerFrame): boolean => {
   while (frame.index < frame.count) {
     const index = frame.index;
     frame.index += 1;
-    if (frame.array)
-      return { key: undefined, item: Reflect.get(frame.value, index) };
+    if (frame.array) {
+      frame.memberKey = undefined;
+      frame.memberItem = (frame.value as readonly unknown[])[index];
+      return true;
+    }
     const key = frame.keys?.[index];
     if (key === undefined)
       throw new TypeError("JSON object changed during serialization");
-    const item: unknown = Reflect.get(frame.value, key);
+    const item: unknown = (frame.value as Readonly<Record<string, unknown>>)[
+      key
+    ];
     // Incur's filter can select inherited methods. Match native JSON's
     // omission without eagerly reading the rest of a bounded result.
-    if (
-      item !== undefined &&
-      typeof item !== "function" &&
-      typeof item !== "symbol"
-    )
-      return { key, item };
+    if (!isJsonOmittedValue(item)) {
+      frame.memberKey = key;
+      frame.memberItem = item;
+      return true;
+    }
   }
-  return undefined;
+  frame.memberKey = undefined;
+  frame.memberItem = undefined;
+  return false;
 };
 
 /**
@@ -297,7 +305,7 @@ function* encodeValue(
         // A long string is split into surrogate-safe parts of its own.
         if (buffer !== "") yield buffer;
         buffer = "";
-        yield* encodeString(pending);
+        yield* encodeLongString(pending);
       } else {
         const frame = openContainer(
           pending,
@@ -315,15 +323,15 @@ function* encodeValue(
     }
     const frame = stack.at(-1);
     if (frame === undefined) break;
-    const member = nextMember(frame);
-    if (member !== undefined && frame.written > 0) buffer += ",";
-    if (pretty && (member !== undefined || frame.written > 0)) {
+    const hasMember = advanceMember(frame);
+    if (hasMember && frame.written > 0) buffer += ",";
+    if (pretty && (hasMember || frame.written > 0)) {
       if (buffer.length === PART_CHARACTERS) {
         yield buffer;
         buffer = "";
       }
       buffer += "\n";
-      let spaces = 2 * (frame.depth + (member === undefined ? 0 : 1));
+      let spaces = 2 * (frame.depth + (hasMember ? 1 : 0));
       // Deep indentation can itself fill several parts. Reuse one whitespace
       // block so neither the string allocation nor its retention grows with depth.
       while (buffer.length + spaces >= PART_CHARACTERS) {
@@ -334,24 +342,24 @@ function* encodeValue(
       }
       buffer += INDENT_SPACES.slice(0, spaces);
     }
-    if (member === undefined) {
+    if (!hasMember) {
       buffer += frame.array ? "]" : "}";
       ancestors.delete(frame.value);
       stack.pop();
       continue;
     }
-    if (member.key !== undefined) {
-      const key = scalarText(member.key);
+    if (frame.memberKey !== undefined) {
+      const key = scalarText(frame.memberKey);
       if (key !== undefined) buffer += key;
       else {
         if (buffer !== "") yield buffer;
         buffer = "";
-        yield* encodeString(member.key);
+        yield* encodeLongString(frame.memberKey);
       }
       buffer += pretty ? ": " : ":";
     }
     frame.written += 1;
-    pending = member.item;
+    pending = frame.memberItem;
     hasPending = true;
   }
   if (buffer !== "") yield buffer;

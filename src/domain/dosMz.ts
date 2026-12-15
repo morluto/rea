@@ -4,6 +4,9 @@ import { err, ok, type Result } from "./result.js";
 export const hasDosMzMagic = (bytes: Uint8Array): boolean =>
   bytes[0] === 0x4d && bytes[1] === 0x5a;
 
+const dosMzMagic = (bytes: Buffer): MzHeaderEvidence["magic"] =>
+  bytes.length < 2 ? "incomplete" : hasDosMzMagic(bytes) ? "mz" : "other";
+
 /** Source declarations in the fixed DOS header, independent of load-module validity. */
 export interface DosMzDeclarations {
   readonly lastPageBytes: number;
@@ -48,6 +51,16 @@ export const dosMzDeclaredImageByteLength = ({
     return err("invalid DOS MZ page count or final-page size");
   return ok((pages - 1) * 512 + (lastPageBytes === 0 ? 512 : lastPageBytes));
 };
+
+/**
+ * Load-module offset of a header segment:offset pair. DOS adds the load
+ * segment to each header segment in 16-bit arithmetic, so a segment can wrap
+ * below the load segment: a COM program wrapped as an EXE declares CS:IP
+ * FFF0:0100, the module's first byte. For a module smaller than 1 MiB, the
+ * wrapped location inside it is the segment:offset sum modulo 1 MiB.
+ */
+const dosModuleOffset = (segment: number, offset: number): number =>
+  (segment * 16 + offset) % 0x100000;
 
 /** One validated relocation, retaining raw words and both target coordinate spaces. */
 export interface DosMzRelocation {
@@ -127,28 +140,22 @@ const observeWindowsHeader = (
   fileSize: number,
   signatureEvidence?: MzWindowsHeaderSignatureEvidence,
   declarations?: DosMzDeclarations,
+  magic = dosMzMagic(bytes),
 ): MzWindowsHeaderObservation => {
-  if (bytes.length >= 2 && !hasDosMzMagic(bytes)) return { state: "absent" };
+  if (magic === "other") return { state: "absent" };
   if (bytes.length < 64)
     return fileSize >= 64 ? { state: "header-needed" } : { state: "absent" };
   const reader = new BinaryReader(bytes, true, "dos-mz");
+  const fields = declarations ?? fixedDosMzDeclarations(reader);
   const {
     headerBytes,
     relocationCount,
     relocationTableOffset: tableStart,
     relocationTableEnd: tableEnd,
-  } = declarations ?? fixedDosMzDeclarations(reader);
-  if (
-    headerBytes !== 0 &&
-    relocationCount > 0 &&
-    tableStart < 64 &&
-    tableEnd > 60
-  )
-    return { state: "absent" };
+  } = fields;
   const offset = reader.u32(60);
-  if (offset === 0) return { state: "absent" };
   const inlineSignature =
-    offset < bytes.length
+    offset !== 0 && offset < bytes.length
       ? bytes.subarray(offset, Math.min(offset + 4, bytes.length))
       : undefined;
   const available =
@@ -156,6 +163,29 @@ const observeWindowsHeader = (
       ? signatureEvidence.bytes
       : inlineSignature;
   const signature = windowsHeaderSignature(available);
+  if (
+    headerBytes !== 0 &&
+    relocationCount > 0 &&
+    tableStart < 64 &&
+    tableEnd > 60
+  ) {
+    // A relocation table a DOS loader can honor owns dword60, even when those
+    // bytes point at planted PE data. A table that starts inside the fixed
+    // 28-byte header, or with invalid page fields, describes no DOS load
+    // module (corkami dllnullep.dll, nullEP.exe); the Windows loader then
+    // reads e_lfanew alone, so only a complete "PE\0\0" there declares a
+    // PE image, requested when the prefix does not hold it.
+    const dosOwnsPointer =
+      tableStart >= 28 && dosMzDeclaredImageByteLength(fields).ok;
+    if (dosOwnsPointer || offset === 0) return { state: "absent" };
+    if (signature === "PE") return { state: "declared", offset, signature };
+    return signature === "unobserved" &&
+      signatureEvidence?.offset !== offset &&
+      fileSize - offset >= 4
+      ? { state: "signature-needed", offset }
+      : { state: "absent" };
+  }
+  if (offset === 0) return { state: "absent" };
   if (signature !== "other" && signature !== "unobserved")
     return { state: "declared", offset, signature };
   // A relocation table that ends inside a complete DOS header owns the rest of
@@ -246,7 +276,7 @@ const parseDeclaredDosMzHeader = (
     moduleBytes,
   );
   if (!relocations.ok) return relocations;
-  if (entrySegment * 16 + entryOffset >= moduleBytes)
+  if (dosModuleOffset(entrySegment, entryOffset) >= moduleBytes)
     return err("DOS MZ entry point lies outside its initialized load module");
   return ok({
     headerBytes,
@@ -263,6 +293,7 @@ const parseDeclaredDosMzHeader = (
 
 /** Preserve DOS structural facts and Windows-pointer evidence independently. */
 export interface MzHeaderEvidence {
+  readonly magic: "mz" | "other" | "incomplete";
   readonly declarations: Result<DosMzDeclarations, string>;
   /** A source-bounded prefix read, independent of later DOS module validity. */
   readonly relocationTableRead?: {
@@ -292,6 +323,7 @@ export const parseDeclaredMzHeaderEvidence = (
   declarations: Result<DosMzDeclarations, string>,
   signatureEvidence?: MzWindowsHeaderSignatureEvidence,
 ): MzHeaderEvidence => {
+  const magic = dosMzMagic(bytes);
   const fields = declarations.ok ? declarations.value : undefined;
   const needed =
     fields !== undefined &&
@@ -302,6 +334,7 @@ export const parseDeclaredMzHeaderEvidence = (
     fields.relocationTableEnd <= fields.headerBytes &&
     fields.relocationTableEnd <= fileSize;
   return {
+    magic,
     declarations,
     ...(needed
       ? {
@@ -317,6 +350,7 @@ export const parseDeclaredMzHeaderEvidence = (
       fileSize,
       signatureEvidence,
       fields,
+      magic,
     ),
   };
 };
@@ -334,6 +368,7 @@ export const withMzWindowsHeaderSignature = (
     fileSize,
     signature,
     evidence.declarations.ok ? evidence.declarations.value : undefined,
+    evidence.magic,
   ),
 });
 
@@ -350,7 +385,7 @@ const readRelocations = (
     const record = relocationTableOffset + index * 4;
     const offset = reader.u16(record);
     const segment = reader.u16(record + 2);
-    const moduleOffset = segment * 16 + offset;
+    const moduleOffset = dosModuleOffset(segment, offset);
     if (moduleOffset + 2 > moduleBytes)
       return err(`DOS MZ relocation ${index} points outside its load module`);
     relocations.push({

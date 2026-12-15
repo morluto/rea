@@ -1,88 +1,20 @@
+import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { createHash } from "node:crypto";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
+import { parse as parseToml } from "smol-toml";
 import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-cliTest(
-  "repeated client flags plan and configure each selected client once",
-  async ({ cli }) => {
-    const directory = await createTestTempDirectory("rea-repeated-clients-");
-    const arguments_ = [
-      "setup",
-      "--client",
-      "cursor",
-      "--client",
-      "codex",
-      "--client",
-      "cursor",
-      "--skill=false",
-      "--json",
-    ];
-    const run = (mode: string) =>
-      cli.run({
-        arguments: [...arguments_, mode],
-        cwd: directory,
-        environment: {
-          HOME: directory,
-          USERPROFILE: directory,
-          TMPDIR: directory,
-        },
-      });
-    const configurations = [
-      join(directory, ".cursor/mcp.json"),
-      join(directory, ".codex/config.toml"),
-    ];
-
-    const preview = await run("--dry-run");
-    expect(preview.exitCode, preview.stdout).toBe(0);
-    expect(preview.json).toMatchObject({
-      status: "planned",
-      plannedActions: [
-        { id: "configure_client:cursor" },
-        { id: "configure_client:codex" },
-      ],
-      appliedActions: [],
-    });
-    for (const path of configurations)
-      await expect(access(path)).rejects.toMatchObject({ code: "ENOENT" });
-
-    const applied = await run("--yes");
-    expect(applied.exitCode, applied.stdout).toBe(0);
-    expect(applied.json).toMatchObject({
-      status: "ready",
-      plannedActions: [
-        { id: "configure_client:cursor" },
-        { id: "configure_client:codex" },
-      ],
-      appliedActions: ["configured_cursor", "configured_codex"],
-      clients: {
-        cursor: { status: "configured" },
-        codex: { status: "configured" },
-      },
-    });
-    const configured = await Promise.all(
-      configurations.map((path) => readFile(path, "utf8")),
-    );
-
-    const repeated = await run("--yes");
-    expect(repeated.exitCode, repeated.stdout).toBe(0);
-    expect(repeated.json).toMatchObject({
-      status: "ready",
-      plannedActions: [],
-      appliedActions: [],
-    });
-    expect(
-      await Promise.all(configurations.map((path) => readFile(path, "utf8"))),
-    ).toEqual(configured);
-  },
-);
+const [launcherCommand, ...launcherArgs] = currentClientRegistrationCommand({
+  entrypointPath: resolve("scripts/rea.mjs"),
+});
 
 cliTest(
-  "combines explicitly selected undetected clients with all detected clients",
+  "deduplicates explicit clients, joins detected clients and applies setup once",
   async ({ cli }) => {
     const home = await createTestTempDirectory(
       "rea-explicit-detected-clients-",
@@ -116,6 +48,10 @@ cliTest(
     ];
     for (const [selection, expected] of [
       [["--client", "cursor"], ["cursor"]],
+      [
+        ["--client", "cursor", "--client", "codex", "--client", "cursor"],
+        ["cursor", "codex"],
+      ],
       [["--all-detected"], ["codex"]],
       [combined, ["cursor", "codex"]],
     ] as const) {
@@ -155,8 +91,29 @@ cliTest(
         },
       },
     });
-    for (const path of configurations)
-      expect(await readFile(path, "utf8")).toContain("rea");
+    const readConfigurations = () =>
+      Promise.all(configurations.map((path) => readFile(path, "utf8")));
+    const configured = await readConfigurations();
+    const [cursor, codex] = configured;
+    // Discovered provider paths depend on the host, so only the launcher,
+    // the server key and the Codex deadlines are compared.
+    const launcher = { command: launcherCommand, args: launcherArgs };
+    const cursorServers = JSON.parse(cursor ?? "").mcpServers;
+    expect(Object.keys(cursorServers)).toEqual(["rea"]);
+    expect(cursorServers.rea).toMatchObject(launcher);
+    const codexServers = parseToml(codex ?? "").mcp_servers;
+    expect(Object.keys(codexServers ?? {})).toEqual(["rea"]);
+    expect(codexServers).toMatchObject({
+      rea: { ...launcher, startup_timeout_sec: 30, tool_timeout_sec: 450 },
+    });
+    const repeated = await run(combined, "--yes");
+    expect(repeated.exitCode, repeated.stdout).toBe(0);
+    expect(repeated.json).toMatchObject({
+      status: "ready",
+      plannedActions: [],
+      appliedActions: [],
+    });
+    expect(await readConfigurations()).toEqual(configured);
   },
 );
 

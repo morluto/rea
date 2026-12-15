@@ -23,9 +23,6 @@ export const parseRecordedTransportUrl = (
     readonly credentialBaseUrl?: string;
   } = {},
 ): RecordedTransportUrl => {
-  const prefix = /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u.exec(
-    value,
-  );
   const absolute = URL.parse(value);
   const credentialBase =
     options.credentialBaseUrl === undefined
@@ -46,6 +43,18 @@ export const parseRecordedTransportUrl = (
     parsed !== null && (parsed.username !== "" || parsed.password !== "");
   const origin =
     absolute !== null && absolute.origin !== "null" ? absolute.origin : null;
+  // Special-scheme references can open the authority with slashes or
+  // backslashes. The base is used to recognize credentials, never to
+  // serialize the authority or discard an explicit port.
+  const relativePrefix =
+    absolute === null &&
+    (credentialBase === null ||
+      /^(?:https?|wss?|ftp|file):$/u.test(credentialBase.protocol))
+      ? /^[\x00-\x20]*[/\\]{2,}/u.exec(value)
+      : null;
+  const prefix =
+    relativePrefix ??
+    /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u.exec(value);
   if (prefix === null)
     return {
       origin,
@@ -203,13 +212,18 @@ export const redactRecordedTransportUrl = (
   readonly url_credentials_redacted: boolean;
 } => {
   if (value === null) return { url: null, url_credentials_redacted: false };
-  const { credentials } = parseRecordedTransportUrl(value);
+  // Interpret leading padding for credentials while keeping it in the observation.
+  const candidate = value.trimStart();
+  const { credentials } = parseRecordedTransportUrl(candidate);
   if (credentials === null)
     return { url: value, url_credentials_redacted: false };
   if (credentials === "ambiguous")
     return { url: null, url_credentials_redacted: true };
+  const padding = value.length - candidate.length;
   return {
-    url: value.slice(0, credentials.start) + value.slice(credentials.end),
+    url:
+      value.slice(0, padding + credentials.start) +
+      value.slice(padding + credentials.end),
     url_credentials_redacted: true,
   };
 };

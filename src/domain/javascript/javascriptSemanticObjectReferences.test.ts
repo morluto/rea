@@ -207,6 +207,52 @@ it.each(["static", "instance"] as const)(
   },
 );
 
+const argumentAndState = (source: string) => {
+  const parsed = parseJavaScriptSource(source, "argument.js");
+  if (parsed === null) throw new Error("Expected a parsed fixture");
+  const statement = parsed.program.body.at(-1);
+  const call = t.isExpressionStatement(statement)
+    ? statement.expression
+    : undefined;
+  const object = t.isCallExpression(call) ? call.arguments[0] : undefined;
+  if (!t.isObjectExpression(object)) throw new Error("Expected an object");
+  return {
+    object,
+    source,
+    state: completeSemanticSteps(indexJavaScriptBindingsSteps(parsed.program)),
+  };
+};
+
+it("reads below the slots of a receiver literal no binding owns", () => {
+  const fixture = argumentAndState(
+    `const shared = {}; consume({ slot: shared, get state() { return this.slot.value; } });`,
+  );
+  expect(spelled(fixture, "state")).toEqual([["shared", '["value"]']]);
+  expect([...fixture.state.observations.getterResourceLimits]).toEqual([]);
+});
+
+it("widens a getter that extends its own path on an unowned receiver", () => {
+  const fixture = argumentAndState(
+    `const shared = {}; consume({ slot: shared, get grow() { return this.grow.more; } });`,
+  );
+  const references = semanticObjectPropertyReferences(
+    fixture.object,
+    ["grow"],
+    fixture.state,
+  );
+
+  expect(references).toHaveLength(1);
+  expect(references[0]).toMatchObject({
+    node: fixture.object,
+    path: [],
+    escapes: true,
+    widenedGetterResult: true,
+  });
+  expect([...fixture.state.observations.getterResourceLimits]).toEqual([
+    "getter-expansion",
+  ]);
+});
+
 it("preserves references through a small static getter permutation", () => {
   const getters = Array.from(
     { length: 5 },
@@ -268,5 +314,7 @@ it("widens a large static getter permutation to one escaped reference", () => {
     path: [],
     escapes: true,
   });
-  expect([...state.getterResourceLimits]).toEqual(["getter-expansion"]);
+  expect([...state.observations.getterResourceLimits]).toEqual([
+    "getter-expansion",
+  ]);
 });

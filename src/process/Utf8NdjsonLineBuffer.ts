@@ -73,14 +73,22 @@ export class Utf8NdjsonLineBuffer {
   /** Deliver exact decoded lines, including blanks and leading U+FEFF. */
   *pushRaw(chunk: Buffer): Generator<Utf8NdjsonLine> {
     const maximumBytes = this.#maxLineBytes();
-    this.#fragments.push(chunk);
+    if (chunk.length > 0) this.#fragments.push(chunk);
     this.#fragmentBytes += chunk.length;
     if (!chunk.includes(10) && this.#nextNewline < 0) {
       const refused = this.#refuseTail(maximumBytes);
       if (refused !== undefined) yield err(refused);
+      else if (
+        chunk.length > 0 &&
+        chunk.buffer.byteLength > Math.max(Buffer.poolSize, 2 * chunk.length)
+      )
+        this.#fragments[this.#fragments.length - 1] = Buffer.from(chunk);
       return;
     }
-    this.#buffer = Buffer.concat([this.#buffer, ...this.#fragments]);
+    this.#buffer =
+      this.#buffer.length === 0 && this.#fragments.length === 1
+        ? this.#fragments[0]!
+        : Buffer.concat([this.#buffer, ...this.#fragments]);
     this.#fragments = [];
     this.#fragmentBytes = 0;
     if (this.#nextNewline < 0) this.#nextNewline = this.#buffer.indexOf(10);
@@ -119,9 +127,13 @@ export class Utf8NdjsonLineBuffer {
 
   /** Validate the unfinished tail at EOF without treating it as a complete response. */
   finish(): Result<null, ParseFailureError<"malformed">> {
-    const tail = this.#decode(
-      Buffer.concat([this.#buffer, ...this.#fragments]),
-    );
+    const raw =
+      this.#fragments.length === 0
+        ? this.#buffer
+        : this.#buffer.length === 0 && this.#fragments.length === 1
+          ? this.#fragments[0]!
+          : Buffer.concat([this.#buffer, ...this.#fragments]);
+    const tail = this.#decode(raw);
     return tail.ok ? ok(null) : tail;
   }
 

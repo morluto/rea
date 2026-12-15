@@ -1,5 +1,7 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import {
+  succeeded,
   ownMember,
   at,
   isObject,
@@ -7,14 +9,12 @@ import {
   stateValueRetentionBytes,
   scalarText,
   type StateEntity,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import {
   collectionTarget,
   entityTarget,
   itemTarget,
-  succeeded,
   type SimulatedState,
 } from "./environmentStateWriteChecks.js";
 import type { WriteIo } from "./environmentStateWriteEffects.js";

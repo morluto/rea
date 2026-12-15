@@ -74,6 +74,7 @@ it.each(["valid", "malformed", "missing-classes"] as const)(
       expect(f.launches).toEqual([]);
       allowClose = true;
       await f.provider.close();
+      expect(handles.size).toBeGreaterThan(0);
       expect([...handles].every((owner) => owner.handle.fd === -1)).toBe(true);
       expect(error.cleanupIncomplete).toBe(false);
       expect(error.cleanupResources).toEqual([]);
@@ -365,6 +366,7 @@ it("clears an analysis admission error once its prerequisite archive descriptor 
     expect(handles.size).toBe(1);
     allowClose = true;
     await f.provider.close();
+    expect(handles.size).toBeGreaterThan(0);
     expect([...handles].every((owner) => owner.handle.fd === -1)).toBe(true);
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(f.launches).toEqual([]);

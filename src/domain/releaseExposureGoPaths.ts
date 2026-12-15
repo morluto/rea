@@ -116,6 +116,9 @@ const flagPaths = (flags: string[]): string[] =>
     ),
   );
 
+const attachedOperand = (flag: string, attached: string): string | undefined =>
+  attached.length > 0 || flag.endsWith("=") ? attached : undefined;
+
 /** Consume each normalized linker option and its operand exactly once. */
 const linkerPaths = (
   flags: string[],
@@ -133,12 +136,8 @@ const linkerPaths = (
       remaining.push(flag);
       continue;
     }
-    const next = flags[index + 1];
-    const fromNext =
-      attached.length === 0 && !flag.endsWith("=") && next !== undefined;
-    const argument = fromNext ? next : attached;
-    if (fromNext) index += 1;
-    if (argument.length === 0) continue;
+    const argument = attachedOperand(flag, attached) ?? flags[++index];
+    if (!argument) continue;
     if (LINKER_SEARCH_LIST_FLAG.test(flag)) {
       searchPaths.push(...searchListEntries(argument, format));
       continue;
@@ -157,11 +156,24 @@ const linkerPaths = (
   return { paths, searchPaths, remaining };
 };
 
-/**
- * `-trimpath` takes `prefix=replacement` rewrites separated by `;`, so its
- * rooted value is read by `flagPaths` with that structure kept.
- */
-const GO_PATH_LIST_FLAG = /^-{1,2}trimpath(?:=|\s+|$)/u;
+/** Rewrite rules consumed by go tool compile and asm. */
+const GO_TRIMPATH_FLAG = /^-{1,2}trimpath(?:=|\s+|$)/u;
+
+/** Match Go's objabi.ApplyRewrites. An empty prefix can never match a path. */
+const trimpathPaths = (value: string): string[] => {
+  const paths: string[] = [];
+  for (const rewrite of value.split(";")) {
+    const arrow = rewrite.lastIndexOf("=>");
+    const prefix = arrow < 0 ? rewrite : rewrite.slice(0, arrow);
+    if (prefix.length === 0) continue;
+    paths.push(prefix);
+    if (arrow < 0) continue;
+    const replacement = filesystemPath(rewrite.slice(arrow + 2));
+    if (replacement !== null) paths.push(replacement);
+  }
+  return paths;
+};
+
 /**
  * `go tool link -r` sets the dynamic linker search path, `dir1:dir2:...`, so
  * it is read entry by entry like a forwarded `-rpath`.
@@ -195,12 +207,8 @@ const splitForwardedLinkerFlags = (
     if (flag === undefined) continue;
     const attached = GO_COMPILER_PATH_FLAG.exec(flag)?.[1];
     if (attached !== undefined) {
-      const next = flags[index + 1];
-      const fromNext =
-        attached.length === 0 && !flag.endsWith("=") && next !== undefined;
-      const argument = fromNext ? next : attached;
-      if (argument.length > 0) paths.push(argument);
-      if (fromNext) index += 1;
+      const argument = attachedOperand(flag, attached) ?? flags[++index];
+      if (argument) paths.push(argument);
     } else if (flag === "-Xlinker" && flags[index + 1] !== undefined) {
       const forwarded = flags[index + 1];
       if (forwarded !== undefined) linker.push(forwarded);
@@ -272,25 +280,17 @@ const goToolOperandPaths = (
   argument: string,
   pathFlag: RegExp | undefined,
   format: NativeImageFormat,
-): { paths: string[]; remaining: string[] } => {
+): string[] => {
   if (
-    argument.length === 0 ||
-    (pathFlag === GO_LINKER_PATH_FLAG &&
-      /^-{1,2}libgcc(?:=|$)/u.test(flag) &&
-      argument === "none")
+    pathFlag === GO_LINKER_PATH_FLAG &&
+    /^-{1,2}libgcc(?:=|$)/u.test(flag) &&
+    argument === "none"
   )
-    return { paths: [], remaining: [] };
-  if (GO_PATH_LIST_FLAG.test(flag))
-    return {
-      paths: filesystemPath(argument) === null ? [argument] : [],
-      remaining: [argument],
-    };
-  return {
-    paths: GO_LINKER_SEARCH_LIST_FLAG.test(flag)
-      ? searchListEntries(argument, format)
-      : [argument],
-    remaining: [],
-  };
+    return [];
+  if (GO_TRIMPATH_FLAG.test(flag)) return trimpathPaths(argument);
+  return GO_LINKER_SEARCH_LIST_FLAG.test(flag)
+    ? searchListEntries(argument, format)
+    : [argument];
 };
 
 /**
@@ -316,14 +316,9 @@ const goSettingPaths = (
     const flag = index === 0 ? field.replace(GO_PACKAGE_SELECTOR, "") : field;
     const attached = pathFlag?.exec(flag)?.[1];
     if (attached !== undefined) {
-      const next = fields[index + 1];
-      const fromNext =
-        attached.length === 0 && !flag.endsWith("=") && next !== undefined;
-      const argument = fromNext ? next : attached;
-      if (fromNext) index += 1;
-      const operand = goToolOperandPaths(flag, argument, pathFlag, format);
-      paths.push(...operand.paths);
-      remaining.push(...operand.remaining);
+      const argument = attachedOperand(flag, attached) ?? fields[++index];
+      if (argument)
+        paths.push(...goToolOperandPaths(flag, argument, pathFlag, format));
       continue;
     }
     const externalFlags = GO_EXTERNAL_LINKER_FLAGS.exec(flag);

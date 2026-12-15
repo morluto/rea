@@ -1,5 +1,9 @@
 import { keyedBy, uniqueKeyed } from "../../domain/keyedCollection.js";
-import { elfNote, gnuBuildIdNote } from "../elf/ElfNotes.fixture.js";
+import {
+  elfCompressedNoteStorage,
+  elfNote,
+  gnuBuildIdNote,
+} from "../elf/ElfNotes.fixture.js";
 import {
   peLoadConfigImage,
   type PeLoadConfigFixtureMalformed,
@@ -80,13 +84,15 @@ export interface ElfHardeningFixtureOptions {
   readonly buildIdCount?: number;
   /** Repeated SHT_NOTE headers naming that same build-id range. */
   readonly buildIdSections?: number;
+  /** Extra normal short-named symbols placed before protector symbols in `.dynsym`. */
+  readonly extraSymbols?: number;
   /** 300 symbols sharing one long terminated name. */
   readonly symbolScanBudget?: boolean;
   /** One symbol whose name exceeds the per-name scan cap. */
   readonly longSymbolName?: boolean;
   /** Replace `__memcpy_chk`; bytes are written as latin1. */
   readonly fortifyName?: string;
-  /** Mark `.note.gnu.property` as SHF_COMPRESSED. */
+  /** Store `.note.gnu.property` as an ELF zlib section with SHF_COMPRESSED. */
   readonly compressedPropertyNote?: boolean;
   /** Disjoint `.note.gnu.property` sections holding one empty note each. */
   readonly disjointNoteSections?: number;
@@ -222,6 +228,9 @@ const elfSymbolPayload = (
     };
   }
   const symbolNames: string[] = [];
+  if (options.extraSymbols !== undefined)
+    for (let i = 0; i < options.extraSymbols; i += 1)
+      symbolNames.push(`sym_${String(i)}`);
   if (options.stackChk === true) symbolNames.push("__stack_chk_fail");
   if (options.fortify === true)
     symbolNames.push(options.fortifyName ?? "__memcpy_chk");
@@ -887,7 +896,11 @@ export const elfHardeningFixture = (
   const shentsize = bits === 64 ? 64 : 40;
   const propertyAlign = bits === 64 ? 8 : 4;
   const symbols = elfSymbolPayload(options, bits, little);
-  const note = elfPropertyNote(options, bits, little);
+  const rawNote = elfPropertyNote(options, bits, little);
+  const note =
+    options.compressedPropertyNote === true && rawNote.length !== 0
+      ? elfCompressedNoteStorage(rawNote, bits, little, propertyAlign)
+      : rawNote;
   const buildIdCount =
     options.buildIdCount ??
     (options.buildId === true || (options.buildIdSections ?? 0) > 0 ? 1 : 0);

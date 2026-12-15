@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../analysisErrorProjection.js";
 import { expect, it } from "vitest";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import {
@@ -6,6 +7,7 @@ import {
 } from "../analysisResourceLimits.js";
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 import {
+  DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE,
   JAVASCRIPT_MEMBER_MUTATION_WORK_LIMIT,
   javaScriptMemberMutationRefusal,
 } from "./javascriptSemanticWorkAllowance.js";
@@ -36,8 +38,51 @@ const refusalOf = (run: () => unknown): AnalysisResourceConstraintError => {
   throw new Error("Expected a work allowance refusal");
 };
 
-it("refuses member-mutation work beyond the default allowance and names its setting", () => {
-  const refusal = refusalOf(() => analyzeJavaScriptSemantics(selections(8)));
+it("charges module-acquisition aliases to the selected phase allowance", () => {
+  const source = `import { EventEmitter } from "node:events";
+    const pending = import("node:events");
+    const ns = await pending;
+    ns.EventEmitter.prototype.on = replacement;
+    const emitter = new EventEmitter(); emitter.on("ready");`;
+  const refusal = refusalOf(() =>
+    analyzeJavaScriptSemantics(source, undefined, {
+      aliasStates: 1,
+      source: "runtime",
+    }),
+  );
+  expect(refusal.limit).toMatchObject({
+    setting: "javascript.member_mutation_alias_states",
+    effective_value: 1,
+    source: "runtime",
+  });
+  const raised = analyzeJavaScriptSemantics(source, undefined, {
+    aliasStates: 8192,
+    source: "runtime",
+  });
+  expect(raised.eventOperations.map(({ eventName }) => eventName)).toContain(
+    "ready",
+  );
+});
+
+it.each([8, 32])(
+  "answers %i self-selections conservatively instead of refusing the source",
+  (count) => {
+    // One write's alias histories outgrow its query budget; that query is
+    // answered by escaping whole objects and the source's facts remain.
+    const ir = analyzeJavaScriptSemantics(selections(count));
+    expect(ir.coverage).toMatchObject({
+      status: "partial",
+      resourceLimits: ["alias-selections"],
+    });
+    expect(ir.callables.map(({ name }) => name)).toContain("probe");
+  },
+);
+
+it("names its setting when work exceeds the default allowance", () => {
+  const refusal = javaScriptMemberMutationRefusal(
+    "analyze_javascript_semantics",
+    DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALLOWANCE,
+  );
   expect(refusal).toMatchObject({
     resource: "cpu",
     retryable: false,
@@ -91,13 +136,16 @@ it("does not advise raising an allowance already at its maximum", () => {
       source: "runtime",
     },
   );
-  // Only an allowance below the maximum names the tools that raise it.
-  for (const tool of [
+  expect(projectAnalysisError(below).remediation.action).toContain(
     "update_analysis_settings",
-    "REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES",
-  ]) {
-    expect(below.remediationAction).toContain(tool);
-    expect(capped.remediationAction).not.toContain(tool);
+  );
+  expect(
+    projectAnalysisError(below, "invocation").remediation.action,
+  ).toContain("REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES");
+  for (const lifetime of ["continuing", "invocation"] as const) {
+    const action = projectAnalysisError(capped, lifetime).remediation.action;
+    expect(action).not.toContain("update_analysis_settings");
+    expect(action).not.toContain("REA_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES");
   }
   expect(capped.limit).toMatchObject({
     effective_value: MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES,

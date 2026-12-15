@@ -28,7 +28,7 @@ describe("HopperClient request deadlines", () => {
         }),
       );
       expect(client.requestActivity()).toMatchObject({
-        callerState: "cancelled",
+        callerState: "timed_out",
         operation: "echo",
       });
     } finally {

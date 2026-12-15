@@ -20,7 +20,7 @@ const nativeSymbolSchema = z.strictObject({
   address: z.string().nullable(),
   module_name: z.string().nullable(),
   module_path: z.string().nullable(),
-  source: z.enum(["macho-export", "function-dossier"]),
+  source: z.enum(["macho-export", "native-export", "function-dossier"]),
 });
 
 export type NativeSymbol = z.infer<typeof nativeSymbolSchema>;
@@ -52,7 +52,7 @@ const observedCandidatesSchema = z
   .tuple([nativeSymbolSchema], nativeSymbolSchema)
   .check(z.minLength(1));
 
-export const pinvokeVerificationSchema = z.union([
+export const pinvokeVerificationSchema = z.discriminatedUnion("basis", [
   z.strictObject({
     ...pinvokeVerificationContextShape,
     status: z.literal("verified"),

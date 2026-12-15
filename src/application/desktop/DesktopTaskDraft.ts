@@ -63,9 +63,10 @@ const draft = async (
   selection: DraftSelection,
   viewPolicy: DesktopViewPolicyInput | undefined,
 ): Promise<Evidence> => {
-  const { evidence, capture } = await readDesktopCapture(folder, signal);
+  const source = await readDesktopCapture(folder, signal);
+  const { evidence, capture } = source;
   const stateEvidence = await inspectDesktopApplicationState(
-    folder,
+    source,
     readers,
     signal,
     { viewPolicy },
@@ -89,6 +90,8 @@ const draft = async (
   if (!withheld.ok)
     throw new AnalysisInputError(OPERATION, {
       userMessage: `REA cannot withhold the sign-in state: ${withheld.error}.`,
+      remediationAction:
+        "Take the step the refusal names: mark the missing or misordered sign-in checkpoint, capture again when a walk may have missed a file, or name only captured paths under the app's home directory. Then draft the task again.",
       conformsToInputContract: true,
     });
   const held = (home: string) => isWithinAny(home, withheld.value);
