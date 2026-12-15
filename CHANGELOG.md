@@ -400,6 +400,8 @@
 
 - Honor cancellation of pending provider requests when another listener stops abort propagation. [#19602](https://github.com/morluto/rea/pull/19602). Thanks @ShuaixinHuang.
 
+- Keep later work and drain behind the active task when a queued reservation is cancelled. [#19663](https://github.com/morluto/rea/pull/19663). Thanks @ShuaixinHuang.
+
 - Stream canonical Evidence bundle hashes during comparisons while preserving existing digests and Unicode handling. [#18374](https://github.com/morluto/rea/pull/18374). Thanks @Kazumi565.
 
 ## [7.0.0](https://github.com/morluto/rea/compare/rea-agents-6.10.1...rea-agents-7.0.0) (2026-11-30)
