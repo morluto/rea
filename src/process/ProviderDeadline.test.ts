@@ -135,6 +135,36 @@ it("keeps remaining milliseconds integral for downstream request budgets", () =>
   }
 });
 
+it("rejects a NaN poll without consuming the startup budget", async () => {
+  const deadline = new ProviderStartupDeadline(1000);
+  try {
+    await expect(deadline.wait(NaN)).rejects.toThrow(RangeError);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(deadline.remainingMs()).toBe(1000);
+    const next = deadline.wait(10);
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(next).resolves.toBe("elapsed");
+  } finally {
+    deadline.dispose();
+  }
+});
+
+it("rejects overflowing delays before scheduling a timer", async () => {
+  const overflow = MAX_NODE_TIMER_DELAY_MS + 1;
+  await expect(waitForAbortableDelay(overflow)).rejects.toThrow(RangeError);
+  await expect(waitForAbortableDelay(Infinity)).rejects.toThrow(RangeError);
+  expect(vi.getTimerCount()).toBe(0);
+  const owner = new AbortController();
+  const pending = waitForAbortableDelay(MAX_NODE_TIMER_DELAY_MS, owner.signal);
+  expect(vi.getTimerCount()).toBe(1);
+  owner.abort();
+  await expect(pending).resolves.toBe("aborted");
+  expect(vi.getTimerCount()).toBe(0);
+  await expect(waitForAbortableDelay(overflow, owner.signal)).resolves.toBe(
+    "aborted",
+  );
+});
+
 it("resolves a polling interval shorter than the budget as elapsed", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let monotonic = 0;
@@ -272,34 +302,4 @@ it("finalizes an expired startup under its own budget and the caller's signal", 
   } finally {
     deadline.dispose();
   }
-});
-
-it("rejects a NaN poll without consuming the startup budget", async () => {
-  const deadline = new ProviderStartupDeadline(1000);
-  try {
-    await expect(deadline.wait(NaN)).rejects.toThrow(RangeError);
-    expect(vi.getTimerCount()).toBe(1);
-    expect(deadline.remainingMs()).toBe(1000);
-    const next = deadline.wait(10);
-    await vi.advanceTimersByTimeAsync(10);
-    await expect(next).resolves.toBe("elapsed");
-  } finally {
-    deadline.dispose();
-  }
-});
-
-it("rejects overflowing delays before scheduling a timer", async () => {
-  const overflow = MAX_NODE_TIMER_DELAY_MS + 1;
-  await expect(waitForAbortableDelay(overflow)).rejects.toThrow(RangeError);
-  await expect(waitForAbortableDelay(Infinity)).rejects.toThrow(RangeError);
-  expect(vi.getTimerCount()).toBe(0);
-  const owner = new AbortController();
-  const pending = waitForAbortableDelay(MAX_NODE_TIMER_DELAY_MS, owner.signal);
-  expect(vi.getTimerCount()).toBe(1);
-  owner.abort();
-  await expect(pending).resolves.toBe("aborted");
-  expect(vi.getTimerCount()).toBe(0);
-  await expect(waitForAbortableDelay(overflow, owner.signal)).resolves.toBe(
-    "aborted",
-  );
 });
