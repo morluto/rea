@@ -12,6 +12,7 @@ import {
   producerLimitControl,
   resolveProducerLimits,
 } from "../domain/producerResourceLimits.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { TSHARK_PROVIDER_IDENTITY } from "./TsharkProviderIdentity.js";
 import {
   producerOutputBytesLimit,
@@ -38,7 +39,6 @@ import {
   type FieldGlossaryIdentity,
 } from "./fieldGlossaryCache.js";
 import {
-  prlimitArgumentVector,
   readLinuxResourceLimits,
   type LinuxResourceLimits,
 } from "../process/LinuxResourceLimits.js";
@@ -50,7 +50,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, mkdir, writeFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import {
   createAnalysisExecution,
   type AnalysisExecution,
@@ -88,6 +88,8 @@ import {
 import { err, ok, type Result } from "../domain/result.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { runOwnedCommand } from "../process/OwnedCommand.js";
+import { classifyProviderOutcome } from "../process/classifyProviderOutcome.js";
+import { providerOutcomeOf } from "../process/ProviderOutcome.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import {
   TSHARK_COMMAND_ENV,
@@ -97,8 +99,17 @@ import {
   parseWiresharkVersion,
   selectWiresharkTool,
 } from "../pcap/PcapConfiguration.js";
+import {
+  prepareLinuxLimiter,
+  PRLIMIT_COMMAND_ENV,
+} from "../process/LinuxLimiterAdmission.js";
 
 const OPERATION = "inspect_packet_capture";
+/** Fixed budgets for each limiter probe (`--version`, `--help`). */
+const LIMITER_PROBE_LIMITS = {
+  command_timeout_ms: 20_000,
+  output_bytes: 64 * 1024,
+} as const;
 
 type Launcher = NonNullable<Parameters<typeof runOwnedCommand>[2]>["launcher"];
 
@@ -229,32 +240,95 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         options?.signal,
       );
       const tool = wiresharkExecutableIdentity(toolSnapshot);
-      const configuredLimiter =
-        this.environment.REA_TSHARK_PRLIMIT_COMMAND ?? "/usr/bin/prlimit";
-      if (!isAbsolute(configuredLimiter))
-        throw new Error("REA_TSHARK_PRLIMIT_COMMAND must be absolute.");
-      const selectedLimiter = await selectArtifactCommandPath(
-        configuredLimiter,
-        options?.signal,
-      );
-      const limiter = selectedLimiter.resolvedPath;
-      await access(limiter, constants.X_OK);
+      phase = "workspace";
+      const runtime = await this.createRuntime();
+      root = runtime;
+      this.#resources.retain(runtime, undefined);
+      const snapshotPath = join(runtime.path, "capture");
+      const configurationPath = join(runtime.path, "configuration");
+      await mkdir(configurationPath, { mode: 0o700 });
+      phase = "configuration";
+      // Probe inside the runtime so a probe whose cleanup failed stays owned.
+      const limiter = await prepareLinuxLimiter({
+        environment: this.environment,
+        resources: this.#resources,
+        probe: async (selected, arguments_) => {
+          await assertArtifactCommandPath(selected, operation, {
+            signal: options?.signal,
+          });
+          const output = await runOwnedCommand(
+            {
+              command: selected.invocationPath,
+              arguments: arguments_,
+              cwd: runtime.path,
+              expectedCommand: null,
+              runId: `rea-tshark-${randomUUID()}`,
+              hostEnvironment: {
+                ...this.environment,
+                LC_ALL: "C",
+                LANG: "C",
+              },
+            },
+            {
+              timeoutMs: LIMITER_PROBE_LIMITS.command_timeout_ms,
+              diagnosticBytes: LIMITER_PROBE_LIMITS.output_bytes,
+            },
+            {
+              ...(options?.signal === undefined
+                ? {}
+                : { signal: options.signal }),
+              ...(this.launcher === undefined
+                ? {}
+                : { launcher: this.launcher }),
+            },
+          ).catch((cause: unknown) => {
+            this.#resources.retainCommandCleanup(runtime, cause);
+            throw this.#limiterProbeFailure(cause, operation);
+          });
+          const probeOutput = capturedProviderOutput(output);
+          await assertArtifactCommandPath(selected, operation, {
+            capturedOutput: probeOutput,
+          });
+          const invalidUtf8Streams = [
+            ...(output.stdout.invalidUtf8 ? ["stdout"] : []),
+            ...(output.stderr.invalidUtf8 ? ["stderr"] : []),
+          ];
+          if (invalidUtf8Streams.length > 0)
+            throw new AnalysisOutputError(
+              operation,
+              "Limiter output is not valid UTF-8; retained text contains replacement characters.",
+              {
+                capturedOutput: probeOutput,
+                diagnostics: {
+                  stage: "limiter",
+                  invalid_utf8_streams: invalidUtf8Streams,
+                },
+              },
+            );
+          const { text: stdout } = output.stdout;
+          return { stdout, capturedOutput: probeOutput };
+        },
+        signal: options?.signal,
+        operation,
+        ceilings: {
+          address_space_bytes: limits.address_space_bytes,
+          file_bytes: limits.file_bytes,
+          cpu_seconds: limits.cpu_seconds,
+        },
+        provider: TSHARK_PROVIDER_IDENTITY.id,
+      });
+      const selectedLimiter = limiter.command;
+      const limiterPath = selectedLimiter.resolvedPath;
       const limiterIdentity = await this.#resources.hash(
-        limiter,
+        limiterPath,
         64 * 1024 * 1024,
         options?.signal,
       );
-      effectiveLimits = await this.#resources.readLimits(limits);
-      const limitArguments = prlimitArgumentVector(
-        effectiveLimits,
+      effectiveLimits = limiter.limits;
+      const limitArguments = [
+        ...limiter.arguments,
         selectedCommand.invocationPath,
-      );
-      phase = "workspace";
-      root = await this.createRuntime();
-      this.#resources.retain(root, undefined);
-      const snapshotPath = join(root.path, "capture");
-      const configurationPath = join(root.path, "configuration");
-      await mkdir(configurationPath, { mode: 0o700 });
+      ];
       const execute = async (args: readonly string[]) => {
         capturedOutput = undefined;
         await assertArtifactCommandPath(selectedCommand, operation, {
@@ -267,7 +341,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           {
             command: selectedLimiter.invocationPath,
             arguments: [...limitArguments, ...args],
-            ...(root === undefined ? {} : { cwd: root.path }),
+            cwd: runtime.path,
             expectedCommand: null,
             runId: `rea-tshark-${randomUUID()}`,
             hostEnvironment: {
@@ -296,7 +370,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         });
         const current = await this.#resources.readCommandAfterRun(
           command,
-          { path: limiter, sha256: limiterIdentity.sha256 },
+          { path: limiterPath, sha256: limiterIdentity.sha256 },
           capturedOutput,
           operation,
         );
@@ -338,7 +412,6 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           );
         return output;
       };
-      phase = "configuration";
       const version = await execute(["--version"]);
       if (parseWiresharkVersion(version.stdout.text, "tshark") === null)
         throw new Error(
@@ -365,8 +438,8 @@ export class TsharkCaptureProvider implements PacketCapturePort {
           arguments: [...args],
         },
         resource_limiter: {
-          configured_path: configuredLimiter,
-          path: limiter,
+          configured_path: limiter.configured,
+          path: limiterPath,
           sha256: limiterIdentity.sha256,
           arguments: limitArguments,
         },
@@ -587,5 +660,40 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       operation,
       options?.signal,
     );
+  }
+
+  /** Keep a failed probe's own output and reason; its budgets are fixed. */
+  #limiterProbeFailure(cause: unknown, operation: string): unknown {
+    const outcome = providerOutcomeOf(cause);
+    if (outcome === undefined) return cause;
+    const context = this.#resources.commandContext(
+      {
+        selected: LIMITER_PROBE_LIMITS,
+        defaults: LIMITER_PROBE_LIMITS,
+        output: producerLimitControl(
+          "output_bytes",
+          LIMITER_PROBE_LIMITS.output_bytes,
+          LIMITER_PROBE_LIMITS.output_bytes,
+        ),
+      },
+      undefined,
+      operation,
+    );
+    return classifyProviderOutcome(outcome, {
+      ...context,
+      timeout: { ms: LIMITER_PROBE_LIMITS.command_timeout_ms },
+      outputLimit: {
+        limits: { output_bytes: LIMITER_PROBE_LIMITS.output_bytes },
+        recovery: fixedAllowanceOptions(
+          "The Linux resource-limiter probe output allowance",
+          "capture",
+          {
+            limit: LIMITER_PROBE_LIMITS.output_bytes,
+            unit: "bytes",
+            narrowing: `Set ${PRLIMIT_COMMAND_ENV} to a util-linux prlimit whose version and help output fit the allowance.`,
+          },
+        ),
+      },
+    });
   }
 }
