@@ -83,6 +83,25 @@ it("rejects a timed-out wait with its original projection error", async () => {
   }
 });
 
+it("cancels a pending reply when a prior listener stops propagation", async () => {
+  const owner = new AbortController();
+  owner.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const pending = new PendingOperations<number, string>();
+  const reply = pending.wait(1, {
+    signal: owner.signal,
+    cancelledValue: () => "cancelled",
+  });
+  owner.abort();
+  expect(pending.settle(1, "late")).toBe(false);
+  expect(await reply).toBe("cancelled");
+  expect(pending.size).toBe(0);
+  expect(getEventListeners(owner.signal, "abort")).toHaveLength(0);
+});
+
 it("returns a rejected promise when an already-aborted wait cannot project cancellation", async () => {
   const pending = new PendingOperations<number, string>();
   const signal = AbortSignal.abort();
