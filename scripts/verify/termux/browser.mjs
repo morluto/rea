@@ -11,12 +11,20 @@ assert.equal(process.platform, "android", "Run this verifier inside Termux");
 assert.equal(process.env.PLAYWRIGHT_BROWSERS_PATH, undefined);
 // Import no browser provider here: the public dispatcher must establish its
 // Android cache fallback before Playwright initializes in each subprocess.
-const { stdout: doctorOutput } = await execute(
+const mcpDoctor = await execute(
   process.execPath,
   ["scripts/rea.mjs", "mcp", "doctor", "--format", "json"],
   { timeout: 120_000, maxBuffer: 8 * 1024 * 1024 },
-);
-assert.equal(JSON.parse(doctorOutput).healthy, true, doctorOutput);
+)
+  .then(({ stdout }) => {
+    assert.equal(JSON.parse(stdout).healthy, true, stdout);
+    return "healthy";
+  })
+  .catch((cause) => {
+    // Collect the independent Chromium result even when stdio startup fails.
+    console.error("MCP doctor failed", cause);
+    return "failed";
+  });
 const executable = `${process.env.PREFIX}/bin/chromium`;
 const { stdout: chromiumVersion } = await execute(executable, ["--version"], {
   timeout: 30_000,
@@ -76,12 +84,13 @@ try {
       architecture: process.arch,
       node: process.version,
       chromium: chromiumVersion.trim(),
-      mcp_doctor: "healthy",
+      mcp_doctor: mcpDoctor,
       url_capture: "passed",
       dom_capture: "passed",
       cleanup: capture.browser.cleanup,
     }),
   );
+  if (mcpDoctor === "failed") process.exitCode = 1;
 } finally {
   await new Promise((resolve, reject) =>
     server.close((cause) => (cause ? reject(cause) : resolve())),
