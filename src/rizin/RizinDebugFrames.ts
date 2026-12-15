@@ -270,6 +270,7 @@ export const waitForFrame = (
   }
   if (session.exited) return Promise.reject(new RizinProcessExitError());
   return new Promise((resolve, reject) => {
+    let listener: ReturnType<typeof addAbortListener> | undefined;
     // Settlement removes all three trigger paths before resolving or rejecting.
     const cleanup = (): void => {
       clearTimeout(timer);
@@ -296,8 +297,13 @@ export const waitForFrame = (
       },
     };
     session.frameWaiters.push(waiter);
-    const listener =
-      signal === undefined ? undefined : addAbortListener(signal, onAbort);
+    try {
+      if (signal !== undefined) listener = addAbortListener(signal, onAbort);
+    } catch (cause) {
+      cleanup();
+      reject(cause);
+      return;
+    }
     if (signal?.aborted) onAbort();
   });
 };

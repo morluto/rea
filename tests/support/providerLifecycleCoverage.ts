@@ -1924,8 +1924,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-baml": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/bamlMcp.test.ts",
-        "advertises inspect_baml and decodes the element tree",
+        "tests/acceptance/bamlCli.test.ts",
+        "advertises inspect_baml and matches CLI and MCP element limits on the same tree",
       ),
     ),
     covered(

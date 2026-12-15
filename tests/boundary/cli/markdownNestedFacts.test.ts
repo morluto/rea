@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
@@ -29,7 +30,7 @@ it("keeps source keys literal in Markdown headings through CLI result output", a
   const { output, text } = captureResultOutput(args);
   if (output === undefined) throw new Error("Missing CLI result output owner");
   const cli = createCommandCli(output);
-  registerCliCommand(cli, "facts", { run: () => value });
+  registerCliCommand(cli, "facts", { run: () => new CliOutcome(value) });
   let fallback = "";
   await cli.serve(args, {
     exit: (code) => expect(code).toBe(0),
