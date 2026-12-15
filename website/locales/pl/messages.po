@@ -18532,15 +18532,20 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Szukaj w przewodnikach"
 
-#: website/public/assets/guide-search.js:62
+#: website/public/assets/guide-search.js:69
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Brak pasujących przewodników"
 
-#: website/public/assets/guide-search.js:66
+#: website/public/assets/guide-search.js:74
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Wyszukiwanie w przewodnikach jest niedostępne"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "Wyniki ({count})"
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

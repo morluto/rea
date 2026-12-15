@@ -16825,15 +16825,20 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "搜尋指南"
 
-#: website/public/assets/guide-search.js:62
+#: website/public/assets/guide-search.js:69
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "沒有符合的指南"
 
-#: website/public/assets/guide-search.js:66
+#: website/public/assets/guide-search.js:74
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "暫時無法搜尋指南"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "結果 ({count})"
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

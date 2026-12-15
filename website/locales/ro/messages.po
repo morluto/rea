@@ -18579,15 +18579,20 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Caută în ghiduri"
 
-#: website/public/assets/guide-search.js:62
+#: website/public/assets/guide-search.js:69
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Nu s-au găsit ghiduri"
 
-#: website/public/assets/guide-search.js:66
+#: website/public/assets/guide-search.js:74
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Căutarea în ghiduri nu este disponibilă"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "Rezultate ({count})"
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

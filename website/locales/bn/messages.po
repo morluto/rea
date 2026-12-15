@@ -18332,15 +18332,20 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "গাইডে খুঁজুন"
 
-#: website/public/assets/guide-search.js:62
+#: website/public/assets/guide-search.js:69
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "কোনো গাইড পাওয়া যায়নি"
 
-#: website/public/assets/guide-search.js:66
+#: website/public/assets/guide-search.js:74
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "গাইডে অনুসন্ধান করা যাচ্ছে না"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "ফলাফল ({count})"
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

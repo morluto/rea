@@ -16855,15 +16855,20 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "ガイドを検索"
 
-#: website/public/assets/guide-search.js:62
+#: website/public/assets/guide-search.js:69
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "一致するガイドはありません"
 
-#: website/public/assets/guide-search.js:66
+#: website/public/assets/guide-search.js:74
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "ガイドを検索できません"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "検索結果 ({count})"
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

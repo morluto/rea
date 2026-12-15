@@ -32,6 +32,7 @@ function initializeGuideSearch() {
     const current = ++revision;
     const query = input.value.trim();
     results.replaceChildren();
+    status.className = "";
     status.textContent = "";
     if (!query) return;
 
@@ -58,8 +59,15 @@ function initializeGuideSearch() {
             add(label, "#" + id);
         }
       }
-      if (!results.childElementCount)
+      const count = results.childElementCount;
+      if (count) {
+        status.className = "sr-only";
+        status.textContent = t("Results ({count})", {
+          count: count.toLocaleString(document.documentElement.lang),
+        });
+      } else {
         status.textContent = t("No matching guides");
+      }
     } catch {
       request = undefined;
       if (current === revision)

@@ -18849,15 +18849,20 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Αναζήτηση στους οδηγούς"
 
-#: website/public/assets/guide-search.js:62
+#: website/public/assets/guide-search.js:69
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Δεν βρέθηκαν οδηγοί"
 
-#: website/public/assets/guide-search.js:66
+#: website/public/assets/guide-search.js:74
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Η αναζήτηση στους οδηγούς δεν είναι διαθέσιμη"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "Αποτελέσματα ({count})"
 
 #, python-brace-format
 #~ msgctxt "page:index.html"

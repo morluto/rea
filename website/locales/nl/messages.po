@@ -18549,15 +18549,20 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "Gidsen doorzoeken"
 
-#: website/public/assets/guide-search.js:62
+#: website/public/assets/guide-search.js:69
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "Geen gidsen gevonden"
 
-#: website/public/assets/guide-search.js:66
+#: website/public/assets/guide-search.js:74
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "Zoeken in gidsen is niet beschikbaar"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "Resultaten ({count})"
 
 #, python-brace-format
 #~ msgctxt "page:index.html"
