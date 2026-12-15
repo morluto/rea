@@ -254,6 +254,7 @@
 * **ci:** exclude rolled calendar dates from job timing aggregates ([#19429](https://github.com/morluto/rea/issues/19429)) ([feac1d8](https://github.com/morluto/rea/commit/feac1d8dc9ddd68440bdcf6ae5ff5eb090b206a6))
 * **ci:** match explicit PR head SHAs regardless of hexadecimal case ([#19427](https://github.com/morluto/rea/issues/19427)) ([4008ac1](https://github.com/morluto/rea/commit/4008ac1aeedaa11820f5d1784bb304beaa5e3e39))
 * **ci:** preserve qualification and failure evidence across repository casing ([#19090](https://github.com/morluto/rea/issues/19090)) ([2620326](https://github.com/morluto/rea/commit/2620326dc6142268334f1b9d2d99d4b30cc35a26))
+* **ci:** preserve valid timing runs after malformed listing entries ([#19632](https://github.com/morluto/rea/issues/19632)) ([65fb9f3](https://github.com/morluto/rea/commit/65fb9f31fa4c7f25883db5aa0cedbdac06b5aca4))
 * **ci:** reject non-string workflow timestamps before date coercion ([#19595](https://github.com/morluto/rea/issues/19595)) ([87297ba](https://github.com/morluto/rea/commit/87297ba342a3673d7cda0a57293552ad0c3df208))
 * **ci:** remove duplicate web bundle test import ([#19626](https://github.com/morluto/rea/issues/19626)) ([858e992](https://github.com/morluto/rea/commit/858e992dc2d91228212bbf644398559eeba38fd6))
 * **ci:** retry transient release-host failures when fetching pinned fixtures ([#15426](https://github.com/morluto/rea/issues/15426)) ([53e892d](https://github.com/morluto/rea/commit/53e892d43e63dc2866aca55364efcbeb7f559a1b))
@@ -491,6 +492,7 @@
 * **managed:** accept inspect_native_exports Evidence in native boundary verification ([#15422](https://github.com/morluto/rea/issues/15422)) ([b8c17aa](https://github.com/morluto/rea/commit/b8c17aa8f9dad688834ac86a14d4e249c3afc201))
 * **managed:** bound retained assembly metadata pages by bytes ([#19096](https://github.com/morluto/rea/issues/19096)) ([8fb6caa](https://github.com/morluto/rea/commit/8fb6caa1e8c411400c342743cc3157dcfe1431a3))
 * **managed:** deliver oversized retained user strings individually ([#19084](https://github.com/morluto/rea/issues/19084)) ([f083faa](https://github.com/morluto/rea/commit/f083faae561f8bd215ba6c1bad5227a7b69fef30))
+* **managed:** identify unavailable comparison inputs ([#4516](https://github.com/morluto/rea/issues/4516)) ([36a942f](https://github.com/morluto/rea/commit/36a942f4cfacc50df480ed1607695ac1da2a3c9c))
 * **managed:** mark BAML coverage partial when bytes follow DocumentEnd ([#18522](https://github.com/morluto/rea/issues/18522)) ([0f9061d](https://github.com/morluto/rea/commit/0f9061d487e14f0630671c5d17d1a7041036d1cd))
 * **managed:** read an omitted path from the open target, not a remembered selection ([#15345](https://github.com/morluto/rea/issues/15345)) ([87dcb53](https://github.com/morluto/rea/commit/87dcb534ba4f684c98a93333a4388e849a66025e))
 * **managed:** refuse contradictory reconstruction imports at admission ([#15438](https://github.com/morluto/rea/issues/15438)) ([5a0ab31](https://github.com/morluto/rea/commit/5a0ab318128dc61ab67dd6384450a68c7d0d6546))
@@ -582,6 +584,7 @@
 * **process:** reject invalid provider delays before Node schedules them ([#19615](https://github.com/morluto/rea/issues/19615)) ([79bb698](https://github.com/morluto/rea/commit/79bb6980a6bd6e93d28f07f82c4bbf05ad914faf))
 * **process:** reject missing JSON representations before writing a worker frame ([#19422](https://github.com/morluto/rea/issues/19422)) ([28ce148](https://github.com/morluto/rea/commit/28ce1486e7dfcec56079bb8bb7002da30ed12faa))
 * **process:** reject overflowing command timeouts before launch ([#19483](https://github.com/morluto/rea/issues/19483)) ([7ee5836](https://github.com/morluto/rea/commit/7ee58365c6493dac3375f88eaed0c6f7b09d3513))
+* **process:** reject overflowing pending reply timers ([#19599](https://github.com/morluto/rea/issues/19599)) ([baa03f6](https://github.com/morluto/rea/commit/baa03f6f4d4b7aad71bfc57d834746d0f23185bf))
 * **process:** release cancelled and timed-out provider event waits ([#19610](https://github.com/morluto/rea/issues/19610)) ([0e8c5d3](https://github.com/morluto/rea/commit/0e8c5d3e6d583b505584c5cad4d8c9de6cc33432))
 * **process:** release empty input views in NDJSON framing ([#19031](https://github.com/morluto/rea/issues/19031)) ([d37c358](https://github.com/morluto/rea/commit/d37c358ae7f155e06595810d3f1cfc0417c35989))
 * **process:** release oversized read buffers after early file EOF ([#19600](https://github.com/morluto/rea/issues/19600)) ([74117c8](https://github.com/morluto/rea/commit/74117c87bdc043dddd72d6976aae992875977bdb))
@@ -2886,6 +2889,7 @@
 * **website:** clarify how to update REA and update the header X link ([1a16d89](https://github.com/morluto/rea/commit/1a16d89dfc06f04e1d1699fe2ce12f8ff421e05a))
 * **website:** clarify macOS Node and Notes example requirements ([#19549](https://github.com/morluto/rea/issues/19549)) ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
 * **website:** explain REA host prerequisites ([2f49186](https://github.com/morluto/rea/commit/2f4918654cd8b3b0358fcb6aa45566ef5d76cdf1))
+* **windows:** verify and isolate native artifact restoration ([#5039](https://github.com/morluto/rea/issues/5039)) ([1d40ac3](https://github.com/morluto/rea/commit/1d40ac3bee38506548175015002e57b54f058a0f))
 
 
 ### Tests
