@@ -260,56 +260,87 @@ describe("installer PATH report", () => {
 });
 
 describe("installer TTY fallback", () => {
-  it("skips automatic setup when stderr is redirected", async () => {
-    const fixture = await createFixture();
-    const script = join(process.cwd(), "install.sh");
-    const wrapper = `
+  it.each([
+    ["redirected stderr", "redirect", false, 0],
+    ["a detached session with inherited terminal streams", "detach", false, 0],
+    ["an interactive controlling terminal", "interactive", true, 0],
+    ["an error during interactive setup", "interactive", true, 27],
+  ] as const)(
+    "handles %s",
+    async (_description, mode, startsSetup, expectedExit) => {
+      const fixture = await createFixture();
+      const script = join(process.cwd(), "install.sh");
+      const wrapper = `
       const { spawnSync } = require("node:child_process");
       const { openSync, closeSync } = require("node:fs");
-      const stderr = openSync(process.argv[2], "w");
-      const child = spawnSync("/bin/bash", [process.argv[1], ...process.argv.slice(3)], {
+      const [script, log, mode, ...args] = process.argv.slice(1);
+      const stderr = mode === "redirect" ? openSync(log, "w") : "inherit";
+      const child = spawnSync("/bin/bash", [script, ...args], {
         stdio: ["inherit", "inherit", stderr],
+        detached: mode === "detach",
         env: process.env,
       });
-      closeSync(stderr);
+      if (typeof stderr === "number") closeSync(stderr);
       process.exit(child.status ?? 1);
     `;
-    let output = "";
-    const terminal = spawnPty(
-      process.execPath,
-      ["-e", wrapper, script, fixture.installerStderrLog, "--version", "0.3.0"],
-      {
-        cwd: process.cwd(),
-        env: { ...installerEnvironment(fixture), TERM: "xterm-256color" },
-        name: "xterm-256color",
-        cols: 120,
-        rows: 40,
-      },
-    );
-    let timedOut = false;
-    const exitCode = await new Promise<number>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        timedOut = true;
-        terminal.kill();
-      }, 10_000);
-      terminal.onData((data) => {
-        output += data;
+      let output = "";
+      const terminal = spawnPty(
+        process.execPath,
+        [
+          "-e",
+          wrapper,
+          script,
+          fixture.installerStderrLog,
+          mode,
+          "--version",
+          "0.3.0",
+        ],
+        {
+          cwd: process.cwd(),
+          env: {
+            ...installerEnvironment(fixture),
+            TERM: "xterm-256color",
+            FAKE_REA_SETUP_STATUS: String(expectedExit),
+          },
+          name: "xterm-256color",
+          cols: 120,
+          rows: 40,
+        },
+      );
+      let timedOut = false;
+      const exitCode = await new Promise<number>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          timedOut = true;
+          terminal.kill();
+        }, 10_000);
+        terminal.onData((data) => {
+          output += data;
+        });
+        terminal.onExit(({ exitCode: code }) => {
+          clearTimeout(timeout);
+          if (timedOut)
+            reject(
+              new Error(`Installer PTY timed out after output: ${output}`),
+            );
+          else resolve(code);
+        });
       });
-      terminal.onExit(({ exitCode: code }) => {
-        clearTimeout(timeout);
-        if (timedOut)
-          reject(new Error(`Installer PTY timed out after output: ${output}`));
-        else resolve(code);
-      });
-    });
 
-    expect(exitCode).toBe(0);
-    expect(output).toContain(
-      `Run ${join(fixture.home, ".local/bin/rea")} setup to configure Hopper and agents.`,
-    );
-    expect(await readFile(fixture.reaLog, "utf8")).toBe("--version\n");
-    expect(await readFile(fixture.installerStderrLog, "utf8")).toBe("");
-  });
+      expect(exitCode, output).toBe(expectedExit);
+      expect(output).toContain(
+        startsSetup
+          ? "Starting REA setup..."
+          : `Run ${join(fixture.home, ".local/bin/rea")} setup to configure Hopper and agents.`,
+      );
+      expect(await readFile(fixture.reaLog, "utf8")).toBe(
+        startsSetup ? "--version\nsetup\n" : "--version\n",
+      );
+      if (!startsSetup) expect(output).not.toContain("Starting REA setup...");
+      expect(output).not.toContain("/dev/tty");
+      if (mode === "redirect")
+        expect(await readFile(fixture.installerStderrLog, "utf8")).toBe("");
+    },
+  );
 });
 
 describe("truncated installer download", () => {
@@ -661,6 +692,7 @@ if [ -n "\${FAKE_CURL_BODY:-}" ]; then printf '%s' "$FAKE_CURL_BODY"; else print
 printf '%s\n' "$*" >> "$FAKE_REA_LOG"
 [ "\${FAKE_REA_VERSION_FAIL:-}" = "1" ] && exit 1
 [ "$1" = "--version" ] && printf '%s\n' "\${FAKE_REA_VERSION-0.3.0}"
+[ "$1" = "setup" ] && exit "\${FAKE_REA_SETUP_STATUS:-0}"
 exit 0
 `,
     ),
