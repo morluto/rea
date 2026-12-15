@@ -15,7 +15,10 @@ import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import type { Logger } from "pino";
-import type { PendingOperations } from "../process/PendingOperations.js";
+import {
+  type PendingOperations,
+  validatePendingOperationTimeout,
+} from "../process/PendingOperations.js";
 import type {
   GhidraAdmittedLimits,
   GhidraRequestOptions,
@@ -134,6 +137,7 @@ export class GhidraWire {
         ),
       );
     const timeoutMs = options.timeoutMs;
+    validatePendingOperationTimeout(timeoutMs);
     const limits =
       options.limits === undefined ? this.admitLimits() : ok(options.limits);
     if (!limits.ok) return limits;
