@@ -55,11 +55,12 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
  *
  * KNOWN_DIFFERENCES records the exact Evidence and failure fields where the
  * adapters still differ. Both adapters must retain the caller’s exact spelling.
+ * The macOS PKG cases keep the /./ segment and the suffix the reader needs.
  *
  * Simulated providers use authored results where the JSON Schema cannot
  * express the complete runtime contract. Archive cases use the production
- * artifact readers over ZIP, macOS PKG, vbmeta, DTBO, Android sparse,
- * uImage and UBI fixtures.
+ * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage and UBI
+ * fixtures.
  */
 
 /** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
