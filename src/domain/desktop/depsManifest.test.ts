@@ -213,4 +213,33 @@ describe("depsManifest streaming bounds and syntax", () => {
       error: { kind: "malformed" },
     });
   });
+
+  it("replaces duplicate target, library, section, and asset keys with final values", () => {
+    const duplicateJson =
+      '{"targets":{".NETCoreApp,Version=v8.0":{"SecPkg/1.0":{"runtime":{"Old.dll":{}},"runtime":{"Same.dll":{},"Same.dll":{},"New.dll":{}}},"DupPkg/1.0":{"runtime":{"FirstPkg.dll":{}}},"DupPkg/1.0":{"runtime":{"UpdatedPkg.dll":{}}}},"OtherTarget":{"A/1":{"runtime":{"Stale.dll":{}}}},"OtherTarget":{"B/1":{"runtime":{"Kept.dll":{}}}}}}';
+    const parsed = parseDotnetDepsJson(duplicateJson);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.manifest.targets).toEqual([
+      ".NETCoreApp,Version=v8.0",
+      "OtherTarget",
+    ]);
+    expect(
+      parsed.value.manifest.assets.map((asset) => asset.file_name),
+    ).toEqual(["Same.dll", "New.dll", "UpdatedPkg.dll", "Kept.dll"]);
+  });
+
+  it("derives parser depth limits strictly from maxRetainedBytes rather than a fixed ceiling", () => {
+    const deepValid = `{"libraries":${"[".repeat(5_000)}0${"]".repeat(5_000)},"targets":{".NETCoreApp,Version=v8.0":{"Pkg/1.0":{"runtime":{"Ok.dll":{}}}}}}`;
+    const withinBudget = parseDotnetDepsJson(deepValid, 2 * 1024 * 1024);
+    expect(withinBudget.ok).toBe(true);
+    if (!withinBudget.ok) return;
+    expect(withinBudget.value.manifest.assets[0]?.file_name).toBe("Ok.dll");
+
+    const tightBudget = parseDotnetDepsJson(deepValid, 1024);
+    expect(tightBudget.ok).toBe(false);
+    if (tightBudget.ok) return;
+    expect(tightBudget.error.kind).toBe("limit");
+    expect(tightBudget.error.message).toContain("1024");
+  });
 });

@@ -7,7 +7,6 @@ export type DotnetDepsParseError =
 
 const SCHEMA_DEPTH_ALLOWANCE = 6;
 const STACK_FRAME_BYTES = 64;
-const MAX_SKIP_NESTING_DEPTH = 4096;
 
 const SIMPLE_ESCAPES: Readonly<Record<number, string>> = {
   0x22: '"',
@@ -102,12 +101,12 @@ export class DepsJsonScanner {
   }
 
   #checkDepth(depth: number): DotnetDepsParseError | undefined {
-    if (depth > MAX_SKIP_NESTING_DEPTH)
-      return limitFailure(
-        ".deps.json manifest nesting exceeds the maximum parser depth.",
-      );
     const rem = remainingBudgetForDepth(this.state, depth);
-    return rem !== undefined && rem < 0 ? limitFailure() : undefined;
+    return rem !== undefined && rem < 0
+      ? limitFailure(
+          `.deps.json manifest parser stack exceeds the retained metadata budget (${this.state.maxRetainedBytes} bytes).`,
+        )
+      : undefined;
   }
 
   #slicePlain(start: number, end: number): string {
