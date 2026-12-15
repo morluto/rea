@@ -68,6 +68,7 @@
     "bridge/ghidra/ReaGhidraAnalyzerOptions.java",
     "bridge/ghidra/ReaGhidraNoReturnFix.java",
     "bridge/ghidra/ReaGhidraMipsSoftFloat.java",
+    "bridge/ghidra/ReaGhidraXtensaCall0.java",
     "bridge/ghidra/ReaGhidraRiscvCallingConvention.java",
     "bridge/ghidra/ReaGhidraPrepareRaw.java",
     "bridge/ghidra/ReaGhidraPrepareDol.java",
@@ -444,6 +445,9 @@
     },
     "@stryker-mutator/core": {
       "minimatch": "11.0.10"
+    },
+    "release-please": {
+      "node-html-parser": "9.0.22"
     },
     "typed-rest-client": {
       "qs": "6.17.1"

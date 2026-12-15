@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
 import {
@@ -34,6 +35,7 @@ import {
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
 import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
+import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -235,6 +237,21 @@ it("inventories a plain ar archive and its members", async () => {
       expect.objectContaining({ logical_path: "hello.o" }),
     ]),
   );
+});
+
+it("inventories an Amiga Hunk load file without a follow-up probe", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = await writeBytes("program.hunk", () =>
+    amigaLoadFile({
+      hunks: [{ type: "code", bytes: Buffer.from([0x4e, 0x75, 0x00, 0x00]) }],
+    }),
+  )(directory);
+
+  expect(await inspect(path)).toEqual({
+    format: "amiga-hunk",
+    subject: "amiga-hunk",
+    probes: [],
+  });
 });
 
 it("inventories an Image4 IM4P payload", async () => {
@@ -530,6 +547,68 @@ it("routes an ESP flash dump with a populated NVS partition to inspect_esp_nvs",
       rationale: expect.stringContaining("partition_offset 36864"),
     }),
   ]);
+});
+
+it("inventories a synthetic Linux romfs image regardless of file extension", async () => {
+  const directory = await createTestTempDirectory("rea-romfs-standalone-");
+  const built = buildRomfsImage({
+    volumeName: "embedded-root",
+    entries: [
+      {
+        kind: "directory",
+        name: "etc",
+        children: [{ kind: "file", name: "version", content: "1.0\n" }],
+      },
+      { kind: "symlink", name: "current", target: "/etc/version" },
+      { kind: "character-device", name: "console", major: 5, minor: 1 },
+    ],
+  });
+  const paddedBytes = Buffer.concat([
+    built.bytes,
+    Buffer.alloc((1024 - (built.fullSize % 1024)) % 1024),
+  ]);
+  const path = await writeBytes("rootfs.bin", () => paddedBytes)(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("romfs");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "romfs",
+    volume_name: "embedded-root",
+    full_size: built.fullSize,
+    file_size: paddedBytes.length,
+    trailing_bytes: paddedBytes.length - built.fullSize,
+    superblock_checksum: { valid: true, computed_sum: 0 },
+    directory_count: 1,
+    file_count: 1,
+    symlink_count: 1,
+    special_node_count: 1,
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "current")
+      ?.link_target,
+  ).toEqual({
+    text: "/etc/version",
+    hex: Buffer.from("/etc/version").toString("hex"),
+  });
+  expect(
+    inventory?.limitations.some((line) => line.includes("trailing byte")),
+  ).toBe(false);
+  expect(
+    inventory?.limitations.some((line) =>
+      line.includes("omitted character-device"),
+    ),
+  ).toBe(true);
 });
 
 it("retains the ar prefix and exact reader-limit recovery through public inspection", async () => {

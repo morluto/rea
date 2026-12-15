@@ -20,6 +20,7 @@ import {
   stripQueryAndFragment,
 } from "../artifactPathSyntax.js";
 import {
+  REDACTED_ENDPOINT_VALUE,
   removeTransportCredentials,
   sanitizeEndpointCandidate,
 } from "../browserObservation.js";
@@ -974,7 +975,7 @@ const urlTextPieces = (input: t.Node): UrlTextPiece[] => {
 };
 
 /** A literal that ends inside a URL authority, before any `@`. */
-const OPEN_AUTHORITY = /^(?:[a-z][a-z\d+.-]*:)?\/\/[^/?#\\@]*$/iu;
+const OPEN_AUTHORITY = /^((?:[a-z][a-z\d+.-]*:)?\/\/|[/\\]{2,})[^/?#\\@]*$/iu;
 
 /**
  * A literal that ends inside a URL authority, such as `"https://user:"`,
@@ -1012,8 +1013,8 @@ const removeSplitUserinfo = (
       open = undefined;
     }
     const current = redacted.get(piece!)!;
-    if (OPEN_AUTHORITY.test(current))
-      open = { index, from: current.indexOf("//") + "//".length };
+    const prefix = OPEN_AUTHORITY.exec(current)?.[1];
+    if (prefix !== undefined) open = { index, from: prefix.length };
   }
 };
 
@@ -1197,6 +1198,50 @@ export function* finishRpcScanSteps(
   }
 }
 
+/** Feed one AST node into the provider-neutral client SDK call-shape scanner. */
+export const inspectClientSdkNode = (
+  node: t.Node,
+  context: FindingContext,
+): void => {
+  context.clientSdkScan?.inspect(node);
+};
+
+/** Finalize client SDK endpoints, summaries, and deferred calls for one source. */
+export function* finishClientSdkScanSteps(
+  context: FindingContext,
+): Generator<void, void> {
+  if (context.clientSdkScan === undefined) return;
+  const result = context.clientSdkScan.finish();
+  for (const endpoint of result.endpoints) {
+    addEndpoint(context, {
+      node: endpoint.node,
+      kind: "network",
+      value: endpoint.value,
+      mechanism: endpoint.mechanism,
+      sdkProfile: endpoint.sdk_profile,
+      targetName: endpoint.target_name,
+      bindingEvidence: endpoint.binding_evidence,
+      ...(endpoint.resolution === undefined
+        ? {}
+        : { resolution: endpoint.resolution }),
+      ...(endpoint.method === undefined ? {} : { method: endpoint.method }),
+      ...(endpoint.argument_keys === undefined
+        ? {}
+        : { argumentKeys: endpoint.argument_keys }),
+    });
+    yield;
+  }
+  for (const summary of result.clientSummaries)
+    context.accumulator.sdkClients.push(summary);
+  for (const deferred of result.deferredCalls) {
+    const { offset, ...serializable } = deferred;
+    context.accumulator.deferredSdkCalls.push({
+      offset: offset ?? 0,
+      value: serializable,
+    });
+  }
+}
+
 const inspectStorageCall = (
   node: JavaScriptCallLike,
   name: string,
@@ -1347,28 +1392,54 @@ export const addReference = (
 export const addEndpoint = (
   context: FindingContext,
   input: EndpointInput,
-): void =>
+): void => {
+  const sanitized =
+    input.resolution === "partial"
+      ? input.value
+      : sanitizeEndpointCandidate(input.value);
+  const value = sanitized ?? REDACTED_ENDPOINT_VALUE;
+  const resolution = sanitized === null ? "partial" : input.resolution;
   addLocatedFinding(context, {
     collection: context.accumulator.endpoints,
-    key: `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${input.resolution ?? "exact"}\0${input.value}`,
+    key:
+      input.sdkProfile === undefined
+        ? `endpoint\0${input.kind}\0${input.interpretation ?? "literal"}\0${resolution ?? "exact"}\0${value}`
+        : `endpoint\0sdk\0${JSON.stringify([
+            input.sdkProfile,
+            input.method ?? null,
+            resolution ?? null,
+            input.mechanism,
+            value,
+            input.argumentKeys ?? [],
+            input.bindingEvidence ?? null,
+          ])}`,
     node: input.node,
     value: {
       kind: input.kind,
-      value:
-        input.resolution === "partial"
-          ? input.value
-          : sanitizeEndpointCandidate(input.value),
+      value,
       mechanism: input.mechanism,
       ...(input.interpretation === undefined
         ? {}
         : { interpretation: input.interpretation }),
-      ...(input.resolution === undefined
+      ...(resolution === undefined ? {} : { resolution }),
+      ...(input.method === undefined ? {} : { method: input.method }),
+      ...(input.sdkProfile === undefined
         ? {}
-        : { resolution: input.resolution }),
+        : { sdk_profile: input.sdkProfile }),
+      ...(input.targetName === undefined
+        ? {}
+        : { target_name: input.targetName }),
+      ...(input.argumentKeys === undefined
+        ? {}
+        : { argument_keys: input.argumentKeys }),
+      ...(input.bindingEvidence === undefined
+        ? {}
+        : { binding_evidence: input.bindingEvidence }),
       module_key: null,
       location: range(input.node),
     },
   });
+};
 
 export const addSourceMapDirectives = (
   source: string,

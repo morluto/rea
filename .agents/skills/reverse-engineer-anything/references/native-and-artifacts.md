@@ -1068,8 +1068,10 @@ matters, save your request beside the Evidence, together with its
 `6502` selects NMOS 6502; the entry and complete file mapping must fit within
 `0x0000..0xffff`. 65C02, 65816, cartridge containers, bank switching, and mapper
 semantics are unsupported. `m68k` requires an even entry and decodes the 68040
-superset of the 68000 family; Amiga/Atari containers and vector-table entry
-discovery are unsupported. A Mega Drive or Genesis ROM is a container:
+superset of the 68000 family. Amiga Hunk load files are inventoried by
+`inspect_artifact` (`amiga-hunk`); open an extracted code hunk as raw `m68k`
+with an even `entry_point` at the chosen base. The raw lane does not read a
+Hunk header or a vector table. A Mega Drive or Genesis ROM is a container:
 `inspect_artifact` reads its header, and an `.smd` dump is de-interleaved to
 `program.bin`. Open that file as raw-binary `m68k` with `entry_point` set to
 `rom.bus_start`, the 24-bit ROM start, usually `0x0`. `8051` maps one image of at most 64 KiB into `CODE` (`8051:BE:16:default`);
@@ -1223,6 +1225,17 @@ and `relocations.bin` are extractable. gzip and gzdata bodies are inflated
 under `artifact_limits.expanded_bytes`; revision 2 bodies are read as stored.
 Open `text.bin` as a raw binary with a chosen architecture. See
 [uClinux bFLT flat executables](https://github.com/morluto/rea/blob/main/docs/bflt-executables.md).
+
+AmigaOS Hunk load files (`HUNK_HEADER` `0x000003F3`) and object files
+(`HUNK_UNIT` `0x000003E7`) use the same inspection and extraction workflows.
+The container does not name a CPU. Load files list each hunk's type, memory
+flags, sizes, relocation counts, symbol names and debug presence. Code and
+data hunks extract as `hunk-<n>-code.bin` and `hunk-<n>-data.bin`. BSS hunks
+are metadata only. Relocations are counted and not applied. Object files list
+units and their hunks and extract nothing. Open an extracted code
+hunk as raw `m68k` with an even `entry_point` at the chosen base. File offset
+0 of that hunk maps at `entry_point`. See
+[Amiga Hunk executables](https://github.com/morluto/rea/blob/main/docs/guides/native/amiga-hunk-executables.md).
 
 Game Boy and Game Boy Color ROMs (`game-boy-rom`) are detected from the boot
 logo at `0x104` (at least its first 24 bytes), not the filename. Game Boy
@@ -1392,6 +1405,18 @@ reassembled from its LEBs by highest sqnum. A volume with a missing LEB
 stays inventoried with unavailable content. UBIFS inside a volume is not
 decoded. See
 [UBI images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ubi-images.md).
+
+Linux romfs images (`-rom1fs-` at offset 0, any filename) use the same
+inspection and extraction workflows on every host, without mounting. Root
+metadata records the volume name (or raw hex when non-UTF-8), `full_size`,
+`trailing_bytes`, superblock checksum verification over `min(512, full_size)`
+bytes, and entry/checksum counts. Regular files are served as stored byte
+ranges with their executable bit; symlinks retain target bytes in `link_target`
+without following; hardlinks stay listed as metadata without dereferencing;
+block/character devices, sockets and FIFOs are reported as omissions. Checksum
+mismatches, unverified trailing bytes or truncation leave coverage `unknown`.
+Verified zero padding to the 1,024-byte alignment boundary is allowed. See
+[Linux romfs images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/romfs-images.md).
 
 Nintendo Switch NSO modules (`NSO0`) and NRO executables (`NRO0` at `0x10`)
 use the same inspection and extraction workflows, without running or
