@@ -777,6 +777,41 @@ describe("apple PEF domain parser", () => {
     );
   });
 
+  it("notes a truncated export hash table when the loader has no exports", async () => {
+    // No imports, exports, relocations or entry points; strings and the export
+    // hash table both start at 56 with power 0, which still reserves one slot.
+    const exportlessLoader = (bodyBytes: number): Buffer => {
+      const loader = Buffer.alloc(bodyBytes);
+      for (const offset of [0, 8, 16]) loader.writeInt32BE(-1, offset);
+      loader.writeUInt32BE(56, 40);
+      loader.writeUInt32BE(56, 44);
+      loader.writeUInt32BE(0, 48);
+      return loader;
+    };
+    const inspectLoader = (loader: Buffer) =>
+      inspectApplePef(
+        fromBuffer(
+          applePefContainer({
+            sections: [{ sectionKind: 4, shareKind: 4, data: loader }],
+          }),
+        ),
+      );
+
+    const truncated = await inspectLoader(exportlessLoader(56));
+    expect(truncated.kind).toBe("apple-pef");
+    if (truncated.kind !== "apple-pef") return;
+    expect(truncated.facts.loader?.exported_symbols).toEqual([]);
+    expect(truncated.limitations).toContain(
+      "PEF loader export table is truncated.",
+    );
+
+    const complete = await inspectLoader(exportlessLoader(60));
+    expect(complete.kind).toBe("apple-pef");
+    if (complete.kind !== "apple-pef") return;
+    expect(complete.facts.loader?.exported_symbols).toEqual([]);
+    expect(complete.limitations).toEqual([]);
+  });
+
   it("notes a loader string table that overlaps the imported tables", async () => {
     const loader = pefLoaderSection();
     loader.writeUInt32BE(56, 40);

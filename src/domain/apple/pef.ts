@@ -726,88 +726,76 @@ const parseLoaderSection = (
     );
 
   // Export hash table -> export key table (4B each) -> exported symbol table (10B each).
+  // The hash table always reserves 2^power slots, even with no exports, so its
+  // span is checked regardless of the exported symbol count.
   const exportedSymbols: PefExportedSymbolFacts[] = [];
-  if (exportedSymbolCount > 0) {
-    if (!exportHashPowerSupported) {
-      notes.add(
-        `PEF loader export hash table power ${exportHashTablePower} exceeds the supported bound.`,
-      );
-    } else {
-      if (
-        exportHashOffset < PEF_LOADER_HEADER_BYTES ||
-        exportHashOffset > loaderBytes.length ||
-        exportKeyOffset > loaderBytes.length ||
-        exportSymbolOffset > loaderBytes.length
-      ) {
-        notes.add("PEF loader export table is truncated.");
-      } else {
-        const availableExportedSymbols = Math.min(
-          exportedSymbolCount,
-          Math.floor(
-            (loaderBytes.length - exportSymbolOffset) /
-              PEF_EXPORTED_SYMBOL_BYTES,
-          ),
-        );
-        if (availableExportedSymbols < exportedSymbolCount)
-          notes.add("PEF loader export table is truncated.");
+  if (!exportHashPowerSupported) {
+    notes.add(
+      `PEF loader export hash table power ${exportHashTablePower} exceeds the supported bound.`,
+    );
+  } else if (
+    exportHashOffset < PEF_LOADER_HEADER_BYTES ||
+    exportHashOffset > loaderBytes.length ||
+    exportKeyOffset > loaderBytes.length ||
+    exportSymbolOffset > loaderBytes.length
+  ) {
+    notes.add("PEF loader export table is truncated.");
+  } else if (exportedSymbolCount > 0) {
+    const availableExportedSymbols = Math.min(
+      exportedSymbolCount,
+      Math.floor(
+        (loaderBytes.length - exportSymbolOffset) / PEF_EXPORTED_SYMBOL_BYTES,
+      ),
+    );
+    if (availableExportedSymbols < exportedSymbolCount)
+      notes.add("PEF loader export table is truncated.");
 
-        const exportedSymbolsToRead = Math.min(
-          availableExportedSymbols,
-          PEF_MAX_INLINE_EXPORTED_SYMBOLS,
+    const exportedSymbolsToRead = Math.min(
+      availableExportedSymbols,
+      PEF_MAX_INLINE_EXPORTED_SYMBOLS,
+    );
+    for (let index = 0; index < exportedSymbolsToRead; index += 1) {
+      const key = loaderReader.u32(
+        exportKeyOffset + index * PEF_EXPORTED_KEY_BYTES,
+      );
+      const nameLength = (key >>> 16) & 0xffff;
+      const recordBase = exportSymbolOffset + index * PEF_EXPORTED_SYMBOL_BYTES;
+      const classAndName = loaderReader.u32(recordBase);
+      const symbolValue = loaderReader.u32(recordBase + 4);
+      const sectionIndexWord = loaderReader.i16(recordBase + 8);
+      const symbolClassCode = (classAndName >>> 24) & 0xff;
+      const symbolClass = SYMBOL_CLASS_BY_CODE[symbolClassCode] ?? "unknown";
+      if (symbolClass === "unknown")
+        notes.add(
+          `PEF exported symbol ${index} has unknown symbol class ${symbolClassCode}.`,
         );
-        for (let index = 0; index < exportedSymbolsToRead; index += 1) {
-          const key = loaderReader.u32(
-            exportKeyOffset + index * PEF_EXPORTED_KEY_BYTES,
-          );
-          const nameLength = (key >>> 16) & 0xffff;
-          const recordBase =
-            exportSymbolOffset + index * PEF_EXPORTED_SYMBOL_BYTES;
-          const classAndName = loaderReader.u32(recordBase);
-          const symbolValue = loaderReader.u32(recordBase + 4);
-          const sectionIndexWord = loaderReader.i16(recordBase + 8);
-          const symbolClassCode = (classAndName >>> 24) & 0xff;
-          const symbolClass =
-            SYMBOL_CLASS_BY_CODE[symbolClassCode] ?? "unknown";
-          if (symbolClass === "unknown")
-            notes.add(
-              `PEF exported symbol ${index} has unknown symbol class ${symbolClassCode}.`,
-            );
-          checkExportedSymbolSection(
-            index,
-            sectionIndexWord,
-            containerSectionCount,
-            notes,
-          );
-          const nameOffset = classAndName & 0x00ff_ffff;
-          const decodedName = readSizedString(
-            stringTable,
-            nameOffset,
-            nameLength,
-          );
-          if (decodedName === undefined || decodedName === null)
-            notes.add(
-              `PEF exported symbol ${index} name at loader string offset ${nameOffset} (length ${nameLength}) could not be decoded.`,
-            );
-          exportedSymbols.push({
-            name: decodedName ?? null,
-            name_offset: nameOffset,
-            name_length: nameLength,
-            symbol_class: symbolClass,
-            symbol_class_code: symbolClassCode,
-            symbol_value: symbolValue,
-            section_index: sectionIndexWord,
-          });
-        }
-        const omittedExported = exportedSymbolCount - exportedSymbols.length;
-        if (
-          availableExportedSymbols === exportedSymbolCount &&
-          omittedExported > 0
-        )
-          notes.add(
-            `PEF loader lists ${exportedSymbolCount} exported symbols; ${omittedExported} omitted past the inline ceiling of ${PEF_MAX_INLINE_EXPORTED_SYMBOLS}.`,
-          );
-      }
+      checkExportedSymbolSection(
+        index,
+        sectionIndexWord,
+        containerSectionCount,
+        notes,
+      );
+      const nameOffset = classAndName & 0x00ff_ffff;
+      const decodedName = readSizedString(stringTable, nameOffset, nameLength);
+      if (decodedName === undefined || decodedName === null)
+        notes.add(
+          `PEF exported symbol ${index} name at loader string offset ${nameOffset} (length ${nameLength}) could not be decoded.`,
+        );
+      exportedSymbols.push({
+        name: decodedName ?? null,
+        name_offset: nameOffset,
+        name_length: nameLength,
+        symbol_class: symbolClass,
+        symbol_class_code: symbolClassCode,
+        symbol_value: symbolValue,
+        section_index: sectionIndexWord,
+      });
     }
+    const omittedExported = exportedSymbolCount - exportedSymbols.length;
+    if (availableExportedSymbols === exportedSymbolCount && omittedExported > 0)
+      notes.add(
+        `PEF loader lists ${exportedSymbolCount} exported symbols; ${omittedExported} omitted past the inline ceiling of ${PEF_MAX_INLINE_EXPORTED_SYMBOLS}.`,
+      );
   }
 
   return {
