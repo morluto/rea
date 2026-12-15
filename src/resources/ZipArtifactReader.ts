@@ -29,7 +29,7 @@ import {
 } from "./ArtifactPaths.js";
 import type { FileHandle } from "node:fs/promises";
 import { compose, Duplex, PassThrough, type Readable } from "node:stream";
-import { once } from "node:events";
+import { addAbortListener, once } from "node:events";
 import { constants, createZstdDecompress } from "node:zlib";
 
 import {
@@ -634,11 +634,12 @@ const extractStream = (
       }),
     );
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const listener =
+    signal === undefined ? undefined : addAbortListener(signal, onAbort);
   // A closed output cancels its producer; the reader separately awaits getData
   // settlement before releasing the source descriptor.
   output.once("close", () => {
-    signal?.removeEventListener("abort", onAbort);
+    listener?.[Symbol.dispose]();
     controller.abort(OwnerCancellation.noLongerNeeded);
   });
   const writable = new WritableStream<Uint8Array>({
