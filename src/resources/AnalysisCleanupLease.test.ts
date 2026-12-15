@@ -1,3 +1,4 @@
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { expect, it } from "vitest";
 
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -31,44 +32,6 @@ it.each(["before release", "after release"])(
     expect(releases).toBe(1);
   },
 );
-
-it("retains uncertainty across a failed retry until the same lease releases", async () => {
-  const cause = new Error("close still denied");
-  const error = new ProviderCleanupError("fixture", ["owned resource"], {});
-  let denied = true;
-  const lease = new AnalysisCleanupLease(async () => {
-    if (denied) throw cause;
-  });
-  lease.bindCleanupError(error);
-  await expect(lease.release()).rejects.toBe(cause);
-  expect(error.cleanupIncomplete).toBe(true);
-  denied = false;
-  await lease.release();
-  expect(error.cleanupIncomplete).toBe(false);
-});
-
-it("resolves an aggregate only after every bound owner releases", async () => {
-  const error = new ProviderCleanupError(
-    "fixture",
-    ["first resource", "second resource"],
-    {},
-  );
-  const first = new AnalysisCleanupLease(
-    async () => undefined,
-    ["first resource"],
-  );
-  const second = new AnalysisCleanupLease(
-    async () => undefined,
-    ["second resource"],
-  );
-  new AnalysisCleanupLeaseGroup(error, [first, second]);
-
-  await first.release();
-  expect(error.cleanupIncomplete).toBe(true);
-  expect(error.cleanupResources).toEqual(["second resource"]);
-  await second.release();
-  expect(error.cleanupIncomplete).toBe(false);
-});
 
 it("lets errors read a group's release instead of having it pushed to them", async () => {
   const error = new ProviderCleanupError("fixture", ["owned resource"], {});
@@ -105,7 +68,7 @@ it("does not resolve a cleanup group without exact owners", () => {
   expect(error.cleanupIncomplete).toBe(true);
 });
 
-it("resolves every live retry error bound to one lease", async () => {
+it("keeps every live error unresolved until their shared lease confirms release", async () => {
   const firstCause = new Error("first admission retry failed");
   const secondCause = new Error("second admission retry failed");
   const firstError = new ProviderCleanupError(
@@ -120,10 +83,19 @@ it("resolves every live retry error bound to one lease", async () => {
     {},
     { cause: secondCause },
   );
-  const lease = new AnalysisCleanupLease(async () => undefined);
+  const closeFailure = new Error("close still denied");
+  let denied = true;
+  const lease = new AnalysisCleanupLease(async () => {
+    if (denied) throw closeFailure;
+  });
   lease.bindCleanupError(firstError);
   lease.bindCleanupError(secondError);
 
+  await expect(lease.release()).rejects.toBe(closeFailure);
+  expect(firstError.cleanupIncomplete).toBe(true);
+  expect(secondError.cleanupIncomplete).toBe(true);
+
+  denied = false;
   await lease.release();
   expect(firstError.cleanupIncomplete).toBe(false);
   expect(secondError.cleanupIncomplete).toBe(false);
@@ -145,8 +117,8 @@ it("keeps explicit unknown labels separate from an absent owner label", () => {
     { close: async () => {} },
     "owned-path",
   );
-  expect(unknown.cleanupResources).toBeUndefined();
-  expect(absent.cleanupResources).toEqual(["owned-path"]);
+  expect(unknown.asCloseOwner().cleanupResources).toBeUndefined();
+  expect(absent.asCloseOwner().cleanupResources).toEqual(["owned-path"]);
 });
 
 it.each([false, true])(
@@ -173,8 +145,9 @@ it("shares an in-flight release and permits one new attempt after failure", asyn
       );
     });
   }, ["owned control"]);
+  const owner = lease.asCloseOwner();
   try {
-    const first = lease.release();
+    const first = owner.close();
     const shared = lease.release();
     const rejected = Promise.allSettled([first, shared]);
     await Promise.resolve();
@@ -183,15 +156,17 @@ it("shares an in-flight release and permits one new attempt after failure", asyn
     pending[0]!(failure);
     for (const outcome of await rejected)
       expect(outcome).toEqual({ status: "rejected", reason: failure });
+    expect(owner.cleanupResources).toEqual(["owned control"]);
     expect(lease.released).toBe(false);
-    const retry = lease.release();
+    const retry = owner.close();
     const sharedRetry = lease.release();
     await Promise.resolve();
     expect(attempts).toBe(2);
     pending[1]!();
     await Promise.all([retry, sharedRetry]);
     expect(lease.released).toBe(true);
-    await lease.release();
+    expect(owner.cleanupResources).toEqual([]);
+    await owner.close();
     expect(attempts).toBe(2);
   } finally {
     for (const settle of pending) settle();
@@ -217,4 +192,26 @@ it("preserves a producer's live attribution when binding direct completion", asy
   await lease.release();
   expect(error.cleanupIncomplete).toBe(false);
   expect(error.cleanupResources).toEqual([]);
+});
+
+it("takes a single live reading per lease and keeps unknown attribution until release", async () => {
+  let reads = 0;
+  const owner = new AnalysisCleanupLease(async () => {}, {
+    get cleanupResources() {
+      reads++;
+      return reads === 1 ? ["workspace", "workspace"] : undefined;
+    },
+  });
+  const other = new AnalysisCleanupLease(async () => {}, ["log"]);
+  const group = new AnalysisCleanupLeaseGroup(
+    new AnalysisCancelledError("read"),
+    [owner, other],
+  );
+  expect(group.cleanupResources).toEqual(["workspace", "log"]);
+  expect(group.cleanupResources).toBeUndefined();
+  await owner.release();
+  expect(group.cleanupResources).toEqual(["log"]);
+  expect(group.cleanupReleased).toBe(false);
+  await other.release();
+  expect(group.cleanupReleased).toBe(true);
 });

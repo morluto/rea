@@ -58,7 +58,8 @@ const harness = () => {
         address: "main",
       }),
       options: optionsSchema.parse(options),
-      formatExplicit: false,
+      structuredOutput: false,
+      stdoutIsTerminal: false,
     });
   return { runDirectAnalysis, invoke };
 };

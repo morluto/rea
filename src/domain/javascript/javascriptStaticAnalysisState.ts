@@ -1,6 +1,14 @@
 import type * as t from "@babel/types";
+import type { JavaScriptElectronIdentity } from "./javascriptSemanticAnalysis.js";
 import type { JavaScriptBundlerFactoryRoles } from "./javascriptBundlerFactoryRoles.js";
 import type { JavaScriptOpenReceiverFact } from "./javascriptSemanticReceiverFacts.js";
+import type {
+  JavaScriptClientSdkScan,
+  JavaScriptSdkBindingEvidence,
+  JavaScriptSdkClientSummary,
+  JavaScriptSdkDeferredCall,
+  JavaScriptSdkHttpMethod,
+} from "./javascriptClientSdkTypes.js";
 import type { JavaScriptRpcScan } from "./javascriptRpcEndpoint.js";
 import type { JavaScriptStaticPathIntrinsicQuery } from "./javascriptStaticAnalysisHelpers.js";
 import type { JavaScriptExpressionShapeResolver } from "./javascriptSemanticExpressionShapes.js";
@@ -43,6 +51,16 @@ export interface LocatedJavaScriptFinding<Value> {
   readonly value: Value;
 }
 
+export type JavaScriptCallLike =
+  | t.CallExpression
+  | t.OptionalCallExpression
+  | t.NewExpression;
+
+interface PendingNamedCall {
+  readonly node: JavaScriptCallLike;
+  readonly name: string;
+}
+
 /** Mutable collections used during one inert AST traversal. */
 export interface JavaScriptAnalysisAccumulator {
   readonly pendingBundlerExports: {
@@ -52,31 +70,17 @@ export interface JavaScriptAnalysisAccumulator {
   }[];
   /** Factory parameter defaults the bundler calling convention never runs. */
   readonly unusedFactoryDefaults: Set<t.Node>;
-  readonly pendingModuleRequireCalls: (
-    | t.CallExpression
-    | t.OptionalCallExpression
-    | t.NewExpression
-  )[];
+  readonly pendingModuleRequireCalls: JavaScriptCallLike[];
   readonly appPathChanges: LocatedJavaScriptFinding<ElectronAppPathChangeFinding>[];
   electronCallPaths?: readonly ElectronCallPath[];
   electronCallPathLimits?: Set<"wrapper_visits" | "wrapper_depth">;
   readonly references: LocatedJavaScriptFinding<JavaScriptStaticReference>[];
   readonly endpoints: LocatedJavaScriptFinding<JavaScriptStaticEndpoint>[];
+  readonly sdkClients: JavaScriptSdkClientSummary[];
+  readonly deferredSdkCalls: LocatedJavaScriptFinding<JavaScriptSdkDeferredCall>[];
   /** Target and receiver identities awaiting the shared mutation index. */
-  readonly pendingNetworkCalls: {
-    readonly node:
-      | t.CallExpression
-      | t.OptionalCallExpression
-      | t.NewExpression;
-    readonly name: string;
-  }[];
-  readonly pendingSqliteCalls: {
-    readonly node:
-      | t.CallExpression
-      | t.OptionalCallExpression
-      | t.NewExpression;
-    readonly name: string;
-  }[];
+  readonly pendingNetworkCalls: PendingNamedCall[];
+  readonly pendingSqliteCalls: PendingNamedCall[];
   readonly storage: LocatedJavaScriptFinding<JavaScriptStaticStorage>[];
   readonly roles: LocatedJavaScriptFinding<JavaScriptRolePath>[];
   readonly sourceMaps: JavaScriptStaticAnalysis["source_map_urls"][number][];
@@ -88,6 +92,7 @@ export interface JavaScriptAnalysisAccumulator {
   }[];
   readonly contextBridgeApis: LocatedJavaScriptFinding<ElectronContextBridgeFinding>[];
   readonly ipc: LocatedJavaScriptFinding<ElectronIpcFinding>[];
+  readonly pendingIpcChannels: Map<number, t.Node>;
   readonly senderValidations: LocatedJavaScriptFinding<ElectronSenderValidationFinding>[];
   readonly utilityProcesses: LocatedJavaScriptFinding<ElectronUtilityProcessFinding>[];
   readonly nativeAddonBindings: LocatedJavaScriptFinding<ElectronNativeAddonBindingFinding>[];
@@ -111,6 +116,12 @@ export interface JavaScriptAnalysisAccumulator {
 export interface JavaScriptFindingContext {
   /** Native path/URL identities established by shared lexical and mutation owners. */
   readonly pathIntrinsics?: JavaScriptStaticPathIntrinsicQuery;
+  /** Unchanged Node built-in exports, proven by the same owners. */
+  readonly nodeBuiltinExport?: (
+    callee: t.Node,
+    name: string,
+    modules: readonly string[],
+  ) => boolean;
   readonly electronExportIntact?: (path: readonly string[]) => boolean;
   readonly browserWindowReceiver?: (
     node: t.Node,
@@ -129,6 +140,7 @@ export interface JavaScriptFindingContext {
     site: t.Node,
   ) => { readonly loader_authority?: "candidate" } | undefined;
   readonly rpcScan: JavaScriptRpcScan;
+  readonly clientSdkScan?: JavaScriptClientSdkScan;
   /** Shared bounded argv/nullish argument shapes for optional-slot signatures. */
   readonly expressionShapes: JavaScriptExpressionShapeResolver;
   readonly source: string;
@@ -146,6 +158,7 @@ export interface JavaScriptFindingContext {
   readonly electronInvocationPath?: (
     node: t.CallExpression | t.OptionalCallExpression,
   ) => readonly string[] | undefined;
+  readonly electronBoundCallable?: JavaScriptElectronIdentity["boundCallable"];
   /** A possible shared-app mutation does not establish concrete API identity. */
   readonly electronAppPathChangePossible?: (node: t.Node) => boolean;
   readonly electronCandidateAppPathChangePossible?: (node: t.Node) => boolean;
@@ -160,6 +173,7 @@ export interface JavaScriptReferenceInput {
   readonly resolutionBasePath?: string;
   readonly loader?: JavaScriptStaticReference["loader"];
   readonly loaderAuthority?: "candidate";
+  readonly pathBase?: JavaScriptStaticReference["path_base"];
 }
 
 /** Candidate route or network endpoint literal. */
@@ -170,6 +184,11 @@ export interface JavaScriptEndpointInput {
   readonly mechanism: string;
   readonly interpretation?: "candidate";
   readonly resolution?: "partial";
+  readonly method?: JavaScriptSdkHttpMethod;
+  readonly sdkProfile?: string;
+  readonly targetName?: string;
+  readonly argumentKeys?: readonly string[];
+  readonly bindingEvidence?: JavaScriptSdkBindingEvidence;
 }
 
 /** Values required to append one module-attributable static finding. */
@@ -192,6 +211,8 @@ export const createJavaScriptAnalysisAccumulator = (
   appPathChanges: [],
   references: [],
   endpoints: [],
+  sdkClients: [],
+  deferredSdkCalls: [],
   pendingNetworkCalls: [],
   storage: [],
   pendingSqliteCalls: [],
@@ -202,6 +223,7 @@ export const createJavaScriptAnalysisAccumulator = (
   pendingBrowserWindows: [],
   contextBridgeApis: [],
   ipc: [],
+  pendingIpcChannels: new Map(),
   senderValidations: [],
   utilityProcesses: [],
   nativeAddonBindings: [],

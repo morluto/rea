@@ -27,10 +27,10 @@ describe("build bundle renderer", () => {
       localPayload,
     );
     expect(bundle.name).toBe("mousepad");
-    expect(bundle.files.map((file) => file.path).sort()).toEqual([
+    expect(bundle.files.map((file) => file.path)).toEqual([
       "envs/mousepad/env.toml",
-      "envs/mousepad/install-rea.sh",
       "envs/mousepad/mousepad_app.py",
+      "envs/mousepad/install-rea.sh",
       "envs/mousepad/rea-payload.tar",
       "tasks/smoke.json",
     ]);
@@ -62,7 +62,7 @@ describe("build bundle renderer", () => {
       { id: "env", type: "deploy_env", env_id: "mousepad" },
     ]);
     const script = text(bundle.files, "envs/mousepad/install-rea.sh");
-    expect(script).toContain("/opt/rea/payload/*/scripts/rea.mjs");
+    expect(script).toContain('ln -sfn "$launcher" /opt/rea/rea.mjs');
     expect(script).toContain(
       `/opt/rea/node-v${BUILD_NODE_VERSION}-linux-*/bin/node`,
     );

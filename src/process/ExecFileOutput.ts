@@ -1,3 +1,5 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import { isUtf8 } from "node:buffer";
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { launchExhaustedResource } from "./launchFailure.js";
@@ -13,6 +15,8 @@ type ExecFileOutputOptions = Omit<
   "encoding" | "maxBuffer"
 > & {
   readonly maxBuffer?: number;
+  /** Retain raw stdout for callers that parse admitted nonzero exits. */
+  readonly preserveFailedStdout?: true;
   /**
    * Signal that stops the process on abort or timeout. On POSIX the command
    * leads its own process group, and the stop signal goes to that group
@@ -68,24 +72,27 @@ const timeoutError = (
   return error;
 };
 
-/**
- * The `timeout` contract for both modes, checked before spawning. A stoppable
- * command keeps its own deadline, so execFile never validates it. Node 26's
- * execFile also caps it at Number.MAX_SAFE_INTEGER; Node 22 and 24 accept
- * larger integers, which their timers then clamp to 1 ms.
- */
+/** Both launch modes use Node timers, which shorten overflowing delays to 1 ms. */
 const invalidTimeout = (timeout: number): RangeError | undefined => {
-  if (Number.isSafeInteger(timeout) && timeout >= 0) return undefined;
+  if (
+    Number.isInteger(timeout) &&
+    timeout >= 0 &&
+    timeout <= MAX_NODE_TIMER_DELAY_MS
+  )
+    return undefined;
   const error = new RangeError(
-    `The value of "timeout" is out of range. It must be an unsigned integer. Received ${String(timeout)}`,
+    `The value of "timeout" is out of range. It must be an integer between 0 and ${String(MAX_NODE_TIMER_DELAY_MS)} ms. Received ${String(timeout)}`,
   );
   Reflect.set(error, "code", "ERR_OUT_OF_RANGE");
   return error;
 };
 
+const failedStdoutBuffers = new WeakMap<Error, Buffer>();
+
 /** Captured subprocess output read from an execFileOutput rejection. */
 export interface ExecFileOutputFailure {
   readonly stdout: string;
+  readonly stdoutBuffer?: Buffer;
   readonly stderr: string;
   readonly code: string | number | null;
   readonly signal: string | null;
@@ -94,6 +101,9 @@ export interface ExecFileOutputFailure {
   readonly stdoutBytes?: number;
   readonly stderrBytes?: number;
   readonly collectionFailure?: boolean;
+  /** The decoded stream holds replacement characters for invalid UTF-8. */
+  readonly stdoutInvalidUtf8?: boolean;
+  readonly stderrInvalidUtf8?: boolean;
   /** The process never started; `code` is the spawn errno, not an exit. */
   readonly spawnFailed?: true;
 }
@@ -104,6 +114,7 @@ export const execFileOutputFailure = (
 ): ExecFileOutputFailure | undefined => {
   if (!(cause instanceof Error)) return undefined;
   const stdout = Reflect.get(cause, "stdout");
+  const stdoutBuffer = failedStdoutBuffers.get(cause);
   const stderr = Reflect.get(cause, "stderr");
   const code = Reflect.get(cause, "code");
   const signal = Reflect.get(cause, "signal");
@@ -112,11 +123,14 @@ export const execFileOutputFailure = (
   const stdoutBytes = Reflect.get(cause, "stdoutBytes");
   const stderrBytes = Reflect.get(cause, "stderrBytes");
   const collectionFailure = Reflect.get(cause, "collectionFailure");
+  const stdoutInvalidUtf8 = Reflect.get(cause, "stdoutInvalidUtf8");
+  const stderrInvalidUtf8 = Reflect.get(cause, "stderrInvalidUtf8");
   const spawnFailed = Reflect.get(cause, "spawnFailed");
   if (typeof stdout !== "string" || typeof stderr !== "string")
     return undefined;
   return {
     stdout,
+    ...(stdoutBuffer === undefined ? {} : { stdoutBuffer }),
     stderr,
     ...(typeof stdoutBytes === "number" &&
     Number.isSafeInteger(stdoutBytes) &&
@@ -134,6 +148,8 @@ export const execFileOutputFailure = (
     outputTruncated:
       outputTruncated === true || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
     ...(collectionFailure === true ? { collectionFailure: true } : {}),
+    ...(stdoutInvalidUtf8 === true ? { stdoutInvalidUtf8: true } : {}),
+    ...(stderrInvalidUtf8 === true ? { stderrInvalidUtf8: true } : {}),
     ...(spawnFailed === true ? { spawnFailed: true } : {}),
   };
 };
@@ -161,9 +177,26 @@ export const execFileFailureCapturedOutput = (
   ...(failure.stderrBytes === undefined
     ? {}
     : { stderr_bytes: failure.stderrBytes }),
-  exit_code: typeof failure.code === "number" ? failure.code : null,
+  // An exit status of output that was not fully collected is not reported.
+  exit_code:
+    failure.collectionFailure !== true && typeof failure.code === "number"
+      ? failure.code
+      : null,
   signal: failure.signal,
   truncated: failure.outputTruncated,
+  ...capturedInvalidUtf8(failure),
+});
+
+/** Captured-output markers for the streams a runner reported as invalid UTF-8. */
+export const capturedInvalidUtf8 = (output: {
+  readonly stdoutInvalidUtf8?: boolean;
+  readonly stderrInvalidUtf8?: boolean;
+}): Pick<
+  AnalysisCapturedOutput,
+  "stdout_invalid_utf8" | "stderr_invalid_utf8"
+> => ({
+  ...(output.stdoutInvalidUtf8 === true ? { stdout_invalid_utf8: true } : {}),
+  ...(output.stderrInvalidUtf8 === true ? { stderr_invalid_utf8: true } : {}),
 });
 
 /**
@@ -190,8 +223,14 @@ export const execFileBytes = (
   options: ExecFileOutputOptions = {},
 ): Promise<{ readonly stdout: Buffer; readonly stderr: Buffer }> =>
   new Promise((resolve, reject) => {
-    const { stopSignal, signal, timeout, lifetimePipe, ...execOptions } =
-      options;
+    const {
+      stopSignal,
+      signal,
+      timeout,
+      lifetimePipe,
+      preserveFailedStdout,
+      ...execOptions
+    } = options;
     if (lifetimePipe === true && stopSignal === undefined) {
       reject(new TypeError("lifetimePipe requires stopSignal"));
       return;
@@ -212,10 +251,15 @@ export const execFileBytes = (
     ): void => {
       if (error !== null) {
         admitSpawnFailure(error);
+        if (preserveFailedStdout) failedStdoutBuffers.set(error, stdout);
+        // Decoding replaces invalid UTF-8, so the failure marks those streams
+        // before the text is projected.
         Reflect.set(error, "stdout", stdout.toString("utf8"));
         Reflect.set(error, "stderr", stderr.toString("utf8"));
         Reflect.set(error, "stdoutBytes", stdout.byteLength);
         Reflect.set(error, "stderrBytes", stderr.byteLength);
+        if (!isUtf8(stdout)) Reflect.set(error, "stdoutInvalidUtf8", true);
+        if (!isUtf8(stderr)) Reflect.set(error, "stderrInvalidUtf8", true);
         reject(error);
         return;
       }
@@ -417,10 +461,15 @@ export const execFileOutput = (
   readonly stderr: string;
   readonly stdoutBytes: number;
   readonly stderrBytes: number;
+  /** The decoded stream holds replacement characters for invalid UTF-8. */
+  readonly stdoutInvalidUtf8?: true;
+  readonly stderrInvalidUtf8?: true;
 }> =>
   execFileBytes(command, arguments_, options).then(({ stdout, stderr }) => ({
     stdout: stdout.toString("utf8"),
     stderr: stderr.toString("utf8"),
     stdoutBytes: stdout.byteLength,
     stderrBytes: stderr.byteLength,
+    ...(isUtf8(stdout) ? {} : { stdoutInvalidUtf8: true as const }),
+    ...(isUtf8(stderr) ? {} : { stderrInvalidUtf8: true as const }),
   }));

@@ -60,7 +60,7 @@ export function requireBridgeProgress(updates) {
     );
 }
 
-/** Require one sanitized invalid-request diagnostic from the real bridge. */
+/** Require one sanitized selector-miss diagnostic from the real bridge. */
 export function requireBridgeDiagnostic(chunks) {
   const diagnostics = chunks
     .join("")
@@ -71,7 +71,7 @@ export function requireBridgeDiagnostic(chunks) {
     !diagnostics.some(
       (diagnostic) =>
         diagnostic.type === "bridge-diagnostic" &&
-        diagnostic.category === "invalid_request" &&
+        diagnostic.category === "selector_not_found" &&
         diagnostic.message.includes(
           "Unknown Hopper address or name: __rea_missing_procedure__",
         ),
@@ -148,7 +148,11 @@ export async function verifyRealHopperFixture({
     await client.callTool(
       {
         name: "procedure_references",
-        arguments: { procedure: entry.address, direction: "outgoing" },
+        arguments: {
+          detail: "complete",
+          procedure: entry.address,
+          direction: "outgoing",
+        },
       },
       options,
     ),
@@ -282,6 +286,7 @@ export async function resolveFixtureProcedure(
       {
         name: "search_procedures",
         arguments: {
+          detail: "complete",
           pattern: expectedName,
           mode: "literal",
           case_sensitive: true,
@@ -343,14 +348,20 @@ const analyzeFixtureProcedure = async (
     "cfg",
   ])
     assert.deepEqual(dossier.facet_availability[facet], { available: true });
+  // A complete dossier inline exceeds the default MCP input element allowance,
+  // so compare the retained session record by reference on both sides.
+  const evidenceId = reply.structuredContent.evidence_id;
+  assert.match(
+    evidenceId,
+    /^ev_[a-f0-9]{64}$/u,
+    "analyze_function returned no retained evidence_id to compare",
+  );
+  const retained = { kind: "retained-evidence", evidence_id: evidenceId };
   const comparison = normalizedResult(
     await client.callTool(
       {
         name: "compare_functions",
-        arguments: {
-          left: reply.structuredContent,
-          right: reply.structuredContent,
-        },
+        arguments: { left: retained, right: retained },
       },
       options,
     ),

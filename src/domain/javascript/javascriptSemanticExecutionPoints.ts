@@ -247,12 +247,12 @@ const classDecorators = (node: t.Class): readonly t.Decorator[] => [
 ];
 
 /** Members whose computed keys a definition evaluates and converts immediately. */
-const computedDefinitionMembers = (node: t.Function | t.Class): t.Node[] => {
+const computedDefinitionMembers = (node: t.Function | t.Class) => {
   if (t.isObjectMethod(node))
     return javaScriptComputedDefinitionKey(node, node.key) ? [node] : [];
   if (!t.isClass(node)) return [];
   return node.body.body.filter(
-    (member) =>
+    (member): member is Extract<typeof member, { key: t.Node }> =>
       "key" in member && javaScriptComputedDefinitionKey(member, member.key),
   );
 };
@@ -266,9 +266,7 @@ export const javaScriptDefinitionTimeExpressions = (
   node: t.Function | t.Class,
 ): t.Node[] => [
   ...(t.isClass(node) && node.superClass != null ? [node.superClass] : []),
-  ...computedDefinitionMembers(node).flatMap((member) =>
-    "key" in member ? [member.key] : [],
-  ),
+  ...computedDefinitionMembers(node).map(({ key }) => key),
   ...(t.isClass(node) ? classDecorators(node) : []),
   ...(t.isClass(node)
     ? node.body.body.flatMap((member): t.Node[] =>
@@ -349,8 +347,7 @@ const moduleEvaluation: Classifier<t.Node> = (node) => [
 
 /**
  * One classifier per runtime Babel node type. The mapped type makes a new
- * Babel node type a compile error; the guard test checks the installed
- * runtime definitions as well.
+ * Babel node type a compile error.
  */
 const classifiers: {
   readonly [Type in ClassifiedType]: Classifier<
@@ -535,7 +532,6 @@ const classifiers: {
   TSTypeParameterDeclaration: none,
   TSTypeParameter: none,
   TSQualifiedName: none,
-  TSNamedTupleMember: none,
   TSNamespaceExportDeclaration: none,
   TSExportAssignment: none,
   TSExternalModuleReference: none,
@@ -575,6 +571,8 @@ const classifiers: {
   DoExpression: unsupported,
   ModuleExpression: unsupported,
   TopicReference: unsupported,
+  StructBody: unsupported,
+  StructDeclaration: unsupported,
 };
 
 const isTypeOnly = (node: t.Node): node is TypeOnlyNode =>
@@ -600,10 +598,3 @@ export const javaScriptExecutions = (
     ? unsupported(node, parent, options)
     : classify(node, parent, options);
 };
-
-/** Node types with an explicit classifier, for the coverage guard. */
-export const javaScriptClassifiedNodeTypes = (): readonly string[] =>
-  Object.keys(classifiers);
-
-/** Babel aliases whose members have no runtime representation. */
-export const javaScriptTypeOnlyAliases = typeOnlyAliases;

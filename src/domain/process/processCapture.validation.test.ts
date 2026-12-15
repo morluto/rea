@@ -23,6 +23,22 @@ import type { FilesystemCoverage } from "./processCaptureCoverage.js";
 
 expectTypeOf<UnverifiedProcessCapture>().not.toExtend<ProcessCapture>();
 
+it("rejects unrecognized fields when admitting a recorded process capture", () => {
+  const parsed = processCaptureSchema.safeParse({
+    ...emptyCapture(),
+    extra_observations: [],
+  });
+  if (parsed.success)
+    throw new Error("Expected unknown observations to be rejected");
+  expect(parsed.error.issues).toEqual([
+    expect.objectContaining({
+      code: "unrecognized_keys",
+      keys: ["extra_observations"],
+      path: [],
+    }),
+  ]);
+});
+
 it.each(["reports", "\ufffd"])(
   "requires stored target bytes instead of deriving them from symlink text %j",
   (text) => {
@@ -575,20 +591,22 @@ it("accepts post-quiescence cleanup and rejects unverified settlement combinatio
   ).toThrow("cleanup_outcome");
 });
 
+const recordedFinalization = () => ({
+  requested_ms: 500,
+  exit_code: null,
+  signals: [
+    {
+      signal: "SIGTERM" as const,
+      sent_at_ms: 0,
+      delivery: "signaled" as const,
+    },
+  ],
+  elapsed_ms: 10,
+});
+
 it("rejects finalization evidence that no deadline could have produced", () => {
   const capture = emptyCapture();
-  const finalization = {
-    requested_ms: 500,
-    exit_code: null,
-    signals: [
-      {
-        signal: "SIGTERM" as const,
-        sent_at_ms: 0,
-        delivery: "signaled" as const,
-      },
-    ],
-    elapsed_ms: 10,
-  };
+  const finalization = recordedFinalization();
   expect(
     () =>
       parseProcessCapture({
@@ -662,18 +680,7 @@ const withCommittedFinalization = (
 };
 
 it("binds finalization evidence to the committed finalization interval", () => {
-  const finalization = {
-    requested_ms: 500,
-    exit_code: null,
-    signals: [
-      {
-        signal: "SIGTERM" as const,
-        sent_at_ms: 0,
-        delivery: "signaled" as const,
-      },
-    ],
-    elapsed_ms: 10,
-  };
+  const finalization = recordedFinalization();
   const exit = { code: null, signal: null, reason: "timeout", finalization };
 
   expect(
@@ -701,18 +708,7 @@ it("binds finalization evidence to the committed finalization interval", () => {
 });
 
 it("validates finalization signal observations", () => {
-  const finalization = {
-    requested_ms: 500,
-    exit_code: null,
-    signals: [
-      {
-        signal: "SIGTERM" as const,
-        sent_at_ms: 0,
-        delivery: "signaled" as const,
-      },
-    ],
-    elapsed_ms: 10,
-  };
+  const finalization = recordedFinalization();
   expect(
     finalizationConsistencyIssue({
       reason: "exited",
@@ -838,18 +834,7 @@ it("validates finalization evidence in partial captures and rejects malformed re
       execution_failure: "capture ended after a fixture error",
     });
   };
-  const finalization = {
-    requested_ms: 500,
-    exit_code: null,
-    signals: [
-      {
-        signal: "SIGTERM" as const,
-        sent_at_ms: 0,
-        delivery: "signaled" as const,
-      },
-    ],
-    elapsed_ms: 10,
-  };
+  const finalization = recordedFinalization();
 
   expect(
     partial({ code: null, signal: null, reason: "timeout" }).success,
@@ -895,7 +880,16 @@ it("validates finalization evidence in partial captures and rejects malformed re
         }),
       ),
     "only SIGTERM can start finalization",
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          path: ["exit", "finalization", "signals", 0, "signal"],
+          code: "invalid_value",
+        }),
+      ],
+    }),
+  );
   expect(
     () =>
       parseProcessCapture(
@@ -907,7 +901,16 @@ it("validates finalization evidence in partial captures and rejects malformed re
         }),
       ),
     "elapsed time cannot be negative",
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["exit", "finalization", "elapsed_ms"],
+          code: "too_small",
+        }),
+      ]),
+    }),
+  );
 });
 
 it("binds the comparison contract to the committed finalization interval", () => {
@@ -930,18 +933,7 @@ it("binds the comparison contract to the committed finalization interval", () =>
 // This single scenario shares one deliberately complete incomplete-capture fixture.
 // oxlint-disable-next-line max-lines-per-function
 it("validates finalization evidence in incomplete observations", () => {
-  const finalization = {
-    requested_ms: 500,
-    exit_code: null,
-    signals: [
-      {
-        signal: "SIGTERM" as const,
-        sent_at_ms: 0,
-        delivery: "signaled" as const,
-      },
-    ],
-    elapsed_ms: 10,
-  };
+  const finalization = recordedFinalization();
   const unavailable = { state: "unavailable", reason: "not observed" };
   const incomplete = (
     exit: Record<string, unknown> | undefined,
@@ -1273,7 +1265,16 @@ it("rejects old executable identity representations without migration", () => {
   } = capture.manifest;
   expect(() =>
     parseProcessCapture({ ...capture, manifest: oldManifest }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["manifest", "selected_executable_sha256"],
+          code: "invalid_type",
+        }),
+      ]),
+    }),
+  );
   expect(() =>
     parseProcessCapture({
       ...capture,

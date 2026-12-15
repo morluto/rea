@@ -1,5 +1,7 @@
 import {
+  globalClient,
   registerMcpClientOnHost,
+  registrationSettingsFixture,
   registerMcpClientsOnHost,
 } from "../../tests/fixtures/mcpRegistration.js";
 import {
@@ -8,7 +10,6 @@ import {
   readFile,
   readdir,
   rename,
-  rm,
   stat,
   symlink,
   writeFile,
@@ -26,30 +27,14 @@ beforeEach(() => {
 });
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import { mcpClientRegistrationWritten } from "./McpClientRegistration.js";
-import {
-  mcpClientRegistrationProfile,
-  resolveMcpRegistrationClients,
-  type McpRegistrationClient,
-} from "./McpRegistrationCatalog.js";
+import { resolveMcpRegistrationClients } from "./McpRegistrationCatalog.js";
 import { withClientConfigurationTransaction } from "./ClientConfigurationTransaction.js";
 
-const clientFor = (
-  path: string,
-  format: McpRegistrationClient["format"] = "amp",
-  id: McpRegistrationClient["id"] = "amp",
-): McpRegistrationClient => ({
-  id,
-  registrationProfile: mcpClientRegistrationProfile(id),
-  displayName: id,
-  configPath: path,
-  format,
-  scope: "global",
-});
 const register = (
   path: string,
   launcher: { command: string; args: readonly string[] },
   signal?: AbortSignal,
-) => registerMcpClientOnHost(clientFor(path), launcher, signal, resources);
+) => registerMcpClientOnHost(globalClient(path), launcher, signal, resources);
 import { ClientConfigurationPublication } from "./ClientConfigurationPublication.js";
 import * as regularReads from "../process/RegularFileRead.js";
 
@@ -410,12 +395,7 @@ it("selects an absolute JUNIE_HOME and refuses a relative one before writing", a
     lstat(join(home, "selected-junie", "mcp")),
   ).rejects.toMatchObject({ code: "ENOENT" });
 });
-const settingsFixture = async (original?: string) => {
-  const directory = await createTestTempDirectory("rea-amp-writer-");
-  const path = join(directory, "settings.json");
-  if (original !== undefined) await writeFile(path, original);
-  return { directory, path };
-};
+const settingsFixture = registrationSettingsFixture("rea-amp-writer-");
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -594,7 +574,7 @@ describe("Registration cancellation with independent failures", () => {
       },
     );
     const outcomes = await registerMcpClientsOnHost(
-      [clientFor(first.path), clientFor(second.path)],
+      [globalClient(first.path), globalClient(second.path)],
       launcher,
       controller.signal,
       resources,
@@ -630,7 +610,7 @@ describe("Registration cancellation with independent failures", () => {
         throw new Error("Unexpected staging owner");
       });
     const outcomes = await registerMcpClientsOnHost(
-      [clientFor(first.path), clientFor(second.path)],
+      [globalClient(first.path), globalClient(second.path)],
       launcher,
       controller.signal,
       resources,
@@ -686,8 +666,8 @@ describe("Registration cancellation and sibling outcomes", () => {
     const bad = await settingsFixture("null");
     const good = await settingsFixture("{}");
     const clients = [
-      clientFor(bad.path),
-      clientFor(good.path, "json", "cursor"),
+      globalClient(bad.path),
+      globalClient(good.path, "json", "cursor"),
     ];
     const outcomes = await registerMcpClientsOnHost(
       clients,
@@ -827,9 +807,9 @@ describe("Client registration publication recovery", () => {
       let projected: readonly string[];
       {
         const clients = [
-          clientFor(first.path),
+          globalClient(first.path),
           {
-            ...clientFor(second.path, "kilo", "kilo-code"),
+            ...globalClient(second.path, "kilo", "kilo-code"),
             configPaths: [lower, second.path],
           },
         ];

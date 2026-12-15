@@ -1,8 +1,9 @@
+import { appendToMapList } from "../domain/appendToMapList.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import type { Il2cppGenericMethodInstance } from "../domain/il2cpp/il2cppMetadata.js";
 import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
 import {
   hasPointerArrayCoverage,
-  hexAddress as hex,
   isExecutable,
   readPointer,
   readSlot,
@@ -240,9 +241,7 @@ export function* linkGenericMethodsSteps(
   for (let row = 0; row < tableCount; row++) {
     if (row % BATCH === 0) yield;
     const spec = i32(rowAt(row))!;
-    const rows = specRows.get(spec);
-    if (rows === undefined) specRows.set(spec, [row]);
-    else rows.push(row);
+    appendToMapList(specRows, spec, row);
   }
   const issues: Il2cppGenericMethodIssue[] = [];
   const issue = (row: number, address: bigint, message: string) => {
@@ -261,6 +260,7 @@ export function* linkGenericMethodsSteps(
     facts,
     version,
     options.beforeText,
+    options.maxNativeTypeTextBytes,
   );
   // Arguments must fill the container their owner declares; a damaged spec
   // would otherwise name an instance that cannot exist. A null instance is
@@ -393,7 +393,7 @@ export function* linkGenericMethodsSteps(
       );
       return { ...named, ...unknown };
     }
-    if (pointer === "unknown") {
+    if (pointer === "unknown" || pointer === "imported") {
       issue(
         row,
         slotAt,

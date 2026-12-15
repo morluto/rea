@@ -1,3 +1,4 @@
+import type { Result } from "../domain/result.js";
 import { Deadline } from "../domain/deadline.js";
 
 /** Result of an abort-aware interval wait. */
@@ -46,6 +47,7 @@ export class ProviderStartupDeadline {
   readonly #onExternalAbort: () => void;
   #timer: NodeJS.Timeout | undefined;
   #interruption: "cancelled" | "timeout" | undefined;
+  #timeoutElapsedMs: number | undefined;
 
   constructor(
     readonly timeoutMs: number,
@@ -59,10 +61,7 @@ export class ProviderStartupDeadline {
     this.#onExternalAbort = () => {
       if (this.#controller.signal.aborted) return;
       if (this.#budget.expired()) {
-        this.#interruption = "timeout";
-        this.#abort(
-          new DOMException("Provider startup deadline elapsed", "TimeoutError"),
-        );
+        this.#expire();
         return;
       }
       this.#interruption = "cancelled";
@@ -88,6 +87,13 @@ export class ProviderStartupDeadline {
     );
   }
 
+  /** Elapsed startup time at the first recorded observation of expiry. */
+  get timeoutElapsedMs(): number | undefined {
+    return this.interruption === "timeout"
+      ? (this.#timeoutElapsedMs ??= this.#budget.elapsedMs())
+      : undefined;
+  }
+
   /** Milliseconds still available to the next startup phase. */
   remainingMs(): number {
     // Node timers can fire a fraction of a millisecond before the monotonic
@@ -100,15 +106,11 @@ export class ProviderStartupDeadline {
   /**
    * Wait for at most one polling interval under the shared deadline signal.
    *
-   * Both timers may fire before their monotonic targets. Retain the earlier
-   * of the polling target and deadline, and wait again for any residual time.
+   * Treat the polling target and the startup deadline as separate absolute times.
+   * Clamp each timer to the remaining budget and recheck both targets on wake.
    */
   wait(milliseconds: number): Promise<AbortableWaitResult> {
-    const startedAt = performance.now();
-    // Absolute target: the earlier of the requested polling interval and the
-    // absolute monotonic deadline.
-    const targetAt =
-      startedAt + Math.min(milliseconds, this.#budget.remainingMs());
+    const targetAt = performance.now() + milliseconds;
     const poll = (): Promise<AbortableWaitResult> => {
       const budget = this.remainingMs();
       const residual = Math.max(0, targetAt - performance.now());
@@ -129,6 +131,16 @@ export class ProviderStartupDeadline {
     return poll();
   }
 
+  /** Settle readiness under this deadline while leaving failed startup primary. */
+  async finishStartup<Value, Failure>(
+    start: () => Promise<Result<Value, Failure>>,
+    interrupt: () => Promise<Result<never, Failure>>,
+  ): Promise<Result<Value, Failure>> {
+    const outcome = await start();
+    if (!outcome.ok) return outcome;
+    return this.interruption === undefined ? outcome : interrupt();
+  }
+
   /**
    * Begin finalizing a failed or interrupted startup. The finalize budget
    * starts now and only the caller's signal interrupts it, so work that
@@ -146,6 +158,14 @@ export class ProviderStartupDeadline {
   dispose(): void {
     this.#clearTimer();
     this.#externalSignal?.removeEventListener("abort", this.#onExternalAbort);
+  }
+
+  #expire(): void {
+    this.#interruption = "timeout";
+    this.#timeoutElapsedMs ??= this.#budget.elapsedMs();
+    this.#abort(
+      new DOMException("Provider startup deadline elapsed", "TimeoutError"),
+    );
   }
 
   #abort(reason: unknown): void {
@@ -170,10 +190,7 @@ export class ProviderStartupDeadline {
       this.#timer = undefined;
       if (this.#controller.signal.aborted) return;
       if (this.#budget.expired()) {
-        this.#interruption = "timeout";
-        this.#abort(
-          new DOMException("Provider startup deadline elapsed", "TimeoutError"),
-        );
+        this.#expire();
         return;
       }
       this.#armDeadlineTimer(this.remainingMs());

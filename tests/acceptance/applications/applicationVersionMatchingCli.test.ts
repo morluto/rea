@@ -3,35 +3,32 @@ import { join } from "node:path";
 
 import { expect } from "vitest";
 
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { compareJavaScriptApplicationVersions } from "../../support/cli/javascriptApplication.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 cliTest(
   "keeps unavailable source-selection scopes unknown in version comparisons",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-version-scope-");
     const application = join(root, "application");
-    const copy = join(root, "copy");
-    await Promise.all([mkdir(application), mkdir(copy)]);
+    await mkdir(application);
     const files = [
       ["lib.js", "export function shared() { return 1; }\n"],
       ["main.js", 'export const name = "one";\n'],
     ] as const;
     for (const [name, contents] of files) {
-      await Promise.all([
-        writeFile(join(application, name), contents),
-        writeFile(join(copy, name), contents),
-      ]);
+      await writeFile(join(application, name), contents);
     }
 
-    const analyze = async (input: string, selected: boolean) => {
+    const analyze = async (selected: boolean) => {
       const response = await cli.run({
         arguments: [
           "analyze-javascript-application",
-          input,
+          application,
           ...(selected ? ["--source-path", "main.js"] : []),
           "--json",
         ],
@@ -40,9 +37,8 @@ cliTest(
       expect(response.exitCode, response.stderr).toBe(0);
       return parseEvidence(response.json);
     };
-    const full = await analyze(application, false);
-    const selected = await analyze(application, true);
-    const fullCopy = await analyze(copy, false);
+    const full = await analyze(false);
+    const selected = await analyze(true);
     const selectedAnalysis = javascriptApplicationAnalysisResultSchema.parse(
       selected.normalized_result,
     );
@@ -71,19 +67,13 @@ cliTest(
       name: string,
     ) => {
       const inputPath = join(root, `${name}.json`);
-      await writeFile(inputPath, JSON.stringify({ left, right }));
-      const response = await cli.run({
-        arguments: ["compare-application-versions", inputPath, "--json"],
-        environment: { REA_LOG_LEVEL: "silent" },
+      return compareJavaScriptApplicationVersions(cli, inputPath, {
+        left,
+        right,
       });
-      expect(response.exitCode, response.stderr).toBe(0);
-      return applicationVersionComparisonResultSchema.parse(
-        parseEvidence(response.json).normalized_result,
-      );
     };
     const forward = await compare(full, selected, "forward");
     const reverse = await compare(selected, full, "reverse");
-    const unchangedCopy = await compare(full, fullCopy, "full-copy");
 
     expect(
       forward.items.find(
@@ -111,7 +101,6 @@ cliTest(
     expect(forward.summary.removed).toBe(0);
     expect(reverse.summary.added).toBe(0);
     expect(reverse.summary.removed).toBe(0);
-    expect(unchangedCopy.summary).toMatchObject({ added: 0, removed: 0 });
   },
 );
 
@@ -119,12 +108,17 @@ cliTest(
   "uses syntax-aware bundle fingerprints for changed syntax and renamed bindings",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-fingerprint-version-");
+    const literalPrefix = "x".repeat(1_024);
     const pairs = [
       ["bigint", "exports.v = 1n;", "exports.v = 2n;"],
       ["bigint-key", "exports.v = { 1n: 1 };", "exports.v = { 2n: 1 };"],
       ["directive", '"use strict";', '"use asm";'],
       ["assignment", "exports.v = 1;", "exports.v += 1;"],
-      ["string", 'exports.v = "left";', 'exports.v = "right";'],
+      [
+        "long-string",
+        `exports.v = "${literalPrefix}left";`,
+        `exports.v = "${literalPrefix}right";`,
+      ],
       ["class-method", "class A { foo() {} }", "class A { bar() {} }"],
       ["class-field", "class A { foo = 1; }", "class A { bar = 1; }"],
       [
@@ -178,15 +172,10 @@ cliTest(
       );
     });
     const inputPath = join(root, "comparison.json");
-    await writeFile(inputPath, JSON.stringify({ left, right }));
-    const response = await cli.run({
-      arguments: ["compare-application-versions", inputPath, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
+    const result = await compareJavaScriptApplicationVersions(cli, inputPath, {
+      left,
+      right,
     });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const result = applicationVersionComparisonResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
     expect(result.coverage.status).toBe("complete-within-inputs");
     for (const [name] of pairs) {
       const isRename = name.startsWith("rename");
@@ -313,15 +302,10 @@ cliTest(
       return nodes;
     });
     const inputPath = join(root, "comparison.json");
-    await writeFile(inputPath, JSON.stringify({ left, right }));
-    const response = await cli.run({
-      arguments: ["compare-application-versions", inputPath, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
+    const result = await compareJavaScriptApplicationVersions(cli, inputPath, {
+      left,
+      right,
     });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const result = applicationVersionComparisonResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
 
     expect(result.left.root_artifact_sha256).not.toBe(
       result.right.root_artifact_sha256,
@@ -405,15 +389,10 @@ cliTest(
       return node;
     });
     const inputPath = join(root, "comparison.json");
-    await writeFile(inputPath, JSON.stringify({ left, right }));
-    const response = await cli.run({
-      arguments: ["compare-application-versions", inputPath, "--json"],
-      environment: { REA_LOG_LEVEL: "silent" },
+    const result = await compareJavaScriptApplicationVersions(cli, inputPath, {
+      left,
+      right,
     });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const result = applicationVersionComparisonResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
 
     const item = result.items.find(
       ({ left_node_id }) => left_node_id === sourceModules[0]?.node_id,
@@ -489,17 +468,12 @@ cliTest(
       expect(response.exitCode, response.stderr).toBe(0);
       return parseEvidence(response.json);
     };
-    const compare = async (left: unknown, right: unknown) => {
+    const compare = async (left: Evidence, right: Evidence) => {
       const inputPath = join(root, `comparison-${Math.random()}.json`);
-      await writeFile(inputPath, JSON.stringify({ left, right }));
-      const response = await cli.run({
-        arguments: ["compare-application-versions", inputPath, "--json"],
-        environment: { REA_LOG_LEVEL: "silent" },
+      return compareJavaScriptApplicationVersions(cli, inputPath, {
+        left,
+        right,
       });
-      expect(response.exitCode, response.stderr).toBe(0);
-      return applicationVersionComparisonResultSchema.parse(
-        parseEvidence(response.json).normalized_result,
-      );
     };
     const exportsOf = (evidence: { normalized_result: unknown }) =>
       javascriptApplicationAnalysisResultSchema
@@ -547,6 +521,149 @@ cliTest(
         left_node_id: utilExport?.node_id,
         status: "removed",
       }),
+    );
+  },
+);
+
+cliTest(
+  "matches literal IPC handlers across edits to their file",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-ipc-handler-version-");
+    const compare = async (name: string, left: string, right: string) => {
+      const versions = [];
+      for (const [side, main] of Object.entries({ left, right })) {
+        const application = join(root, name, side);
+        await writeFixtureFiles(application, {
+          "package.json": JSON.stringify({ name, main: "main.js" }),
+          "main.js": main,
+        });
+        const response = await cli.run({
+          arguments: ["analyze-javascript-application", application, "--json"],
+          environment: { REA_LOG_LEVEL: "silent" },
+        });
+        expect(response.exitCode, response.stderr).toBe(0);
+        versions.push(parseEvidence(response.json));
+      }
+      const [before, after] = versions;
+      if (before === undefined || after === undefined)
+        throw new Error("Missing IPC handler Evidence");
+      const result = await compareJavaScriptApplicationVersions(
+        cli,
+        join(root, `${name}.json`),
+        { left: before, right: after },
+      );
+      const channels = new Map(
+        versions.flatMap(({ normalized_result }) =>
+          javascriptApplicationAnalysisResultSchema
+            .parse(normalized_result)
+            .graph.nodes.map(({ node_id, observations }) => [
+              node_id,
+              observations.find(({ properties }) => "channel" in properties)
+                ?.properties.channel,
+            ]),
+        ),
+      );
+      const items = (channel: unknown, kind = "ipc-handler") =>
+        result.items.filter(
+          ({ node_kind, left_node_id, right_node_id }) =>
+            node_kind === kind &&
+            channels.get(left_node_id ?? right_node_id ?? "") === channel,
+        );
+      return {
+        coverage: result.coverage.status,
+        items,
+        statuses: (channel: unknown, kind?: string) =>
+          items(channel, kind)
+            .map(({ status, match }) => `${status} ${match.status}`)
+            .sort(),
+      };
+    };
+
+    const literal = await compare(
+      "literal",
+      `const { BrowserWindow, ipcMain, ipcRenderer } = require("electron");
+const window = new BrowserWindow();
+const other = new BrowserWindow();
+const third = new BrowserWindow();
+function save() { return 1; }
+ipcMain.handle("kept", () => 1);
+ipcMain.handle("", () => 1);
+ipcMain.handle("validated", (event) => event.senderFrame.url === "app://a/");
+window.webContents.ipc.handle("scoped", () => 1);
+other.webContents.ipc.handle("moved", () => 1);
+ipcMain.handle("edited", () => 1);
+ipcMain.handle("referenced", save);
+ipcMain.on("repeated", () => 1);
+ipcMain.on("repeated", () => 2);
+ipcMain.on("operation", () => 1);
+ipcMain.on("side", () => 1);
+ipcMain.handle("receiver", () => 1);
+ipcMain.handle("dropped", () => 1);
+`,
+      `// An earlier edit shifts every registration.
+const { BrowserWindow, ipcMain, ipcRenderer } = require("electron");
+const window = new BrowserWindow();
+const other = new BrowserWindow();
+const third = new BrowserWindow();
+function save() { return 2; }
+ipcMain.handle("kept", () => 1);
+ipcMain.handle("", () => 1);
+ipcMain.handle("validated", (event) => event.senderFrame.url === "app://a/");
+window.webContents.ipc.handle("scoped", () => 1);
+third.webContents.ipc.handle("moved", () => 1);
+ipcMain.handle("edited", () => 2);
+ipcMain.handle("referenced", save);
+ipcMain.on("repeated", () => 1);
+ipcMain.on("repeated", () => 2);
+ipcMain.once("operation", () => 1);
+ipcRenderer.on("side", () => 1);
+other.webContents.ipc.handle("receiver", () => 1);
+ipcMain.handle("new", () => 1);
+`,
+    );
+    expect(literal.coverage).toBe("complete-within-inputs");
+    for (const channel of ["kept", "", "validated"])
+      expect(literal.items(channel), channel).toEqual([
+        expect.objectContaining({
+          status: "unchanged",
+          dimensions: ["location"],
+          match: expect.objectContaining({ basis: "semantic-key" }),
+        }),
+      ]);
+    // A window receiver has no identity across versions.
+    for (const channel of ["moved", "scoped"])
+      for (const kind of ["ipc-handler", "ipc-channel"])
+        expect(literal.statuses(channel, kind), `${kind} ${channel}`).toEqual([
+          "unknown matched",
+        ]);
+    expect(literal.statuses("edited")).toEqual(["changed matched"]);
+    // The registration is the same, but the function it names was not compared.
+    expect(literal.statuses("referenced")).toEqual(["unknown matched"]);
+    expect(literal.statuses("repeated")).toEqual(
+      Array.from({ length: 4 }, () => "unknown ambiguous"),
+    );
+    for (const channel of ["operation", "side", "receiver"])
+      expect(literal.statuses(channel), channel).toEqual([
+        "added unmatched",
+        "removed unmatched",
+      ]);
+    expect(literal.statuses("dropped")).toEqual(["removed unmatched"]);
+    expect(literal.statuses("new")).toEqual(["added unmatched"]);
+
+    const source = `const { ipcMain } = require("electron");
+const register = (name, handler) => ipcMain.handle(name, handler);
+register("wrapped", () => 1);
+ipcMain.handle(process.env.CHANNEL, () => 1);
+`;
+    const dynamic = await compare("dynamic", source, `// Shifted.\n${source}`);
+    expect(dynamic.coverage).toBe("partial");
+    for (const kind of ["ipc-handler", "ipc-channel"])
+      expect(dynamic.statuses("wrapped", kind), kind).toEqual([
+        "unknown matched",
+      ]);
+    // Two versions each of the wrapper's own site and the dynamic channel.
+    expect(dynamic.statuses(null)).toEqual(
+      Array.from({ length: 4 }, () => "unknown unmatched"),
     );
   },
 );

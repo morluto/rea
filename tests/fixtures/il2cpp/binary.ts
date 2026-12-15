@@ -1,3 +1,5 @@
+import { aps2Relocations } from "../elfAndroidPacked.js";
+
 /**
  * Synthetic thin arm64 Mach-O holding the IL2CPP registration tables for the
  * metadata fixture: image names, code-generation modules, their method
@@ -273,23 +275,19 @@ export const createIl2cppBinaryFixture = (
   if (options.metadataRegistration !== false) {
     // typesCount and types, then fieldOffsets and typeDefinitionsSizes,
     // whose counts equal the 4 metadata type definitions.
-    const word = (slot: number, value: bigint) =>
-      bytes.writeBigUInt64LE(value, METADATA_REGISTRATION + slot * 8);
-    word(6, BigInt(types.length));
-    word(7, address(TYPE_POINTERS));
-    word(10, 4n);
-    word(11, address(TYPE_POINTERS));
-    word(12, 4n);
-    word(13, address(TYPE_POINTERS));
-    if (options.duplicateMetadataRegistration === true) {
-      const duplicate = METADATA_REGISTRATION + 0x80;
-      bytes.writeBigUInt64LE(BigInt(types.length), duplicate + 6 * 8);
-      bytes.writeBigUInt64LE(address(TYPE_POINTERS), duplicate + 7 * 8);
-      bytes.writeBigUInt64LE(4n, duplicate + 10 * 8);
-      bytes.writeBigUInt64LE(address(TYPE_POINTERS), duplicate + 11 * 8);
-      bytes.writeBigUInt64LE(4n, duplicate + 12 * 8);
-      bytes.writeBigUInt64LE(address(TYPE_POINTERS), duplicate + 13 * 8);
-    }
+    const writeMetadataRegistration = (base: number) => {
+      const word = (slot: number, value: bigint) =>
+        bytes.writeBigUInt64LE(value, base + slot * 8);
+      word(6, BigInt(types.length));
+      word(7, address(TYPE_POINTERS));
+      word(10, 4n);
+      word(11, address(TYPE_POINTERS));
+      word(12, 4n);
+      word(13, address(TYPE_POINTERS));
+    };
+    writeMetadataRegistration(METADATA_REGISTRATION);
+    if (options.duplicateMetadataRegistration === true)
+      writeMetadataRegistration(METADATA_REGISTRATION + 0x80);
   }
   if (options.genericMethods !== undefined)
     writeGenericMethods(bytes, address, options.genericMethods);
@@ -485,12 +483,58 @@ export const createSplitPointerPeFixture = (zeroTail = true): Buffer => {
   return Buffer.concat([header, payload]);
 };
 
+const packElfFixture = ({
+  file,
+  rela,
+  tags,
+  dynamicOffset,
+  packing,
+}: {
+  readonly file: Buffer;
+  readonly rela: Buffer;
+  readonly tags: readonly (readonly [bigint, bigint])[];
+  readonly dynamicOffset: number;
+  readonly packing: "aps1" | "aps2";
+}): Buffer => {
+  const packed = aps2Relocations(
+    Array.from({ length: rela.length / 24 }, (_, index) => ({
+      offset: rela.readBigUInt64LE(index * 24),
+      info: rela.readBigUInt64LE(index * 24 + 8),
+      addend: rela.readBigInt64LE(index * 24 + 16),
+    })),
+    "rela",
+  );
+  if (packing === "aps1") packed.write("APS1");
+  // Replace the dead RELA bytes in place so file-backed ranges and any BSS
+  // pointers remain identical to the unpacked carrier.
+  if (packed.length > rela.length)
+    throw new Error(
+      "Packed relocations exceed the reserved RELA fixture range",
+    );
+  file.fill(0, SIZE, SIZE + rela.length);
+  packed.copy(file, SIZE);
+  tags.forEach(([tag], index) => {
+    const at = dynamicOffset + index * 16;
+    if (tag === 7n) {
+      file.writeBigUInt64LE(0x60000011n, at);
+    } else if (tag === 8n) {
+      file.writeBigUInt64LE(0x60000012n, at);
+      file.writeBigUInt64LE(BigInt(packed.length), at + 8);
+    } else if (tag === 9n) {
+      // A harmless ignored tag keeps the remaining directory positions stable.
+      file.writeBigUInt64LE(21n, at);
+      file.writeBigUInt64LE(0n, at + 8);
+    }
+  });
+  return file;
+};
+
 /** Android ELF relocation tables appended after the fixture image. */
 export interface ElfFixtureOptions {
   /** e_machine; 183 is AArch64. */
   readonly machine?: number;
-  /** Add DT_ANDROID_RELA, the packed APS2 encoding. */
-  readonly androidPacked?: boolean;
+  /** Replace RELA with a packed table; APS1 deliberately stays unsupported. */
+  readonly androidPacked?: "aps1" | "aps2";
   /** Omit PT_DYNAMIC. */
   readonly dynamic?: boolean;
   /** Give every relocation a symbol index, so none is RELATIVE-only. */
@@ -620,7 +664,7 @@ export const createElfFixture = (
       relocation.kind,
     ]);
   const symbols = dynamicSymbols(options.symbolSize, options.symbolDefinition);
-  const hash = Buffer.alloc(options.symbolDefinition === undefined ? 0 : 20);
+  const hash = Buffer.alloc(symbols.length === 0 ? 0 : 20);
   if (hash.length !== 0)
     [1, 2, 1, 0, 0].forEach((value, index) =>
       hash.writeUInt32LE(value, index * 4),
@@ -628,7 +672,6 @@ export const createElfFixture = (
   const tagCount =
     4 +
     (options.duplicateRela === true ? 1 : 0) +
-    (options.androidPacked === true ? 1 : 0) +
     symbolTableTags(symbols, 0n).length +
     (hash.length === 0 ? 0 : 1);
   const fileSize =
@@ -661,9 +704,6 @@ export const createElfFixture = (
       : []),
     [8n, options.relaSize ?? BigInt(rela.length)],
     [9n, options.relaEntry ?? 24n],
-    ...(options.androidPacked === true
-      ? [[0x60000011n, 0n] as [bigint, bigint]]
-      : []),
     ...symbolTableTags(
       symbols,
       FIXTURE_BINARY_BASE + BigInt(fileSize - symbols.length - hash.length),
@@ -718,7 +758,15 @@ export const createElfFixture = (
     file.writeBigUInt64LE(BigInt(dynamic.length), 152);
     file.writeBigUInt64LE(BigInt(dynamic.length), 160);
   }
-  return file;
+  return options.androidPacked === undefined
+    ? file
+    : packElfFixture({
+        file,
+        rela,
+        tags,
+        dynamicOffset: SIZE + rela.length,
+        packing: options.androidPacked,
+      });
 };
 
 /** A code-loaded type table plus isolated one-entry candidate runs in disjoint ELF mappings. */

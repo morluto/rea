@@ -1,9 +1,5 @@
-import { z } from "zod";
-
-import { jsonValueSchema } from "../jsonValue.js";
-import { jsonRecordSchema } from "../jsonRecord.js";
 import { err, ok, type Result } from "../result.js";
-import type { TaskCheckOutcome, TaskFileView } from "./appTaskChecks.js";
+import type { TaskCheckOutcome } from "./appTaskChecks.js";
 import type { ComputerAction } from "./computerActions.js";
 
 /**
@@ -78,75 +74,52 @@ export type StageVerdict = "held" | "not_held" | "undecided";
 
 type ComparedOutcome = Pick<TaskCheckOutcome, "id" | "passed" | "undecided">;
 
-const seedResults = (
-  stages: readonly WitnessStageRecord[],
-): Map<string, Pick<TaskCheckOutcome, "passed" | "undecided">> =>
-  new Map(
-    stages
-      .find((filed) => filed.stage === "seed")
-      ?.results.map((result) => [result.id, result]),
-  );
+interface StageAssessment {
+  readonly verdict: StageVerdict;
+  readonly unrestored: readonly string[];
+  readonly unreadSeed: readonly string[];
+}
 
-/**
- * The checks whose decided result after a reset differs from a decided seed
- * result. A seed result that was unreadable is not a failure to compare
- * against; a reset that restores the seed leaves none.
- */
-export const unrestoredChecks = <Outcome extends ComparedOutcome>(
-  stages: readonly WitnessStageRecord[],
-  results: readonly Outcome[],
-): Outcome[] => {
-  const seed = seedResults(stages);
-  return results.filter((result) => {
-    const filed = seed.get(result.id);
-    if (filed === undefined) return true;
-    if (filed.undecided === true) return false;
-    return filed.passed !== result.passed;
-  });
-};
-
-/**
- * Checks whose seed comparison is unknown: either the filed seed result or the
- * result after the reset was not read. An unreadable `false` is not the same
- * result as a decided `false`.
- */
-export const unreadResetChecks = <Outcome extends ComparedOutcome>(
-  stages: readonly WitnessStageRecord[],
-  results: readonly Outcome[],
-): Outcome[] => {
-  const seed = seedResults(stages);
-  return results.filter((result) => {
-    const filed = seed.get(result.id);
-    if (filed === undefined) return false;
-    return filed.undecided === true || result.undecided === true;
-  });
-};
-
-/**
- * Whether a stage's results show what the witness needs of it, given the
- * stages filed before it. Only a check that failed on what its view shows
- * counts as a failure; one that failed for want of a readable or whole view
- * leaves the stage undecided when no such failure settles it. After a reset,
- * each check must also come out as it did on the seed.
- */
-export const stageVerdict = (
+/** Grade the stage and keep the reset comparison facts used to explain its verdict. */
+export const assessWitnessStage = (
   stage: WitnessStage,
-  results: readonly Pick<TaskCheckOutcome, "id" | "passed" | "undecided">[],
+  results: readonly ComparedOutcome[],
   stages: readonly WitnessStageRecord[] = [],
-): StageVerdict => {
+): StageAssessment => {
+  const unrestored: string[] = [];
+  const unreadSeed: string[] = [];
   if (stage === "after_reset") {
-    const unrestored = unrestoredChecks(stages, results);
-    if (unrestored.some((result) => result.undecided !== true))
-      return "not_held";
-    if (unrestored.length > 0 || unreadResetChecks(stages, results).length > 0)
-      return "undecided";
+    const seed = new Map(
+      stages
+        .find((filed) => filed.stage === "seed")
+        ?.results.map((result) => [result.id, result]),
+    );
+    let decidedMismatch = false;
+    for (const result of results) {
+      const filed = seed.get(result.id);
+      const unread = result.undecided === true;
+      if (filed !== undefined && (filed.undecided === true || unread))
+        unreadSeed.push(result.id);
+      if (
+        filed === undefined ||
+        (filed.undecided !== true && filed.passed !== result.passed)
+      ) {
+        unrestored.push(result.id);
+        decidedMismatch ||= !unread;
+      }
+    }
+    if (decidedMismatch) return { verdict: "not_held", unrestored, unreadSeed };
+    if (unrestored.length > 0 || unreadSeed.length > 0)
+      return { verdict: "undecided", unrestored, unreadSeed };
   }
   const failed = results.filter((result) => !result.passed);
   const shown = failed.some((result) => result.undecided !== true);
+  let verdict: StageVerdict;
   if (EXPECTATIONS[stage] === "some_fail")
-    return shown ? "held" : failed.length > 0 ? "undecided" : "not_held";
-  if (shown || results.length === 0) return "not_held";
-  return failed.length > 0 ? "undecided" : "held";
+    verdict = shown ? "held" : failed.length > 0 ? "undecided" : "not_held";
+  else if (shown || results.length === 0) verdict = "not_held";
+  else verdict = failed.length > 0 ? "undecided" : "held";
+  return { verdict, unrestored, unreadSeed };
 };
 
 /** Why an edit or a near miss is not one: no input since the stage before, or a reset after the last input. */
@@ -220,34 +193,4 @@ export const admitWitnessStage = (
       "Before checking after_reset, reset the app with act_on_build_computer action reset, and change nothing after it.",
     );
   return ok(log.total);
-};
-
-const fileViewSchema = z.object({
-  format: z.string().nullable(),
-  view: jsonValueSchema.nullable(),
-  error: z
-    .string()
-    .nullish()
-    .transform((error) => error ?? null),
-});
-const statePartSchema = z.looseObject({
-  kind: z.literal("data"),
-  data: z.looseObject({ state: jsonRecordSchema(fileViewSchema) }),
-});
-
-/**
- * The typed views an exported app's `data/get` returns beside its files,
- * keyed by home path: the shape the task checks read.
- */
-export const appStateViews = (
-  parts: readonly unknown[],
-): Result<ReadonlyMap<string, TaskFileView>, string> => {
-  for (const part of parts) {
-    const parsed = statePartSchema.safeParse(part);
-    if (parsed.success)
-      return ok(new Map(Object.entries(parsed.data.data.state)));
-  }
-  return err(
-    "The app's data/get returned no state views; witness a bundle exported by REA, whose app serves them.",
-  );
 };

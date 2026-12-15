@@ -56,7 +56,7 @@ it("omits parent parameters that would exceed Evidence depth by one level", () =
       rawResult: { values: ["row"] },
     },
   );
-  expect(admitted.parameters).toStrictEqual(parameters);
+  expect(JSON.stringify(admitted.parameters)).toBe(JSON.stringify(parameters));
   const projected = project(parent(parameters));
   if (!projected.ok) throw projected.error;
   expect(projected.value).toMatchObject({
@@ -85,19 +85,38 @@ it("keeps parameters that still fit one level below the Evidence root", () => {
   if (!projected.ok) throw projected.error;
   if (projected.value.kind !== "recorded-array")
     throw new Error("expected a recorded-array page");
-  expect(projected.value.source_parameters).toEqual(parameters);
+  expect(JSON.stringify(projected.value.source_parameters)).toBe(
+    JSON.stringify(parameters),
+  );
 });
 
 it("returns a typed depth refusal instead of throwing when a row cannot be nested", () => {
   const projected = project(parent({}, nested(MAX_JSON_DEPTH - 1)));
-  expect(projected.ok).toBe(false);
-  if (projected.ok) return;
-  expect(projectAnalysisError(projected.error)).toMatchObject({
+  if (projected.ok) throw new Error("expected a depth refusal");
+  const error = projectAnalysisError(projected.error);
+  expect(error).toMatchObject({
     code: "resource_constraint",
     details: { reported_limits: { maximum_json_depth: MAX_JSON_DEPTH } },
+    remediation: {
+      action: expect.stringContaining(
+        "Only the requested view projection was refused; the completed parent Evidence record remains available.",
+      ),
+    },
   });
-  expect(projectAnalysisError(projected.error).remediation.action).toContain(
-    "JSON depth",
+  expect(error.remediation.action).not.toContain(
+    "does not leave a completed report or Evidence record",
+  );
+});
+
+it("preserves retained-parent semantics in recorded-array page byte refusals", () => {
+  const projected = project(parent({}, "x".repeat(1024 * 1024 + 64)));
+  if (projected.ok) throw new Error("expected a page-size refusal");
+  const error = projectAnalysisError(projected.error);
+  expect(error.remediation.action).toContain(
+    "Only the requested view projection was refused; the completed parent Evidence record remains available.",
+  );
+  expect(error.remediation.action).not.toContain(
+    "does not leave a completed report or Evidence record",
   );
 });
 
@@ -115,9 +134,12 @@ it("stops before a later row exceeds the output Evidence depth", () => {
     }),
   );
   if (!projected.ok) throw projected.error;
-  expect(projected.value).toMatchObject({
-    kind: "recorded-array",
-    rows: [first],
-    coverage: { examined: 1, total: 3, next_offset: 1 },
+  if (projected.value.kind !== "recorded-array")
+    throw new Error("expected a recorded-array page");
+  expect(projected.value.coverage).toMatchObject({
+    examined: 1,
+    total: 3,
+    next_offset: 1,
   });
+  expect(JSON.stringify(projected.value.rows)).toBe(JSON.stringify([first]));
 });

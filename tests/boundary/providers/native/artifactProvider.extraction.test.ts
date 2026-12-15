@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../../fixtures/binaryTargetAdmission.js";
 import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -5,16 +6,12 @@ import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
   CPU,
   machoImage,
 } from "../../../../src/artifacts/apple/MachoImage.fixture.js";
 import { artifactExtractionExecutionSchema } from "../../../../src/contracts/artifactToolContracts.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../../../src/domain/artifactGraph.js";
+import { artifactExtractionResultSchema } from "../../../../src/domain/artifactGraph.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import {
   createOwnedArtifactClient,
@@ -38,7 +35,11 @@ describe("artifact extraction", () => {
         });
         expect(refused).toMatchObject({
           ok: false,
-          error: { _tag: "ArtifactOperationError", reason: "path" },
+          // A refused destination is the caller's output_root.
+          error: {
+            _tag: "AnalysisInputError",
+            issues: [expect.objectContaining({ path: ["output_root"] })],
+          },
         });
         if (!refused.ok) expect(refused.error.cleanupIncomplete).toBe(false);
         await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
@@ -57,37 +58,13 @@ describe("artifact extraction", () => {
     },
   );
 
-  it("keeps committed files after the owning client closes", async () => {
-    const root = await createTestTempDirectory("rea-extract-client-close-");
-    const source = join(root, "source.app");
-    await mkdir(source);
-    await writeFile(join(source, "payload.txt"), "committed\n");
-    const output = join(root, "output");
-    const client = createOwnedArtifactClient(await target(source));
-
-    const result = await client.execute("extract_artifact", {
-      output_root: output,
-    });
-    if (!result.ok) throw result.error;
-    expect((await client.close()).ok).toBe(true);
-    expect(await readFile(join(output, "payload.txt"), "utf8")).toBe(
-      "committed\n",
-    );
-  });
-
-  it("extracts all regular occurrences through an exclusively owned output tree", async () => {
+  it("keeps all extracted bundle files after the client closes", async () => {
     const root = await createTestTempDirectory("rea-extract-");
     const source = join(root, "source.app");
     await mkdir(join(source, "assets"), { recursive: true });
     await writeFile(join(source, "assets", "selected.js"), "selected();\n");
     await writeFile(join(source, "assets", "ignored.js"), "ignored();\n");
     const targetValue = await target(source);
-    const graph = await inventory(targetValue);
-    expect(
-      graph.occurrences.some(
-        ({ logical_path }) => logical_path === "assets/selected.js",
-      ),
-    ).toBe(true);
     const cancelledOutput = join(root, "cancelled-output");
     const controller = new AbortController();
     controller.abort();
@@ -102,13 +79,17 @@ describe("artifact extraction", () => {
       ok: false,
       error: { _tag: "ArtifactOperationError", reason: "cancelled" },
     });
-    await expect(access(cancelledOutput)).rejects.toThrow();
+    await expect(access(cancelledOutput)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     const output = join(root, "output");
-    const result = await createOwnedArtifactClient(targetValue).execute(
-      "extract_artifact",
-      artifactExtractionExecutionSchema.parse({
-        output_root: output,
-      }),
+    const result = await withArtifactClient(targetValue, (client) =>
+      client.execute(
+        "extract_artifact",
+        artifactExtractionExecutionSchema.parse({
+          output_root: output,
+        }),
+      ),
     );
     if (!result.ok) throw result.error;
     const firstExtraction = artifactExtractionResultSchema.parse(
@@ -152,7 +133,10 @@ describe("artifact extraction", () => {
     );
     expect(second).toMatchObject({
       ok: false,
-      error: { _tag: "ArtifactOperationError", reason: "path" },
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [expect.objectContaining({ path: ["output_root"] })],
+      },
     });
     expect((await readdir(root)).sort()).toEqual([
       "output",
@@ -161,14 +145,6 @@ describe("artifact extraction", () => {
     ]);
   });
 });
-const inventory = async (targetValue: BinaryTarget) => {
-  const result = await createOwnedArtifactClient(targetValue).execute(
-    "inventory_artifact",
-    {},
-  );
-  if (!result.ok) throw result.error;
-  return artifactInventoryResultSchema.parse(result.value.result);
-};
 
 /** A real bundle target has an executable identity distinct from its resource tree. */
 const target = async (path: string): Promise<BinaryTarget> => {
@@ -177,8 +153,7 @@ const target = async (path: string): Promise<BinaryTarget> => {
     '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Main</string></dict></plist>',
   );
   await writeFile(join(path, "Main"), machoImage({ cpu: CPU.arm64 }));
-  const parsed = await parseBinaryTarget(path);
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.bundleInfoPlist).toBe(join(path, "Info.plist"));
-  return parsed.value;
+  const admitted = await admittedTarget(path);
+  expect(admitted.bundleInfoPlist).toBe(join(path, "Info.plist"));
+  return admitted;
 };

@@ -1,5 +1,8 @@
-import type { InspectWebPageInput } from "../domain/browserObservation.js";
-import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
+import {
+  sanitizeBrowserUrl,
+  FILE_PAGE_ORIGIN,
+} from "../domain/browserObservation.js";
+import { fileUrlScopeKey } from "./CdpFileScope.js";
 import type { WebPageInspection } from "../domain/browserObservationSchemas.js";
 import type { CdpFrameTree, CdpResourceTree } from "./protocol/CdpFrameTree.js";
 import type { CdpCommandResult } from "./protocol/CdpCommands.js";
@@ -130,15 +133,22 @@ export const classifyCdpFrameUrl = (
   if (observation.kind === "missing")
     return { scope: "unknown", origin: null, url: undefined };
   const base = sanitizeBrowserUrl(observation.scopeUrl);
+  // A file: page is in scope only when its exact path was allowed; any other
+  // file: page stays unsupported, as before file paths could be allowed.
+  const fileKey =
+    base.origin === null ? fileUrlScopeKey(observation.scopeUrl) : undefined;
+  const allowedFile = fileKey !== undefined && allowedOrigins.has(fileKey);
   const scope =
     base.origin === null
-      ? "unsupported"
+      ? allowedFile
+        ? "approved"
+        : "unsupported"
       : allowedOrigins.has(base.origin)
         ? "approved"
         : "outside_policy";
   return {
     scope,
-    origin: base.origin,
+    origin: allowedFile ? FILE_PAGE_ORIGIN : base.origin,
     url:
       observation.kind === "observed" && scope === "approved"
         ? sanitizeBrowserUrl(observation.url).url
@@ -226,7 +236,6 @@ interface PendingDomMetadata {
 export function* captureDom(
   root: CdpCommandResult<"DOMSnapshot.captureSnapshot">,
   allowedOrigins: ReadonlySet<string>,
-  input: InspectWebPageInput,
   completeness?: CdpCaptureCompleteness,
 ): Generator<
   readonly DomSvgNodeQuery[],
@@ -286,17 +295,28 @@ export function* captureDom(
       const { nodeType, nodeName, nodeValue, parent, attributes } =
         admitted.value;
       const nodeIndex = baseIndex + index;
-      const attributeNames = [...new Set(attributes.map(([name]) => name))];
+      let attributeSet: Set<string> | undefined;
+      let attributeNames: string[];
+      if (attributes.length === 0) {
+        attributeNames = [];
+      } else {
+        attributeSet = new Set<string>();
+        for (let a = 0; a < attributes.length; a += 1) {
+          attributeSet.add(attributes[a]![0]);
+        }
+        attributeNames = [...attributeSet];
+      }
       const domElement = domXmlElement(ancestry, index);
       const htmlTagName = domHtmlTagName(nodeName, domElement);
       if (domElement.xmlDocument === undefined)
         completeness?.exclude("metadata", "invalid_protocol_value");
       let svgQuery: DomSvgNodeQuery | null | undefined;
       if (
+        attributeSet !== undefined &&
         domElement.xmlDocument === false &&
         nodeType === 1 &&
-        attributeNames.includes("xlink:href") &&
-        !attributeNames.includes("href")
+        attributeSet.has("xlink:href") &&
+        !attributeSet.has("href")
       ) {
         const backendNodeId = backendNodeIds[index];
         svgQuery =

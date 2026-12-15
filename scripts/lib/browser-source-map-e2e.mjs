@@ -1,10 +1,12 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { webSourceLocationResultSchema } from "../../dist/domain/webSourceLocation.js";
 import { PrivateRuntimeRoot } from "../../dist/process/PrivateRuntimeRoot.js";
@@ -13,6 +15,7 @@ import { mcpTextValue } from "./mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createPackageVerifierCommands } from "./verify-package-commands.mjs";
 import { importVerifierSource } from "./verifier-source-loader.mjs";
+import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
 const { BROWSER_DEVTOOLS_STARTUP_TIMEOUT_MS } = await importVerifierSource(
   new URL("./browser-process-startup.mts", import.meta.url).href,
@@ -52,19 +55,17 @@ export async function verifyBrowserSourceMap(
     const cli = async (...args) => {
       const { stdout } = await commands.exec(
         process.execPath,
-        [entrypoint, ...args, "--json"],
+        [
+          entrypoint,
+          ...(await completeEvidenceCliArguments([...args, "--json"])),
+        ],
         // Allow the shared cold-start budget plus capture, cleanup and delivery.
         { env, timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
       );
       return parseEvidence(JSON.parse(stdout));
     };
-    transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
-      env,
-      stderr: "pipe",
-    });
-    client = new Client({ name: "source-map-real-e2e", version: "1" });
+    transport = browserVerifierMcpTransport(entrypoint, env);
+    client = browserVerifierMcpClient("source-map-real-e2e");
     const capture = await cli(
       "capture-browser-scenario",
       JSON.stringify({
@@ -207,7 +208,7 @@ async function assertPublicPair(cli, client, oracle) {
   const expected = assertPoint(evidence, oracle);
   const response = await client.callTool({
     name: "trace_web_source_location",
-    arguments: input,
+    arguments: { ...input, detail: "complete" },
   });
   assert.notEqual(response.isError, true, mcpTextValue(response));
   const mcpEvidence = parseEvidence(JSON.parse(mcpTextValue(response)));

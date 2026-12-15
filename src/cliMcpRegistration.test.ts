@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { beforeAll, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { mcpRegistrationReportSchema } from "./contracts/mcpRegistration.js";
@@ -11,13 +11,14 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../tests/support/workspace/workspaceFixture.js";
+import { registrationChildEnvironment } from "../tests/support/cli/registrationEnvironment.js";
 import { createTestProcessRegistry } from "../tests/support/process/processFixture.js";
 
 const require = createRequire(import.meta.url);
 const CHILD_PROGRAM = `
   import { homedir } from 'node:os';
   import { join, relative, isAbsolute, delimiter } from 'node:path';
-  import { mkdir, writeFile, readFile, readdir, realpath, stat } from 'node:fs/promises';
+  import { mkdir, writeFile, readFile, readdir, realpath, stat, symlink } from 'node:fs/promises';
   const ambient = process.env.HOME;
   if (!ambient || await realpath(ambient) !== await realpath(homedir())) throw Error('Actual temporary HOME was not selected before importing writers.');
   const root = process.env.REA_REGISTRATION_FIXTURE_ROOT;
@@ -76,6 +77,18 @@ const CHILD_PROGRAM = `
   let result;
   try {
     const defaultsEnvironment = await environmentFor('defaults');
+    if (process.platform !== 'win32') {
+      const runtimeDirectory = join(defaultsEnvironment.HOME, 'runtime');
+      const runtimeAlias = join(defaultsEnvironment.HOME, 'runtime-alias');
+      const outsideBin = join(defaultsEnvironment.HOME, 'outside-bin');
+      const sessionBin = join(runtimeDirectory, 'bin');
+      await mkdir(sessionBin, { recursive: true });
+      await symlink(process.execPath, join(sessionBin, 'node'));
+      await symlink(runtimeDirectory, runtimeAlias, 'dir');
+      await symlink(sessionBin, outsideBin, 'dir');
+      defaultsEnvironment.PATH = outsideBin + delimiter + bin;
+      defaultsEnvironment.XDG_RUNTIME_DIR = runtimeAlias;
+    }
     const schema = await serve(defaultsEnvironment, ['mcp','add','--schema','--json']);
     const all = await invoke(defaultsEnvironment, [], undefined);
     const native = [];
@@ -185,22 +198,9 @@ const captureRegistration = async () => {
       process.execPath,
       ["--import", "tsx", entry],
       {
-        timeoutMs: 20_000,
         env: {
+          ...registrationChildEnvironment(home),
           PATH: join(root, "bin") + delimiter + process.env.PATH,
-          SystemRoot: process.env.SystemRoot,
-          WINDIR: process.env.WINDIR,
-          TMPDIR: process.env.TMPDIR,
-          TMP: process.env.TMP,
-          TEMP: process.env.TEMP,
-          HOME: home,
-          USERPROFILE: home,
-          XDG_CONFIG_HOME: join(home, "config"),
-          XDG_DATA_HOME: join(home, "data"),
-          XDG_CACHE_HOME: join(home, "cache"),
-          XDG_STATE_HOME: join(home, "state"),
-          APPDATA: join(home, "appdata"),
-          LOCALAPPDATA: join(home, "localappdata"),
           REA_REGISTRATION_FIXTURE_ROOT: root,
           REA_LOG_LEVEL: "silent",
         },
@@ -214,12 +214,12 @@ const captureRegistration = async () => {
   }
 };
 
-let observed: z.infer<typeof observationsSchema>;
-beforeAll(async () => {
-  observed = await captureRegistration();
-}, 30_000);
+let observedPromise: Promise<z.infer<typeof observationsSchema>> | undefined;
+const getObserved = (): Promise<z.infer<typeof observationsSchema>> =>
+  (observedPromise ??= captureRegistration());
 
-it("validates named input/output schemas against every registration report", () => {
+it("validates named input/output schemas against every registration report", async () => {
+  const observed = await getObserved();
   const schemas = z
     .object({
       inputSchema: z.record(z.string(), z.unknown()),
@@ -252,7 +252,8 @@ it("validates named input/output schemas against every registration report", () 
     );
 });
 
-it("preserves default and mixed launcher facts, metadata, backups and no-op identity", () => {
+it("preserves default and mixed launcher facts, metadata, backups and no-op identity", async () => {
+  const observed = await getObserved();
   const all = mcpRegistrationReportSchema.parse(observed.all.document);
   expect(observed.all.exitCode).toBe(0);
   expect(all.ok).toBe(true);
@@ -328,7 +329,8 @@ it("preserves default and mixed launcher facts, metadata, backups and no-op iden
   ).toBe(true);
 });
 
-it("retains actionable failures and completed siblings in either order", () => {
+it("retains actionable failures and completed siblings in either order", async () => {
+  const observed = await getObserved();
   const firstFailure = mcpRegistrationReportSchema.parse(
     observed.failedThenSuccess.document,
   );
@@ -353,7 +355,8 @@ it("retains actionable failures and completed siblings in either order", () => {
       expect(client.error.reason).toContain(".cursor");
 });
 
-it("refuses remote transport and project-scope escalation before writes", () => {
+it("refuses remote transport and project-scope escalation before writes", async () => {
+  const observed = await getObserved();
   for (const invocation of observed.remote) {
     expect(invocation.exitCode).toBe(1);
     expect(invocation.document).toMatchObject({
@@ -376,7 +379,8 @@ it("refuses remote transport and project-scope escalation before writes", () => 
   expect(observed.refusalDidNotWrite).toBe(true);
 });
 
-it("preserves runner launcher data without acquisition or ambient writes", () => {
+it("preserves runner launcher data without acquisition or ambient writes", async () => {
+  const observed = await getObserved();
   for (const { runner, invocation, entry } of observed.runners) {
     expect(invocation.exitCode).toBe(0);
     const report = mcpRegistrationReportSchema.parse(invocation.document);

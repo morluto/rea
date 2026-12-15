@@ -71,8 +71,10 @@ The node vocabulary covers:
 Static network endpoints can have `resolution: "partial"` when the analyzer
 recognizes a request call but cannot resolve its target to one exact value.
 The observation's `value` then preserves the source expression, and its
-evidence points to the call site. Partial and exact endpoints have distinct
-identities even when their displayed values match. Partial identities also retain
+evidence points to the call site. URL userinfo written in a string or template
+literal of that expression is removed, as it is from an exact endpoint value.
+Partial and exact endpoints have distinct identities even when their displayed
+values match. Partial identities also retain
 the source site: matching expression text at different sites does not establish
 the same runtime target. This records observed source syntax; it does not
 establish that the call ran or contacted that endpoint.
@@ -97,9 +99,8 @@ one physical source map. The full URL is kept out of node identity, display
 label, and edge properties, so large inline data URLs are stored once per
 source-map reference.
 
-Consumers previously reading `edge.properties.declared_url` should follow
-`target_node_id` and select the observation by `declared_url_sha256` instead.
-Node labels serve display; the observation preserves the original URL.
+To read the URL, follow `target_node_id` and select the observation by
+`declared_url_sha256`. Node labels serve display; the observation preserves the original URL.
 
 For example, a source-owned synthetic fixture proves this path without using a
 third-party application:
