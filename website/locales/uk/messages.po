@@ -61,7 +61,7 @@ msgstr "Автор: N0zoM1z0 · 10 жовтня 2026 р."
 #: website/public/blog/index.html:326
 #: website/public/blog/reverse-engineering-models/index.html:977
 #: website/public/blog/touhou-reconstruction/index.html:1141
-#: website/public/contributors/index.html:2538
+#: website/public/contributors/index.html:2758
 #: website/public/examples/dino-lab/index.html:534
 #: website/public/faq/index.html:801
 #: website/public/first-investigation/index.html:596
@@ -14375,7 +14375,7 @@ msgctxt "page:contributors/index.html"
 msgid "Find a contributor"
 msgstr "Знайти учасника"
 
-#: website/public/contributors/index.html:2497
+#: website/public/contributors/index.html:2717
 msgctxt "page:contributors/index.html"
 msgid "No matching contributors. Try another username."
 msgstr "Учасників не знайдено. Спробуйте інше ім’я користувача."
@@ -14398,7 +14398,7 @@ msgctxt "page:contributors/index.html"
 msgid "GitHub username"
 msgstr "Ім’я користувача на GitHub"
 
-#: website/public/contributors/index.html:2538
+#: website/public/contributors/index.html:2758
 msgctxt "page:contributors/index.html"
 msgid "Back to top"
 msgstr "Нагору"
@@ -15436,7 +15436,7 @@ msgstr ""
 #: website/public/blog/index.html:300
 #: website/public/blog/reverse-engineering-models/index.html:951
 #: website/public/blog/touhou-reconstruction/index.html:1115
-#: website/public/contributors/index.html:2512
+#: website/public/contributors/index.html:2732
 #: website/public/examples/dino-lab/index.html:508
 #: website/public/faq/index.html:775
 #: website/public/first-investigation/index.html:570
@@ -15467,7 +15467,7 @@ msgstr ""
 #: website/public/blog/index.html:303
 #: website/public/blog/reverse-engineering-models/index.html:954
 #: website/public/blog/touhou-reconstruction/index.html:1118
-#: website/public/contributors/index.html:2515
+#: website/public/contributors/index.html:2735
 #: website/public/examples/dino-lab/index.html:511
 #: website/public/faq/index.html:778
 #: website/public/first-investigation/index.html:573
@@ -15496,7 +15496,7 @@ msgstr "Продукт"
 #: website/public/blog/index.html:305
 #: website/public/blog/reverse-engineering-models/index.html:956
 #: website/public/blog/touhou-reconstruction/index.html:1120
-#: website/public/contributors/index.html:2517
+#: website/public/contributors/index.html:2737
 #: website/public/examples/dino-lab/index.html:513
 #: website/public/faq/index.html:780
 #: website/public/first-investigation/index.html:575
@@ -15526,7 +15526,7 @@ msgstr "{ph0}Почати{ph1}"
 #: website/public/blog/index.html:306
 #: website/public/blog/reverse-engineering-models/index.html:957
 #: website/public/blog/touhou-reconstruction/index.html:1121
-#: website/public/contributors/index.html:2518
+#: website/public/contributors/index.html:2738
 #: website/public/examples/dino-lab/index.html:514
 #: website/public/faq/index.html:781
 #: website/public/first-investigation/index.html:576
@@ -15556,7 +15556,7 @@ msgstr "{ph0}Посібники{ph1}"
 #: website/public/blog/index.html:307
 #: website/public/blog/reverse-engineering-models/index.html:958
 #: website/public/blog/touhou-reconstruction/index.html:1122
-#: website/public/contributors/index.html:2519
+#: website/public/contributors/index.html:2739
 #: website/public/examples/dino-lab/index.html:515
 #: website/public/faq/index.html:782
 #: website/public/first-investigation/index.html:577
@@ -15586,7 +15586,7 @@ msgstr "{ph0}Приклади{ph1}"
 #: website/public/blog/index.html:309
 #: website/public/blog/reverse-engineering-models/index.html:960
 #: website/public/blog/touhou-reconstruction/index.html:1124
-#: website/public/contributors/index.html:2521
+#: website/public/contributors/index.html:2741
 #: website/public/examples/dino-lab/index.html:517
 #: website/public/faq/index.html:784
 #: website/public/first-investigation/index.html:579
@@ -15614,7 +15614,7 @@ msgstr "{ph0}Документація{ph1}"
 #: website/public/blog/index.html:313
 #: website/public/blog/reverse-engineering-models/index.html:964
 #: website/public/blog/touhou-reconstruction/index.html:1128
-#: website/public/contributors/index.html:2525
+#: website/public/contributors/index.html:2745
 #: website/public/examples/dino-lab/index.html:521
 #: website/public/faq/index.html:788
 #: website/public/first-investigation/index.html:583
@@ -15643,7 +15643,7 @@ msgstr "Спільнота"
 #: website/public/blog/index.html:317
 #: website/public/blog/reverse-engineering-models/index.html:968
 #: website/public/blog/touhou-reconstruction/index.html:1132
-#: website/public/contributors/index.html:2529
+#: website/public/contributors/index.html:2749
 #: website/public/examples/dino-lab/index.html:525
 #: website/public/faq/index.html:792
 #: website/public/first-investigation/index.html:587
@@ -15673,7 +15673,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/blog/index.html:318
 #: website/public/blog/reverse-engineering-models/index.html:969
 #: website/public/blog/touhou-reconstruction/index.html:1133
-#: website/public/contributors/index.html:2530
+#: website/public/contributors/index.html:2750
 #: website/public/examples/dino-lab/index.html:526
 #: website/public/faq/index.html:793
 #: website/public/first-investigation/index.html:588
@@ -15703,7 +15703,7 @@ msgstr "{ph0}Учасники{ph1}"
 #: website/public/blog/index.html:322
 #: website/public/blog/reverse-engineering-models/index.html:973
 #: website/public/blog/touhou-reconstruction/index.html:1137
-#: website/public/contributors/index.html:2534
+#: website/public/contributors/index.html:2754
 #: website/public/examples/dino-lab/index.html:530
 #: website/public/faq/index.html:797
 #: website/public/first-investigation/index.html:592

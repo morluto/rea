@@ -124,19 +124,45 @@ export const isIntrinsicInstanceMethodCall = (
   return index === undefined && seen.size > 0 ? undefined : true;
 };
 
-/** Map construction from an iterable calls the instance's `set` hook. */
-export const isIntrinsicMapLookup = (
-  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
-  bindings: JavaScriptSemanticAnalysisState,
-  index?: Pick<JavaScriptBindingIndex, "mayObserve">,
-): boolean | undefined =>
-  isIntrinsicInstanceMethodCall(
-    node,
-    bindings,
+/**
+ * Keyed collections whose `get` and `delete` read a key, never a request
+ * target. Map, Set, WeakMap and WeakSet construction from an iterable calls
+ * the instance's adder; Headers, URLSearchParams and FormData fill their
+ * entries without calling instance methods.
+ */
+const KEYED_COLLECTION_LOOKUPS: readonly JavaScriptIntrinsicInstanceMethods[] =
+  [
     {
       constructor: "Map",
       methods: ["get", "delete"],
       constructionHooks: ["set"],
     },
-    index,
-  );
+    {
+      constructor: "WeakMap",
+      methods: ["get", "delete"],
+      constructionHooks: ["set"],
+    },
+    { constructor: "Set", methods: ["delete"], constructionHooks: ["add"] },
+    { constructor: "WeakSet", methods: ["delete"], constructionHooks: ["add"] },
+    { constructor: "Headers", methods: ["get", "delete"] },
+    { constructor: "URLSearchParams", methods: ["get", "delete"] },
+    { constructor: "FormData", methods: ["get", "delete"] },
+  ];
+
+/** A receiver has one constructor, so at most one collection is not false. */
+export const isIntrinsicKeyedCollectionLookup = (
+  node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
+  bindings: JavaScriptSemanticAnalysisState,
+  index?: Pick<JavaScriptBindingIndex, "mayObserve">,
+): boolean | undefined => {
+  for (const intrinsic of KEYED_COLLECTION_LOOKUPS) {
+    const proof = isIntrinsicInstanceMethodCall(
+      node,
+      bindings,
+      intrinsic,
+      index,
+    );
+    if (proof !== false) return proof;
+  }
+  return false;
+};
