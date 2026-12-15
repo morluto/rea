@@ -2,11 +2,9 @@ import { expect, it } from "vitest";
 
 import { analysisErrorWithCancellation } from "./analysisErrorCancellation.js";
 import {
-  AnalysisInputError,
   AnalysisCancelledError,
+  AnalysisInputError,
 } from "./analysisErrorCore.js";
-
-const operation = () => new AnalysisInputError("inspect_thing");
 
 it("returns the cancellation itself when nothing failed first", () => {
   const cancellation = new AnalysisCancelledError("inspect_thing");
@@ -15,22 +13,21 @@ it("returns the cancellation itself when nothing failed first", () => {
   );
 });
 
-it("retains the cancellation beside an established failure", () => {
-  const failure = operation();
-  const cancellation = new AnalysisCancelledError("inspect_thing");
-  const result = analysisErrorWithCancellation(failure, cancellation);
-  expect(result).toBe(failure);
-  expect(
-    result.secondaryFailures.some((secondary) => secondary === cancellation),
-  ).toBe(true);
-});
+it("retains the first cancellation for each cause beside an established failure", () => {
+  const operation = "inspect_thing";
+  const failure = new AnalysisInputError(operation);
+  const cause = new Error("caller cancelled");
+  const first = new AnalysisCancelledError(operation, { cause });
+  const duplicate = new AnalysisCancelledError(operation, { cause });
+  const another = new AnalysisCancelledError(operation, {
+    cause: new Error("another caller cancelled"),
+  });
 
-it("retains the same cancellation only once", () => {
-  const failure = operation();
-  const cancellation = new AnalysisCancelledError("inspect_thing");
-  analysisErrorWithCancellation(failure, cancellation);
-  analysisErrorWithCancellation(failure, cancellation);
-  expect(
-    failure.secondaryFailures.filter((secondary) => secondary === cancellation),
-  ).toHaveLength(1);
+  expect(analysisErrorWithCancellation(failure, first)).toBe(failure);
+  analysisErrorWithCancellation(failure, duplicate);
+  analysisErrorWithCancellation(failure, another);
+
+  expect(failure.secondaryFailures).toHaveLength(2);
+  expect(failure.secondaryFailures[0]).toBe(first);
+  expect(failure.secondaryFailures[1]).toBe(another);
 });
