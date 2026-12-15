@@ -5,7 +5,6 @@ import type {
   ArtifactTraversalOmissionKind,
 } from "../artifactGraph.js";
 import { logicalPathNfc } from "../artifactIdentity.js";
-import { admitsCanonicalPathSyntax } from "../artifactPathSyntax.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { Budget } from "../budget.js";
 import type {
@@ -182,8 +181,8 @@ const isUnsafeSegment = (name: string): boolean =>
   name === "." ||
   name === ".." ||
   name.includes("/") ||
-  hasControlCharacter(name) ||
-  !admitsCanonicalPathSyntax(name);
+  name.includes("\\") ||
+  hasControlCharacter(name);
 
 /**
  * Choose a safe, unique path segment for one romfs member. Unsafe names

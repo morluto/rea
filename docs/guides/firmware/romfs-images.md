@@ -66,11 +66,13 @@ coverage `unknown`.
   `7`): omitted via traversal omissions (`block-device`, `character-device`,
   `socket`, `fifo`) and counted in `special_node_count`.
 
-Unsafe filenames (empty, containing `/`, control characters, or non-canonical
-path syntax) are renamed to `entry-<index>`, and sibling collisions gain a
-numeric suffix. `source_path` and `format_metadata.source_name` keep the stored
-name. A filename that is not strict UTF-8 is shown as Latin-1 in `source_name`,
-and `format_metadata.source_name_bytes_hex` keeps its stored bytes. Artifact
+Unsafe filenames (empty, containing `/`, `\`, or a control
+character, or a root directory such as `C:` that Windows reads as a drive) are
+renamed to `entry-<index>`, and sibling collisions gain a numeric suffix.
+Percent escapes such as `%2e` are literal filename text. `source_path` and
+`format_metadata.source_name` keep the stored name. A filename that is not
+strict UTF-8 is shown as Latin-1 in `source_name`, and
+`format_metadata.source_name_bytes_hex` keeps its stored bytes. Artifact
 comparison compares `source_name_bytes_hex`, so a name stored as byte `e9` and
 one stored as UTF-8 `c3a9` differ even though both read as `é`.
 

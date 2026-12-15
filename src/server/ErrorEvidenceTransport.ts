@@ -36,7 +36,7 @@ import {
   type AnalysisInputIssue,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
-import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+import type { ExclusiveLimitOrRemediation } from "../domain/analysisErrorBase.js";
 import {
   MCP_INPUT_SCHEMA_SPELLING,
   renderInputSchemaRemediation,
@@ -769,7 +769,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
   private transportConstraintResult(
     operation: string,
     reason: string,
-    options: AnalysisErrorOptions & ResourceConstraintRecovery,
+    options: ExclusiveLimitOrRemediation & ResourceConstraintRecovery,
     limits: Readonly<Record<string, JsonValue>>,
     targetContent: boolean,
   ): CallToolResult {

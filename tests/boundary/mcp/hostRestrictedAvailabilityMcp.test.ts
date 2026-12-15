@@ -226,17 +226,37 @@ it("gates execution of the default providers by the server's selected host", asy
 });
 
 it.each([
-  ["win32", false],
-  ["linux", true],
+  ["win32", false, false],
+  ["win32", false, true],
+  ["freebsd", false, false],
+  ["android", false, true],
+  ["linux", true, false],
+  ["darwin", true, true],
 ] as const)(
-  "reports process capture on a selected %s host as its plan admits it",
-  async (platform, admitted) => {
-    const harness = await connect(platform, "x64");
+  "matches %s capture admission (allowed %s, custom policy %s)",
+  async (platform, admitted, configured) => {
+    const harness = await connect(
+      platform,
+      "x64",
+      configured
+        ? { availabilityPolicy: () => ({ processCaptureEnabled: true }) }
+        : {},
+    );
     try {
-      const entry = (await harness.availability()).find(
+      const inventory = await harness.availability();
+      expect(
+        inventory.find((tool) => tool.name === "compare_process_captures")
+          ?.available,
+      ).toBe(true);
+      const entry = inventory.find(
         (tool) => tool.name === "capture_process_scenario",
       );
       expect(entry?.available).toBe(admitted);
+      if (!admitted)
+        expect(entry).toMatchObject({
+          reason: "unsupported_host",
+          remediation: expect.stringContaining("Linux"),
+        });
       const planned = await harness.call("capture_process_scenario", {
         executable: process.execPath,
         working_directory: harness.path("."),

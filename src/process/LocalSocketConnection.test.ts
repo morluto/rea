@@ -75,6 +75,9 @@ it("cancels an outstanding connection attempt with the caller's reason", async (
   await once(server, "listening");
   try {
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) =>
+      event.stopImmediatePropagation(),
+    );
     const reason = { caller: "stop connecting" };
     const pending = connectLocalSocketOnce(
       { host: "127.0.0.1", port: (server.address() as AddressInfo).port },
@@ -109,3 +112,14 @@ it.skipIf(process.platform === "win32")(
     });
   },
 );
+
+it("reports a synchronous invalid port through the connection result", async () => {
+  const result = await connectLocalSocketOnce(
+    { host: "127.0.0.1", port: -1 },
+    new AbortController().signal,
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { kind: "error", cause: { code: "ERR_SOCKET_BAD_PORT" } },
+  });
+});

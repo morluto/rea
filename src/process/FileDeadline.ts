@@ -32,19 +32,21 @@ export const fileDeadline = (
     timeoutMs === undefined ? undefined : Deadline.after(timeoutMs);
   let ended: "cancellation" | "deadline" | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let interrupt: ((by: "cancellation" | "deadline") => void) | undefined;
-  const interrupted = new Promise<"cancellation" | "deadline">((resolve) => {
-    interrupt = (by) => {
-      ended ??= by;
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-      resolve(by);
-    };
-  });
+  type Reason = "cancellation" | "deadline";
+  // A shared pending promise would retain one reaction per completed step.
+  const waiters = new Set<(by: Reason) => void>();
+  const interrupt = (by: Reason): void => {
+    if (ended !== undefined) return;
+    ended = by;
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    for (const notify of waiters) notify(by);
+    waiters.clear();
+  };
   const checkDeadline = () => {
-    if (ended === undefined && budget?.expired()) interrupt?.("deadline");
+    if (ended === undefined && budget?.expired()) interrupt("deadline");
     return ended;
   };
   const arm = (): void => {
@@ -52,10 +54,10 @@ export const fileDeadline = (
       timer = setTimeout(arm, budget.remainingMs());
   };
   const cancel = (): void => {
-    if (checkDeadline() === undefined) interrupt?.("cancellation");
+    if (checkDeadline() === undefined) interrupt("cancellation");
   };
   if (signal?.aborted === true) {
-    interrupt?.("cancellation");
+    interrupt("cancellation");
   } else {
     arm();
     signal?.addEventListener("abort", cancel, { once: true });
@@ -74,24 +76,36 @@ export const fileDeadline = (
       } catch (cause) {
         return { status: "rejected", cause } as const;
       }
-      return Promise.race([
-        step.then(
-          (value): FileStepOutcome<Value> => {
-            const by = checkDeadline();
-            return by === undefined
-              ? { status: "fulfilled", value }
-              : { status: "interrupted", by };
-          },
-          (cause: unknown): FileStepOutcome<Value> => ({
-            status: "rejected",
-            cause,
-          }),
-        ),
-        interrupted.then((by): FileStepOutcome<Value> => ({
-          status: "interrupted",
-          by,
-        })),
-      ]);
+      let notify: ((by: Reason) => void) | undefined;
+      const promise = new Promise<Reason>((resolve) => {
+        if (ended !== undefined) resolve(ended);
+        else {
+          notify = resolve;
+          waiters.add(resolve);
+        }
+      });
+      try {
+        return await Promise.race([
+          step.then(
+            (value): FileStepOutcome<Value> => {
+              const by = checkDeadline();
+              return by === undefined
+                ? { status: "fulfilled", value }
+                : { status: "interrupted", by };
+            },
+            (cause: unknown): FileStepOutcome<Value> => ({
+              status: "rejected",
+              cause,
+            }),
+          ),
+          promise.then((by): FileStepOutcome<Value> => ({
+            status: "interrupted",
+            by,
+          })),
+        ]);
+      } finally {
+        if (notify !== undefined) waiters.delete(notify);
+      }
     },
     release: () => {
       if (timer !== undefined) clearTimeout(timer);

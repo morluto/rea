@@ -652,7 +652,8 @@ export class OwnedCommandStdoutBytes extends Writable {
     _encoding: BufferEncoding,
     callback: (error?: Error | null) => void,
   ): void {
-    this.#chunks.push(chunk);
+    // The producer can reuse its buffer as soon as the write callback runs.
+    this.#chunks.push(Buffer.from(chunk));
     this.#length += chunk.byteLength;
     callback();
   }
