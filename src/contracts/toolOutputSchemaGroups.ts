@@ -1,5 +1,4 @@
 import { artifactFamilyClusteringSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactFamilyClusteringSummarySchema.js";
-import { coverageStatusSchema } from "../domain/coverage.js";
 import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
 import { procedureReferencesSchema } from "../domain/native/procedureReferences.js";
 import {
@@ -117,7 +116,6 @@ import {
   analysisResourceErrorProjectionSchema,
   evidenceIntegrityErrorProjectionSchema,
 } from "../domain/analysisErrorProjectionSchema.js";
-import { relationshipCoverageSchema } from "../domain/relationshipCoverage.js";
 import { nativeDispatchMetadataResultSchema } from "../domain/native/objcSwiftMetadata.js";
 import { nativeInvestigationTraceSchema } from "../domain/native/nativeInvestigationGraph.js";
 import {
