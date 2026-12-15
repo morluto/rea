@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **cli:** require decimal slice bounds in --filter-output expressions ([#19715](https://github.com/morluto/rea/issues/19715))
 * **ghidra:** Ghidra now refuses Xtensa ELF files whose .xtensa.info section declares absolute literals (USE_ABSOLUTE_LITERALS=1), declares a literal or ABI value other than 0 or 1, cannot be read, or is missing. Main opened them and decoded every L32R as PC-relative. No setting restores the old behavior.
 * **native:** Calling `read_bytes` without `detail` now returns a retained summary when the serialized Evidence exceeds `delivery.agent_result_budget_bytes` (32,768 bytes by default). Pass `detail: "complete"` (or `--detail complete` in the CLI) for full inline raw bytes, or page the retained Evidence via `inspect_analysis_view` with `view: { kind: "evidence-json" }`.
 * **il2cpp:** inspect_il2cpp_metadata adds optional per-call budget parameters (with binary-linked budgets requiring binary_path) and reports details.limit with details.refusal.kind "adjustable_budget" instead of "fixed_ceiling" for file, report, container-table, type-text, and candidate-index budget refusals.
@@ -260,6 +261,7 @@
 * **captures:** keep oversized complete capture records readable ([#19093](https://github.com/morluto/rea/issues/19093)) ([fdd40da](https://github.com/morluto/rea/commit/fdd40daa8c97ca43e0aba3e914561dba93ff6ddc))
 * **captures:** keep oversized retained facet rows readable ([#19099](https://github.com/morluto/rea/issues/19099)) ([34cfb6c](https://github.com/morluto/rea/commit/34cfb6c937747ad7fe30fd9a749448e95d5de0c3))
 * **ci:** clear stale typed diagnostics before validating changed files ([#19032](https://github.com/morluto/rea/issues/19032)) ([b955ce3](https://github.com/morluto/rea/commit/b955ce314ec893480e731e028f7e3f5aa0344532))
+* **ci:** declare Android verification's local cache policy ([#19721](https://github.com/morluto/rea/issues/19721)) ([6b57f9d](https://github.com/morluto/rea/commit/6b57f9db6fe5759f647cffbe530482c48df1c6f8))
 * **ci:** exclude rolled calendar dates from job timing aggregates ([#19429](https://github.com/morluto/rea/issues/19429)) ([feac1d8](https://github.com/morluto/rea/commit/feac1d8dc9ddd68440bdcf6ae5ff5eb090b206a6))
 * **ci:** keep PR health reports available when run timestamps are malformed ([#19685](https://github.com/morluto/rea/issues/19685)) ([4cde3f3](https://github.com/morluto/rea/commit/4cde3f337a5c3762c0aa9dd3f578ef40edb8f39b))
 * **ci:** match explicit PR head SHAs regardless of hexadecimal case ([#19427](https://github.com/morluto/rea/issues/19427)) ([4008ac1](https://github.com/morluto/rea/commit/4008ac1aeedaa11820f5d1784bb304beaa5e3e39))
@@ -296,6 +298,7 @@
 * **cli:** render selector recovery with registered commands ([#18530](https://github.com/morluto/rea/issues/18530)) ([66bbec4](https://github.com/morluto/rea/commit/66bbec4a6f422ac49aa0b7b7567eaca9599ff280))
 * **cli:** report invalid mcp add options before checking Amp scope ([#19453](https://github.com/morluto/rea/issues/19453)) ([b38884b](https://github.com/morluto/rea/commit/b38884b3c580ad7ec45efa4251b0721e9dbe0fc3))
 * **cli:** report the fixed JSON stdin ceiling ([#19409](https://github.com/morluto/rea/issues/19409)) ([29a6704](https://github.com/morluto/rea/commit/29a6704d0ad84cfa46ea0025d0b563b7fe7b15c6))
+* **cli:** require decimal slice bounds in --filter-output expressions ([#19715](https://github.com/morluto/rea/issues/19715)) ([557d689](https://github.com/morluto/rea/commit/557d689744ccfd0e76fb2139f2b60d2cce7ee28f))
 * **cli:** say array options repeat per value in help ([77b43be](https://github.com/morluto/rea/commit/77b43be692c55b6c5cc2b93c34f57fc13dbb7776))
 * **cli:** show full command help after terminal validation errors ([#19454](https://github.com/morluto/rea/issues/19454)) ([89f00f4](https://github.com/morluto/rea/commit/89f00f486043b7a997daefd60e24c8d80d84cab6))
 * **cli:** snapshot JSON stdin bytes before reading the next chunk ([#19441](https://github.com/morluto/rea/issues/19441)) ([9c0e695](https://github.com/morluto/rea/commit/9c0e695fbca52bce94f666eaed740c982dcbd7c6))
