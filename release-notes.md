@@ -686,6 +686,7 @@
 * **sqlite:** deliver inspect_sqlite_database within the agent result budget ([3db2630](https://github.com/morluto/rea/commit/3db2630aac2943cc37acb65a87aad4b94cf96048))
 * **sqlite:** preserve canonical index owner names ([#4021](https://github.com/morluto/rea/issues/4021)) ([02dd8ed](https://github.com/morluto/rea/commit/02dd8edc22edd22ff2078a15b15ac6635f4810f4))
 * **sqlite:** preserve large cells when inspecting UTF-16 databases ([#19103](https://github.com/morluto/rea/issues/19103)) ([12d687b](https://github.com/morluto/rea/commit/12d687b943c680bec1caeaac5e17c27569899200))
+* **swift:** guide incomplete procedure inventories to available metadata ([#19734](https://github.com/morluto/rea/issues/19734)) ([ef56394](https://github.com/morluto/rea/commit/ef563942e5177631fba895a2801de1491e6edb77))
 * **tar:** account for retained pax owner names ([#15195](https://github.com/morluto/rea/issues/15195)) ([2f01f65](https://github.com/morluto/rea/commit/2f01f653cee86e3544f0e8fb892453c024d7e32d))
 * **tar:** avoid advancing archive cursors after cancellation ([#19661](https://github.com/morluto/rea/issues/19661)) ([6060980](https://github.com/morluto/rea/commit/60609807ad9204babb8aefc621fe12c883b3a61a))
 * **target:** name the raw-binary load when no route recognizes a header ([630ce39](https://github.com/morluto/rea/commit/630ce39c220228209b9feb48afaf2bcd0da731ce)), refs [#15319](https://github.com/morluto/rea/issues/15319)
