@@ -1,13 +1,43 @@
 import { err, ok, type Result } from "../result.js";
+import { decodeStrictUtf8 } from "../strictUtf8.js";
+import { invariantViolation } from "../internalInvariant.js";
+import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
 
-const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+export interface DecodedMarshalUtf8 {
+  readonly text: string;
+  /** UTF-16 prefix endpoint between source code points, before JS merges surrogates. */
+  readonly prefixEnd: number;
+}
+
+/** This span contains valid scalars, or one separately encoded surrogate. */
+const spanPrefixEnd = (text: string, limit: number): number => {
+  const end = Math.min(text.length, limit);
+  return splitsSurrogatePair(text, end) ? end - 1 : end;
+};
 
 /** CPython marshal uses UTF-8 surrogatepass; all other malformed bytes fail. */
 export const decodeMarshalUtf8 = (
   bytes: Buffer,
-): Result<string, { readonly kind: "invalid-marshal-utf8" }> => {
+  maximumPrefixUnits = Infinity,
+): Result<DecodedMarshalUtf8, { readonly kind: "invalid-marshal-utf8" }> => {
+  if (
+    maximumPrefixUnits !== Infinity &&
+    (!Number.isSafeInteger(maximumPrefixUnits) || maximumPrefixUnits < 0)
+  )
+    throw invariantViolation(
+      "Marshal prefix limit must be a nonnegative safe integer.",
+    );
   const chunks: string[] = [];
   let start = 0;
+  let prefixEnd = 0;
+  let prefixOpen = true;
+  const append = (text: string): void => {
+    if (text.length !== 0) chunks.push(text);
+    if (!prefixOpen) return;
+    const end = spanPrefixEnd(text, maximumPrefixUnits - prefixEnd);
+    prefixEnd += end;
+    prefixOpen = end === text.length && prefixEnd < maximumPrefixUnits;
+  };
   try {
     for (
       let offset = bytes.indexOf(0xed);
@@ -27,16 +57,19 @@ export const decodeMarshalUtf8 = (
         continue;
       // Only ED A0..BF 80..BF encodes a surrogate. The fatal decoder owns
       // every unchanged span, including incomplete scalars on either side.
-      chunks.push(
-        UTF8.decode(bytes.subarray(start, offset)),
+      append(decodeStrictUtf8(bytes.subarray(start, offset), "preserve"));
+      append(
         String.fromCharCode(0xd000 | ((second & 0x3f) << 6) | (third & 0x3f)),
       );
       start = offset + 3;
       offset += 2;
     }
-    if (start === 0) return ok(UTF8.decode(bytes));
-    chunks.push(UTF8.decode(bytes.subarray(start)));
-    return ok(chunks.join(""));
+    if (start === 0) {
+      const text = decodeStrictUtf8(bytes, "preserve");
+      return ok({ text, prefixEnd: spanPrefixEnd(text, maximumPrefixUnits) });
+    }
+    append(decodeStrictUtf8(bytes.subarray(start), "preserve"));
+    return ok({ text: chunks.join(""), prefixEnd });
   } catch (cause: unknown) {
     if (cause instanceof TypeError)
       return err({ kind: "invalid-marshal-utf8" });

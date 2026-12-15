@@ -1,18 +1,24 @@
-import type {
-  CallExpression,
-  File,
-  ImportExpression,
-  Node,
-} from "@babel/types";
+import { analysisErrorRemediationAction } from "./analysisErrorPresentation.js";
+import {
+  isJavaScriptMemberMutationRefusal,
+  type JavaScriptMemberMutationAllowance,
+} from "./javascript/javascriptSemanticWorkAllowance.js";
+import type { File, Node } from "@babel/types";
 import { traverseJavaScriptAst } from "./javascript/javascriptSemanticTraversal.js";
-import { readExactJavaScriptLiteral } from "./javascript/javascriptAstValues.js";
+import {
+  readExactJavaScriptLiteral,
+  stringValue,
+} from "./javascript/javascriptAstValues.js";
 import {
   parseRecoveredJavaScript,
-  parserPluginsForPath,
+  JavaScriptLoaderSyntaxError,
+  javaScriptSourceLoaderCondition,
+  type JavaScriptPackageType,
 } from "./javascript/javascriptSourceParser.js";
 import {
   referenceSourceRequireCalls,
   type ReferenceSourceRequireCall,
+  type ReferenceSourceRequireInvocation,
 } from "./referenceSourceRequireBindings.js";
 import { isRelativeJavaScriptModuleSpecifier } from "./javascript/javascriptModuleSpecifier.js";
 import {
@@ -21,32 +27,23 @@ import {
   isExportNamedDeclaration,
   isImportDeclaration,
   isImportExpression,
+  isNewExpression,
+  isOptionalCallExpression,
+  isTSImportType,
   isStringLiteral,
   isTSExternalModuleReference,
   isTSImportEqualsDeclaration,
   isTSModuleDeclaration,
 } from "@babel/types";
+import type { HistoricalSourceGraph } from "./referenceSourceGraph.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
-type ReferenceSourceImportKind =
-  | "imports"
-  | "requires"
-  | "references"
-  | "declares-module";
-
-type ReferenceSourceImportResolution =
-  | "internal"
-  | "external"
-  | "unresolved"
-  | "unknown";
-
-type ReferenceSourceImportParseState = "parsed" | "partial" | "unknown";
-
-interface ReferenceSourceImportRelationship {
-  readonly from_path: string;
-  readonly to: string;
-  readonly kind: ReferenceSourceImportKind;
-  readonly resolution: ReferenceSourceImportResolution;
-  readonly parse_state: ReferenceSourceImportParseState;
+interface ReferenceSourceImportRelationship extends Readonly<
+  Pick<
+    HistoricalSourceGraph["relationships"][number],
+    "from_path" | "to" | "kind" | "resolution" | "parse_state"
+  >
+> {
   /** Distinguishes call-form CommonJS require from TS import-equals `requires`. */
   readonly resolutionStrategy?: "runtime-require";
   /** Internal lookup origin for a proven createRequire URL base. */
@@ -73,19 +70,9 @@ const safeModuleName = (node: Node | null | undefined): string | undefined => {
   return undefined;
 };
 
-const exactStringModuleName = (
-  node: Node | null | undefined,
-): string | undefined => {
-  if (node === null || node === undefined) return undefined;
-  const literal = readExactJavaScriptLiteral(node);
-  return literal.found && typeof literal.value === "string"
-    ? literal.value
-    : undefined;
-};
-
 const resolveSpecifier = (
   specifier: string,
-): ReferenceSourceImportResolution => {
+): ReferenceSourceImportRelationship["resolution"] => {
   if (
     isRelativeJavaScriptModuleSpecifier(specifier) ||
     specifier.startsWith("/")
@@ -100,9 +87,9 @@ const appendRelationship = (
   input: {
     readonly fromPath: string;
     readonly to: string | undefined;
-    readonly kind: ReferenceSourceImportKind;
-    readonly parseState: ReferenceSourceImportParseState;
-    readonly resolution?: ReferenceSourceImportResolution;
+    readonly kind: ReferenceSourceImportRelationship["kind"];
+    readonly parseState: ReferenceSourceImportRelationship["parse_state"];
+    readonly resolution?: ReferenceSourceImportRelationship["resolution"];
     readonly resolutionStrategy?: "runtime-require";
     readonly resolutionBasePath?: string;
   },
@@ -146,115 +133,82 @@ const appendImportEquals = (
   });
 };
 
-const extractImportDeclarations = (
-  body: readonly Node[],
+/** One AST owner retains historical declarations, types and runtime requests. */
+const extractImports = (
+  ast: File,
   from_path: string,
   relationships: ReferenceSourceImportRelationship[],
   limitations: string[],
+  requireCalls: ReadonlyMap<
+    ReferenceSourceRequireInvocation,
+    ReferenceSourceRequireCall
+  >,
 ): void => {
-  for (const statement of body) {
-    if (isImportDeclaration(statement)) {
-      appendRelationship(relationships, limitations, {
-        fromPath: from_path,
-        to: safeModuleName(statement.source),
-        kind: "imports",
-        parseState: "parsed",
-      });
-      continue;
-    }
-
-    if (isExportNamedDeclaration(statement)) {
-      if (statement.source !== null && statement.source !== undefined) {
+  let unresolvedRequireTarget = false;
+  traverseJavaScriptAst(ast.program, {
+    enter: (node) => {
+      if (
+        isImportDeclaration(node) ||
+        isExportAllDeclaration(node) ||
+        (isExportNamedDeclaration(node) && node.source != null)
+      ) {
         appendRelationship(relationships, limitations, {
           fromPath: from_path,
-          to: safeModuleName(statement.source),
+          to: safeModuleName(node.source),
           kind: "imports",
           parseState: "parsed",
         });
-      } else if (
-        statement.declaration !== null &&
-        statement.declaration !== undefined
-      )
-        appendImportEquals(
-          statement.declaration,
-          from_path,
-          relationships,
-          limitations,
-        );
-      continue;
-    }
-
-    if (isExportAllDeclaration(statement)) {
-      appendRelationship(relationships, limitations, {
-        fromPath: from_path,
-        to: safeModuleName(statement.source),
-        kind: "imports",
-        parseState: "parsed",
-      });
-      continue;
-    }
-
-    if (isTSImportEqualsDeclaration(statement)) {
-      appendImportEquals(statement, from_path, relationships, limitations);
-      continue;
-    }
-
-    if (isTSModuleDeclaration(statement)) {
-      if (statement.declare === true && isStringLiteral(statement.id)) {
+      } else if (isTSImportEqualsDeclaration(node)) {
+        appendImportEquals(node, from_path, relationships, limitations);
+      } else if (isTSModuleDeclaration(node)) {
+        if (node.declare === true && isStringLiteral(node.id))
+          appendRelationship(relationships, limitations, {
+            fromPath: from_path,
+            to: node.id.value,
+            kind: "declares-module",
+            parseState: "parsed",
+            resolution: "unknown",
+          });
+      } else if (isImportExpression(node) || isTSImportType(node)) {
+        const specifier = stringValue(node.source);
         appendRelationship(relationships, limitations, {
           fromPath: from_path,
-          to: statement.id.value,
-          kind: "declares-module",
-          parseState: "parsed",
-          resolution: "unknown",
+          to: specifier ?? "<dynamic-import>",
+          kind: "imports",
+          parseState: specifier === undefined ? "partial" : "parsed",
+          ...(specifier === undefined ? { resolution: "unknown" } : {}),
         });
-      }
-    }
-  }
-};
-
-const extractRequireAndDynamicImports = (
-  body: readonly Node[],
-  from_path: string,
-  relationships: ReferenceSourceImportRelationship[],
-  limitations: string[],
-  requireCalls: ReadonlyMap<CallExpression, ReferenceSourceRequireCall>,
-): void => {
-  // Single traversal owner: iterative, VISITOR_KEYS-gated, no recursion over
-  // loc/comment objects. Survives deeply nested generated member chains that
-  // overflowed the previous hand-rolled Object.values walker.
-  const expressions: Array<CallExpression | ImportExpression> = [];
-  for (const statement of body)
-    traverseJavaScriptAst(statement, {
-      enter: (node) => {
-        if (isCallExpression(node) || isImportExpression(node))
-          expressions.push(node);
-      },
-    });
-
-  for (const call of expressions) {
-    if (isImportExpression(call)) {
-      const specifier = exactStringModuleName(call.source);
-      appendRelationship(relationships, limitations, {
-        fromPath: from_path,
-        to: specifier ?? "<dynamic-import>",
-        kind: "imports",
-        parseState: specifier === undefined ? "partial" : "parsed",
-        ...(specifier === undefined ? { resolution: "unknown" } : {}),
-      });
-      continue;
-    }
-    // The shared exact-literal reader owns argument exactness: it unwraps
-    // runtime-transparent TS wrappers (`as const`, `!`, `satisfies`) and
-    // admits quoted and expression-free template spellings alike.
-    const requireCall = requireCalls.get(call);
-    if (requireCall !== undefined) {
-      const specifier = exactStringModuleName(requireCall.arguments?.[0]);
-      if (specifier !== undefined) {
+      } else if (
+        isCallExpression(node) ||
+        isOptionalCallExpression(node) ||
+        isNewExpression(node)
+      ) {
+        const requireCall = requireCalls.get(node);
+        if (requireCall === undefined) return;
+        // Undefined arguments are an opaque normalized list, such as
+        // `require.apply(null, args)`. An empty list is an explicit call
+        // with no target.
+        if (requireCall.arguments === undefined) {
+          unresolvedRequireTarget = true;
+          return;
+        }
+        const target = requireCall.arguments[0];
+        if (target === undefined) return;
+        const literal = readExactJavaScriptLiteral(target);
+        if (!literal.found) {
+          unresolvedRequireTarget = true;
+          return;
+        }
+        if (typeof literal.value !== "string") return;
+        if (
+          requireCall.limitation !== undefined &&
+          !limitations.includes(requireCall.limitation)
+        )
+          limitations.push(requireCall.limitation);
         const uncertainResolution = requireCall.resolutionBase === "unknown";
         appendRelationship(relationships, limitations, {
           fromPath: from_path,
-          to: specifier,
+          to: literal.value,
           kind: "requires",
           parseState: uncertainResolution ? "partial" : "parsed",
           ...(uncertainResolution ? { resolution: "unknown" } : {}),
@@ -262,31 +216,27 @@ const extractRequireAndDynamicImports = (
             ? {}
             : { resolutionStrategy: "runtime-require" as const }),
           ...(typeof requireCall.resolutionBase === "object"
-            ? {
-                resolutionBasePath: requireCall.resolutionBase.path,
-              }
+            ? { resolutionBasePath: requireCall.resolutionBase.path }
             : {}),
         });
       }
-    }
-  }
+    },
+  });
+  if (unresolvedRequireTarget)
+    limitations.push(
+      `A CommonJS module target in ${from_path} could not be determined statically.`,
+    );
 };
 
 const parseWithBabel = (
   path: string,
   source: string,
-  language: string | null,
+  packageType: JavaScriptPackageType | undefined,
 ): {
   ast: File | undefined;
-  reasons: readonly string[];
+  reasons: readonly Pick<ReferenceSourceParseFailure, "parser" | "reason">[];
   moduleOnlyErrors: readonly string[];
 } => {
-  // Single parser-mode owner: path-driven plugins (dts/JSX/mts) shared with
-  // the semantic pipeline. `language` only gates non-JS/TS callers upstream;
-  // TypeScript syntax must parse identically here and in semantic analysis.
-  void language;
-  const plugins = parserPluginsForPath(path);
-
   try {
     const { file: ast, moduleOnlyErrors } = parseRecoveredJavaScript(
       source,
@@ -295,20 +245,53 @@ const parseWithBabel = (
         allowImportExportEverywhere: false,
         allowReturnOutsideFunction: true,
         allowUndeclaredExports: true,
-        plugins,
       },
+      packageType,
     );
     return {
       ast,
-      reasons: ast.errors.map((error) => error.message),
+      reasons: ast.errors.map((error) => ({
+        parser:
+          error instanceof JavaScriptLoaderSyntaxError
+            ? "rea-node-loader"
+            : "babel",
+        reason: error.message,
+      })),
       moduleOnlyErrors,
     };
   } catch (cause: unknown) {
     return {
       ast: undefined,
-      reasons: [cause instanceof Error ? cause.message : "Parse failed"],
+      reasons: [
+        {
+          parser: "babel",
+          reason: cause instanceof Error ? cause.message : "Parse failed",
+        },
+      ],
       moduleOnlyErrors: [],
     };
+  }
+};
+
+/**
+ * CommonJS require calls need the member-mutation index to prove the loader.
+ * When that phase is refused, the file keeps its declaration-level imports and
+ * records which requests were not examined instead of failing the import.
+ */
+const requireCallsOrRefusal = (
+  ast: File,
+  path: string,
+  limitations: string[],
+  memberMutationAllowance: JavaScriptMemberMutationAllowance | undefined,
+): ReturnType<typeof referenceSourceRequireCalls> => {
+  try {
+    return referenceSourceRequireCalls(ast, path, memberMutationAllowance);
+  } catch (cause: unknown) {
+    if (!isJavaScriptMemberMutationRefusal(cause)) throw cause;
+    limitations.push(
+      `CommonJS require calls in ${path} were not examined because the member-mutation phase was refused (${cause.reason}). ${analysisErrorRemediationAction(cause) ?? ""}`.trimEnd(),
+    );
+    return new Map();
   }
 };
 
@@ -317,14 +300,15 @@ export const parseReferenceSourceImports = (
   path: string,
   bytes: Uint8Array,
   language: string | null,
+  packageType?: JavaScriptPackageType,
+  memberMutationAllowance?: JavaScriptMemberMutationAllowance,
 ): ReferenceSourceImportParseResult => {
   if (language !== null && !PARSEABLE_REFERENCE_SOURCE_LANGUAGES.has(language))
     return { relationships: [], parse_failures: [], limitations: [] };
 
-  let source: string;
-  try {
-    source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
+  // The shared parser owns loader-specific BOM/hashbang preprocessing.
+  const source = decodeUtf8PreservingBomOrNull(bytes);
+  if (source === null) {
     return {
       relationships: [],
       parse_failures: [
@@ -341,18 +325,22 @@ export const parseReferenceSourceImports = (
   const { ast, reasons, moduleOnlyErrors } = parseWithBabel(
     path,
     source,
-    language,
+    packageType,
   );
+  const loaderCondition =
+    ast === undefined
+      ? undefined
+      : javaScriptSourceLoaderCondition(ast.program);
   const limitations =
     moduleOnlyErrors.length === 0
       ? []
       : [
           `Strict-mode errors apply only if this file is an ES module: ${moduleOnlyErrors.join("; ")}`,
         ];
+  if (loaderCondition !== undefined) limitations.push(loaderCondition);
   const parseFailures = reasons.map((reason) => ({
     path,
-    parser: "babel",
-    reason,
+    ...reason,
   }));
 
   if (ast === undefined) {
@@ -364,20 +352,20 @@ export const parseReferenceSourceImports = (
   }
 
   const relationships: ReferenceSourceImportRelationship[] = [];
-  extractImportDeclarations(ast.program.body, path, relationships, limitations);
-  extractRequireAndDynamicImports(
-    ast.program.body,
+  extractImports(
+    ast,
     path,
     relationships,
     limitations,
-    referenceSourceRequireCalls(ast, path),
+    requireCallsOrRefusal(ast, path, limitations, memberMutationAllowance),
   );
 
   return {
     relationships: relationships.map((relationship) => ({
       ...relationship,
       parse_state:
-        parseFailures.length > 0 && relationship.parse_state === "parsed"
+        (parseFailures.length > 0 || loaderCondition !== undefined) &&
+        relationship.parse_state === "parsed"
           ? "partial"
           : relationship.parse_state,
     })),

@@ -1,3 +1,4 @@
+import { projectCliAnalysisResult } from "../../src/cli/projectCliAnalysisResult.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -53,7 +54,11 @@ export const writeApplicationZip = async (
 export const inventoryApplicationPackage = async (
   path: string,
 ): Promise<Evidence> =>
-  parseEvidence(await runProviderAnalysis(path, "inventory_artifact", {}));
+  parseEvidence(
+    await runProviderAnalysis(path, "inventory_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
 
 /**
  * Project the same inventory Evidence twice and return the schema-parsed
@@ -87,12 +92,8 @@ export const requireDeterministicProjection = <Schema extends z.ZodType>(
 export const createNonApplicationZipInventory = async (
   prefix: string,
 ): Promise<Evidence> => {
-  const root = await createTestTempDirectory(prefix);
-  const path = join(root, "fixture.zip");
-  const writer = new ZipWriter(new Uint8ArrayWriter());
-  await writer.add("one.js", new TextReader("one"));
-  await writeFile(path, await writer.close());
-  return parseEvidence(
-    await runProviderAnalysis(path, "inventory_artifact", {}),
-  );
+  const path = await writeApplicationZip(prefix, "fixture.zip", [
+    { path: "one.js", content: "one" },
+  ]);
+  return inventoryApplicationPackage(path);
 };

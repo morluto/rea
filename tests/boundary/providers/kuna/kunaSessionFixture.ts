@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
+import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
 import { join } from "node:path";
-import type { AnalysisClient } from "../../../../src/application/AnalysisProvider.js";
+import { setTimeout as delay } from "node:timers/promises";
+import { awaitAcknowledgement } from "../../../fixtures/lifecycleAcknowledgement.js";
+
+import { onTestFinished } from "vitest";
+
+import type { AnalysisClient } from "../../../../src/ports/AnalysisProvider.js";
 import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 import type { KunaProcessLauncher } from "../../../../src/kuna/KunaCommand.js";
@@ -26,24 +32,38 @@ export const FUNCTIONS = [
   },
 ] as const;
 
+/** Write the fixture target without opening a provider session. */
+export const writeKunaTarget = async (
+  root: string,
+  bytes: Uint8Array | string = elfNoteFixture({ bits: 64, type: 2 }),
+): Promise<string> => {
+  const path = join(root, "program");
+  await writeFile(path, bytes);
+  return path;
+};
+
 export const session = async (
   prefix: string,
   behavior: FakeKunaBehavior = {},
   environment: Readonly<Record<string, string>> = {},
   launcher?: KunaProcessLauncher,
   singleFunctionRuns?: number,
+  image: {
+    readonly bytes: Uint8Array | string;
+    readonly format: "elf" | "mach-o";
+    readonly architecture: "x86_64" | "arm64";
+  } = { bytes: "program bytes", format: "elf", architecture: "x86_64" },
 ) => {
   const root = await createTestTempDirectory(prefix);
   const kuna = await writeFakeKuna(root, { functions: FUNCTIONS, ...behavior });
-  const targetPath = join(root, "program");
-  await writeFile(targetPath, "program bytes");
+  const targetPath = await writeKunaTarget(root, image.bytes);
   const target: BinaryTarget = {
     path: targetPath,
-    sha256: createHash("sha256").update("program bytes").digest("hex"),
+    sha256: createHash("sha256").update(image.bytes).digest("hex"),
     kind: "executable",
-    format: "elf",
-    architecture: "x86_64",
-    availableArchitectures: ["x86_64"],
+    format: image.format,
+    architecture: image.architecture,
+    availableArchitectures: [image.architecture],
   };
   const cacheRoot = join(root, "cache");
   const provider = new KunaProvider(
@@ -54,13 +74,25 @@ export const session = async (
       ...(singleFunctionRuns === undefined ? {} : { singleFunctionRuns }),
     },
   );
+  // Finished hooks run in reverse order: clients, shared cache, then root.
+  onTestFinished(async () => {
+    const closed = await provider.closeOwnedResources();
+    if (!closed.ok) throw closed.error;
+  });
   const profile = await withKunaResourceScope((resourceScope) =>
     provider.resolveAnalysisProfile(target, { resourceScope }),
   );
   if (!profile.ok || profile.value.profile === null)
     throw new Error("profile did not resolve");
   const resolved = profile.value.profile;
-  const open = () => provider.createClient(target, resolved);
+  const open = () => {
+    const client = provider.createClient(target, resolved);
+    onTestFinished(async () => {
+      const closed = await client.close();
+      if (!closed.ok) throw closed.error;
+    });
+    return client;
+  };
   return { root, kuna, target, cacheRoot, provider, profile: resolved, open };
 };
 
@@ -104,4 +136,30 @@ export const unprovenCleanupLauncher = (subcommand: string) => {
     };
   };
   return { launcher, release: () => (proven = true) };
+};
+
+/** Wait for a real child invocation, while preserving an early operation failure. */
+export const awaitKunaCommand = async (
+  kuna: string,
+  command: string,
+  operation: Promise<unknown>,
+): Promise<void> => {
+  let waiting = true;
+  const acknowledged = (async () => {
+    while (waiting) {
+      if ((await fakeKunaCalls(kuna)).some(({ argv }) => argv[0] === command))
+        return;
+      await delay(10);
+    }
+  })();
+  try {
+    await awaitAcknowledgement(
+      acknowledged,
+      operation,
+      `Kuna ${command} child`,
+    );
+  } finally {
+    waiting = false;
+    await Promise.allSettled([acknowledged]);
+  }
 };

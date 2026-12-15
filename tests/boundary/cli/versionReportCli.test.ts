@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { readFile, mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
@@ -52,6 +51,30 @@ cliTest(
       },
     });
     expect(json.stdout).not.toContain(marker);
+
+    for (const timing of [
+      "--timings=true",
+      "--timings=false",
+      "--no-timings",
+    ]) {
+      const timed = await cli.run({
+        arguments: ["--version", "--json", timing],
+        cwd,
+        environment,
+      });
+      expect(timed.exitCode, timed.stderr).toBe(0);
+      expect(versionReportSchema.parse(timed.json)).toEqual(report);
+      expect(timed.stderr).toBe(json.stderr);
+    }
+
+    const jsonl = await cli.run({
+      arguments: ["--version", "--format", "jsonl"],
+      cwd,
+      environment,
+    });
+    expect(jsonl.exitCode, jsonl.stderr).toBe(0);
+    expect(jsonl.stdout.trimEnd().split("\n")).toHaveLength(1);
+    expect(versionReportSchema.parse(JSON.parse(jsonl.stdout))).toEqual(report);
 
     const yaml = await cli.run({
       arguments: ["--version", "--format=yaml"],

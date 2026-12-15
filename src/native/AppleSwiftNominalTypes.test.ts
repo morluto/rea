@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.js";
+import { decodeAppleDispatchMetadata } from "./AppleDispatchMetadata.fixture.js";
 
 const provenance = { path: "/fixture/app", sha256: "a".repeat(64) };
 const BASE = 0x100000000n;
@@ -106,86 +106,52 @@ const declarationsImage = () =>
 
 const hex = (offset: number) => `0x${(BASE + BigInt(offset)).toString(16)}`;
 
+const expectedDeclaration = (
+  kind: string,
+  name: string,
+  accessor_address: string | null,
+) => ({
+  kind,
+  name,
+  qualified_name: name,
+  module: "ReaMod",
+  generic: false,
+  anonymous_context: false,
+  accessor_address,
+  status: "decoded",
+});
+
 /** Projection of `declarationsImage` declarations in record order. */
 const EXPECTED_DECLARATIONS = [
+  expectedDeclaration("struct", "Outer", hex(0x900)),
   {
-    kind: "struct",
-    name: "Outer",
-    qualified_name: "Outer",
-    module: "ReaMod",
-    generic: false,
-    anonymous_context: false,
-    accessor_address: hex(0x900),
-    status: "decoded",
-  },
-  {
-    kind: "enum",
-    name: "Inner",
+    ...expectedDeclaration("enum", "Inner", hex(0x910)),
     qualified_name: "Outer.Inner",
-    module: "ReaMod",
-    generic: false,
-    anonymous_context: false,
-    accessor_address: hex(0x910),
-    status: "decoded",
   },
+  expectedDeclaration("actor", "Act", hex(0x920)),
   {
-    kind: "actor",
-    name: "Act",
-    qualified_name: "Act",
-    module: "ReaMod",
-    generic: false,
-    anonymous_context: false,
-    accessor_address: hex(0x920),
-    status: "decoded",
-  },
-  {
-    kind: "struct",
-    name: "Box",
-    qualified_name: "Box",
-    module: "ReaMod",
+    ...expectedDeclaration("struct", "Box", null),
     generic: true,
-    anonymous_context: false,
-    accessor_address: null,
-    status: "decoded",
   },
   {
-    kind: "class",
-    name: "Hidden",
-    qualified_name: "Hidden",
-    module: "ReaMod",
-    generic: false,
+    ...expectedDeclaration("class", "Hidden", hex(0x930)),
     anonymous_context: true,
-    accessor_address: hex(0x930),
-    status: "decoded",
   },
   {
-    kind: "struct",
-    name: "ExtNested",
+    ...expectedDeclaration("struct", "ExtNested", hex(0x940)),
     qualified_name: null,
-    module: "ReaMod",
-    generic: false,
-    anonymous_context: false,
-    accessor_address: hex(0x940),
     status: "partial",
   },
   {
-    kind: "struct",
-    name: "Orphan",
+    ...expectedDeclaration("struct", "Orphan", hex(0x950)),
     qualified_name: null,
     module: null,
-    generic: false,
-    anonymous_context: false,
-    accessor_address: hex(0x950),
     status: "partial",
   },
   {
-    kind: "struct",
-    name: "LoopA",
+    ...expectedDeclaration("struct", "LoopA", hex(0x960)),
     qualified_name: null,
     module: null,
-    generic: false,
-    anonymous_context: false,
-    accessor_address: hex(0x960),
     status: "partial",
   },
 ];
@@ -478,5 +444,27 @@ describe("Swift nominal type declaration bounds", () => {
         ({ facet }) => facet === "swift_class_vtable_descriptors",
       ),
     ).toMatchObject({ status: "complete" });
+  });
+});
+
+it("uses qualified nominal context for a nested class vtable owner", () => {
+  const bytes = nominalImage((image) => {
+    context(image, MODULE, 0, null, { at: 0x700, value: "ReaMod" });
+    context(image, 0x340, 0x51, MODULE, { at: 0x710, value: "Outer" });
+    context(image, 0x380, 0x80000050, 0x340, { at: 0x720, value: "Inner" });
+    image.u32(0x380 + 28, 1);
+    image.u32(0x380 + 48, 1);
+    image.rel(0x380 + 56, 0x900);
+    return [0x380];
+  });
+  const result = decodeAppleDispatchMetadata(bytes, 100, provenance);
+  expect(result.swift_decls[0]).toMatchObject({
+    name: "Inner",
+    qualified_name: "Outer.Inner",
+    module: "ReaMod",
+  });
+  expect(result.swift_dispatch_slots[0]).toMatchObject({
+    owner: "Outer.Inner",
+    decode: { status: "decoded" },
   });
 });

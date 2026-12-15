@@ -1,5 +1,7 @@
 import { startFakeCdpBrowser, type FakeOptions } from "./fakeCdpBrowser.js";
 import type { FakeCdpCommand } from "./fakeCdpBrowserTypes.js";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const runtimeSourceA = "// 🔥\r\nfunction selected(){ return 'A'; }";
 export const runtimeSourceB = "function untouched(){ return 'B'; }";
@@ -96,7 +98,9 @@ const runtimeResult = (
     case "DOM.querySelector":
       return { nodeId: command.params.selector === "#missing" ? 0 : 2 };
     case "DOM.describeNode":
-      return { node: { backendNodeId: 22 } };
+      return {
+        node: { backendNodeId: 22, nodeType: 1, nodeName: "BUTTON" },
+      };
     case "DOM.resolveNode":
       return { object: { objectId: "selected-node-object" } };
     case "DOMDebugger.getEventListeners":
@@ -162,3 +166,74 @@ const runtimeEvents = (command: FakeCdpCommand, origin: string) => {
     },
   }));
 };
+
+/** Positions Chrome 156 reported for an inline script in a helper frame. */
+export const negativeColumnScript = {
+  scriptId: "helper-inline",
+  executionContextId: 7,
+  startLine: 21,
+  startColumn: -60,
+  endLine: 21,
+  endColumn: -15,
+  scriptLanguage: "JavaScript",
+} as const;
+export const negativeColumnScriptUrl = (origin: string) =>
+  `${origin}/empty.html?cross-origin-isolated=1`;
+
+/**
+ * Replays that script and a listener on its first line. Positions on a
+ * script's first line include its start column, so the listener's is negative.
+ */
+export const startNegativeColumnBrowser = () =>
+  startRuntimeBrowser({
+    commandEvents: (command, origin) =>
+      command.method === "Debugger.enable"
+        ? [
+            {
+              ...(command.sessionId === undefined
+                ? {}
+                : { sessionId: command.sessionId }),
+              method: "Debugger.scriptParsed",
+              params: {
+                ...negativeColumnScript,
+                url: negativeColumnScriptUrl(origin),
+              },
+            },
+          ]
+        : undefined,
+    commandResult: (command) =>
+      command.method === "DOMDebugger.getEventListeners"
+        ? {
+            listeners: [
+              {
+                type: "message",
+                useCapture: false,
+                passive: false,
+                once: false,
+                scriptId: negativeColumnScript.scriptId,
+                lineNumber: 21,
+                columnNumber: -50,
+              },
+            ],
+          }
+        : undefined,
+  });
+
+/** Replay the partial Electron script event observed in both adapter suites. */
+export const partialElectronScriptOptions = (root: string): FakeOptions => ({
+  electronFileUrl: `${pathToFileURL(join(root, "index.html")).href}?next=%2Fsettings#%5Csettings`,
+  commandEvents: ({ method }) =>
+    method === "Debugger.enable"
+      ? [
+          {
+            method: "Debugger.scriptParsed",
+            sessionId: "session-1",
+            params: {
+              scriptId: "partial-script",
+              url: pathToFileURL(join(root, "app.js")).href,
+              executionContextId: 1,
+            },
+          },
+        ]
+      : undefined,
+});

@@ -1,3 +1,4 @@
+import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { goBinarySchema } from "../../src/domain/go/goBinary.js";
 import { rustBinarySchema } from "../../src/domain/rust/rustBinary.js";
 import { expect } from "vitest";
@@ -11,7 +12,7 @@ import { writeFile } from "node:fs/promises";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
-  "preserves classifier-known Hexagon ELF identity through Go and Rust CLI/MCP",
+  "preserves classifier-known Hexagon and Xtensa ELF identity through Go and Rust CLI/MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-elf-machine-identity-");
     const { client, call } = await connectLocalToolsMcp();
@@ -22,6 +23,7 @@ cliTest(
         language === "go" ? "inspect-go-binary" : "inspect-rust-binary";
       for (const item of [
         { machine: 164, architecture: "hexagon", subject: "hexagon" },
+        { machine: 94, architecture: "xtensa", subject: "xtensa" },
         { machine: 62, architecture: "amd64", subject: "x86_64" },
       ]) {
         const bytes =
@@ -51,7 +53,9 @@ cliTest(
             ? goBinarySchema.parse(cliEvidence.normalized_result)
             : rustBinarySchema.parse(cliEvidence.normalized_result);
         expect(cliReport.architecture).toBe(item.architecture);
-        expect(cliEvidence.subject?.architecture).toBe(item.subject);
+        expect(fileIdentity(cliEvidence.subject).architecture).toBe(
+          item.subject,
+        );
 
         const mcpResponse = await call(operation, { path });
         expect(mcpResponse.isError, JSON.stringify(mcpResponse)).not.toBe(true);
@@ -63,7 +67,9 @@ cliTest(
             ? goBinarySchema.parse(mcpEvidence.normalized_result)
             : rustBinarySchema.parse(mcpEvidence.normalized_result);
         expect(mcpReport.architecture).toBe(item.architecture);
-        expect(mcpEvidence.subject?.architecture).toBe(item.subject);
+        expect(fileIdentity(mcpEvidence.subject).architecture).toBe(
+          item.subject,
+        );
       }
 
       const malformed =
@@ -88,5 +94,4 @@ cliTest(
     }
     await client.ping();
   },
-  30000,
 );

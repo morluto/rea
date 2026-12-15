@@ -1,11 +1,13 @@
 import type { JsonValue } from "../jsonValue.js";
 import {
+  ownMember,
   isObject,
   pointerTo,
   type JsonObject,
   type StateEntity,
 } from "./environmentStateRules.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
+import type { ChangeEvidence } from "./environmentStateWriteStamps.js";
 import { isUuid, seededUuid } from "./environmentStateWriteValues.js";
 
 /** The rules whose values the application generates. */
@@ -15,20 +17,10 @@ export const GENERATED: ReadonlySet<FieldRule["rule"]> = new Set([
   "unique",
 ]);
 
-interface GeneratedUpdateEvidence {
-  readonly before: JsonObject;
-  readonly after: JsonObject;
-  readonly call: { readonly body: JsonObject };
-  readonly others: readonly JsonObject[];
-}
-
 /** An independently generated UUID: not sent, held by another entity, or linked to another output field. */
-export const freshUuid = (
-  evidence: GeneratedUpdateEvidence,
-  field: string,
-): boolean => {
-  const before = evidence.before[field];
-  const after = evidence.after[field];
+export const freshUuid = (evidence: ChangeEvidence, field: string): boolean => {
+  const before = ownMember(evidence.before, field);
+  const after = ownMember(evidence.after, field);
   if (!isUuid(before) || !isUuid(after)) return false;
   const fresh = after.toLowerCase();
   // Scalar generation and nested renewal have separate owners. A shared output UUID
@@ -97,7 +89,11 @@ const pairUuids = (before: JsonValue, after: JsonValue): Paired | undefined => {
       if (keys.length !== Object.keys(now).length) return undefined;
       for (const key of keys) {
         if (!Object.hasOwn(now, key)) return undefined;
-        pending.push([was[key]!, now[key]!, childPointer(pointer, key)]);
+        pending.push([
+          ownMember(was, key)!,
+          now[key]!,
+          childPointer(pointer, key),
+        ]);
       }
     } else if (was !== now) return undefined;
   }
@@ -146,7 +142,7 @@ export const renewedRule = (
   others: readonly JsonObject[],
 ): FieldRule | undefined => {
   const renewal = renewedUuids(change.before, change.after);
-  const held = uuidsIn(others.map((other) => other[field] ?? null));
+  const held = uuidsIn(others.map((other) => ownMember(other, field) ?? null));
   return renewal !== undefined &&
     [...renewal.uuids.values()].every((uuid) => !held.has(uuid.toLowerCase()))
     ? { field, rule: "renewed", pointers: renewal.pointers }
@@ -156,7 +152,7 @@ export const renewedRule = (
 /** Renewals whose identities are not fresh or whose links the shared nested generator cannot reproduce. */
 export const unexplainedRenewals = (
   rules: readonly FieldRule[],
-  evidence: GeneratedUpdateEvidence,
+  evidence: ChangeEvidence,
 ): string[] => {
   const { before, after, call, others } = evidence;
   const generated = new Set(
@@ -178,7 +174,10 @@ export const unexplainedRenewals = (
   const fields = new Set<string>();
   for (const rule of rules) {
     if (rule.rule !== "renewed") continue;
-    const renewal = renewedUuids(before[rule.field]!, after[rule.field]!);
+    const renewal = renewedUuids(
+      ownMember(before, rule.field)!,
+      ownMember(after, rule.field)!,
+    );
     for (const [was, now] of renewal?.uuids ?? []) {
       if (
         held.has(now) ||

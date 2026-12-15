@@ -20,17 +20,77 @@ requires an absolute filesystem path and preserves that exact selection:
 }
 ```
 
+## Selected code objects
+
+Complete output remains the default. To read selected code objects from a large
+report, request MCP `detail: "summary"`. The summary contains artifact/header
+identity, source coverage and a limitation count; its
+`normalized_result.parent_evidence_id` identifies the complete retained report.
+Use that parent ID with `inspect_analysis_view` and:
+
+```json
+{
+  "kind": "python-pyc",
+  "collection": "code_objects",
+  "names": ["parse_args", "parse_known_args"],
+  "fields": [
+    "name",
+    "qualname",
+    "filename",
+    "firstlineno",
+    "bytecode",
+    "nested_code"
+  ],
+  "offset": 0,
+  "limit": 64
+}
+```
+
+This is the request's `view` field. To receive these selected facts in the first
+call, include the same `view` directly in `inspect_python_pyc` alongside
+`detail: "summary"`. Later pages use the returned parent ID with
+`inspect_analysis_view`. `view` requires summary delivery; complete delivery
+rejects a view instead of ignoring it. `names` matches retained display strings and
+returns every same-name object. `indices` selects original `code_objects`
+indexes; combining names and indices intersects those selectors. Omitted
+selectors include all rows, while `[]` selects none. Each row always includes
+`source_index`, scoped to its parent Evidence; `fields: []` returns only that
+index. Filtering preserves source order, and paging counts matching rows.
+The view's `pyc.coverage` preserves source coverage independently of page
+coverage. Views preserve `nested_code` indexes and their code-constant semantics.
+
+CLI summary delivery requires a durable destination for the complete Evidence:
+
+```bash
+rea inspect-python-pyc module.pyc --detail summary --evidence_output module.evidence.json --json
+```
+
+Add `--view '{"kind":"python-pyc","collection":"code_objects","names":["parse_args"],"fields":["name","bytecode"]}'`
+to select facts in that initial CLI call.
+
+The output's `summary` is derived Evidence. Pass its parent ID and the saved
+bundle to `inspect-analysis-view --evidence-bundle module.evidence.json` for
+offline queries. MCP views read retained Evidence, and offline views read the
+bundle; neither requires the original pyc to remain present. Parse budgets and
+complete-source retention still apply to summary delivery.
+
 ## Observations
 
 The inline Evidence result contains the artifact path, SHA-256, and byte length.
 `header` contains:
 
 - `magic`, the 16-bit little-endian field;
-- `python_version` and `code_layout`, mapped from the pinned CPython 3.7–3.13
-  table (`py37`, `py38`, or `py311`); 3.11 alpha magics before 3494 used
-  other code layouts and are unsupported. The 3.7.0a1/a2 magics 3390/3391
-  used 12-byte headers and are outside this reader's supported format;
-- `flags`, `hash_based`, and `check_source` from PEP 552;
+- `python_version` and `code_layout`, mapped from the pinned CPython marshal
+  table (`py37`, `py38`, or `py311`): 3.7–3.13, plus the 3.14 magic 3627 and
+  the 3.15 magic 3666, each checked against a real interpreter (CPython 3.14.6
+  and 3.15.0b3). Other 3.14 and 3.15 pre-release magics are not pinned and are
+  unsupported. 3.11 alpha
+  magics before 3494 used other code layouts and are unsupported. The
+  3.7.0a1/a2 magics 3390/3391 used 12-byte headers and are outside this
+  reader's supported format;
+- `flags`, `hash_based`, and the stored `check_source` bit from PEP 552.
+  `check_source` applies only to hash-based pycs. A timestamp-based header
+  with that bit set retains it and includes a limitation explaining its scope;
 - `source_hash_hex` for hash-based pycs, or `source_mtime` and `source_size`
   for timestamp pycs.
 
@@ -48,6 +108,12 @@ Each object reports name, optional qualname,
 filename, the signed 32-bit `co_firstlineno` value, argument counts, flags,
 names, locals (or `localsplusnames` on 3.11+), const
 summaries, and bytecode length plus SHA-256.
+
+CPython 3.14 marshals folded slice subscripts such as `a[1:10:2]` as slice
+constants. They are summarized as `slice`, walked for nested code like other
+containers, and compare as CPython slices do: through their start, stop, and
+step, never equal to a tuple. A slice tag in a pyc older than magic 3608 is
+malformed, as it is for CPython.
 
 Code-object equality used by sets and dictionaries follows the selected CPython format:
 3.7–3.10 derive `CO_NOFREE` from the free/cell tables for equality, while
@@ -71,7 +137,9 @@ Bytecode is not decompiled. Const strings may be truncated in the summary while
 the marshal walk still consumed the original bytes; a string summary's `bytes`
 is that marshal length. Integer consts report `bits`; their decimal `value` is
 `null` above 256 bits. Non-finite float and complex parts use CPython's `inf`,
-`-inf`, and `nan` spellings. Dictionary and set lengths follow CPython:
+`-inf`, and `nan` spellings; negative zero uses `"-0.0"` so JSON preserves its
+sign. String previews preserve source lone surrogates but never split a valid
+surrogate pair at the preview boundary. Dictionary and set lengths follow CPython:
 unhashable keys and members fail the walk, equal set members count once, equal
 dictionary keys keep the first key object and replace only its value, code
 objects are valid keys and members only when all of their consts are hashable,
@@ -81,7 +149,17 @@ and a null dictionary value ends the dict without that entry.
 
 The selected file is limited to 16 MiB by default (64 MiB maximum). Marshal
 object count, nesting depth, and per-string size are bounded; exceeding a
-budget fails without partial success. Argument counts, positional-only counts,
+budget fails without partial success. Parser refusals name the exhausted
+allowance and its effective bound in `details.reported_limits.boundary` and
+`details.reported_limits.maximum`. A derived budget reports its own name and
+maximum. For example, `nested_code_steps` reports the product of
+`max_objects` and `max_depth`, and recovery names both caller controls.
+
+Decode-limit failures are deterministic:
+the recovery action names the selected field and CLI option, its effective
+value, and its accepted maximum. Raise that field on the next call when the
+maximum permits it; waiting for another analysis or increasing host memory does
+not raise these controls. Argument counts, positional-only counts,
 keyword-only counts, and local counts must be non-negative. `co_stacksize` and
 `co_flags` are retained as signed 32-bit source fields when the selected CPython
 constructor accepted them. CPython 3.7 and 3.8 alpha constructors through
@@ -120,9 +198,11 @@ name-table entry (`co_names`, varnames, freevars, cellvars, and
 Copied constant tables and each reported nested code relationship count
 against that same object budget. Integer digits and expanded
 set or dictionary keys, including a shared tuple repeated at each level, count
-against the string budget. Magics outside the pinned 3.7–3.13 table,
-truncated headers, trailing marshal bytes, and a non-code top-level object are
-typed failures.
+against the string budget. Magics outside the pinned identity table, truncated
+headers, trailing marshal bytes, and a non-code top-level object are typed
+failures. A recognized magic with no pinned marshal code layout is a typed
+unsupported failure too: the header is qualified from its packed 16-byte
+fields, but no code object is reported and the result is never partial success.
 
 A decoded header does not prove the matching `.py` is present. `python_version`
 is the magic table, not a running interpreter. This workflow does not recover

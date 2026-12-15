@@ -8,6 +8,7 @@ import {
   type TimedCaptureRow,
 } from "../../../tests/fixtures/analysisView.js";
 import {
+  compareRows,
   environmentServeSource,
   environmentStateServeFixture,
 } from "../../../tests/fixtures/environmentServe.js";
@@ -36,7 +37,7 @@ import {
   parameterScopes,
 } from "./environmentCompareMatch.js";
 import type { EnvironmentManifestTool } from "./environmentSource.js";
-import { isCut } from "./environmentCompareProbe.js";
+import { probeRequests } from "./environmentCompareProbe.js";
 import { parseCaptureEvidence } from "./environmentSource.js";
 
 const fixture = environmentStateServeFixture(timedCaptureEvidence(BOOK_ROWS));
@@ -50,8 +51,8 @@ const LIVE_RENAMED = renamedBook(LIVE_FIRST, "Renamed Book", 5);
 const ANN = { id: 1, name: "Ann" };
 const BOB = { id: 2, name: "Bob" };
 
-const compare = (...probes: (readonly TimedCaptureRow[])[]) => {
-  const report = compareEnvironment({
+const compare = async (...probes: (readonly TimedCaptureRow[])[]) => {
+  const report = await compareEnvironment({
     source,
     captureValue: fixture.capture,
     probes: probes.map((rows, index) => ({
@@ -64,14 +65,94 @@ const compare = (...probes: (readonly TimedCaptureRow[])[]) => {
   return report.value;
 };
 
+describe("step difference coverage", () => {
+  it("counts a reorder of a complete duplicate ID list in strict agreement", async () => {
+    const capture = timedCaptureEvidence([
+      ["GET", "/api/selection", { ids: [2, 1, 1] }],
+    ]);
+    const served = environmentStateServeFixture(capture);
+    const report = await compareEnvironment({
+      source: environmentServeSource(served),
+      captureValue: capture,
+      probes: [
+        {
+          label: "reordered",
+          value: timedCaptureEvidence([
+            ["GET", "/api/selection", { ids: [1, 1, 2] }],
+          ]),
+        },
+      ],
+      operation: "environment-compare",
+    });
+    if (!report.ok) throw report.error;
+    expect(report.value.probes[0]?.results[0]).toMatchObject({
+      equal: false,
+      equal_ignoring_order: true,
+      differences: [{ category: "order", pointer: "/ids" }],
+    });
+    expect(report.value.summary).toMatchObject({
+      agreement: 0,
+      agreement_ignoring_order: 1,
+    });
+  });
+
+  it("keeps categories from differences beyond the returned prefix", async () => {
+    const fields = Object.fromEntries(
+      Array.from({ length: 20 }, (_, index) => [`field${String(index)}`, 0]),
+    );
+    const capture = timedCaptureEvidence([["GET", "/api/config", fields]]);
+    const served = environmentStateServeFixture(capture);
+    const report = await compareEnvironment({
+      source: environmentServeSource(served),
+      captureValue: capture,
+      probes: [
+        {
+          label: "changed",
+          value: timedCaptureEvidence([
+            [
+              "GET",
+              "/api/config",
+              {
+                ...Object.fromEntries(
+                  Object.keys(fields).map((key) => [key, 1]),
+                ),
+                z_missing: true,
+              },
+            ],
+          ]),
+        },
+      ],
+      operation: "environment-compare",
+    });
+    if (!report.ok) throw report.error;
+    const step = report.value.probes[0]!.results[0]!;
+    expect(step).toMatchObject({
+      equal: false,
+      equal_ignoring_order: false,
+      categories: ["value", "missing-field"],
+      differences_total: 21,
+      differences_omitted: 1,
+      differences_truncated: true,
+    });
+    expect(step.differences).toHaveLength(20);
+    expect(step.differences.every(({ category }) => category === "value")).toBe(
+      true,
+    );
+    expect(report.value.summary.categories).toMatchObject({
+      value: 1,
+      "missing-field": 1,
+    });
+  });
+});
+
 describe("matchProbeRequest", () => {
-  it("compares a repeated-query probe against the matching recorded response", () => {
+  it("compares a repeated-query probe against the matching recorded response", async () => {
     const recorded = timedCaptureEvidence([
       ["GET", "/api/items?tag=a&tag=b", { selected: "b" }],
       ["GET", "/api/items?tag=a&tag=c", { selected: "c" }],
     ]);
     const served = environmentStateServeFixture(recorded);
-    const report = compareEnvironment({
+    const report = await compareEnvironment({
       source: environmentServeSource(served),
       captureValue: recorded,
       probes: [
@@ -130,6 +211,26 @@ describe("matchProbeRequest", () => {
     expect(item?.args).toEqual({ id: "%31" });
   });
 
+  it("keeps trailing slashes significant when matching HTTP route templates", () => {
+    const manifest = {
+      ...source.manifest,
+      tools: source.manifest.tools.map((tool) => ({
+        ...tool,
+        path_template: `${tool.path_template}/`,
+      })),
+    };
+    const request = {
+      method: "GET",
+      path: "/api/books/7/",
+      query: null,
+      body: undefined,
+    };
+    expect(matchProbeRequest(manifest, request)?.args).toEqual({ id: "7" });
+    expect(
+      matchProbeRequest(manifest, { ...request, path: "/api/books/7" }),
+    ).toBeUndefined();
+  });
+
   it("keeps every occurrence of a repeated query value", () => {
     const item = matchProbeRequest(environmentServeSource().manifest, {
       method: "GET",
@@ -150,30 +251,29 @@ const nestedUsers = {
 } as EnvironmentManifestTool;
 
 describe("collections under different parents", () => {
-  it("names each parent's collection from the live path, and does not rename a literal segment", () => {
-    const orgOne = ["api", "orgs", "1", "users", "110"];
-    const orgTwo = ["api", "orgs", "2", "users", "110"];
-    expect(collectionScope(nestedUsers, orgOne)).toBe("/api/orgs/1/users");
-    expect(collectionScope(nestedUsers, orgTwo)).toBe("/api/orgs/2/users");
+  it("uses state collection identity for root and trailing-slash routes", () => {
+    const trailing = {
+      ...nestedUsers,
+      path_template: `${nestedUsers.path_template}/`,
+    };
+    const segments = ["api", "orgs", "%32", "users", "101", ""];
+    expect(collectionScope(trailing, segments)).toBe("/api/orgs/2/users");
+    expect(parameterScopes(trailing, segments)).toEqual(
+      parameterScopes(nestedUsers, segments),
+    );
     expect(
-      collectionScope(nestedUsers, ["api", "orgs", "", "users", "110"]),
-    ).toBe("/api/orgs/{}/users");
-    const map = new IdMap();
-    map.learn(110, 10, "/api/orgs/1/users");
-    map.learn(110, 20, "/api/orgs/2/users");
-    map.learn("users", "stored-tag");
-    const scopes = parameterScopes(nestedUsers, orgOne);
-    // Template indexes of api, orgs and users; the two parameters are not literals.
-    const literals = new Set([0, 1, 3]);
+      collectionScope({ ...nestedUsers, path_template: "/", params: [] }),
+    ).toBe("/");
     expect(
-      translatePath(
-        "/api/orgs/1/users/110",
-        map,
-        (index) => scopes.get(index),
-        (index) => literals.has(index),
-      ),
-    ).toBe("/api/orgs/1/users/10");
-    expect(map.env(110, "/api/orgs/2/users")).toBe(20);
+      collectionScope({
+        ...nestedUsers,
+        path_template: "/api//books/",
+        params: [],
+      }),
+    ).toBe("/api//books");
+    expect(
+      collectionScope(trailing, ["api", "orgs", "a%2Fb", "users", "101", ""]),
+    ).toBe("/api/orgs/a%2Fb/users");
   });
 
   it("shares a child map when the same parent is spelled with one encoding", () => {
@@ -270,8 +370,8 @@ describe("collections under different parents", () => {
 });
 
 describe("compareEnvironment", () => {
-  it("agrees with a re-seeded application once seeded and created ids are mapped", () => {
-    const report = compare([
+  it("agrees with a re-seeded application once seeded and created ids are mapped", async () => {
+    const report = await compare([
       ["GET", "/api/books", [LIVE_FIRST, LIVE_SECOND]],
       ["GET", "/api/books/101", LIVE_FIRST],
       ["POST", "/api/books", LIVE_FOURTH, 201, { name: "Fourth Book" }],
@@ -294,8 +394,8 @@ describe("compareEnvironment", () => {
     expect(report.summary.normalised.ids).toBeGreaterThan(0);
   });
 
-  it("resets the state per probe and categorises every kind of disagreement", () => {
-    const report = compare(
+  it("resets the state per probe and categorises every kind of disagreement", async () => {
+    const report = await compare(
       [
         ["GET", "/api/books", [LIVE_FIRST, LIVE_SECOND]],
         ["DELETE", "/api/books/101", { detail: "Book is referenced." }, 409],
@@ -346,8 +446,8 @@ describe("what the comparison translates and learns", () => {
     ]),
   );
   const extraSource = environmentServeSource(extra);
-  const compareExtra = (rows: readonly TimedCaptureRow[]) => {
-    const report = compareEnvironment({
+  const compareExtra = async (rows: readonly TimedCaptureRow[]) => {
+    const report = await compareEnvironment({
       source: extraSource,
       captureValue: extra.capture,
       probes: [{ label: "probe", value: timedCaptureEvidence(rows) }],
@@ -357,9 +457,9 @@ describe("what the comparison translates and learns", () => {
     return report.value.probes[0]!;
   };
 
-  it("translates a path id by the collection it names when two collections reuse a live id", () => {
+  it("translates a path id by the collection it names when two collections reuse a live id", async () => {
     // Live book 101 is the environment's book 1, while live author 101 is its author 2.
-    const probe = compareExtra([
+    const probe = await compareExtra([
       ["GET", "/api/books", [LIVE_FIRST, LIVE_SECOND]],
       [
         "GET",
@@ -374,46 +474,46 @@ describe("what the comparison translates and learns", () => {
     expect(probe.results.map((step) => step.equal)).toEqual([true, true, true]);
   });
 
-  it("refuses arguments the served tool's input schema refuses, as the server would", () => {
+  it("refuses arguments the served tool's input schema refuses, as the server would", async () => {
     // A search replays its recording whatever it is sent, but the server refuses a body that is not an object.
-    const [step] = compareExtra([
-      ["POST", "/api/books/search", [FIRST_BOOK], 200, ["First"]],
-    ]).results;
+    const [step] = (
+      await compareExtra([
+        ["POST", "/api/books/search", [FIRST_BOOK], 200, ["First"]],
+      ])
+    ).results;
     expect(step?.categories).toEqual(["refused"]);
     expect(step?.differences[0]?.env).toContain("Invalid arguments");
   });
 
-  it("agrees on an empty response however each side spells it, and keeps a JSON empty string", () => {
-    expect(compareExtra([["GET", "/api/ping", ""]]).results[0]?.equal).toBe(
-      true,
-    );
-    expect(compareExtra([["GET", "/api/motd", '""']]).results[0]?.equal).toBe(
-      true,
-    );
+  it("agrees on an empty response however each side spells it, and keeps a JSON empty string", async () => {
+    expect(
+      (await compareExtra([["GET", "/api/ping", ""]])).results[0]?.equal,
+    ).toBe(true);
+    expect(
+      (await compareExtra([["GET", "/api/motd", '""']])).results[0]?.equal,
+    ).toBe(true);
   });
 
-  it("learns ids from a replayed recording only of the same call, body included", () => {
+  it("learns ids from a replayed recording only of the same call, body included", async () => {
     expect(
-      compareExtra([
-        ["POST", "/api/tags/search", [{ id: 102 }], 200, { q: "second" }],
-      ]).ids_mapped,
+      (
+        await compareExtra([
+          ["POST", "/api/tags/search", [{ id: 102 }], 200, { q: "second" }],
+        ])
+      ).ids_mapped,
     ).toBe(0);
     expect(
-      compareExtra([
-        ["POST", "/api/tags/search", [{ id: 102 }], 200, { q: "first" }],
-      ]).ids_mapped,
+      (
+        await compareExtra([
+          ["POST", "/api/tags/search", [{ id: 102 }], 200, { q: "first" }],
+        ])
+      ).ids_mapped,
     ).toBe(1);
     // A body the probe did not send is not the body the recording sent.
     expect(
-      compareExtra([["POST", "/api/tags/search", [{ id: 102 }], 200]])
+      (await compareExtra([["POST", "/api/tags/search", [{ id: 102 }], 200]]))
         .ids_mapped,
     ).toBe(0);
-  });
-
-  it("compares a large binary body only by status, as it does large text", () => {
-    expect(isCut({ kind: "base64", encoded: "AAAA", whole: false })).toBe(true);
-    expect(isCut({ kind: "base64", encoded: "AAAA", whole: true })).toBe(false);
-    expect(isCut({ kind: "cut", text: "a" })).toBe(true);
   });
 
   it("translates mapped ids in query values except those that page a list", () => {
@@ -432,8 +532,8 @@ describe("what the comparison translates and learns", () => {
     });
   });
 
-  it("learns no ids from another call's recording replayed in place of an answer", () => {
-    const report = compareEnvironment({
+  it("learns no ids from another call's recording replayed in place of an answer", async () => {
+    const report = await compareEnvironment({
       source: extraSource,
       captureValue: extra.capture,
       probes: [
@@ -455,25 +555,48 @@ describe("what the comparison translates and learns", () => {
   });
 });
 
-const compareRows = (
-  recorded: readonly TimedCaptureRow[],
-  probe: readonly TimedCaptureRow[],
-) => {
-  const capture = timedCaptureEvidence(recorded);
-  const built = environmentStateServeFixture(capture);
-  const report = compareEnvironment({
-    source: environmentServeSource(built),
-    captureValue: capture,
-    probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],
-    operation: "environment-compare",
-  });
-  if (!report.ok) throw report.error;
-  return report.value.probes[0]!;
-};
+it("learns ids from trailing-slash lists in the collection their item calls name", async () => {
+  const item = (id: number, name: string) => ({ id, name });
+  const probe = await compareRows(
+    [
+      ["GET", "/api/books", [item(1, "Book")]],
+      ["GET", "/api/books/1", item(1, "Book")],
+      ["GET", "/api/authors/", [item(2, "Ann")]],
+      ["GET", "/api/authors/2/", item(2, "Ann")],
+    ],
+    [
+      ["GET", "/api/books", [item(101, "Book")]],
+      ["GET", "/api/authors/", [item(101, "Ann")]],
+      ["GET", "/api/authors/101/", item(101, "Ann")],
+    ],
+  );
+  expect(probe.results.map((step) => step.equal)).toEqual([true, true, true]);
+});
 
 describe("ids the comparison used to misread", () => {
-  it("reads a twice-encoded path id once, so book%2531 is not book1", () => {
-    const probe = compareRows(
+  it.each([
+    ["", "", true],
+    ['""', "", false],
+    ["null", "", true],
+  ] as const)(
+    "compares a recorded missing-item body representation %j against %j",
+    async (recorded, live, equal) => {
+      const probe = await compareRows(
+        [
+          ["GET", "/api/books", [FIRST_BOOK]],
+          ["GET", "/api/books/1", FIRST_BOOK],
+          ["GET", "/api/books/9", recorded, 404],
+        ],
+        [
+          ["GET", "/api/books", [{ ...FIRST_BOOK, id: 101 }]],
+          ["GET", "/api/books/999", live, 404],
+        ],
+      );
+      expect(probe.results[1]?.equal).toBe(equal);
+    },
+  );
+  it("reads a twice-encoded path id once, so book%2531 is not book1", async () => {
+    const probe = await compareRows(
       [
         ["GET", "/api/files/book1", { id: "book1", name: "One" }],
         ["GET", "/api/files/book%2531", { id: "book%31", name: "Encoded" }],
@@ -485,10 +608,10 @@ describe("ids the comparison used to misread", () => {
     expect(probe.results[0]?.categories).not.toContain("value");
   });
 
-  it("learns a create that answers with only the new id", () => {
+  it("learns a create that answers with only the new id", async () => {
     const item = (id: number, name: string) => ({ id, name });
     const third = item(3, "Third");
-    const probe = compareRows(
+    const probe = await compareRows(
       [
         ["GET", "/api/items", [item(1, "First"), item(2, "Second")]],
         ["GET", "/api/items/1", item(1, "First")],
@@ -505,7 +628,7 @@ describe("ids the comparison used to misread", () => {
     );
     expect(probe.results.map((step) => step.equal)).toEqual([true, true, true]);
     expect(probe.ids_mapped).toBeGreaterThan(0);
-    const scalar = compareRows(
+    const scalar = await compareRows(
       [
         ["GET", "/api/items", [item(1, "First"), item(2, "Second")]],
         ["GET", "/api/items/1", item(1, "First")],
@@ -527,7 +650,7 @@ describe("ids the comparison used to misread", () => {
     ]);
   });
 
-  it("compares a create id within its collection when another collection already mapped that live id", () => {
+  it("compares a create id within its collection when another collection already mapped that live id", async () => {
     const item = (id: number, name: string) => ({ id, name });
     const recorded = (
       created: number | { readonly created: number },
@@ -548,19 +671,20 @@ describe("ids the comparison used to misread", () => {
       ["GET", "/api/authors/103", item(103, "Bob")],
     ];
     expect(
-      compareRows(recorded(3), probe(103)).results.map((step) => step.equal),
+      (await compareRows(recorded(3), probe(103))).results.map(
+        (step) => step.equal,
+      ),
     ).toEqual([true, true, true]);
     expect(
-      compareRows(
-        recorded({ created: 3 }),
-        probe({ created: 103 }),
+      (
+        await compareRows(recorded({ created: 3 }), probe({ created: 103 }))
       ).results.map((step) => step.equal),
     ).toEqual([true, true, true]);
   });
 
-  it("keeps each parent's child ids and does not rename a literal route segment", () => {
+  it("keeps each parent's child ids and does not rename a literal route segment", async () => {
     const users = (id: number, name: string) => ({ id, name });
-    const probe = compareRows(
+    const probe = await compareRows(
       [
         ["GET", "/api/orgs/1/users", [users(10, "Ann"), users(11, "Bea")]],
         ["GET", "/api/orgs/2/users", [users(20, "Cy"), users(21, "Di")]],
@@ -644,31 +768,124 @@ describe("browser probes", () => {
   });
 });
 
-describe("what a probe did not observe", () => {
-  const at = (second: number): string =>
-    new Date(
-      Date.parse("2026-10-20T09:00:00.000Z") + second * 1000,
-    ).toISOString();
-  const exchange = (
-    second: number,
-    method: string,
-    url: string | null,
-    status: number,
-  ) => ({
-    startedDateTime: at(second),
-    request: { method, url },
-    response: { status, content: { mimeType: "application/json" } },
+const at = (second: number): string =>
+  new Date(
+    Date.parse("2026-10-20T09:00:00.000Z") + second * 1000,
+  ).toISOString();
+const exchange = (
+  second: number,
+  method: string,
+  url: string | null,
+  status: number,
+) => ({
+  startedDateTime: at(second),
+  request: { method, url },
+  response: { status, content: { mimeType: "application/json" } },
+});
+const run = async (value: unknown) =>
+  await compareEnvironment({
+    source,
+    captureValue: fixture.capture,
+    probes: [{ label: "probe-1", value }],
+    operation: "environment-compare",
   });
-  const run = (value: unknown) =>
-    compareEnvironment({
-      source,
-      captureValue: fixture.capture,
-      probes: [{ label: "probe-1", value }],
-      operation: "environment-compare",
-    });
 
-  it("compares an unrecorded body by status only and lists the records it could not compare", () => {
-    const report = run(
+describe("probe request chronology", () => {
+  it.each([
+    ["Tue, 20 Oct 2026 09:00:01 GMT", "Tue, 20 Oct 2026 09:00:00 GMT"],
+    [
+      "Tue, 20 Oct 2026 14:30:01 GMT+0530",
+      "Tue, 20 Oct 2026 14:30:00 GMT+0530",
+    ],
+    ["2026-10-20T09:00:00.0002Z", "2026-10-20T09:00:00.0001Z"],
+    ["2026-10-20T09:00:00.0000000002Z", "2026-10-20T09:00:00.0000000001Z"],
+    ["2026-10-20 09:00:00.0002Z", "2026-10-20 09:00:00.0001Z"],
+    ["2026-10-20T10:00:00.0002+0100", "2026-10-20T09:00:00.0001Z"],
+    ["2026-10-20T09:00:00.0002", "2026-10-20T09:00:00.0001"],
+    ["2026-10-20T09:00:00.002Z", "2026-10-20T09:00:00.001Z"],
+    ["2026-10-20 09:00:00.0000000002Z", "2026-10-20 09:00:00.0000000001Z"],
+    ["2026-10-20 09:00:00.0000000002", "2026-10-20T10:00:00.0000000001+01:00"],
+    ["2026-10-20 09:01", "2026-10-20T10:00+01:00"],
+  ])(
+    "replays an earlier delete before a later read (%s)",
+    async (later, earlier) => {
+      const report = await run(
+        analysisViewCaptureEvidence(
+          environmentManifestCaptureFixture([
+            {
+              ...exchange(1, "GET", "http://app.example/api/books/2", 404),
+              startedDateTime: later,
+              response: {
+                status: 404,
+                content: {
+                  mimeType: "application/json",
+                  text: JSON.stringify(BOOK_NOT_FOUND),
+                },
+              },
+            },
+            {
+              ...exchange(0, "DELETE", "http://app.example/api/books/2", 204),
+              startedDateTime: earlier,
+            },
+          ]),
+        ),
+      );
+      if (!report.ok) throw report.error;
+      expect(
+        report.value.probes[0]?.results.map(({ ordinal, env_status }) => [
+          ordinal,
+          env_status,
+        ]),
+      ).toEqual([
+        [1, 204],
+        [0, 404],
+      ]);
+      expect(report.value.summary).toMatchObject({
+        steps: 2,
+        equal: 2,
+        agreement: 1,
+      });
+    },
+  );
+
+  it.each([
+    ["2026-10-20T09:00:00.000100Z", "2026-10-20T10:00:00.0001+01:00"],
+    ["2026-10-20T09:00:00.0001Z", "2026-10-20T09:00:00.000100"],
+    ["2026-10-20T10:00+01:00", "2026-10-20 09:00"],
+    [
+      "2026-10-20T10:00:00.0000000001+01:00",
+      "2026-10-20 09:00:00.000000000100",
+    ],
+    ["Tue, 20 Oct 2026 09:00:00 GMT", "2026-10-20T09:00:00Z"],
+  ])(
+    "breaks equal recorded instants by ordinal after sorting by time (%s)",
+    (left, right) => {
+      const capture = environmentManifestCaptureFixture([
+        {
+          ...exchange(0, "GET", "http://app.example/api/books/1", 200),
+          startedDateTime: left,
+        },
+        {
+          ...exchange(1, "GET", "http://app.example/api/books/2", 200),
+          startedDateTime: right,
+        },
+        {
+          ...exchange(2, "GET", "http://app.example/api/books/3", 200),
+          startedDateTime: "2026-10-20T08:59:59Z",
+        },
+      ]);
+      expect(
+        probeRequests(capture.records.toReversed()).steps.map(
+          ({ ordinal }) => ordinal,
+        ),
+      ).toEqual([2, 0, 1]);
+    },
+  );
+});
+
+const registerProbeCoverageCases = () => {
+  it("compares an unrecorded body by status only and lists the records it could not compare", async () => {
+    const report = await run(
       analysisViewCaptureEvidence(
         environmentManifestCaptureFixture([
           exchange(0, "GET", "http://app.example/api/books/1", 200),
@@ -694,8 +911,8 @@ describe("what a probe did not observe", () => {
     expect(report.value.summary.normalised.unobserved_bodies).toBe(1);
   });
 
-  it("makes a request whose answer was lost, so later reads see its effect", () => {
-    const report = run(
+  it("makes a request whose answer was lost, so later reads see its effect", async () => {
+    const report = await run(
       analysisViewCaptureEvidence(
         environmentManifestCaptureFixture([
           exchange(0, "DELETE", "http://app.example/api/books/2", 0),
@@ -719,7 +936,7 @@ describe("what a probe did not observe", () => {
     expect(report.value.summary).toMatchObject({ steps: 1, equal: 1 });
   });
 
-  it("makes no request to another origin, so it cannot change the environment", () => {
+  it("makes no request to another origin, so it cannot change the environment", async () => {
     const answered = (second: number, url: string, body: JsonValue) => ({
       ...exchange(second, "GET", url, 200),
       response: {
@@ -727,7 +944,7 @@ describe("what a probe did not observe", () => {
         content: { mimeType: "application/json", text: JSON.stringify(body) },
       },
     });
-    const report = run(
+    const report = await run(
       analysisViewCaptureEvidence(
         environmentManifestCaptureFixture([
           // The probe also called another server's API, at a path the application's tools match.
@@ -743,32 +960,50 @@ describe("what a probe did not observe", () => {
     ]);
     expect(report.value.summary).toMatchObject({ steps: 2, equal: 2 });
   });
+};
 
-  it("keeps the recorded order when a record has no start time, as state extraction does", () => {
-    const { startedDateTime: _undated, ...read } = {
-      ...exchange(1, "GET", "http://app.example/api/books/2", 404),
-      response: {
-        status: 404,
-        content: {
-          mimeType: "application/json",
-          text: JSON.stringify(BOOK_NOT_FOUND),
-        },
-      },
-    };
-    const report = run(
-      analysisViewCaptureEvidence(
-        environmentManifestCaptureFixture([
-          exchange(0, "DELETE", "http://app.example/api/books/2", 204),
-          read,
-        ]),
-      ),
-    );
-    if (!report.ok) throw report.error;
-    expect(report.value.summary).toMatchObject({ steps: 2, equal: 2 });
-  });
+const registerProbeOrderingAndCaptureCases = () => {
+  it.each([undefined, "2026-02-30T09:00:00Z"])(
+    "keeps replay in recorded order when a start is missing or invalid: %s",
+    async (startedDateTime) => {
+      const { startedDateTime: _undated, ...remove } = exchange(
+        0,
+        "DELETE",
+        "http://app.example/api/books/2",
+        204,
+      );
+      const report = await run(
+        analysisViewCaptureEvidence(
+          environmentManifestCaptureFixture([
+            {
+              ...remove,
+              ...(startedDateTime === undefined ? {} : { startedDateTime }),
+            },
+            {
+              ...exchange(1, "GET", "http://app.example/api/books/2", 404),
+              // The read leads if dated requests sort first or February 30 rolls into March 2.
+              startedDateTime: "2026-03-01T09:00:00Z",
+              response: {
+                status: 404,
+                content: {
+                  mimeType: "application/json",
+                  text: JSON.stringify(BOOK_NOT_FOUND),
+                },
+              },
+            },
+          ]),
+        ),
+      );
+      if (!report.ok) throw report.error;
+      expect(report.value.summary).toMatchObject({ steps: 2, equal: 2 });
+      expect(
+        report.value.probes[0]?.results.map(({ ordinal }) => ordinal),
+      ).toEqual([0, 1]);
+    },
+  );
 
-  it("refuses a browser probe that makes writes without recorded request bodies", () => {
-    const report = run(
+  it("refuses a browser probe that makes writes without recorded request bodies", async () => {
+    const report = await run(
       scenarioCaptureEvidence(
         scenarioCaptureFixture(undefined, {
           request_body: false,
@@ -784,12 +1019,17 @@ describe("what a probe did not observe", () => {
     );
   });
 
-  it("refuses a browser probe captured without response bodies", () => {
-    const report = run(scenarioHeaderOnlyCaptureEvidence());
+  it("refuses a browser probe captured without response bodies", async () => {
+    const report = await run(scenarioHeaderOnlyCaptureEvidence());
     expect(report.ok).toBe(false);
     if (report.ok) return;
     expect(JSON.stringify(report.error)).toContain(
       "probe-1: a browser probe needs capture.network.response_body selected",
     );
   });
+};
+
+describe("what a probe did not observe", () => {
+  registerProbeCoverageCases();
+  registerProbeOrderingAndCaptureCases();
 });

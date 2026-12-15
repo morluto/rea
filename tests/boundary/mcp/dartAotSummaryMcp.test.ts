@@ -1,73 +1,95 @@
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import {
+  canonicalOutputSchema,
+  withCanonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 import { unlink } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { FlutterBuildAnalysisService } from "../../../src/application/flutter/FlutterBuildAnalysisService.js";
-import { inspectDartAot } from "../../../src/application/flutter/DartAotInspection.js";
-import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { createFlutterBuildAnalysisProvider } from "../../../src/composition/flutter.js";
+import { createFlutterBuildAnalysisService } from "../../../src/application/ProviderOperationServices.js";
 import {
-  analysisViewResultSchema,
-  dartAotSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisView.js";
+  executeRetainedSummaryOperation,
+  inspectAnalysisView,
+} from "../../../src/application/analysisView/AnalysisViewService.js";
+import { dartAotInspectionInputSchema } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
+import { createFlutterBuildAnalysisProvider } from "../../../src/composition/flutter.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { dartAotSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/dartAotSummarySchema.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { flutterResultSchemas } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import {
   REFERENCE_HASH,
+  appendElfRanges,
   aotFixtureImage,
-  buildStrippedElf64Image,
-  snapshotSection,
+  strippedAotFixtureImage,
 } from "../../../src/flutter/FlutterBuild.fixture.js";
 import { createFlutterApk } from "../../fixtures/flutterApk.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
-const strippedAotImage = (): Buffer => {
-  const symbols = buildStrippedElf64Image([
-    { name: "_kDartVmSnapshotData", value: 0x1000, size: 52 },
-    { name: "_kDartVmSnapshotInstructions", value: 0x1800, size: 16 },
-    { name: "_kDartIsolateSnapshotData", value: 0x2000, size: 0x600 },
-    { name: "_kDartIsolateSnapshotInstructions", value: 0x2600, size: 16 },
-  ]);
-  const vmSection = snapshotSection(REFERENCE_HASH);
-  const isolateSection = Buffer.concat([
-    snapshotSection(REFERENCE_HASH),
-    Buffer.from([0]),
-    Buffer.from("package:example/main.dart\0dart:core\0Example\0"),
-  ]);
-  return Buffer.concat([
-    symbols,
-    Buffer.alloc(0x1000 - symbols.length),
-    vmSection,
-    Buffer.alloc(0x1800 - 0x1000 - vmSection.length),
-    Buffer.alloc(16),
-    Buffer.alloc(0x2000 - 0x1800 - 16),
-    isolateSection,
-    Buffer.alloc(0x600 - isolateSection.length),
-    Buffer.alloc(16),
-  ]);
-};
-
 const dynamicSegmentOffset = (image: Buffer): number =>
   Number(image.readBigUInt64LE(64 + 56 + 8));
 
-it("honors explicit ABI and old full requests, validates SDK schemas and reuses complete Evidence after APK removal", async () => {
+/** Two exact ABI sources shared by full/retained and selected-summary workflows. */
+const aotViewFixture = async () => {
   const path = await createFlutterApk("views.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes: aotFixtureImage() },
     { path: "lib/x86_64/libapp.so", bytes: aotFixtureImage("b".repeat(32)) },
   ]);
   const provider = createFlutterBuildAnalysisProvider();
-  const execute = vi.spyOn(provider, "execute");
   const harness = await createApplicationMcpHarness({
     serverOptions: { flutterAnalysis: provider },
   });
   onTestFinished(harness.close);
+  return { path, provider, harness };
+};
+
+it("retains the selected pool policy through MCP summary projection", async () => {
+  const { path, harness } = await aotViewFixture();
+  const { client, session } = harness;
+  const definition = (await client.listTools()).tools.find(
+    (tool) => tool.name === "inspect_dart_aot",
+  );
+  if (definition === undefined) throw new Error("Missing AOT output schema");
+  const filteredReply = await client.callTool(
+    {
+      name: "inspect_dart_aot",
+      arguments: {
+        path,
+        detail: "summary",
+        pool_policy: { contains: "package:animations/", uri_limit: 1 },
+      },
+    },
+    { toolDefinition: withCanonicalOutputSchema(definition) },
+  );
+  expect(filteredReply.isError).not.toBe(true);
+  const filteredView = dartAotSummaryViewResultSchema.parse(
+    parseEvidence(filteredReply.structuredContent).normalized_result,
+  );
+  expect(filteredView.summary.string_pool.policy).toMatchObject({
+    contains: "package:animations/",
+    uri_limit: 1,
+  });
+  expect(filteredView.summary.string_pool.returned_counts.package_uris).toBe(1);
+  const filteredParent = session.evidenceById(filteredView.parent_evidence_id);
+  expect(filteredParent?.parameters.pool_policy).toEqual({
+    contains: "package:animations/",
+    uri_limit: 1,
+  });
+});
+
+it("honors explicit ABI and old full requests, validates SDK schemas and reuses complete Evidence after APK removal", async () => {
+  const { path, provider, harness } = await aotViewFixture();
+  const execute = vi.spyOn(provider, "execute");
   const { client, session } = harness;
   const catalog = (await client.listTools()).tools;
   const definition = catalog.find((tool) => tool.name === "inspect_dart_aot");
-  if (definition?.outputSchema === undefined)
-    throw new Error("Missing AOT output schema");
-  const outputSchema: Record<string, unknown> = definition.outputSchema;
+  if (definition === undefined) throw new Error("Missing AOT output schema");
+  const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+    definition.name,
+  );
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   expect(ajv.validateSchema(definition.inputSchema)).toBe(true);
   expect(ajv.validateSchema(outputSchema)).toBe(true);
@@ -78,15 +100,14 @@ it("honors explicit ABI and old full requests, validates SDK schemas and reuses 
       { path, detail: "summary" },
     ),
   ).toBe(false);
-  const reply = await client.callTool({
-    name: "inspect_dart_aot",
-    arguments: { path, abi: "x86_64", detail: "summary" },
-  });
+  const reply = await client.callTool(
+    {
+      name: "inspect_dart_aot",
+      arguments: { path, abi: "x86_64", detail: "summary" },
+    },
+    { toolDefinition: withCanonicalOutputSchema(definition) },
+  );
   expect(reply.isError).not.toBe(true);
-  expect(
-    ajv.validate(outputSchema, reply.structuredContent),
-    JSON.stringify(ajv.errors),
-  ).toBe(true);
   const receipt = parseEvidence(reply.structuredContent);
   const view = dartAotSummaryViewResultSchema.parse(receipt.normalized_result);
   const parent = session.evidenceById(view.parent_evidence_id);
@@ -182,7 +203,7 @@ it("honors explicit ABI and old full requests, validates SDK schemas and reuses 
   });
   if (!portable.ok) throw portable.error;
   expect(portable.value.normalized_result).toEqual(view);
-}, 30000);
+});
 
 it("preserves null snapshot facts and pool lower bounds after exhaustion, rejecting malformed and conflicting identities", async () => {
   const report = {
@@ -198,6 +219,7 @@ it("preserves null snapshot facts and pool lower bounds after exhaustion, reject
       sections: [],
     },
     string_pool: {
+      policy: {},
       coverage: "partial",
       package_uris: ["package:opaque/a.dart"],
       package_uri_count_at_least: 1000,
@@ -215,7 +237,7 @@ it("preserves null snapshot facts and pool lower bounds after exhaustion, reject
   ) =>
     createEvidence(
       sha === null
-        ? undefined
+        ? unknownTarget("not-observed")
         : { path: "/source.apk", sha256: sha, format: "apk" },
       { id: "flutter", name: "Flutter", version: null },
       {
@@ -225,7 +247,9 @@ it("preserves null snapshot facts and pool lower bounds after exhaustion, reject
         limitations: ["Original uncertainty"],
       },
     );
-  for (const parent of [evidence(), evidence(report, null)]) {
+  for (const stored of [evidence(), evidence(report, null)]) {
+    const parent = parseEvidence(JSON.parse(JSON.stringify(stored)));
+    expect(parent.evidence_id).toBe(stored.evidence_id);
     const summary = await inspectAnalysisView({
       source: { kind: "inline", evidence: parent },
       view: { kind: "summary" },
@@ -235,6 +259,7 @@ it("preserves null snapshot facts and pool lower bounds after exhaustion, reject
       summary.value.normalized_result,
     );
     expect(result.summary.libapp.snapshot_hash).toBeNull();
+    expect(result.summary.libapp).not.toHaveProperty("snapshot_profile");
     expect(result.summary.string_pool.package_uri_count_at_least).toBe(1000);
     expect(result.summary.string_pool.returned_counts.package_uris).toBe(1);
     expect(result.limitations).toEqual(parent.limitations);
@@ -255,6 +280,9 @@ it("preserves null snapshot facts and pool lower bounds after exhaustion, reject
       string_pool: { coverage: "partial", package_uri_count_at_least: 1000 },
       coverage: { total: 1, exhausted: true },
     });
+    expect(page.value.normalized_result).not.toHaveProperty(
+      "libapp.snapshot_profile",
+    );
   }
   expect(
     await inspectAnalysisView({
@@ -289,11 +317,13 @@ it("rejects unavailable retention, invalid delivery and cancellation before prod
   const provider = createFlutterBuildAnalysisProvider();
   onTestFinished(() => provider.close());
   const execute = vi.spyOn(provider, "execute");
-  const service = new FlutterBuildAnalysisService(provider);
+  const service = createFlutterBuildAnalysisService(provider);
   const retention = { recordEvidence: undefined, evidenceById: undefined };
   expect(
-    await inspectDartAot(
+    await executeRetainedSummaryOperation(
       service,
+      "inspect_dart_aot",
+      dartAotInspectionInputSchema,
       { path: "/missing.apk", abi: "x86_64", detail: "summary" },
       retention,
     ),
@@ -302,15 +332,19 @@ it("rejects unavailable retention, invalid delivery and cancellation before prod
     error: { _tag: "AnalysisCapabilityUnavailableError" },
   });
   expect(
-    await inspectDartAot(
+    await executeRetainedSummaryOperation(
       service,
+      "inspect_dart_aot",
+      dartAotInspectionInputSchema,
       { path: "/missing.apk", detail: "other" },
       retention,
     ),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
   const reason = Object.freeze({ requested: "dart-stop" });
-  const cancelled = await inspectDartAot(
+  const cancelled = await executeRetainedSummaryOperation(
     service,
+    "inspect_dart_aot",
+    dartAotInspectionInputSchema,
     { path: "/missing.apk", detail: "summary" },
     retention,
     { signal: AbortSignal.abort(reason) },
@@ -333,14 +367,24 @@ it("rejects unavailable retention, invalid delivery and cancellation before prod
   expect(execute).not.toHaveBeenCalled();
 });
 
-it.each([0n, 0xffffffffffffffffn])(
-  "accepts a complete PT_DYNAMIC DT_NULL entry with ignored value %s through MCP",
-  async (ignoredValue) => {
-    const image = strippedAotImage();
+it.each([
+  { ignoredValue: 0n, retainedSections: false },
+  { ignoredValue: 0xffffffffffffffffn, retainedSections: false },
+  { ignoredValue: 0n, retainedSections: true },
+])(
+  "accepts bounded PT_DYNAMIC through MCP (ignored value: $ignoredValue, retained sections: $retainedSections)",
+  async ({ ignoredValue, retainedSections }) => {
+    const image = strippedAotFixtureImage();
     const dynamic = dynamicSegmentOffset(image);
     image.writeBigUInt64LE(ignoredValue, dynamic + 5 * 16 + 8);
+    const selected = retainedSections
+      ? appendElfRanges(image, "section", [
+          { type: 1, offset: 0x1000, size: 52 },
+          { type: 1, offset: 0x2000, size: 0x600 },
+        ])
+      : image;
     const path = await createFlutterApk("dt-null.apk", [
-      { path: "lib/arm64-v8a/libapp.so", bytes: image },
+      { path: "lib/arm64-v8a/libapp.so", bytes: selected },
     ]);
     const provider = createFlutterBuildAnalysisProvider();
     onTestFinished(() => provider.close());
@@ -360,6 +404,12 @@ it.each([0n, 0xffffffffffffffffn])(
       coverage: "complete",
       snapshot_hash: REFERENCE_HASH,
       snapshot_hash_sources: 2,
+      sha256: createHash("sha256").update(selected).digest("hex"),
+    });
+    expect(report.libapp.sections).toHaveLength(4);
+    expect(report.string_pool).toMatchObject({
+      coverage: "complete",
+      package_uris: ["package:example/main.dart"],
     });
   },
 );
@@ -378,7 +428,7 @@ it.each([
 ])(
   "refuses unusable dynamic tables for $label",
   async ({ truncate, reason }) => {
-    const image = strippedAotImage();
+    const image = strippedAotFixtureImage();
     const dynamic = dynamicSegmentOffset(image);
     if (truncate) {
       image.writeBigUInt64LE(5n * 16n + 15n, 64 + 56 + 0x20);

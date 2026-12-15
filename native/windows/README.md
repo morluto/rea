@@ -2,7 +2,7 @@
 
 REA ships one Windows x64 Node-API 8 addon. Users do not compile it or install
 another runtime. Ghidra and a full JDK remain bring-your-own prerequisites.
-The addon uses Windows 10+ APIs and admits fixed local NTFS volumes only.
+The addon uses Windows 10+ APIs. Its filesystem ownership controls admit fixed local NTFS/ReFS volumes only.
 
 The package owns the artifact path. The loader checks the package version,
 ABI, Node-API compatibility, PE architecture, and SHA-256 before loading it.
@@ -26,6 +26,15 @@ its manifest. Release CI builds both, and `prepublishOnly` rejects a missing,
 stale, mismatched, or wrong-architecture artifact. A development tarball built
 without this lane reports Windows native controls as unavailable.
 
+The build and artifact verifier also require a terminated delay-import directory
+and one readable, writable delay address table in GNU ld's dedicated
+`.didat` section. Both tables must end at the same slot. The rest of the
+dedicated section must be zero padding. The cached module handle must start at
+zero in writable image data; zero-filled image tails are allowed. Bound and
+unload table RVAs and the bound timestamp must be zero, matching GNU dlltool
+output. A refusal means the linker output must be rebuilt with the required
+MinGW toolchain before publication.
+
 ## Restore the artifact in a source checkout
 
 The source tree omits `native/windows/build/` from Git. To run Windows
@@ -35,28 +44,102 @@ matches the checkout's `package.json` version. Do not use `latest` or copy files
 from another REA version; the loader verifies the manifest version, ABI,
 architecture, and addon digest before it grants authority.
 
-From the checkout root, replace `<matching-version>` with the `version` in
-`package.json`:
+An unreleased source checkout can require new native operations while retaining
+the last release's package version and ABI. Matching those numbers alone does
+not establish capability compatibility. Build the artifact and manifest from
+that exact checkout for its new operations. Native inspection must affirm each
+required optional control; an older artifact may support other operations while
+refusing the new control. For example, JavaScript source staging requires
+`runtimeWriteTransient: true`. Do not replace it with immutable staging or
+path-based writes to suppress an incompatibility.
+
+Run the example for your shell from the checkout root. It reads the version
+from `package.json`, checks the downloaded archive against the npm registry,
+and restores the manifest and addon. The example uses a new temporary directory
+and removes it when the commands finish.
+
+In PowerShell (Windows 10+):
+
+```powershell
+$version = node -p "require('./package.json').version"
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the checkout version.' }
+$package = "rea-agents@$version"
+$manifest = 'package/native/windows/build/manifest.json'
+$addon = 'package/native/windows/build/rea-windows-x64.node'
+$stage = (New-Item -ItemType Directory -ErrorAction Stop -Path (
+  Join-Path ([IO.Path]::GetTempPath()) "rea-windows-$([guid]::NewGuid())"
+)).FullName
+try {
+  $expected = npm view $package dist.integrity
+  if ($LASTEXITCODE -ne 0) { throw 'Could not read the npm registry digest.' }
+  npm pack $package --ignore-scripts --pack-destination $stage
+  if ($LASTEXITCODE -ne 0) { throw 'Could not download the matching archive.' }
+  $archive = Join-Path $stage "rea-agents-$version.tgz"
+  $actual = node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" $archive
+  if ($LASTEXITCODE -ne 0 -or $actual -cne $expected) {
+    throw 'The archive digest does not match the npm registry.'
+  }
+  tar -xzf $archive -C $stage $manifest $addon
+  if ($LASTEXITCODE -ne 0) { throw 'Could not extract the two artifact files.' }
+  $destination = 'native/windows/build'
+  New-Item -ItemType Directory -Force -Path $destination -ErrorAction Stop | Out-Null
+  $files = (Join-Path $stage $manifest), (Join-Path $stage $addon)
+  Copy-Item -LiteralPath $files -Destination $destination -Force -ErrorAction Stop
+  npm run verify:windows-native:artifact
+  if ($LASTEXITCODE -ne 0) { throw 'The restored Windows artifact did not pass verification.' }
+} finally {
+  Remove-Item -LiteralPath $stage -Recurse -Force
+}
+```
+
+In POSIX shell (Git Bash or WSL):
 
 ```sh
-npm pack rea-agents@<matching-version>
-tar -xzf rea-agents-<matching-version>.tgz
-mkdir -p native/windows/build
-cp package/native/windows/build/manifest.json native/windows/build/
-cp package/native/windows/build/rea-windows-x64.node native/windows/build/
+(
+  set -eu
+  version=$(node -p "require('./package.json').version")
+  package="rea-agents@$version"
+  manifest=package/native/windows/build/manifest.json
+  addon=package/native/windows/build/rea-windows-x64.node
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/rea-windows.XXXXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  expected=$(npm view "$package" dist.integrity)
+  npm pack "$package" --ignore-scripts --pack-destination "$stage"
+  archive="$stage/rea-agents-$version.tgz"
+  actual=$(node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" "$archive")
+  if [ "$actual" != "$expected" ]; then
+    printf '%s\n' 'The archive digest does not match the npm registry.' >&2
+    exit 1
+  fi
+  tar -xzf "$archive" -C "$stage" "$manifest" "$addon"
+  destination=native/windows/build
+  mkdir -p "$destination"
+  cp "$stage/$manifest" "$stage/$addon" "$destination/"
+  npm run verify:windows-native:artifact
+)
 ```
 
 This is a manual recovery step. REA does not fetch or install the artifact
 automatically. Alternatively, build it using the Linux/MinGW lane above.
 
+## Diagnose private-directory self-test failures
+
+If `rea doctor` reports `Private root DACL allows inheritance`, Windows
+returned a private directory whose access list still allows inherited
+permissions. Run `rea doctor` from a normal PowerShell session outside the
+editor, service, or automation runner that started the failing command. If
+that succeeds, compare the two launch environments with your administrator.
+The private-directory check must succeed in the environment that will run REA.
+
 ## Boundaries
 
+- Process launches use an explicit drive-absolute or ordinary UNC executable path. Relative paths and device namespaces are not accepted. These process paths do not broaden filesystem admission or private-runtime ownership.
 - Opaque Node objects carry a native type tag, resource kind, and closed state.
   A pathname, serialized object, or forged handle cannot grant authority.
 - Input admission opens every component with `OPEN_REPARSE_POINT`, verifies
-  the actual NTFS object, and retains handles that deny replacement and source
+  the actual NTFS/ReFS object, and retains handles that deny replacement and source
   writing. An admitted child keeps each ancestor nonempty; ancestor handles
-  permit unrelated writes while NTFS rejects in-place reparse conversion. Volume serial, 128-bit file ID, final handle path,
+  permit unrelated writes while NTFS/ReFS rejects in-place reparse conversion. Volume serial, 128-bit file ID, final handle path,
   requested path, size, and digest observations are preserved separately.
 - New runtime roots and private child objects are created relative to admitted
   parent handles with `NtCreateFile`. A protected DACL and current-user owner
@@ -200,7 +283,7 @@ node scripts/verify-windows-native-inspection.mjs
 ```
 
 This artifact injects an access-denied disposition result while using real
-NTFS directories, and separately denies post-create validation and rollback.
+NTFS/ReFS directories, and separately denies post-create validation and rollback.
 The verifier checks retained ownership after inspection and direct runtime
 creation failures, recovery on later admission, cached successful inspection,
 and cleanup on environment teardown. It
@@ -221,8 +304,12 @@ and the wrapper's exit event), and a control under the same limit that
 completes normally.
 A separately built `tests/fixtures/windows/processBoundary.cc` executable adds
 breakaway, caller/child token and environment semantics observations and an
-in-place ancestor reparse attempt. The lane skips all of them when the
-executable is absent, so both Windows workflows cross-build it in the same
+in-place ancestor reparse attempt. It independently reports the volume's
+filesystem and persistent ACL support so the verifier can check source, runtime,
+inspection and snapshot identities. When `REA_TEST_CROSS_VOLUME_SOURCE` names a
+fixture on the other admitted volume, the verifier also proves that snapshot
+source and destination identities remain distinct. The lane skips these
+additional observations when the executable is absent, so both Windows workflows cross-build it in the same
 MinGW job that builds their artifact and pass it: the capability and package
 lane in `.github/workflows/ci.yml`, and the real Ghidra proof run in
 `.github/workflows/real-ghidra-windows.yml`. Build it locally with any Windows
@@ -231,6 +318,12 @@ C++ compiler, or the same way they do, and pass its path:
 ```powershell
 node scripts/verify-windows-native.mjs . C:\fixtures\process-boundary.exe
 ```
+
+The capability lane runs native behavior and inspection-recovery proofs after
+the verified artifact and runtime build, before the broad curated test group.
+An unrelated curated failure therefore cannot hide those real native checks.
+Inert PE identity fixtures are shared under `tests/fixtures/`; they exercise
+artifact admission and simulated loader outcomes, never native authority.
 
 `nonAdminRunner.cc` is a test-only launcher for an elevated development shell.
 It duplicates an existing non-elevated Explorer token belonging to the same

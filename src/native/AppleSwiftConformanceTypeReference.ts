@@ -1,12 +1,16 @@
-import type { PointerResolution } from "./AppleMachoFixups.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
+import { malformedInput } from "../domain/parseFailure.js";
+import {
+  createSwiftContextReader,
+  type SwiftContextReader,
+} from "./AppleSwiftNominalTypes.js";
+import type { PointerResolution } from "../domain/apple/appleMachoFixups.js";
 import type {
   SwiftDispatchReaders,
   SwiftRelativeField,
   SwiftRelativeValue,
 } from "./AppleSwiftDispatchFacets.js";
-import { expectedSwiftMetadataReadFailure } from "./AppleSwiftMetadataReadFailure.js";
-
-const hex = (value: bigint) => `0x${value.toString(16)}`;
+import { expectedAppleMetadataReadFailure } from "./AppleMetadataReadFailure.js";
 
 export const swiftImportBinding = (
   requestedAddress: bigint,
@@ -26,6 +30,7 @@ export interface SwiftConformanceTypeReference {
   /** Descriptor, inline class-name, local ObjC class pointer, or raw target. */
   readonly target: bigint | null;
   readonly name: string | null;
+  readonly module: string | null;
   readonly binding: ReturnType<typeof swiftImportBinding> | null;
   readonly reason: string | null;
   readonly staticWitnessIdentity: boolean;
@@ -36,6 +41,7 @@ interface SwiftTypeReferenceInput {
   readonly descriptor: bigint;
   readonly flags: number;
   readonly read: SwiftDispatchReaders;
+  readonly contextReader?: SwiftContextReader;
   readonly relative: (
     field: bigint,
     kind: SwiftRelativeField,
@@ -50,6 +56,7 @@ const typeReferenceResult = (input: {
   readonly kind: number;
   readonly target: bigint | null;
   readonly name?: string | null;
+  readonly module?: string | null;
   readonly binding?: ReturnType<typeof swiftImportBinding> | null;
   readonly reason?: string | null;
   readonly generic?: boolean | null;
@@ -57,6 +64,7 @@ const typeReferenceResult = (input: {
   kind: input.kind,
   target: input.target,
   name: input.name ?? null,
+  module: input.module ?? null,
   binding: input.binding ?? null,
   reason: input.reason ?? null,
   staticWitnessIdentity:
@@ -72,7 +80,7 @@ export const requiredSwiftRelativeTarget = (
 ): bigint => {
   const value = relative(field, kind);
   if (value.kind !== "target")
-    throw new RangeError(unresolvedReason(value, kind));
+    throw malformedInput("macho", unresolvedReason(value, kind));
   return value.target;
 };
 
@@ -121,24 +129,21 @@ const decodeNominalTypeReference = (
         reason: "Unsupported Swift type descriptor kind",
       });
 
-    const name = read.string(
-      requiredSwiftRelativeTarget(
-        relative,
-        target + 8n,
-        "typeName",
-        input.unresolvedReason,
-      ),
-    );
+    const contextReader =
+      input.contextReader ?? createSwiftContextReader({ ...read, relative });
+    const name = contextReader.typeName(target);
+    const context = contextReader.contextOf(target);
     return typeReferenceResult({
       kind,
       target,
-      name: name.length === 0 ? null : name,
+      name: context.path ?? name,
+      module: context.module,
       binding,
-      reason: name.length === 0 ? "Empty Swift conformance type name" : null,
+      reason: context.reason,
       generic: (descriptorFlags & 0x80) !== 0,
     });
   } catch (cause) {
-    const reason = expectedSwiftMetadataReadFailure(cause);
+    const reason = expectedAppleMetadataReadFailure(cause);
     if (reason === null) throw cause;
     return typeReferenceResult({
       kind,
@@ -149,41 +154,8 @@ const decodeNominalTypeReference = (
   }
 };
 
-const decodeDirectObjcClassName = (
-  kind: 2,
-  read: SwiftDispatchReaders,
-  value: SwiftRelativeValue,
-): SwiftConformanceTypeReference => {
-  if (value.kind !== "target")
-    return typeReferenceResult({
-      kind,
-      target: null,
-      reason:
-        value.kind === "unknown"
-          ? value.reason
-          : "Null Swift conformance type reference",
-    });
-  try {
-    const name = read.string(value.target);
-    return typeReferenceResult({
-      kind,
-      target: value.target,
-      name: name.length === 0 ? null : name,
-      reason: name.length === 0 ? "Empty inline Objective-C class name" : null,
-    });
-  } catch (cause) {
-    const reason = expectedSwiftMetadataReadFailure(cause);
-    if (reason === null) throw cause;
-    return typeReferenceResult({
-      kind,
-      target: value.target,
-      reason,
-    });
-  }
-};
-
-const decodeIndirectObjcClass = (
-  kind: 3,
+const decodeObjcClass = (
+  kind: 2 | 3,
   read: SwiftDispatchReaders,
   value: SwiftRelativeValue,
 ): SwiftConformanceTypeReference => {
@@ -198,9 +170,19 @@ const decodeIndirectObjcClass = (
     });
   let pointer: PointerResolution;
   try {
+    if (kind === 2) {
+      const name = read.string(value.target);
+      return typeReferenceResult({
+        kind,
+        target: value.target,
+        name: name.length === 0 ? null : name,
+        reason:
+          name.length === 0 ? "Empty inline Objective-C class name" : null,
+      });
+    }
     pointer = read.resolvePointer(value.target);
   } catch (cause) {
-    const reason = expectedSwiftMetadataReadFailure(cause);
+    const reason = expectedAppleMetadataReadFailure(cause);
     if (reason === null) throw cause;
     return typeReferenceResult({
       kind,
@@ -241,9 +223,8 @@ export const decodeSwiftConformanceTypeReference = (
       case 1:
         return decodeNominalTypeReference(kind, input, value);
       case 2:
-        return decodeDirectObjcClassName(kind, input.read, value);
       case 3:
-        return decodeIndirectObjcClass(kind, input.read, value);
+        return decodeObjcClass(kind, input.read, value);
       default:
         return typeReferenceResult({
           kind,
@@ -255,7 +236,7 @@ export const decodeSwiftConformanceTypeReference = (
         });
     }
   } catch (cause) {
-    const reason = expectedSwiftMetadataReadFailure(cause);
+    const reason = expectedAppleMetadataReadFailure(cause);
     if (reason === null) throw cause;
     return typeReferenceResult({
       kind,

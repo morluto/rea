@@ -253,6 +253,7 @@ export const competingLoaderNames = [
  */
 export const cliParityLoaders = [
   "module.require",
+  "pattern alias",
   "earlier reassigned module alias",
   "single percent main",
 ] as const;
@@ -319,6 +320,7 @@ const expectCompetingLoaderGraph = (
     "local module",
     "projected module",
     "resolve-only",
+    "createRequire base",
     "missing wildcard alias",
     "earlier reassigned module alias",
   ].includes(loader);
@@ -359,19 +361,50 @@ const expectCompetingLoaderGraph = (
           relation: "imports",
           properties: expect.objectContaining({
             kind: "require",
-            specifier: null,
+            operation: "load",
+            specifier: "../shared/window.cjs",
+            resolution_base_path: "../other/nested/main.cjs",
+            resolution_status: "not-found",
             resolved_path: null,
+          }),
+          evidence: expect.objectContaining({
+            location: expect.objectContaining({
+              available: true,
+              value: expect.objectContaining({
+                kind: "source-range",
+                source: "b/main.mjs",
+              }),
+            }),
           }),
         }),
       ]),
     );
-  if (loader.endsWith("alias") && !inert && !loader.includes("module alias"))
+  // Module resolution does not choose which entry owns the shared renderer.
+  if (loader === "pattern alias")
     expect(graph.edges).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           relation: "imports",
           properties: expect.objectContaining({
-            specifier: loader === "pattern alias" ? "#window/window" : "#entry",
+            kind: "require",
+            specifier: "#window/window",
+            resolution_status: "resolved",
+            resolved_path: "b/proxy/window.cjs",
+          }),
+        }),
+      ]),
+    );
+  else if (
+    loader.endsWith("alias") &&
+    !inert &&
+    !loader.includes("module alias")
+  )
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          relation: "imports",
+          properties: expect.objectContaining({
+            specifier: "#entry",
             resolution_status: "unavailable",
           }),
         }),

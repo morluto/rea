@@ -1,8 +1,13 @@
+import type { JavaScriptMemberMutationAllowance } from "./javascript/javascriptSemanticWorkAllowance.js";
 import * as t from "@babel/types";
 import { posix } from "node:path";
 
-import { semanticStaticPropertyKey } from "./javascript/javascriptAstValues.js";
-import { isUnmodifiedGlobalReference } from "./javascript/javascriptSemanticAmbientWrites.js";
+import {
+  semanticMemberChain,
+  semanticStaticPropertyKey,
+  unwrapJavaScriptExpression,
+} from "./javascript/javascriptAstValues.js";
+import { isUnmodifiedGlobalReference } from "./javascript/javascriptSemanticGlobalReference.js";
 import {
   indexJavaScriptBindingsWithReceiversSteps,
   type JavaScriptReceiverIndex,
@@ -11,6 +16,7 @@ import type { JavaScriptSemanticAnalysisState } from "./javascript/javascriptSem
 import {
   semanticRequireCallAt,
   semanticRequireLoaderAt,
+  semanticSelectedMemberMayHaveChanged,
   type JavaScriptRequireCallFact,
 } from "./javascript/javascriptSemanticRequireOrigin.js";
 import {
@@ -18,7 +24,7 @@ import {
   traverseJavaScriptAst,
 } from "./javascript/javascriptSemanticTraversal.js";
 import {
-  isExplicitModuleSourcePath,
+  javaScriptRuntimeContext,
   type ParsedJavaScriptSource,
 } from "./javascript/javascriptSourceParser.js";
 
@@ -30,38 +36,67 @@ export type ReferenceSourceRequireResolutionBase =
 export interface ReferenceSourceRequireCall {
   readonly arguments: JavaScriptRequireCallFact["arguments"];
   readonly resolutionBase: ReferenceSourceRequireResolutionBase;
+  readonly limitation?: string;
 }
+
+export type ReferenceSourceRequireInvocation =
+  | t.CallExpression
+  | t.OptionalCallExpression
+  | t.NewExpression;
 
 /** Identify exact calls through a source-owned Node loader and their resolver base. */
 export const referenceSourceRequireCalls = (
   file: Pick<ParsedJavaScriptSource, "program">,
   path: string,
-): ReadonlyMap<t.CallExpression, ReferenceSourceRequireCall> => {
+  memberMutationAllowance?: JavaScriptMemberMutationAllowance,
+): ReadonlyMap<
+  ReferenceSourceRequireInvocation,
+  ReferenceSourceRequireCall
+> => {
   // Unmarked paths depend on package scope or compiler options. Preserve their
   // candidate CommonJS edges; explicit module paths have no wrapper loader.
-  const wrapperMode = commonJsWrapperMode(path);
+  const runtimeContext = javaScriptRuntimeContext(file.program);
   const index = completeSemanticSteps(
     indexJavaScriptBindingsWithReceiversSteps(
       file.program,
-      wrapperMode === "absent" ? undefined : "commonjs-wrapper",
+      runtimeContext === "module" ? undefined : "commonjs-wrapper",
+      undefined,
+      memberMutationAllowance,
     ),
   );
   const factoryBindings: ReadonlySet<string> = new Set();
   const candidates: {
-    readonly call: t.CallExpression;
-    readonly identifier: t.Identifier;
+    readonly call: ReferenceSourceRequireInvocation;
     readonly arguments: JavaScriptRequireCallFact["arguments"];
     readonly resolutionBase: ReferenceSourceRequireResolutionBase;
+    readonly limitation?: string;
   }[] = [];
   traverseJavaScriptAst(file.program, {
     enter: (node) => {
-      if (!t.isCallExpression(node)) return;
-      const identifier = callReceiverIdentifier(node.callee);
-      if (identifier === undefined) return;
+      if (
+        !t.isCallExpression(node) &&
+        !t.isOptionalCallExpression(node) &&
+        !t.isNewExpression(node)
+      )
+        return;
+      const callee = unwrapJavaScriptExpression(node.callee).node;
+      if (
+        !t.isCallExpression(callee) &&
+        !t.isOptionalCallExpression(callee) &&
+        !hasIdentifierReceiver(callee)
+      )
+        return;
+      if (t.isCallExpression(callee) || t.isOptionalCallExpression(callee))
+        completeSemanticSteps(index.indexMemberMutationFactsSteps());
       let fact = semanticRequireLoaderAt(node, index.bindings, factoryBindings);
-      if (fact === "create-require") {
-        // Definitions identify a possible factory. Its mutable member reads
-        // need the shared write index before they can prove an association.
+      if (
+        fact === "create-require" ||
+        ((t.isMemberExpression(callee) ||
+          t.isOptionalMemberExpression(callee)) &&
+          ["call", "apply", "resolve"].includes(
+            semanticStaticPropertyKey(callee.property, callee.computed) ?? "",
+          ))
+      ) {
         completeSemanticSteps(index.indexMemberMutationFactsSteps());
         fact = semanticRequireLoaderAt(node, index.bindings, factoryBindings);
       }
@@ -69,10 +104,16 @@ export const referenceSourceRequireCalls = (
         node,
         index.bindings,
         factoryBindings,
+        index,
       );
       if (callFact === undefined || callFact.loader === "local") return;
-      if (fact !== "create-require" && fact !== "commonjs-loader") return;
-      if (fact === "commonjs-loader" && wrapperMode === "absent") return;
+      if (
+        fact !== "create-require" &&
+        fact !== "commonjs-loader" &&
+        callFact.loader !== "create-require" &&
+        callFact.loader !== "commonjs-loader"
+      )
+        return;
       const sourceRelativePath = callFact.sourceRelativePath;
       const normalizedSourceRelativePath =
         sourceRelativePath === undefined
@@ -81,51 +122,58 @@ export const referenceSourceRequireCalls = (
               posix.join(posix.dirname(path), sourceRelativePath),
             );
       const base: ReferenceSourceRequireResolutionBase =
-        callFact.loader === "create-require"
-          ? sourceRelativePath === undefined
-            ? callFact.sourceRelative === true
-              ? "source-file"
-              : "unknown"
-            : normalizedSourceRelativePath === undefined ||
-                normalizedSourceRelativePath === ".." ||
-                normalizedSourceRelativePath.startsWith("../")
-              ? "unknown"
-              : normalizedSourceRelativePath === path
+        runtimeContext === "unknown"
+          ? "unknown"
+          : callFact.loader === "create-require"
+            ? sourceRelativePath === undefined
+              ? callFact.sourceRelative === true
                 ? "source-file"
-                : {
-                    kind: "source-relative-file",
-                    path: normalizedSourceRelativePath,
-                  }
-          : fact === "commonjs-loader" && callFact.loader === "commonjs-loader"
-            ? "source-file"
-            : "unknown";
+                : "unknown"
+              : normalizedSourceRelativePath === undefined ||
+                  normalizedSourceRelativePath === ".." ||
+                  normalizedSourceRelativePath.startsWith("../")
+                ? "unknown"
+                : normalizedSourceRelativePath === path
+                  ? "source-file"
+                  : {
+                      kind: "source-relative-file",
+                      path: normalizedSourceRelativePath,
+                    }
+            : callFact.loader === "commonjs-loader" &&
+                runtimeContext === "commonjs"
+              ? "source-file"
+              : "unknown";
       const searchBase = requireResolveSearchBase(
-        node,
+        callFact.operation,
         callFact.arguments,
         index.bindings,
         base,
-        wrapperMode === "present",
+        runtimeContext === "commonjs",
       );
       candidates.push({
         call: node,
-        identifier,
         arguments: callFact.arguments,
         resolutionBase: searchBase,
+        ...(runtimeContext === "unknown"
+          ? {
+              limitation: `Module context is unknown in ${path}; the requested dependency was retained without a proven loader base.`,
+            }
+          : {}),
       });
     },
   });
-  if (candidates.some(({ call }) => !t.isIdentifier(call.callee)))
+  if (candidates.some(({ call }) => hasMemberCallee(call)))
     completeSemanticSteps(index.indexMemberMutationFactsSteps());
   return new Map(
     candidates.map(
-      ({ call, identifier, arguments: callArguments, resolutionBase }) =>
+      ({ call, arguments: callArguments, resolutionBase, limitation }) =>
         [
           call,
           {
             arguments: callArguments,
+            ...(limitation === undefined ? {} : { limitation }),
             resolutionBase:
-              !t.isIdentifier(call.callee) &&
-              hasPriorMemberMutation(index, call, identifier)
+              hasMemberCallee(call) && hasPriorMemberMutation(index, call)
                 ? "unknown"
                 : resolutionBase,
           },
@@ -136,14 +184,14 @@ export const referenceSourceRequireCalls = (
 
 /** `require.resolve` options replace the default search paths unless exact current-directory paths are supplied. */
 const requireResolveSearchBase = (
-  call: t.CallExpression,
+  operation: JavaScriptRequireCallFact["operation"],
   callArguments: JavaScriptRequireCallFact["arguments"],
   bindings: JavaScriptSemanticAnalysisState,
   loaderBase: ReferenceSourceRequireResolutionBase,
   hasCommonJsWrapper: boolean,
 ): ReferenceSourceRequireResolutionBase => {
   const arguments_ = callArguments ?? [];
-  if (!isRequireResolveCall(call) || arguments_.length < 2) return loaderBase;
+  if (operation !== "resolve" || arguments_.length < 2) return loaderBase;
   if (arguments_.length !== 2) return "unknown";
   const options = t.isExpression(arguments_[1]) ? arguments_[1] : undefined;
   if (options === undefined || !t.isObjectExpression(options)) return "unknown";
@@ -164,54 +212,28 @@ const requireResolveSearchBase = (
     : "unknown";
 };
 
-const isRequireResolveCall = (call: t.CallExpression): boolean => {
-  const callee = call.callee;
-  if (!t.isMemberExpression(callee) && !t.isOptionalMemberExpression(callee))
-    return false;
-  return (
-    semanticStaticPropertyKey(callee.property, callee.computed) === "resolve"
-  );
-};
-
-type CommonJsWrapperMode = "present" | "absent" | "unknown";
-
-const commonJsWrapperMode = (path: string): CommonJsWrapperMode =>
-  path.endsWith(".cjs")
-    ? "present"
-    : path.endsWith(".mjs")
-      ? "absent"
-      : isExplicitModuleSourcePath(path)
-        ? "absent"
-        : "unknown";
-
 const hasPriorMemberMutation = (
   index: JavaScriptReceiverIndex,
-  site: t.CallExpression,
-  identifier: t.Identifier,
+  site: ReferenceSourceRequireInvocation,
 ): boolean => {
-  const callee = site.callee;
-  const property = t.isMemberExpression(callee)
-    ? semanticStaticPropertyKey(callee.property, callee.computed)
-    : undefined;
-  if (property === undefined || property === null) return true;
-  const facts = index.effectsForReferenceAt(site, identifier, [property]);
+  const callee = unwrapJavaScriptExpression(site.callee).node;
   return (
-    !facts.memberEffectsIndexed ||
-    facts.effects.some(
-      ({ kind, timing }) =>
-        (kind === "member-write" || kind === "escape") && timing !== "after",
-    )
+    semanticMemberChain(callee) === undefined ||
+    semanticSelectedMemberMayHaveChanged(index, site, callee)
   );
 };
 
-const callReceiverIdentifier = (
-  callee: t.Node | null | undefined,
-): t.Identifier | undefined => {
-  if (t.isIdentifier(callee)) return callee;
-  if (
-    (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) &&
-    t.isIdentifier(callee.object)
+const hasMemberCallee = (call: ReferenceSourceRequireInvocation): boolean => {
+  const callee = unwrapJavaScriptExpression(call.callee).node;
+  return t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee);
+};
+
+const hasIdentifierReceiver = (callee: t.Node): boolean => {
+  let expression = callee;
+  while (
+    t.isMemberExpression(expression) ||
+    t.isOptionalMemberExpression(expression)
   )
-    return callee.object;
-  return undefined;
+    expression = unwrapJavaScriptExpression(expression.object).node;
+  return t.isIdentifier(expression);
 };

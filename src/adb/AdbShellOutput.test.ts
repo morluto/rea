@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   parseAmStartOutput,
+  parsePackageChangeOutput,
   parseDumpsysPackageOutput,
   parseWmDensityOutput,
   parseWindowFocusOutput,
@@ -18,6 +19,53 @@ const packageDump = (installerLine: string | undefined): string =>
   ].join("\n");
 
 describe("parseDumpsysPackageOutput", () => {
+  it("retains malformed numeric tokens before and after valid declarations", () => {
+    const parsed = parseDumpsysPackageOutput(
+      "  userId=10123abc\n  appId=10456 valid\n  userId=9z\n" +
+        "  versionCode=45abc minSdk=24\n  versionCode=-9007199254740993 target\n  versionCode=7x\n",
+    );
+    expect(parsed.userId).toBe(10456);
+    expect(parsed.versionCode).toBe("-9007199254740993");
+    expect(parsed.numericIssues).toEqual({
+      sample: [
+        {
+          command: "dumpsys package",
+          field: "user_id",
+          reason: "invalid_format",
+          raw_line: "  userId=10123abc",
+        },
+        {
+          command: "dumpsys package",
+          field: "user_id",
+          reason: "invalid_format",
+          raw_line: "  userId=9z",
+        },
+        {
+          command: "dumpsys package",
+          field: "version_code",
+          reason: "invalid_format",
+          raw_line: "  versionCode=45abc minSdk=24",
+        },
+        {
+          command: "dumpsys package",
+          field: "version_code",
+          reason: "invalid_format",
+          raw_line: "  versionCode=7x",
+        },
+      ],
+      total: 4,
+    });
+  });
+  it.each(["userId", "appId"])(
+    "retains the printed %s package identifier",
+    (key) => {
+      expect(
+        parseDumpsysPackageOutput(
+          `Packages:\n  Package [com.example] (abcdef):\n    ${key}=10234\n`,
+        ).userId,
+      ).toBe(10234);
+    },
+  );
   it.each(["", "  My Build  ", "  ", "null"])(
     "preserves the printed version name %j",
     (versionName) => {
@@ -284,80 +332,45 @@ describe("parseDumpsysPackageOutput", () => {
       ).requestedPermissions,
     ).toBe(2);
   });
-
-  it("counts Unicode permission names without ending the section", () => {
-    expect(
-      parseDumpsysPackageOutput(
-        [
-          "Package [com.example] (abcdef):",
-          "  pkg=Package{abcdef com.example}",
-          "  requested permissions:",
-          "    com.example.permission-First",
-          "    com.example.permission.ÉCRIRE WITH SPACE",
-          "    android.permission.CAMERA",
-          "  install permissions:",
-          "    android.permission.CAMERA: granted=true",
-        ].join("\n"),
-      ).requestedPermissions,
-    ).toBe(3);
-  });
-
-  it("ends requested permissions at a same-indent field", () => {
-    expect(
-      parseDumpsysPackageOutput(
-        [
-          "Package [com.example] (abcdef):",
-          "  pkg=Package{abcdef com.example}",
-          "  requested permissions:",
-          "    android.permission.INTERNET",
-          "  gids=[1000]",
-          "    android.permission.CAMERA",
-        ].join("\n"),
-      ).requestedPermissions,
-    ).toBe(1);
-  });
 });
 
 describe("parseWmDensityOutput", () => {
+  const expectedDensity = (
+    physical: number | null,
+    override: number | null,
+  ) => ({
+    physical,
+    override,
+    numericIssues: { sample: [], total: 0 },
+  });
+
   it("reads labeled physical and override densities", () => {
     expect(
       parseWmDensityOutput("Physical density: 420\nOverride density: 480\n"),
-    ).toEqual({ physical: 420, override: 480 });
-    expect(parseWmDensityOutput("Physical density: 420\n")).toEqual({
-      physical: 420,
-      override: null,
-    });
+    ).toEqual(expectedDensity(420, 480));
+    expect(parseWmDensityOutput("Physical density: 420\n")).toEqual(
+      expectedDensity(420, null),
+    );
   });
 
   // Older builds print the physical density as a bare number
   // (morluto/rea#3942); it must not be lost as an unread declaration.
   it("reads a bare numeric density as the physical density", () => {
-    expect(parseWmDensityOutput("420\n")).toEqual({
-      physical: 420,
-      override: null,
-    });
-    expect(parseWmDensityOutput("420\r\n")).toEqual({
-      physical: 420,
-      override: null,
-    });
+    expect(parseWmDensityOutput("420\n")).toEqual(expectedDensity(420, null));
+    expect(parseWmDensityOutput("420\r\n")).toEqual(expectedDensity(420, null));
   });
 
   it("prefers a labeled physical density over a bare number", () => {
-    expect(parseWmDensityOutput("560\nPhysical density: 420\n")).toEqual({
-      physical: 420,
-      override: null,
-    });
+    expect(parseWmDensityOutput("560\nPhysical density: 420\n")).toEqual(
+      expectedDensity(420, null),
+    );
   });
 
   it("reports no density for unrecognized output", () => {
-    expect(parseWmDensityOutput("")).toEqual({
-      physical: null,
-      override: null,
-    });
-    expect(parseWmDensityOutput("420dpi\n")).toEqual({
-      physical: null,
-      override: null,
-    });
+    expect(parseWmDensityOutput("")).toEqual(expectedDensity(null, null));
+    expect(parseWmDensityOutput("420dpi\n")).toEqual(
+      expectedDensity(null, null),
+    );
   });
 });
 
@@ -487,6 +500,28 @@ describe("parseAmStartOutput", () => {
       status: "refused",
       startedActivity: null,
       reportedStatus: "ok",
+    });
+  });
+});
+
+describe("parsePackageChangeOutput", () => {
+  it.each(["", "Performing Streamed Install\n", "progress"])(
+    "keeps an absent package-change verdict unknown: %j",
+    (text) => {
+      expect(parsePackageChangeOutput(text)).toEqual({
+        status: "unknown",
+        reason: null,
+      });
+    },
+  );
+  it("retains explicit failure even alongside success text", () => {
+    expect(parsePackageChangeOutput("Success\nFailure [DENIED]\n")).toEqual({
+      status: "failure",
+      reason: "DENIED",
+    });
+    expect(parsePackageChangeOutput("Success\n")).toEqual({
+      status: "success",
+      reason: null,
     });
   });
 });

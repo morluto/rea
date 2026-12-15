@@ -1,5 +1,9 @@
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { lstat, realpath } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
+import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 
 interface ClientConfigPathStats {
   readonly uid?: number;
@@ -29,7 +33,7 @@ export const resolveClientConfigTransactionPath = async (
   try {
     requestedStats = await fileSystem.lstat(requestedPath);
   } catch (cause: unknown) {
-    if (!isMissing(cause)) return undefined;
+    if (!isEnoentError(cause)) return undefined;
   }
   if (requestedStats?.isSymbolicLink() === true)
     return resolveOwnedConfigSymlink(requestedPath, requestedStats, fileSystem);
@@ -70,26 +74,31 @@ const resolveOwnedConfigSymlink = async (
 const canonicalRegularConfigPath = async (
   requestedPath: string,
   fileSystem: ClientConfigPathFileSystem,
-): Promise<string> => {
+): Promise<string | undefined> => {
   if (fileSystem.realpath === undefined) return requestedPath;
-  let ancestor = resolve(requestedPath);
+  let ancestor = absoluteCallerPath(requestedPath);
+  const directoryRequired =
+    HOST_PLATFORM.platform !== "win32" && ancestor.endsWith("/");
   const missing: string[] = [];
   while (true) {
     try {
-      return join(await fileSystem.realpath(ancestor), ...missing);
+      const canonical = join(await fileSystem.realpath(ancestor), ...missing);
+      // Reconstructing missing children must retain the caller's directory
+      // requirement; otherwise a missing `config.json/` becomes a writable file.
+      return directoryRequired && !canonical.endsWith("/")
+        ? `${canonical}/`
+        : canonical;
     } catch (cause: unknown) {
-      if (!isAbsentPath(cause) || dirname(ancestor) === ancestor)
+      if (!isMissingPathError(cause) || dirname(ancestor) === ancestor)
         return requestedPath;
+      // An absent directory before '..' cannot establish the selected parent.
+      if (basename(ancestor) === "..") return undefined;
       missing.unshift(basename(ancestor));
       ancestor = dirname(ancestor);
     }
   }
 };
 
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
-
-const isAbsentPath = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  (cause.code === "ENOENT" || cause.code === "ENOTDIR");
+/** Only ENOENT means a missing entry can qualify for first-run configuration. */
+export const isEnoentError = (cause: unknown): boolean =>
+  systemCodeFromError(cause) === "ENOENT";

@@ -2,16 +2,11 @@ import { createHash } from "node:crypto";
 import { access, readFile, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import {
-  ArtifactFileCancelled,
-  ArtifactFileCleanupFailure,
-} from "../../../src/artifacts/ArtifactFileOperation.js";
+import { ArtifactFileCleanupFailure } from "../../../src/resources/ArtifactFileOperation.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
-import {
-  assertRecoveryCleanup,
-  recoveryFixture,
-} from "../../fixtures/javascript-recovery/provider.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { recoveryFixture } from "../../fixtures/javascript-recovery/provider.js";
 
 const fileClose = vi.hoisted(() => ({
   selected: (_path: string): boolean => false,
@@ -38,9 +33,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       if (typeof args[0] === "string" && fileClose.selected(args[0])) {
         const close = handle.close.bind(handle);
         fileClose.handles.push(handle);
-        onTestFinished(async () => {
-          if (handle.fd >= 0) await close();
-        });
         handle.close = async () => {
           fileClose.cancel?.abort();
           if (fileClose.denied)
@@ -143,7 +135,7 @@ linuxX64.each([
     await expect(access(fixture.output)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    await assertRecoveryCleanup(fixture.launches);
+    await expectProviderLaunchCleanup(fixture.launches);
   },
 );
 
@@ -177,20 +169,31 @@ linuxX64.each([
     expect(result.error).toBeInstanceOf(
       denied ? ProviderCleanupError : AnalysisCancelledError,
     );
-    const failure = result.error.cause;
-    const physical =
-      failure instanceof ArtifactFileCleanupFailure
-        ? failure.fileCleanupFailure
-        : failure instanceof ArtifactFileCancelled
-          ? failure.fileCancellation
-          : undefined;
-    expect(physical?.outcome).toMatchObject({
-      kind: "completed",
-      value: {
+    if (denied) {
+      const primary = result.error.cleanupPrimary;
+      expect(primary?.secondaryFailures).toContainEqual(
+        expect.objectContaining({ cause: controller.signal.reason }),
+      );
+      const failure = primary?.cause;
+      expect(failure).toBeInstanceOf(ArtifactFileCleanupFailure);
+      if (!(failure instanceof ArtifactFileCleanupFailure))
+        throw new Error("Expected exact file cleanup owner");
+      expect(failure.fileCleanupFailure.outcome).toMatchObject({
+        kind: "completed",
+        value: {
+          bytes: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+      });
+    } else {
+      expect(result.error.cause).toBe(controller.signal.reason);
+      expect(result.error.partialObservation).toEqual({
+        kind: "file-snapshot-hash",
+        path: selected,
         bytes: bytes.length,
         sha256: createHash("sha256").update(bytes).digest("hex"),
-      },
-    });
+      });
+    }
     expect(fixture.launches).toHaveLength(0);
     if (denied) {
       expect(result.error.cleanupIncomplete).toBe(true);

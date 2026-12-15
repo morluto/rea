@@ -1,35 +1,65 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  environmentStateServeFixture,
-  environmentServeSource,
-} from "../../../tests/fixtures/environmentServe.js";
-import {
-  timedCaptureEvidence,
-  type TimedCaptureRow,
-} from "../../../tests/fixtures/analysisView.js";
-import { compareEnvironment } from "./environmentCompare.js";
+import { compareRows } from "../../../tests/fixtures/environmentServe.js";
 
-const compareRows = (
-  recorded: readonly TimedCaptureRow[],
-  probe: readonly TimedCaptureRow[],
-) => {
-  const capture = timedCaptureEvidence(recorded);
-  const fixture = environmentStateServeFixture(capture);
-  const report = compareEnvironment({
-    source: environmentServeSource(fixture),
-    captureValue: capture,
-    probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],
-    operation: "environment-compare",
+describe("environment comparison collection matching", () => {
+  it("does not match two live object keys to one environment entry", async () => {
+    const probe = await compareRows(
+      [
+        ["GET", "/api/items", [{ id: 1, name: "A" }]],
+        ["GET", "/api/counts", { counts: { "1": 5 } }],
+      ],
+      [
+        ["GET", "/api/items", [{ id: 101, name: "A" }]],
+        ["GET", "/api/counts", { counts: { "1": 5, "101": 5 } }],
+      ],
+    );
+    expect(probe.results.map((step) => step.equal)).toEqual([true, false]);
+    expect(probe.results[1]?.differences).toMatchObject([
+      { category: "missing-field", pointer: "/counts/101" },
+    ]);
   });
-  if (!report.ok) throw report.error;
-  return report.value.probes[0]!;
-};
+});
 
 describe("environment comparison identifier semantics", () => {
-  it("compares numeric format identifiers literally while normalizing actual clock fields", () => {
+  it("reports changed business tokens and numeric arrays through the application comparison boundary", async () => {
+    const probe = await compareRows(
+      [
+        [
+          "GET",
+          "/api/measurements",
+          { sku: "product1", samples: [1700000000] },
+        ],
+      ],
+      [
+        [
+          "GET",
+          "/api/measurements",
+          { sku: "product2", samples: [1800000000] },
+        ],
+      ],
+    );
+    expect(probe.results[0]?.equal).toBe(false);
+    expect(
+      probe.results[0]?.differences.map(({ category, pointer }) => [
+        category,
+        pointer,
+      ]),
+    ).toEqual([
+      ["value", "/sku"],
+      ["value", "/samples/0"],
+    ]);
+    expect(probe.normalised.generated).toBe(0);
+    expect(probe.normalised.clocks).toBe(0);
+    const same = await compareRows(
+      [["GET", "/api/measurements", { samples: [1700000000] }]],
+      [["GET", "/api/measurements", { samples: [1700000000] }]],
+    );
+    expect(same.results[0]?.equal).toBe(true);
+  });
+  it("compares numeric format identifiers literally while normalizing actual clock fields", async () => {
     const fourcc = (value: string) => Buffer.from(value).readUInt32LE(0);
-    const probe = compareRows(
+    const probe = await compareRows(
       [
         [
           "GET",
@@ -63,8 +93,8 @@ describe("environment comparison identifier semantics", () => {
     expect(probe.normalised.clocks).toBe(1);
   });
 
-  it("does not normalize measurements after learning an unrelated numeric ID", () => {
-    const probe = compareRows(
+  it("does not normalize measurements after learning an unrelated numeric ID", async () => {
+    const probe = await compareRows(
       [
         ["GET", "/api/items", [{ id: 1, name: "A" }]],
         ["GET", "/api/stats", { size: 1, workers: 1, price: 1 }],
@@ -81,7 +111,7 @@ describe("environment comparison identifier semantics", () => {
     expect(probe.normalised.ids).toBe(1);
   });
 
-  it("does not collapse distinct references when one field is equal", () => {
+  it("does not collapse distinct references when one field is equal", async () => {
     const cases: readonly [
       { owner_id: number; reviewer_id: number },
       { owner_id: number; reviewer_id: number },
@@ -100,7 +130,7 @@ describe("environment comparison identifier semantics", () => {
       ],
     ];
     for (const [recorded, live] of cases) {
-      const probe = compareRows(
+      const probe = await compareRows(
         [["GET", "/api/review", recorded]],
         [["GET", "/api/review", live]],
       );
@@ -108,7 +138,7 @@ describe("environment comparison identifier semantics", () => {
       expect(probe.results[0]?.differences).not.toHaveLength(0);
       expect(probe.id_conflicts).toBeGreaterThan(0);
     }
-    const identical = compareRows(
+    const identical = await compareRows(
       [["GET", "/api/review", { owner_id: 1, reviewer_id: 1 }]],
       [["GET", "/api/review", { owner_id: 1, reviewer_id: 1 }]],
     );
@@ -116,10 +146,10 @@ describe("environment comparison identifier semantics", () => {
     expect(identical.normalised.ids).toBe(0);
   });
 
-  it("maps keyed identities in the collection that owns them", () => {
+  it("maps keyed identities in the collection that owns them", async () => {
     const book = (id: number) => ({ id, name: "Book", slug: "book" });
     const things = (id: number) => ({ [String(id)]: { id, name: "Thing" } });
-    const probe = compareRows(
+    const probe = await compareRows(
       [
         ["GET", "/api/books", [book(1)]],
         ["GET", "/api/books/1", book(1)],
