@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
-import { validateRepository } from "./github-api.mjs";
+import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
 import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -277,8 +277,8 @@ function normalizeStep(step) {
 function duration(startValue, endValue) {
   if (typeof startValue !== "string" || typeof endValue !== "string")
     return unknownDuration("timestamp unavailable");
-  const start = Date.parse(startValue);
-  const end = Date.parse(endValue);
+  const start = parseGitHubTimestamp(startValue);
+  const end = parseGitHubTimestamp(endValue);
   if (!Number.isFinite(start) || !Number.isFinite(end))
     return unknownDuration("invalid timestamp");
   const milliseconds = end - start;

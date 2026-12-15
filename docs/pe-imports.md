@@ -97,10 +97,14 @@ see [read allowance](reference/limits-and-recovery.md#static-reader-read-allowan
 256 import and delay-load descriptors are examined by default (4096 maximum),
 and at most 8192 functions across every table (262144 maximum). Malformed PE
 headers and exhausted DLL or function budgets fail without partial success.
-Decoded DLL and function names are limited to a fixed 16 MiB of retained text
-with no runtime override; `max_file_bytes`, `max_dlls` and `max_functions` do
-not raise it. Resource failures report the exhausted allowance as `limit`
-(`dlls`, `functions` or `retained_text`) with matching recovery.
+Decoded DLL and function names share 16 MiB of retained text by default
+(`max_text_bytes`, 256 MiB maximum; CLI `--max-text-bytes`); exhausting it also
+fails without partial success, and `max_file_bytes`, `max_dlls` and
+`max_functions` do not raise it. A refusal for the DLL, function or name text
+budget reports `details.limit` for its control (`max_dlls`, `max_functions` or
+`max_text_bytes`), and `details.reported_limits.boundary` names the exhausted
+allowance (`dlls`, `functions` or `retained_text`). See
+[adjustable budget recovery](reference/limits-and-recovery.md#adjustable-budget-recovery).
 
 Unreadable DLL names, hint/name entries, thunks, or descriptors are reported as
 partial coverage with `issues`. A

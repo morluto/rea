@@ -1,3 +1,4 @@
+import { processCaptureHostRefusal } from "../process/capture/ProcessCaptureCapability.js";
 import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import {
   HOST_RESTRICTED_FEATURES,
@@ -24,6 +25,7 @@ export const sessionAvailabilityPolicy = (
   /** The host process capture plans for and runs on. */
   platform: NodeJS.Platform,
 ): (() => AvailabilityPolicy) => {
+  const captureRefusal = processCaptureHostRefusal(platform);
   const policy =
     configured ??
     (() => {
@@ -36,7 +38,7 @@ export const sessionAvailabilityPolicy = (
         signalRecordingEnabled: features.signalRecordingEnabled ?? false,
         wasmArtifactEnabled: features.wasmArtifactEnabled ?? false,
         evmInterfaceEnabled: features.evmInterfaceEnabled ?? false,
-        processCaptureEnabled: platform !== "win32",
+        processCaptureEnabled: true,
         recordedCrashEnabled: features.recordedCrashEnabled ?? false,
         binaryLayoutEnabled: features.binaryLayoutEnabled ?? false,
         firmwareInspectionEnabled: features.firmwareInspectionEnabled ?? false,
@@ -59,6 +61,14 @@ export const sessionAvailabilityPolicy = (
     const value: AvailabilityPolicy = policy();
     return {
       ...value,
+      processCaptureEnabled:
+        captureRefusal === undefined && value.processCaptureEnabled,
+      ...(captureRefusal === undefined
+        ? {}
+        : {
+            processCaptureHostRemediation:
+              captureRefusal.remediationAction ?? captureRefusal.reason,
+          }),
       ...(defaults.optionalProviderLoadFailures === undefined
         ? {}
         : {
