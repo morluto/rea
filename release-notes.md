@@ -298,6 +298,7 @@
 * **cli:** reject unmatched closing brackets in output filters ([0e88f0c](https://github.com/morluto/rea/commit/0e88f0c6c46d5577336472baea7b142ce2d2b9ce))
 * **cli:** render selector recovery with registered commands ([#18530](https://github.com/morluto/rea/issues/18530)) ([66bbec4](https://github.com/morluto/rea/commit/66bbec4a6f422ac49aa0b7b7567eaca9599ff280))
 * **cli:** report invalid mcp add options before checking Amp scope ([#19453](https://github.com/morluto/rea/issues/19453)) ([b38884b](https://github.com/morluto/rea/commit/b38884b3c580ad7ec45efa4251b0721e9dbe0fc3))
+* **cli:** report source as none for unconfigured settings in rea config ([#14040](https://github.com/morluto/rea/issues/14040)) ([e7d8ded](https://github.com/morluto/rea/commit/e7d8ded674d46956f17af79c958da62115e2a596))
 * **cli:** report the fixed JSON stdin ceiling ([#19409](https://github.com/morluto/rea/issues/19409)) ([29a6704](https://github.com/morluto/rea/commit/29a6704d0ad84cfa46ea0025d0b563b7fe7b15c6))
 * **cli:** require decimal slice bounds in --filter-output expressions ([#19715](https://github.com/morluto/rea/issues/19715)) ([557d689](https://github.com/morluto/rea/commit/557d689744ccfd0e76fb2139f2b60d2cce7ee28f))
 * **cli:** say array options repeat per value in help ([77b43be](https://github.com/morluto/rea/commit/77b43be692c55b6c5cc2b93c34f57fc13dbb7776))
