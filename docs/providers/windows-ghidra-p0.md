@@ -18,7 +18,8 @@ additional permission flag or degraded mode is required.
 - an operator-installed Ghidra distribution and 64-bit full JDK in the
   [supported range](../getting-started/installation.md#ghidra);
 - an explicit native, non-managed x86, x86-64, ARMNT (Thumb-2) or ARM64 PE application/DLL, a
-  [DOS MZ executable](ghidra-dos.md), or a
+  [DOS MZ executable](ghidra-dos.md), an admitted [ELF](#elf-targets-on-windows)
+  or [thin Mach-O](#mach-o-targets-on-windows), or a
   [raw NMOS 6502 image](raw-binary.md#nmos-6502) with a caller-supplied entry; and
 - the 27 read-only Ghidra inventory, memory, and function-analysis operations.
 
@@ -27,8 +28,8 @@ PE load-image inspection returns an explicit unsupported attestation status.
 Independent verification covers admitted DOS MZ, explicit COM, explicit
 [raw-binary imports](raw-binary.md), and explicit
 [GameCube DOL images](../ghidra-dol.md) on their supported hosts, including the
-admitted DOS MZ and raw NMOS 6502 mappings on Windows. Windows P0 admission remains limited
-to native PE, DOS MZ, and raw NMOS 6502 images; explicit COM is not admitted. For x64 PE
+admitted DOS MZ and raw NMOS 6502 mappings on Windows. Explicit COM is unavailable
+on Windows P0. For x64 PE
 NativeAOT RTR 9.1, the read-only snapshot parser can report metadata through
 `inspect_native_load_image` and `inspect_native_data_type` without a JAR or
 database mutation: MethodTable relationships, virtual slots and frozen strings.
@@ -43,13 +44,15 @@ uses its separate execution-free provider.
 
 ## ELF targets on Windows
 
-Windows Ghidra P0 declines ELF executables and shared libraries, including
-Android native libraries, with `target_format_unsupported`. For an ELF
-import, run REA, Linux Ghidra, and a supported Linux JDK inside WSL2 or on a
-supported Linux host. Follow the
-[Ghidra installation instructions](../getting-started/installation.md#ghidra),
-then reopen the target using its Linux path. Launch the REA MCP server in that
-environment so it uses the Linux provider.
+Windows Ghidra P0 imports x86-64 and ARM64 ELF and ARMv7 Linux hard-float
+executables for read-only analysis. The ARMv7 profile requires a little-endian
+ELF32 executable with EABI5 and readable ARMv7-A attributes.
+
+For an ELF target outside those profiles, run REA, Linux Ghidra and a supported
+Linux JDK inside WSL2 or on a supported Linux host. Follow the
+[Ghidra installation instructions](../getting-started/installation.md#ghidra).
+Reopen the target using its Linux path and start the REA MCP server in that
+environment.
 
 Raw 6502 imports retain the same native filesystem and process ownership
 requirements. The complete image must fit in the 16-bit address space; no
@@ -74,14 +77,11 @@ and DLLs.
 
 ## Mach-O targets on Windows
 
-Windows Ghidra P0 declines Mach-O executables with `target_format_unsupported`.
-If you already have [IDA configured](ida-provider.md), select it for a supported
-thin Mach-O. For a universal binary, follow IDA's slice guidance before opening
-the target.
-
-To use Ghidra, reopen the target on a supported Linux or macOS host. From
-Windows, follow the [WSL2 setup above](#elf-targets-on-windows) and open the
-Mach-O using its Linux path.
+Windows Ghidra P0 imports thin x86-64 and ARM64 Mach-O for read-only analysis.
+For universal Mach-O, open the file in Ghidra on a supported Linux or macOS
+host, or follow [IDA's slice guidance](ida-provider.md). From Windows, use the
+[WSL2 setup above](#elf-targets-on-windows) and open the file using its Linux
+path.
 
 ## Database edit boundary
 
