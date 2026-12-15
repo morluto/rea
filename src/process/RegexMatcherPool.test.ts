@@ -443,3 +443,31 @@ it("does not post to or terminate an idle worker when the signal aborts after ac
   expect(worker.patterns).toEqual(["alpha", "gamma"]);
   expect(fakeWorkers.constructed).toBe(1);
 });
+
+it("discards a worker reply when another listener stops abort propagation", async () => {
+  const caller = new AbortController();
+  caller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const reason = new Error("stop matching");
+  const pending = search("HOLD", ["HOLD"], {
+    signal: caller.signal,
+    deadlineMs: 5000,
+  });
+  try {
+    await waitFor(() =>
+      expect(fakeWorkers.instances[0]?.releaseReply).toBeTypeOf("function"),
+    );
+    const worker = fakeWorkers.instances[0]!;
+    caller.abort(reason);
+    worker.releaseReply!();
+    const result = await pending;
+    if (result.ok) throw new Error("worker success replaced cancellation");
+    expect(result.error.cause).toBe(reason);
+    expect(worker.exited).toBe(true);
+  } finally {
+    releaseHeldWorkers();
+  }
+});
