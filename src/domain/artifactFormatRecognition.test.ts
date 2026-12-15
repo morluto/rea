@@ -778,6 +778,7 @@ it("recognizes EVTX by its complete signature, independently of structural valid
   );
   for (const bytes of [
     Buffer.from("ElfFile"),
+    Buffer.from("ElfFIle\0"),
     Buffer.from("ElfFileX"),
     Buffer.from("ElfChnk\0"),
   ])
