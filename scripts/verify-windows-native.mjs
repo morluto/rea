@@ -266,9 +266,39 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     assert(client);
     const targetConfig = join(configHome, "settings.json");
     const originalConfig = '{ "theme": "keep" }';
-    await mkdir(dirname(client.configPath), { recursive: true });
-    await writeFile(targetConfig, originalConfig);
-    await symlink(targetConfig, client.configPath, "file");
+    const commands = await createVerifierCommands();
+    fixture.releaseAfter(() => commands.close());
+    // The owned Windows launcher makes the current user the default file
+    // owner for newly created fixture paths, including on an elevated host.
+    const createLinkedConfig = `
+      import { mkdir, symlink, writeFile } from "node:fs/promises";
+      import { dirname } from "node:path";
+      const [link, target, original] = process.argv.slice(1);
+      await mkdir(dirname(link), { recursive: true });
+      await writeFile(target, original);
+      await symlink(target, link, "file");
+    `;
+    await commands.exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        createLinkedConfig,
+        client.configPath,
+        targetConfig,
+        originalConfig,
+      ],
+      { timeout: 20_000 },
+    );
+    for (const [name, path] of [
+      ["link", client.configPath],
+      ["target", targetConfig],
+    ])
+      assert.deepEqual(
+        native.call("config_path_owner_is_current_user", [path]),
+        { owned: true },
+        `The Windows setup fixture ${name} must belong to the current user.`,
+      );
     const configured = await configureClientConfiguration(client, {}, [
       process.execPath,
       join(packageRoot, "scripts/rea.mjs"),
@@ -350,8 +380,6 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     await mkdir(inheritingDirectory);
     await mkdir(threeTrusteesDirectory);
     await mkdir(unrelatedPrincipalDirectory);
-    const commands = await createVerifierCommands();
-    fixture.releaseAfter(() => commands.close());
     await commands.exec(
       "powershell.exe",
       windowsPowerShellArguments(
