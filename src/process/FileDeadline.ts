@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Deadline } from "../domain/deadline.js";
 
 /** How a wait for one file-system step ended. */
@@ -32,6 +33,11 @@ export const fileDeadline = (
     timeoutMs === undefined ? undefined : Deadline.after(timeoutMs);
   let ended: "cancellation" | "deadline" | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let abortListener: Disposable | undefined;
+  const disposeAbort = (): void => {
+    abortListener?.[Symbol.dispose]();
+    abortListener = undefined;
+  };
   type Reason = "cancellation" | "deadline";
   // A shared pending promise would retain one reaction per completed step.
   const waiters = new Set<(by: Reason) => void>();
@@ -42,6 +48,7 @@ export const fileDeadline = (
       clearTimeout(timer);
       timer = undefined;
     }
+    disposeAbort();
     for (const notify of waiters) notify(by);
     waiters.clear();
   };
@@ -60,7 +67,8 @@ export const fileDeadline = (
     interrupt("cancellation");
   } else {
     arm();
-    signal?.addEventListener("abort", cancel, { once: true });
+    if (ended === undefined && signal !== undefined)
+      abortListener = addAbortListener(signal, cancel);
   }
   return {
     get ended() {
@@ -108,8 +116,11 @@ export const fileDeadline = (
       }
     },
     release: () => {
-      if (timer !== undefined) clearTimeout(timer);
-      signal?.removeEventListener("abort", cancel);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      disposeAbort();
     },
   };
 };

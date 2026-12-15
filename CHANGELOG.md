@@ -160,6 +160,8 @@
 
 - Refuse user configuration edits when REA cannot preserve the original in a private, regular backup file. [#19386](https://github.com/morluto/rea/issues/19386). Thanks @PCTEJA.
 
+- Keep file-deadline waits cancellable when another listener stops abort propagation. Dispose abort listeners when the deadline expires. [#19473](https://github.com/morluto/rea/pull/19473). Thanks @xu91102.
+
 - Keep worker frame and output-close waits cancellable when another listener has stopped propagation on the shared signal. [#19443](https://github.com/morluto/rea/pull/19443). Thanks @ShuaixinHuang.
 
 - Reuse inventory container readers and the retained root descriptor during release-exposure inspection, preserving selected-file identity and retryable cleanup. [#19314](https://github.com/morluto/rea/pull/19314). Thanks @xu91102.
