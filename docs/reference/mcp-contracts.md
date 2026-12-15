@@ -1868,6 +1868,17 @@ An atomic Evidence bundle or snapshot write can commit before later cancellation
 or staging cleanup failure. Cancellation observed before publication leaves the
 destination unchanged; once publication has started, the owning operation can
 complete it.
+A refused no-overwrite hard-link publication reports
+`reason: hardlink-publication-refused` and the observed `system_code`
+(`EPERM`, `ENOTSUP`, `EOPNOTSUPP`, `ENOSYS` or `EXDEV`). Choose another
+destination that permits hard links. `EXDEV` requires staging and publication
+on the same filesystem. For the other codes, when the operation exposes `overwrite`, its recovery
+also offers that option if replacement is intended; it never enables replacement
+automatically. The refusal alone does not establish that the filesystem lacks
+hard-link support. A pending staging cleanup remains `cleanup_incomplete`; after
+cleanup succeeds the publication refusal is `resource_constraint` with
+`retry_class: change_first`.
+
 Inspect the returned receipt before retrying or replacing output:
 
 | Outcome                                                                 | Receipt                                                                    |
@@ -2325,7 +2336,7 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
+(`nds-entry`), FIT images (`fit-image`), romfs entries (`romfs-entry`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
 .NET resource set entries (`dotnet-resources-entry`), .NET assembly manifest resources (`dotnet-assembly-resource`),
 MetaTrader program resources (`mql-program-entry`), Lua bytecode prototypes
 (`lua-bytecode-entry`), Amiga Hunk entries (`amiga-hunk-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;

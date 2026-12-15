@@ -51,6 +51,33 @@ it.each(["loadFile", "loadURL"])(
   },
 );
 
+// The renderer URL is also reported as the call's network endpoint.
+it.each([
+  ["http", "80"],
+  ["https", "443"],
+])(
+  "removes URL userinfo from a %s BrowserWindow loadURL renderer path",
+  (scheme, port) => {
+    const raw = `${scheme}://fixture:placeholder@app.example.test:${port}/index.html?page=1#top`;
+    const clean = `${scheme}://app.example.test:${port}/index.html?page=1#top`;
+    const analysis = analyzeCommonJsStaticFixture(
+      `const{BrowserWindow}=require('electron');const win=new BrowserWindow();win.loadURL(${JSON.stringify(raw)});new BrowserWindow().loadURL("https://app.example.test/users/@me");`,
+    );
+    expect(analysis.role_paths.map(({ path }) => path)).toEqual([
+      clean,
+      "https://app.example.test/users/@me",
+    ]);
+    expect(analysis.endpoints.map(({ value }) => value)).toEqual([
+      clean,
+      "https://app.example.test/users/@me",
+    ]);
+    const intended = new URL(raw);
+    intended.username = "";
+    intended.password = "";
+    expect(new URL(clean).href).toBe(intended.href);
+  },
+);
+
 const absoluteParts = [
   ["/app", "/shared/preload.js"],
   ["ignored", "/app", "preload.js"],

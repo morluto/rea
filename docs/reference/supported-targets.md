@@ -1,7 +1,64 @@
 # Supported targets and requirements
 
 REA requires Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), or 26.12.1+, plus npm.
-The table lists what REA returns for each target and which tools or host it requires.
+Check [your computer](#host-compatibility) first, then [the file or app](#target-types)
+you want to inspect.
+
+## Host compatibility
+
+Use the row for the computer **running REA**. Ask your agent to check it, or run
+`node -p "process.platform + ' ' + process.arch"` in the same terminal as REA.
+For example, `win32 x64` means Windows with x64 Node.js. The file can use a
+different operating system or processor. A Windows x64 computer can inspect
+an ARM64 program without running ARM64 Node.js.
+
+| Host and Node.js architecture | Options for compiled programs                                                                                                                                                                                 | Evidence and limits                                                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux x64                     | Ghidra, Hopper, [IDA](../providers/ida-provider.md#verification) and [Kuna](../kuna-provider.md). [Automatic Hopper installation](../getting-started/installation.md#hopper) supports selected distributions. | Package and portable tests, plus [real provider checks](../testing-lanes.md) on selected installations. Kuna 1.1000 was verified inside WSL2. |
+| Linux arm64                   | Ghidra needs a [matching native decompiler](../getting-started/installation.md#ghidra). Hopper's Linux packages require x64.                                                                                  | Package tests. Check the provider on your machine.                                                                                            |
+| macOS arm64 (Apple silicon)   | Hopper, Ghidra with a [native decompiler](../getting-started/installation.md#macos-arm64-native-decompiler), [IDA](../providers/ida-provider.md#verification) or [Kuna](../kuna-provider.md).                 | Package and Apple tests, plus real Ghidra 12.2, IDA and Kuna checks on specific installations.                                                |
+| macOS x64 (Intel)             | Hopper or Ghidra with a [matching decompiler](../getting-started/installation.md#missing-macos-native-decompiler).                                                                                            | Intel package tests run during full CI checks.                                                                                                |
+| Windows x64                   | [Experimental, read-only Ghidra](../providers/windows-ghidra-p0.md) on local NTFS/ReFS drives and [IDA](../providers/ida-provider.md). No Hopper, native Kuna or live terminal capture.                       | Windows Server tests cover packaged process controls. See the provider guides for tests on specific installations.                            |
+| Windows arm64                 | The bundled Windows helper needs x64 Node.js. Native arm64 Node.js cannot use it for Ghidra, JADX or the JavaScript analysis worker.                                                                          | Native arm64 REA is unverified.                                                                                                               |
+
+These version numbers describe what the programs need to run.
+[Node.js supports an OS release only while its vendor does](https://github.com/nodejs/node/blob/v24.22.1/BUILDING.md#platform-list).
+
+- REA checks for **macOS 12 or newer**. On macOS 12 through 13.4,
+  use [Node.js 22](https://github.com/nodejs/node/blob/v22.23.4/BUILDING.md#platform-list)
+  at 22.23.4 or later in that series. The official
+  [Node.js 24](https://github.com/nodejs/node/blob/v24.22.1/BUILDING.md#platform-list)
+  and [Node.js 26](https://github.com/nodejs/node/blob/v26.12.1/BUILDING.md#platform-list)
+  builds require macOS 13.5 or newer. SQLite inspection is unavailable on Node.js 22.
+- For **JavaScript analysis and other tools that start a process**, Linux needs
+  a [procps-compatible `ps`](../getting-started/installation.md#linux-owned-process-prerequisite).
+  On macOS, REA uses a packaged helper when available. Otherwise, it checks
+  the Swift toolchain and reuses a verified helper or builds one.
+  [Terminal capture](../guides/runtime/process-capture.md) also
+  needs the native terminal module. Comparing saved captures works on Windows.
+- On **Windows**, the [native helper](https://github.com/morluto/rea/blob/main/native/windows/README.md) uses
+  Windows 10 or newer system APIs. Use **WSL2** for Linux workflows such as
+  [ELF analysis](../providers/windows-ghidra-p0.md#elf-targets-on-windows)
+  or [Kuna](../kuna-provider.md#windows-with-wsl2). Run Node.js, REA and the
+  provider inside the same Linux distribution. Use Linux paths and start your
+  agent's REA server there. For Mach-O, see
+  [Windows Ghidra's recovery guidance](../providers/windows-ghidra-p0.md#mach-o-targets-on-windows).
+- On **Linux**, the Node.js platform tables above list kernel 4.18 and
+  glibc 2.28 as the baseline for the standard x64 and arm64 builds.
+  REA checks the distribution separately. `rea doctor` recognizes the
+  apt, dnf and pacman families.
+- Alpine uses musl. [Node.js 26 has a separate Linux x64 musl build](https://github.com/nodejs/node/blob/v26.12.1/BUILDING.md#official-binary-platforms-and-toolchains).
+  Live terminal capture needs a glibc-based Node.js runtime on Linux.
+  Alpine, NixOS, Android/Termux and FreeBSD lack full REA host verification.
+  Some built-in readers may still work on these systems.
+
+A package test checks that REA can start and perform selected tasks.
+Check optional tools separately. For example, ask your agent to check Ghidra
+or run `npx rea-agents@latest doctor --provider ghidra` before using it.
+See [provider setup](#choosing-a-deep-analysis-provider) for other options.
+
+## Target types
+
 For worked examples by target type, see the [guides on rea.tools](https://rea.tools/guides/).
 
 | Target                  | What REA returns                                                                                                                   | Requirements and guide                                                                                                                                           |
@@ -30,6 +87,7 @@ For worked examples by target type, see the [guides on rea.tools](https://rea.to
 | Game Boy Advance ROMs   | Entry branch, logo match, title and codes, complement check, multiboot fields; nothing executed                                    | Built-in static header parsing; [Game Boy Advance ROMs](../guides/firmware/gba-roms.md)                                                                          |
 | Nintendo DS ROMs        | Cartridge header, ARM9/ARM7 load facts, overlay tables and FNT/FAT file ranges; nothing decrypted                                  | Built-in static header and table parsing; [Nintendo DS ROMs](../guides/firmware/nds-roms.md)                                                                     |
 | Image4 containers       | IM4P type, compression and keybag presence; IM4M properties and digests; stored payload bytes                                      | Built-in static DER parsing; nothing decrypted; [Image4 containers](../guides/apple/image4-containers.md)                                                        |
+| Linux romfs images      | Superblock and per-header checksums, directory tree, symlink targets, special-node omissions and file ranges                       | Built-in offline `-rom1fs-` reader; nothing mounted or executed; [Linux romfs images](../guides/firmware/romfs-images.md)                                        |
 | MetaTrader programs     | EX4/EX5 program type, build, copyright/link/version properties, resource table; body and resources as stored                       | Built-in static header parsing; nothing decrypted; [EX4 and EX5 programs](../guides/artifacts/mql-programs.md)                                                   |
 | Nintendo 64 ROMs        | Cartridge header, CIC/IPL3 variant, CRC pair and big-endian program.z64; nothing executed                                          | Built-in static header parsing; [Nintendo 64 ROMs](../guides/firmware/n64-roms.md)                                                                               |
 | Sega Mega Drive ROMs    | Vector table, header fields, declared and computed checksum, ROM and RAM ranges; SMD dumps de-interleaved                          | Built-in static header parsing; [Sega Mega Drive ROMs](../guides/firmware/mega-drive-roms.md)                                                                    |
@@ -60,7 +118,7 @@ For worked examples by target type, see the [guides on rea.tools](https://rea.to
 | Kubernetes audit logs   | Line, stage and verb totals, plus a bounded request sample joined by auditID                                                       | Built-in static JSON-lines reader; no cluster contact; [Kubernetes audit logs](../guides/artifacts/kubernetes-audit-logs.md)                                     |
 | Windows event logs      | Record inventory with chunk, offset, EventRecordID and record-header timestamps                                                    | Built-in static EVTX reader; [Windows event logs](../guides/data/evtx-archives.md)                                                                               |
 | Recorded Linux crashes  | Raw notes, every recorded thread's registers/signals and optional mapping candidates                                               | Caller-supplied pwntools on Linux x64; optional GDB/pwndbg; [recorded crashes](../guides/native/recorded-crashes.md)                                             |
-| JavaScript / Electron   | Modules, imports, source maps, routes, IPC, native add-ons, `rea audit-release-exposure`                                           | Node.js and npm; Linux: procps-compatible `ps`; [application analysis](../guides/javascript/javascript-application-workflows.md)                                 |
+| JavaScript / Electron   | Modules, imports, source maps, routes, IPC, native add-ons, `rea audit-release-exposure`                                           | [Host prerequisites](#host-compatibility) and [application analysis](../guides/javascript/javascript-application-workflows.md)                                   |
 | Websites                | Page structure, scripts, network observations and requested screenshots                                                            | A Chrome-family browser; [browser analysis](../guides/web/browser-observation.md)                                                                                |
 | Saved network captures  | Requests, responses, exposed payloads and source locations                                                                         | HAR or Fiddler Everywhere SAZ; mitmdump on Linux for native mitmproxy; [capture guide](../guides/web/web-network-captures.md)                                    |
 | .NET assemblies         | Metadata, CIL instructions, declared native dependencies and build comparisons                                                     | None (static only); [managed-code guide](../guides/managed/managed-code-analysis.md)                                                                             |
