@@ -1,7 +1,10 @@
 import type { ServerContext } from "@modelcontextprotocol/server";
 import type { z } from "zod";
 
-import type { CapabilityAvailabilityProbes } from "../application/CapabilityAvailability.js";
+import type {
+  CapabilityAvailabilityProbes,
+  ProcessPrerequisites,
+} from "../application/CapabilityAvailability.js";
 import {
   BINARY_SESSION_SUMMARY_OMITTED_FIELDS,
   type BinarySessionDetail,
@@ -53,8 +56,9 @@ export interface SessionStatusToolOptions extends CapabilityAvailabilityProbes {
 const probeSessionAvailability = async (
   probes: CapabilityAvailabilityProbes,
   signal: AbortSignal,
-  advertisesFamily: (family: ToolFamilyId) => boolean,
+  server: Pick<EvidenceMcpServer, "advertisesFamily" | "advertisesTool">,
 ): Promise<{
+  readonly prerequisites: ProcessPrerequisites | undefined;
   readonly android: ProviderAvailability | undefined;
   readonly adb: ProviderAvailability | undefined;
   readonly apktool: ProviderAvailability | undefined;
@@ -62,17 +66,24 @@ const probeSessionAvailability = async (
   readonly evmLimiter: ProviderAvailability | undefined;
 }> => {
   const probe = <T>(family: ToolFamilyId, run: () => Promise<T> | undefined) =>
-    advertisesFamily(family) ? Promise.resolve().then(run) : undefined;
+    server.advertisesFamily(family) ? Promise.resolve().then(run) : undefined;
   const pending = [
     probe("android", () => probes.androidAnalysisAvailability(signal)),
     probe("adb", () => probes.adbAnalysisAvailability?.(signal)),
     probe("apktool", () => probes.apktoolAnalysisAvailability?.(signal)),
     probe("jeb", () => probes.jebAnalysisAvailability?.(signal)),
     probe("artifact", () => probes.evmLimiterAvailability?.(signal)),
+    probe("session", () =>
+      probes.processPrerequisites?.(signal, {
+        javascript: server.advertisesTool("analyze_javascript_application"),
+        capture: server.advertisesTool("capture_process_scenario"),
+      }),
+    ),
   ] as const;
   try {
-    const [android, adb, apktool, jeb, evmLimiter] = await Promise.all(pending);
-    return { android, adb, apktool, jeb, evmLimiter };
+    const [android, adb, apktool, jeb, evmLimiter, prerequisites] =
+      await Promise.all(pending);
+    return { android, adb, apktool, jeb, evmLimiter, prerequisites };
   } catch (cause: unknown) {
     const settled = await Promise.allSettled(pending);
     let failure = cause;
@@ -117,7 +128,7 @@ export const readSessionStatus = async (
     availabilityResults = await probeSessionAvailability(
       options,
       context.mcpReq.signal,
-      (family) => server.advertisesFamily(family),
+      server,
     );
     // Snapshot the session only after readiness inspection finishes so
     // session changes occurring before probe completion are reflected.
@@ -140,6 +151,7 @@ export const readSessionStatus = async (
     status,
     {
       ...availabilityPolicy(),
+      ...availabilityResults.prerequisites,
       ...(availabilityResults.android === undefined
         ? {}
         : { androidAnalysisAvailability: availabilityResults.android }),

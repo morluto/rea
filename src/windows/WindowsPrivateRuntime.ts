@@ -76,6 +76,14 @@ export class WindowsRuntimeWriteTransientUnavailableError extends RuntimeControl
   }
 }
 
+/** Check the control used by staged source writes before admitting a worker. */
+export const windowsRuntimeWriteTransientFailure = (
+  authority: WindowsNativeAuthority,
+): WindowsRuntimeWriteTransientUnavailableError | undefined =>
+  authority.inspection.runtimeWriteTransient === true
+    ? undefined
+    : new WindowsRuntimeWriteTransientUnavailableError();
+
 const RUNTIME_CLEANUP_ATTEMPTS = 10;
 const RUNTIME_CLEANUP_RETRY_DELAY_MS = 100;
 
@@ -146,8 +154,8 @@ export class WindowsPrivateRuntime {
    */
   writeTransientFile(relativePath: string, content: string): void {
     this.#assertOpen();
-    if (this.authority.inspection.runtimeWriteTransient !== true)
-      throw new WindowsRuntimeWriteTransientUnavailableError();
+    const failure = windowsRuntimeWriteTransientFailure(this.authority);
+    if (failure !== undefined) throw failure;
     this.authority.call("runtime_write_transient", [
       this.observation.handle,
       relativePath,
