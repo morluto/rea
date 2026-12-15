@@ -909,7 +909,7 @@ it("passes the npm cache owner's selected path to package installation", async (
   ).toBe("${{ steps.npm-cache.outputs.path }}");
 });
 
-it("exports turbo remote-cache credentials wherever a workflow runs turbo", async () => {
+it("requires an explicit cache policy wherever a workflow runs Turbo", async () => {
   const packageScripts = z
     .object({ scripts: z.record(z.string(), z.string()) })
     .parse(
@@ -960,6 +960,7 @@ it("exports turbo remote-cache credentials wherever a workflow runs turbo", asyn
       const env = { ...workflow.env, ...job.env };
       const token = z.string().parse(env.TURBO_TOKEN);
       const cache = z.string().parse(env.TURBO_CACHE);
+      if (token === "" && cache === "local:rw" && !grantsReleaseWrite) continue;
       expect(env.TURBO_TEAM, `${file}:${name}`).toBe("${{ vars.TURBO_TEAM }}");
       const policy = JSON.stringify([token, cache, grantsReleaseWrite]);
       if (checkedPolicies.has(policy)) continue;
