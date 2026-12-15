@@ -19,6 +19,7 @@ import {
   retainProcessInspectionCleanup,
   processInspectionCancellationError,
 } from "../../providers/OwnedCommandCleanup.js";
+import { darwinOwnershipPrerequisite } from "../../providers/ownedProcessAvailability.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import { safeParseUtf8Json } from "../../domain/safeJson.js";
 import { Budget } from "../../domain/budget.js";
@@ -1817,17 +1818,20 @@ export class JavaScriptAnalysisWorker {
         `${path} during ${this.#phase}: ${errorMessage(cause)}`,
         { cause, capturedOutput: this.#captured() },
       );
-    return cause instanceof RuntimeControlUnavailableError
-      ? runtimeControlCapabilityError(PROVIDER, OPERATION, cause)
-      : new ProviderAdapterError(PROVIDER, OPERATION, {
-          cause,
-          capturedOutput: this.#captured(),
-          diagnostics: {
-            source_path: path,
-            phase: this.#phase,
-            message: errorMessage(cause),
-          },
-        });
+    if (cause instanceof RuntimeControlUnavailableError)
+      return runtimeControlCapabilityError(PROVIDER, OPERATION, cause);
+    const prerequisite = darwinOwnershipPrerequisite(cause)?.details;
+    return new ProviderAdapterError(PROVIDER, OPERATION, {
+      cause,
+      ...prerequisite,
+      capturedOutput: prerequisite?.capturedOutput ?? this.#captured(),
+      diagnostics: {
+        ...prerequisite?.diagnostics,
+        source_path: path,
+        phase: this.#phase,
+        message: errorMessage(cause),
+      },
+    });
   }
   #cleanupError(
     reason: string,

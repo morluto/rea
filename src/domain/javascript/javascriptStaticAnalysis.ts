@@ -86,7 +86,7 @@ import {
   type ParsedJavaScriptSource,
 } from "./javascriptSourceParser.js";
 
-import { createJavaScriptClientSdkScan } from "./javascriptClientSdkEndpoints.js";
+import { createJavaScriptClientSdkScan } from "./javascriptClientSdkScan.js";
 import { createJavaScriptRpcScan } from "./javascriptRpcEndpoints.js";
 import {
   hasUncertainTypeOnlyModuleSideEffect,

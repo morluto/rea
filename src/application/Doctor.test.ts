@@ -515,8 +515,7 @@ describe("doctor", () => {
     ).toEqual({
       node: `Install ${SUPPORTED_NODE_VERSION_PROSE}.`,
       host: "REA supports macOS 12+, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy.",
-      hopper:
-        "Automated Hopper setup is unavailable on this host: Upgrade to macOS 12 or newer. Configure a supported provider such as Ghidra or IDA, or set HOPPER_LAUNCHER_PATH to an existing launcher.",
+      hopper: "Upgrade to macOS 12 or newer.",
     });
   });
 
@@ -598,6 +597,24 @@ describe("doctor", () => {
       });
     },
   );
+  it.each([
+    ["win32", "arm64"],
+    ["freebsd", "x64"],
+    ["android", "arm64"],
+  ] as const)(
+    "avoids unavailable native tools on %s %s",
+    async (platform, architecture) => {
+      const result = await runDoctor(
+        undefined,
+        host({ platform, architecture }),
+      );
+      const hopper = result.checks.find(({ name }) => name === "hopper");
+      expect(hopper?.classification).toBe("unsupported_host");
+      expect(hopper?.remediation).toContain("Windows x64");
+      expect(hopper?.remediation).not.toMatch(/GHIDRA_INSTALL_DIR|IDA/);
+    },
+  );
+
   it("detects a manual configured Hopper before Homebrew", async () => {
     let brewProbes = 0;
     const result = await runDoctor(
@@ -1250,6 +1267,36 @@ describe("doctor scoped readiness", () => {
       expect.objectContaining({ name: "host", ok: false }),
     );
   });
+
+  it.each(["arm64", "arm"] as const)(
+    "uses one %s distribution observation for host support and Hopper recovery",
+    async (architecture) => {
+      const distribution = vi.fn(ubuntu2404Distribution).mockResolvedValueOnce({
+        id: "ubuntu",
+        versionId: "24.04",
+        architecture,
+        packageFamily: "deb",
+        hopperSetupSupported: false,
+      });
+      const report = await runDoctor(
+        undefined,
+        host({
+          platform: "linux",
+          architecture,
+          linuxDistribution: distribution,
+          executable: async () => false,
+        }),
+      );
+      expect(distribution).toHaveBeenCalledTimes(1);
+      expect(report.checks.find(({ name }) => name === "host")?.ok).toBe(true);
+      const advice = report.checks.find(
+        ({ name }) => name === "hopper",
+      )?.remediation;
+      expect(advice).toContain(`on ${architecture}`);
+      expect(advice).not.toMatch(/Ghidra|IDA/);
+      expect(advice).not.toContain("Run rea setup to install Hopper");
+    },
+  );
 
   it("accepts a Debian-family host that has no tested Hopper package", async () => {
     const result = await runDoctor(
