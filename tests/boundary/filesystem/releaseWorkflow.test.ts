@@ -875,7 +875,7 @@ it
   },
 );
 
-it("routes website verification through the central PR policy", async () => {
+it("routes website and documentation checks independently through the central PR policy", async () => {
   const workflow = z
     .object({
       on: z
@@ -897,6 +897,7 @@ it("routes website verification through the central PR policy", async () => {
   const ci = z
     .object({
       jobs: z.object({
+        docs: z.object({ if: z.string() }),
         website: z.object({
           uses: z.string(),
           if: z.string(),
@@ -912,7 +913,15 @@ it("routes website verification through the central PR policy", async () => {
       ),
     );
   expect(ci.jobs.website.uses).toBe("./.github/workflows/website-check.yml");
-  expect(ci.jobs.website.if).toBe("needs.changes.outputs.website == 'true'");
+  for (const website of ["true", "false"]) {
+    for (const docs of ["true", "false"]) {
+      const context = { needs: { changes: { outputs: { website, docs } } } };
+      expect(conditionValue(ci.jobs.website.if, context)).toBe(
+        website === "true",
+      );
+      expect(conditionValue(ci.jobs.docs.if, context)).toBe(docs === "true");
+    }
+  }
 });
 
 // The rehearsal executes the retained archive on a new read-only runner; the
