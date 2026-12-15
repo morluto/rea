@@ -127,7 +127,8 @@ const base64Stable = (bytes: Buffer, offset: number): string => {
 
 const whatwgQuery = (scalar: string): string => {
   let encoded = "";
-  for (const byte of Buffer.from(scalar, "utf8")) {
+  // The URL parser removes ASCII tab and newline before it serializes.
+  for (const byte of Buffer.from(scalar.replace(/[\t\n\r]/gu, ""), "utf8")) {
     const char = String.fromCharCode(byte);
     encoded +=
       byte < 0x21 || byte > 0x7e || `"#'<>`.includes(char)

@@ -75,23 +75,26 @@ it.each([
 );
 
 describe("browser scenario cursor redaction", () => {
-  it("redacts a declared secret in the query spelling a browser reports", () => {
-    const resolved = BrowserScenarioSecrets.resolve(
-      browserScenarioSchema.parse({
-        ...scenario,
-        secrets: [
-          { secret_id: "session", environment_variable: "REA_TEST_SESSION" },
-        ],
-      }),
-      { REA_TEST_SESSION: "pass word/1" },
-    );
-    if (!resolved.ok) throw resolved.error;
-    const secrets = resolved.value;
-    const reported = new URL("https://app.example.test/api?t=pass word/1").href;
-    expect(reported).toBe("https://app.example.test/api?t=pass%20word/1");
-    expect(secrets.sanitizeUrl(reported).url).not.toContain("pass%20word/1");
-    expect(secrets.redact(`GET ${reported}`)).not.toContain("pass%20word/1");
-  });
+  it.each(["pass word/1", "pass word/1\n"])(
+    "redacts a declared secret in the query spelling a browser reports: %j",
+    (secret) => {
+      const resolved = BrowserScenarioSecrets.resolve(
+        browserScenarioSchema.parse({
+          ...scenario,
+          secrets: [
+            { secret_id: "session", environment_variable: "REA_TEST_SESSION" },
+          ],
+        }),
+        { REA_TEST_SESSION: secret },
+      );
+      if (!resolved.ok) throw resolved.error;
+      const secrets = resolved.value;
+      const reported = new URL(`https://app.example.test/api?t=${secret}`).href;
+      expect(reported).toBe("https://app.example.test/api?t=pass%20word/1");
+      expect(secrets.sanitizeUrl(reported).url).not.toContain("pass%20word/1");
+      expect(secrets.redact(`GET ${reported}`)).not.toContain("pass%20word/1");
+    },
+  );
 
   it("redacts multiple occurrences, longest-match overlaps, percent case escapes, and reconstructed secrets", () => {
     const resolved = BrowserScenarioSecrets.resolve(
