@@ -330,3 +330,15 @@ it("finalizes an expired startup under its own budget and the caller's signal", 
     deadline.dispose();
   }
 });
+
+it("does not charge time after an observed timeout to startup diagnostics", () => {
+  const deadline = new ProviderStartupDeadline(1000);
+  try {
+    const now = vi.spyOn(performance, "now").mockReturnValue(1002);
+    expect(deadline.interruption).toBe("timeout");
+    now.mockReturnValue(1300);
+    expect(deadline.timeoutElapsedMs).toBe(1002);
+  } finally {
+    deadline.dispose();
+  }
+});

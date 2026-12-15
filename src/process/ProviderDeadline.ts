@@ -90,9 +90,10 @@ export class ProviderStartupDeadline {
 
   /** First control path that interrupted startup, if any. */
   get interruption(): "cancelled" | "timeout" | undefined {
-    return (
-      this.#interruption ?? (this.#budget.expired() ? "timeout" : undefined)
-    );
+    if (this.#interruption !== undefined) return this.#interruption;
+    if (!this.#budget.expired()) return undefined;
+    this.#timeoutElapsedMs ??= this.#budget.elapsedMs();
+    return "timeout";
   }
 
   /** Elapsed startup time at the first recorded observation of expiry. */
