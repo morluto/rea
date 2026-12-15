@@ -1896,8 +1896,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-protobuf-descriptors": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/protobufDescriptorsMcp.test.ts",
-        "advertises recover_protobuf_descriptors and recovers the descriptor",
+        "tests/acceptance/protobufDescriptorsCli.test.ts",
+        "advertises recover_protobuf_descriptors and returns the same Evidence through CLI and MCP",
       ),
     ),
     covered(
