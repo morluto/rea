@@ -121,9 +121,17 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
   });
   const proposal = workflow.jobs["release-proposal"];
   expect(proposal.if).toBe("github.event_name == 'push'");
-  const controller = proposal.steps.find((step) =>
+  const controllerIndex = proposal.steps.findIndex((step) =>
     step.run?.includes("scripts/release-proposal.mjs"),
   );
+  const editorialIndex = proposal.steps.indexOf(editorialStep(proposal));
+  for (const [index, step] of proposal.steps.entries()) {
+    if (JSON.stringify(step).includes("steps.editorial.outputs.frozen"))
+      expect(editorialIndex, step.name ?? step.uses ?? step.id).toBeLessThan(
+        index,
+      );
+  }
+  const controller = proposal.steps[controllerIndex];
   expect(controller?.env?.GH_TOKEN).toBe(
     "${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}",
   );
@@ -143,8 +151,6 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
     "fetch-depth": 0,
     "persist-credentials": false,
   });
-  expect(proposal.steps[0]?.run).toContain("rea:release-notes-finalized");
-  expect(proposal.steps[0]?.run).toContain("--paginate");
   const merged = workflow.jobs["merged-release"];
   expect(merged.if).toContain("github.event.pull_request.merged == true");
   expect(merged.if).toContain("github.repository");
@@ -156,6 +162,12 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
     "release-${{ inputs.release_branch || github.event.pull_request.merge_commit_sha || github.ref_name }}",
   );
 });
+
+function editorialStep(proposal: z.infer<typeof jobSchema>) {
+  const step = proposal.steps.find((step) => step.id === "editorial");
+  if (!step) throw new Error("Missing editorial step in release-proposal");
+  return step;
+}
 
 const finalizedRelease = {
   number: 1399,
@@ -204,7 +216,9 @@ it.each([
     frozen: true,
   },
 ])("preserves the proposal freeze for $name", async ({ pages, frozen }) => {
-  const step = (await readReleaseWorkflow()).jobs["release-proposal"].steps[0];
+  const step = editorialStep(
+    (await readReleaseWorkflow()).jobs["release-proposal"],
+  );
   const directory = await createTestTempDirectory("rea-release-editorial-");
   const output = join(directory, "output");
   const summary = join(directory, "summary");
@@ -219,7 +233,7 @@ it.each([
   );
   await execFileAsync(
     "bash",
-    ["-e", "-o", "pipefail", "-c", z.string().parse(step?.run)],
+    ["-e", "-o", "pipefail", "-c", z.string().parse(step.run)],
     {
       env: {
         ...process.env,
@@ -295,7 +309,9 @@ it.each([
   },
   { name: "empty response", pages: [], status: 0 },
 ])("fails closed before release-please on $name", async ({ pages, status }) => {
-  const step = (await readReleaseWorkflow()).jobs["release-proposal"].steps[0];
+  const step = editorialStep(
+    (await readReleaseWorkflow()).jobs["release-proposal"],
+  );
   const directory = await createTestTempDirectory(
     "rea-release-editorial-error-",
   );
@@ -315,7 +331,7 @@ it.each([
         "-o",
         "pipefail",
         "-c",
-        `${z.string().parse(step?.run)}\nprintf 'action-ran\n' >> "$GITHUB_OUTPUT"`,
+        `${z.string().parse(step.run)}\nprintf 'action-ran\n' >> "$GITHUB_OUTPUT"`,
       ],
       {
         env: {

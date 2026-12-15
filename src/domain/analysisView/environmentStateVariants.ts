@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   iterateUrlQueryParameters,
@@ -13,7 +14,6 @@ import {
   type ReplayKey,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
   requestLine,
 } from "./environmentStateRules.js";
 

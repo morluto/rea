@@ -11,10 +11,12 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  Zip64TailReader,
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
@@ -275,9 +277,6 @@ const parseDependencies = (
     version: xmlTrimmedAttribute(element, "version"),
     include: xmlTrimmedAttribute(element, "include"),
     exclude: xmlTrimmedAttribute(element, "exclude"),
-    development_dependency: parseTrueFalseText(
-      xmlTrimmedAttribute(element, "developmentDependency"),
-    ),
   });
   const fromGroup = (
     element: Element,
@@ -351,6 +350,10 @@ const parseNuspecDocument = (
       version: xmlTrimmedDirectText(metadataElement("version")),
       authors: indexedMetadataText(metadata, "authors"),
       description: indexedMetadataText(metadata, "description"),
+      // NuGet reads this flag from package metadata, not from dependency rows.
+      development_dependency: parseTrueFalseText(
+        xmlTrimmedDirectText(metadataElement("developmentDependency")),
+      ),
     },
     license:
       licenseElement === undefined
@@ -451,9 +454,11 @@ class RandomAccessZipReader extends Reader<undefined> {
   ): Promise<Uint8Array> {
     const readBytes = Math.min(length, this.size - index);
     if (readBytes < 0)
-      throw malformedArtifact(
+      throw malformedArtifactFor(
         "zip",
-        `ZIP archive is malformed: read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
+        "ZIP archive",
+      )(
+        `read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
       );
     const bytes = await this.#source.readRange(index, readBytes);
     if (bytes.length !== readBytes)
@@ -485,7 +490,7 @@ export const parseNugetNupkg = async (
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
   const reader = new ZipReader(
-    new RandomAccessZipReader(source, artifact.path),
+    new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,
   );
   const readLocalRange = (at: number, length: number): Promise<Uint8Array> =>

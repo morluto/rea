@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { unescapeJsonPointerToken } from "../jsonPointer.js";
 import { canonicalJson } from "../comparisonSemantics.js";
 import type { JsonValue } from "../jsonValue.js";
@@ -8,7 +9,6 @@ import {
   normalizedPath,
   replaceAt,
   type JsonObject,
-  type StateRecordFacts,
 } from "./environmentStateRules.js";
 import { isUuid, readClock } from "./environmentStateWriteValues.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";

@@ -1,4 +1,4 @@
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { firmwareInputFileSizeConstraint } from "../FirmwareFailures.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -15,13 +15,10 @@ import { err, ok } from "../../domain/result.js";
 import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { FirmwareMmioPort } from "../../ports/binaryDiagnostics/FirmwareMmioPort.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   ArtifactResourceScope,
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   type StableArtifactFileSystem,
 } from "../../resources/index.js";
 import { inspectLiteralPools } from "./literalPoolInspection.js";
@@ -41,8 +38,8 @@ export class FirmwareMmioProvider implements FirmwareMmioPort {
   }
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       FIRMWARE_MMIO_PROVIDER,
       OPERATION,
     );
@@ -93,10 +90,9 @@ const mmioFailure = (
   input: InspectFirmwareMmioInput,
   progress: MmioInspectionProgress,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: FIRMWARE_MMIO_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -138,49 +134,16 @@ const mmioFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) => {
-        const requiredBytes =
-          failure.observedBytes === undefined
-            ? undefined
-            : failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-              ? Number(failure.observedBytes)
-              : failure.observedBytes;
-        return parseLimitConstraint(
+      fileSize: (failure) =>
+        firmwareInputFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            FORMAT,
-            failure.message,
-            {
-              name: "max_file_bytes",
-              maximum: input.max_file_bytes,
-              ...(requiredBytes === undefined
-                ? {}
-                : { required: requiredBytes }),
-            },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: budgetLimit(
-              "max_file_bytes",
-              input.max_file_bytes,
-              requiredBytes,
-            ),
-          },
-        );
-      },
-    }),
-  );
-  if (progress.completed !== undefined) {
-    primary.retainPartialObservation(progress.completed);
-  }
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    FIRMWARE_MMIO_PROVIDER.id,
-    OPERATION,
+          FORMAT,
+          failure,
+          firmwareMmioBudgetLimit("max_file_bytes", input.max_file_bytes),
+          FIRMWARE_MMIO_BUDGETS.max_file_bytes.maximum,
+        ),
+    },
     progress.observed,
+    progress.completed,
   );
 };

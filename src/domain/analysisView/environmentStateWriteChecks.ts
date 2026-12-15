@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { ServedOrder } from "./environmentStateWriteOrder.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
@@ -27,7 +28,6 @@ import {
   type StateEntity,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
   type StateView,
   segmentsOf,
 } from "./environmentStateRules.js";

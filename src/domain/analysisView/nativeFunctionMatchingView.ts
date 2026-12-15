@@ -1,4 +1,5 @@
-import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
+import { completeSummaryView } from "./analysisViewBase.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -12,7 +13,7 @@ import {
 } from "../native/functionMatching.js";
 import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 import {
   ANALYSIS_VIEW_PAGE_ALLOWANCE,
   ANALYSIS_VIEW_PAGE_BYTES,
@@ -209,10 +210,11 @@ const isUnfilteredMatchRequest = (view: MatchRequest): boolean =>
   (view.collection !== "functions" ||
     (view.sides === undefined && view.names === undefined));
 
-const selectedItems = (
+const selectMatchPage = <Base extends { readonly parent_evidence_id: string }>(
   entry: Checked,
   view: MatchRequest,
   indices: readonly number[] | undefined,
+  base: Base,
 ) => {
   const defaults =
     view.collection === "matches"
@@ -245,47 +247,55 @@ const selectedItems = (
   const columns = (row: Readonly<Record<string, JsonValue>>) =>
     Object.fromEntries([...fields].map((field) => [field, row[field]!]));
   if (view.collection === "matches")
-    return selectViewRows(
+    return selectViewPageWithSingleRowFallback(
       entry.report.matches,
       view,
-      undefined,
-      (row) => {
-        const left_count = row.left.length;
-        const right_count = row.right.length;
-        return {
-          ...columns({ ...row, left_count, right_count }),
-          match_id: row.match_id,
-          state: row.state,
-          left_count,
-          right_count,
-        };
+      {
+        matches: undefined,
+        project: (row) => {
+          const left_count = row.left.length;
+          const right_count = row.right.length;
+          return {
+            ...columns({ ...row, left_count, right_count }),
+            match_id: row.match_id,
+            state: row.state,
+            left_count,
+            right_count,
+          };
+        },
+        candidateIndices: indices,
       },
-      indices,
+      base,
+      "function matching matches",
     );
-  return selectViewRows(
+  return selectViewPageWithSingleRowFallback(
     functionRows(entry),
     view,
-    undefined,
-    (row) => {
-      const member = row.member;
-      return {
-        ...columns({
-          ...member,
+    {
+      matches: undefined,
+      project: (row) => {
+        const member = row.member;
+        return {
+          ...columns({
+            ...member,
+            match_id: row.match_id,
+            state: row.state,
+            side: row.side,
+          }),
+          function_id: member.function_id,
           match_id: row.match_id,
           state: row.state,
           side: row.side,
-        }),
-        function_id: member.function_id,
-        match_id: row.match_id,
-        state: row.state,
-        side: row.side,
-        inventory_evidence_id: member.inventory_evidence_id,
-        source_index: member.source_index,
-        address: member.address,
-        evidence_links: member.evidence_links,
-      };
+          inventory_evidence_id: member.inventory_evidence_id,
+          source_index: member.source_index,
+          address: member.address,
+          evidence_links: member.evidence_links,
+        };
+      },
+      candidateIndices: indices,
     },
-    indices,
+    base,
+    "function matching functions",
   );
 };
 
@@ -404,10 +414,17 @@ export const projectNativeFunctionMatchingView = (
       coverage: pageViewCoverage(view.offset, items.length, total),
     });
   }
-  const selected = selectedItems(
+  const base = {
+    ...shared,
+    kind: view.kind,
+    view,
+    ...context,
+  };
+  const page = selectMatchPage(
     entry,
     view,
     isUnfilteredMatchRequest(view) ? undefined : filterRows(entry, view),
+    base,
   );
-  return selectedReportView(shared, view, context, selected);
+  return ok({ ...base, ...page });
 };

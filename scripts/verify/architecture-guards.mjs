@@ -1,6 +1,7 @@
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { unmarkedAdapterTestPairs } from "./adapter-test-pair-guard.mjs";
 import { recordPredicateCounts } from "./record-predicate-guard.mjs";
 import { mapWithConcurrency } from "./bounded-file-reads.mjs";
 import {
@@ -104,6 +105,32 @@ check(
 );
 
 check("NUL-joined list key (use compositeKey)", files, /\.join\(["']\\0["']\)/);
+
+// The error-algebra root depends on the algebra and the facts every error
+// carries, not on features: a producer's partial observation keeps its own
+// type in its own module.
+const ERROR_ROOT = "src/domain/analysisErrorBase.ts";
+const ERROR_ROOT_IMPORTS = new Set([
+  "./analysisErrorClassification.js",
+  "./analysisErrorProjection.js",
+  "./analysisErrorRecovery.js",
+  "./analysisSettings.js",
+  "./evidence.js",
+  "./jsonValue.js",
+  "./process/processCapture.js",
+  "./selectorRecovery.js",
+]);
+for (const { path, content } of files.filter(
+  (file) => file.path === ERROR_ROOT,
+)) {
+  const outside = [...content.matchAll(/\bfrom\s+"([^"]+)"/gu)]
+    .map((match) => match[1])
+    .filter((specifier) => !ERROR_ROOT_IMPORTS.has(specifier));
+  if (outside.length > 0)
+    failures.push(
+      `error-algebra root imports a feature module (type partial observations in their producer's module):\n${outside.map((specifier) => `  ${path}: ${specifier}`).join("\n")}`,
+    );
+}
 
 // Opaque-effect checks are private to javascriptSemanticEffectLog.ts, so the
 // compiler keeps readers on its questions, and only the log and its record
@@ -351,7 +378,6 @@ const checkedBaselineKeys = new Set();
 const shrinkBaselines = process.argv.includes("--shrink-baselines");
 let baselinesShrunk = false;
 const checkCounted = (label, key, selected, pattern, owners) => {
-  checkedBaselineKeys.add(key);
   const counts = new Map();
   for (const file of selected) {
     if (owners.includes(file.path)) continue;
@@ -361,6 +387,10 @@ const checkCounted = (label, key, selected, pattern, owners) => {
         : (file.content.match(pattern)?.length ?? 0);
     if (count > 0) counts.set(file.path, count);
   }
+  checkCounts(label, key, counts);
+};
+const checkCounts = (label, key, counts) => {
+  checkedBaselineKeys.add(key);
   const compared = compareCountedBaseline(
     counts,
     baselines[key] ?? {},
@@ -1034,6 +1064,15 @@ checkCounted(
   [],
 );
 
+const testsDirectoryFiles = testFiles.filter((file) =>
+  file.path.startsWith("tests/"),
+);
+checkCounts(
+  "paired CLI and MCP tests (keep one public workflow or explain the distinct coverage in either file with // distinct-adapter: <reason>)",
+  "adapter-test-pair",
+  unmarkedAdapterTestPairs(testsDirectoryFiles),
+);
+
 // The MCP SDK client compiles every listed tool's output schema on its first
 // tool call. With the default Ajv options, REA's catalog costs gigabytes of
 // allocation per client, so test clients take the lazy, reference-preserving
@@ -1043,13 +1082,10 @@ checkCounted(
 // client built inside a generated child script is string data, not a call, so
 // it is not read (such scripts run over compiled dist/ modules, which cannot
 // load the TypeScript fixture).
-const mcpClientTestFiles = testFiles.filter((file) =>
-  file.path.startsWith("tests/"),
-);
 checkCounted(
   "MCP SDK client without shared schema validation in tests (pass createMcpSchemaValidation from tests/fixtures/mcpSchemaValidation or use mcpTest)",
   "test-mcp-client-default-validation",
-  mcpClientTestFiles,
+  testsDirectoryFiles,
   countDefaultValidationClients,
   [
     // Checks the SDK default validator itself across catalog refreshes.

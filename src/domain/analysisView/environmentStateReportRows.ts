@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { jsonValueSchema } from "../jsonValue.js";
+import { stateTimelineSchema } from "../environment/StateRecordChronology.js";
 
 export const checkedSchema = z
   .array(z.number().int().nonnegative())
@@ -39,11 +40,7 @@ export const recordedViewSchema = z.strictObject({
 });
 
 export const stateReportRows = {
-  timeline: z
-    .enum(["recorded-start-time", "record-order"])
-    .describe(
-      "Records are ordered by recorded start time, or by record order when any start time is missing.",
-    ),
+  timeline: stateTimelineSchema,
   types: z.array(
     z.strictObject({
       collection_template: z.string(),

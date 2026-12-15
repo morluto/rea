@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import {
   succeeded,
@@ -8,7 +9,6 @@ import {
   stateValueRetentionBytes,
   scalarText,
   type StateEntity,
-  type StateRecordFacts,
   type StateView,
 } from "./environmentStateRules.js";
 import {

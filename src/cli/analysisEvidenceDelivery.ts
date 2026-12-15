@@ -134,6 +134,9 @@ export const deliverCliAnalysisEvidence = async (
     signal,
     detail,
     evidenceOutput,
+    ...(input.callerInputPath === undefined
+      ? {}
+      : { callerInputPath: input.callerInputPath }),
     ...(input.sensitiveValues === undefined
       ? {}
       : { sensitiveValues: input.sensitiveValues }),
@@ -272,6 +275,7 @@ const deliverRetainedSummary = async (
     complete,
     input,
     overBudget({ kind: "not-retained" }).complete_bytes,
+    summary,
   );
   // Either the file committed before a later failure, or staging cleanup
   // stayed incomplete before commit: report that failure and cleanup owner.
@@ -365,6 +369,7 @@ const retainOverBudgetEvidence = async (
   complete: Evidence,
   input: CliEvidencePublication,
   completeBytes: number,
+  summary?: Evidence,
 ): Promise<
   | Result<
       {
@@ -393,6 +398,7 @@ const retainOverBudgetEvidence = async (
     return err({ reason: sensitiveCachePathReason });
   const {
     retainCliEvidence,
+    retainedEvidenceCapacityRefusal,
     retainedEvidenceDigest,
     retainedEvidenceBundleDigest,
   } = await import("./cliEvidenceRetention.js");
@@ -400,7 +406,11 @@ const retainOverBudgetEvidence = async (
   let recordSha256: string;
   let cacheKey: string;
   try {
-    const projected = await prepareDeliveredEvidence(complete, input, true);
+    const projected = await prepareDeliveredEvidence(
+      complete,
+      input,
+      summary ?? (await overBudgetSummary(complete)),
+    );
     if (!projected.ok) {
       return err({
         reason: redactExplicitText(
@@ -410,6 +420,18 @@ const retainOverBudgetEvidence = async (
       });
     }
     prepared = projected.value;
+    const capacityRefusal = retainedEvidenceCapacityRefusal(
+      completeBytes,
+      retention.capBytes,
+    );
+    if (capacityRefusal !== undefined) {
+      return err({
+        reason: redactExplicitText(
+          capacityRefusal.reason,
+          input.sensitiveValues ?? [],
+        ),
+      });
+    }
     recordSha256 = retainedEvidenceDigest(complete);
     cacheKey = retainedEvidenceBundleDigest(prepared.bundle);
   } catch (cause: unknown) {
@@ -426,6 +448,7 @@ const retainOverBudgetEvidence = async (
     cacheKey,
     completeBytes,
     retention,
+    inputPath: input.callerInputPath,
     rejectResolvedDirectory: (resolved) =>
       revealsSensitiveValue(resolved, input)
         ? sensitiveCachePathReason
@@ -620,6 +643,7 @@ const budgetFailurePartialEvidence = async (
           found.partial,
           input,
           overBudget({ kind: "not-retained" }).complete_bytes,
+          summary,
         );
   // Either the cache file committed before a later failure, or staging
   // cleanup stayed incomplete before commit: preserve the original analysis
@@ -694,6 +718,7 @@ const retainOverBudgetFailure = async (
 ): Promise<JsonValue> => {
   const invocation = cliPublicationInvocation();
   if (
+    invocation.retention === undefined ||
     invocation.hasFilterOutput === true ||
     input.detail === "complete" ||
     input.signal.aborted
@@ -821,9 +846,8 @@ interface CliEvidencePublicationFailure {
 const prepareDeliveredEvidence = async (
   complete: Evidence,
   input: CliEvidencePublication,
-  overBudget = false,
+  budgeted?: Evidence,
 ): Promise<Result<PreparedCliEvidence, CliEvidencePublicationFailure>> => {
-  const budgeted = overBudget ? await overBudgetSummary(complete) : undefined;
   const summarized = input.detail === "summary" || budgeted !== undefined;
   const delivered =
     input.detail === "summary"
@@ -939,7 +963,8 @@ const publishDeliveredEvidence = async (
   input: CliEvidencePublication,
   overBudget = false,
 ) => {
-  const prepared = await prepareDeliveredEvidence(complete, input, overBudget);
+  const budgeted = overBudget ? await overBudgetSummary(complete) : undefined;
+  const prepared = await prepareDeliveredEvidence(complete, input, budgeted);
   return prepared.ok
     ? publishPreparedEvidence(prepared.value, evidenceOutput, input)
     : prepared;

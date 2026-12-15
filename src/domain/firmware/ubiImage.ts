@@ -1,4 +1,4 @@
-import { crc32 } from "node:zlib";
+import { crc32Complement as ubiCrc } from "./crc32Complement.js";
 
 import { readUint32At, readUint64At } from "../binaryContainer.js";
 import {
@@ -122,8 +122,6 @@ export type UbiImageParseError =
 
 const malformed = (detail: string, offset?: number): UbiImageParseError =>
   malformedInput(UBI_FORMAT, detail, offset === undefined ? {} : { offset });
-
-const ubiCrc = (bytes: Uint8Array): number => ~crc32(bytes) >>> 0;
 
 const hasMagic = (bytes: Uint8Array, at: number, magic: string): boolean =>
   bytes.length >= at + 4 &&

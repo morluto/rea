@@ -174,6 +174,13 @@ describe("served collection history", () => {
             remediationAction: expect.stringContaining("fewer distinct"),
           });
           expect(result.error.reason).toContain("accounting budget");
+          // Reset or data/add frees the budget, so this is not a fixed ceiling.
+          expect(result.error.recovery).toMatchObject({
+            measuredExhaustion: true,
+          });
+          const projected = projectAnalysisError(result.error);
+          expect(projected.retry_class).toBe("change_first");
+          expect(projected.details).not.toHaveProperty("refusal");
           return result.error.reportedLimits;
         }
         const inserted = store.entity(original.type, collection, id);
@@ -394,6 +401,18 @@ describe("admitServedState", () => {
     expect(projectAnalysisError(admitted.error)).toMatchObject({
       code: "resource_constraint",
       message: expect.stringContaining("larger than data/add loads"),
+      retry_class: "never",
+      remediation: {
+        action: expect.stringContaining("serve the environment as replay only"),
+      },
+      details: {
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "environment_serve",
+          limit: STATE_INTAKE_LIMIT_BYTES,
+          unit: "bytes",
+        },
+      },
     });
   });
 });

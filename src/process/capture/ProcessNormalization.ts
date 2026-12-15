@@ -10,6 +10,10 @@ import type {
   TerminalFrame,
   ProcessSample,
 } from "../../domain/process/processCapture.js";
+import {
+  isHighSurrogate,
+  isLowSurrogate,
+} from "../../kernel/hasUnpairedSurrogate.js";
 
 export type BoundedProcessTextNormalization =
   | {
@@ -77,11 +81,6 @@ const createUtf8ByteCounter = (maxBytes: number) => {
     },
   };
 };
-
-const isHighSurrogate = (code: number): boolean =>
-  code >= 0xd800 && code <= 0xdbff;
-const isLowSurrogate = (code: number): boolean =>
-  code >= 0xdc00 && code <= 0xdfff;
 
 const boundedRegexReplace = (
   value: string,
