@@ -73,7 +73,7 @@ const vsixParseLimit = (
       path: input.path,
       retryable: false,
       ...(parameter === undefined
-        ? {}
+        ? { limit: undefined }
         : {
             limit: vsixPackageBudgetLimit(
               parameter,

@@ -51,3 +51,20 @@ export function createGhApiRequest({ env = process.env, now = Date.now } = {}) {
     }
   };
 }
+
+const GITHUB_TIMESTAMP =
+  /^(?<date>\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
+
+/** Accept timestamp strings only and rule out native Date rollover. */
+export function parseGitHubTimestamp(value) {
+  if (typeof value !== "string") return NaN;
+  const date = GITHUB_TIMESTAMP.exec(value)?.groups?.date;
+  if (date === undefined) return NaN;
+  const midnight = new Date(`${date}T00:00:00Z`);
+  if (
+    !Number.isFinite(midnight.getTime()) ||
+    midnight.toISOString().slice(0, 10) !== date
+  )
+    return NaN;
+  return Date.parse(value);
+}

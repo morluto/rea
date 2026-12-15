@@ -1,3 +1,4 @@
+import { nonBlankString as gradleText } from "../domain/nonBlankString.js";
 import { MavenGradleUnresolvedCollector } from "./MavenGradleUnresolvedCollector.js";
 import { Budget } from "../domain/budget.js";
 import {
@@ -143,10 +144,6 @@ const mavenModelVersion = (root: Element): string | null => {
     );
   return declared ?? namespaceVersion;
 };
-
-/** Keep Gradle JSON spelling for Evidence and exact comparisons. */
-const gradleText = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
 
 const gradleStringField = (value: unknown, field: string): string | null => {
   if (value === undefined || typeof value === "string")

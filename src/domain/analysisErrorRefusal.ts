@@ -48,10 +48,11 @@ export const analysisErrorRefusal = (
   // registered setting without being resource-constraint errors.
   if (
     ((error instanceof ArtifactOperationError &&
-      error.readerLimit !== undefined) ||
+      (error.reason === "limit" || error.readerLimit !== undefined)) ||
       error instanceof BrowserObservationError) &&
     error.limit !== undefined &&
-    !("control_kind" in error.limit)
+    (!("control_kind" in error.limit) ||
+      error.limit.control_kind === "parameter")
   )
     return {
       kind: "adjustable_budget",
