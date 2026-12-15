@@ -1157,6 +1157,30 @@ const restartOnlyBounds = (owners) => {
   const seconds = reconnectSeconds / 1000;
   const restart = [
     bound(
+      "REA_ASC_MAX_APK_BYTES",
+      exportedNumber(owners.asc, "DEFAULT_ASC_MAX_APK_BYTES"),
+      exportedNumber(owners.asc, "MINIMUM_ASC_MAX_APK_BYTES"),
+      exportedNumber(owners.asc, "MAXIMUM_ASC_MAX_APK_BYTES"),
+    ),
+    bound(
+      "REA_ASC_MAX_DEX_BYTES",
+      exportedNumber(owners.asc, "DEFAULT_ASC_MAX_DEX_BYTES"),
+      exportedNumber(owners.asc, "MINIMUM_ASC_MAX_DEX_BYTES"),
+      exportedNumber(owners.asc, "MAXIMUM_ASC_MAX_DEX_BYTES"),
+    ),
+    bound(
+      "REA_ASC_MAX_OUTPUT_BYTES",
+      exportedNumber(owners.asc, "DEFAULT_ASC_MAX_OUTPUT_BYTES"),
+      exportedNumber(owners.asc, "MINIMUM_ASC_MAX_OUTPUT_BYTES"),
+      exportedNumber(owners.asc, "MAXIMUM_ASC_MAX_OUTPUT_BYTES"),
+    ),
+    bound(
+      "REA_ASC_OPERATION_TIMEOUT_MS",
+      exportedNumber(owners.asc, "DEFAULT_ASC_OPERATION_TIMEOUT_MS"),
+      exportedNumber(owners.asc, "MINIMUM_ASC_OPERATION_TIMEOUT_MS"),
+      exportedNumber(owners.asc, "MAXIMUM_ASC_OPERATION_TIMEOUT_MS"),
+    ),
+    bound(
       "REA_DEBUGGER_MAX_PENDING_COMMANDS",
       exportedNumber(owners.limits, "DEFAULT_DEBUGGER_MAX_PENDING_COMMANDS"),
       exportedNumber(owners.limits, "MINIMUM_DEBUGGER_MAX_PENDING_COMMANDS"),
@@ -1317,6 +1341,7 @@ export const loadExportedNumericLimitBounds = async () => {
     startupTimeout,
     ghidraCancelGrace,
     ghidraCheckpointSaveWait,
+    asc,
     sdk,
   ] = await Promise.all([
     source("../../src/domain/analysisSettingDefinitions.ts"),
@@ -1332,6 +1357,7 @@ export const loadExportedNumericLimitBounds = async () => {
     source("../../src/config/providerStartupTimeout.ts"),
     source("../../src/config/ghidraCancelGrace.ts"),
     source("../../src/config/ghidraCheckpointSaveWait.ts"),
+    source("../../src/android/AscConfiguration.ts"),
     import("@modelcontextprotocol/server"),
   ]);
   const owners = {
@@ -1346,6 +1372,7 @@ export const loadExportedNumericLimitBounds = async () => {
     startupTimeout,
     ghidraCancelGrace,
     ghidraCheckpointSaveWait,
+    asc,
     sdk,
   };
   const restart = restartOnlyBounds(owners);

@@ -29,13 +29,18 @@ export async function verifyPackedBridge({ tarball, packedFiles, commands }) {
     ...Object.values(GHIDRA_BRIDGE_SOURCES).map(
       (name) => `package/bridge/ghidra/${name}`,
     ),
+    "package/bridge/android/rea_asc.py",
   ]) {
     if (!packedFiles.includes(path)) throw new Error(`package omitted ${path}`);
   }
   // Read the packed source without extracting into the caller's leased root.
   // Only the interpreter's standard library is needed; caller-local modules
   // and site startup hooks must not replace the parser or execute here.
-  for (const path of [packedHopperBridge, packedHexRaysBridge])
+  for (const path of [
+    packedHopperBridge,
+    packedHexRaysBridge,
+    "package/bridge/android/rea_asc.py",
+  ])
     await commands.exec("python3", [
       "-I",
       "-S",

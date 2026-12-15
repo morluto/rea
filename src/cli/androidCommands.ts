@@ -37,17 +37,21 @@ export const registerAndroidCommands = (
   const run =
     (operation: AndroidOperation) =>
     (
-      input: { readonly path: string },
+      input: {
+        readonly path: string;
+        readonly backend?: "jadx" | "asc" | undefined;
+      },
       { signal, delivery }: ContractCommandContext,
     ) => {
       const analyze = () => service.execute(operation, input, { signal });
       const cleanup = { close: () => provider.close() };
+      const providerId = input.backend ?? "jadx";
       if (delivery === undefined)
         return finishCliEvidenceCommand(
           input.path,
           analyze,
           cleanup,
-          "jadx",
+          providerId,
           operation,
           signal,
         ).then(projectCliAnalysisResult);
@@ -55,7 +59,7 @@ export const registerAndroidCommands = (
         callerInputPath: input.path,
         run: analyze,
         service: cleanup,
-        providerId: "jadx",
+        providerId,
         operation,
         signal,
         ...delivery,
