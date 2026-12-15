@@ -323,6 +323,7 @@
 * **doctor:** explain Claude Desktop launcher restrictions for Hopper ([#11685](https://github.com/morluto/rea/issues/11685)) ([98e4990](https://github.com/morluto/rea/commit/98e4990c2471dec921b80c4b3fb2499aa7620bb5))
 * **doctor:** omit package-runner cache shims from installations ([#15059](https://github.com/morluto/rea/issues/15059)) ([66ed787](https://github.com/morluto/rea/commit/66ed78735aab6490dd034b541b12d4d167ad47f8))
 * **doctor:** report configured WABT directory and origin ([#18189](https://github.com/morluto/rea/issues/18189)) ([2d62d5d](https://github.com/morluto/rea/commit/2d62d5d5186c2441f8add6b4c76fd077b8db7310))
+* **doctor:** share host facts with Hopper setup guidance ([#19532](https://github.com/morluto/rea/issues/19532)) ([b6d5df7](https://github.com/morluto/rea/commit/b6d5df75af7c488ab2870e5b25656e971eb5548f))
 * **doctor:** stop offering Hopper setup where its installer cannot run ([#15633](https://github.com/morluto/rea/issues/15633)) ([6943bc3](https://github.com/morluto/rea/commit/6943bc32b5ec052927d32971f70e6f2431c60b39))
 * **domain:** preserve array identity when borrowing parsed snapshots ([#19428](https://github.com/morluto/rea/issues/19428)) ([3e926cc](https://github.com/morluto/rea/commit/3e926ccfba637ad4b8af05e8bb2b2d642e17aae0))
 * **domain:** prevent NaN byte budgets from returning entire UTF-8 tails ([#19449](https://github.com/morluto/rea/issues/19449)) ([dfd7717](https://github.com/morluto/rea/commit/dfd7717e109f84a3e8cf7ab380767d8ae3060829))
@@ -635,6 +636,7 @@
 * **windows:** reject native addons with unusable delay-import tables ([#15216](https://github.com/morluto/rea/issues/15216)) ([608378c](https://github.com/morluto/rea/commit/608378c3112d146d6256653ceb3977932ffebd14))
 * **windows:** report the ACE count a private DACL check observed ([#14450](https://github.com/morluto/rea/issues/14450)) ([0985a6b](https://github.com/morluto/rea/commit/0985a6b053ae65932cf718040bd3b660a7a75bd5))
 * **windows:** trim a shell-link path the way Win32 does ([#10280](https://github.com/morluto/rea/issues/10280)) ([d9342d0](https://github.com/morluto/rea/commit/d9342d0bb87c74a88714c40d1327491f58ef554a))
+* **workers:** show macOS helper recovery in JavaScript and web analysis ([#19568](https://github.com/morluto/rea/issues/19568)) ([4508f76](https://github.com/morluto/rea/commit/4508f76d3e49867df5f4d82272fbb3790c30ba48))
 * **yara:** resolve the yara command before copying the scanned file ([#15386](https://github.com/morluto/rea/issues/15386)) ([77ba430](https://github.com/morluto/rea/commit/77ba430ffb8518709d7894302b03ba9f2ad7bddc))
 * **zip:** read consistent optional ZIP64 tails ([#19148](https://github.com/morluto/rea/issues/19148)) ([b7377db](https://github.com/morluto/rea/commit/b7377dbdc1341fc0c0ba3d28c4793b7fd51f1046))
 
