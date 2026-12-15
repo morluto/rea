@@ -117,7 +117,7 @@ export const projectAndroidInventory = (
     ...bridgeLimitations,
     ...(unavailable.length > 0
       ? [
-          "Some inventoried occurrences have no authenticated content identity. Their paths and limitations are retained in unavailable_components; component absence is unknown.",
+          "Some inventoried files or slices have no authenticated content identity. Their paths and limitations are retained in unavailable_components; component absence is unknown.",
         ]
       : []),
   ];

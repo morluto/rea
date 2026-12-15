@@ -127,12 +127,9 @@ export const projectAppleInventory = (
     roots,
     rootFormat,
   );
-  // Directories have no file bytes; symlinks already have their own path-only output.
   const unavailable = attributeComponents(
-    entries.flatMap(({ kind, unavailable }) =>
-      (kind === "file" || kind === "slice") && unavailable !== undefined
-        ? [unavailable]
-        : [],
+    entries.flatMap(({ unavailable }) =>
+      unavailable === undefined ? [] : [unavailable],
     ),
     roots,
     rootFormat,
