@@ -1620,15 +1620,12 @@ it("points unavailable tools to recorded candidate reasons for an unbound target
     const graph = parsed.tool_availability.groups.find((group) =>
       group.names.includes("get_call_graph"),
     );
-    expect(graph?.modes?.length).toBeGreaterThan(0);
-    expect(graph?.modes).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          available: false,
-          remediation: candidateRecovery,
-        }),
-      ]),
-    );
+    for (const name of ["forward", "backward"]) {
+      expect(graph?.modes?.find((mode) => mode.name === name)).toMatchObject({
+        available: false,
+        remediation: candidateRecovery,
+      });
+    }
   }
   expect(starts).toEqual([]);
 });
