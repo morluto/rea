@@ -233,6 +233,53 @@ describe("GodotPckArtifactReader format 1", () => {
     });
   });
 
+  it("downgrades coverage when in-pack bytes belong to no listed member", async () => {
+    for (const [version, gap] of [2, 3, 4].flatMap((format) =>
+      [16, 96].map((bytes) => [format as 2 | 3 | 4, bytes] as const),
+    )) {
+      await withReader(
+        buildGodotPck(
+          version,
+          [{ path: "res://main.gdc", data: "extends Node\n" }],
+          { dataGap: gap },
+        ),
+        async (reader) => {
+          const coverage: ArtifactReaderTraversal[] = [];
+          const entries = await list(reader, {
+            onCoverage: (facts) => coverage.push(facts),
+          });
+          expect(entries).toHaveLength(1);
+          expect(coverage).toHaveLength(1);
+          expect(coverage[0]?.status).toBe("unknown");
+          expect(coverage[0]?.limitations.join(" ")).toContain(
+            `does not account for ${String(gap)} byte(s) in 1 range(s) after it`,
+          );
+          expect(coverage[0]?.limitations.join(" ")).toContain(
+            "members it does not list may exist there",
+          );
+          // The listed member still reads normally.
+          expect(await text(await reader.open(entries[0]!))).toBe(
+            "extends Node\n",
+          );
+        },
+      );
+    }
+  });
+
+  it("keeps complete coverage when members account for every in-pack byte", async () => {
+    await withReader(
+      buildGodotPck(2, [
+        { path: "res://main.gdc", data: "extends Node\n" },
+        { path: "res://other.gdc", data: "extends Node2\n" },
+      ]),
+      async (reader) => {
+        const coverage: ArtifactReaderTraversal[] = [];
+        await list(reader, { onCoverage: (facts) => coverage.push(facts) });
+        expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+      },
+    );
+  });
+
   it.each([
     [
       "zero-offset removal",
@@ -681,6 +728,12 @@ describe("Godot PCK logical-byte admission", () => {
       const entries = await list(reader);
       expect(await text(await reader.open(entries[0]!))).toBe("xxxx");
       expect(await text(await reader.open(entries[1]!))).toBe("xxxx");
+    });
+    // Aliases claim the same bytes once, so every byte stays accounted for.
+    await withReader(buildAliasedGodotPck(4, 2, 4), async (reader) => {
+      const coverage: ArtifactReaderTraversal[] = [];
+      await list(reader, { onCoverage: (facts) => coverage.push(facts) });
+      expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
     });
     await withReader(
       buildAliasedGodotPck(4, 1100, 256 * 1024, 1),
