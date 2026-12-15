@@ -875,7 +875,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     // Correcting the arguments alone cannot succeed while the session would
     // still refuse the tool, so its recovery comes first.
     const refusal = this.currentToolAdmission()?.(tool);
-    const summary = `${refusal === undefined ? "" : `${refusal.cause} `}The arguments for MCP tool ${tool} do not match its advertised input schema.`;
+    const summary = `${refusal === undefined ? "" : `${refusal.cause} `}The arguments for MCP tool ${tool} do not match its input contract.`;
     const partitioned = partitionSdkDiagnostic(validation, groups, diagnostic);
     const issues = partitioned?.issues ?? groups?.flat();
     const error = new AnalysisInputError(
