@@ -17,7 +17,6 @@ export class CdpExecutionWindow {
   armedAt: string | undefined;
   endedAt: string | undefined;
   reason: EndReason | undefined;
-  #completion: Promise<EndReason> | undefined;
   #timer: NodeJS.Timeout | undefined;
   #resolve: ((reason: EndReason) => void) | undefined;
   #reject: ((error: AnalysisError) => void) | undefined;
@@ -89,9 +88,8 @@ export class CdpExecutionWindow {
   start(duration: number): Promise<EndReason> {
     if (this.#failure !== undefined) return Promise.reject(this.#failure);
     if (this.reason !== undefined) return Promise.resolve(this.reason);
-    if (this.#completion !== undefined) return this.#completion;
     this.armedAt = new Date().toISOString();
-    this.#completion = new Promise<EndReason>((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       this.#resolve = resolve;
       this.#reject = reject;
       this.#timer = setTimeout(() => this.end("window_elapsed"), duration);
@@ -105,7 +103,6 @@ export class CdpExecutionWindow {
       else if (signal !== undefined)
         this.#abortListener = addAbortListener(signal, abort);
     });
-    return this.#completion;
   }
 
   /** A producer lifecycle fact ends the window; instrumentation cleanup still requires confirmation. */
