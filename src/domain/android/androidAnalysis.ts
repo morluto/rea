@@ -14,6 +14,7 @@ import { dexDescriptorSchema } from "./dexTypes.js";
 import {
   androidJniSelectionSchema,
   androidJniReportSchema,
+  type AndroidJniSelection,
 } from "./androidJniBindings.js";
 import { androidJniViewRequestSchema } from "./androidJniQuery.js";
 import { androidReferencesViewSchema } from "./androidReferencesQuery.js";
@@ -104,6 +105,23 @@ export const androidInputSchemas = {
       ),
   }),
 } as const;
+
+/** JNI selection excludes target path and backend routing fields. */
+export const androidJniSelectionFromInput = (
+  input: z.infer<typeof androidInputSchemas.inspect_android_jni_bindings>,
+): AndroidJniSelection => ({
+  ...(input.class_name === undefined ? {} : { class_name: input.class_name }),
+  ...(input.method_names === undefined
+    ? {}
+    : { method_names: input.method_names }),
+  ...(input.descriptors === undefined
+    ? {}
+    : { descriptors: input.descriptors }),
+  ...(input.abis === undefined ? {} : { abis: input.abis }),
+  ...(input.library_paths === undefined
+    ? {}
+    : { library_paths: input.library_paths }),
+});
 
 /** Optional retained delivery is separate from the engine's APK request. */
 export const androidPackageInspectionInputSchema =
