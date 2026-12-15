@@ -518,6 +518,7 @@
 * **macos-pkg:** decode XAR filenames stored as base64 ([#18521](https://github.com/morluto/rea/issues/18521)) ([74ce5e2](https://github.com/morluto/rea/commit/74ce5e2b0d539e6b9845dabcd27306c86d16efb5))
 * **macos-pkg:** report XAR heap bytes outside every TOC range as unknown coverage ([#17780](https://github.com/morluto/rea/issues/17780)) ([2a75ede](https://github.com/morluto/rea/commit/2a75edefc0f473d4d65632a581623d1fcc7dc9bc))
 * **macos-pkg:** retain cpio hard-link contents ([#15157](https://github.com/morluto/rea/issues/15157)) ([76cb664](https://github.com/morluto/rea/commit/76cb6645be39cf3844f7a8bb4568b02d8a713595))
+* **macos:** name the native tool in command timeouts ([#19724](https://github.com/morluto/rea/issues/19724)) ([b716b23](https://github.com/morluto/rea/commit/b716b23ec78529ccb552f036696ced7b01cdfb51))
 * **managed:** accept inspect_native_exports Evidence in native boundary verification ([#15422](https://github.com/morluto/rea/issues/15422)) ([b8c17aa](https://github.com/morluto/rea/commit/b8c17aa8f9dad688834ac86a14d4e249c3afc201))
 * **managed:** bound retained assembly metadata pages by bytes ([#19096](https://github.com/morluto/rea/issues/19096)) ([8fb6caa](https://github.com/morluto/rea/commit/8fb6caa1e8c411400c342743cc3157dcfe1431a3))
 * **managed:** deliver oversized retained user strings individually ([#19084](https://github.com/morluto/rea/issues/19084)) ([f083faa](https://github.com/morluto/rea/commit/f083faae561f8bd215ba6c1bad5227a7b69fef30))
