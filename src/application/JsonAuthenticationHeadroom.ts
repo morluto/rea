@@ -1,6 +1,7 @@
 import { jsonStringCodeUnits } from "../domain/jsonSerialization.js";
 import { getHeapStatistics } from "node:v8";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 
 /** Authentication clones parsed JSON and hashes its canonical commitment. */
@@ -147,11 +148,15 @@ export const requireAuthenticationHeadroom = (
           serialized_json_code_units: serializedCodeUnits,
           maximum_serialized_json_code_units: options.serializedCodeUnitLimit,
         },
-        {
-          retryable: false,
-          remediationAction:
-            "Reduce the selected facts before serialization. If the question requires the complete representation above this ceiling, report this unsupported size instead of repeating the unchanged request. Increasing heap or command-output admission does not raise the serialization ceiling. A delivery summary cannot repair an Evidence record that could not be assembled.",
-        },
+        fixedAllowanceOptions(
+          "The single-string JSON serialization limit",
+          "report",
+          {
+            limit: options.serializedCodeUnitLimit,
+            unit: "code_units",
+            narrowing: "Reduce the selected facts before serialization.",
+          },
+        ),
       ),
     );
   // Canonical hashing and manifest normalization can still encode scalars or
@@ -171,7 +176,11 @@ export const requireAuthenticationHeadroom = (
         authentication_bytes: requiredBytes,
         available_heap_bytes: availableBytes,
       },
-      { measuredExhaustion: true },
+      {
+        measuredExhaustion: true,
+        remediationAction:
+          "Insufficient heap headroom in the REA process. Free memory in the REA process or restart REA and retry. For a Node.js launch, increase --max-old-space-size=<MiB> on the Node command. If the command does not set a heap flag, you can set it through NODE_OPTIONS.",
+      },
     ),
   );
 };

@@ -1,5 +1,8 @@
-import { captureOutput } from "../../support/cli/capturedOutput.js";
-import { Writable } from "node:stream";
+import {
+  captureOutput,
+  captureResultOutput,
+  failingDestination,
+} from "../../support/cli/capturedOutput.js";
 
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -56,14 +59,17 @@ const fileFormatRejectedProjection = (): AnalysisErrorProjection => ({
   },
 });
 
-const executionFailureProjection = (): AnalysisErrorProjection => ({
+const executionFailureProjection = (
+  message = "The analysis backend failed unexpectedly.",
+  action = "Retry with --format json for full diagnostics.",
+  details?: AnalysisErrorProjection["details"],
+): AnalysisErrorProjection => ({
   code: "execution_failure",
   category: "execution_failure",
-  message: "The analysis backend failed unexpectedly.",
+  message,
   retryable: false,
-  remediation: {
-    action: "Retry with --format json for full diagnostics.",
-  },
+  remediation: { action },
+  ...(details === undefined ? {} : { details }),
 });
 
 const ordinaryInputProjection = (): AnalysisErrorProjection =>
@@ -75,17 +81,57 @@ const ordinaryInputProjection = (): AnalysisErrorProjection =>
     "invocation",
   );
 
+const captureFailureOutput = (argv: readonly string[], terminal: boolean) => {
+  const { output, text } = captureResultOutput(argv, terminal);
+  if (output === undefined) throw new Error("Missing CLI result output");
+  return { output, text };
+};
+
+const inspectTargetMetadata = (duration: string) => ({
+  command: "inspect-target",
+  duration,
+});
+
 describe("CLI human-TTY failure rendering", () => {
+  it("shows the command's full help after a terminal validation error", async () => {
+    const argv = ["fixture", "--client", "unknown"];
+    const { output } = captureFailureOutput(argv, true);
+    const cli = createCommandCli(output);
+    registerCliCommand(cli, "fixture", {
+      options: z.object({ client: z.enum(["cursor", "vscode"]) }),
+      run: () => {
+        throw new Error("Unexpected command execution");
+      },
+    });
+    let help = "";
+    await cli.serve(["fixture", "--help"], {
+      stdout: (text) => {
+        help += text;
+      },
+    });
+    let failure = "";
+    let status;
+    await cli.serve(argv, {
+      stdout: (text) => {
+        failure += text;
+      },
+      exit: (code) => {
+        status = code;
+      },
+    });
+    expect(status).toBe(1);
+    expect(help).toContain("csv|tsv");
+    expect(help).toContain("--columns");
+    expect(help).toContain("--timings");
+    expect(failure).toMatch(/^Error: invalid value for --client:/u);
+    expect(failure.endsWith(help)).toBe(true);
+  });
+
   it("renders concise human text with CLI-only issue hint for unsupported_target on a TTY", async () => {
     const projection = unsupportedTargetProjection();
     expect(projection.code).toBe("unsupported_target");
 
-    const { destination, text } = captureOutput(true);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["inspect-target"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI result output");
+    const { output, text } = captureFailureOutput(["inspect-target"], true);
 
     const cli = createCommandCli(output);
     registerCliCommand(cli, "inspect-target", {
@@ -127,19 +173,11 @@ describe("CLI human-TTY failure rendering", () => {
     "appends the CLI-only issue hint in TTY human mode for $name",
     async ({ projection: build }) => {
       const projection = build();
-      const { destination, text } = captureOutput(true);
-      const output = createCliResultOutput(
-        parseCliOutputArguments(["inspect-target"]),
-        destination,
-      );
-      if (output === undefined) throw new Error("Missing CLI result output");
+      const { output, text } = captureFailureOutput(["inspect-target"], true);
 
-      expect(
-        await output.write(projection, {
-          command: "inspect-target",
-          duration: "2ms",
-        }),
-      ).toBe(true);
+      expect(await output.write(projection, inspectTargetMetadata("2ms"))).toBe(
+        true,
+      );
       expect(output.handled).toBe(true);
       expect(output.failed).toBe(false);
       const rendered = text();
@@ -155,19 +193,11 @@ describe("CLI human-TTY failure rendering", () => {
     const projection = ordinaryInputProjection();
     expect(projection.code).toBe("invalid_request");
 
-    const { destination, text } = captureOutput(true);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["inspect-target"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI result output");
+    const { output, text } = captureFailureOutput(["inspect-target"], true);
 
-    expect(
-      await output.write(projection, {
-        command: "inspect-target",
-        duration: "1ms",
-      }),
-    ).toBe(true);
+    expect(await output.write(projection, inspectTargetMetadata("1ms"))).toBe(
+      true,
+    );
     const rendered = text();
     expect(rendered).toContain(
       `Error (${projection.code}): ${projection.message}`,
@@ -179,19 +209,11 @@ describe("CLI human-TTY failure rendering", () => {
 
   it("keeps piped (non-TTY) stdout as machine-readable TOON without human prose or issue URL", async () => {
     const projection = unsupportedTargetProjection();
-    const { destination, text } = captureOutput(false);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["inspect-target"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI result output");
+    const { output, text } = captureFailureOutput(["inspect-target"], false);
 
-    expect(
-      await output.write(projection, {
-        command: "inspect-target",
-        duration: "1ms",
-      }),
-    ).toBe(true);
+    expect(await output.write(projection, inspectTargetMetadata("1ms"))).toBe(
+      true,
+    );
     const rendered = text();
     expect(rendered).toContain("code: unsupported_target");
     expect(rendered).toContain("category: unsupported_target");
@@ -229,12 +251,9 @@ describe("CLI human-TTY failure rendering", () => {
       const output = createCliResultOutput(parsed, destination);
       if (output === undefined) throw new Error("Missing CLI result output");
 
-      expect(
-        await output.write(projection, {
-          command: "inspect-target",
-          duration: "1ms",
-        }),
-      ).toBe(true);
+      expect(await output.write(projection, inspectTargetMetadata("1ms"))).toBe(
+        true,
+      );
       expect(output.handled).toBe(true);
       expect(output.failed).toBe(false);
 
@@ -256,11 +275,7 @@ describe("CLI human-TTY failure rendering", () => {
 
   it("retains handled and failed destination ownership when a TTY write fails", async () => {
     const cause = Object.assign(new Error("broken pipe"), { code: "EPIPE" });
-    const destination = new Writable({
-      write(_chunk: Buffer, _encoding, callback) {
-        callback(cause);
-      },
-    });
+    const destination = failingDestination(cause);
     Object.defineProperty(destination, "isTTY", { value: true });
 
     const output = createCliResultOutput(
@@ -270,22 +285,14 @@ describe("CLI human-TTY failure rendering", () => {
     if (output === undefined) throw new Error("Missing CLI result output");
 
     await expect(
-      output.write(unsupportedTargetProjection(), {
-        command: "inspect-target",
-        duration: "1ms",
-      }),
+      output.write(unsupportedTargetProjection(), inspectTargetMetadata("1ms")),
     ).rejects.toBe(cause);
     expect(output.handled).toBe(true);
     expect(output.failed).toBe(true);
   });
 
   it("does not misclassify an unhealthy completed report as an AnalysisErrorProjection on a TTY", async () => {
-    const { destination, text } = captureOutput(true);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["doctor"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI result output");
+    const { output, text } = captureFailureOutput(["doctor"], true);
 
     expect(
       await output.write(
@@ -301,20 +308,15 @@ describe("CLI human-TTY failure rendering", () => {
 
   it("re-evaluates the human presentation gate across begin() invocations", async () => {
     const projection = unsupportedTargetProjection();
-    const { destination, text } = captureOutput(true);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["inspect-target", "--json"]),
-      destination,
+    const { output, text } = captureFailureOutput(
+      ["inspect-target", "--json"],
+      true,
     );
-    if (output === undefined) throw new Error("Missing CLI result output");
 
     output.begin(parseCliOutputArguments(["inspect-target"]));
-    expect(
-      await output.write(projection, {
-        command: "inspect-target",
-        duration: "1ms",
-      }),
-    ).toBe(true);
+    expect(await output.write(projection, inspectTargetMetadata("1ms"))).toBe(
+      true,
+    );
     expect(text()).toContain(CLI_ISSUE_REPORT_URL);
   });
 
@@ -342,59 +344,47 @@ describe("CLI human-TTY failure rendering", () => {
     },
     {
       name: "failure with details.completed_observation",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "A follow-up step failed after source analysis completed.",
-        retryable: false,
-        remediation: {
-          action: "Inspect completed_observation before retrying.",
-        },
-        details: {
-          completed_observation: {
-            operation: "inspect_target",
-            digest: "sha256:abc123",
+      projection: () =>
+        executionFailureProjection(
+          "A follow-up step failed after source analysis completed.",
+          "Inspect completed_observation before retrying.",
+          {
+            completed_observation: {
+              operation: "inspect_target",
+              digest: "sha256:abc123",
+            },
           },
-        },
-      }),
+        ),
       expectedToken: "completed_observation:",
       expectedValue: "sha256:abc123",
     },
     {
       name: "failure with details.argument_observations",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "Comparison failed after reading the first argument.",
-        retryable: false,
-        remediation: {
-          action: "Inspect argument_observations before retrying.",
-        },
-        details: {
-          argument_observations: [
-            { argument: "before", observation: { path: "/tmp/before.bin" } },
-          ],
-        },
-      }),
+      projection: () =>
+        executionFailureProjection(
+          "Comparison failed after reading the first argument.",
+          "Inspect argument_observations before retrying.",
+          {
+            argument_observations: [
+              { argument: "before", observation: { path: "/tmp/before.bin" } },
+            ],
+          },
+        ),
       expectedToken: "argument_observations",
       expectedValue: "/tmp/before.bin",
     },
     {
       name: "failure with details.captured_output",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "The native backend exited with status 2.",
-        retryable: false,
-        remediation: {
-          action: "Review captured_output for backend diagnostics.",
-        },
-        details: {
-          captured_output: {
-            stderr: "loader: unsupported relocation 0x42",
+      projection: () =>
+        executionFailureProjection(
+          "The native backend exited with status 2.",
+          "Review captured_output for backend diagnostics.",
+          {
+            captured_output: {
+              stderr: "loader: unsupported relocation 0x42",
+            },
           },
-        },
-      }),
+        ),
       expectedToken: "captured_output:",
       expectedValue: "unsupported relocation 0x42",
     },
@@ -418,51 +408,43 @@ describe("CLI human-TTY failure rendering", () => {
     },
     {
       name: "failure with published evidence_bundle receipt",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "Analysis stopped after publishing partial evidence.",
-        retryable: false,
-        remediation: {
-          action: "Inspect the published evidence bundle.",
-        },
-        details: {
-          diagnostics: {
-            evidence_bundle: {
-              path: "/tmp/partial-evidence.json",
-              bytes: 512,
+      projection: () =>
+        executionFailureProjection(
+          "Analysis stopped after publishing partial evidence.",
+          "Inspect the published evidence bundle.",
+          {
+            diagnostics: {
+              evidence_bundle: {
+                path: "/tmp/partial-evidence.json",
+                bytes: 512,
+              },
             },
           },
-        },
-      }),
+        ),
       expectedToken: "evidence_bundle:",
       expectedValue: "/tmp/partial-evidence.json",
     },
     {
       name: "failure with secondary_failures carrying partial_observation",
-      projection: (): AnalysisErrorProjection => ({
-        code: "execution_failure",
-        category: "execution_failure",
-        message: "Multiple operations failed.",
-        retryable: false,
-        remediation: {
-          action: "Inspect secondary_failures for retained partial results.",
-        },
-        details: {
-          secondary_failures: [
-            {
-              code: "cancelled",
-              category: "cancelled",
-              message: "Secondary step cancelled.",
-              retryable: true,
-              remediation: { action: "Reuse partial_observation." },
-              details: {
-                partial_observation: { parsed_sources: ["worker.js"] },
+      projection: () =>
+        executionFailureProjection(
+          "Multiple operations failed.",
+          "Inspect secondary_failures for retained partial results.",
+          {
+            secondary_failures: [
+              {
+                code: "cancelled",
+                category: "cancelled",
+                message: "Secondary step cancelled.",
+                retryable: true,
+                remediation: { action: "Reuse partial_observation." },
+                details: {
+                  partial_observation: { parsed_sources: ["worker.js"] },
+                },
               },
-            },
-          ],
-        },
-      }),
+            ],
+          },
+        ),
       expectedToken: "partial_observation:",
       expectedValue: "worker.js",
     },
@@ -470,12 +452,10 @@ describe("CLI human-TTY failure rendering", () => {
     "preserves complete structured output on a TTY for $name",
     async ({ projection: build, expectedToken, expectedValue }) => {
       const projection = build();
-      const { destination, text } = captureOutput(true);
-      const output = createCliResultOutput(
-        parseCliOutputArguments(["analyze-javascript-application"]),
-        destination,
+      const { output, text } = captureFailureOutput(
+        ["analyze-javascript-application"],
+        true,
       );
-      if (output === undefined) throw new Error("Missing CLI result output");
 
       expect(
         await output.write(projection, {

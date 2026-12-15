@@ -1,9 +1,5 @@
-import {
-  TextReader,
-  Uint8ArrayReader,
-  Uint8ArrayWriter,
-  ZipWriter,
-} from "@zip.js/zip.js";
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
+import { addText } from "../domain/zip/zipTextMember.fixture.js";
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -62,14 +58,6 @@ export const defaultPackageJson = `{
   "enabledApiProposals": ["testObserver"]
 }
 `;
-
-const addText = async (
-  writer: ZipWriter<Uint8Array>,
-  name: string,
-  text: string,
-): Promise<void> => {
-  await writer.add(name, new TextReader(text), { level: 0 });
-};
 
 const addBytes = async (
   writer: ZipWriter<Uint8Array>,

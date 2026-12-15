@@ -2,6 +2,8 @@ import { requireOutputSchema } from "./toolOutputSchemaPrimitives.js";
 import { matchNativeFunctionsInputSchema } from "./native/functionMatchingContracts.js";
 import { z } from "zod";
 
+import { artifactFamilyClusteringInputSchema } from "./artifactFamilyClusteringContracts.js";
+import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import {
   callPathRequestSchema,
@@ -50,6 +52,7 @@ import {
 const SESSION_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "compare_process_captures",
   "compare_artifacts",
+  "cluster_artifacts",
   "match_native_functions",
 ]);
 
@@ -106,7 +109,7 @@ export const SESSION_TOOL_CONTRACTS = [
       mayDiscardData: true,
       idempotent: false,
     }),
-    "Release the active engine and owned resources while retaining investigation Evidence and complete Unknown history in memory. Drains earlier requests and queues later ones. If cleanup fails, keep this connection and retry close_binary without snapshot_path after the reported condition settles. Optional snapshot_path saves a target-bound snapshot first; resource-only sessions have no snapshot binding, existing files require overwrite, and failed saves keep the engine open. Metadata edits prevent immutable snapshot saves until recreation. Ghidra checkpoint mode saves metadata on normal close and retains the Program for retry if saving fails. Closing does not persist investigation records: export_evidence_bundle to save them, or reset_investigation to clear them.",
+    "Release the active engine and owned resources while retaining investigation Evidence and complete Unknown history in memory. Drains earlier requests and queues later ones. If cleanup fails, keep this connection and retry close_binary without snapshot_path after the reported condition settles. Optional snapshot_path saves a target-bound snapshot first; resource-only sessions have no snapshot binding, existing files require overwrite, and failed saves keep the engine open. Metadata edits prevent immutable snapshot saves until recreation. Ghidra checkpoint mode saves metadata on normal close and retains the Program for retry if saving fails; after a save refused because another session published first, the next close releases the edits unsaved and reports checkpoint.status discarded. Closing does not persist investigation records: export_evidence_bundle to save them, or reset_investigation to clear them.",
     closeBinaryInputSchema,
   ),
   session(
@@ -166,6 +169,12 @@ export const SESSION_TOOL_CONTRACTS = [
     artifactInspectionEffects,
     'Compare complete artifact inventories by occurrence path, content identity, metadata and graph relations; root . identifies the outer container separately. Accepts complete inline Evidence, {kind:"retained-evidence",evidence_id} for inspect_artifact/nested inventory/retained summary, {kind:"evidence-file",path:"/absolute/bundle.json"} with optional evidence_id, or {kind:"path",path:"/absolute/dir"} to inventory a file or directory in place. Summaries resolve to their complete parent in that session/source bundle; summary facts alone are insufficient. Returns every delta inline with both source identities; coverage gaps remain truncated or unknown, never equivalence. Includes FIT and legacy uImage components.',
     artifactComparisonInputSchema,
+  ),
+  session(
+    "cluster_artifacts",
+    evidenceEffects,
+    'Cluster two or more labelled artifact inventories by exact root bytes and shared byte-identified content. Each member supplies inline inventory/inspection Evidence or {kind:"retained-evidence",evidence_id}; summaries resolve to their complete retained parent. Incomplete, contradictory or incompatible-scope inventories remain unplaced; singleton content is unresolved unless every inventory establishes absence. Adjustable max_members, max_index_nodes and max_working_bytes bound processing. Retains complete Evidence and sources; detail selects summary/complete delivery, and offset/limit page families only.',
+    artifactFamilyClusteringInputSchema,
   ),
   session(
     "match_native_functions",
@@ -246,7 +255,7 @@ export const SESSION_TOOL_CONTRACTS = [
       "Return the selected document, current address, and containing/current procedure in one provider-neutral result. The result reflects sequential provider observations, not an atomic cursor snapshot; a cursor outside any procedure returns procedure: null.",
       navigationContextInputSchema,
     ),
-    requiresActiveTarget: true,
+    availability: "active-target",
   },
   {
     ...session(
@@ -258,6 +267,6 @@ export const SESSION_TOOL_CONTRACTS = [
       "Inspect one explicit reproducible address for its analyzed name, containing procedure, regular and inline comments, and matching bookmarks. Each unsupported facet returns a typed unavailable outcome. A facet rejected for invalid input, source Evidence integrity, or a resource constraint retains its canonical error and recovery alongside successful facets. Use xrefs, assembly, or pseudocode for those deeper views.",
       addressContextInputSchema,
     ),
-    requiresActiveTarget: true,
+    availability: "active-target",
   },
 ] as const satisfies readonly ToolContract[];

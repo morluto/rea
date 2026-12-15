@@ -13,6 +13,7 @@ import {
   ghidraValueFlowCountSchema,
   ghidraDecompilePayloadMiBSchema,
 } from "./ghidraValueFlowLimits.js";
+import { ghidraInstructionSearchBudgetSchema } from "./ghidraInstructionSearchLimits.js";
 import {
   providerStartupTimeoutSchema,
   ghidraDecompileTimeoutSchema,
@@ -35,6 +36,7 @@ import {
   windowsChangeTimeSettlePollMsSchema,
 } from "./windowsChangeTimeSettle.js";
 import { pwntoolsInputBytesSchema } from "./pwntoolsInputLimit.js";
+import { YARA_SETTING_SEEDS } from "./yaraSettingSeeds.js";
 import { producerOutputBytesSchema } from "./producerOutputBytesSeed.js";
 import { zstandardMaxFramesSchema } from "../domain/compression/zstandardFrameAllowance.js";
 import {
@@ -49,6 +51,8 @@ const environmentSchemas: Readonly<Record<string, z.ZodType<number, string>>> =
     REA_GHIDRA_VALUE_FLOW_MAX_OPERATIONS: ghidraValueFlowCountSchema,
     REA_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION: ghidraValueFlowCountSchema,
     REA_GHIDRA_VALUE_FLOW_MAX_EDGES: ghidraValueFlowCountSchema,
+    REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS:
+      ghidraInstructionSearchBudgetSchema,
     REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB: ghidraDecompilePayloadMiBSchema,
     REA_GHIDRA_STARTUP_TIMEOUT_MS: providerStartupTimeoutSchema,
     REA_HOPPER_STARTUP_TIMEOUT_MS: providerStartupTimeoutSchema,
@@ -77,6 +81,7 @@ const environmentSchemas: Readonly<Record<string, z.ZodType<number, string>>> =
     REA_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS:
       windowsChangeTimeSettleMaxPollsSchema,
     REA_ZSTD_MAX_FRAMES: zstandardMaxFramesSchema,
+    ...YARA_SETTING_SEEDS,
     REA_AGENT_RESULT_BUDGET_BYTES: agentResultBudgetBytesSchema,
     REA_CLI_RETAINED_EVIDENCE_BYTES: cliRetainedEvidenceBytesSchema,
   };

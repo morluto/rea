@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { toolSetupRemediation } from "../../../src/domain/toolSetupRemediation.js";
 
 import {
   expectConfigurationRefusal,
@@ -10,27 +11,35 @@ const MISSING_APKTOOL =
     ? "C:\\nonexistent\\apktool"
     : "/nonexistent/apktool";
 
+const apktoolMissingRepair = toolSetupRemediation(
+  "apktool",
+  "Set REA_APKTOOL_COMMAND",
+);
+
 it.each([
   [
     ["inspect-apktool-client", "--json"],
     MISSING_APKTOOL,
-    `The selected apktool launcher was not found: ${MISSING_APKTOOL}. Set REA_APKTOOL_COMMAND`,
+    `The selected apktool launcher was not found: ${MISSING_APKTOOL}`,
+    apktoolMissingRepair,
   ],
   [
     ["decode-android-resources", "/targets/app.apk", "--json"],
     MISSING_APKTOOL,
-    `The selected apktool launcher was not found: ${MISSING_APKTOOL}. Set REA_APKTOOL_COMMAND`,
+    `The selected apktool launcher was not found: ${MISSING_APKTOOL}`,
+    apktoolMissingRepair,
   ],
   [
     ["decode-android-resources", "/targets/app.apk", "--json"],
     "relative/apktool",
-    "REA_APKTOOL_COMMAND must be an absolute path to the apktool launcher.",
+    "REA_APKTOOL_COMMAND must be an absolute path to the apktool launcher",
+    "Set REA_APKTOOL_COMMAND to an absolute apktool launcher path",
   ],
 ])(
   "%j with REA_APKTOOL_COMMAND=%s names the host requirement",
-  async (argv, command, reason) => {
+  async (argv, command, reason, repair) => {
     const result = await serve(argv, { REA_APKTOOL_COMMAND: command });
-    expectConfigurationRefusal(result, reason);
+    expectConfigurationRefusal(result, reason, repair);
   },
 );
 
@@ -67,6 +76,7 @@ it("reports each invocation's effective exit status and restores the host status
     expectConfigurationRefusal(
       failed,
       "The selected apktool launcher was not found",
+      apktoolMissingRepair,
     );
     expect(process.exitCode).toBe(23);
 

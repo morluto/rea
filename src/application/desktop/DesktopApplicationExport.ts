@@ -37,6 +37,7 @@ import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import type { DesktopTaskReaderRunner } from "../../ports/DesktopTaskReader.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import {
   inspectDesktopApplicationState,
@@ -522,19 +523,22 @@ const publishedExportFailure = (
     if (copyFailure.cause instanceof AnalysisCancelledError)
       return analysisErrorWithCancellation(bundleFailure, copyFailure.cause);
     const cleanup = bundleFailure;
-    const combined = new ProviderAdapterError(DESKTOP_PROVIDER.id, OPERATION, {
-      cause: failure,
-      cleanupPrimary: failure,
-      partialObservation: evidence,
-      userMessage: `The bundle was written to ${request.directory}, but the withheld copy failed and bundle handles could not be closed.`,
-      cleanup: {
-        reason: "Bundle output handles could not be closed.",
-        resources: [request.directory],
-      },
-    });
-    combined.retainSecondaryFailure(cleanup);
-    combined.bindCleanupDependencies([cleanup, failure]);
-    return combined;
+    return analysisErrorWithCleanupDependencies(
+      cleanup,
+      failure,
+      OPERATION,
+      () =>
+        new ProviderAdapterError(DESKTOP_PROVIDER.id, OPERATION, {
+          cause: failure,
+          cleanupPrimary: failure,
+          partialObservation: evidence,
+          userMessage: `The bundle was written to ${request.directory}, but the withheld copy failed and bundle handles could not be closed.`,
+          cleanup: {
+            reason: "Bundle output handles could not be closed.",
+            resources: [request.directory],
+          },
+        }).retainSecondaryFailure(cleanup),
+    );
   }
   const failures = [bundleFailure, copyOutputFailure].filter(
     (failure): failure is AnalysisError => failure !== undefined,
@@ -543,25 +547,31 @@ const publishedExportFailure = (
   const cleanupFailures = failures.filter(
     (failure) => !(failure instanceof AnalysisCancelledError),
   );
-  if (cleanupFailures.length === 0) return failures[0]!;
+  const [first, second] = cleanupFailures;
+  if (first === undefined) return failures[0]!;
   for (const failure of failures)
     if (failure instanceof AnalysisCancelledError)
-      analysisErrorWithCancellation(cleanupFailures[0], failure);
-  if (cleanupFailures.length === 1) return cleanupFailures[0]!;
-  const combined = new ProviderAdapterError(DESKTOP_PROVIDER.id, OPERATION, {
-    userMessage:
-      "The bundle and withheld copy were written, but their output handles could not be closed.",
-    partialObservation: evidence,
-    cleanup: {
-      reason: "Output handles could not be closed.",
-      resources: cleanupFailures.flatMap(
-        (failure) => failure.cleanupResources ?? [],
-      ),
-    },
-  });
-  for (const failure of cleanupFailures)
-    combined.retainSecondaryFailure(failure);
-  combined.bindCleanupDependencies(cleanupFailures);
+      analysisErrorWithCancellation(first, failure);
+  if (second === undefined) return first;
+  const combined = analysisErrorWithCleanupDependencies(
+    first,
+    second,
+    OPERATION,
+    () =>
+      new ProviderAdapterError(DESKTOP_PROVIDER.id, OPERATION, {
+        userMessage:
+          "The bundle and withheld copy were written, but their output handles could not be closed.",
+        partialObservation: evidence,
+        cleanup: {
+          reason: "Output handles could not be closed.",
+          resources: cleanupFailures.flatMap(
+            (failure) => failure.cleanupResources ?? [],
+          ),
+        },
+      })
+        .retainSecondaryFailure(first)
+        .retainSecondaryFailure(second),
+  );
   for (const cancellation of [
     completion.cancellation,
     copyCompletion?.cancellation,

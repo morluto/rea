@@ -16,6 +16,7 @@ import {
 } from "../../domain/javascript/javascriptApplicationGraph.js";
 import type { JavaScriptArtifactAnalysis } from "./JavaScriptArtifactAnalysisTypes.js";
 import {
+  hermesBytecodeLimitation,
   javaScriptApplicationInputPresence,
   type JavaScriptArtifactFileSet,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
@@ -321,6 +322,7 @@ const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
     context.snapshot.coverage.status !== "complete" ||
     (context.fileSet.source_selection?.unselected_files ?? 0) > 0 ||
     context.fileSet.unavailable_relevant_files.length > 0 ||
+    context.fileSet.files.some(({ kind }) => kind === "hermes-bytecode") ||
     context.analysis.files.some(
       ({ analysis_failure, application_projection_failure }) =>
         analysis_failure !== undefined ||
@@ -435,6 +437,9 @@ const graphLimitations = (
         ]),
     ...context.snapshot.limitations,
     ...emptyInputLimitations(context),
+    ...context.fileSet.files.flatMap(({ kind, path }) =>
+      kind === "hermes-bytecode" ? [hermesBytecodeLimitation(path)] : [],
+    ),
     ...context.snapshot.integrity_contradictions.map((contradiction) =>
       "signing_explanation" in contradiction &&
       contradiction.signing_explanation !== undefined

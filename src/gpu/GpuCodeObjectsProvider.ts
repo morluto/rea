@@ -4,18 +4,16 @@ import {
   ArtifactReaderFailure,
   withArtifactRegularFile,
   bindArtifactFileCleanup,
+  withArtifactCleanupFailure,
   artifactFilePrimaryFacts,
   artifactFileCancellationError,
   artifactFileCompletion,
-  selectedFileTargetError,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { GPU_CODE_OBJECTS_PROVIDER_IDENTITY } from "./GpuCodeObjectsProviderIdentity.js";
 import { lstat, type FileHandle } from "node:fs/promises";
 import type { GpuCodeObjectsPort } from "../ports/gpu/GpuCodeObjectsPort.js";
-import {
-  createGpuCodeObjectsEvidence,
-  createGpuCodeObjectsPartialEvidence,
-} from "../domain/gpu/gpuCodeObjectsEvidence.js";
+import { createGpuCodeObjectsEvidence } from "../domain/gpu/gpuCodeObjectsEvidence.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   GpuCodeObjects,
@@ -41,20 +39,24 @@ import {
 } from "../domain/compression/zstandardFrameAllowance.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import {
   BinaryResourceFailure,
   binaryResourceCeiling,
 } from "../domain/binaryContainer.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { nativeStructureLimit } from "../domain/native/nativeStructureBudget.js";
 import {
-  fixedAllowanceOptions,
-  fixedProducerInputAllowance,
-} from "../domain/fixedAllowanceRemediation.js";
+  GPU_AMD_METADATA_DEPTH_LIMIT,
+  GPU_CONTAINER_NESTING_LIMIT,
+  gpuBudgetParameterForLimit,
+  gpuCodeObjectsBudgetLimit,
+  resolveGpuCodeObjectsBudgets,
+  type GpuCodeObjectsBudgets,
+} from "../domain/gpu/gpuCodeObjectsBudgets.js";
 import {
   GpuFileSource,
+  GpuReportCapacityFailure,
   gpuCount,
-  GPU_OBJECT_BYTES,
-  GPU_REPORT_BYTES,
 } from "./GpuSource.js";
 import { GpuInventory } from "./GpuInventory.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -63,8 +65,61 @@ import {
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { hostDescriptorPressure } from "../process/hostDescriptorPressure.js";
 
 const OPERATION = "inspect_gpu_code_objects";
+
+const gpuResourceConstraint = (
+  primary: BinaryResourceFailure,
+  budgets: GpuCodeObjectsBudgets,
+): AnalysisResourceConstraintError => {
+  const reportedLimitContext = {
+    maximum_object_bytes: budgets.maxObjectBytes,
+    maximum_report_bytes: budgets.maxReportBytes,
+    ...(primary instanceof GpuReportCapacityFailure &&
+    primary.minimumReportBytes !== undefined
+      ? { minimum_report_bytes: primary.minimumReportBytes }
+      : {}),
+  };
+  const { name, maximum, required } = primary.failure.limit;
+  const requiredValue =
+    required !== undefined && required <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(required)
+      : undefined;
+  const parameter = gpuBudgetParameterForLimit(name);
+  if (parameter === "max_structure_bytes")
+    return parseLimitConstraint(OPERATION, "memory", primary, {
+      reportedLimitContext,
+      retryable: false,
+      limit: nativeStructureLimit(maximum),
+    });
+  if (parameter !== undefined)
+    return parseLimitConstraint(OPERATION, "memory", primary, {
+      reportedLimitContext,
+      retryable: false,
+      limit: gpuCodeObjectsBudgetLimit(parameter, maximum, requiredValue),
+    });
+  if (
+    name === GPU_CONTAINER_NESTING_LIMIT ||
+    name === GPU_AMD_METADATA_DEPTH_LIMIT
+  )
+    return parseLimitConstraint(OPERATION, "memory", primary, {
+      reportedLimitContext,
+      ...fixedAllowanceOptions(
+        "The GPU nesting allowance",
+        "parser",
+        binaryResourceCeiling(primary),
+      ),
+    });
+  return parseLimitConstraint(OPERATION, "memory", primary, {
+    reportedLimitContext,
+    ...fixedAllowanceOptions(
+      "The GPU parser syntax allowance",
+      "parser",
+      binaryResourceCeiling(primary),
+    ),
+  });
+};
 
 /** One admitted descriptor and bounded report at a time; retained cleanup blocks new work. */
 export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
@@ -102,6 +157,7 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
         ),
       );
     this.#busy = true;
+    const budgets = resolveGpuCodeObjectsBudgets(input);
     let progress: { inventory: GpuInventory; size: number } | undefined;
     try {
       return ok(
@@ -111,13 +167,14 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
             this.#resources,
             options?.signal,
             ({ handle: file }) =>
-              this.#read(file, input, options?.signal, (value) => {
+              this.#read(file, input, budgets, options?.signal, (value) => {
                 progress = value;
               }),
           ),
         ),
       );
     } catch (cause) {
+      const providerId = this.identity.id;
       const { cause: primary, origin } = artifactFilePrimaryFacts(cause);
       // Malformed and truncated bytes are a malformed target; unsupported
       // bytes are an unsupported target, as for every other format parser.
@@ -132,6 +189,14 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           : cause instanceof ZstandardFrameAllowanceError
             ? cause
             : undefined;
+      const selectedFile = isSelectedRegularFileError(primary)
+        ? projectSelectedArtifactFileFailure(
+            primary,
+            OPERATION,
+            input.path,
+            "GPU artifact",
+          )
+        : undefined;
       let error: AnalysisError;
       if (frameAllowance !== undefined)
         error = projectZstandardFrameAllowance(OPERATION, frameAllowance);
@@ -141,17 +206,7 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
       )
         error = primary;
       else if (primary instanceof BinaryResourceFailure)
-        error = parseLimitConstraint(OPERATION, "memory", primary, {
-          reportedLimitContext: {
-            maximum_object_bytes: GPU_OBJECT_BYTES,
-            maximum_report_bytes: GPU_REPORT_BYTES,
-          },
-          ...fixedAllowanceOptions(
-            "The GPU parser allowance",
-            "parser",
-            binaryResourceCeiling(primary),
-          ),
-        });
+        error = gpuResourceConstraint(primary, budgets);
       else if (formatFailure !== undefined) error = formatFailure;
       else if (
         origin === "owned-or-classified" &&
@@ -178,46 +233,57 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           primary.code,
           { cause: primary },
         );
-      else if (isSelectedRegularFileError(primary))
-        error = selectedFileTargetError(input.path, primary, cause);
+      else if (selectedFile !== undefined) error = selectedFile;
       else if (
         origin === "owned-or-classified" &&
         primary instanceof ArtifactReaderFailure &&
         primary.reason === "limit"
-      )
+      ) {
+        const requiredBytes =
+          primary.observedBytes !== undefined &&
+          primary.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+            ? Number(primary.observedBytes)
+            : undefined;
         error = new AnalysisResourceConstraintError(
           OPERATION,
           "memory",
           primary.message,
-          { maximum_object_bytes: GPU_OBJECT_BYTES },
+          {
+            maximum_object_bytes: budgets.maxObjectBytes,
+            ...(primary.observedBytes === undefined
+              ? {}
+              : { required: String(primary.observedBytes) }),
+          },
           {
             cause: primary,
-            ...fixedProducerInputAllowance(
-              GPU_OBJECT_BYTES,
-              "The GPU object allowance",
+            retryable: false,
+            limit: gpuCodeObjectsBudgetLimit(
+              "max_object_bytes",
+              budgets.maxObjectBytes,
+              requiredBytes,
             ),
           },
         );
-      // Other coded I/O failures remain host failures (for example, EMFILE).
+      }
+      // Other coded I/O failures remain host failures; descriptor pressure
+      // is occupied host capacity.
       else
-        error = new ProviderAdapterError(this.identity.id, OPERATION, {
-          cause,
-          diagnostics: {
-            path: input.path,
-            reason: errorMessage(primary),
-          },
-        });
+        error =
+          hostDescriptorPressure(OPERATION, primary, { path: input.path }) ??
+          new ProviderAdapterError(providerId, OPERATION, {
+            cause,
+            diagnostics: {
+              path: input.path,
+              reason: errorMessage(primary),
+            },
+          });
       if (
         cause instanceof ArtifactReaderFailure &&
         cause.cleanup !== undefined
       ) {
-        const cleanup = new ProviderCleanupError(
-          this.identity.id,
-          cause.cleanup.resources,
-          { reason: cause.cleanup.reason },
-          { cause, operation: OPERATION },
-        );
-        error = analysisErrorWithCleanupFailure(error, cleanup, OPERATION);
+        error = withArtifactCleanupFailure(cause, error, providerId, OPERATION);
+      } else {
+        bindArtifactFileCleanup(cause, error);
       }
       const completed = artifactFileCompletion(cause);
       if (completed !== undefined) {
@@ -252,10 +318,9 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           ],
         });
         error.retainPartialObservation(
-          createGpuCodeObjectsPartialEvidence(partial, this.identity, input),
+          createGpuCodeObjectsEvidence(partial, this.identity, input),
         );
       }
-      bindArtifactFileCleanup(cause, error);
       return err(error);
     } finally {
       this.#busy = false;
@@ -265,6 +330,7 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
   async #read(
     file: FileHandle,
     input: GpuCodeObjectsInput,
+    budgets: GpuCodeObjectsBudgets,
     signal: AbortSignal | undefined,
     retainProgress: (progress: {
       inventory: GpuInventory;
@@ -273,7 +339,12 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
   ): Promise<GpuCodeObjects> {
     const initial = await file.stat({ bigint: true });
     const size = gpuCount(initial.size);
-    const source = new GpuFileSource(file, size, signal);
+    const source = new GpuFileSource(
+      file,
+      size,
+      signal,
+      budgets.maxObjectBytes,
+    );
     const sha256 = await source.digest();
     if (input.expected_sha256 !== undefined && sha256 !== input.expected_sha256)
       throw new AnalysisArtifactChangedError(

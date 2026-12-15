@@ -14,6 +14,10 @@ import type { Result } from "../domain/result.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import {
+  ArtifactResourceScope,
+  closeArtifactScope,
+} from "../resources/index.js";
+import {
   deliverCliAnalysisEvidence,
   publishCliAnalysisEvidence,
 } from "./analysisEvidenceDelivery.js";
@@ -23,6 +27,7 @@ import type {
   ContractCommandContext,
 } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
+import { cliProgressReporter } from "./cliProgress.js";
 import {
   projectCliAnalysisResult,
   projectCliInputFields,
@@ -36,6 +41,40 @@ export interface EvidenceInspectionService {
   ): Promise<Result<Evidence, AnalysisError>>;
   close(): Promise<void>;
 }
+
+/** Bind a provider operation to the CLI runner that closes its owner. */
+export const bindProviderInspection =
+  <Operation>(
+    service: {
+      execute(
+        operation: Operation,
+        ...args: Parameters<EvidenceInspectionService["inspect"]>
+      ): ReturnType<EvidenceInspectionService["inspect"]>;
+    },
+    provider: Pick<EvidenceInspectionService, "close">,
+  ) =>
+  (operation: Operation) =>
+  (): EvidenceInspectionService => ({
+    inspect: (input, options) => service.execute(operation, input, options),
+    close: () => provider.close(),
+  });
+
+/** Own a fresh artifact scope for one CLI inspection. */
+export const createArtifactInspectionService = (
+  provider: { readonly id: string },
+  operation: string,
+  inspect: (
+    input: unknown,
+    resources: ArtifactResourceScope,
+    signal: AbortSignal,
+  ) => ReturnType<EvidenceInspectionService["inspect"]>,
+): EvidenceInspectionService => {
+  const resources = new ArtifactResourceScope();
+  return {
+    inspect: (input, { signal }) => inspect(input, resources, signal),
+    close: () => closeArtifactScope(resources, provider, operation),
+  };
+};
 
 /**
  * The caller's spelling of the primary caller-path field (`path` unless the
@@ -125,10 +164,8 @@ export const runOnSessionTarget =
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
-      detail: delivery.detail,
-      evidenceOutput: delivery.evidenceOutput,
-      rerunRecoversResult: delivery.rerunRecoversResult,
-      ...(delivery.view === undefined ? {} : { view: delivery.view }),
+      callerInputPath: sessionTarget,
+      ...delivery,
     });
   };
 
@@ -186,6 +223,7 @@ export const runDirectOnTarget =
       {
         logger,
         signal,
+        progress: cliProgressReporter,
         ...directAnalysisOpening(opening),
         // A bundle needs the sources its record cites: a requested one, or
         // the retained-Evidence cache an over-budget result may go to.
@@ -213,6 +251,7 @@ export const runDirectOnTarget =
     return publishCliAnalysisEvidence(result, {
       operation,
       signal,
+      callerInputPath: sessionTarget,
       detail: delivery.detail,
       evidenceOutput,
       rerunRecoversResult: delivery.rerunRecoversResult,
@@ -354,9 +393,15 @@ export const deliverWithService =
       providerId,
       operation: context.operation,
       signal: context.signal,
-      detail: delivery.detail,
-      evidenceOutput: delivery.evidenceOutput,
-      rerunRecoversResult: delivery.rerunRecoversResult,
-      ...(delivery.view === undefined ? {} : { view: delivery.view }),
+      ...delivery,
     });
   };
+
+/** Request complete Evidence when the CLI owns summary and bundle delivery. */
+export const deliverCompleteWithService = (
+  ...args: Parameters<typeof deliverWithService>
+) => {
+  const deliver = deliverWithService(...args);
+  return (input: object, context: ContractCommandContext) =>
+    deliver({ ...input, detail: "complete" }, context);
+};

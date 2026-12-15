@@ -10,10 +10,7 @@ import {
   type AsarHeaderAdmission,
 } from "../../config/asarHeaderAdmission.js";
 import { constants, type Stats } from "node:fs";
-import {
-  buildJavaScriptRouteInventorySteps,
-  type JavaScriptRouteInventory,
-} from "../../domain/javascript/javascriptRouteInventory.js";
+import { buildJavaScriptRouteInventorySteps } from "../../domain/javascript/javascriptRouteInventory.js";
 import { access, realpath, stat } from "node:fs/promises";
 import { setImmediate } from "node:timers/promises";
 
@@ -28,9 +25,6 @@ import {
   unrecognizedTarget,
 } from "../../domain/analysisErrorCore.js";
 import { createJavaScriptArtifactReader as createReader } from "../../artifacts/javascript/JavaScriptArtifactReader.js";
-import type { JavaScriptApplicationGraph } from "../../domain/javascript/javascriptApplicationGraph.js";
-import type { JavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticGraph.js";
-import type { JavaScriptSourceSelection } from "../../domain/javascript/javascriptSourceSelection.js";
 import {
   JAVASCRIPT_ABSENT_INPUT_OPERATIONS,
   javaScriptAbsentInputDiagnostics,
@@ -40,6 +34,7 @@ import {
   parseOwnedJavaScriptApplicationAnalysisSteps,
   type AnalyzeJavaScriptApplicationInput,
   type ElectronBoundarySummary,
+  type JavaScriptApplicationAnalysisResult as ApplicationResult,
 } from "../../domain/javascript/javascriptApplicationAnalysis.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
@@ -68,31 +63,19 @@ import {
   completeJavaScriptAnalysisSteps,
 } from "./JavaScriptAnalysisControl.js";
 
+/** One update per selected source and per worker stage of that source. */
+const JAVASCRIPT_SOURCE_PROGRESS_STREAM = "javascript_sources";
+
 /** Application-layer result retaining local diagnostics outside the canonical graph. */
-export interface JavaScriptArtifactReconstructionResult {
-  readonly route_inventory?: JavaScriptRouteInventory;
-  readonly input_path: string;
-  readonly format: "asar" | "directory";
-  readonly root_artifact_sha256: string;
-  readonly inventory_manifest_id: string;
-  readonly inventory_graph_sha256: string;
+export interface JavaScriptArtifactReconstructionResult extends Readonly<
+  Omit<
+    ApplicationResult,
+    "summary" | "statistics" | "integrity_contradictions" | "limitations"
+  >
+> {
   readonly integrity_contradictions: ArtifactInventorySnapshot["integrity_contradictions"];
-  readonly source_selection?: JavaScriptSourceSelection;
-  readonly graph: JavaScriptApplicationGraph;
-  readonly semantic_graph: JavaScriptSemanticGraph;
   readonly electron_summary: ElectronBoundarySummary;
-  readonly statistics: {
-    readonly relevant_files: number;
-    readonly nested_asar_containers: number;
-    readonly text_bytes_read: number;
-    readonly invalid_utf8_files: number;
-    readonly parsed_javascript_files: number;
-    readonly skipped_javascript_files: number;
-    readonly visited_ast_nodes: number;
-    readonly findings: number;
-    readonly modules: number;
-    readonly parse_failures: number;
-  };
+  readonly statistics: Readonly<ApplicationResult["statistics"]>;
   readonly limitations: readonly string[];
 }
 
@@ -266,6 +249,7 @@ export const reconstructJavaScriptArtifact = async (
               completed: 0,
               total: 1,
               message: `${ast ? "Parsing and projecting" : "Processing metadata for"} ${file.path} (${String(completed + 1)}/${String(total)})`,
+              stream: JAVASCRIPT_SOURCE_PROGRESS_STREAM,
             });
             assertReconstructionActive(signal);
           },
@@ -277,6 +261,7 @@ export const reconstructJavaScriptArtifact = async (
               completed: 0,
               total: 1,
               message: `JavaScript worker ${phase}: ${file.path}`,
+              stream: JAVASCRIPT_SOURCE_PROGRESS_STREAM,
             });
             assertReconstructionActive(signal);
           },

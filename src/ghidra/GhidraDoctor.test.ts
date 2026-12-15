@@ -225,6 +225,37 @@ describe("Ghidra doctor integration", async () => {
     });
   });
 
+  it.each([
+    ["win32", "arm64", "architecture"],
+    ["linux", "arm", "architecture"],
+    ["freebsd", "x64", "platform"],
+  ] as const)(
+    "does not suggest installing Ghidra on %s %s",
+    async (platform, architecture, reason) => {
+      const absent = await inspection({ platform, architecture });
+      expect(absent).toMatchObject({
+        status: "unavailable",
+        rejection: { code: "unsupported_host" },
+      });
+      const host = { ...doctorHost(absent), platform, architecture };
+      const scoped = await runDoctor(undefined, host, {
+        providers: ["ghidra"],
+      });
+      expect(scoped.healthy).toBe(false);
+      expect(scoped.providerInspections?.[0]).toMatchObject({
+        configured: false,
+        available: false,
+        checks: [{ name: reason, classification: "unsupported_host" }],
+      });
+      expect(scoped.scope_checks).toContainEqual(
+        expect.objectContaining({
+          name: `ghidra-${reason}`,
+          classification: "unsupported_host",
+        }),
+      );
+    },
+  );
+
   it("treats unconfigured Ghidra as optional when Hopper is healthy", async () => {
     const result = await runDoctor(
       undefined,
@@ -711,3 +742,49 @@ it.each([
     }
   },
 );
+
+describe("projectGhidraDoctorInspection Java remediation candidates", () => {
+  it("appends compatible installed JDKs to the failed Java remediation", async () => {
+    const failedJava = await inspection(
+      { installDir: INSTALL, platform: "darwin", architecture: "arm64" },
+      {
+        probeJava: () =>
+          javaProbeOk<GhidraJavaObservation>({
+            osArch: "aarch64",
+            osName: "Mac OS X",
+            version: "21.0.5",
+            major: 21,
+            home: "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
+            bits: 64,
+            runtime: "jdk",
+          }),
+      },
+    );
+    const projected = projectGhidraDoctorInspection(
+      failedJava,
+      undefined,
+      { existingProject: false },
+      [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    );
+    const javaCheck = projected.checks.find((check) => check.name === "java");
+    expect(javaCheck?.ok).toBe(false);
+    expect(javaCheck?.remediation).toBe(
+      "Set JAVA_HOME to a compatible installed JDK before starting REA: /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home (JDK 27.0.1).",
+    );
+    expect(javaCheck?.details).toMatchObject({
+      compatible_jdks: [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    });
+  });
+});
