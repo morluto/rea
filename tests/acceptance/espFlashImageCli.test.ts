@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
-import { readArtifactInspection } from "../support/cli/artifactInspection.js";
-import type { CliResult } from "../support/cli/cliResult.js";
+import {
+  readArtifactInspection,
+  readArtifactInspectionEvidence,
+} from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -21,8 +23,7 @@ import {
   partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
 
-const rootMetadata = (response: CliResult) => {
-  const parsed = readArtifactInspection(response);
+const rootMetadata = (parsed: ReturnType<typeof readArtifactInspection>) => {
   return {
     ...parsed,
     root: parsed.graph.occurrences.find(
@@ -118,8 +119,7 @@ cliTest.for([
         "--json",
       ],
     });
-    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
-    const cliReport = rootMetadata(result.json);
+    const cliReport = rootMetadata(readArtifactInspection(result));
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected a stdio MCP session");
     const opened = await call("open_binary", {
@@ -131,7 +131,9 @@ cliTest.for([
     try {
       const inspected = await call("inspect_artifact", {});
       expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-      const mcpReport = rootMetadata(inspected.structuredContent);
+      const mcpReport = rootMetadata(
+        readArtifactInspectionEvidence(inspected.structuredContent),
+      );
       expect(mcpReport.graph).toEqual(cliReport.graph);
       expect(cliReport.graph.manifest.root_sha256).toBe(
         createHash("sha256").update(dump).digest("hex"),
@@ -251,7 +253,7 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    const { graph, root } = rootMetadata(inspected);
+    const { graph, root } = rootMetadata(readArtifactInspection(inspected));
     expect(graph.manifest.root_format).toBe("esp-flash-image");
     expect(root).toMatchObject({
       kind: "esp-flash-image",
@@ -313,7 +315,7 @@ cliTest(
     const automatic = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    const guessed = rootMetadata(automatic);
+    const guessed = rootMetadata(readArtifactInspection(automatic));
     expect(guessed.graph.manifest.root_format).toBe("esp-image");
     expect(guessed.root).toMatchObject({
       flash_dump: { flash_offset: 0x1000, table_file_offset: 0x7000 },
@@ -344,7 +346,7 @@ cliTest(
         "--json",
       ],
     });
-    expect(rootMetadata(inspected).root).toMatchObject({
+    expect(rootMetadata(readArtifactInspection(inspected)).root).toMatchObject({
       flash_offset: { value: 0x1000, source: "caller" },
       chip: { target: "esp32" },
       bootloader: { flash_address: 0x1000 },
@@ -391,7 +393,7 @@ cliTest(
         "--json",
       ],
     });
-    const { graph, root } = rootMetadata(inspected);
+    const { graph, root } = rootMetadata(readArtifactInspection(inspected));
     expect(graph.coverage).toEqual({
       scope: "container-entries",
       status: "unknown",

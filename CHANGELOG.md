@@ -66,6 +66,8 @@
 
 - Release idle artifact member streams when another abort listener stops event propagation. [#19482](https://github.com/morluto/rea/pull/19482). Thanks @ShuaixinHuang.
 
+- Report boot selection as unknown when an ESP flash partition-table checksum covers only a prefix. Keep the declared partitions and checksum coverage in the inventory. [#11258](https://github.com/morluto/rea/pull/11258). Thanks @wunianze666-netizen.
+
 - Terminate Unity LZMA decode workers when another listener stops abort propagation and dispose abort listeners on completion. [#19477](https://github.com/morluto/rea/pull/19477). Thanks @xu91102.
 
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
