@@ -406,6 +406,12 @@ export const analysisErrorRemediationAction = (
     error.userMessage === undefined
   )
     return UNAVAILABLE_OPERATION_REMEDIATION;
+  if (error.userMessage === undefined) {
+    if (UNREADABLE_OUTPUT_TAGS.has(error._tag))
+      return "Review the reported details and any captured provider output. Correct the cause before retrying.";
+    if (CANCELLED_TAGS.has(error._tag))
+      return "Start the analysis again when ready.";
+  }
   return analysisErrorUserMessage(error);
 };
 
