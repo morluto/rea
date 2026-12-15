@@ -83,12 +83,27 @@ const releasableCommandResult = (
   readonly detach?: () => Promise<unknown>;
 } => typeof value === "object" && value !== null;
 
+const releasingCommands = new WeakMap<Promise<unknown>, Promise<void>>();
+
 /** Close or detach a browser, context, or session that arrives after its deadline. */
 export const releaseLateScenarioCommand = async (
   cause: unknown,
 ): Promise<void> => {
   const pending = scenarioCommandPending(cause);
   if (pending === undefined) return;
+  const existing = releasingCommands.get(pending);
+  if (existing !== undefined) return existing;
+  const release = releaseCommandResult(pending);
+  releasingCommands.set(pending, release);
+  try {
+    await release;
+  } catch (cause) {
+    releasingCommands.delete(pending);
+    throw cause;
+  }
+};
+
+const releaseCommandResult = async (pending: Promise<unknown>): Promise<void> => {
   let value: unknown;
   try {
     value = await pending;
