@@ -661,6 +661,7 @@
 * **setup:** name the next step after setup and preselect detected agents ([#17237](https://github.com/morluto/rea/issues/17237)) ([308e7ab](https://github.com/morluto/rea/commit/308e7aba3005f647f9b401f63f0c389cd54889f9))
 * **setup:** own bare rea only when PATH resolves to this package ([#15046](https://github.com/morluto/rea/issues/15046)) ([7915d15](https://github.com/morluto/rea/commit/7915d159387b14c1275d303aa27457d8da1fdef8))
 * **setup:** own REA scripts when the registered Node path is gone ([#15281](https://github.com/morluto/rea/issues/15281)) ([4b19f28](https://github.com/morluto/rea/commit/4b19f283d349cfa32589122635a084e9d87067f4))
+* **setup:** preserve Pi server activation during registration refresh ([#19693](https://github.com/morluto/rea/issues/19693)) ([1ca35a4](https://github.com/morluto/rea/commit/1ca35a402a5c2898097e90f1ddc658fcb8f47dd3))
 * **setup:** recognize path-qualified cmd.exe and npm rea.cmd shims ([#15045](https://github.com/morluto/rea/issues/15045)) ([130243a](https://github.com/morluto/rea/commit/130243a7c1cba11789c0b975f129432c9f4d4127))
 * **setup:** register Claude Desktop in its Claude-Data configuration ([#19245](https://github.com/morluto/rea/issues/19245)) ([96623cf](https://github.com/morluto/rea/commit/96623cfdb1fcf4fa72675515351e7c886f86f76a))
 * **setup:** repair npx registrations after the npx cache is pruned ([#15249](https://github.com/morluto/rea/issues/15249)) ([3ab956b](https://github.com/morluto/rea/commit/3ab956b3273b2dfadd40cc99a10e082c24fe768a))
