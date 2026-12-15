@@ -40,3 +40,13 @@ it("removes cancelled waits even when abort propagation stops", async () => {
   expect(await waits.wait(false, undefined, owner.signal)).toBe(false);
   expect(await waits.wait(true, undefined, owner.signal)).toBe(true);
 });
+
+it("rejects an overflowing delay without registering a waiter", async () => {
+  const events = new ProcessEventWaiters();
+  const overflow = 2 ** 31;
+  const pending = events.wait(false, overflow);
+  expect(events.size).toBe(0);
+  await expect(pending).rejects.toThrow(RangeError);
+  expect(await events.wait(true, overflow)).toBe(true);
+  expect(await events.wait(false, overflow, AbortSignal.abort())).toBe(false);
+});
