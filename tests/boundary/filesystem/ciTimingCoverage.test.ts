@@ -122,6 +122,24 @@ it("fails if neither a missing report nor a malformed report establishes coverag
   });
 });
 
+it("fails if a queried batch omits its collected-run count", async () => {
+  const cwd = await writeReports(
+    undefined,
+    JSON.stringify({
+      ...emptyTimingManifest,
+      coverage: {
+        ...emptyTimingManifest.coverage,
+        collectedRuns: undefined,
+      },
+    }),
+  );
+  await expect(runCoverage(cwd)).rejects.toMatchObject({
+    code: 1,
+    stdout:
+      "::error::CI telemetry coverage: PR health is unavailable; job timings are unavailable.\n",
+  });
+});
+
 async function writeReports(health?: string, timings?: string) {
   const cwd = await createTestTempDirectory("rea-ci-timing-coverage-");
   for (const [relative, contents] of [

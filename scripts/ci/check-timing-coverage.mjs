@@ -20,7 +20,13 @@ function prHealthCoverage({ scan }) {
 function jobTimingsCoverage({ coverage, errors, selection }) {
   if (
     !Array.isArray(coverage?.workflowsQueried) ||
-    !coverage.workflowsQueried.length
+    !coverage.workflowsQueried.length ||
+    !Array.isArray(selection?.workflows) ||
+    !Array.isArray(errors) ||
+    !Number.isSafeInteger(coverage.selectedRuns) ||
+    coverage.selectedRuns < 0 ||
+    !Number.isSafeInteger(coverage.collectedRuns) ||
+    coverage.collectedRuns < 0
   )
     return "unavailable";
   return coverage.workflowsQueried.length < selection.workflows.length ||
