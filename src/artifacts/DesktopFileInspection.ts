@@ -1,4 +1,5 @@
 import { parseDotnetDepsJson } from "../domain/desktop/depsManifest.js";
+import { isStrictUtf8 } from "../domain/strictUtf8.js";
 import { hasDosMzMagic, observeMzWindowsHeader } from "../domain/dosMz.js";
 import { hasElfMagic, BinaryReader } from "../domain/binaryContainer.js";
 import { readPeCoffHeader } from "../domain/peCoffHeader.js";
@@ -282,6 +283,10 @@ const inspectDepsJson = async (
   read: DesktopByteRead,
   fact: RecordDesktopFact,
 ): Promise<void> => {
+  const factReservation =
+    RETAINED_FACT_BYTES + retainedFactReferenceBytes(row.local_path);
+  if (factReservation > budget.maximumRetainedBytes - budget.retainedBytes)
+    throw retainedFactsLimit();
   const full =
     size <= prefix.length
       ? prefix.subarray(0, size)
@@ -289,13 +294,17 @@ const inspectDepsJson = async (
           prefix,
           await read(prefix.length, size - prefix.length),
         ]);
-  const factReservation =
-    RETAINED_FACT_BYTES + retainedFactReferenceBytes(row.local_path);
+  if (!isStrictUtf8(full)) {
+    row.issues.push(
+      "Invalid .deps.json UTF-8 encoding: file contains malformed byte sequences.",
+    );
+    return;
+  }
   const availableRetained = Math.max(
     0,
     budget.maximumRetainedBytes - budget.retainedBytes - factReservation,
   );
-  const parsed = parseDotnetDepsJson(full.toString("utf8"), availableRetained);
+  const parsed = parseDotnetDepsJson(full, availableRetained);
   if (!parsed.ok) {
     if (parsed.error.kind === "limit") throw retainedFactsLimit();
     row.issues.push(parsed.error.message);

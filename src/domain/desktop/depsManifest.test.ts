@@ -151,3 +151,66 @@ describe("depsManifest", () => {
     expect(parsed.value.diagnostics.length).toBe(2);
   });
 });
+
+describe("depsManifest streaming bounds and syntax", () => {
+  it("bounds allocation while streaming unused JSON subtrees and deep nesting", () => {
+    // 100k flat empty arrays in an unused property never build JS arrays in heap.
+    const wideUnused = `{"libraries":[${"[],".repeat(100_000)}[]],"targets":{".NETCoreApp,Version=v8.0":{"Pkg/1.0.0":{"runtime":{"lib/Foo.dll":{}}}}}}`;
+    const parsedWide = parseDotnetDepsJson(wideUnused, 1024);
+    expect(parsedWide.ok).toBe(true);
+    if (!parsedWide.ok) return;
+    expect(parsedWide.value.manifest.assets).toHaveLength(1);
+    expect(parsedWide.value.manifest.assets[0]?.file_name).toBe("Foo.dll");
+
+    // Deeply nested unused arrays trip maxRetainedBytes cleanly without parsing a tree.
+    const deepUnused = `{"libraries":${"[".repeat(500)}0${"]".repeat(500)},"targets":{}}`;
+    const deepLimited = parseDotnetDepsJson(deepUnused, 256);
+    expect(deepLimited).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: "limit" }),
+    });
+
+    // Oversized retained target key is refused before string materialization.
+    const hugeTarget = `{"targets":{"${"T".repeat(10_000)}":{}}}`;
+    const hugeLimited = parseDotnetDepsJson(hugeTarget, 512);
+    expect(hugeLimited).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: "limit" }),
+    });
+  });
+
+  it("validates RFC 8259 syntax, UTF-8 byte inputs, escapes, and property ordering", () => {
+    const escapedJson = Buffer.from(
+      '{"targets":{".NETCoreApp,Version=v8.0":{"Pkg\\u0041/1.0.0":{"runtime":{"lib\\\\Foo.dll":{}},"extra":[-0,1.5e-3,true,false,null]}}},"runtimeTarget":{"name":".NETCoreApp,Version=v8.0"}}',
+      "utf8",
+    );
+    const parsedEscaped = parseDotnetDepsJson(escapedJson);
+    expect(parsedEscaped.ok).toBe(true);
+    if (!parsedEscaped.ok) return;
+    expect(parsedEscaped.value.manifest.runtime_target).toBe(
+      ".NETCoreApp,Version=v8.0",
+    );
+    expect(parsedEscaped.value.manifest.assets[0]).toMatchObject({
+      library: "PkgA/1.0.0",
+      asset_path: "lib\\Foo.dll",
+      file_name: "Foo.dll",
+    });
+
+    expect(parseDotnetDepsJson('{"targets":{},}')).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+    expect(parseDotnetDepsJson('{"targets":{}} trailing')).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+    expect(parseDotnetDepsJson('{"targets":[]}')).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+    expect(parseDotnetDepsJson(Uint8Array.of(0x7b, 0xff, 0x7d))).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+  });
+});

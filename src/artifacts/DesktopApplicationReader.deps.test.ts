@@ -69,4 +69,37 @@ describe("DesktopApplicationReader .deps.json probing", () => {
     expect(depsFile?.read_status).toBe("partial");
     expect(depsFile?.issues.length).toBeGreaterThan(0);
   });
+
+  it("reports malformed UTF-8 in row.issues without replacing invalid bytes with U+FFFD", async () => {
+    const dir = await createTestTempDirectory("rea-deps-utf8-");
+    const prefix = Buffer.from(
+      '{"targets":{".NETCoreApp,Version=v8.0":{"Pkg',
+      "utf8",
+    );
+    const suffix = Buffer.from(
+      '/1.0.0":{"runtime":{"lib/Bad.dll":{}}}}}}',
+      "utf8",
+    );
+    await writeFile(
+      join(dir, "Broken.deps.json"),
+      Buffer.concat([prefix, Uint8Array.of(0xc3, 0x28), suffix]),
+    );
+
+    const reader = new DesktopApplicationReader();
+    const result = await reader.inspect({
+      path: dir,
+      max_entries: 100,
+      max_probe_bytes: 65536,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const depsFile = result.value.files.find((f) =>
+      f.path.endsWith("Broken.deps.json"),
+    );
+    expect(depsFile?.read_status).toBe("partial");
+    expect(depsFile?.issues.some((issue) => /UTF-8/i.test(issue))).toBe(true);
+    expect(
+      depsFile?.facts.find((f) => f.kind === "dotnet-deps-manifest"),
+    ).toBeUndefined();
+  });
 });
