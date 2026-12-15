@@ -143,12 +143,10 @@ export function selectRecoveryRelease({
   const verified = [publish, ...verificationJobs]
     .flatMap((job) => job.steps)
     .filter((step) => step.name === "Verify published npm bytes and dist-tag");
-  if (
-    !(
-      (writes.length === 1 && writes[0].conclusion === "success") ||
-      (verified.length === 1 && verified[0].conclusion === "success")
-    )
-  )
+  if (!(
+    (writes.length === 1 && writes[0].conclusion === "success") ||
+    (verified.length === 1 && verified[0].conclusion === "success")
+  ))
     throw new Error(
       "Original npm publication did not succeed or verify existing bytes",
     );

@@ -28,10 +28,12 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
   cancelledBy,
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { safeParseJson } from "../domain/safeJson.js";
@@ -177,9 +179,8 @@ const readCliJsonStdin = async (
       options?.snapshot,
     );
     if (requiredBytes > heap.total_available_size)
-      throw new AnalysisResourceConstraintError(
+      throw measuredHeapConstraint(
         operation,
-        "memory",
         "Insufficient heap headroom to read and parse the complete JSON stdin document",
         {
           input_path: "-",
@@ -188,7 +189,7 @@ const readCliJsonStdin = async (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+        JSON_INPUT_RESOURCE_REMEDIATION,
       );
   };
   // Destroying the reader wakes an idle next(); polling inside the loop cannot.
@@ -217,11 +218,15 @@ const readCliJsonStdin = async (
                 input_bytes: totalBytes,
                 max_stdin_bytes: maxBytes,
               },
-              { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+              fixedAllowanceOptions("The CLI JSON stdin allowance", "input", {
+                limit: maxBytes,
+                unit: "bytes",
+                narrowing: "Pass a local JSON file path as the argument.",
+              }),
             ),
           );
         requireHeadroom();
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        chunks.push(Buffer.from(chunk));
       }
     } catch (cause: unknown) {
       if (

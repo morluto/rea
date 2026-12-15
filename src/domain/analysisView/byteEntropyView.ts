@@ -9,6 +9,10 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 /** Runs the summary lists in offset order before the byte-entropy view pages the rest. */
 export const SUMMARY_RUN_LIMIT = 64;
@@ -125,14 +129,21 @@ export const projectByteEntropyView = (
       },
       report.blocks.length,
     );
-  const rows = report[view.collection];
-  return selectedReportView(
-    shared,
-    view,
-    { entropy: context },
-    {
-      rows: rows.slice(view.offset, view.offset + view.limit),
-      total: rows.length,
-    },
+  const details = { entropy: context };
+  const owner = itemsPageOwner(
+    shared.parent_evidence_id,
+    `byte entropy ${view.collection}`,
+    { ...shared, kind: view.kind, view, ...details },
   );
+  const select = <Row>(rows: readonly Row[]) =>
+    selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches: undefined, project: (row) => row },
+      owner,
+    );
+  const selected =
+    view.collection === "blocks" ? select(report.blocks) : select(report.runs);
+  if (!selected.ok) return selected;
+  return selectedReportView(shared, view, details, selected.value);
 };

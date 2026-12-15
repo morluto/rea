@@ -1,4 +1,4 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 import { CAPA_SETTING_BOUNDS } from "../domain/capa/capaMatches.js";
 
 const seed = (name: keyof typeof CAPA_SETTING_BOUNDS) =>

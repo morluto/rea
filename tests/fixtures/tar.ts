@@ -59,8 +59,11 @@ export const tarHeader = (member: TarFixtureMember, size: number): Buffer => {
   return writeTarChecksum(block);
 };
 
-const padded = (data: Buffer): Buffer =>
-  Buffer.concat([data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+const padded = (data: Buffer, alignment = 512): Buffer =>
+  Buffer.concat([
+    data,
+    Buffer.alloc((alignment - (data.length % alignment)) % alignment),
+  ]);
 
 export const paxRecords = (records: Readonly<Record<string, string>>): Buffer =>
   Buffer.concat(
@@ -92,13 +95,8 @@ export const tarMembers = (members: readonly TarFixtureMember[]): Buffer =>
   );
 
 /** A complete tar archive: members, two zero blocks and 10 KiB record padding. */
-export const tarFixture = (members: readonly TarFixtureMember[]): Buffer => {
-  const body = Buffer.concat([tarMembers(members), Buffer.alloc(1024)]);
-  return Buffer.concat([
-    body,
-    Buffer.alloc((10240 - (body.length % 10240)) % 10240),
-  ]);
-};
+export const tarFixture = (members: readonly TarFixtureMember[]): Buffer =>
+  padded(Buffer.concat([tarMembers(members), Buffer.alloc(1024)]), 10240);
 
 export const gzipTarFixture = (members: readonly TarFixtureMember[]): Buffer =>
   gzipSync(tarFixture(members));

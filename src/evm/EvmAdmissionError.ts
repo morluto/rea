@@ -1,3 +1,5 @@
+import { AdmissionError } from "../kernel/AdmissionError.js";
+
 const EVM_ADMISSION_CODES = [
   "prlimit_not_absolute",
   "prlimit_not_file",
@@ -16,15 +18,7 @@ const EVM_ADMISSION_CODES = [
 type EvmAdmissionCode = (typeof EVM_ADMISSION_CODES)[number];
 
 /** EVM limiter, worker, or metadata admission failure. `code` is the stable identity. */
-export class EvmAdmissionError extends Error {
+export class EvmAdmissionError extends AdmissionError<EvmAdmissionCode> {
   readonly _tag = "EvmAdmissionError";
-
-  constructor(
-    readonly code: EvmAdmissionCode,
-    readonly detail?: Readonly<Record<string, string | number>>,
-    options?: ErrorOptions,
-  ) {
-    super(code, options);
-    this.name = "EvmAdmissionError";
-  }
+  override name = this._tag;
 }

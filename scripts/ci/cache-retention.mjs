@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-import { validateRepository } from "./github-api.mjs";
+import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 8 * 1024 * 1024;
@@ -35,23 +35,6 @@ function assertRetentionPrefix(prefix) {
     );
 }
 
-const CACHE_TIMESTAMP =
-  /^(?<date>\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
-
-/** Accept timestamp strings only and rule out native Date rollover. */
-function parseCacheTimestamp(value) {
-  if (typeof value !== "string") return NaN;
-  const date = CACHE_TIMESTAMP.exec(value)?.groups?.date;
-  if (date === undefined) return NaN;
-  const midnight = new Date(`${date}T00:00:00Z`);
-  if (
-    !Number.isFinite(midnight.getTime()) ||
-    midnight.toISOString().slice(0, 10) !== date
-  )
-    return NaN;
-  return Date.parse(value);
-}
-
 function normalizeCache(cache, index) {
   if (typeof cache !== "object" || cache === null || Array.isArray(cache))
     throw new Error(`Cache entry ${String(index + 1)} is malformed`);
@@ -60,8 +43,8 @@ function normalizeCache(cache, index) {
     throw new Error(`Cache entry ${String(index + 1)} has an invalid id`);
   if (typeof key !== "string" || key.length === 0 || /[\r\n]/u.test(key))
     throw new Error(`Cache entry ${String(index + 1)} has an invalid key`);
-  const createdAt = parseCacheTimestamp(cache.created_at);
-  const accessedAt = parseCacheTimestamp(
+  const createdAt = parseGitHubTimestamp(cache.created_at);
+  const accessedAt = parseGitHubTimestamp(
     cache.last_accessed_at ?? cache.created_at,
   );
   if (!Number.isFinite(createdAt) || !Number.isFinite(accessedAt))

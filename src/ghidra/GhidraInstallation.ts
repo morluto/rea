@@ -17,6 +17,7 @@ import {
   type GhidraExecutableHeaderProbe,
 } from "./GhidraExecutableHeader.js";
 import {
+  firstInstallationFailure,
   installationChecks,
   type GhidraInstallationCheck,
   type GhidraInstallationCoordinates,
@@ -167,10 +168,7 @@ export const inspectGhidraInstallation = async (
     javaHome: options.javaHome,
     host,
   });
-  const failed = checks.find(
-    (check): check is Extract<GhidraInstallationCheck, { status: "failed" }> =>
-      check.status === "failed",
-  );
+  const failed = firstInstallationFailure(checks, coordinates.installDir);
   const javaObservation =
     coordinates.java ?? coordinates.javaProbeFailure?.properties;
   const observation = {

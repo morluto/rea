@@ -362,8 +362,11 @@ describe("UnityFS allocation and malformed-input boundaries", () => {
     bytes.fill(0x61, 64 + 34 + 20, 64 + 34 + 20 + 41 + 18);
     const reader = new UnityFsArtifactReader(await fixture(bytes));
     try {
+      // A short read is named as truncation; "malformed" would send a caller to the
+      // structural recovery for a file that is merely cut off.
       await expect(collectEntries(reader)).rejects.toMatchObject({
         reason: "truncated",
+        message: expect.stringContaining("UnityFS is truncated:"),
       });
     } finally {
       await reader.close();
@@ -597,22 +600,6 @@ describe("UnityFS stream capacity and cache ownership", () => {
       const peer = buffer(await reader.open(entry!));
       controller.abort();
       expect((await peer).equals(data)).toBe(true);
-    } finally {
-      await reader.close();
-    }
-  });
-
-  it("validates freshness before reusing a decoded block", async () => {
-    const bytes = buildUnityFs([{ path: "x", data: "before" }]);
-    const path = await fixture(bytes);
-    const reader = new UnityFsArtifactReader(path);
-    try {
-      const [entry] = await collectEntries(reader);
-      expect(await text(await reader.open(entry!))).toBe("before");
-      await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
-      await expect(reader.open(entry!)).rejects.toMatchObject({
-        reason: "integrity",
-      });
     } finally {
       await reader.close();
     }

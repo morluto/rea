@@ -21,7 +21,7 @@ import {
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
   assertStableArtifactState,
-  closeArtifactResources,
+  closeArtifactScope,
   projectStableArtifactFailure,
 } from "../resources/index.js";
 import {
@@ -591,8 +591,8 @@ export class CapaMatchesProvider implements CapaMatchesPort {
 
   /** Retry retained command, snapshot, and descriptor cleanup. */
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       CAPA_PROVIDER_IDENTITY,
       OPERATION,
     );

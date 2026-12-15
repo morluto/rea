@@ -23,6 +23,7 @@ const workspace = async () => {
   return { root, command };
 };
 
+// distinct-adapter: CLI checks relative paths against the working directory, exit codes and --capa-format beside --format. MCP checks the advertised annotations, ATT&CK and MBC mappings and the rules_path refusal.
 posixCliTest(
   "reports capabilities for a relative file through inspect-capa-matches",
   async ({ cli }) => {

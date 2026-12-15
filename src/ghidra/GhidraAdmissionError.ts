@@ -1,3 +1,5 @@
+import { AdmissionError } from "../kernel/AdmissionError.js";
+
 const GHIDRA_ADMISSION_CODES = [
   "existing_project_windows",
   "existing_project_program_name",
@@ -8,6 +10,7 @@ const GHIDRA_ADMISSION_CODES = [
   "existing_project_mips_soft_float",
   "existing_project_riscv_calling_convention",
   "existing_project_riscv_load_preparation",
+  "existing_project_xtensa_call0",
   "existing_project_elf_image_base",
   "existing_project_analysis",
   "gamecube_dol_combined",
@@ -16,6 +19,7 @@ const GHIDRA_ADMISSION_CODES = [
   "mips_soft_float_scope",
   "riscv_calling_convention_scope",
   "riscv_load_preparation_scope",
+  "xtensa_call0_scope",
   "elf_image_base_scope",
   "elf_image_base_format",
   "language_override_dos",
@@ -62,15 +66,7 @@ const GHIDRA_ADMISSION_CODES = [
 export type GhidraAdmissionCode = (typeof GHIDRA_ADMISSION_CODES)[number];
 
 /** Ghidra launch, extension, or profile admission failure. `code` is the stable identity. */
-export class GhidraAdmissionError extends Error {
+export class GhidraAdmissionError extends AdmissionError<GhidraAdmissionCode> {
   readonly _tag = "GhidraAdmissionError";
-
-  constructor(
-    readonly code: GhidraAdmissionCode,
-    readonly detail?: Readonly<Record<string, string | number>>,
-    options?: ErrorOptions,
-  ) {
-    super(code, options);
-    this.name = "GhidraAdmissionError";
-  }
+  override name = this._tag;
 }
