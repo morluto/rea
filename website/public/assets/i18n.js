@@ -52,8 +52,8 @@ if (picker !== null) {
 }
 
 // Match one browser preference to an edition: the exact tag first, then the
-// same base language. Chinese chooses its script from the preference and
-// never offers the other script.
+// same base language without crossing an explicitly requested script.
+// Chinese also infers a script from the preference's region.
 function matchLanguage(preference, codes) {
   const tag = preference.toLowerCase();
   const exact = codes.find((code) => code.toLowerCase() === tag);
@@ -65,6 +65,13 @@ function matchLanguage(preference, codes) {
   if (base === "zh") {
     const preferred = /^zh-(hant|tw|hk|mo)\b/.test(tag) ? "zh-TW" : "zh-CN";
     return sameBase.find((code) => code === preferred);
+  }
+  const script = /^[a-z]+-([a-z]{4})(?:-|$)/.exec(tag)?.[1];
+  if (script !== undefined) {
+    return sameBase.find(
+      (code) =>
+        new Intl.Locale(code).maximize().script?.toLowerCase() === script,
+    );
   }
   return sameBase[0];
 }
