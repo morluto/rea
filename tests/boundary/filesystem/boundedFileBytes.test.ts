@@ -1,3 +1,4 @@
+import type { FileHandle } from "node:fs/promises";
 import { appendFile, open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -196,3 +197,45 @@ describe("bounded file byte reads with expectedSize", () => {
     }
   });
 });
+
+it("packs short reads into the same buffer until EOF", async () => {
+  const offsets: number[] = [];
+  const handle = {
+    read: async (target: Buffer, offset: number) => {
+      offsets.push(offset);
+      const bytesRead = offsets.length <= 3 ? 1 : 0;
+      if (bytesRead > 0) target[offset] = offsets.length;
+      return { bytesRead, buffer: target };
+    },
+  } as unknown as FileHandle;
+  const bytes = await readBoundedFileBytes(handle, 3);
+  if (bytes === undefined) throw new Error("Expected complete file bytes");
+  expect(bytes.equals(Buffer.from([1, 2, 3]))).toBe(true);
+  expect(offsets).toEqual([0, 1, 2, 3]);
+});
+
+it.each([undefined, 2])(
+  "preserves full buffers across reuse with expected size %s",
+  async (expectedSize) => {
+    const prefix = expectedSize === undefined ? 0 : expectedSize + 1;
+    const input = Buffer.alloc(prefix + 65_536 + 3, 0x61);
+    input.fill(0x62, prefix + 65_536);
+    const offsets: number[] = [];
+    let position = 0;
+    const handle = {
+      read: async (target: Buffer, offset: number, length: number) => {
+        offsets.push(offset);
+        const count = Math.min(length, 32_768, input.length - position);
+        input.copy(target, offset, position, position + count);
+        position += count;
+        return { bytesRead: count, buffer: target };
+      },
+    } as unknown as FileHandle;
+    const bytes = await readBoundedFileBytes(handle, input.length, {
+      expectedSize,
+    });
+    if (bytes === undefined) throw new Error("Expected complete file bytes");
+    expect(bytes.equals(input)).toBe(true);
+    expect(offsets.slice(prefix === 0 ? 0 : 1)).toEqual([0, 32_768, 0, 3]);
+  },
+);

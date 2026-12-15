@@ -17,7 +17,7 @@ export const MAXIMUM_RESPONSE_BYTES = Number.MAX_SAFE_INTEGER;
  */
 export const mcpResponseBudgetLimit = (
   effectiveResponseBytes: number,
-): AnalysisControlLimit => ({
+): Extract<AnalysisControlLimit, { readonly control_kind: "environment" }> => ({
   control_kind: "environment",
   environment: MCP_RESPONSE_BUDGET_SETTING,
   effective_value: effectiveResponseBytes,

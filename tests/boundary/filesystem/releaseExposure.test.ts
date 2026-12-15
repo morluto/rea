@@ -17,6 +17,7 @@ import { createReleaseExposureService } from "../../../src/composition/releaseEx
 import { createRustBinaryService } from "../../../src/composition/rust.js";
 import { DEFAULT_ASAR_MAX_HEADER_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { releaseExposureReportSchema } from "../../../src/domain/releaseExposure.js";
 import { prependAsarJsonWhitespace } from "../../fixtures/asarHeader.js";
 import { thinFuseImage } from "../../fixtures/electron/fuseImage.js";
@@ -306,7 +307,9 @@ describe("release exposure ASAR header admission", () => {
       });
       expect(error.reason).toContain("ASAR header/index");
       expect(error.fixedAllowance).toBeUndefined();
-      expect(error.remediationAction).toContain("asar.max_header_bytes");
+      expect(projectAnalysisError(error).remediation.action).toContain(
+        "asar.max_header_bytes",
+      );
       expect(error.limit).toMatchObject({
         setting: "asar.max_header_bytes",
         effective_value: DEFAULT_ASAR_MAX_HEADER_BYTES,
