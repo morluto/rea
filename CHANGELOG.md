@@ -238,6 +238,8 @@
 
 - Explain which endpoint forms each browser and Node.js Inspector tool accepts when validation refuses an endpoint. [#19397](https://github.com/morluto/rea/pull/19397). Thanks @FrosterDL.
 
+- Cancel CDP discovery and its HTTP request when another listener stops the abort event. [#19656](https://github.com/morluto/rea/pull/19656). Thanks @ShuaixinHuang.
+
 - Classify JavaScript parent result-budget refusals as observed exhaustion so callers can distinguish them from adjustable budgets. [#19412](https://github.com/morluto/rea/pull/19412). Thanks @sx4im.
 
 - Explain hidden-window throttling limits in passive browser observations and use a foreground control before drawing timing conclusions. [#3124](https://github.com/morluto/rea/pull/3124). Thanks @lumatic2.
