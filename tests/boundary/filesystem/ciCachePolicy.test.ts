@@ -792,28 +792,39 @@ it("publishes verified Windows artifacts under unique names used by downstream j
   const uploads = producer.flatMap((step, index) =>
     step.uses?.startsWith("actions/upload-artifact@") ? [{ step, index }] : [],
   );
-  const names = uploads.map(({ step, index }) => {
+  const fixtures = new Set<string>();
+  for (const { step, index } of uploads) {
     expect(index).toBeGreaterThan(verifiedAt);
     expect(step.with).toMatchObject({
       overwrite: true,
       "if-no-files-found": "error",
     });
-    return z.string().min(1).parse(step.with?.name);
-  });
-  const fixtures = new Set(names);
-  expect(fixtures.size).toBe(names.length);
-  expect(names).toEqual(
-    expect.arrayContaining([
+    fixtures.add(z.string().min(1).parse(step.with?.name));
+  }
+  expect(fixtures.size).toBe(uploads.length);
+  expect(fixtures).toEqual(
+    new Set([
       "windows-native-inspection-fixture",
       "windows-process-boundary-fixture",
       "windows-native-controls",
     ]),
   );
 
-  for (const [job, expected] of [
-    ["package-e2e", ["windows-native-controls"]],
-    ["windows-curated", names],
+  for (const [job, packageScope] of [
+    ["package-e2e", "false"],
+    ["windows-curated", "true"],
   ] as const) {
+    const context = {
+      needs: {
+        changes: { outputs: { runtime: "true", package: packageScope } },
+      },
+    };
+    const published = uploads
+      .filter(({ step }) => evaluatePolicy(String(step.if ?? "true"), context))
+      .map(({ step }) => step.with?.name);
+    const expected =
+      packageScope === "true" ? [...fixtures] : ["windows-native-controls"];
+    expect(published.sort()).toEqual(expected.sort());
     const downloads = jobs?.[job]?.steps?.flatMap((step) => {
       const name = step.with?.name;
       return step.uses?.startsWith("actions/download-artifact@") &&
@@ -822,7 +833,7 @@ it("publishes verified Windows artifacts under unique names used by downstream j
         ? [name]
         : [];
     });
-    expect(downloads?.sort()).toEqual([...expected].sort());
+    expect(downloads?.sort()).toEqual(expected);
   }
 });
 
