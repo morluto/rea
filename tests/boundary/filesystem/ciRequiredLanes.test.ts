@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { expect, it } from "vitest";
 import { minVersion, subset } from "semver";
 import { parse } from "yaml";
@@ -75,6 +76,9 @@ it("prepares provider dependencies before restoring the selected build", async (
   });
 });
 
+const action = async (name: string): Promise<unknown> =>
+  parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
+
 it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fallback", async () => {
   const archive = "./.github/actions/ubuntu-archive";
   const input = "noble-azure-fallback";
@@ -82,30 +86,35 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
     z.object({
       uses: z.string().optional(),
       with: z.record(z.string(), z.unknown()).optional(),
+      "continue-on-error": z.unknown().optional(),
+      if: z.union([z.string(), z.boolean()]).optional(),
     }),
-  );
-  const action = async (name: string) =>
-    parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
-  const archiveSteps = z
-    .object({
-      runs: z.object({ steps: z.array(z.object({ run: z.string() })) }),
-    })
-    .parse(await action("ubuntu-archive")).runs.steps;
-  expect(archiveSteps.map(({ run }) => run).join("\n")).toContain(
-    "apt-get -o Acquire::Retries=2 -o Acquire::Languages=none --error-on=any update",
   );
   const layout = (await workflow("real-binary-layout.yml")).jobs[
     "real-binary-layout"
   ];
-  expect(layout?.["runs-on"]).toBe("ubuntu-24.04");
   const jobMinutes = z
     .number()
     .int()
     .positive()
     .parse(layout?.["timeout-minutes"]);
-  const toolchain = steps
+  const install = "./.github/actions/host-apt-packages";
+  const provisioning = steps
     .parse(layout?.steps)
-    .find((step) => step.uses === "./.github/actions/host-apt-packages");
+    .filter(({ uses }) => uses === archive || uses === install);
+  expect(provisioning.map(({ uses }) => uses)).toEqual([archive, install]);
+  for (const step of provisioning) {
+    expect(step["continue-on-error"] ?? false).toBe(false);
+    // Both steps must run after success and stop on prior failure.
+    const condition = String(step.if ?? true)
+      .replace(/^\s*\$\{\{([\s\S]*)\}\}\s*$/u, "$1")
+      .trim();
+    expect(condition).toMatch(/^(?:true|success\(\s*\))$/iu);
+  }
+  const [refresh, toolchain] = provisioning;
+  expect(refresh?.with?.[input]).toBe("true");
+  // The archive action rejects this opt-in outside Noble, before the first refresh.
+  expect([layout?.["runs-on"]].flat()).toEqual(["ubuntu-24.04"]);
   expect(toolchain?.with).toMatchObject({ "install-recommends": "false" });
   // Three attempts, each with its kill grace, plus 15 s of backoff must leave
   // the job five minutes to build and verify the fixtures.
@@ -114,9 +123,6 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
   expect(3 * (attemptSeconds + 5) + 15).toBeLessThanOrEqual(
     jobMinutes * 60 - 300,
   );
-  expect(
-    steps.parse(layout?.steps).filter((step) => step.uses === archive),
-  ).toEqual([{ uses: archive, with: { [input]: "true" } }]);
   expect(
     z
       .object({ runs: z.object({ steps }) })
@@ -136,6 +142,99 @@ it("opts only the Noble binary-layout toolchain into the Ubuntu Azure archive fa
       .parse(await action("ubuntu-archive")).inputs[input]?.default,
   ).toBe("false");
 });
+
+it.skipIf(process.platform === "win32").each([
+  ["noble", "true", [0], 0],
+  ["noble", "true", [124, 100, 0], 0],
+  ["noble", "true", [124, 100, 124], 1],
+  ["resolute", "true", [], 1],
+  ["resolute", "false", [0], 0],
+] as const)(
+  "Ubuntu archive refresh on %s with Noble fallback %s and APT exits %j",
+  async (release, fallback, statuses, exit) => {
+    const step = z.object({
+      run: z.string(),
+      env: z.object({ REA_NOBLE_AZURE_FALLBACK: z.string() }),
+    });
+    const { run, env } = z
+      .object({ runs: z.object({ steps: z.tuple([step]) }) })
+      .parse(await action("ubuntu-archive")).runs.steps[0];
+    const etc = await createTestTempDirectory("rea-ubuntu-archive-");
+    await writeFile(
+      join(etc, "os-release"),
+      `ID=ubuntu\nVERSION_CODENAME=${release}\n`,
+    );
+
+    // Redirect the action to an empty APT tree. Charge its deadlines, kill
+    // grace and backoff to the advertised refresh budget without sleeping.
+    const mock = `
+      PATH=/dev/null
+      budget=165
+      charge() {
+        [[ $1 =~ ^[1-9][0-9]*$ ]] || exit 97
+        budget=$((budget - $1))
+        ((budget >= 0)) || exit 98
+      }
+      sleep() { charge "$1"; }
+      read -r -a statuses <<< "$fixture_statuses"
+      calls=0
+      sudo() {
+        [[ $1 == timeout && $2 == --kill-after=*s && $3 == *s && $4 == apt-get ]] || exit 99
+        grace=\${2#--kill-after=}
+        charge "\${grace%s}"
+        charge "\${3%s}"
+        shift 4
+        printf 'refresh'
+        printf '\\0%s' "$@"
+        echo
+        calls=$((calls + 1))
+        return "\${statuses[calls - 1]:-99}"
+      }
+    `;
+    const result = await executeWorkflowFixture(
+      "bash",
+      ["-e", "-c", mock + run.replaceAll("/etc/", '"$fixture_etc"/')],
+      {
+        env: {
+          fixture_etc: etc,
+          fixture_statuses: statuses.join(" "),
+          REA_NOBLE_AZURE_FALLBACK: env.REA_NOBLE_AZURE_FALLBACK.replace(
+            /^\$\{\{\s*inputs\.noble-azure-fallback\s*\}\}$/u,
+            fallback,
+          ),
+        },
+      },
+    ).then(
+      ({ stdout }) => ({ code: 0, stdout }),
+      (cause: unknown) =>
+        z.object({ code: z.number(), stdout: z.string() }).parse(cause),
+    );
+    expect(result.code).toBe(exit);
+    const refreshes = result.stdout
+      .split("\n")
+      .filter((line) => line.startsWith("refresh\0"));
+    expect(refreshes).toHaveLength(statuses.length);
+    for (const refresh of refreshes) {
+      const { values, positionals } = parseArgs({
+        args: refresh.split("\0").slice(1),
+        allowPositionals: true,
+        options: {
+          option: { type: "string", short: "o", multiple: true },
+          "error-on": { type: "string" },
+        },
+      });
+      expect(positionals).toEqual(["update"]);
+      expect(values["error-on"]).toBe("any");
+      const options = values.option ?? [];
+      expect(
+        options.findLast((arg) => arg.startsWith("Acquire::Retries=")),
+      ).toMatch(/^Acquire::Retries=[1-9]\d*$/u);
+      expect(
+        options.findLast((arg) => arg.startsWith("Acquire::Languages=")),
+      ).toBe("Acquire::Languages=none");
+    }
+  },
+);
 
 const recordedCrashRefresh = "refresh --kill-after=5s 150s";
 const recordedCrashNobleRefresh = "refresh --kill-after=5s 75s";
@@ -1443,13 +1542,7 @@ it.skipIf(process.platform === "win32").each([
       .object({
         runs: z.object({ steps: z.tuple([z.object({ run: z.string() })]) }),
       })
-      .parse(
-        parse(
-          await readRepoFile(
-            "../../../.github/actions/host-apt-packages/action.yml",
-          ),
-        ),
-      ).runs.steps[0];
+      .parse(await action("host-apt-packages")).runs.steps[0];
     const result = await executeWorkflowFixture("bash", [
       "-e",
       "-c",
