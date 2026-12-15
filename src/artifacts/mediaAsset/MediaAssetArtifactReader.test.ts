@@ -303,6 +303,32 @@ describe("Ogg Opus headers", () => {
     expect(result.metadata).toMatchObject({ vendor: "enc" });
   });
 
+  it.each([true, false])(
+    "does not cross the OpusTags stream end (split: %s)",
+    async (split) => {
+      const tags = opusTagsPacket(
+        Buffer.from("enc"),
+        split ? [Buffer.alloc(300)] : [],
+      );
+      const result = await read(
+        "ogg-opus",
+        Buffer.concat([
+          oggPage(0, 0n, opusHeadPacket(), 2),
+          oggPage(1, split ? -1n : 0n, tags.subarray(0, 255), 4),
+          ...(split ? [oggPage(2, 0n, tags.subarray(255), 1)] : []),
+          oggPage(3, 960n, Buffer.from([1]), 4),
+        ]),
+      );
+      expectCoverageLimitation(result, "stream ends");
+      expect(result.metadata).toMatchObject({
+        vendor: split ? null : "enc",
+        pages_read: 2,
+      });
+      expect([...result.contents.keys()]).toEqual(["pages/0.bin", "pages/1.bin"]);
+      expect(result.coverage[0]?.status).toBe("unknown");
+    },
+  );
+
   it("keeps spanned OpusTags pages out of audio.bin", async () => {
     const bytes = oggOpusSpannedTagsFixture();
     const result = await read("ogg-opus", bytes);

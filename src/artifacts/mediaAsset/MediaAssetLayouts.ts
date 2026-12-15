@@ -366,6 +366,15 @@ export const oggOpusLayout = async (
     }
     lastCommentPage = page;
     at = retainPage(page);
+    if ((page.headerType & OGG_END_OF_STREAM) !== 0) {
+      limitations.push(
+        page.continues
+          ? "The stream ends inside OpusTags; no continuation was read."
+          : "The stream ends on OpusTags; later bytes are not its audio.",
+      );
+      brokenHeader = true;
+      if (page.continues) break;
+    }
     if (!page.continues) {
       if (page.granule !== 0n)
         limitations.push("The final OpusTags granule position must be zero.");
@@ -494,7 +503,7 @@ export const oggOpusLayout = async (
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
-  } else if (tagsComplete && pageEnd < fileSize) {
+  } else if (tagsComplete && !brokenHeader && pageEnd < fileSize) {
     // Bytes after the identification/comment pages are the opaque audio stream.
     const length = fileSize - pageEnd;
     const index = serials.length;
@@ -532,7 +541,8 @@ export const oggOpusLayout = async (
     },
     regions: fitted.regions,
     limitations: [...limitations, ...fitted.limitations],
-    regionsExamined: tagsComplete && !truncated ? "complete" : "unknown",
+    regionsExamined:
+      tagsComplete && !brokenHeader && !truncated ? "complete" : "unknown",
   };
 };
 
