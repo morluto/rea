@@ -50,18 +50,27 @@ export const readBoundedFileBytes = async (
       Math.min(64 * 1_024, maxBytes - initialTotal + 1),
     );
     let total = initialTotal;
+    let filled = 0;
     for (;;) {
       assertActive();
       const { bytesRead } = await read(
         buffer,
-        0,
-        Math.min(buffer.length, maxBytes - total + 1),
+        filled,
+        Math.min(buffer.length - filled, maxBytes - total + 1),
       );
       assertActive();
-      if (bytesRead === 0) return Buffer.concat(chunks, total);
+      if (bytesRead === 0) {
+        if (filled > 0) chunks.push(buffer.subarray(0, filled));
+        return Buffer.concat(chunks, total);
+      }
       total += bytesRead;
       if (total > maxBytes) return undefined;
-      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
+      // Keep one entry per full buffer even when reads return a byte at a time.
+      filled += bytesRead;
+      if (filled === buffer.length) {
+        chunks.push(Buffer.from(buffer));
+        filled = 0;
+      }
     }
   };
   if (expectedSize === undefined) return readChunks([], 0);
