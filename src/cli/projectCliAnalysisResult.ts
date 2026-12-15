@@ -525,6 +525,7 @@ const cliFlagForOperations = (
  */
 export const cliRefusalSpelling = (
   context: CliCommandOutputProjectionContext,
+  selectedCommand?: string,
 ): AnalysisRefusalSpelling => {
   const controls = orderedOperations(context.operations, undefined);
   return {
@@ -539,7 +540,11 @@ export const cliRefusalSpelling = (
         : `${parameter} (in ${flag})`;
     },
     call: (operation) => {
-      const command = projectedCommand(context, operation);
+      const selected = controls.find(({ name }) => name === operation);
+      const command =
+        selectedCommand !== undefined && selected !== undefined
+          ? `${context.cliName ?? "rea"} ${selectedCommand}${selected.selector === undefined ? "" : ` ${selected.selector}`}`
+          : projectedCommand(context, operation);
       return command === undefined
         ? `the next ${operation} call`
         : `the next ${command} run`;

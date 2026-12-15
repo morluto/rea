@@ -4,6 +4,7 @@ import { digestSchema } from "../domain/digests.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { analysisSourceDescriptorSchema } from "../domain/analysisSource.js";
 import { pseudocodeAbsenceSchema } from "../domain/native/pseudocodeAbsence.js";
+import { pseudocodeRepresentationFactSchema } from "../domain/native/pseudocodeRepresentation.js";
 
 /** On-disk journal. Append-only so a crash keeps committed function files. */
 export const DECOMPILE_DIRECTORY_JOURNAL_NAME = "decompile-journal.jsonl";
@@ -11,7 +12,7 @@ export const DECOMPILE_DIRECTORY_JOURNAL_NAME = "decompile-journal.jsonl";
 /** Derived catalog of the journal. It never contains pseudocode. */
 export const DECOMPILE_DIRECTORY_INDEX_NAME = "decompile-index.json";
 
-/** Directory of one `.c` file per function, named from the canonical address. */
+/** Directory of one pseudocode file per function, using resume-stable `.c` naming (not an assertion of C syntax). */
 export const DECOMPILE_DIRECTORY_FUNCTIONS_DIRECTORY = "functions";
 
 /** First supported journal version. */
@@ -281,6 +282,10 @@ export const decompileDirectoryFunctionSchema = z
         }),
       ])
       .optional(),
+    /** Provider-reported pseudocode language when established; omitted when unavailable. */
+    pseudocode_language: pseudocodeRepresentationFactSchema.optional(),
+    /** Provider-reported pseudocode representation form when established; omitted when unavailable. */
+    pseudocode_representation: pseudocodeRepresentationFactSchema.optional(),
     pseudocode_absence: pseudocodeAbsenceSchema.optional(),
     body: bodySchema,
     failure: z
@@ -300,7 +305,9 @@ export const decompileDirectoryFunctionSchema = z
           ? record.failure !== undefined
           : record.relative_path === undefined &&
             record.sha256 === undefined &&
-            record.failure === undefined;
+            record.failure === undefined &&
+            record.pseudocode_language === undefined &&
+            record.pseudocode_representation === undefined;
     if (!valid)
       context.addIssue({
         code: "custom",
@@ -387,7 +394,8 @@ export type DecompileDirectoryIndex = z.infer<
 
 /**
  * A function file path owned by this export: `functions/<safe>.c` with one
- * path segment and no traversal.
+ * path segment and no traversal. The `.c` suffix is resume-stable naming only
+ * and does not establish C syntax.
  */
 export const isDecompileFunctionRelativePath = (value: string): boolean => {
   if (value.includes("\\") || value.includes("\0")) return false;

@@ -14,6 +14,7 @@ import {
 } from "./browserDeadline.js";
 import { browserCompletenessSchema } from "./browserCompleteness.js";
 import {
+  browserAllowedFilePathsSchema,
   browserAllowedOriginsSchema,
   browserObservationEndpointSchema,
 } from "./browserObservation.js";
@@ -47,6 +48,7 @@ export type WebScreenshotArtifact = z.infer<typeof webScreenshotArtifactSchema>;
 export const captureWebScreenshotInputSchema = z.strictObject({
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
+  allowed_file_paths: browserAllowedFilePathsSchema,
   discovery_timeout_ms: browserDiscoveryTimeoutSchema,
   target_id: z.string().min(1),
   command_timeout_ms: webRuntimeCommandTimeoutSchema,
@@ -69,16 +71,45 @@ export const webScreenshotSchema = z.object({
     height: z.int().min(1),
   }),
   artifact: webScreenshotArtifactSchema,
+  /**
+   * The REA-local companion file named by a `file:` page URL, hashed after capture.
+   * This does not prove the browser uses the same filesystem or loaded these bytes. Absent from
+   * screenshots of HTTP(S) pages and from those recorded before it existed.
+   */
+  document_file: z
+    .object({
+      path: z.string().min(1),
+      sha256: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/u)
+        .nullable(),
+      bytes: z.int().min(0).nullable(),
+    })
+    .optional(),
   completeness: browserCompletenessSchema,
   limitations: z.array(z.string()),
 });
 export type WebScreenshot = z.infer<typeof webScreenshotSchema>;
+
+/** Changed-region grouping used when a caller names none. */
+export const DEFAULT_REGION_CELL_PIXELS = 16;
+export const DEFAULT_MAX_REGIONS = 32;
 
 /** Input for local pixel comparison of two screenshot artifacts. */
 export const compareWebScreenshotsInputSchema = z.strictObject({
   before: webScreenshotArtifactSchema,
   after: webScreenshotArtifactSchema,
   channel_threshold: z.int().min(0).max(255).default(0),
+  /** Side of the square cells that group changed pixels into regions. */
+  region_cell_pixels: z
+    .int()
+    .min(4)
+    .max(256)
+    .default(DEFAULT_REGION_CELL_PIXELS),
+  /** Most changed regions returned; the rest are counted as omitted. */
+  max_regions: z.int().min(1).max(1024).default(DEFAULT_MAX_REGIONS),
+  /** Also return a PNG with changed pixels in red. */
+  include_diff_image: z.boolean().default(false),
   max_region_pixel_visits: screenshotRegionPixelVisitBudgetSchema.describe(
     "Maximum additional pixel comparisons across selected regions. Overlaps count independently. Defaults to 67108864; raise this per-call budget or select fewer/smaller regions after a work refusal.",
   ),
@@ -90,6 +121,30 @@ export const compareWebScreenshotsInputSchema = z.strictObject({
 });
 export type CompareWebScreenshotsInput = z.infer<
   typeof compareWebScreenshotsInputSchema
+>;
+
+/** Bounding box of one group of changed pixels, in pixels from the top left. */
+export const webScreenshotChangedRegionSchema = z.object({
+  x: z.int().min(0),
+  y: z.int().min(0),
+  width: z.int().min(1),
+  height: z.int().min(1),
+  changed_pixels: z.int().min(1),
+});
+
+/** Changed regions, largest box first, with a count of those not returned. */
+export const webScreenshotChangedRegionsSchema = z
+  .object({
+    cell_pixels: z.int().min(1),
+    total: z.int().min(1),
+    omitted: z.int().min(0),
+    items: z.array(webScreenshotChangedRegionSchema).min(1),
+  })
+  .refine(({ total, omitted, items }) => items.length + omitted === total, {
+    message: "Returned and omitted regions must add up to the total",
+  });
+export type WebScreenshotChangedRegions = z.infer<
+  typeof webScreenshotChangedRegionsSchema
 >;
 
 /** Value-only visual difference metrics; no OCR or image mutation. */
@@ -132,6 +187,8 @@ export const webScreenshotDiffSchema = z
       changed_ratio: z.number().positive().max(1),
       maximum_channel_delta: z.int().positive().max(255),
       mean_absolute_channel_delta: z.number().positive().max(255),
+      changed_regions: webScreenshotChangedRegionsSchema.optional(),
+      diff_image: webScreenshotArtifactSchema.optional(),
     }),
     z.object({
       ...webScreenshotDiffContextShape,

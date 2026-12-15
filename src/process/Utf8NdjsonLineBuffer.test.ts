@@ -166,3 +166,16 @@ it("releases the backing allocation of an empty input view", () => {
   expect(texts(lines.push(empty))).toEqual([]);
   expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
 });
+
+it("releases a large backing store while awaiting a split character", () => {
+  const bytes = Buffer.alloc(Buffer.poolSize * 4);
+  const encoded = Buffer.from("界\n");
+  encoded.copy(bytes, 0, 0, 2);
+  const lines = new Utf8NdjsonLineBuffer(() => 4);
+  expect([...lines.push(bytes.subarray(0, 2))]).toEqual([]);
+  expect(lines.retainedTail().pendingBytes).toBe(2);
+  expect(lines.retainedTail().backingBytes).toBeLessThanOrEqual(
+    Buffer.poolSize,
+  );
+  expect(texts(lines.push(encoded.subarray(2)))).toEqual(["界"]);
+});

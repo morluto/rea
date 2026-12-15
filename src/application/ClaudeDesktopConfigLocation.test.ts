@@ -1,4 +1,7 @@
-import { CLAUDE_DESKTOP_PACKAGE_FAMILY } from "../../tests/fixtures/claudeDesktop.js";
+import {
+  CLAUDE_DESKTOP_PACKAGE_FAMILY,
+  CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+} from "../../tests/fixtures/claudeDesktop.js";
 import { basename, dirname, join, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -635,8 +638,125 @@ describe("Claude Desktop MSIX process view when a probe changes during the compa
   });
 });
 
+describe("Microsoft Store Claude Desktop package", () => {
+  const store = join(packages, CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY);
+  const storeData = join(
+    env.LOCALAPPDATA,
+    "Claude-Data",
+    CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY.toLowerCase(),
+  );
+  const storeConfig = join(storeData, "claude_desktop_config.json");
+
+  /** Storage of the installed `families` plus the folders that exist. */
+  const storeFileSystem = (
+    families: readonly string[],
+    folders: readonly string[],
+  ): ClaudeDesktopLocationFileSystem => ({
+    readdir: (path) => {
+      if (path === packages) return families;
+      throw failure("ENOENT");
+    },
+    lstat: (path) => {
+      if (!folders.includes(path)) throw failure("ENOENT");
+      return folder;
+    },
+    realpath: (path) => path,
+  });
+
+  it("reads the Claude-Data configuration once the package moved its data", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem([CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY], [storeData]),
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        configPath: storeConfig,
+        markerPath: store,
+        msixPackage: expect.objectContaining({
+          packageFamilyName: CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
+          dataConfigPath: storeConfig,
+        }),
+      },
+    });
+  });
+
+  it("reads its own data folder beside one the direct download left behind", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem(
+          [CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY],
+          [storeData, migratedDirectory],
+        ),
+      ),
+    ).toMatchObject({ ok: true, value: { configPath: storeConfig } });
+  });
+
+  it("leaves the location unresolved before the package moves its data", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem([CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY], []),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: store,
+        message: expect.stringContaining(
+          `does not fall back to ${appDataConfig}. If Claude Desktop has never been started, start it once`,
+        ),
+        msixPackage: expect.objectContaining({ processView: "unknown" }),
+      },
+    });
+  });
+
+  it("leaves the location unresolved while both packages are installed", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem(
+          [CLAUDE_DESKTOP_PACKAGE_FAMILY, CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY],
+          [storeData, migratedDirectory],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY),
+        message: expect.stringContaining(
+          `${join(packages, CLAUDE_DESKTOP_PACKAGE_FAMILY)} and ${store} holds more than one Claude Desktop package`,
+        ),
+      },
+    });
+  });
+
+  it("leaves the location unresolved when its data remains without the package", () => {
+    expect(
+      resolveWindowsClaudeDesktopLocation(
+        home,
+        env,
+        storeFileSystem([], [storeData]),
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        path: storeConfig,
+        message: expect.stringContaining(
+          `MSIX package ${CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY} is not installed for this Windows account`,
+        ),
+      },
+    });
+  });
+});
+
 describe("unresolved Claude Desktop package identity", () => {
-  it.each(["AnthropicPBC.Claude_fnn82j28hfe8t", "Claude_fnn82j28hfe8t"])(
+  it.each(["AnthropicPBC.Claude_abcdefghjkmnp", "Claude_fnn82j28hfe8t"])(
     "refuses an unrecognized package deployment %s instead of selecting AppData",
     (name) => {
       const location = resolveWindowsClaudeDesktopLocation(home, env, {

@@ -8,8 +8,10 @@ import {
   iterateUrlQueryParameters,
   parseUrlQueryParameterNames,
 } from "../recordedTransportUrl.js";
-import type { OffsetDateTimeInstant } from "../offsetDateTime.js";
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import type * as reportRows from "./environmentStateReportRows.js";
 import type { ListQuery } from "./environmentStateListQuery.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -25,27 +27,6 @@ import { counterAt, withCounter } from "./environmentStateCounters.js";
 type StateFields = typeof reportRows.stateReportRows;
 type RecordedView = Readonly<z.output<typeof reportRows.recordedViewSchema>>;
 type DocumentView = Readonly<z.output<typeof reportRows.documentViewSchema>>;
-
-/** How records are ordered: by recorded start time, or by record order when any start time is missing. */
-export type StateTimeline = z.output<StateFields["timeline"]>;
-
-/** What extraction reads of one primary-origin record; times are timeline coordinates. */
-export interface StateRecordFacts {
-  readonly ordinal: number;
-  readonly method: string;
-  readonly path: string;
-  /** WHATWG query spelling including `?`, or undefined when the request had none. */
-  readonly query: string | undefined;
-  readonly status: number | null;
-  readonly timing: {
-    readonly start:
-      | { readonly instant: OffsetDateTimeInstant; readonly ms: number }
-      | undefined;
-    /** Exact completion, independent of the millisecond chronology policy. */
-    readonly end: OffsetDateTimeInstant | undefined;
-    readonly endMs: number | undefined;
-  };
-}
 
 export const requestLine = (record: StateRecordFacts): string =>
   record.path + (record.query ?? "");
