@@ -146,6 +146,7 @@ export const regularFileCancellation = (
 
 export interface OwnedRegularFileOptions extends OwnedFileOperationOptions {
   readonly symlinks?: "follow" | "reject";
+  readonly environment?: Readonly<NodeJS.ProcessEnv> | undefined;
 }
 
 /** Run an operation while one admitted descriptor and its cleanup owner stay together. */
@@ -156,6 +157,7 @@ export const withOwnedRegularFile = async <Value>(
 ): Promise<Value> => {
   const source = await openRegularFile(path, {
     symlinks: options.symlinks ?? "follow",
+    environment: options.environment,
     signal: options.signal,
   }).catch((cause: unknown) => {
     if (!(cause instanceof RegularFileAdmissionFailure)) throw cause;

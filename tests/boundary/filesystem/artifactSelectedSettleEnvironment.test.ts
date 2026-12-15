@@ -3,14 +3,37 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
-import { withArtifactTargetIdentity } from "../../../src/artifacts/withArtifactTargetIdentity.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { withArtifactTargetIdentity } from "../../../src/resources/withArtifactTargetIdentity.js";
 import { openRegularFile } from "../../../src/filesystem/RegularFile.js";
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
 import { elf, pe, thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { buildGodotPck, pckU64 } from "../../fixtures/godotPck.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createSingleEntryZip } from "../../fixtures/zipNames.js";
+
+// Exercise Windows configuration with real descriptors on every host.
+vi.mock(
+  "../../../src/filesystem/ChangeTimeBaseline.js",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../../src/filesystem/ChangeTimeBaseline.js")
+      >();
+    return {
+      ...actual,
+      settleChangeTimeBaseline: (
+        read: Parameters<typeof actual.settleChangeTimeBaseline>[0],
+        options: Parameters<typeof actual.settleChangeTimeBaseline>[1],
+      ) =>
+        actual.settleChangeTimeBaseline(read, {
+          ...options,
+          platform: "win32",
+          now: () => Date.now() + 60_000,
+        }),
+    };
+  },
+);
 
 afterEach(() => vi.unstubAllEnvs());
 
