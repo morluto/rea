@@ -71,6 +71,11 @@ def _cursor(end, total):
 
 
 def health():
+    # Headless idalib runs no auto-analysis between requests, so work queued
+    # by an earlier query (e.g. a decompile) would leave auto_is_ok() false
+    # for the rest of the session. Drain the queue before reading readiness;
+    # the caller's request deadline bounds the wait.
+    ida_auto.auto_wait()
     return {
         "status": "ok",
         "input_path": ida_nalt.get_input_file_path(),

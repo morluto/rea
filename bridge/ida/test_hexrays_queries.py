@@ -70,6 +70,7 @@ def stand_ins():
         "ida_xref", "idautils", "idc",
     )}
     m["ida_auto"].auto_is_ok = lambda: True
+    m["ida_auto"].auto_wait = lambda: None
     m["ida_idaapi"].BADADDR = BADADDR
     m["ida_funcs"].get_func = get_func
     m["ida_funcs"].get_func_name = lambda ea: next((f.name for f in FUNCS if f.start_ea == ea), "")
@@ -323,6 +324,12 @@ class BridgeTest(unittest.TestCase):
         # A database that recorded no input hash reports none, not an empty digest.
         sys.modules["ida_nalt"].retrieve_input_file_sha256 = lambda: None
         self.assertIsNone(self.query("server_health", {})["input_sha256"])
+        # Work queued by an earlier query only drains when health waits for
+        # it; without the wait readiness would stay false all session.
+        queued = {"ready": False}
+        sys.modules["ida_auto"].auto_is_ok = lambda: queued["ready"]
+        sys.modules["ida_auto"].auto_wait = lambda: queued.update(ready=True)
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
         survey = self.query("survey_binary", {"detail_level": "minimal"})
         self.assertEqual(survey["segments"], [{"start": "0x1000", "end": "0x3000", "size": "0x2000"}])
         self.assertEqual(survey["statistics"], {"total_segments": 1})
