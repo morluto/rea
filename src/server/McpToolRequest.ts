@@ -94,6 +94,11 @@ export class McpToolRequest {
     ) as Readonly<Record<string, JsonValue>>;
   }
 
+  /** A dispatched tool can return arbitrary text, including an SDK diagnostic. */
+  get handlerStarted(): boolean {
+    return this.#handlerStarted;
+  }
+
   beginHandler(): void {
     this.#handlerStarted = true;
   }

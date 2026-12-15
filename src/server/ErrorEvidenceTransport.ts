@@ -29,20 +29,14 @@ import {
 } from "../contracts/advertisedTool.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import {
-  AnalysisInputError,
   AnalysisResourceConstraintError,
   CallerAbort,
   OwnerCancellation,
-  type AnalysisInputIssue,
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import type { ExclusiveLimitOrRemediation } from "../domain/analysisErrorBase.js";
-import {
-  MCP_INPUT_SCHEMA_SPELLING,
-  renderInputSchemaRemediation,
-} from "../domain/analysisErrorPresentation.js";
 import { projectAnalysisErrorWithoutPartialObservation } from "../domain/analysisErrorProjection.js";
-import { projectInputIssueGroupsWithinBudget } from "../domain/inputIssueProjection.js";
+import { mcpInputRefusal } from "./mcpInputRefusal.js";
 import { failureEvidence } from "../domain/agentBudgetFailure.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
@@ -100,89 +94,6 @@ interface InFlightMcpRequest {
 }
 
 const currentInFlight = new AsyncLocalStorage<InFlightMcpRequest>();
-
-/** Recognize the SDK's argument diagnostic after its wire size is checked. */
-const sdkInputValidationDiagnostic = (
-  text: string | undefined,
-  tool: string | undefined,
-): string | undefined => {
-  if (text === undefined || tool === undefined) return undefined;
-  const prefix = `Input validation error: Invalid arguments for tool ${tool}`;
-  if (!text.startsWith(prefix) || text[prefix.length] !== ":") return undefined;
-  const diagnostic = text.slice(prefix.length + 1).trimStart();
-  return diagnostic.length === 0 ? undefined : diagnostic;
-};
-
-/** Place an SDK diagnostic at a field only when that same issue produced it. */
-const partitionSdkDiagnostic = (
-  validation: McpToolRequest["validation"],
-  groups: readonly (readonly AnalysisInputIssue[])[] | undefined,
-  diagnostic: string,
-):
-  | { issues: readonly AnalysisInputIssue[]; remaining: string | undefined }
-  | undefined => {
-  if (
-    validation === undefined ||
-    groups === undefined ||
-    validation.issues.length !== groups.length
-  )
-    return undefined;
-  let offset = 0;
-  const consume = (text: string): boolean => {
-    if (!diagnostic.startsWith(text, offset)) return false;
-    offset += text.length;
-    return true;
-  };
-  const mapped: AnalysisInputIssue[] = [];
-  const remaining: string[] = [];
-  for (let index = 0; index < validation.issues.length; index += 1) {
-    const raw = validation.issues[index];
-    const group = groups[index];
-    if (raw === undefined || group === undefined) return undefined;
-    if (index > 0 && !consume(", ")) return undefined;
-    const start = offset;
-    for (let part = 0; part < raw.path.length; part += 1) {
-      if (part > 0 && !consume(".")) return undefined;
-      if (!consume(String(raw.path[part]))) return undefined;
-    }
-    if (raw.path.length > 0 && !consume(": ")) return undefined;
-    if (!consume(raw.message)) return undefined;
-    const issue = group.length === 1 ? group[0] : undefined;
-    const sameField =
-      issue !== undefined &&
-      raw.path.length === issue.path.length &&
-      raw.path.every((part, i) => part === issue.path[i]);
-    const sameMessage =
-      issue?.message !== undefined && issue.message === raw.message;
-    const direct =
-      raw.code !== "invalid_union" &&
-      raw.code !== "invalid_key" &&
-      raw.code !== "unrecognized_keys";
-    if (
-      sameField &&
-      issue !== undefined &&
-      (sameMessage || (direct && issue.message === undefined))
-    ) {
-      mapped.push(
-        issue.message === undefined
-          ? { ...issue, message: raw.message }
-          : issue,
-      );
-    } else {
-      for (const issue of group) mapped.push(issue);
-      const explainedByIssues =
-        raw.code === "unrecognized_keys" &&
-        group.length > 0 &&
-        group.every((item) => item.message !== undefined);
-      if (!explainedByIssues) remaining.push(diagnostic.slice(start, offset));
-    }
-  }
-  if (offset !== diagnostic.length) return undefined;
-  return {
-    issues: mapped,
-    remaining: remaining.length === 0 ? undefined : remaining.join(", "),
-  };
-};
 
 /** Replace the tool payload after the SDK codec while retaining its envelope. */
 const replaceToolResultPayload = (
@@ -654,7 +565,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
           tool,
           targetContent,
           sdkDiagnostic,
-          request?.validation,
+          request,
         )
       : undefined;
     if (
@@ -823,9 +734,10 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     tool: string | undefined,
     targetContent: boolean,
     text: string | undefined,
-    validation: McpToolRequest["validation"],
+    request: McpToolRequest | undefined,
   ): JSONRPCMessage | undefined {
     if (
+      request?.handlerStarted === true ||
       tool === undefined ||
       text === undefined ||
       !isJSONRPCResultResponse(message) ||
@@ -860,54 +772,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         result: replaceToolResultPayload(message.result, result),
       };
     }
-    const diagnostic = sdkInputValidationDiagnostic(text, tool);
-    if (diagnostic === undefined) return undefined;
-    const groups =
-      validation === undefined
-        ? undefined
-        : projectInputIssueGroupsWithinBudget(
-            validation.issues,
-            validation.input,
-            this.delivery.resultBudgetBytes,
-            tool,
-          );
-    const projectionLimited = validation !== undefined && groups === undefined;
-    // Correcting the arguments alone cannot succeed while the session would
-    // still refuse the tool, so its recovery comes first.
-    const refusal = this.currentToolAdmission()?.(tool);
-    const summary = `${refusal === undefined ? "" : `${refusal.cause} `}The arguments for MCP tool ${tool} do not match its input contract.`;
-    const partitioned = partitionSdkDiagnostic(validation, groups, diagnostic);
-    const issues = partitioned?.issues ?? groups?.flat();
-    const error = new AnalysisInputError(
+    const error = mcpInputRefusal({
       tool,
-      {
-        userMessage:
-          issues === undefined
-            ? projectionLimited
-              ? `${summary} Field-level issue projection exceeded its response-derived allowance.`
-              : summary
-            : partitioned !== undefined
-              ? partitioned.remaining === undefined
-                ? summary
-                : `${summary} ${partitioned.remaining}`
-              : `${summary} ${diagnostic}`,
-        ...(refusal === undefined
-          ? {}
-          : {
-              remediationAction: `${refusal.remediation} ${renderInputSchemaRemediation(tool, MCP_INPUT_SCHEMA_SPELLING)}`,
-            }),
-      },
-      issues ?? [
-        {
-          path: [],
-          reason: "invalid_value",
-          message: diagnostic,
-          ...(projectionLimited
-            ? { observed: { field_details: "omitted" } }
-            : {}),
-        },
-      ],
-    );
+      validation: request?.validation,
+      text,
+      budget: this.delivery.resultBudgetBytes,
+      admission: this.currentToolAdmission(),
+    });
+    if (error === undefined) return undefined;
     const result = this.delivery.toErrorToolResult(error, targetContent);
     return {
       ...message,
