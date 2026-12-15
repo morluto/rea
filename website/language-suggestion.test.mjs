@@ -23,6 +23,26 @@ const cases = [
     ["zh-Hant-HK", "en"],
     "zh-TW",
   ],
+  [
+    "continues to the next preference when an unsupported script has a Unicode extension",
+    ["ur-Arab-PK-u-nu-arab", "hi-IN", "en"],
+    "hi",
+  ],
+  [
+    "follows an explicit Simplified Chinese script over the Hong Kong region",
+    ["zh-Hans-HK", "en"],
+    "zh-CN",
+  ],
+  [
+    "uses the Hong Kong region without an explicit script",
+    ["zh-HK", "en"],
+    "zh-TW",
+  ],
+  [
+    "ignores an invalid locale rather than matching its valid-looking prefix",
+    ["ur-Latn-u", "en"],
+    undefined,
+  ],
   ["does not suggest the current edition", ["en-US"], undefined],
 ];
 
