@@ -1,7 +1,8 @@
+import { boundedList } from "../boundedList.js";
 import { z } from "zod";
 
 import { runtimeFile } from "./runtimeFiles.js";
-import { namedInTitles } from "./stateRoles.js";
+import { namedInTitles, relativeHomePath } from "./stateRoles.js";
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/u);
 const milliseconds = z.int().min(0);
@@ -125,8 +126,7 @@ export const checkpointTaken = (
   selectedPaths: readonly string[] = [],
   titles: readonly string[] = [],
 ): Extract<DesktopCaptureEvent, { kind: "checkpoint" }> => {
-  const relative = (path: string) =>
-    path.startsWith(`${home}/`) ? path.slice(home.length + 1) : path;
+  const relative = (path: string) => relativeHomePath(path, home) ?? path;
   const rank = (change: DesktopStateChange): number => {
     if (namedInTitles(change.path, home, titles)) return 0;
     if (selectedPaths.includes(change.path)) return 1;
@@ -143,8 +143,8 @@ export const checkpointTaken = (
       (left, right) =>
         left.rank - right.rank ||
         (left.path < right.path ? -1 : left.path > right.path ? 1 : 0),
-    )
-    .map(({ path }) => relative(path));
+    );
+  const changedFiles = boundedList(files, MAX_ACKNOWLEDGED_FILES);
   return {
     kind: "checkpoint",
     name: checkpoint.name,
@@ -157,8 +157,8 @@ export const checkpointTaken = (
       (sum, file) => sum + file.size,
       0,
     ),
-    changed_files: files.slice(0, MAX_ACKNOWLEDGED_FILES),
-    more_changed_files: Math.max(0, files.length - MAX_ACKNOWLEDGED_FILES),
+    changed_files: changedFiles.items.map(({ path }) => relative(path)),
+    more_changed_files: changedFiles.omitted,
   };
 };
 
@@ -191,12 +191,18 @@ const aptRepositorySchema = z.strictObject({
   sources_file: z.string().nullable(),
   /** Without the user name and password the entry may hold. */
   uri: z.string().nullable(),
-  /** Whether the entry's URI held a user name or password, which REA does not record; absent from captures written before it was recorded. */
+  /** The index Repo-URI observed by apt, without credentials. Older captures omit it. */
+  repo_uri: z.string().min(1).optional(),
+  /** Whether the entry or index URI held credentials, which REA does not record. */
   uri_credentials_removed: z.boolean().optional(),
   suite: z.string().nullable(),
+  /** The index's selected source suite, recorded when it differs from the authored suite. */
+  repo_suite: z.string().min(1).optional(),
   /** Empty for a flat repository. */
   components: z.array(z.string()),
-  /** The entry's architecture restriction; empty when it names none, absent from captures written before it was recorded. */
+  /** Configured component words after one-line decoding, when their spelling differs. */
+  repo_components: z.array(z.string()).optional(),
+  /** The entry's architecture restriction. `all` allows architecture-independent packages. An empty list depends on the host's APT defaults. Older captures omit this field. */
   architectures: z.array(z.string()).optional(),
   /** The release's Suite (apt's `a=`), or else its Codename, which `<package>/<release>` selects; null when unknown, absent from captures written before it was recorded. */
   release: z.string().nullable().optional(),
@@ -221,6 +227,10 @@ const packageFileSchema = z.strictObject({
   /** Each Depends entry as the file declares it, alternatives and version constraints included. */
   depends: z.array(z.string()),
   pre_depends: z.array(z.string()),
+  /** The installed packages that provided each dependency the host had no package of, by the dependency's name; absent when dpkg-query did not say, and from captures written before it was recorded. */
+  dependency_providers: z.record(z.string(), z.array(z.string())).optional(),
+  /** Why the providers of the dependencies are unknown. */
+  dependency_providers_reason: z.string().optional(),
 });
 export type DesktopPackageFile = z.infer<typeof packageFileSchema>;
 
@@ -261,7 +271,10 @@ const packageSchema = z.strictObject({
 export const desktopApplicationInventorySchema = z.strictObject({
   desktop_entry: desktopEntrySchema.nullable(),
   argv: z.array(z.string()).min(1),
+  /** Directory in which the recorded argv is invoked. */
   working_directory: z.string().min(1),
+  /** Physical directory selected by an env chdir option, when present. */
+  application_working_directory: z.string().min(1).optional(),
   executable: z.strictObject({
     path: z.string().min(1),
     resolved_path: z.string().nullable(),

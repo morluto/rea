@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   admitWitnessStage,
-  appStateViews,
-  stageVerdict,
+  assessWitnessStage,
   type WitnessActionLog,
   type WitnessStageRecord,
 } from "./buildWitness.js";
 import type { ComputerAction } from "./computerActions.js";
+
+const stageVerdict = (...args: Parameters<typeof assessWitnessStage>) =>
+  assessWitnessStage(...args).verdict;
 
 type Logged = {
   readonly action: ComputerAction;
@@ -210,15 +212,15 @@ describe("build witness reset compared with an unreadable seed", () => {
     const seed = [{ ...staged("seed", 0), results: [unread, failing] }];
     const passed = { id: "note", passed: true, description: "" };
     const eggsPass = { id: "eggs", passed: true, description: "" };
-    expect(stageVerdict("after_reset", [passed, failing], seed)).toBe(
-      "undecided",
-    );
+    expect(
+      assessWitnessStage("after_reset", [passed, failing], seed),
+    ).toMatchObject({ verdict: "undecided", unreadSeed: ["note"] });
     expect(stageVerdict("after_reset", [unread, failing], seed)).toBe(
       "undecided",
     );
-    expect(stageVerdict("after_reset", [passed, eggsPass], seed)).toBe(
-      "not_held",
-    );
+    expect(
+      assessWitnessStage("after_reset", [passed, eggsPass], seed),
+    ).toMatchObject({ verdict: "not_held", unrestored: ["eggs"] });
   });
 });
 
@@ -347,56 +349,5 @@ describe("build witness over a long session", () => {
         lastApplied: { key: 950, reset: 900 },
       }),
     ).toMatchObject({ ok: false, error: expect.stringContaining("reset") });
-  });
-});
-
-describe("build witness state views", () => {
-  it("reads the app's data/get state into the views the checks read, keeping each file's error", () => {
-    expect(
-      appStateViews([
-        { kind: "file", file: { bytes: "eA==" } },
-        {
-          kind: "data",
-          data: {
-            state: {
-              "Documents/todo.txt": {
-                format: "text",
-                view: { lines: ["milk"], truncated: false },
-                truncated: false,
-              },
-              "Documents/big.bin": {
-                format: null,
-                view: null,
-                error: "larger than 64 MiB, the most the view reads",
-              },
-            },
-          },
-        },
-      ]),
-    ).toEqual({
-      ok: true,
-      value: new Map([
-        [
-          "Documents/todo.txt",
-          {
-            format: "text",
-            view: { lines: ["milk"], truncated: false },
-            error: null,
-          },
-        ],
-        [
-          "Documents/big.bin",
-          {
-            format: null,
-            view: null,
-            error: "larger than 64 MiB, the most the view reads",
-          },
-        ],
-      ]),
-    });
-    expect(appStateViews([{ kind: "file" }])).toMatchObject({
-      ok: false,
-      error: expect.stringContaining("no state views"),
-    });
   });
 });

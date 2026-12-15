@@ -1,6 +1,8 @@
+import { addAbortListener } from "node:events";
 import {
-  AnalysisCancelledError,
   AnalysisResourceConstraintError,
+  cancelledBy,
+  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { APK_SIGNATURE_LIMITS } from "./ApkSignatureRelease.js";
 
@@ -10,13 +12,10 @@ type Release = () => void;
 /** One whole-file scan at a time, shared by every provider in this process. */
 class ApkSignatureAdmission {
   #active = false;
-  readonly #waiting: (() => void)[] = [];
+  readonly #waiting: (() => boolean)[] = [];
 
   acquire(signal?: AbortSignal): Promise<Release> {
-    if (signal?.aborted)
-      return Promise.reject(
-        new AnalysisCancelledError(OPERATION, { cause: signal.reason }),
-      );
+    if (signal?.aborted) return Promise.reject(cancelledBy(OPERATION, signal));
     if (!this.#active) {
       this.#active = true;
       return Promise.resolve(this.#release());
@@ -31,21 +30,26 @@ class ApkSignatureAdmission {
             max_active_scans: 1,
             max_waiting_scans: APK_SIGNATURE_LIMITS.waitingScans,
           },
+          { measuredExhaustion: true },
         ),
       );
     return new Promise((resolve, reject) => {
       const grant = () => {
-        signal?.removeEventListener("abort", onAbort);
+        listener?.[Symbol.dispose]();
+        // A preceding abort listener may release the active scan synchronously.
+        if (signal?.aborted) {
+          reject(cancelledBy(OPERATION, signal));
+          return false;
+        }
         resolve(this.#release());
+        return true;
       };
       const onAbort = () => {
         const index = this.#waiting.indexOf(grant);
         if (index !== -1) this.#waiting.splice(index, 1);
-        reject(
-          new AnalysisCancelledError(OPERATION, { cause: signal?.reason }),
-        );
+        reject(cancelledBy(OPERATION, carriedReason(signal?.reason)));
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      const listener = signal && addAbortListener(signal, onAbort);
       this.#waiting.push(grant);
     });
   }
@@ -55,9 +59,10 @@ class ApkSignatureAdmission {
     return () => {
       if (released) return;
       released = true;
-      const grant = this.#waiting.shift();
-      if (grant === undefined) this.#active = false;
-      else grant();
+      while (this.#waiting.length > 0) {
+        if (this.#waiting.shift()!()) return;
+      }
+      this.#active = false;
     };
   }
 }

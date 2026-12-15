@@ -1,15 +1,23 @@
 import type { JsonValue } from "../jsonValue.js";
 import { collapseWhitespace, type DesktopTaskCheckInput } from "./appTask.js";
 import { isStamp } from "./appTaskDraftNoise.js";
-import { elementText, isXmlElement, resolvePointer } from "./viewPointer.js";
+import {
+  elementText,
+  isXmlElement,
+  resolvePointer,
+  xmlParentPointer,
+} from "./viewPointer.js";
 
 /** The fewest characters of an item's text a check looks for, and the kept items a draft guards. */
 const MIN_TEXT = 3;
 const MAX_KEPT = 4;
 
-/** The list a member sits in, and the element holding it. */
-const placeOf = (pointer: string) =>
-  /^(?<owner>.+)\/children\/[^/]+$/u.exec(pointer)?.groups?.owner;
+/** Whether a whole-text selector is stable and fits the draft's text limit. */
+const checkable = (text: string, chars: number): boolean =>
+  text.length >= MIN_TEXT &&
+  text.length <= chars &&
+  !isStamp(text) &&
+  !text.includes("][");
 
 const NUMBER = /^-?\d+(?:\.\d+)?$/u;
 
@@ -36,7 +44,7 @@ export const isPlacedItem = (
     ? (element.name.split(":").at(-1) ?? element.name)
     : "";
   if (TEXT_RUN.test(local)) return false;
-  const owner = placeOf(pointer);
+  const owner = xmlParentPointer(pointer);
   const list =
     owner === undefined
       ? undefined
@@ -68,17 +76,14 @@ export interface ItemContext {
 
 /** The texts of the other members of a tag in a list, in a view, with their places. */
 const siblingTexts = (
-  view: JsonValue | null,
-  owner: string,
+  list: JsonValue | undefined,
   item: JsonValue & { readonly name: string },
-) => {
-  const list = resolvePointer(view, `${owner}/children`, "xml");
-  return (Array.isArray(list) ? list : []).flatMap((sibling, index) =>
+) =>
+  (Array.isArray(list) ? list : []).flatMap((sibling, index) =>
     sibling !== item && isXmlElement(sibling) && sibling.name === item.name
       ? [{ text: collapseWhitespace(elementText(sibling)), index }]
       : [],
   );
-};
 
 /**
  * The check of an item placed by its own position and added whole: a
@@ -98,7 +103,7 @@ export const placedItemCheck = (
     }
   | undefined => {
   const { ends, file } = context;
-  const owner = placeOf(pointer);
+  const owner = xmlParentPointer(pointer);
   const at = owner === undefined ? undefined : context.name(owner);
   const item = resolvePointer(ends.final, pointer, "xml");
   const value = isXmlElement(item) ? collapseWhitespace(elementText(item)) : "";
@@ -109,47 +114,31 @@ export const placedItemCheck = (
     at === undefined ||
     !isXmlElement(item) ||
     !isXmlElement(seed) ||
-    value.length < MIN_TEXT ||
-    value.length > context.chars ||
-    isStamp(value) ||
-    value.includes("][") ||
-    siblingTexts(ends.baseline, owner, item).some(
-      (entry) => entry.text === value,
-    )
+    !checkable(value, context.chars)
   )
     return undefined;
-  const kept = new Set(
-    siblingTexts(ends.baseline, owner, item).map(({ text }) => text),
-  );
-  const list = resolvePointer(ends.final, `${owner}/children`, "xml");
+  const children = `${owner}/children`;
+  const baseline = resolvePointer(ends.baseline, children, "xml");
+  const kept = new Set(siblingTexts(baseline, item).map(({ text }) => text));
+  if (kept.has(value)) return undefined;
+  const list = resolvePointer(ends.final, children, "xml");
   const here = Array.isArray(list) ? list.indexOf(item) : 0;
-  const guards = siblingTexts(ends.final, owner, item)
-    .filter(
-      ({ text }) =>
-        text.length >= MIN_TEXT && !text.includes("][") && kept.has(text),
-    )
+  const textCheck = (text: string): DesktopTaskCheckInput => ({
+    kind: "member_count",
+    file,
+    pointer: `${at}/children`,
+    matching: `[name=${item.name}][>text()=${text}]`,
+    at_least: 1,
+  });
+  const guards = siblingTexts(list, item)
+    .filter(({ text }) => kept.has(text) && checkable(text, context.chars))
     .toSorted(
       (left, right) =>
         Math.abs(left.index - here) - Math.abs(right.index - here),
     )
+    // generation-cap: nearby items kept to build a suggestion
     .slice(0, MAX_KEPT)
     .toSorted((left, right) => left.index - right.index)
-    .map(({ text }) => ({
-      kind: "member_count" as const,
-      file,
-      pointer: `${at}/children`,
-      matching: `[name=${item.name}][>text()=${text}]`,
-      at_least: 1,
-    }));
-  return {
-    element: pointer,
-    check: {
-      kind: "member_count",
-      file,
-      pointer: `${at}/children`,
-      matching: `[name=${item.name}][>text()=${value}]`,
-      at_least: 1,
-    },
-    guards,
-  };
+    .map(({ text }) => textCheck(text));
+  return { element: pointer, check: textCheck(value), guards };
 };

@@ -1,4 +1,4 @@
-import type { ExecutionOptions } from "../AnalysisProvider.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import {
   resolveEvidenceRequest,
   type EvidenceLookup,
@@ -7,9 +7,9 @@ import { traceJavaScriptSemanticsRequestSchema } from "../../contracts/javascrip
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  applicationGraphEvidenceInputError,
   applicationGraphSubjectTarget,
-  parseApplicationGraphEvidence,
+  applicationGraphSummaryProducers,
+  readApplicationGraph,
 } from "./JavaScriptApplicationEvidenceGraph.js";
 import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticQuery.js";
 import type { JavaScriptSemanticTraceResult } from "../../domain/javascript/javascriptSemanticTraceSchemas.js";
@@ -33,17 +33,12 @@ export const traceJavaScriptSemanticsEvidence = (
     rawInput,
     traceJavaScriptSemanticsRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
-  const sourceResult = parseApplicationGraphEvidence(input.application, [
-    "application",
-  ]);
-  if (!sourceResult.ok)
-    return err(
-      applicationGraphEvidenceInputError(OPERATION, sourceResult.error),
-    );
+  const sourceResult = readApplicationGraph(OPERATION, input.application);
+  if (!sourceResult.ok) return sourceResult;
   const source = sourceResult.value;
   if (source.semanticGraph === null)
     return err(

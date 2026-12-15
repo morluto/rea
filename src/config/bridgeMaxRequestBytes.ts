@@ -1,10 +1,11 @@
-import { positiveDecimalIntegerSchema } from "./positiveDecimalInteger.js";
+import { defaultedNumberSettingParser } from "./optionalSetting.js";
+import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
-import { currentAnalysisSettingOverride } from "../domain/analysisOperationSnapshot.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
-import { err, ok, type Result } from "../domain/result.js";
+import type { Result } from "../domain/result.js";
+import { readRuntimeSetting } from "./runtimeAnalysisSettings.js";
 
 import {
   DEFAULT_BRIDGE_MAX_REQUEST_BYTES,
@@ -13,12 +14,6 @@ import {
 } from "../domain/analysisResourceLimits.js";
 
 export const BRIDGE_MAX_REQUEST_BYTES_SETTING = "REA_BRIDGE_MAX_REQUEST_BYTES";
-
-export {
-  DEFAULT_BRIDGE_MAX_REQUEST_BYTES,
-  MAXIMUM_BRIDGE_MAX_REQUEST_BYTES,
-  MINIMUM_BRIDGE_MAX_REQUEST_BYTES,
-};
 
 /**
  * Smallest ceiling that still admits the largest bounded bridge request.
@@ -76,42 +71,27 @@ export const bridgeMaxRequestBytesSchema = positiveDecimalIntegerSchema(
 );
 
 /** Resolve the effective ceiling from one environment value. */
-export const parseBridgeMaxRequestBytes = (
-  value: string | undefined,
-): Result<BridgeMaxRequestBytes, ConfigurationError> => {
-  if (value === undefined) return ok(DEFAULT_BRIDGE_MAX_REQUEST);
-  const parsed = bridgeMaxRequestBytesSchema.safeParse(value);
-  return parsed.success
-    ? ok({ maximumBytes: parsed.data, source: "setting" })
-    : err(
-        new ConfigurationError(bridgeMaxRequestBytesConstraint, {
-          settings: [
-            {
-              setting: BRIDGE_MAX_REQUEST_BYTES_SETTING,
-              constraint: bridgeMaxRequestBytesConstraint,
-            },
-          ],
-        }),
-      );
-};
+export const parseBridgeMaxRequestBytes =
+  defaultedNumberSettingParser<BridgeMaxRequestBytes>(
+    BRIDGE_MAX_REQUEST_BYTES_SETTING,
+    bridgeMaxRequestBytesSchema,
+    bridgeMaxRequestBytesConstraint,
+    DEFAULT_BRIDGE_MAX_REQUEST,
+    (maximumBytes) => ({ maximumBytes, source: "setting" }),
+  );
 
 /**
- * Resolve the ceiling from a composition root's selected environment. An
- * invalid setting is refused, not ignored. Callers that already resolved it
- * at startup pass that value through instead of reading the environment again.
+ * Copy the effective request ceiling when a request is admitted, in the
+ * caller's async context, so a queued request is written under the ceiling it
+ * was admitted with. A malformed launch seed no override covers is refused.
  */
-export const resolveBridgeMaxRequestBytes = (
-  environment: Readonly<Record<string, string | undefined>>,
-): BridgeMaxRequestBytes => {
-  const override = currentAnalysisSettingOverride("bridge.max_request_bytes");
-  if (override !== undefined)
-    return { maximumBytes: override, source: "runtime" };
-  const parsed = parseBridgeMaxRequestBytes(
-    environment[BRIDGE_MAX_REQUEST_BYTES_SETTING],
-  );
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
-};
+export const admitBridgeRequestLimit = (
+  limit: BridgeMaxRequestBytes,
+): Result<BridgeMaxRequestBytes, ConfigurationError> =>
+  readRuntimeSetting(() => ({
+    maximumBytes: limit.maximumBytes,
+    source: limit.source,
+  }));
 
 /** How to read and change the effective bridge request ceiling. */
 export const bridgeRequestLimit = (limit: BridgeMaxRequestBytes) =>
@@ -142,7 +122,7 @@ const limitFacts = (
 export const bridgeRequestOversizeError = (
   operation: string,
   limit: BridgeMaxRequestBytes,
-  payloadBytes: number,
+  payload: number | { readonly bytesAtLeast: number },
   peer: BridgePeer,
 ): AnalysisResourceConstraintError => {
   const recovery = bridgeMaxRequestBytesRecovery(limit, peer);
@@ -154,11 +134,16 @@ export const bridgeRequestOversizeError = (
     operation,
     "transport",
     `${refusal} ${recovery}`,
-    { ...limitFacts(limit), payload_bytes: payloadBytes },
     {
-      remediationAction: recovery,
+      ...limitFacts(limit),
+      ...(typeof payload === "number"
+        ? { payload_bytes: payload }
+        : { payload_bytes_at_least: payload.bytesAtLeast }),
+    },
+    {
       retryable: false,
       limit: bridgeRequestLimit(limit),
+      requestSent: false,
     },
   );
 };
@@ -170,22 +155,26 @@ export const bridgeRequestLimitMismatchError = (
   bridgeBytes: number,
   peer: BridgePeer,
   sent = peer === "Cutter" ? "No command was sent." : "No request was sent.",
-): AnalysisResourceConstraintError => {
-  const recovery = bridgeMaxRequestBytesRecovery(limit, peer);
-  return new AnalysisResourceConstraintError(
-    operation,
-    "transport",
-    `The ${peer} bridge ceiling is ${String(bridgeBytes)} bytes and the REA client ceiling is ${String(limit.maximumBytes)} bytes. ${sent} An out-of-band ${peer} process defaults to ${String(DEFAULT_BRIDGE_MAX_REQUEST_BYTES)} bytes when ${BRIDGE_MAX_REQUEST_BYTES_SETTING} is unset. ${recovery}`,
-    {
-      bridge_max_request_bytes: bridgeBytes,
-      client_max_request_bytes: limit.maximumBytes,
+): ConfigurationError => {
+  const recovery = [
+    bridgeMaxRequestBytesRecovery(limit, peer),
+    bridgeMaxRequestBytesSchema.safeParse(String(bridgeBytes)).success
+      ? `Set bridge.max_request_bytes to ${String(bridgeBytes)} with update_analysis_settings to match the ${peer} bridge, or set ${BRIDGE_MAX_REQUEST_BYTES_SETTING} to ${String(limit.maximumBytes)} for the ${peer} bridge and restart it.`
+      : `The advertised ${peer} ceiling is outside the admitted range. Set ${BRIDGE_MAX_REQUEST_BYTES_SETTING} to ${String(limit.maximumBytes)} for the ${peer} bridge and restart it to match the REA client.`,
+  ].join(" ");
+  const message = `The ${peer} bridge ceiling is ${String(bridgeBytes)} bytes and the REA client ceiling is ${String(limit.maximumBytes)} bytes. ${sent} An out-of-band ${peer} process defaults to ${String(DEFAULT_BRIDGE_MAX_REQUEST_BYTES)} bytes when ${BRIDGE_MAX_REQUEST_BYTES_SETTING} is unset. ${recovery}`;
+  return new ConfigurationError(message, {
+    userMessage: message,
+    remediationAction: recovery,
+    diagnostics: {
+      operation,
+      request_sent: false,
+      reported_limits: {
+        bridge_max_request_bytes: bridgeBytes,
+        client_max_request_bytes: limit.maximumBytes,
+      },
     },
-    {
-      remediationAction: recovery,
-      retryable: false,
-      limit: bridgeRequestLimit(limit),
-    },
-  );
+  });
 };
 
 /** Refuse a Cutter response that exceeds the same configured frame ceiling. */
@@ -199,9 +188,9 @@ export const bridgeResponseOversizeError = (
     `Cutter bridge response exceeded its framed transport limit of ${String(limit.maximumBytes)} bytes. ${recovery}`,
     limitFacts(limit),
     {
-      remediationAction: recovery,
       retryable: false,
       limit: bridgeRequestLimit(limit),
+      requestSent: true,
     },
   );
 };

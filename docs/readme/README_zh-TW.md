@@ -1,373 +1,160 @@
 <div align="center">
 
-[English](../../README.md) · [简体中文](README_zh.md) · **繁體中文** · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md)
-· [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md)
+<img src="../assets/rea-logo.png" alt="REA：逆向一切 標誌" width="200">
 
 # REA：逆向一切
 
-### 通過一個 MCP 服務，逆向分析二進位檔案、應用程式和執行階段行為。
+**看到喜歡的功能，弄清它的運作原理，深入到二進位層面。**
 
-**看到喜歡的功能，弄清它的工作原理，深入到二進位層面。**
+向你的程式開發 AI 代理詢問某個應用、遊戲或網站。REA 讓它深入內部查看，<br />
+解釋功能如何運作、展示證據，並為你的專案實作一個類似的版本。
 
-[![npm version](https://img.shields.io/npm/v/rea-agents?style=flat-square&color=cb3837)](https://www.npmjs.com/package/rea-agents)
-[![MCP tool catalog](https://img.shields.io/badge/MCP-tool_catalog-5c4ee5?style=flat-square)](../reference/mcp-contracts.md#generated-catalog)
-[![Node.js requirements](https://img.shields.io/badge/Node.js-requirements-339933?style=flat-square&logo=nodedotjs&logoColor=white)](#current-status)
-[![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
+[![GitHub stars](https://img.shields.io/github/stars/morluto/rea?style=flat-square&logo=github)](https://github.com/morluto/rea/stargazers)
+[![Monthly npm downloads](https://img.shields.io/npm/dm/rea-agents?style=flat-square&label=npm%20downloads)](https://www.npmjs.com/package/rea-agents)
 [![MIT license](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](../../LICENSE)
-[![Discord](https://img.shields.io/discord/1556595354999332884?logo=discord&logoColor=white&label=Discord&color=5865F2)](https://discord.gg/GkcryMnJDM)
+[![skills.sh](https://skills.sh/b/morluto/rea?style=flat-square)](https://skills.sh/morluto/rea/reverse-engineer-anything)
 
-<a href="https://trendshift.io/repositories/82054?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-82054" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/82054" alt="morluto%2Frea | Trendshift" width="250" height="55"/></a>
+<sub>[English](../../README.md) · [简体中文](README_zh.md) · **繁體中文** · [日本語](README_ja.md) · [한국어](README_ko.md) · [Türkçe](README_tr.md) · [Русский](README_ru.md) · [Tiếng Việt](README_vi.md) · [ไทย](README_th.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Українська](README_uk.md) · [Polski](README_pl.md) · [Português (Brasil)](README_pt-BR.md) · [العربية](README_ar.md) · [فارسی](README_fa.md) · [Bahasa Indonesia](README_id.md) · [Italiano](README_it.md) · [Ελληνικά](README_el.md) · [മലയാളം](README_ml.md) · [Roman Urdu](README_ur-Latn.md) · [Română](README_ro.md) · [Български](README_bg.md) · [हिन्दी](README_hi.md) · [Nederlands](README_nl.md) · [বাংলা](README_bn.md)</sub>
 
-**[網站](https://rea.tools/zh-TW/) · [指南](https://rea.tools/zh-TW/guides/) · [案例](https://rea.tools/zh-TW/showcase/)**
-
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="加入 REA 的 Discord 社群" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
-
-[快速開始](#快速開始) · [REA 的工作原理](#rea-的工作原理) · [可以分析什麼](#可以分析什麼) · [案例](#案例) · [建立 RL 環境](#build-rl-environments) · [常見問題](#常見問題) · [文件](#文件)
-
-<code>npx rea-agents setup</code>
-
-</div>
-
-> [!IMPORTANT]
-> REA 官方來源： [morluto/rea](https://github.com/morluto/rea), [rea.tools](https://rea.tools/), [rea-agents](https://www.npmjs.com/package/rea-agents) (npm).
-> 請透過這些官方來源提供的安裝與發布連結取得 REA。相似的儲存庫名稱或複製的 README 不能證明下載內容來自官方。
-
-<div align="center">
+<a href="https://rea.tools/zh-TW/get-started/"><img alt="開始使用" src="https://img.shields.io/badge/Get%20started-4493F8?style=for-the-badge" height="40"></a> <a href="https://discord.gg/GkcryMnJDM"><img alt="加入我們的 Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="在 X 上追蹤 REA" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 <br />
 
-<img src="../assets/rea-hopper-analysis.png" alt="REA 在 Hopper 中啟動分析橋，檢查原生二進位檔案" width="1200" />
+<img src="../assets/readme/hero.jpg" alt="你的程式開發 AI 代理詢問 REA：/usr/bin/true 是做什麼的。REA 在 Hopper 中開啟它，找到位於 0x100000368 的進入點，並展示兩條指令：mov w0, #0x0 和 ret。程式回報成功並結束。" width="1000" />
 
-<br /><br />
-
-<table aria-label="REA 社群">
-<tr>
-<td align="center" width="360">
-  <a href="https://discord.gg/GkcryMnJDM">
-    <img src="../assets/discord.svg" height="42" alt="Discord" /><br />
-    <strong>加入逆向工程社群</strong>
-  </a><br />
-  <sub>Discord · 問答 · 成果分享</sub>
-</td>
-</tr>
-</table>
-
-<br />
+<sub>REA 為 AI 代理在 Hopper 中開啟一個真實程式。答案附上了背後的指令。</sub>
 
 </div>
 
----
+## REA 能做什麼
 
-在應用中看到一個想加入自己產品的功能？讓 AI 代理用 REA 調查它。即使沒有原始碼，AI 代理也可以檢查應用、解釋功能的工作方式、展示證據，並為你的專案實現類似功能。
+在某個應用裡看到想加入自己產品的功能？讓你的 AI 代理用 REA 去調查。即使沒有原始碼，它也能檢查這個應用、解釋功能如何運作、展示證據，並為你的專案實作一個類似的版本。
 
-REA 將 AI 代理連接到分析工具，用於檢查原生二進位檔案、JavaScript 和 Electron 應用、.NET 程式集以及網站。你也可以在終端中使用同樣的工具。分析在本機執行，結果包含支撐各項結論的證據和相關限制。
-
-設定流程會向 AI 代理註冊 REA，並安裝對應的工作流程指引。原生分析可以使用已有的 Hopper、Ghidra、IDA 或 Kuna；設定流程也可以在你核准後安裝 Hopper。靜態 JavaScript 分析不需要原生分析引擎。
-
-> **[訪問 REA 網站](https://rea.tools/zh-TW/)**，查看設定說明、圖解指南和真實案例。
+REA 把你的 AI 代理連接到分析工具，用來檢查原生二進位檔案、JavaScript 和 Electron 應用、.NET 程式集以及網站。你也可以在終端機裡使用同樣的工具。分析在你自己的電腦上執行，結果會附上支撐每個結論的證據和限制。
 
 ## 快速開始
 
-Linux 上的 Ghidra、JADX、韌體工具啟動和靜態 JavaScript/Electron 分析需要在 REA 的 `PATH` 中提供相容 procps 的 `ps`，用於檢查程序所有權。復原步驟見安裝指南的 Linux 程序所有權前提。
+**[依照 rea.tools 上的設定指南操作](https://rea.tools/zh-TW/get-started/)**。它會針對你的電腦和 AI 代理逐步說明，並提供一段可以直接貼上的提示詞，讓 AI 代理替你完成 REA 的設定。
 
-### 設定 AI 代理
+從沒用過 AI 程式設計助手？先看[新手指南](https://rea.tools/zh-TW/guides/new-to-ai-agents/)。第一次聽說逆向工程？讀讀[什麼是逆向工程](https://rea.tools/zh-TW/guides/what-is-reverse-engineering/)。
 
-安裝 Node.js 和 npm 後，執行：
+安裝好 [Node.js](https://rea.tools/zh-TW/get-started/#install-node) 後，在你打算分析的專案之外的一個可信資料夾中執行：
 
 ```bash
 npx rea-agents setup
 ```
 
-選擇 AI 代理，檢查計劃中的變更並核准。設定流程會添加 REA 的 MCP 服務和對應的工作流程指引，並備份已有組態。完成後重新啟動 AI 代理。
+選擇你的 AI 代理，核准設定計畫，然後重新啟動 AI 代理。設定流程會先備份你現有的設定。原生分析可以使用你已有的 Hopper、Ghidra、IDA 或 Kuna；設定流程也可以在徵得你同意後為你安裝 Hopper。接著試試[你的第一次調查](https://rea.tools/zh-TW/first-investigation/)。
 
-設定流程支援 Claude Code、Codex、Cursor、Gemini CLI、Grok Build 和[其他 AI 代理](../getting-started/installation.md#supported-agents)。提供者組態和手動註冊 MCP 的方法見[安裝與設定](../getting-started/installation.md)。
+之後要更新時，再次執行 `npx rea-agents@latest setup`，或者直接請 AI 代理幫你更新 REA。請只從本儲存庫、[rea.tools](https://rea.tools/zh-TW/) 或 [rea-agents npm 套件](https://www.npmjs.com/package/rea-agents)取得 REA。
 
-MCP 預設使用精簡輸入 Schema，以減少上下文開銷。需要完整欄位說明和巢狀驗證細節時，請在 MCP 註冊中設定 `REA_MCP_INPUT_SCHEMA_PROFILE=full`。兩種設定都保留完整工具集和標準的伺服器驗證；見 MCP 合約指南。
+設定流程支援[這些 AI 代理](../getting-started/installation.md#supported-agents)；其他支援本機 MCP 服務的 AI 代理可以使用[手動註冊](../getting-started/installation.md#mcp-registry)。[安裝指南](../getting-started/installation.md)也介紹了更新和疑難排解。
 
-設定會直接登記所選執行環境和 REA 入口指令碼。使用套件執行器時，請保留其快取項目及執行環境，並從目標專案以外的可信任目錄取得套件。 請參閱安裝指南。
+## 案例展示
 
-預設會公布完整輸出 Schema。若用戶端限制 `tools/list` 的大小，請在 MCP 登記中設定 `REA_MCP_OUTPUT_SCHEMA_PROFILE=compact` 或 `off`。伺服器驗證和結構化結果仍保持完整。 請參閱 MCP 合約指南中的「Output schemas」。
+每個範例都從向 AI 代理提出的一個問題開始。閱讀案例，看看 REA 回傳了哪些證據，以及結果是如何驗證的。
 
-### 詢問 AI 代理
+### 恐龍遊戲：改變它的執行速度
 
-```text
-弄清 Notes 應用的搜尋功能如何工作，展示證據，並為我的專案實現類似功能。
-```
+<a href="https://rea.tools/zh-TW/examples/dino-lab/"><img src="../assets/readme/dino.jpg" alt="重建的恐龍遊戲正在跳躍，旁邊有速度滑桿，以及 AI 代理的回答：速度從 6 開始，只要低於 13，每次更新增加 0.001。" width="800" /></a>
 
-把 Notes 替換為目標應用，並描述你想瞭解的功能。
+找到讓遊戲加速的規則，然後帶著速度滑桿把它重建出來。
+[試玩重建的遊戲](https://rea.tools/zh-TW/examples/dino-lab/)
 
-### 使用終端
+### Notion：追蹤一次複製，從頁面到剪貼簿
 
-檢查已解包的 JavaScript/Electron 應用目錄或 ASAR 檔案：
+<a href="https://rea.tools/zh-TW/showcase/notion/"><img src="../assets/readme/notion.jpg" alt="Notion 複製操作的路徑：從頁面經過 preload 和主程序到達 Electron 的剪貼簿，由 notion:clipboard:write 通道連接。" width="800" /></a>
 
-```bash
-npx -y rea-agents@latest analyze-javascript-application /absolute/path/to/app --json
-```
+一步步追蹤 Notion 桌面應用如何複製文字和 HTML，並附上每一步的程式碼。[閱讀案例](https://rea.tools/zh-TW/showcase/notion/)
 
-結果包含模組、匯入、Electron 邊界及相關證據。將路徑替換為你的目標路徑，例如 Windows 上的 `"D:/apps/example"`。
+### Aegis：重建一個 Android 應用的登入驗證碼
 
-如果需要經常使用，可以安裝 `rea` 命令：
+<a href="https://rea.tools/zh-TW/showcase/aegis/"><img src="../assets/readme/aegis.jpg" alt="一個示範：把時鐘時間轉換為 30 秒的時間區段和六位數驗證碼，旁邊是 AI 代理的回答：應用把時間區段編號與帳戶金鑰混合計算。" width="800" /></a>
 
-```bash
-npm install --global rea-agents
-rea --help
-```
+找出 Aegis 驗證器如何產生六位數登入驗證碼，然後用一個可以撥動的時鐘重建這個計算。[閱讀案例](https://rea.tools/zh-TW/showcase/aegis/)
 
-原生分析需要先設定分析提供者。原生命令、提供者選擇、快照和腳本用法見 [CLI 與 Evidence 指南](../getting-started/cli.md)。
+### DX-Ball：還原遊戲的聲音左右定位
 
-### 更新 REA
+<a href="https://rea.tools/zh-TW/showcase/dx-ball/"><img src="../assets/readme/dx-ball.jpg" alt="DX-Ball 的聲音定位計算：從位於 0x00406400 的函式到可維護的 C 程式碼，並用 3,205 個原始案例驗證。" width="800" /></a>
 
-REA 更新較快，新版本經常包含錯誤修復。請將安裝的版本保持最新。
+還原磚塊的位置如何決定你聽到撞擊聲的方向，並用 3,205 個案例把重建的 C 程式碼與原版對照檢查。
+[閱讀案例](https://rea.tools/zh-TW/showcase/dx-ball/) ·
+[重建專案儲存庫](https://github.com/N0zoM1z0/dx-ball)
 
-通過 `npm install --global` 或 `bun add --global` 安裝的 CLI 使用：
+### CTF：破解一個 flag 檢查程式
 
-```bash
-rea update
-```
+<a href="https://rea.tools/zh-TW/showcase/ctf/"><img src="../assets/readme/ctf.jpg" alt="flag 檢查程式的其中一個遮罩只選中一個位置，旁邊是 AI 代理的回答：26 個遮罩給出 26 個方程式，解出它們就得到 flag。" width="800" /></a>
 
-`rea --update` 是 `rea update` 的別名，接受相同的全域輸出選項。更新命令合計最多保留 4 MiB 的 stdout/stderr；命令結束後會拒絕過大的中繼資料回應，詳細安裝記錄採用有界診斷。進度輸出遵守終端背壓並等待已提交的寫入完成。
+找出 DownUnderCTF 中 masked squares 題目的檢查邏輯，把它們轉成方程式，並用原始程式確認 flag。
+[閱讀案例](https://rea.tools/zh-TW/showcase/ctf/)
 
-Bun 全域更新需要 Bun 1.2.17 或更新版本。如果使用較舊的 Bun 版本，請先手動升級 Bun，再執行 `rea update`。
+### TH04：還原 DOS 遊戲的環形彈幕
 
-要更新 AI 代理註冊和 skill，請執行更新命令輸出的設定命令。
+<a href="https://rea.tools/zh-TW/showcase/th04/"><img src="../assets/readme/th04.jpg" alt="兩個各含 16 顆子彈的彈幕環，一個方向固定，一個瞄準玩家，子彈之間相隔 16 個角度單位。" width="800" /></a>
 
-如果使用 `npx`，通過以下命令更新 AI 代理設定：
+找出這款 PC-98 遊戲如何排列一圈子彈，並讓它瞄準玩家。
+[閱讀案例](https://rea.tools/zh-TW/showcase/th04/) ·
+[重建專案儲存庫](https://github.com/N0zoM1z0/th04)
 
-```bash
-npx rea-agents@latest setup
-```
+[查看全部案例](https://rea.tools/zh-TW/showcase/)
 
-檢查設定變更並重新啟動 AI 代理。單次 CLI 操作可使用 `npx rea-agents@latest`，後接所需命令。使用 Bun 時，用 `bunx rea-agents@latest` 代替 `npx rea-agents@latest`。
+用 REA 分析過有趣的東西？歡迎透過 [issue](https://github.com/morluto/rea/issues) 或 [pull request](https://github.com/morluto/rea/pulls) 分享，說明目標、你的問題和你的發現。
 
-## REA 的工作原理
+## REA 的運作原理
 
-AI 代理通過 MCP 呼叫 REA，檢查目標並追蹤相關程式碼。REA 返回發現及對應證據。AI 代理據此提出後續問題、解釋行為，或編寫並測試實現。CLI 命令使用同樣的工作流程。
+1. **你提問**：向 AI 代理詢問你電腦上的某個應用、遊戲或網站。
+2. **REA 深入查看**：替 AI 代理檢查它，借助 Hopper、Ghidra 或 IDA 等工具，找到功能背後的程式碼。
+3. **AI 代理閱讀證據**：包括程式碼、它在哪裡被使用，以及哪些地方仍然未知。它還可以繼續向 REA 追問。
+4. **AI 代理運用所學**：解釋這個功能，或者為你的專案實作並測試一個類似的版本。
 
-![REA 調查流程：AI 代理詢問本地目標的行為，REA 使用分析工具檢查和追蹤目標，AI 代理再利用返回的程式碼、引用和未知項進行解釋、實現與測試。](../../website/public/assets/figures/rea-investigation-flow.svg)
-
-[打開完整尺寸的圖示](../../website/public/assets/figures/rea-investigation-flow.svg)。
+AI 代理透過 MCP 連接 REA，命令列工具也執行同樣的步驟。
 
 <a id="current-status"></a>
 
 ## 可以分析什麼
 
-REA 需要 Node.js 22.x（>=22.23.4）、24.x（>=24.22.1）或 26+ (>=26.12.1)，以及 npm。額外工具和主機支援取決於分析目標：
-
-| 目標                  | REA 返回的內容                                                               | 要求與指南                                                                                                                                        |
-| --------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 原生二進位檔案        | 偽程式碼、組合語言、字串、符號、呼叫和引用                                   | Hopper、Ghidra、IDA 或 Kuna；[原生分析](../guides/native/native-investigation.md)                                                                 |
-| 離線 ELF 佈局         | 節、段、原始符號/重定位資訊及靜態防護機制候選項                              | Linux x64 上由呼叫方提供的 pwntools；[二進位診斷](../guides/native/binary-diagnostics.md)                                                         |
-| Go 二進位檔案         | 內嵌編譯器版本、模組、替換項和建置設定                                       | 內建靜態 ELF/PE/thin Mach-O 檢查；無需安裝 Go                                                                                                     |
-| WASM 工件             | 驗證、節、精確的匯入/匯出 WAT 形式及解碼後的 WAT                             | 呼叫方提供的 WABT 1.0.42；`inspect_wasm_artifact`                                                                                                 |
-| EVM 位元組碼          | 分派選擇器、位元組偏移、推斷的參數和狀態可變性                               | Linux x64 上的本地原始位元組/十六進位輸入載體；[離線 EVM 指南](../guides/evm/evm-bytecode.md)                                                     |
-| Rust binaries         | Embedded cargo-auditable dependency list                                     | [Rust binaries](../rust-binaries.md)                                                                                                              |
-| Erlang BEAM           | IFF chunks, atoms, exports, and tables                                       | Built-in static BEAM inspection; [Erlang BEAM](../erlang-beam.md)                                                                                 |
-| PE certificates       | Authenticode WIN_CERTIFICATE entries and PKCS#7 signer/X.509 identity fields | Built-in static PE inspection; [PE certificates](../pe-certificates.md)                                                                           |
-| PE imports            | Import and delay-load DLL names, ordinals, IAT RVAs and pefile import hash   | Built-in static PE inspection; [PE imports](../pe-imports.md)                                                                                     |
-| Windows shortcuts     | Shell Link target, arguments, working dir, ExtraData and Tracker droid facts | Built-in static LNK inspection; [Windows shortcuts](../guides/native/windows-shortcut.md)                                                         |
-| ELF notes             | PT_NOTE/SHT_NOTE owners, types, GNU build-id and ABI-tag fields              | Built-in static ELF inspection; [ELF notes](../elf-notes.md)                                                                                      |
-| Binary hardening      | PIE, NX, RELRO, CFG and related header flags for ELF, PE and Mach-O          | Built-in static header inspection; [binary hardening](../binary-hardening.md)                                                                     |
-| Apple IPS crashes     | .ips metadata, threads, images, registers and crash classes                  | Built-in static JSON inspection; [Apple IPS](../apple-ips.md)                                                                                     |
-| Linux kernel modules  | .modinfo keys, __versions CRCs, this_module presence, and signature trailer  | Built-in static ELF inspection; [kernel modules](../kernel-modules.md)                                                                            |
-| 已記錄的 Linux 崩潰   | 原始 note 記錄、每個已記錄執行緒的暫存器/訊號及可選的對映候選項              | Linux x64 上由呼叫方提供的 pwntools；可選的 GDB/pwndbg；[已記錄崩潰](../guides/native/recorded-crashes.md)                                        |
-| 桌面安裝目錄          | 執行階段候選、支持檔案、元件標記與後續操作                                   | 有界的目錄與檔頭檢查；[桌面應用](../desktop-applications.md)                                                                                      |
-| JavaScript / Electron | 模組、匯入、source map、路由、IPC 和原生附加元件關係                         | Node.js 和 npm；[應用分析](../guides/javascript/javascript-application-workflows.md); Linux: procps `ps`                                          |
-| 網站                  | 頁面結構、腳本、網路觀察結果和按請求獲取的螢幕擷取畫面                       | Chrome 系瀏覽器；[瀏覽器分析](../guides/web/browser-observation.md)                                                                               |
-| 已保存的網路擷取      | 請求、回應、可訪問的酬載和來源位置                                           | HAR / Fiddler Everywhere SAZ；原生 mitmproxy 擷取需要 Linux 上的 mitmdump；[擷取指南](../guides/web/web-network-captures.md)                      |
-| 封包擷取              | 端點、DNS、TLS SNI、通訊協定分佈和 HTTP 請求                                 | 呼叫端提供的 tshark 和 capinfos；[pcap 指南](../guides/data/pcap-analysis.md)                                                                     |
-| .NET 程式集           | 中繼資料、CIL 指令、聲明的原生依賴和建置對比                                 | 靜態檢查；[托管程式碼指南](../guides/managed/managed-code-analysis.md)                                                                            |
-| PyInstaller           | CArchive, PYZ, Python bytecode                                               | Static inspection; [Python packaged applications](../python-packaged-applications.md)                                                             |
-| Deno compile binaries | Virtual files, entry point, recorded options, npm snapshot length            | Static inspection; [Deno compile executables](../deno-standalone.md)                                                                              |
-| Android APK           | 清單聲明、類別、反編譯的方法和引用                                           | Linux/macOS/Windows x64 上的無界面 JADX 和完整 JDK；[Android 指南](../guides/android/android-analysis.md)                                         |
-| Android 裝置          | 裝置、套件、程序、日誌、傾印、螢幕擷取以及 APK/檔案傳輸                      | 呼叫端提供的 adb（模擬器或實體裝置）；[ADB 指南](../guides/android/adb-device-analysis.md)                                                        |
-| JEB 專案              | 引擎支援的專案單元、成品摘要和型別/方法的虛擬碼                              | 由呼叫端啟動、提供 MCP 的 JEB 用戶端，透過 REA_JEB_MCP_URL 選擇；[JEB 指南](../providers/jeb-analysis.md)                                         |
-| Android 資源          | 解碼後的清單、字串表、語系和版本資訊                                         | 呼叫端提供的 Apktool 啟動器；[資源指南](../guides/android/apktool-resource-analysis.md)                                                           |
-| Flutter 應用          | Dart 快照雜湊、依 ABI 的程式庫雜湊及引擎建置來源                             | 無（靜態 APK 解析）；[Flutter 指南](../guides/android/flutter-analysis.md)                                                                        |
-| 韌體                  | 區域、提取結果和轉交原生分析的內容                                           | Linux 上的 Binwalk / Unblob；[韌體指南](../guides/firmware/firmware-analysis.md)                                                                  |
-| 封包記錄              | 指定欄位、重複值、篩選條件與解碼規則                                         | Linux: TShark 4.x + prlimit; [封包分析指南](../guides/data/packet-captures.md)                                                                    |
-| 錄製的邏輯訊號        | 解碼註解、樣本範圍與診斷資訊                                                 | Linux: sigrok-cli 0.7.2 + prlimit; [訊號記錄指南](../guides/signals/signal-recordings.md)                                                         |
-| 軟體包與資源          | 檔案清單、摘要、plist、Apple bundle 結構和提取的資源                         | [製品與 JavaScript 指南](../guides/javascript/javascript-artifact-reconstruction.md)、[Apple 應用](../guides/apple/apple-application-analysis.md) |
-| 處理程序行為          | 終端輸出、互動、退出和檔案系統觀察結果，以及執行對比                         | 支援原生 PTY 的 Linux/macOS；[處理程序擷取](../guides/runtime/process-capture.md)                                                                 |
-| SQLite 資料庫         | 資料表、欄位、索引、檢視、觸發器和選定普通資料表的列                         | 本機資料庫/WAL 快照；Node.js 24.x >=24.15 或 26+，具備原生 SQLite 限制 API                                                                        |
-| GPU 程式碼物件        | CUDA/HIP 目標、選定核心參數和資源、保留的 PTX 文字                           | 內建靜態檢查 ELF/PE/fatbin/CUBIN/PTX; [GPU](../gpu-code-objects.md)                                                                               |
-| 模型檔案              | GGUF / safetensors 中繼資料、張量宣告和衍生總量                              | 標頭檢查；可選完整檔案雜湊; [GGUF / safetensors](../model-artifacts.md)                                                                           |
-| IL2CPP 中繼資料       | Unity global-metadata.dat 組件映像、型別與方法名稱、索引範圍                 | 靜態解碼版本 24、27、29、31 和 39；無需 Unity                                                                                                     |
-| Godot PCK             | 封存清單與擷取、原始標頭和目錄資訊、選定內容身分                             | 靜態格式 2、3 和 4；無需 Godot                                                                                                                    |
-| APK 簽章              | v1/v2/v3/v3.1 簽署者、憑證指紋、金鑰輪換和摘要自洽性                         | 內建靜態檢查; `inspect_apk_signature`                                                                                                             |
-
-靜態 JavaScript 和 .NET 檢查讀取提供的檔案，不執行應用。執行階段擷取會以你的使用者權限執行目標或與之互動；各執行階段指南說明瞭具體影響。
-
-若要離線檢查原生二進位檔，REA 也支援由呼叫端自行提供的 GNU objdump 和 Rizin。[逆向工程工具指南](../reverse-engineering-tools.md)說明了分析提供者的設定、CLI 指令及 Evidence 的限制。REA 不會安裝或更新這兩個分析提供者。
+REA 支援原生二進位檔案、JavaScript 和 Electron 應用、網站、.NET 程式集、Android 應用、韌體，以及錄製下來的執行階段和網路活動。請見[支援的目標與執行需求](../reference/supported-targets.md)和[指南](https://rea.tools/zh-TW/guides/)。
 
 <a id="choosing-a-deep-analysis-provider"></a>
 
-大型二進位檔可透過 `REA_GHIDRA_STARTUP_TIMEOUT_MS` 或 `REA_HOPPER_STARTUP_TIMEOUT_MS` 延長提供者啟動期限。
+進行原生反編譯時，請選擇支援你的目標格式和作業系統的分析提供者。請見[選擇深度分析提供者](../reference/supported-targets.md#choosing-a-deep-analysis-provider)。已經在用 Ghidra 或 IDA？請看[讓 AI 程式設計助手使用 Ghidra 或 IDA](https://rea.tools/zh-TW/guides/ghidra-ida-ai-agent/)。
 
-不同提供者支援的原生格式和主機系統有所不同。請參閱 [Hopper 與 Ghidra 設定](../getting-started/installation.md#hopper)、[IDA 指南](../providers/ida-provider.md)、[Kuna](../kuna-provider.md)和[實驗性 Windows Ghidra 支援](../providers/windows-ghidra-p0.md)。Ghidra 也支援 [16 位 DOS 分析](../providers/ghidra-dos.md)。提供者選擇見 [CLI 指南](../getting-started/cli.md#choose-a-provider)。對於最新 npm 版本發佈後新增的功能，請查看[發佈可用性](../getting-started/installation.md#released-package-and-main)。
+## 其他內容
 
-## 案例
-
-<a href="https://rea.tools/zh-TW/showcase/">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="../assets/rea-showcases-dark.svg" />
-    <img alt="DX-Ball 聲音平移、Notion 剪貼簿橋接與 TH04 彈幕環案例的插圖" src="../assets/rea-showcases.svg" />
-  </picture>
-</a>
-
-### DX-Ball：重建聲像計算
-
-沿聲音呼叫追蹤到根據位置計算聲像的輔助函數，檢查指令，將不完整的偽程式碼轉為 C。重建結果通過了 3,205 個原始 x86 測試用例，並復現了編譯後函數的全部 63 個位元組。
-
-[閱讀案例](https://rea.tools/zh-TW/showcase/dx-ball/) ·
-[重建專案儲存庫](https://github.com/N0zoM1z0/dx-ball)
-
-### Notion：追蹤 Electron 剪貼簿橋
-
-找到渲染處理程序的剪貼簿 API，沿 preload 和 IPC 追蹤到主處理程序，並檢查富格式剪貼簿資料。
-
-[閱讀案例](https://rea.tools/zh-TW/showcase/notion/)
-
-### TH04：恢復 DOS 環形子彈的計算
-
-檢查原始 PC-98 遊戲的 16 位指令，恢復固定角度和瞄準角度的計算，並將重建的 C++ 與當年的編譯器輸出進行對比。
-
-[閱讀案例](https://rea.tools/zh-TW/showcase/th04/) ·
-[重建專案儲存庫](https://github.com/N0zoM1z0/th04)
-
-### 用 REA 建立 RL 環境
-
-錄製 Web 應用程式工作階段，將 API 轉為工具，並匯出 AI 代理可使用的環境。用 AgentEnv 執行，再加入任務與獎勵檢查，用於 RL 訓練或評測。
-
-[建立環境指南](https://rea.tools/guides/rl-environments/) ·
-[在 X 上觀看示範](https://x.com/reatools/status/2112574822584918075?s=20)
-
-如果你用 REA 分析了有趣的目標，我們很想瞭解。歡迎通過 [issue](https://github.com/morluto/rea/issues) 或 [pull request](https://github.com/morluto/rea/pulls) 分享案例，說明目標、你的問題、REA 如何提供幫助，以及你的發現。
-
-<a id="build-rl-environments"></a>
-
-## 建立 RL 環境
-
-為 AI 代理建立本機練習環境，讓它練習尋找 issue、建立資料夾等任務，無需執行原應用程式。這個環境可用於強化學習（RL），也可用於測試代理完成任務的能力。
-
-REA 將錄製的 API 請求與回應轉為代理可呼叫的工具。環境使用錄製的資料，只有錄製證據確認了某項修改的效果，才會支援該修改。
-
-在代理中設定好 REA 後，將下方範例的網址與資料夾任務替換為你自己的：
-
-```text
-使用 REA 為我的測試 Web 應用程式建立 RL 環境，網址是
-http://127.0.0.1:3000。
-涵蓋列出、建立、重新命名與刪除資料夾。可以建立和刪除測試資料夾，
-但不要修改既有資料。
-將環境儲存到名為 my-env 的資料夾。檢查哪些操作可用，並告訴我如何執行。
-```
-
-<details>
-<summary>改用命令列</summary>
-
-如果你已經將應用程式在瀏覽器中的請求與回應錄製成檔案，可以使用這些命令。執行產生的環境還需要 AgentEnv 與 Docker。
-
-```sh
-rea environment-build ./session.har ./my-env --name my-env --json
-agent-env run ./my-env
-```
-
-</details>
-
-REA 匯出可直接執行的環境，並附帶基本測試，檢查環境能否啟動與回應。將它接入 RL 框架，即可設定任務目標、加入獎勵檢查並執行訓練。
-
-[建立環境指南](https://rea.tools/guides/rl-environments/) ·
-[環境參考文件](../agent-environments.md) ·
-[在 X 上觀看示範](https://x.com/reatools/status/2112574822584918075?s=20)
-
-### 桌面應用程式環境
-
-REA 也能為 Linux 桌面應用程式建立環境，代理透過螢幕截圖、滑鼠和鍵盤使用它。只要一行請求，例如「幫我建立一個 Gnote 環境，讓代理在購物清單筆記中加入橄欖油」，你的代理就會在本機建置電腦上安裝應用程式、撰寫任務、匯出環境，並在全新的電腦上檢查任務。建立環境的機器需要 amd64 或 arm64 上的 Linux、Docker，以及指南固定的 agentenv 框架版本。
-
-[設定桌面應用程式環境](../desktop-build-computer.md)
+- **命令列工具。** 在終端機中執行同樣的分析，例如 `npx -y rea-agents@latest analyze-javascript-application /path/to/app --json`。請見 [CLI 與 Evidence 指南](../getting-started/cli.md)。
+- **供 AI 代理練習的環境。** 為錄製的網頁工作階段或 Linux 桌面應用建立一個本機副本，讓 AI 代理可以練習任務並檢查結果。請見[建立 RL 環境](https://rea.tools/zh-TW/guides/rl-environments/)。
 
 ## 常見問題
 
-<details>
-<summary><strong>哪些 AI 代理可以使用 REA？</strong></summary>
-
-任何支援本地 MCP 服務的 AI 代理都可以使用。設定流程會設定[受支援的 AI 代理](../getting-started/installation.md#supported-agents)；其他客戶端可通過[手動註冊 MCP](../getting-started/installation.md#mcp-registry) 使用。
-
-</details>
-
-<details>
-<summary><strong>需要 Hopper、Ghidra、IDA 或 Kuna 嗎？</strong></summary>
-
-深入的原生分析需要其中一個引擎。靜態 JavaScript 和 .NET 檢查不需要原生分析引擎。設定流程可以在你核准後安裝 Hopper；Ghidra、IDA 和 Kuna 則使用已有安裝。見[提供者設定](../getting-started/installation.md#hopper)。
-
-</details>
-
-<details>
-<summary><strong>需要先啟動 Hopper 嗎？</strong></summary>
-
-REA 會在操作需要時啟動 Hopper。在 macOS 上，首次執行時可能會出現對話框，讓你選擇演示模式或啟用授權。見 [Hopper 啟動與故障排查](../getting-started/installation.md#launcher-paths-and-troubleshooting)。
-
-</details>
-
-<details>
-<summary><strong>從 skills.sh 安裝 skill 有什麼作用？</strong></summary>
-
-skill 為 AI 代理提供調查指引。使用 `npx rea-agents setup` 註冊 REA 的 MCP 服務並安裝對應的指引，然後重新啟動 AI 代理。見[僅安裝 skill](../getting-started/installation.md#skill-only-installation)。
-
-</details>
-
-<details>
-<summary><strong>REA 返回什麼程式碼？</strong></summary>
-
-原生分析返回偽程式碼和組合語言。JavaScript/Electron 分析恢復模組及其關係。AI 代理利用這些發現編寫並測試實現；[案例](#案例)提供了完整示例。
-
-</details>
-
-<details>
-<summary><strong>REA 會上傳我的應用嗎？</strong></summary>
-
-REA 在本機分析目標。AI 代理會接收工具結果，其模型提供商有自己的資料政策。
-
-</details>
-
-<details>
-<summary><strong>遇到錯誤時該怎麼辦？</strong></summary>
-
-先更新；最近的版本可能已經修復了問題。
-
-通過 npm 安裝的 CLI 使用：
-
-```bash
-rea update
-```
-
-通過 `npx` 設定 AI 代理時使用：
-
-```bash
-npx rea-agents@latest setup
-```
-
-如果正在使用 AI 代理，請完成[設定更新](#更新-rea)並重新啟動 AI 代理。重試同一任務。如果問題仍然存在，請[提交 issue](https://github.com/morluto/rea/issues)，附上 REA 版本、目標類型、復現步驟和錯誤輸出。
-
-</details>
+想知道是否需要 Hopper、你的應用會不會被上傳，或者出問題時該怎麼辦？[常見問題](https://rea.tools/zh-TW/faq/)裡有答案，也隨時歡迎你在 [Discord](https://discord.gg/GkcryMnJDM) 上提問。
 
 ## 文件
 
-可以先閱讀網站上的[實操指南](https://rea.tools/zh-TW/guides/)。具體選項、前提條件和結果契約見：
+可以先閱讀網站上的[實作指南](https://rea.tools/zh-TW/guides/)。具體選項、前提條件和結果契約請見：
 
-- [安裝與設定](../getting-started/installation.md)：AI 代理註冊、提供者組態、更新和卸載。
-- [就緒檢查與故障排查](../getting-started/installation.md#check-readiness-for-your-task)：診斷特定 AI 代理或分析引擎。
-- [CLI 與 Evidence](../getting-started/cli.md)：命令、提供者選擇、快照、匯入/匯出和退出狀態。
-- [MCP 契約](../reference/mcp-contracts.md)和[AI 代理提示詞](../getting-started/mcp-prompts.md)：工具結果、會話和引導式調查。
-- [工具目錄](../reference/mcp-contracts.md#generated-catalog)：建置時生成的工具、提供者和 CLI 命令清單。
-- [路線圖](../development/roadmap.md)：計劃中的工作和能力跟蹤。
+- [安裝與設定](../getting-started/installation.md)：AI 代理註冊、提供者設定、更新和解除安裝。
+- [就緒檢查與疑難排解](../getting-started/installation.md#check-readiness-for-your-task)：診斷特定 AI 代理或分析引擎。
+- [CLI 與 Evidence](../getting-started/cli.md)：命令、提供者選擇、快照、匯入/匯出和結束狀態。
+- [MCP 契約](../reference/mcp-contracts.md)和[AI 代理提示詞](../getting-started/mcp-prompts.md)：工具結果、工作階段和引導式調查。
+- [工具目錄](../reference/mcp-contracts.md#generated-catalog)：自動產生的工具、提供者和 CLI 命令清單。
 
-請按照 [SECURITY.md](../../SECURITY.md) 報告漏洞。
+請依照 [SECURITY.md](../../SECURITY.md) 回報漏洞。
 
-## Star 歷史
+## 社群
 
-🎉 **GitHub Star 達到 400,000 個，感謝大家！**
+- **[Discord](https://discord.gg/GkcryMnJDM)**：提問，分享你正在調查的內容。
+- **[X (@reatools)](https://x.com/reatools)**：版本發布和新案例。
+- **[GitHub issues](https://github.com/morluto/rea/issues)**：回報錯誤，或請求新功能、新檔案格式。
 
-感謝每一位使用 REA、報告錯誤、提出功能需求、測試建置和貢獻修復的朋友。
+## 參與貢獻
+
+歡迎幫助改進 REA！你可以[提交 issue](https://github.com/morluto/rea/issues) 回報錯誤或建議功能，也可以[提交 pull request](https://github.com/morluto/rea/pulls) 改進程式碼或文件。開發設定和檢查請見 [CONTRIBUTING.md](../../CONTRIBUTING.md)，驗證流程請見[測試指南](../development/testing.md)。
+
+感謝每一位使用 REA、回報錯誤、測試建置和貢獻修正的朋友。
+
+<a href="https://rea.tools/zh-TW/contributors/">
+  <img src="../../website/public/contributors/avatars.png" alt="REA 貢獻者" />
+</a>
 
 <a href="https://www.star-history.com/?repos=morluto%2Frea&amp;type=date">
   <picture>
@@ -381,16 +168,10 @@ npx rea-agents@latest setup
 
 負責任使用的相關指引請見 [DISCLAIMER.md](../../DISCLAIMER.md)。
 
-REA 用於合法的研究、教育、互通性、軟體保存，以及分析你擁有或獲准檢查的軟體。
-
 本專案對非法或未經授權使用的立場涵蓋所有 REA 版本、分發管道和執行平台；
 每份副本仍適用其隨附的授權。
 
-## 參與貢獻
-
-歡迎幫助改進 REA！你可以[提交 issue](https://github.com/morluto/rea/issues) 報告錯誤或建議功能，也可以[提交 pull request](https://github.com/morluto/rea/pulls) 改進程式碼或文件。
-
-開發設定和檢查見 [CONTRIBUTING.md](../../CONTRIBUTING.md)，驗證流程見[測試指南](../development/testing.md)，專案結構見[架構圖](../architecture/architecture.mermaid)。
+REA 用於合法的研究、教育、互通性、軟體保存，以及分析你擁有或獲准檢查的軟體。
 
 ## 授權條款
 

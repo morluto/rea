@@ -1,23 +1,22 @@
+import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { managedMemberInspectionSchema } from "../managed/managedArtifact.js";
+import { unresolvedDefinitionSchema } from "../managed/managedUnresolvedDefinitions.js";
 
 const member = managedMemberInspectionSchema.shape;
 
 const rows = {
   types: member.types.element,
-  exported_types: member.exported_types.unwrap().unwrap().element,
+  exported_types: member.exported_types.unwrap().element,
   fields: member.fields.element,
   methods: member.methods.element,
   member_refs: member.member_refs.element,
   call_edges: member.call_edges.element,
   field_accesses: member.field_accesses.element,
-  user_strings: member.user_strings.unwrap().unwrap().shape.literals.element,
+  user_strings: member.user_strings.unwrap().shape.literals.element,
+  unresolved_definitions: unresolvedDefinitionSchema,
 };
-const pageRequest = {
-  kind: z.literal("managed-members"),
-  offset: z.int().nonnegative().default(0),
-  limit: z.int().positive().default(64),
-};
+const pageRequest = analysisViewPageFields("managed-members");
 const namedRequest = {
   ...pageRequest,
   names: z
@@ -45,49 +44,36 @@ const fieldsOf = <S extends z.ZodEnum>(schema: S) =>
       "Project columns; source_index, row tokens and source offsets always remain. Omit for original full rows.",
     );
 
+const requestFor = <
+  Collection extends string,
+  Shape extends z.ZodRawShape,
+  Fields extends z.ZodEnum,
+>(
+  collection: Collection,
+  base: Shape,
+  fields: Fields,
+) =>
+  z.strictObject({
+    ...base,
+    collection: z.literal(collection),
+    fields: fieldsOf(fields),
+  });
+
 /** Filters precede paging; omitted fields preserve the existing full rows. */
 export const managedMembersViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
-    z.strictObject({
-      ...namedRequest,
-      collection: z.literal("types"),
-      fields: fieldsOf(rows.types.keyof()),
-    }),
-    z.strictObject({
-      ...namedRequest,
-      collection: z.literal("exported_types"),
-      fields: fieldsOf(rows.exported_types.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("fields"),
-      fields: fieldsOf(rows.fields.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("methods"),
-      fields: fieldsOf(rows.methods.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("member_refs"),
-      fields: fieldsOf(rows.member_refs.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("call_edges"),
-      fields: fieldsOf(rows.call_edges.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("field_accesses"),
-      fields: fieldsOf(rows.field_accesses.keyof()),
-    }),
+    requestFor("types", namedRequest, rows.types.keyof()),
+    requestFor("exported_types", namedRequest, rows.exported_types.keyof()),
+    requestFor("fields", declaredRequest, rows.fields.keyof()),
+    requestFor("methods", declaredRequest, rows.methods.keyof()),
+    requestFor("member_refs", declaredRequest, rows.member_refs.keyof()),
+    requestFor("call_edges", declaredRequest, rows.call_edges.keyof()),
+    requestFor("field_accesses", declaredRequest, rows.field_accesses.keyof()),
+    requestFor("user_strings", pageRequest, rows.user_strings.keyof()),
     z.strictObject({
       ...pageRequest,
-      collection: z.literal("user_strings"),
-      fields: fieldsOf(rows.user_strings.keyof()),
+      collection: z.literal("unresolved_definitions"),
     }),
   ],
 );
@@ -106,84 +92,46 @@ const rowsOf = <C extends string, S extends z.ZodObject>(
     unresolved_filter_rows: z.int().nonnegative().exactOptional(),
   });
 
-/** Source defaults normalize full facts, never omitted projection columns. */
+const tokenRow = { token: true, row_offset: true } as const;
+const declaredRow = { ...tokenRow, declaring_type_token: true } as const;
+
 export const managedMembersViewPageSchema = z.discriminatedUnion("collection", [
-  rowsOf(
-    "types",
-    rows.types
-      .extend({
-        name_sha256: rows.types.shape.name_sha256.removeDefault(),
-        enclosing_type_token:
-          rows.types.shape.enclosing_type_token.removeDefault(),
-      })
-      .partial()
-      .required({ token: true, row_offset: true }),
-  ),
-  rowsOf(
-    "exported_types",
-    rows.exported_types.partial().required({ token: true, row_offset: true }),
-  ),
-  rowsOf(
-    "fields",
-    rows.fields
-      .partial()
-      .required({ token: true, row_offset: true, declaring_type_token: true }),
-  ),
-  rowsOf(
-    "methods",
-    rows.methods
-      .partial()
-      .required({ token: true, row_offset: true, declaring_type_token: true }),
-  ),
+  rowsOf("types", rows.types.partial().required(tokenRow)),
+  rowsOf("exported_types", rows.exported_types.partial().required(tokenRow)),
+  rowsOf("fields", rows.fields.partial().required(declaredRow)),
+  rowsOf("methods", rows.methods.partial().required(declaredRow)),
   rowsOf(
     "member_refs",
-    rows.member_refs
-      .extend({
-        parent_name: rows.member_refs.shape.parent_name.removeDefault(),
-      })
-      .partial()
-      .required({ token: true, row_offset: true, parent_token: true }),
+    rows.member_refs.partial().required({ ...tokenRow, parent_token: true }),
   ),
   rowsOf(
     "call_edges",
-    rows.call_edges
-      .extend({
-        target_identity_sha256:
-          rows.call_edges.shape.target_identity_sha256.removeDefault(),
-        target_declaring_type:
-          rows.call_edges.shape.target_declaring_type.removeDefault(),
-      })
-      .partial()
-      .required({
-        caller_token: true,
-        il_offset: true,
-        target_token: true,
-        opcode: true,
-      })
-      .extend({ il_offset: rows.call_edges.shape.il_offset }),
+    rows.call_edges.partial().required({
+      caller_token: true,
+      il_offset: true,
+      target_token: true,
+      opcode: true,
+    }),
   ),
   rowsOf(
     "field_accesses",
-    rows.field_accesses
-      .extend({
-        target_identity_sha256:
-          rows.field_accesses.shape.target_identity_sha256.removeDefault(),
-        field_declaring_type:
-          rows.field_accesses.shape.field_declaring_type.removeDefault(),
-      })
-      .partial()
-      .required({
-        method_token: true,
-        il_offset: true,
-        field_token: true,
-        opcode: true,
-      })
-      .extend({ il_offset: rows.field_accesses.shape.il_offset }),
+    rows.field_accesses.partial().required({
+      method_token: true,
+      il_offset: true,
+      field_token: true,
+      opcode: true,
+    }),
   ),
   rowsOf(
     "user_strings",
     rows.user_strings.partial().required({ token: true, offset: true }),
   ),
+  z.strictObject({
+    collection: z.literal("unresolved_definitions"),
+    rows: z.array(rows.unresolved_definitions),
+    source_count: z.int().nonnegative().exactOptional(),
+    unresolved_filter_rows: z.int().nonnegative().exactOptional(),
+  }),
 ]);
 
 const nullableCount = z.int().nonnegative().nullable();
@@ -197,13 +145,14 @@ export const managedMemberSummarySchema = z.strictObject({
   assembly: member.assembly,
   metadata: member.metadata,
   identity_scope: member.identity_scope,
-  selection: member.selection.unwrap(),
+  selection: member.selection,
   method_rows: member.method_rows,
+  unresolved_method_names_examined: z.boolean().exactOptional(),
   coverage: member.coverage,
   user_strings: z
     .strictObject({
-      state: member.user_strings.unwrap().unwrap().shape.state,
-      issues: member.user_strings.unwrap().unwrap().shape.issues,
+      state: member.user_strings.unwrap().shape.state,
+      issues: member.user_strings.unwrap().shape.issues,
     })
     .nullable(),
   limitations: member.limitations,
@@ -216,6 +165,7 @@ export const managedMemberSummarySchema = z.strictObject({
     call_edges: z.int().nonnegative(),
     field_accesses: z.int().nonnegative(),
     user_strings: nullableCount,
+    unresolved_definitions: z.int().nonnegative().exactOptional(),
   }),
 });
 
@@ -224,10 +174,12 @@ export const managedMembersViewContextSchema = z.strictObject({
   signature_resolution: member.signature_resolution,
   nesting_read: member.nesting_read,
   identity_scope: member.identity_scope,
-  selection: member.selection.unwrap(),
+  selection: member.selection,
   method_rows: member.method_rows,
   source_metadata_status: member.metadata.shape.status,
+  unresolved_module_name: member.metadata.shape.unresolved_module_name,
   source_coverage: member.coverage,
+  unresolved_method_names_examined: z.boolean().exactOptional(),
 });
 
 export type ManagedMembersViewRequest = z.infer<

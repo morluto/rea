@@ -76,7 +76,13 @@ it("keeps processing instructions inside numeric content subject to scalar rules
 it("still rejects an unterminated processing instruction", () => {
   expect(() =>
     parseXmlPropertyList("<plist><?rea ignored<string>demo</string></plist>"),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "ParseFailureError",
+      kind: "malformed",
+      message: expect.stringContaining("unclosed tag: plist"),
+    }),
+  );
 });
 
 it("still rejects an unsupported element beside a processing instruction", () => {
@@ -299,6 +305,20 @@ it("binds raw literals to their nodes across normalized line endings and UTF-16 
     ),
     new UnknownPlistScalar("false", "\r\n", "invalid-literal"),
   ]);
+});
+
+it("keeps literal carriage returns in keys and strings, as CoreFoundation does", () => {
+  // plutil reads these four keys as distinct and each value as written.
+  const parsed = parseXmlPropertyList(
+    "<plist>\r<dict>\r<key>a\r\nb</key><string>x\ry\r\nz</string>\r<key>a\nb</key><string><![CDATA[c\rd]]></string>\r<key>a\rb</key>\r<integer>42</integer>\r<key>data</key>\r<data>\rAAEC\r\n</data>\r</dict>\r</plist>\r",
+  );
+  expect(parsed.value).toEqual({
+    "a\r\nb": "x\ry\r\nz",
+    "a\nb": "c\rd",
+    "a\rb": 42,
+    data: new Uint8Array([0, 1, 2]),
+  });
+  expect(parsed.duplicateKeys).toMatchObject({ dictionaries: 0 });
 });
 
 it("preserves Unicode line separators in plist string values", () => {

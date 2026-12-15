@@ -11,12 +11,12 @@ import {
   denoPe,
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import {
-  artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
-} from "../../src/domain/artifactGraph.js";
+import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
+import { peResourceFixture } from "../../src/domain/pe/peResources.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
+import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const contents = "throw new Error('must not execute');\n";
@@ -51,13 +51,8 @@ cliTest.for(carriers)(
       )?.evidence.normalized_result,
     );
     expect(graph.manifest.root_format).toBe("deno-standalone");
-    expect(inspection.next_probes).toEqual([
-      {
-        operation: "extract_artifact",
-        authority: "artifact-bytes",
-        rationale: expect.any(String),
-      },
-    ]);
+    // The carrier's own readers follow the package reader.
+    expectCarrierProbes(inspection.next_probes, carrier, ["extract_artifact"]);
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")
         ?.format_metadata,
@@ -77,13 +72,62 @@ cliTest.for(carriers)(
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
+    const result = readArtifactExtraction(extracted);
     expect(result.containment_verified).toBe(true);
     expect(await readFile(join(result.output_root, "main.ts"), "utf8")).toBe(
       contents,
     );
+  },
+);
+
+cliTest(
+  "distinguishes the fixed Deno PE entry allowance from malformed framing",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-deno-pe-entry-allowance-");
+    const payload = Buffer.from("opaque");
+    const fixture = peResourceFixture(
+      true,
+      Array.from({ length: 65_535 }, (_, language) => ({
+        type: 10,
+        name: "D3N0L4ND",
+        language,
+        payload,
+      })),
+      3 * 1024 * 1024,
+    );
+    const path = join(root, "large-table.exe");
+    await writeFile(path, fixture.bytes);
+    const capped = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(capped.exitCode).toBe(1);
+    expect(capped.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        reason: "limit",
+        boundary: "capacity",
+        reported_limits: { maximum: 65_536, required: 65_537 },
+      },
+    });
+
+    // Resource trees are read at their RVA whatever the directory Size
+    // declares, so damage the framing itself: the type directory's entry
+    // names a language directory outside the file-backed resource bytes. Its
+    // header cannot be read, which the reader reports before it counts rows
+    // against the entry allowance.
+    const [, typeDirectory] = fixture.directoryOffsets;
+    if (typeDirectory === undefined)
+      throw new Error("Missing resource fixture directories");
+    fixture.bytes.writeUInt32LE(0x80000000 + 0x7fff_0000, typeDirectory + 20);
+    await writeFile(path, fixture.bytes);
+    const malformed = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(malformed.exitCode).toBe(1);
+    expect(malformed.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      details: { path, failure_kind: "malformed" },
+    });
   },
 );

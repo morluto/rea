@@ -1,3 +1,4 @@
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import type { DesktopViewPolicyInput } from "../../domain/desktop/desktopViewPolicy.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { DownloadInstall } from "../../domain/desktop/appDownloadInstall.js";
@@ -33,9 +34,10 @@ import { isWithinAny } from "../../domain/desktop/desktopStateDiff.js";
 import type { HostIdentity } from "../../domain/desktop/hostIdentity.js";
 import { scrubDconf } from "../../domain/desktop/seedScrub.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
-import type { JsonValue } from "../../domain/jsonValue.js";
+import type { DesktopTaskReaderRunner } from "../../ports/DesktopTaskReader.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import {
   inspectDesktopApplicationState,
@@ -78,6 +80,7 @@ import {
   type TaskSummary,
 } from "./DesktopTaskExport.js";
 import { taskReads } from "./DesktopExportReaders.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 const OPERATION = "export_desktop_application";
 /** Largest seed file the export copies; the state view reads only 64 MiB. */
@@ -135,11 +138,6 @@ export interface DesktopExportResult {
   /** Withheld files seeded all the same, with the person's consent. */
   readonly consented_files: readonly string[];
 }
-
-const isRecord = (
-  value: JsonValue | null | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The application's dconf groups at the seed, as a dconf key file with the identity scrubbed from its strings. */
 const seedDconf = (
@@ -242,7 +240,10 @@ const planExport = async (
     paths,
     seed: context.seed,
   });
-  const launch = planLaunch(capture, electron, seeds, files);
+  const launch = planLaunch(capture, electron, seeds, {
+    ...stateFiles,
+    restoredFiles: versions.seeds.keys(),
+  });
   const plan: DesktopAppExportPlan = {
     viewPolicy: request.viewPolicy,
     name: source,
@@ -346,17 +347,20 @@ const NO_SCRUB: SeedScrubReport = {
   unscrubbed: [],
 };
 
+/** State readers plus the host task reader needed by exportDesktopApplication. */
+export interface DesktopExportReaders extends DesktopStateReaders {
+  readonly taskReader: DesktopTaskReaderRunner;
+}
+
 const runExport = async (
   request: DesktopExportRequest,
-  readers: DesktopStateReaders,
+  readers: DesktopExportReaders,
   signal: AbortSignal | undefined,
 ) => {
-  const { evidence, capture } = await readDesktopCapture(
-    request.capture,
-    signal,
-  );
+  const source = await readDesktopCapture(request.capture, signal);
+  const { evidence, capture } = source;
   const stateEvidence = await inspectDesktopApplicationState(
-    request.capture,
+    source,
     readers,
     signal,
     { viewPolicy: request.viewPolicy },
@@ -387,6 +391,7 @@ const runExport = async (
     ends,
     identity,
     checkpoints,
+    taskReader: readers.taskReader,
     signal,
   });
   const admitted = await admitDesktopTasks(
@@ -518,19 +523,22 @@ const publishedExportFailure = (
     if (copyFailure.cause instanceof AnalysisCancelledError)
       return analysisErrorWithCancellation(bundleFailure, copyFailure.cause);
     const cleanup = bundleFailure;
-    const combined = new ProviderAdapterError(DESKTOP_PROVIDER.id, OPERATION, {
-      cause: failure,
-      cleanupPrimary: failure,
-      partialObservation: evidence,
-      userMessage: `The bundle was written to ${request.directory}, but the withheld copy failed and bundle handles could not be closed.`,
-      cleanup: {
-        reason: "Bundle output handles could not be closed.",
-        resources: [request.directory],
-      },
-    });
-    combined.retainSecondaryFailure(cleanup);
-    combined.bindCleanupDependencies([cleanup, failure]);
-    return combined;
+    return analysisErrorWithCleanupDependencies(
+      cleanup,
+      failure,
+      OPERATION,
+      () =>
+        new ProviderAdapterError(DESKTOP_PROVIDER.id, OPERATION, {
+          cause: failure,
+          cleanupPrimary: failure,
+          partialObservation: evidence,
+          userMessage: `The bundle was written to ${request.directory}, but the withheld copy failed and bundle handles could not be closed.`,
+          cleanup: {
+            reason: "Bundle output handles could not be closed.",
+            resources: [request.directory],
+          },
+        }).retainSecondaryFailure(cleanup),
+    );
   }
   const failures = [bundleFailure, copyOutputFailure].filter(
     (failure): failure is AnalysisError => failure !== undefined,
@@ -539,25 +547,31 @@ const publishedExportFailure = (
   const cleanupFailures = failures.filter(
     (failure) => !(failure instanceof AnalysisCancelledError),
   );
-  if (cleanupFailures.length === 0) return failures[0]!;
+  const [first, second] = cleanupFailures;
+  if (first === undefined) return failures[0]!;
   for (const failure of failures)
     if (failure instanceof AnalysisCancelledError)
-      analysisErrorWithCancellation(cleanupFailures[0], failure);
-  if (cleanupFailures.length === 1) return cleanupFailures[0]!;
-  const combined = new ProviderAdapterError(DESKTOP_PROVIDER.id, OPERATION, {
-    userMessage:
-      "The bundle and withheld copy were written, but their output handles could not be closed.",
-    partialObservation: evidence,
-    cleanup: {
-      reason: "Output handles could not be closed.",
-      resources: cleanupFailures.flatMap(
-        (failure) => failure.cleanupResources ?? [],
-      ),
-    },
-  });
-  for (const failure of cleanupFailures)
-    combined.retainSecondaryFailure(failure);
-  combined.bindCleanupDependencies(cleanupFailures);
+      analysisErrorWithCancellation(first, failure);
+  if (second === undefined) return first;
+  const combined = analysisErrorWithCleanupDependencies(
+    first,
+    second,
+    OPERATION,
+    () =>
+      new ProviderAdapterError(DESKTOP_PROVIDER.id, OPERATION, {
+        userMessage:
+          "The bundle and withheld copy were written, but their output handles could not be closed.",
+        partialObservation: evidence,
+        cleanup: {
+          reason: "Output handles could not be closed.",
+          resources: cleanupFailures.flatMap(
+            (failure) => failure.cleanupResources ?? [],
+          ),
+        },
+      })
+        .retainSecondaryFailure(first)
+        .retainSecondaryFailure(second),
+  );
   for (const cancellation of [
     completion.cancellation,
     copyCompletion?.cancellation,
@@ -570,7 +584,7 @@ const publishedExportFailure = (
 /** Export one capture folder as an agentenv computer app bundle, reported as Evidence. */
 export const exportDesktopApplication = async (
   request: DesktopExportRequest,
-  readers: DesktopStateReaders,
+  readers: DesktopExportReaders,
   signal?: AbortSignal,
 ): Promise<Evidence | AnalysisError> => {
   try {
@@ -581,46 +595,50 @@ export const exportDesktopApplication = async (
       copyCompletion,
       copyFailure,
     } = await runExport(request, readers, signal);
-    const evidence = createEvidence(undefined, DESKTOP_PROVIDER, {
-      predicateType: "rea.desktop-application-export",
-      operation: OPERATION,
-      parameters: {
-        capture_evidence_id: captureEvidenceId,
-        named: request.name !== undefined,
-        tasks: request.tasks.length,
-        task_ends: [...(request.taskEnds ?? [])],
-        package_url: request.packageUrl !== undefined,
-        download_install: request.downloadInstall !== undefined,
-        extra_packages: [...(request.extraPackages ?? [])],
-        seed_checkpoint: request.seedCheckpoint ?? null,
-        end_checkpoint: request.endCheckpoint ?? null,
-        synthetic_seed: request.syntheticSeed === true,
-        withhold_from: request.withhold?.from ?? null,
-        withhold_to: request.withhold?.to ?? null,
-        withhold_paths: [...(request.withhold?.paths ?? [])],
-        seed_withheld: request.seedWithheld === true,
-        ...(request.viewPolicy === undefined
-          ? {}
-          : { view_policy: { ...request.viewPolicy } }),
-      },
-      result: {
-        ...result,
-        checkpoints: { ...result.checkpoints },
-        paths: [...result.paths],
-        seed_files: [...result.seed_files],
-        unseeded_files: [...result.unseeded_files],
-        scrubbed_files: [...result.scrubbed_files],
-        recompressed_files: [...result.recompressed_files],
-        unscrubbed_files: [...result.unscrubbed_files],
-        files: [...result.files],
+    const evidence = createEvidence(
+      unknownTarget("not-observed"),
+      DESKTOP_PROVIDER,
+      {
+        predicateType: "rea.desktop-application-export",
+        operation: OPERATION,
+        parameters: {
+          capture_evidence_id: captureEvidenceId,
+          named: request.name !== undefined,
+          tasks: request.tasks.length,
+          task_ends: [...(request.taskEnds ?? [])],
+          package_url: request.packageUrl !== undefined,
+          download_install: request.downloadInstall !== undefined,
+          extra_packages: [...(request.extraPackages ?? [])],
+          seed_checkpoint: request.seedCheckpoint ?? null,
+          end_checkpoint: request.endCheckpoint ?? null,
+          synthetic_seed: request.syntheticSeed === true,
+          withhold_from: request.withhold?.from ?? null,
+          withhold_to: request.withhold?.to ?? null,
+          withhold_paths: [...(request.withhold?.paths ?? [])],
+          seed_withheld: request.seedWithheld === true,
+          ...(request.viewPolicy === undefined
+            ? {}
+            : { view_policy: { ...request.viewPolicy } }),
+        },
+        result: {
+          ...result,
+          checkpoints: { ...result.checkpoints },
+          paths: [...result.paths],
+          seed_files: [...result.seed_files],
+          unseeded_files: [...result.unseeded_files],
+          scrubbed_files: [...result.scrubbed_files],
+          recompressed_files: [...result.recompressed_files],
+          unscrubbed_files: [...result.unscrubbed_files],
+          files: [...result.files],
+          limitations: [...result.limitations],
+          withheld_files: result.withheld_files.map((file) => ({ ...file })),
+          consented_files: [...result.consented_files],
+        },
+        confidence: "derived",
+        authority: "analyst-inference",
         limitations: [...result.limitations],
-        withheld_files: result.withheld_files.map((file) => ({ ...file })),
-        consented_files: [...result.consented_files],
       },
-      confidence: "derived",
-      authority: "analyst-inference",
-      limitations: [...result.limitations],
-    });
+    );
     return (
       publishedExportFailure(
         request,

@@ -1,3 +1,11 @@
+import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
+import { alignTo } from "../../domain/elfRecords.fixture.js";
+import {
+  write16,
+  writeSleb,
+  writeWrapped32 as write32,
+  writeWrappedWord as writeWord,
+} from "../BinaryInteger.fixture.js";
 /** Hand-assembled ELF images with .eh_frame CIE/FDE records and .eh_frame_hdr. */
 
 export const UNWIND_FN_A = 0x400100;
@@ -68,6 +76,8 @@ export interface ElfUnwindFixtureOptions {
    * a `.dynamic` DT_PLTGOT entry.
    */
   readonly datarel?: "got" | "none" | "dynamic";
+  /** With `datarel: "dynamic"`, also declare `.got.plt` at the same GOT address. */
+  readonly gotPlt?: boolean;
   /**
    * First CIE and first FDE use the 0xffffffff extended (64-bit) length
    * escape; their CIE ID / CIE pointer stays 4 bytes, as `.eh_frame` requires.
@@ -80,8 +90,23 @@ export interface ElfUnwindFixtureOptions {
    * no search table.
    */
   readonly headerCount?: number | bigint | "omit";
-  /** Declare a second, ignored section with this name. */
-  readonly duplicate?: ".eh_frame" | ".eh_frame_hdr";
+  /** Declare a second section with this name, at another address. */
+  readonly duplicate?: ".eh_frame" | ".eh_frame_hdr" | ".dynamic" | ".got.plt";
+  /**
+   * Declare this many PT_DYNAMIC program headers, each naming the `.dynamic`
+   * section's bytes (with `datarel: "dynamic"`).
+   */
+  readonly dynamicPrograms?: number;
+  /**
+   * When false, `.dynamic` is SHT_PROGBITS, so only PT_DYNAMIC headers
+   * declare the dynamic table.
+   */
+  readonly dynamicSection?: boolean;
+  /**
+   * `.dynamic` rows as `[d_tag, d_un]` pairs, written in order with no
+   * implied DT_NULL. Without it, `.dynamic` is DT_PLTGOT then DT_NULL.
+   */
+  readonly dynamicEntries?: readonly (readonly [tag: number, value: number])[];
   /** `.symtab` and `.dynsym` each under 65536 entries, together over it. */
   readonly symbolCap?: boolean;
   /** Second FDE stores a raw zero pcrel LSDA pointer (no LSDA). */
@@ -125,6 +150,11 @@ export interface ElfUnwindFixtureOptions {
   readonly suffixNames?: number;
   /** `alpha` at `UNWIND_FN_A` is a global `STT_GNU_IFUNC` resolver symbol. */
   readonly ifunc?: boolean;
+  /**
+   * Function symbols set bit 0, as ARM Thumb code does, and a local `$t`
+   * mapping symbol marks `UNWIND_FN_A` at the even address.
+   */
+  readonly thumb?: boolean;
   /** Append this many `S` letters to the first CIE's augmentation. */
   readonly longAugmentation?: number;
 }
@@ -159,8 +189,7 @@ class Writer {
 
   u32(value: number): void {
     this.#ensure(4);
-    if (this.#little) this.#buf.writeUInt32LE(value >>> 0, this.#len);
-    else this.#buf.writeUInt32BE(value >>> 0, this.#len);
+    write32(this.#buf, this.#len, value, this.#little);
     this.#len += 4;
   }
 
@@ -191,8 +220,7 @@ class Writer {
   }
 
   patchU32(offset: number, value: number): void {
-    if (this.#little) this.#buf.writeUInt32LE(value >>> 0, offset);
-    else this.#buf.writeUInt32BE(value >>> 0, offset);
+    write32(this.#buf, offset, value, this.#little);
   }
 
   bytes(value: Buffer | string): void {
@@ -214,60 +242,13 @@ class Writer {
   }
 
   sleb(value: number): void {
-    let rest = value;
-    let more = true;
-    while (more) {
-      let byte = rest & 0x7f;
-      rest >>= 7;
-      const sign = (byte & 0x40) !== 0;
-      if ((rest === 0 && !sign) || (rest === -1 && sign)) more = false;
-      else byte |= 0x80;
-      this.u8(byte);
-    }
+    writeSleb(value, (byte) => this.u8(byte));
   }
 
   finish(): Buffer {
     return Buffer.from(this.#buf.subarray(0, this.#len));
   }
 }
-
-const alignTo = (value: number, alignment: number): number =>
-  Math.ceil(value / alignment) * alignment;
-
-const write16 = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  little: boolean,
-): void => {
-  if (little) bytes.writeUInt16LE(value, offset);
-  else bytes.writeUInt16BE(value, offset);
-};
-
-const write32 = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  little: boolean,
-): void => {
-  if (little) bytes.writeUInt32LE(value >>> 0, offset);
-  else bytes.writeUInt32BE(value >>> 0, offset);
-};
-
-const writeWord = (
-  bytes: Buffer,
-  offset: number,
-  value: number,
-  bits: 32 | 64,
-  little: boolean,
-): void => {
-  if (bits === 64) {
-    if (little) bytes.writeBigUInt64LE(BigInt(value), offset);
-    else bytes.writeBigUInt64BE(BigInt(value), offset);
-    return;
-  }
-  write32(bytes, offset, value, little);
-};
 
 interface BuiltFrame {
   readonly bytes: Buffer;
@@ -535,10 +516,12 @@ const buildSymbolTable = (
   bits: 32 | 64,
   little: boolean,
   ifunc = false,
+  thumb = false,
 ): { readonly symbols: Buffer; readonly strings: Buffer } => {
-  const strings = Buffer.from("\0alpha\0mid\0obj\0", "latin1");
+  const strings = Buffer.from("\0alpha\0mid\0obj\0$t\0", "latin1");
   const width = bits === 64 ? 24 : 16;
-  const symbols = Buffer.alloc(width * 4);
+  const symbols = Buffer.alloc(width * (thumb ? 5 : 4));
+  const code = thumb ? 1 : 0;
   const writeSymbol = (
     index: number,
     name: number,
@@ -561,9 +544,17 @@ const buildSymbolTable = (
     symbols[at + 12] = info;
     write16(symbols, at + 14, section, little);
   };
-  writeSymbol(1, 1, ifunc ? 0x1a : 0x12, 1, UNWIND_FN_A, UNWIND_FN_A_SIZE);
-  writeSymbol(2, 7, 0x12, 1, UNWIND_FN_A + 4, 1);
+  writeSymbol(
+    1,
+    1,
+    ifunc ? 0x1a : 0x12,
+    1,
+    UNWIND_FN_A + code,
+    UNWIND_FN_A_SIZE,
+  );
+  writeSymbol(2, 7, 0x12, 1, UNWIND_FN_A + 4 + code, 1);
   writeSymbol(3, 11, 0x11, 1, UNWIND_FN_A, UNWIND_FN_A_SIZE);
+  if (thumb) writeSymbol(4, 15, 0x00, 1, UNWIND_FN_A, 0);
   return { symbols, strings };
 };
 
@@ -690,7 +681,7 @@ const addOptionalSections = (
   bits: 32 | 64,
   little: boolean,
 ): void => {
-  if (options.datarel === "got")
+  if (options.datarel === "got" || options.gotPlt === true)
     sections.push({
       name: ".got.plt",
       type: 1,
@@ -703,13 +694,18 @@ const addOptionalSections = (
     });
   if (options.datarel === "dynamic") {
     const width = bits === 64 ? 16 : 8;
-    const dynamic = Buffer.alloc(width * 2);
-    // DT_PLTGOT, then DT_NULL.
-    writeWord(dynamic, 0, 3, bits, little);
-    writeWord(dynamic, width / 2, UNWIND_GOT_VA, bits, little);
+    const entries = options.dynamicEntries ?? [
+      [3, UNWIND_GOT_VA],
+      [0, 0],
+    ];
+    const dynamic = Buffer.alloc(width * entries.length);
+    entries.forEach(([tag, value], index) => {
+      writeWord(dynamic, index * width, tag, bits, little);
+      writeWord(dynamic, index * width + width / 2, value, bits, little);
+    });
     sections.push({
       name: ".dynamic",
-      type: 6,
+      type: options.dynamicSection === false ? 1 : 6,
       flags: 3,
       address: UNWIND_GOT_VA - 0x100,
       bytes: dynamic,
@@ -827,7 +823,12 @@ export const elfUnwindFixture = (
         ? buildSharedNameSymbolTable(bits, little, options.sharedName)
         : options.suffixNames !== undefined
           ? buildSuffixNameSymbolTable(bits, little, options.suffixNames)
-          : buildSymbolTable(bits, little, options.ifunc === true);
+          : buildSymbolTable(
+              bits,
+              little,
+              options.ifunc === true,
+              options.thumb === true,
+            );
   const debug =
     options.debugFrame === false || !unwind ? null : Buffer.alloc(4);
   const sections: SectionSpec[] = [
@@ -915,6 +916,7 @@ export const elfUnwindFixture = (
     little,
     type: options.type ?? 3,
     machine: options.machine ?? (bits === 64 ? 62 : 20),
+    dynamicPrograms: options.dynamicPrograms ?? 0,
   });
 };
 
@@ -926,11 +928,14 @@ const writeSectionedElf = (
     little,
     type,
     machine,
+    dynamicPrograms = 0,
   }: {
     readonly bits: 32 | 64;
     readonly little: boolean;
     readonly type: number;
     readonly machine: number;
+    /** PT_DYNAMIC headers naming the first `.dynamic` section, after the section table. */
+    readonly dynamicPrograms?: number;
   },
 ): Buffer => {
   let shstr = "\0";
@@ -955,20 +960,35 @@ const writeSectionedElf = (
     cursor += section.bytes.length;
   }
   const shoff = alignTo(cursor, 8);
-  const bytes = Buffer.alloc(shoff + shnum * shentsize);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 16, type, little);
-  write16(bytes, 18, machine, little);
-  write32(bytes, 20, 1, little);
+  const phoff = shoff + shnum * shentsize;
+  const phentsize = bits === 64 ? 56 : 32;
+  const bytes = Buffer.alloc(phoff + dynamicPrograms * phentsize);
+  writeElfFixturePrefix(bytes, bits, little, type, machine);
   write16(bytes, bits === 64 ? 52 : 40, headerSize, little);
   write16(bytes, bits === 64 ? 54 : 42, bits === 64 ? 56 : 32, little);
   writeWord(bytes, bits === 64 ? 40 : 32, shoff, bits, little);
   write16(bytes, bits === 64 ? 58 : 46, shentsize, little);
   write16(bytes, bits === 64 ? 60 : 48, shnum, little);
   write16(bytes, bits === 64 ? 62 : 50, shnum - 1, little);
+  if (dynamicPrograms > 0) {
+    const index = sections.findIndex(({ name }) => name === ".dynamic");
+    const dynamic = sections[index]!;
+    writeWord(bytes, bits === 64 ? 32 : 28, phoff, bits, little);
+    write16(bytes, bits === 64 ? 56 : 44, dynamicPrograms, little);
+    // Elf64_Phdr: type, flags, offset, vaddr, paddr, filesz, memsz;
+    // Elf32_Phdr: type, offset, vaddr, paddr, filesz, memsz, flags.
+    const word = bits === 64 ? 8 : 4;
+    for (let program = 0; program < dynamicPrograms; program += 1) {
+      const at = phoff + program * phentsize;
+      const offset = bits === 64 ? at + 8 : at + 4;
+      write32(bytes, at, 2, little);
+      write32(bytes, bits === 64 ? at + 4 : at + 24, 6, little);
+      writeWord(bytes, offset, fileOffsets[index]!, bits, little);
+      writeWord(bytes, offset + word, dynamic.address, bits, little);
+      writeWord(bytes, offset + 3 * word, dynamic.bytes.length, bits, little);
+      writeWord(bytes, offset + 4 * word, dynamic.bytes.length, bits, little);
+    }
+  }
   sections.forEach((section, index) => {
     const fileOffset = fileOffsets[index]!;
     section.bytes.copy(bytes, fileOffset);
@@ -1115,13 +1135,7 @@ export const elfUnwindSectionlessFixture = (
   const bytes = Buffer.alloc(
     options.sections === undefined ? fileSize : shoff + shnum * 64,
   );
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = 2;
-  bytes[5] = 1;
-  bytes[6] = 1;
-  write16(bytes, 16, 3, little);
-  write16(bytes, 18, 62, little);
-  write32(bytes, 20, 1, little);
+  writeElfFixturePrefix(bytes, bits, little, 3, 62);
   writeWord(bytes, 32, 64, bits, little);
   write16(bytes, 52, 64, little);
   write16(bytes, 54, 56, little);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { analyzeJavaScriptStaticSource } from "./javascriptStaticAnalysis.js";
+import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { analyzeCommonJsStaticFixture } from "../../../tests/fixtures/javascriptCommonJsAnalysis.js";
 import { aliasSelectionBudgetSource } from "../../../tests/fixtures/javascriptAliasSelectionBudget.js";
 
@@ -266,7 +266,6 @@ it.each(expressionWrappers)(
       ]),
     ).toEqual([
       ["setting", "candidate"],
-      ["/api/header-shaped", "candidate"],
       ["https://api.example.test/config-shaped", "candidate"],
       ["/api/items", "candidate"],
       ["changed-setting", "candidate"],

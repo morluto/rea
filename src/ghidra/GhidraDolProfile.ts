@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { DolHeader } from "../domain/gamecubeDol.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -30,8 +31,6 @@ export const ghidraDolLanguage = (
   override: GhidraLanguageOverride | undefined,
 ): GhidraLanguageOverride => override ?? GHIDRA_GAMECUBE_DOL_LANGUAGE;
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
-
 /**
  * Versioned map consumed by the Java pre-script. Counts establish completeness;
  * section and BSS-gap rows reproduce the domain owner's parsed load ranges.
@@ -53,7 +52,6 @@ export const ghidraDolSectionFile = (header: DolHeader): string =>
 export const ghidraDolProfileParameters = (
   header: DolHeader,
 ): Readonly<Record<string, JsonValue>> => ({
-  dol_import: "binary-loader-sections-v2",
   dol_sections: header.sections.map((section) => ({
     kind: section.kind,
     index: section.index,

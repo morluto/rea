@@ -11,7 +11,7 @@ import type {
   AnalysisProvider,
   CapabilityDescriptor,
   ProviderIdentity,
-} from "../AnalysisProvider.js";
+} from "../../ports/AnalysisProvider.js";
 import {
   AnalysisProviderRegistry,
   type AnalysisProviderBinding,
@@ -19,6 +19,10 @@ import {
   type AnalysisProviderSelection,
 } from "./AnalysisProviderRegistry.js";
 import { CompositeProvider } from "./CompositeProvider.js";
+import {
+  alternativeProviderFor,
+  type ProviderAlternative,
+} from "../OperationAlternatives.js";
 
 /** Immutable operation routes and binding metadata for one target transition. */
 export interface SessionProviderRoute {
@@ -69,6 +73,15 @@ export class SessionProviderRouter {
   /** Target-free routes and discovery metadata. */
   initialRoute(): SessionProviderRoute {
     return this.route;
+  }
+
+  /** Auxiliary-only router for target-selected operations that do not select a deep provider. */
+  auxiliaryOnly(): SessionProviderRouter {
+    return new SessionProviderRouter(
+      new AnalysisProviderRegistry([]),
+      this.auxiliaryProviders,
+      this.route,
+    );
   }
 
   /** Close provider owners not represented by the currently bound client. */
@@ -160,6 +173,30 @@ export class SessionProviderRouter {
         selectionSource: selected ? binding.selectionSource : null,
       };
     });
+  }
+
+  /**
+   * A configured, available provider other than the selected one that offers
+   * `operation` for the current target, or undefined. Reads the selection's
+   * observed candidates so a refusal names no unverified sibling.
+   */
+  alternativeProviderFor(
+    route: SessionProviderRoute,
+    operation: string,
+  ): ProviderAlternative | undefined {
+    const binding = route.binding;
+    if (binding === null) return undefined;
+    return alternativeProviderFor(
+      operation,
+      (route.selection?.candidates ?? [])
+        .filter((candidate) => candidate.provider.id !== binding.identity.id)
+        .map((candidate) => ({
+          provider: candidate.provider,
+          available: candidate.availability.status === "available",
+          targetSupported: candidate.targetSupport.status === "supported",
+          operations: candidate.capabilities,
+        })),
+    );
   }
 
   /** Produce exact candidate rejections for an intentionally unbound route. */

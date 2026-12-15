@@ -15,7 +15,6 @@ import {
   javaScriptExpressionWrapperTarget,
   readExactJavaScriptLiteral,
   semanticStaticPropertyKey,
-  unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import {
   resolveSemanticBindingState,
@@ -26,12 +25,14 @@ import {
   type LocalCallableResolution,
   parameterBindings,
   resolveLocalCallables,
+  unwrapPureSemanticSequenceExpression,
 } from "./javascriptSemanticCallResolution.js";
 import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import { semanticCallableResultKind } from "./javascriptSemanticCallableResults.js";
 import { assignedSemanticResultBindings } from "./javascriptSemanticDataEffectHelpers.js";
 import { semanticPrimitiveSet } from "./javascriptSemanticPrimitives.js";
+import { isSemanticDirectEvalSite } from "./javascriptSemanticEffectRecord.js";
 
 /** Local call, flow, capture, and unsupported-frontier facts. */
 export interface JavaScriptSemanticCallAnalysis {
@@ -115,14 +116,7 @@ export const collectJavaScriptSemanticCalls = (
       callableStack.exit(node);
     },
   });
-  return {
-    callSites: output.callSites,
-    argumentFlows: output.argumentFlows,
-    callReturnFlows: output.callReturnFlows,
-    callResultFlows: output.callResultFlows,
-    closureCaptures: output.closureCaptures,
-    frontiers: output.frontiers,
-  };
+  return output;
 };
 
 /** TypeScript and grouping wrappers do not consume a call result. */
@@ -246,7 +240,7 @@ const retainedArguments = (
     if (node === null) continue;
     const valueNode =
       t.isExpression(node) && !t.isSpreadElement(node)
-        ? unwrapJavaScriptExpression(node).node
+        ? unwrapPureSemanticSequenceExpression(node, state)
         : null;
     retained.push({
       index,
@@ -275,7 +269,7 @@ const directLiteral = (
     parsed.status === "unknown" &&
     parsed.resourceLimit === "primitive-bytes"
   ) {
-    state.valueResourceLimits.add(parsed.resourceLimit);
+    state.observations.valueResourceLimits.add(parsed.resourceLimit);
     return { literalResourceLimit: parsed.resourceLimit };
   }
   return {};
@@ -454,7 +448,7 @@ const collectDynamicScope = (
 ): void => {
   const reason = t.isWithStatement(node)
     ? "`with` introduces a runtime binding environment; names inside are not statically resolvable."
-    : state.opaqueEffects.sites.has(node)
+    : isSemanticDirectEvalSite(node, state)
       ? "`eval` can change bindings and reachable objects at runtime; its effects are not statically resolvable."
       : null;
   if (reason === null) return;

@@ -39,7 +39,7 @@ const listOf = (pointer: string): string | undefined =>
   /^(?<list>.+\/children)\/[^/]+$/u.exec(pointer)?.groups?.list;
 
 /** The members of a tag, and kind, in a list, in a view. */
-const membersOf = (view: JsonValue | null, { list, tag, kind }: Counted) => {
+const memberCount = (view: JsonValue | null, { list, tag, kind }: Counted) => {
   const items = resolvePointer(view, list, "xml");
   return Array.isArray(items)
     ? items.filter(
@@ -47,8 +47,8 @@ const membersOf = (view: JsonValue | null, { list, tag, kind }: Counted) => {
           isXmlElement(item) &&
           item.name === tag &&
           (kind === undefined || item.attributes[kind.key] === kind.value),
-      )
-    : [];
+      ).length
+    : 0;
 };
 
 /** Whether the members of a tag in a list each hold a different value of a key, as Tiled's objects a free-form `type` (`well`, `door`, `gate`): a label of each, not a kind several share. */
@@ -104,7 +104,7 @@ const matchingOf = ({ tag, kind }: Counted) =>
 const countAt = (
   context: CountContext,
   counted: Counted,
-  end: "baseline" | "final",
+  equals: number,
 ): Suggestion | undefined => {
   const { ends, file } = context;
   if (
@@ -118,11 +118,13 @@ const countAt = (
     file,
     pointer: counted.list,
     matching: matchingOf(counted),
-    equals: membersOf(ends[end], counted).length,
+    equals,
   };
 };
 
 const depth = ({ list }: Counted) => list.split("/").length;
+
+type EditedCount = Counted & { readonly seed: number; readonly end: number };
 
 /**
  * The innermost list holding the edited element that a pointer goes through
@@ -135,7 +137,7 @@ const depth = ({ list }: Counted) => list.split("/").length;
 const editedList = (
   { ends }: CountContext,
   pointer: string,
-): Counted | undefined => {
+): EditedCount | undefined => {
   const steps = listSteps(pointer, true);
   for (const [index, step] of steps.entries()) {
     const { list } = step;
@@ -157,12 +159,10 @@ const editedList = (
       resolvePointer(ends.baseline, at, "xml") ?? null,
     );
     const counted = { list, tag: member.name, ...(kind && { kind }) };
-    if (
-      [ends.baseline, ends.final].every(
-        (view) => membersOf(view, counted).length > 1,
-      )
-    )
-      return counted;
+    const seed = memberCount(ends.baseline, counted);
+    if (seed <= 1) continue;
+    const end = memberCount(ends.final, counted);
+    if (end > 1) return { ...counted, seed, end };
   }
   return undefined;
 };
@@ -203,16 +203,17 @@ export const draftCounts = (
   for (const pointer of change.removed) note(pointer, ends.baseline);
   const checks = [...changed.values()]
     .toSorted((left, right) => depth(left) - depth(right))
-    .filter((counted) => {
-      const [seed, end] = [ends.baseline, ends.final].map(
-        (view) => membersOf(view, counted).length,
-      );
+    .flatMap((counted) => {
+      const seed = memberCount(ends.baseline, counted);
+      const end = memberCount(ends.final, counted);
       // A lone member, as a style an app adds for a run, makes no list.
-      return seed !== end && Math.max(seed ?? 0, end ?? 0) > 1;
+      return seed !== end && Math.max(seed, end) > 1
+        ? (countAt(context, counted, end) ?? [])
+        : [];
     })
-    .flatMap((counted) => countAt(context, counted, "final") ?? [])
+    // generation-cap: suggested count checks
     .slice(0, MAX_COUNTS);
-  const edited = new Map<string, Counted>();
+  const edited = new Map<string, EditedCount>();
   for (const pointer of change.changed) {
     const counted = context.noisy(pointer)
       ? undefined
@@ -229,12 +230,9 @@ export const draftCounts = (
   // A guard holds at both ends: an edit that also added or removed such a member makes none.
   const guards = [...edited.values()]
     .toSorted((left, right) => depth(left) - depth(right))
-    .filter(
-      (counted) =>
-        membersOf(ends.baseline, counted).length ===
-        membersOf(ends.final, counted).length,
-    )
-    .flatMap((counted) => countAt(context, counted, "baseline") ?? [])
+    .filter(({ seed, end }) => seed === end)
+    .flatMap((counted) => countAt(context, counted, counted.seed) ?? [])
+    // generation-cap: suggested count guards
     .slice(0, MAX_COUNT_GUARDS);
   return { checks, guards };
 };

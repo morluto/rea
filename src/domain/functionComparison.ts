@@ -1,3 +1,9 @@
+import {
+  FUNCTION_COMPARISON_PROFILE,
+  FUNCTION_COMPARISON_PROVIDER,
+} from "./comparisonEvidenceIdentity.js";
+import { createEvidence, type Evidence } from "./evidence.js";
+import { unknownTarget } from "./targetIdentity.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import {
@@ -34,8 +40,8 @@ export const compareFunctions = (
   return functionComparisonResultSchema.parse({
     status: overallStatus(dimensions, match.status),
     function_match: match,
-    left_subject_sha256: left.subject.digest.sha256,
-    right_subject_sha256: right.subject.digest.sha256,
+    left_subject_sha256: left.target.sha256,
+    right_subject_sha256: right.target.sha256,
     summary: summarize(dimensions),
     dimensions,
     changes,
@@ -51,4 +57,30 @@ export const compareFunctions = (
       ]),
     ].sort((a, b) => compareUnicodeCodePoints(a, b)),
   });
+};
+
+/** Publish the typed comparison and its ordered source Evidence links together. */
+export const compareFunctionSnapshotsWithEvidence = (
+  left: FunctionSnapshot,
+  right: FunctionSnapshot,
+): { comparison: FunctionComparisonResult; evidence: Evidence } => {
+  const comparison = compareFunctions(left, right);
+  const leftId = left.evidence.evidence_id;
+  const rightId = right.evidence.evidence_id;
+  const evidence = createEvidence(
+    unknownTarget("derived-from-linked-evidence"),
+    FUNCTION_COMPARISON_PROVIDER,
+    {
+      predicateType: "rea.function-comparison",
+      operation: "compare_functions",
+      analysisProfile: FUNCTION_COMPARISON_PROFILE,
+      parameters: { left_evidence_id: leftId, right_evidence_id: rightId },
+      result: comparison,
+      confidence: "derived",
+      authority: "analyst-inference",
+      limitations: comparison.limitations,
+      evidenceLinks: [leftId, rightId],
+    },
+  );
+  return { comparison, evidence };
 };

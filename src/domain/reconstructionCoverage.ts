@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { reconstructionCoverageScope } from "./reconstructionCoverageScope.js";
 import { z } from "zod";
 import { AnalysisInputError } from "./analysisErrorCore.js";
@@ -34,7 +35,7 @@ const stableIdSchema = z
 export const reconstructionBoundaryIdSchema = stableIdSchema.describe(
   "Exact identifier of a boundary declared in the reconstruction coverage.",
 );
-const boundedTextSchema = z.string().trim().min(1);
+const trimmedTextSchema = z.string().trim().min(1);
 
 const authoritySchema = z.enum([
   "observed",
@@ -57,7 +58,7 @@ const surfaceSchema = z.strictObject({
   family: z.string().trim().min(1),
   artifact_id: stableIdSchema,
   occurrence_id: z.string().trim().min(1).nullable(),
-  location: boundedTextSchema,
+  location: trimmedTextSchema,
   authority: authoritySchema,
   dependency_surface_ids: z.array(stableIdSchema),
   evidence_ids: z.array(evidenceIdSchema).min(1),
@@ -65,7 +66,7 @@ const surfaceSchema = z.strictObject({
 
 const implementationOwnerSchema = z.strictObject({
   disposition: z.literal("implemented"),
-  owner_path: boundedTextSchema,
+  owner_path: trimmedTextSchema,
   owner_export: z.string().trim().min(1).nullable(),
   owner_sha256: digestSchema,
   path_state: z.enum(["present", "missing", "unknown"]),
@@ -75,7 +76,7 @@ const implementationOwnerSchema = z.strictObject({
 
 const externalOwnerSchema = z.strictObject({
   disposition: z.enum(["external", "non-goal"]),
-  rationale: boundedTextSchema,
+  rationale: trimmedTextSchema,
 });
 
 const ownerSchema = z.strictObject({
@@ -284,7 +285,7 @@ const closureReasonSchema = z.strictObject({
     "package-proof-unknown",
   ]),
   subject_id: stableIdSchema,
-  detail: boundedTextSchema,
+  detail: trimmedTextSchema,
 });
 
 export const reconstructionClosureResultSchema = z.strictObject({
@@ -300,7 +301,7 @@ export const reconstructionClosureResultSchema = z.strictObject({
     z.strictObject({
       operation: stableIdSchema,
       subject_id: stableIdSchema,
-      rationale: boundedTextSchema,
+      rationale: trimmedTextSchema,
     }),
   ),
   evidence_ids: z.array(evidenceIdSchema),
@@ -423,9 +424,7 @@ const validateCoverageReferences = (
         ["owners", index, "surface_id"],
         `Owner surface is missing: ${owner.surface_id}`,
       );
-    const owners = ownersBySurface.get(owner.surface_id);
-    if (owners === undefined) ownersBySurface.set(owner.surface_id, [owner]);
-    else owners.push(owner);
+    appendToMapList(ownersBySurface, owner.surface_id, owner);
   }
   for (const [index, claim] of workspace.claims.entries()) {
     const missingSurface = claim.surface_ids.findIndex(
@@ -509,38 +508,33 @@ const coverageInputError = (
     [{ path, reason: "invalid_value", message }],
   );
 
+const FAILED_REASON_CODES: ReadonlySet<ClosureReason["code"]> = new Set([
+  "verifier-failed",
+  "active-contradiction",
+  "authority-routing-detected",
+  "owner-path-missing",
+  "owner-undistributed",
+  "package-proof-failed",
+]);
+const UNKNOWN_REASON_CODES: ReadonlySet<ClosureReason["code"]> = new Set([
+  "verifier-result-stale",
+  "verifier-result-incompatible",
+  "verifier-result-ambiguous",
+  "verifier-unknown",
+  "active-unknown",
+  "owner-path-unknown",
+  "owner-distribution-unknown",
+  "authority-routing-unknown",
+  "package-proof-unknown",
+]);
+
 const closureStatus = (
   reasons: readonly ClosureReason[],
 ): ReconstructionClosureResult["status"] => {
   if (reasons.length === 0) return "ready";
-  if (
-    reasons.some(({ code }) =>
-      [
-        "verifier-failed",
-        "active-contradiction",
-        "authority-routing-detected",
-        "owner-path-missing",
-        "owner-undistributed",
-        "package-proof-failed",
-      ].includes(code),
-    )
-  )
+  if (reasons.some(({ code }) => FAILED_REASON_CODES.has(code)))
     return "failed";
-  if (
-    reasons.some(({ code }) =>
-      [
-        "verifier-result-stale",
-        "verifier-result-incompatible",
-        "verifier-result-ambiguous",
-        "verifier-unknown",
-        "active-unknown",
-        "owner-path-unknown",
-        "owner-distribution-unknown",
-        "authority-routing-unknown",
-        "package-proof-unknown",
-      ].includes(code),
-    )
-  )
+  if (reasons.some(({ code }) => UNKNOWN_REASON_CODES.has(code)))
     return "unknown";
   return "partial";
 };

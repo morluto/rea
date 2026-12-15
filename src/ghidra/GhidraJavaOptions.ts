@@ -1,9 +1,12 @@
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
-import { withArtifactRegularFile } from "../artifacts/ArtifactFileOperation.js";
+import {
+  type ArtifactResourceScope,
+  ArtifactReaderFailure,
+  withArtifactRegularFile,
+} from "../resources/index.js";
 import { RegularFileOperationCancelled } from "../filesystem/RegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { writeGhidraRuntimeFile } from "./GhidraRuntimeFile.js";
@@ -116,7 +119,7 @@ const argumentFileTokens = (value: string): readonly string[] => {
 const fileReference = (value: string): boolean =>
   value.startsWith("@") && !value.startsWith("@@");
 /** JDK environment quotes concatenate; protect literal quote characters without shell interpretation. */
-const environmentToken = (value: string): string =>
+export const encodeJvmEnvironmentArgument = (value: string): string =>
   value
     .split("'")
     .map((part) => `'${part}'`)
@@ -147,10 +150,7 @@ const readArgumentFile = (
         throw new GhidraAdmissionError("argument_files_exceed_bound", {
           budget_bytes: OPTIONS_BYTES,
         });
-      const text = new TextDecoder("utf-8", {
-        fatal: true,
-        ignoreBOM: true,
-      }).decode(data);
+      const text = decodeStrictUtf8(data, "preserve");
       const tokens = argumentFileTokens(text);
       if (tokens.some(fileReference))
         throw new GhidraAdmissionError("nested_argument_file");
@@ -257,7 +257,7 @@ export const prepareJdkJavaOptions = async (
       replacement = `@${snapshot.path}`;
       if (snapshot.disablesExpansion) expansionEnabled = false;
     }
-    const encoded = environmentToken(replacement);
+    const encoded = encodeJvmEnvironmentArgument(replacement);
     encodedBytes +=
       Buffer.byteLength(encoded) + (prepared.length === 0 ? 0 : 1);
     if (encodedBytes > OPTIONS_BYTES)

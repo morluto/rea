@@ -1,14 +1,17 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { browserScenarioSchema } from "../../dist/domain/browserScenario.js";
 import { requireMcpToolError } from "./mcp-verifier-results.mjs";
+import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
 const execute = promisify(execFile);
 
@@ -134,9 +137,11 @@ export async function runScenarioCli(scenario) {
     process.execPath,
     [
       "scripts/rea.mjs",
-      "capture-browser-scenario",
-      JSON.stringify(scenario),
-      "--json",
+      ...(await completeEvidenceCliArguments([
+        "capture-browser-scenario",
+        JSON.stringify(scenario),
+        "--json",
+      ])),
     ],
     {
       cwd: process.cwd(),
@@ -167,21 +172,16 @@ export async function verifyScenarioFailureEvidence(executable, origin) {
     cliFailure = JSON.parse(cause.stdout);
   }
   assertFailedNavigation(cliFailure, scenario.start_url.url);
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [fileURLToPath(new URL("../rea.mjs", import.meta.url)), "mcp"],
-    env: process.env,
-    stderr: "pipe",
-  });
-  const client = new Client({
-    name: "browser-scenario-failure-e2e",
-    version: "1",
-  });
+  const transport = browserVerifierMcpTransport(
+    fileURLToPath(new URL("../rea.mjs", import.meta.url)),
+    process.env,
+  );
+  const client = browserVerifierMcpClient("browser-scenario-failure-e2e");
   try {
     await client.connect(transport);
     const result = await client.callTool({
       name: "capture_browser_scenario",
-      arguments: scenario,
+      arguments: { ...scenario, detail: "complete" },
     });
     assert.equal(result.isError, true);
     assertFailedNavigation(requireMcpToolError(result), scenario.start_url.url);

@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { nativeSearchInput } from "./native/nativeSearch.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
+import { reduceProcedureAliases } from "./procedureAliases.js";
 
 /** Parsed `search_procedures`/`search_strings` query shared by providers that match in REA. */
 export const analysisSearchQuerySchema = z.object(nativeSearchInput);
@@ -18,6 +19,7 @@ export const literalSubstringPredicate = (
   pattern: string,
   caseSensitive: boolean,
 ): ((value: string) => boolean) => {
+  if (pattern.length === 0) return () => true;
   if (caseSensitive) return (value) => value.includes(pattern);
   const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
   const regex = new RegExp(escaped, "iu");
@@ -33,6 +35,7 @@ export const analysisSearchPredicate = (
   query: AnalysisSearchQuery,
 ): ((value: string) => boolean) => {
   if (query.mode === "regex") {
+    if (query.pattern.length === 0) return () => true;
     let regex: RegExp;
     try {
       regex = new RegExp(query.pattern, query.case_sensitive ? "u" : "iu");
@@ -43,6 +46,31 @@ export const analysisSearchPredicate = (
   }
   return literalSubstringPredicate(query.pattern, query.case_sensitive);
 };
+
+const collectMatchingAlias = (
+  matched: string[] | undefined,
+  alias: string,
+  matches: (value: string) => boolean,
+): string[] | undefined => {
+  if (!matches(alias)) return matched;
+  if (matched === undefined) return [alias];
+  matched.push(alias);
+  return matched;
+};
+
+/** Distinct matching secondary names in provider order, or undefined when none match. */
+export const matchedProcedureAliases = (
+  primaryName: string,
+  aliases: readonly string[],
+  matches: (value: string) => boolean,
+): string[] | undefined =>
+  reduceProcedureAliases(
+    primaryName,
+    aliases,
+    undefined,
+    matches,
+    collectMatchingAlias,
+  );
 
 /**
  * Match one procedure by its primary name and the secondary names its provider
@@ -55,12 +83,7 @@ export const matchProcedureNames = <Row extends { readonly value: string }>(
   aliases: readonly string[],
   matches: (value: string) => boolean,
 ): (Row & { readonly matched_aliases?: string[] }) | undefined => {
-  const matched =
-    aliases.length === 0
-      ? []
-      : [...new Set(aliases)].filter(
-          (alias) => alias !== row.value && matches(alias),
-        );
-  if (matched.length > 0) return { ...row, matched_aliases: matched };
+  const matched = matchedProcedureAliases(row.value, aliases, matches);
+  if (matched !== undefined) return { ...row, matched_aliases: matched };
   return matches(row.value) ? row : undefined;
 };

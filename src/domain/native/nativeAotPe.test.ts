@@ -10,8 +10,17 @@ import {
 } from "../../../tests/fixtures/nativeaotPe.js";
 const SUMMARY_BUDGET = NATIVE_AOT_MAX_REPORT_BYTES;
 
+const parseFixture = (bytes: Buffer, loadedImageBase?: string) =>
+  parseNativeAotPe(
+    bytes,
+    nativeAotPeDigest(bytes),
+    SUMMARY_BUDGET,
+    loadedImageBase,
+  );
+
 const linkedTableFixture = (shape: "deep" | "wide" | "interfaces") => {
-  const count = shape === "interfaces" ? 4 : 24;
+  // Deep and wide graphs cross the initial 128-row index allocation.
+  const count = shape === "interfaces" ? 4 : 130;
   const bytes = Buffer.alloc(0xa00 + count * 64);
   nativeAotPeFixture().copy(bytes);
   const data = 0x98 + 0xf0 + 40;
@@ -33,8 +42,10 @@ const linkedTableFixture = (shape: "deep" | "wide" | "interfaces") => {
           : 0x140002200n;
     bytes.writeBigUInt64LE(parent, offset + 8);
     if (shape === "interfaces" && index < 2) {
+      bytes.writeUInt16LE(1, offset + 16);
       bytes.writeUInt16LE(1, offset + 18);
-      bytes.writeBigUInt64LE(address(2), offset + 24);
+      bytes.writeBigUInt64LE(0x140001040n, offset + 24);
+      bytes.writeBigUInt64LE(address(2), offset + 32);
     }
   }
   return {
@@ -52,11 +63,7 @@ describe("NativeAOT indexed MethodTable closure", () => {
     (shape) => {
       const { bytes, expected } = linkedTableFixture(shape);
       const before = Buffer.from(bytes);
-      const parsed = parseNativeAotPe(
-        bytes,
-        nativeAotPeDigest(bytes),
-        SUMMARY_BUDGET,
-      );
+      const parsed = parseFixture(bytes);
       expect(parsed.summary.status).toBe("complete");
       expect(parsed.summary.types.map(({ address }) => address)).toEqual([
         "0x140002200",
@@ -64,6 +71,24 @@ describe("NativeAOT indexed MethodTable closure", () => {
         "0x1400022c0",
         ...expected,
       ]);
+      if (shape === "interfaces") {
+        expect(
+          parsed.readTypeDetail("0x140002400", SUMMARY_BUDGET),
+        ).toMatchObject({
+          interfaces: [{ address: "0x140002480", type: null }],
+          virtual_slots: [
+            {
+              slot: 0,
+              slot_address: "0x140002418",
+              target_address: "0x140001040",
+            },
+          ],
+          derived_memory: {
+            size_bytes: 40,
+            sha256: nativeAotPeDigest(bytes.subarray(0xa00, 0xa28)),
+          },
+        });
+      }
       expect(Buffer.compare(bytes, before)).toBe(0);
     },
   );
@@ -71,13 +96,31 @@ describe("NativeAOT indexed MethodTable closure", () => {
   it("keeps duplicate System.Object roots unresolved", () => {
     const { bytes } = linkedTableFixture("wide");
     bytes.copy(bytes, 0xa00, 0x800, 0x830);
-    const parsed = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      SUMMARY_BUDGET,
-    );
+    const parsed = parseFixture(bytes);
     expect(parsed.summary.method_tables).toBe(0);
     expect(parsed.summary.reason).toEqual({ code: "no_system_object_root" });
+  });
+});
+
+describe("NativeAOT RTR directory regions", () => {
+  it("reads neither of two FROZEN_OBJECT_REGION sections and reports partial", () => {
+    const bytes = nativeAotPeFixture();
+    const header = 0x600;
+    // Declare a third RTR row repeating the frozen region row.
+    bytes.writeUInt16LE(3, header + 12);
+    bytes.copy(bytes, header + 64, header + 40, header + 64);
+    const parsed = parseFixture(bytes);
+    expect(parsed.summary).toMatchObject({
+      status: "partial",
+      reason: { code: "ambiguous_frozen_object_region" },
+      truncated: false,
+      method_tables: 3,
+      frozen_strings: [],
+      coverage: { frozen_string_candidates: 0 },
+    });
+    expect(parsed.summary.limitations).toContain(
+      "The RTR directory declares 2 FROZEN_OBJECT_REGION sections, so none was read.",
+    );
   });
 });
 
@@ -85,12 +128,7 @@ describe("read-only NativeAOT PE parser", () => {
   it("recovers a bounded RTR9.1 type graph and frozen literal from captured bytes", () => {
     const bytes = nativeAotPeFixture();
     const before = Buffer.from(bytes);
-    const parsed = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      SUMMARY_BUDGET,
-      "0x140000000",
-    );
+    const parsed = parseFixture(bytes, "0x140000000");
     expect(Buffer.compare(bytes, before)).toBe(0);
     expect(parsed.summary).toMatchObject({
       format: "dotnet-nativeaot",
@@ -136,11 +174,7 @@ describe("read-only NativeAOT PE parser", () => {
 
   it("reports a detected but unsupported RTR version as partial without guessed types", () => {
     const bytes = nativeAotPeFixture(10, 0);
-    const parsed = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      SUMMARY_BUDGET,
-    );
+    const parsed = parseFixture(bytes);
     expect(parsed.summary).toMatchObject({
       status: "partial",
       format_major: 10,
@@ -155,11 +189,7 @@ describe("read-only NativeAOT PE parser", () => {
     const sectionTable = 0x98 + 0xf0;
     const dataSection = sectionTable + 40;
     bytes.writeUInt32LE(0x20, dataSection + 8);
-    const parsed = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      SUMMARY_BUDGET,
-    );
+    const parsed = parseFixture(bytes);
     expect(parsed.summary).toMatchObject({
       status: "not_applicable",
       reason: { code: "no_rtr_directory" },
@@ -171,11 +201,7 @@ describe("read-only NativeAOT PE parser", () => {
     const bytes = nativeAotPeFixture();
     const sectionTable = 0x98 + 0xf0;
     bytes.writeUInt32LE(0, sectionTable + 40 + 8);
-    const parsed = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      SUMMARY_BUDGET,
-    );
+    const parsed = parseFixture(bytes);
     expect(parsed.summary).toMatchObject({
       status: "complete",
       method_tables: 3,
@@ -190,12 +216,7 @@ describe("read-only NativeAOT PE parser", () => {
     const slotOffset = 0x600 + (0x2280 - 0x2000) + 24;
     // RVA 0x1200 is executable-section zero fill: virtual size 0x300, raw size 0x200.
     bytes.writeBigUInt64LE(0x140001200n, slotOffset);
-    const parsed = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      SUMMARY_BUDGET,
-      "0x140000000",
-    );
+    const parsed = parseFixture(bytes, "0x140000000");
     expect(parsed.summary).toMatchObject({
       status: "complete",
       method_tables: 3,
@@ -207,25 +228,16 @@ describe("read-only NativeAOT PE parser", () => {
 
   it("does not claim an image mapping when Ghidra rebased the image", () => {
     const bytes = nativeAotPeFixture();
-    expect(
-      parseNativeAotPe(
-        bytes,
-        nativeAotPeDigest(bytes),
-        SUMMARY_BUDGET,
-        "0x180000000",
-      ).summary.reason,
-    ).toEqual({ code: "rebased_image" });
+    expect(parseFixture(bytes, "0x180000000").summary.reason).toEqual({
+      code: "rebased_image",
+    });
   });
 
   it("reports an unsupported hydration opcode as partial without mutating the snapshot", () => {
     const bytes = nativeAotPeFixture();
     bytes.writeUInt8(6, 0x704);
     const before = Buffer.from(bytes);
-    const parsed = parseNativeAotPe(
-      bytes,
-      nativeAotPeDigest(bytes),
-      SUMMARY_BUDGET,
-    );
+    const parsed = parseFixture(bytes);
     expect(Buffer.compare(bytes, before)).toBe(0);
     expect(parsed.summary).toMatchObject({
       status: "partial",
@@ -251,10 +263,10 @@ describe("NativeAOT PE signature admission", () => {
       const offset = signature === "MZ" ? 0 : bytes.readUInt32LE(0x3c);
       for (const position of [offset, offset + 1])
         bytes.writeUInt8(bytes.readUInt8(position) | 0x80, position);
-      expect(
-        parseNativeAotPe(bytes, nativeAotPeDigest(bytes), SUMMARY_BUDGET)
-          .summary,
-      ).toMatchObject({ status: "not_applicable", reason });
+      expect(parseFixture(bytes).summary).toMatchObject({
+        status: "not_applicable",
+        reason,
+      });
     },
   );
 });
