@@ -1098,6 +1098,7 @@
 * **capabilities:** share configured provider availability ([#15555](https://github.com/morluto/rea/issues/15555)) ([11cbd62](https://github.com/morluto/rea/commit/11cbd62d11c95ee7285f3b5e26fef6eb34b3c157))
 * **capabilities:** share single-operation declarations ([#17222](https://github.com/morluto/rea/issues/17222)) ([cd867bd](https://github.com/morluto/rea/commit/cd867bd4117747ca3cf59be5bc38780bc2ef2e4e))
 * **capture:** reuse JSON slice detachment ([#17335](https://github.com/morluto/rea/issues/17335)) ([e545408](https://github.com/morluto/rea/commit/e545408b84f4833aff09c98970aba355e979a4e7))
+* **captures:** admit the TShark limiter through the shared Linux limiter admission ([#10325](https://github.com/morluto/rea/issues/10325)) ([4e6365e](https://github.com/morluto/rea/commit/4e6365ecaa44c2c71f25e340fac052cf02b07847))
 * **capture:** share JSON delimiter handling ([#15517](https://github.com/morluto/rea/issues/15517)) ([2426bb6](https://github.com/morluto/rea/commit/2426bb6383fa897c9983f96619c27b0e5d0960ef))
 * **capture:** share JSON digit scanning ([#16129](https://github.com/morluto/rea/issues/16129)) ([73db34b](https://github.com/morluto/rea/commit/73db34bf42d983123e174a38e079f26a7d2aab08))
 * **capture:** share JSON value dispatch ([#15539](https://github.com/morluto/rea/issues/15539)) ([91a6856](https://github.com/morluto/rea/commit/91a6856c0781b92a5d50f22d81e98b919cefe2d5))
