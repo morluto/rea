@@ -56,9 +56,56 @@ it("refuses a worker that emits facts before its ready frame and stops it", asyn
     expect(await processHasStopped(pid)).toBe(true);
 });
 
-it.each([
-  ["startup", "setInterval(() => {}, 1000);"],
-  [
+const expectWorkerTimeout = async (
+  phase: "startup" | "parse",
+  script: string,
+): Promise<void> => {
+  const fixture = standInWorker(script);
+  const timeoutMs = 500;
+  const worker = new JavaScriptAnalysisWorker(
+    { heapMb: 128, timeoutMs },
+    fixture.launcher,
+  );
+  onTestFinished(() => worker.close());
+
+  // Hold the deadline clock until the worker is running or REA observes its
+  // parse phase. A slow process launch must not decide what this test covers.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const announced = phaseArrival();
+  const analysis = worker.analyze(file, budget, undefined, async (observed) => {
+    expect(observed).toBe(phase);
+    announced.arrive();
+  });
+  const reached = phase === "startup" ? fixture.spawned : announced;
+  await reached.reached(analysis, phase);
+  vi.advanceTimersByTime(timeoutMs);
+  vi.useRealTimers();
+
+  const refused = await analysis;
+  if (refused.ok) throw new Error("Expected a source deadline");
+  const primary = primaryAnalysisError(refused.error.error);
+  expect(primary).toBeInstanceOf(AnalysisTimeoutError);
+  expect(projectAnalysisError(primary)).toMatchObject({
+    code: "provider_timeout",
+    message: expect.stringContaining(`The last observed phase was ${phase}.`),
+    details: { diagnostics: { phase } },
+  });
+  expect(refused.error.error.cleanupIncomplete).toBe(false);
+  // The refusal itself stops the child; close() is only teardown.
+  expect(fixture.pids).toHaveLength(1);
+  expect(fixture.pids.length).toBeGreaterThan(0);
+  for (const pid of fixture.pids)
+    expect(await processHasStopped(pid)).toBe(true);
+};
+
+it("times out a worker whose ready frame never arrives and stops it", () =>
+  expectWorkerTimeout("startup", "setInterval(() => {}, 1000);"));
+
+it("reports the parse phase and stops the worker on timeout", () =>
+  expectWorkerTimeout(
     "parse",
     String.raw`
       const { createInterface } = require("node:readline");
@@ -68,57 +115,8 @@ it.each([
         const { id } = JSON.parse(line);
         send({ kind: "phase", id, phase: "parse" });
       });
-    `,
-  ],
-] as const)(
-  "reports the last observed %s phase and stops the worker when its deadline expires",
-  async (phase, script) => {
-    const fixture = standInWorker(script);
-    const timeoutMs = 500;
-    const worker = new JavaScriptAnalysisWorker(
-      { heapMb: 128, timeoutMs },
-      fixture.launcher,
-    );
-    onTestFinished(() => worker.close());
-
-    // Hold the deadline clock until the worker is running or REA observes its
-    // parse phase. A slow process launch must not decide what this test covers.
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
-    onTestFinished(() => {
-      vi.useRealTimers();
-    });
-    const announced = phaseArrival();
-    const analysis = worker.analyze(
-      file,
-      budget,
-      undefined,
-      async (observed) => {
-        expect(observed).toBe(phase);
-        announced.arrive();
-      },
-    );
-    const reached = phase === "startup" ? fixture.spawned : announced;
-    await reached.reached(analysis, phase);
-    vi.advanceTimersByTime(timeoutMs);
-    vi.useRealTimers();
-
-    const refused = await analysis;
-    if (refused.ok) throw new Error("Expected a source deadline");
-    const primary = primaryAnalysisError(refused.error.error);
-    expect(primary).toBeInstanceOf(AnalysisTimeoutError);
-    expect(projectAnalysisError(primary)).toMatchObject({
-      code: "provider_timeout",
-      message: expect.stringContaining(`The last observed phase was ${phase}.`),
-      details: { diagnostics: { phase } },
-    });
-    expect(refused.error.error.cleanupIncomplete).toBe(false);
-    // The refusal itself stops the child; close() is only teardown.
-    expect(fixture.pids).toHaveLength(1);
-    expect(fixture.pids.length).toBeGreaterThan(0);
-    for (const pid of fixture.pids)
-      expect(await processHasStopped(pid)).toBe(true);
-  },
-);
+  `,
+  ));
 
 it("wakes a silent worker on an owned memory refusal before the deadline", async () => {
   const fixture = standInWorker("setInterval(() => {}, 1000);");
