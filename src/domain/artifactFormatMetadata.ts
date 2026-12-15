@@ -1,9 +1,27 @@
 import { z } from "zod";
 import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
 import {
+  dotnetAssemblyMetadataSchema,
+  dotnetAssemblyResourceMetadataSchema,
+} from "./formatMetadata/dotnetAssemblyMetadata.js";
+import {
+  dotnetResourcesEntryMetadataSchema,
+  dotnetResourcesMetadataSchema,
+} from "./formatMetadata/dotnetResourcesMetadata.js";
+import {
   androidSuperImageMetadataSchema,
   androidSuperPartitionMetadataSchema,
 } from "./formatMetadata/androidSuperImageMetadata.js";
+import {
+  gameBoyRomEntryMetadataSchema,
+  gameBoyRomMetadataSchema,
+  gbaRomEntryMetadataSchema,
+  gbaRomMetadataSchema,
+} from "./formatMetadata/handheldRomMetadata.js";
+import {
+  psxExeEntryMetadataSchema,
+  psxExeMetadataSchema,
+} from "./formatMetadata/psxExeMetadata.js";
 import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
@@ -28,6 +46,8 @@ import {
   tarEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
+  amigaHunkMetadataSchema,
+  amigaHunkEntryMetadataSchema,
   megaDriveRomMetadataSchema,
   megaDriveRomEntryMetadataSchema,
   n64RomEntryMetadataSchema,
@@ -39,6 +59,7 @@ import {
   dfuSeElementMetadataSchema,
   dfuSeMetadataSchema,
   espFlashImageMetadataSchema,
+  esp8266ImageMetadataSchema,
   espFlashPartitionMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
@@ -56,6 +77,8 @@ import {
   uf2RegionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  romfsMetadataSchema,
+  romfsEntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
@@ -99,6 +122,10 @@ import {
   mqlProgramEntryMetadataSchema,
   mqlProgramMetadataSchema,
 } from "./formatMetadata/mqlProgramMetadata.js";
+import {
+  luaBytecodeEntryMetadataSchema,
+  luaBytecodeMetadataSchema,
+} from "./luaBytecode.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -112,8 +139,14 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   tarEntryMetadataSchema,
   arMetadataSchema,
   arEntryMetadataSchema,
+  dotnetResourcesMetadataSchema,
+  dotnetResourcesEntryMetadataSchema,
+  dotnetAssemblyMetadataSchema,
+  dotnetAssemblyResourceMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
+  amigaHunkMetadataSchema,
+  amigaHunkEntryMetadataSchema,
   pyInstallerMetadataSchema,
   pyInstallerEntryMetadataSchema,
   dotnetBundleEntryMetadataSchema,
@@ -136,6 +169,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   androidSuperPartitionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  romfsMetadataSchema,
+  romfsEntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -162,6 +197,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
   qualcommMbnMetadataSchema,
+  esp8266ImageMetadataSchema,
   androidBootImageMetadataSchema,
   androidBootImageEntryMetadataSchema,
   androidDtboMetadataSchema,
@@ -183,10 +219,18 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   mediaAssetRegionMetadataSchema,
   ndsMetadataSchema,
   ndsEntryMetadataSchema,
+  luaBytecodeMetadataSchema,
+  luaBytecodeEntryMetadataSchema,
   megaDriveRomMetadataSchema,
   megaDriveRomEntryMetadataSchema,
+  gameBoyRomMetadataSchema,
+  gameBoyRomEntryMetadataSchema,
+  gbaRomMetadataSchema,
+  gbaRomEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
+  psxExeMetadataSchema,
+  psxExeEntryMetadataSchema,
 ]);
 export type ArtifactFormatMetadata = z.infer<
   typeof artifactFormatMetadataSchema
@@ -196,6 +240,15 @@ type FormatMetadataByKind = {
   readonly [Metadata in ArtifactFormatMetadata as Metadata["kind"]]: Metadata;
 };
 type FormatMetadataKind = keyof FormatMetadataByKind;
+
+/** Project required declaration fields in their declared comparison order. */
+const declaredFields = <Key extends string>(...keys: readonly Key[]) => ({
+  declaration: (metadata: Readonly<Record<Key, unknown>>) => {
+    const facts: Record<string, unknown> = {};
+    for (const key of keys) facts[key] = metadata[key];
+    return facts;
+  },
+});
 
 /**
  * What each kind declares beyond its own bytes, which artifact comparison
@@ -225,12 +278,7 @@ const declarationsByKind: {
   unityfs:
     "Its fields come from the bundle's own bytes, which content comparison covers.",
   /** What the directory declares for a member: its source path and raw node flags. Index and offset are layout. */
-  "unityfs-entry": {
-    declaration: (metadata) => ({
-      source_path: metadata.source_path,
-      flags: metadata.flags,
-    }),
-  },
+  "unityfs-entry": declaredFields("source_path", "flags"),
   wxapkg:
     "Its fields come from the package's own bytes, which content comparison covers.",
   "wxapkg-entry":
@@ -252,30 +300,34 @@ const declarationsByKind: {
         : {}),
     }),
   },
+  "dotnet-resources":
+    "The headers, type table and hash checks come from the resource set's own bytes, which content comparison covers.",
+  /** Value identity that member bytes alone do not carry. */
+  "dotnet-resources-entry": declaredFields(
+    "value_kind",
+    "type_code",
+    "user_type_name",
+  ),
+  "dotnet-assembly":
+    "The resource rows and directory come from the assembly's own bytes, which content comparison covers.",
+  /** What the manifest declares beyond the bytes: its visibility flags. The offset is layout. */
+  "dotnet-assembly-resource": declaredFields("flags"),
   tar: "Its fields come from the archive's own bytes, which content comparison covers.",
   /**
    * What a header declares about a member beyond its bytes: its type, its
    * permission bits and its link target. Offsets are layout; owners and
    * times vary between otherwise equal builds.
    */
-  "tar-entry": {
-    declaration: (metadata) => ({
-      typeflag: metadata.typeflag,
-      mode: metadata.mode,
-      link_name: metadata.link_name,
-    }),
-  },
+  "tar-entry": declaredFields("typeflag", "mode", "link_name"),
   pyinstaller:
     "Its fields come from the archive's own bytes, which content comparison covers.",
   /** Declaration identity that is stable across archive layout changes. */
-  "pyinstaller-entry": {
-    declaration: (metadata) => ({
-      container: metadata.container,
-      container_name: metadata.container_name,
-      source_name: metadata.source_name,
-      type_code: metadata.type_code,
-    }),
-  },
+  "pyinstaller-entry": declaredFields(
+    "container",
+    "container_name",
+    "source_name",
+    "type_code",
+  ),
   "dotnet-bundle-entry":
     "Its fields come from the host's bundle manifest, whose bytes the host's content comparison covers.",
   "bun-standalone":
@@ -289,12 +341,7 @@ const declarationsByKind: {
   "node-sea":
     "Its fields come from the carrier's own bytes, which content comparison covers.",
   /** Runtime member identity, independent of blob layout and directory order. */
-  "node-sea-entry": {
-    declaration: (metadata) => ({
-      role: metadata.role,
-      source_path: metadata.source_path,
-    }),
-  },
+  "node-sea-entry": declaredFields("role", "source_path"),
   "hex-records":
     "Its fields come from the file's own records, which content comparison covers.",
   "hex-record-region":
@@ -341,34 +388,61 @@ const declarationsByKind: {
     "Partition and extent declarations come from the checksummed metadata. Partition payloads have no independent content comparison.",
   "ubi-image":
     "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
+  romfs:
+    "Its superblock facts and walk counts come from the filesystem image's own bytes, which content comparison covers.",
+  /**
+   * What a romfs entry header declares beyond its bytes: its type, executable
+   * bit, and for a hard link the logical path of its target. Header offsets are
+   * layout, so a hard link compares by target path, and an unresolved target
+   * stays unknown. The stored name compares exactly, since the logical path
+   * normalizes it to NFC or replaces an unsafe name. A name stored as
+   * non-UTF-8 bytes also compares by those bytes, so its Latin-1 spelling never
+   * equals the same characters stored as UTF-8.
+   */
+  "romfs-entry": {
+    declaration: (metadata) =>
+      metadata.entry_type === "hardlink"
+        ? {
+            entry_type: metadata.entry_type,
+            executable: metadata.executable,
+            source_name: metadata.source_name,
+            source_name_bytes_hex: metadata.source_name_bytes_hex ?? null,
+            hardlink_target: metadata.hardlink_target ?? null,
+          }
+        : {
+            entry_type: metadata.entry_type,
+            executable: metadata.executable,
+            source_name: metadata.source_name,
+            source_name_bytes_hex: metadata.source_name_bytes_hex ?? null,
+          },
+    unreadable: (metadata) =>
+      metadata.entry_type === "hardlink" && metadata.hardlink_target == null
+        ? ["hardlink_target"]
+        : [],
+  },
   /**
    * How the volume table declares a volume, independent of PEB placement.
    * The volume ID is a lookup identity, so renumbering is a change.
    */
-  "ubi-volume": {
-    declaration: (metadata) => ({
-      id: metadata.id,
-      name: metadata.name,
-      name_bytes_hex: metadata.name_bytes_hex,
-      type: metadata.type,
-      reserved_pebs: metadata.reserved_pebs,
-      alignment: metadata.alignment,
-      update_marker: metadata.update_marker,
-      flags: metadata.flags,
-    }),
-  },
+  "ubi-volume": declaredFields(
+    "id",
+    "name",
+    "name_bytes_hex",
+    "type",
+    "reserved_pebs",
+    "alignment",
+    "update_marker",
+    "flags",
+  ),
   "esp-image":
+    "Its fields come from the image's own bytes, which content comparison covers.",
+  "esp8266-image":
     "Its fields come from the image's own bytes, which content comparison covers.",
   /**
    * What a segment header declares: where its bytes load and how many there
    * are. Header offsets are layout, and the classification is derived.
    */
-  "esp-image-segment": {
-    declaration: (metadata) => ({
-      load_addr: metadata.load_addr,
-      data_len: metadata.data_len,
-    }),
-  },
+  "esp-image-segment": declaredFields("load_addr", "data_len"),
   "esp-image-signature-block":
     "Its fields come from the block's own bytes, which content comparison covers, and image_digest_matches follows the image's content.",
   uf2: "Its counts come from the file's own blocks, which content comparison covers, and family_name_registry names REA's label registry.",
@@ -385,34 +459,38 @@ const declarationsByKind: {
   dfuse:
     "Its fields come from the file's own prefix, target headers and suffix, which content comparison covers.",
   /** The device memory an element targets, which its path and bytes do not show. */
-  "dfuse-element": {
-    declaration: (metadata) => ({
-      alternate_setting: metadata.alternate_setting,
-      target_name: metadata.target_name,
-    }),
-  },
+  "dfuse-element": declaredFields("alternate_setting", "target_name"),
   bflt: "Its fields come from the file's own 64-byte header and relocation table, which content comparison covers.",
   "bflt-segment":
     "Its segment name is in its path and its offset and length are layout; content comparison covers its bytes.",
+  "amiga-hunk":
+    "Its fields come from the file's own hunk header and blocks, which content comparison covers.",
+  /**
+   * Memory, extended memory flags and the allocated size are header facts. The hunk index and role
+   * are the entry path, and content comparison covers the stored bytes.
+   */
+  "amiga-hunk-entry": declaredFields(
+    "memory",
+    "extended_flags",
+    "declared_bytes",
+  ),
   "esp-flash-image":
     "Its fields come from the dump's bytes and from the caller's flash_offset and partition_table_offset, which are target identity; each partition's range, compared by content, reflects them.",
   /**
    * What a partition entry declares; its index is layout, and the written
    * fields are observed from its bytes, which content comparison covers.
    */
-  "esp-flash-partition": {
-    declaration: (metadata) => ({
-      label: metadata.label,
-      label_hex: metadata.label_hex,
-      type: metadata.type,
-      subtype: metadata.subtype,
-      flash_address: metadata.flash_address,
-      size: metadata.size,
-      encrypted: metadata.encrypted,
-      readonly: metadata.readonly,
-      unknown_flags: metadata.unknown_flags,
-    }),
-  },
+  "esp-flash-partition": declaredFields(
+    "label",
+    "label_hex",
+    "type",
+    "subtype",
+    "flash_address",
+    "size",
+    "encrypted",
+    "readonly",
+    "unknown_flags",
+  ),
   dds: "Its header facts come from the texture's own bytes, which content comparison covers.",
   glb: "Its header, chunk and JSON facts come from the model's own bytes, which content comparison covers.",
   ktx: "Its header facts come from the texture's own bytes, which content comparison covers.",
@@ -430,10 +508,30 @@ const declarationsByKind: {
   "media-asset-region":
     "role and index restate the region's path; its stored bytes are compared by content.",
   nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
+  "lua-bytecode":
+    "Its header facts come from the chunk's own bytes, which content comparison covers.",
+  /** What the prototype declares beyond its instruction bytes. The code range is layout. */
+  "lua-bytecode-entry": declaredFields(
+    "source",
+    "linedefined",
+    "lastlinedefined",
+    "parameters",
+    "is_vararg",
+    "max_stack",
+    "instructions",
+    "constants",
+    "upvalues",
+    "children",
+    "line_info",
+  ),
   "n64-rom":
     "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
   "n64-rom-entry":
     "role repeats the member path. source_order and decoded name the dump order; the served bytes are compared by content.",
+  "psx-exe":
+    "Its header facts come from the executable's own bytes, which content comparison covers.",
+  "psx-exe-entry":
+    "role repeats the member path and load_address is in the header bytes; content comparison covers its bytes.",
   /**
    * CPU load and entry addresses and overlay RAM and initialization facts.
    * The role restates the path, and the file and overlay IDs describe layout.
@@ -461,14 +559,20 @@ const declarationsByKind: {
                   },
           },
   },
+  "game-boy-rom":
+    "Its header and checksum facts come from the ROM's own bytes, which content comparison covers.",
+  "game-boy-rom-entry":
+    "Its role is in its path; content comparison covers its bytes.",
+  "gba-rom":
+    "Its header and checksum facts come from the ROM's own bytes, which content comparison covers.",
+  "gba-rom-entry":
+    "Its role is in its path; content comparison covers its bytes.",
   "mega-drive-rom":
     "Its header and vector facts come from the ROM's own bytes, which content comparison covers.",
   "mega-drive-rom-entry":
     "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
   swf: "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
-  "swf-binary-data": {
-    declaration: (metadata) => ({ symbol_names: metadata.symbol_names }),
-  },
+  "swf-binary-data": declaredFields("symbol_names"),
   fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
   mcuboot:
     "Its header and TLV facts come from the image's own bytes, which content comparison covers.",
@@ -501,17 +605,17 @@ const declarationsByKind: {
    * placement: the image's name, index and data position are layout.
    */
   "fit-image": {
-    declaration: (metadata) => ({
-      type: metadata.type,
-      arch: metadata.arch,
-      os: metadata.os,
-      compression: metadata.compression,
-      load: metadata.load,
-      entry: metadata.entry,
-      image_data: metadata.image_data,
-      cipher_present: metadata.cipher_present,
-      cipher_algo: metadata.cipher_algo,
-    }),
+    ...declaredFields(
+      "type",
+      "arch",
+      "os",
+      "compression",
+      "load",
+      "entry",
+      "image_data",
+      "cipher_present",
+      "cipher_algo",
+    ),
     unreadable: (metadata) => metadata.unreadable_fields,
   },
 };

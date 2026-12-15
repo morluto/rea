@@ -1,3 +1,5 @@
+import { addAbortListener } from "node:events";
+
 /**
  * Read-ahead outlives the request that queued it. The signal on that request
  * still owns the workers after the reply, including while the caller commits
@@ -10,7 +12,7 @@ export class GhidraReadAheadCancellation {
   /** `null` is a window admitted with no signal. `undefined` means none yet. */
   #owner: AbortSignal | null | undefined;
   #signal: AbortSignal | undefined;
-  #onAbort: (() => void) | undefined;
+  #listener: Disposable | undefined;
   #sendingGeneration: number | undefined;
 
   constructor(
@@ -43,20 +45,18 @@ export class GhidraReadAheadCancellation {
    */
   watch(signal: AbortSignal | undefined): void {
     if (signal === undefined || this.#owner !== signal) return;
-    if (signal === this.#signal && this.#onAbort !== undefined) {
-      if (signal.aborted) this.#onAbort();
-      return;
-    }
+    if (signal === this.#signal) return;
     this.#drop();
     const generation = this.#generation;
-    const onAbort = (): void => {
+    if (signal.aborted) {
+      this.#send(generation);
+      return;
+    }
+    this.#signal = signal;
+    this.#listener = addAbortListener(signal, () => {
       this.#drop();
       this.#send(generation);
-    };
-    this.#signal = signal;
-    this.#onAbort = onAbort;
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) onAbort();
+    });
   }
 
   /** The session can no longer accept a bridge request. */
@@ -66,10 +66,9 @@ export class GhidraReadAheadCancellation {
   }
 
   #drop(): void {
-    if (this.#signal !== undefined && this.#onAbort !== undefined)
-      this.#signal.removeEventListener("abort", this.#onAbort);
+    this.#listener?.[Symbol.dispose]();
+    this.#listener = undefined;
     this.#signal = undefined;
-    this.#onAbort = undefined;
   }
 
   #send(generation: number): void {

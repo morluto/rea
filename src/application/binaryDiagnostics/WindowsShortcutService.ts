@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { WindowsShortcutPort } from "../../ports/binaryDiagnostics/WindowsShortcutPort.js";
@@ -11,23 +12,17 @@ import {
 } from "../../domain/native/windowsShortcut.js";
 import type { Result } from "../../domain/result.js";
 import { observedFileEvidence } from "../observedFileEvidence.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_windows_shortcut";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class WindowsShortcutService {
-  constructor(readonly provider: WindowsShortcutPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class WindowsShortcutService extends BinaryDiagnosticService<WindowsShortcutPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectWindowsShortcutInputSchema,
@@ -35,10 +30,7 @@ export class WindowsShortcutService {
         provider: this.provider,
         invalidOutputMessage:
           "Windows shortcut provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(
             value,

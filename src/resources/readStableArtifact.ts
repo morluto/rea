@@ -170,20 +170,23 @@ export interface StableArtifactStream {
   readonly prefix: Buffer;
 }
 
-/** Options for one streamed stable read. */
-export interface StableArtifactStreamOptions {
+interface StableArtifactChunkOptions {
   /** Bytes to retain from the start of the file, given its admitted size. */
   readonly retainBytes: (size: number) => number;
-  /**
-   * Observe every physical chunk in file order. The buffer may be reused after
-   * the callback settles, so callers must consume or copy it before resolving.
-   */
-  readonly onChunk: (chunk: Buffer) => void | Promise<void>;
   /** Maximum read chunk size in bytes; defaults to 65536. */
   readonly chunkBytes?: number | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly fileSystem?: StableArtifactFileSystem;
   readonly resourceScope?: ArtifactResourceScope | undefined;
+}
+
+/** Options for one streamed stable read. */
+export interface StableArtifactStreamOptions extends StableArtifactChunkOptions {
+  /**
+   * Observe every physical chunk in file order. The buffer may be reused after
+   * the callback settles, so callers must consume or copy it before resolving.
+   */
+  readonly onChunk: (chunk: Buffer) => void | Promise<void>;
 }
 
 /**
@@ -241,14 +244,9 @@ export const readAdmittedRange = async (
 };
 
 /** Options for {@link withStableArtifactHandle}. */
-export interface StableArtifactHandleOptions<Value = unknown> {
-  /** Bytes to retain from the start of the file, given its admitted size. */
-  readonly retainBytes: (size: number) => number;
-  /** Maximum streaming hash chunk size in bytes; defaults to 65536. */
-  readonly chunkBytes?: number | undefined;
-  readonly signal?: AbortSignal | undefined;
-  readonly fileSystem?: StableArtifactFileSystem;
-  readonly resourceScope?: ArtifactResourceScope | undefined;
+export interface StableArtifactHandleOptions<
+  Value = unknown,
+> extends StableArtifactChunkOptions {
   /** Called once whole-file hashing and stability verification complete, before `useFile`. */
   readonly onIdentity?: (identity: {
     readonly sha256: string;

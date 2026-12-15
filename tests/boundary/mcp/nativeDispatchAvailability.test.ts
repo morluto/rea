@@ -25,7 +25,6 @@ import {
 } from "../../../src/domain/native/objcSwiftMetadata.js";
 import { err, ok } from "../../../src/domain/result.js";
 import type { ProviderRejectionCode } from "../../../src/domain/providerSelection.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { silentLogger } from "../../../src/logger.js";
 import { NativeMacOSProvider } from "../../../src/native/NativeMacOSProvider.js";
@@ -33,7 +32,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createSessionMcpHarness } from "./sessionMcpHarness.js";
+import { createSessionMcpHarness, readInventory } from "./sessionMcpHarness.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
@@ -259,13 +258,6 @@ describe("native dispatch availability at the public MCP boundary", () => {
     expect(calls).toEqual([]);
   });
 });
-
-const readInventory = async (mcp: Client) => {
-  const result = await mcp.callTool({ name: "binary_session", arguments: {} });
-  return toolContract("binary_session").outputSchema.parse(
-    result.structuredContent,
-  );
-};
 
 /**
  * Compose dispatch inspection with the real native reader and provider

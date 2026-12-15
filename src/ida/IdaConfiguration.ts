@@ -1,4 +1,5 @@
 import { WindowsChangeTimeConfigurationError } from "../config/windowsChangeTimeSettle.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
@@ -196,15 +197,7 @@ export const readIdaConfiguration = (
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           retainFailedClose: (owner) => {
             closeLease = AnalysisCleanupLease.forCloseOwner(owner, path);
-            options.resourceScope.retain(
-              {
-                close: () => closeLease!.release(),
-                get cleanupResources() {
-                  return closeLease!.cleanupResources;
-                },
-              },
-              path,
-            );
+            options.resourceScope.retain(closeLease.asCloseOwner(), path);
           },
         },
         async ({ handle, initial: metadata }) => {
@@ -417,3 +410,9 @@ export const idaConfigurationError = (
     ...(cause === undefined ? {} : { cause }),
     settings: [{ setting: "REA_IDA_MCP_CONFIG", constraint }],
   });
+
+/** Remediation when no IDA registration is selected: what IDA is, then how. */
+export const IDA_NOT_CONFIGURED_REMEDIATION = toolSetupRemediation(
+  "ida",
+  "Set REA_IDA_MCP_CONFIG to your upstream IDA MCP registration JSON; see docs/providers/ida-provider.md.",
+);

@@ -9,6 +9,10 @@ import {
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { rmSync, writeSync } from "node:fs";
+import {
+  findPackagedDarwinHelper,
+  PackagedDarwinHelperError,
+} from "./packagedDarwinHelper.js";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,6 +124,10 @@ const identityResponseSchema = z.strictObject({
     ]),
   ),
 });
+
+const packagedHelperPath = fileURLToPath(
+  new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
+);
 
 const sourceFiles = [
   fileURLToPath(
@@ -594,12 +602,27 @@ export const createDarwinProcessRunTokenReader = (
       throw primary.withCleanupFailure(cleanup, target);
     }
   };
+  const assertCompilationActive = (signal: AbortSignal): void => {
+    if (signal.aborted || closed)
+      throw new ProcessOwnershipInspectionCancelled(signal.reason);
+  };
+
   const runCompilation = async (
     operation: ProcessReaderCompilation,
   ): Promise<string> => {
     const signal = operation.controller.signal;
     let operationRoot: ProcessReaderRoot | undefined;
     try {
+      assertCompilationActive(signal);
+      // An installed helper belongs to the package, outside the cache and
+      // the per-run root. Explicit toolchain selections still compile.
+      if (options.compiler === undefined && moduleCachePath === "") {
+        const packaged = findPackagedDarwinHelper(packagedHelperPath);
+        if (packaged !== undefined) {
+          executable = packaged;
+          return packaged;
+        }
+      }
       if (
         compiler.kind === "swiftc" &&
         (!isAbsolute(compiler.executable) || !isAbsolute(compiler.sdkRoot))
@@ -611,8 +634,7 @@ export const createDarwinProcessRunTokenReader = (
       const cached = bypassCache
         ? undefined
         : await helperCache?.lookup(signal);
-      if (signal.aborted || closed)
-        throw new ProcessOwnershipInspectionCancelled(signal.reason);
+      assertCompilationActive(signal);
       // A verified shared entry needs no per-run root and is never removed.
       if (cached?.kind === "hit") {
         sharedExecutable = cached.executable;
@@ -627,8 +649,7 @@ export const createDarwinProcessRunTokenReader = (
       root = allocatedRoot;
       process.once("exit", cleanupAtExit);
       exitCleanupInstalled = true;
-      if (signal.aborted || closed)
-        throw new ProcessOwnershipInspectionCancelled(signal.reason);
+      assertCompilationActive(signal);
       const output = join(operationRoot.path, "reader");
       // swiftc keeps intermediate objects under TMPDIR, so keep them inside
       // the root that cleanup removes.
@@ -664,15 +685,13 @@ export const createDarwinProcessRunTokenReader = (
         rethrowProcessOwnershipInspectionFailure(cause);
         throw compilerInspectionError(cause, compilerTimeoutMs, compiler);
       }
-      if (signal.aborted || closed)
-        throw new ProcessOwnershipInspectionCancelled(signal.reason);
+      assertCompilationActive(signal);
       // The per-run root stays owned until close even when the shared copy runs.
       const shared =
         cached?.kind === "miss"
           ? await helperCache?.publish(cached.key, output, signal)
           : undefined;
-      if (signal.aborted || closed)
-        throw new ProcessOwnershipInspectionCancelled(signal.reason);
+      assertCompilationActive(signal);
       perRunExecutable = output;
       sharedExecutable = shared;
       executable = shared ?? output;
@@ -783,6 +802,10 @@ export const createDarwinProcessRunTokenReader = (
     if (closed)
       return Promise.reject(new ProcessAdmissionError("reader_closed"));
     const execute = async (binary: string) => {
+      if (closed)
+        throw new ProcessOwnershipInspectionCancelled(
+          OwnerCancellation.ownerClosed,
+        );
       const { stdout } = await execFileOutput(binary, arguments_, {
         env: environment,
         timeout: 15_000,
@@ -799,6 +822,8 @@ export const createDarwinProcessRunTokenReader = (
       try {
         return await execute(binary);
       } catch (cause: unknown) {
+        if (binary === packagedHelperPath && helperLaunchFailed(cause))
+          throw new PackagedDarwinHelperError(binary, cause);
         if (!usedShared || !helperLaunchFailed(cause)) throw cause;
         // The shared copy cannot run here, for example from a noexec home
         // volume; this reader keeps its own helper from now on.

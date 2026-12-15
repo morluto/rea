@@ -1,3 +1,4 @@
+import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
 import type { McpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
 import type { DoctorReport, DoctorScope, runDoctor } from "./Doctor.js";
@@ -177,6 +178,8 @@ export interface SetupResult {
   /** Supported-client discovery state captured before setup mutations. */
   readonly clientStates: readonly SetupClientState[];
   readonly remediation?: string;
+  /** Present when setup is ready: what the person does next. */
+  readonly nextStep?: SetupNextStep;
   readonly code?: SetupFailureCode;
   /** The Hopper vendor request (stage, URL and observed outcome) whose failure stopped installation. */
   readonly download?: HopperRequestFailure;
@@ -227,9 +230,14 @@ export interface SetupClientState {
     | "configured"
     | "missing"
     | "needs_configuration"
+    /** Its "rea" entry launches another program; setup will not replace it. */
+    | "foreign"
     | "invalid"
     | "unknown";
 }
+
+/** Hopper's Linux install target: packages, not a single path. */
+export const SYSTEM_PACKAGE_MANAGER_TARGET = "system package manager";
 
 /** One concrete setup mutation disclosed before approval. */
 export interface SetupAction {
@@ -249,6 +257,8 @@ export interface SetupAction {
   readonly networkOrigins?: readonly string[];
   readonly commands?: readonly string[];
   readonly integrity?: string;
+  /** A short action the person must take before approving. */
+  readonly prerequisite?: string;
 }
 
 /** Explicit authorization supplied by an interactive or unattended CLI adapter. */

@@ -15,7 +15,7 @@ import { asarHeaderBytes } from "../fixtures/asarHeader.js";
 import { nativeMatchingNamedInventory } from "../fixtures/nativeFunctionMatching.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { callOk } from "../support/mcp/toolResult.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 
 const answerAsar = () => {
   const payload = Buffer.from("answer");
@@ -58,10 +58,7 @@ it("recovers expanded ASAR listing admission on the same MCP connection independ
       ],
     });
     const recovered = await call("inspect_artifact", {});
-    expect(recovered.isError, JSON.stringify(recovered)).not.toBe(true);
-    const inspected = artifactInspectionResultSchema.parse(
-      parseEvidence(recovered.structuredContent).normalized_result,
-    );
+    const inspected = evidenceResult(recovered, artifactInspectionResultSchema);
     const inventory = inspected.substeps.find(
       (step) => step.operation === "inventory_artifact",
     );

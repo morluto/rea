@@ -658,37 +658,30 @@ it.skipIf(platform === "win32")(
   async () => {
     const { team, row } = await gooseFixture("rea-goose-environment-");
     await mkdir(dirname(row.configPath), { recursive: true });
-    const userEntry = async () =>
-      (
-        clientConfigurationRecordSchema.parse(
-          parseGooseConfigurationYaml(await readFile(row.configPath, "utf8")),
-        ).extensions as Record<string, Record<string, unknown>>
-      ).rea;
 
-    const launcher = `    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n`;
+    const launcher = gooseLauncherYaml();
 
     // A lower map stays in effect when the user entry declares none.
     await writeFile(
       team,
       'extensions:\n  rea:\n    envs:\n      TEAM_SETTING: "1"\n',
     );
-    await writeFile(row.configPath, `extensions:\n  rea:\n${launcher}`);
+    await writeFile(row.configPath, launcher);
     await expect(
       configureClientConfiguration(row, {}, command),
     ).resolves.toMatchObject({ status: "configured" });
-    expect(await userEntry()).not.toHaveProperty("envs");
+    expect(await readGooseUserEntry(row.configPath)).not.toHaveProperty("envs");
 
     // The env alias is read and written back as envs.
     await writeFile(team, "{}\n");
-    await writeFile(
-      row.configPath,
-      `extensions:\n  rea:\n${launcher}    env:\n      KEEP: "1"\n`,
-    );
+    await writeFile(row.configPath, `${launcher}    env:\n      KEEP: "1"\n`);
     await expect(
       configureClientConfiguration(row, {}, command),
     ).resolves.toMatchObject({ status: "configured" });
-    expect(await userEntry()).toMatchObject({ envs: { KEEP: "1" } });
-    expect(await userEntry()).not.toHaveProperty("env");
+    expect(await readGooseUserEntry(row.configPath)).toMatchObject({
+      envs: { KEEP: "1" },
+    });
+    expect(await readGooseUserEntry(row.configPath)).not.toHaveProperty("env");
 
     // A requested setting replaces the recorded value.
     await expect(
@@ -698,7 +691,7 @@ it.skipIf(platform === "win32")(
         command,
       ),
     ).resolves.toMatchObject({ status: "configured" });
-    expect(await userEntry()).toMatchObject({
+    expect(await readGooseUserEntry(row.configPath)).toMatchObject({
       envs: { KEEP: "1", REA_ANALYSIS_PROVIDER: "ghidra" },
     });
 
@@ -707,7 +700,7 @@ it.skipIf(platform === "win32")(
       team,
       'extensions:\n  rea:\n    envs:\n      TEAM_SETTING: "1"\n',
     );
-    await writeFile(row.configPath, `extensions:\n  rea:\n${launcher}`);
+    await writeFile(row.configPath, launcher);
     await expect(
       configureClientConfiguration(
         row,
@@ -715,7 +708,7 @@ it.skipIf(platform === "win32")(
         command,
       ),
     ).resolves.toMatchObject({ status: "configured" });
-    expect((await userEntry())?.envs).toEqual({
+    expect((await readGooseUserEntry(row.configPath))?.envs).toEqual({
       TEAM_SETTING: "1",
       REA_ANALYSIS_PROVIDER: "ghidra",
     });
@@ -723,7 +716,7 @@ it.skipIf(platform === "win32")(
     // An inherited map under the env alias is replaced under that spelling,
     // so the merged entry never declares both env and envs.
     await writeFile(team, 'extensions:\n  rea:\n    env:\n      KEEP: "1"\n');
-    await writeFile(row.configPath, `extensions:\n  rea:\n${launcher}`);
+    await writeFile(row.configPath, launcher);
     await expect(
       configureClientConfiguration(
         row,
@@ -731,10 +724,10 @@ it.skipIf(platform === "win32")(
         command,
       ),
     ).resolves.toMatchObject({ status: "configured" });
-    expect(await userEntry()).toMatchObject({
+    expect(await readGooseUserEntry(row.configPath)).toMatchObject({
       env: { KEEP: "1", REA_ANALYSIS_PROVIDER: "ghidra" },
     });
-    expect(await userEntry()).not.toHaveProperty("envs");
+    expect(await readGooseUserEntry(row.configPath)).not.toHaveProperty("envs");
     await expect(
       inspectClientConfiguration(
         row,
@@ -750,13 +743,7 @@ it.skipIf(platform === "win32")(
   async () => {
     const { team, row } = await gooseFixture("rea-goose-timeout-");
     await mkdir(dirname(row.configPath), { recursive: true });
-    const userEntry = async () =>
-      (
-        clientConfigurationRecordSchema.parse(
-          parseGooseConfigurationYaml(await readFile(row.configPath, "utf8")),
-        ).extensions as Record<string, Record<string, unknown>>
-      ).rea;
-    const launcher = `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n`;
+    const launcher = gooseLauncherYaml();
 
     // A lower 300 s deadline is short of REA's 450 s; only the user entry can raise it.
     await writeFile(team, "extensions:\n  rea:\n    timeout: 300\n");
@@ -764,7 +751,9 @@ it.skipIf(platform === "win32")(
     await expect(
       configureClientConfiguration(row, {}, command),
     ).resolves.toMatchObject({ status: "configured" });
-    expect(await userEntry()).toMatchObject({ timeout: 450 });
+    expect(await readGooseUserEntry(row.configPath)).toMatchObject({
+      timeout: 450,
+    });
     await expect(inspectClientConfiguration(row, {}, command)).resolves.toEqual(
       { status: "already_current" },
     );
@@ -773,7 +762,9 @@ it.skipIf(platform === "win32")(
     await writeFile(team, "extensions:\n  rea:\n    timeout: 600\n");
     await writeFile(row.configPath, launcher);
     await configureClientConfiguration(row, {}, command);
-    expect(await userEntry()).not.toHaveProperty("timeout");
+    expect(await readGooseUserEntry(row.configPath)).not.toHaveProperty(
+      "timeout",
+    );
   },
 );
 
@@ -853,10 +844,7 @@ it.skipIf(platform === "win32")(
     const { home, team, row, environment, systemPaths } = await gooseFixture(
       "rea-goose-uninstall-",
     );
-    await writeFile(
-      team,
-      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n`,
-    );
+    await writeFile(team, gooseLauncherYaml());
     await expect(
       configureClientConfiguration(row, {}, command),
     ).resolves.toMatchObject({ status: "configured" });
@@ -879,10 +867,7 @@ it.skipIf(platform === "win32")(
       "rea-goose-system-owner-",
     );
     const system = systemPaths.gooseSystemConfig;
-    await writeFile(
-      system,
-      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n    enabled: false\n`,
-    );
+    await writeFile(system, `${gooseLauncherYaml()}    enabled: false\n`);
     await expect(
       configureClientConfiguration(row, {}, command),
     ).resolves.toMatchObject({ status: "configured" });
@@ -916,18 +901,11 @@ it.skipIf(platform === "win32")(
       "extensions:\n  rea:\n    timeout: 900\n    enabled: false\n",
     );
     await mkdir(dirname(row.configPath), { recursive: true });
-    await writeFile(
-      row.configPath,
-      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n`,
-    );
+    await writeFile(row.configPath, gooseLauncherYaml());
     await expect(
       configureClientConfiguration(row, {}, command),
     ).resolves.toMatchObject({ status: "configured" });
-    const entry = (
-      clientConfigurationRecordSchema.parse(
-        parseGooseConfigurationYaml(await readFile(row.configPath, "utf8")),
-      ).extensions as Record<string, Record<string, unknown>>
-    ).rea;
+    const entry = await readGooseUserEntry(row.configPath);
     expect(entry).not.toHaveProperty("timeout");
     expect(entry).not.toHaveProperty("enabled");
     // Setup is idempotent over the inherited settings.
@@ -951,7 +929,7 @@ it.skipIf(platform === "win32")(
     await mkdir(dirname(row.configPath), { recursive: true });
     await writeFile(
       row.configPath,
-      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n    timeout: 450\n    envs:\n      REA_LOG_LEVEL: info\n`,
+      `${gooseLauncherYaml()}    timeout: 450\n    envs:\n      REA_LOG_LEVEL: info\n`,
     );
     const inspections = await readClientRegistrationInspections(
       home,
@@ -970,10 +948,7 @@ it.skipIf(platform === "win32")(
     const { home, team, row, environment, systemPaths } = await gooseFixture(
       "rea-goose-lower-only-",
     );
-    await writeFile(
-      team,
-      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n`,
-    );
+    await writeFile(team, gooseLauncherYaml());
     const uninstall = () =>
       runUninstall(
         false,
@@ -1043,6 +1018,16 @@ it.skipIf(platform === "win32")(
     expect(await readFile(codex, "utf8")).toBe(registration);
   },
 );
+
+const gooseLauncherYaml = () =>
+  `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n`;
+
+const readGooseUserEntry = async (path: string) =>
+  (
+    clientConfigurationRecordSchema.parse(
+      parseGooseConfigurationYaml(await readFile(path, "utf8")),
+    ).extensions as Record<string, Record<string, unknown>>
+  ).rea;
 
 const gooseFixture = async (prefix: string) => {
   const home = await createTestTempDirectory(prefix);

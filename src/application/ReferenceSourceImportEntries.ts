@@ -1,9 +1,11 @@
+import { isRecord, ownField } from "../kernel/isRecord.js";
 import type { JavaScriptMemberMutationAllowance } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { posix } from "node:path";
 
 import type { JavaScriptPackageType } from "../domain/javascript/javascriptSourceParser.js";
 import { logicalPathEscapesRoot } from "../domain/artifactIdentity.js";
+import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import {
   createReferenceSourcePathLookup,
   rebaseReferenceSourceTarget,
@@ -154,20 +156,12 @@ const readPackageMetadata = (
         // npm and Node both accept a BOM-signed package.json.
         decodeStrictUtf8(entry.bytes, "strip-signature"),
       );
-      if (
-        typeof manifest !== "object" ||
-        manifest === null ||
-        Array.isArray(manifest)
-      ) {
+      if (!isRecord(manifest)) {
         packages.set(directory, UNKNOWN_PACKAGE);
         continue;
       }
-      const type: unknown = Object.hasOwn(manifest, "type")
-        ? Reflect.get(manifest, "type")
-        : undefined;
-      const main: unknown = Object.hasOwn(manifest, "main")
-        ? Reflect.get(manifest, "main")
-        : undefined;
+      const type = ownField(manifest, "type");
+      const main = ownField(manifest, "main");
       packages.set(directory, {
         type: type === "module" || type === "commonjs" ? type : "unspecified",
         main:
@@ -454,8 +448,7 @@ const resolveInternalSpecifier = (
   const directoryReference =
     imported?.ok === true
       ? imported.value.directory
-      : specifier.endsWith("/") ||
-        [".", ".."].includes(posix.basename(specifier));
+      : isDirectoryPathForm(specifier);
   // A directory resolves only to an index with an extension; neither Node nor
   // TypeScript selects an extensionless `index` file.
   const slots = resolutionSuffixes(mode);
