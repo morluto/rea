@@ -29,7 +29,6 @@ import {
   replaceAt,
   renderStateList,
   type JsonObject,
-  type StateRecordFacts,
 } from "./environmentStateRules.js";
 import { evaluateQuery } from "./environmentStateListQuery.js";
 import { singleQueryValues } from "../recordedTransportUrl.js";
@@ -42,7 +41,10 @@ import {
   type LineShape,
 } from "./environmentStateVariants.js";
 import { rewriteCuts } from "./environmentStateRewrites.js";
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import { offsetDateTimeInstantFromEpochMilliseconds } from "../offsetDateTime.js";
 import { ENTRY_BYTES } from "./webNetworkRouteTemplates.js";
 

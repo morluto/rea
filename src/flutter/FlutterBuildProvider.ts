@@ -105,7 +105,6 @@ const apkLimitRefusal = (
   new AnalysisResourceConstraintError(operation, boundary, message, reported, {
     retryable: false,
     limit: flutterApkLimit(field, limits),
-    remediationAction: flutterApkLimitRecovery(field, limits),
   });
 
 /**
@@ -270,7 +269,6 @@ const readerLimitFailure = (
       cause,
       retryable: false,
       limit: flutterApkLimit("metadata_read_bytes", limits),
-      remediationAction: flutterApkLimitRecovery("metadata_read_bytes", limits),
     },
   );
 };

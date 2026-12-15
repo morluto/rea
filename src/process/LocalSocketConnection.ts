@@ -17,10 +17,17 @@ export const connectLocalSocketOnce = (
   signal.aborted
     ? Promise.resolve(err({ kind: "cancelled", reason: signal.reason }))
     : new Promise((resolve) => {
-        const socket =
-          "path" in target
-            ? createConnection(target.path)
-            : createConnection({ host: target.host, port: target.port });
+        let socket: Socket;
+        try {
+          socket =
+            "path" in target
+              ? createConnection(target.path)
+              : createConnection({ host: target.host, port: target.port });
+        } catch (cause) {
+          if (!(cause instanceof Error)) throw cause;
+          resolve(err({ kind: "error", cause }));
+          return;
+        }
         const detach = (): void => {
           socket.off("connect", onConnect);
           socket.off("error", onError);
