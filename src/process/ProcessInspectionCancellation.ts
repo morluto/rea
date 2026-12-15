@@ -1,4 +1,3 @@
-import { addAbortListener } from "node:events";
 import type { ProcessIdentityObservation } from "./ProcessOwnership.js";
 import {
   RegularFileCancelled,
@@ -7,6 +6,7 @@ import {
 import { RegularFileOperationCancelled } from "../filesystem/RegularFile.js";
 import { FileReadCancelled } from "../filesystem/readFileHandleChunks.js";
 import { ExecFileOutputCancelledError } from "./ExecFileOutput.js";
+import { waitForAbortableDelay } from "./ProviderDeadline.js";
 
 /** Cancellation observed by ownership inspection, separate from opaque caller values. */
 export class ProcessOwnershipInspectionCancelled extends Error {
@@ -149,25 +149,11 @@ export const rethrowProcessOwnershipInspectionFailure = (
   if (cancellation !== undefined) throw cancellation;
 };
 
-/** Cancellable inspection backoff owns its abort outcome rather than parsing a timer error. */
+/** Translate the shared delay outcome into the inspection boundary error. */
 export const waitForProcessOwnershipInspection = async (
   milliseconds: number,
   signal?: AbortSignal,
 ): Promise<void> => {
-  assertProcessOwnershipInspectionActive(signal);
-  return new Promise((resolve, reject) => {
-    const finish = () => {
-      listener?.[Symbol.dispose]();
-      resolve();
-    };
-    const timer = setTimeout(finish, milliseconds);
-    const onAbort = () => {
-      clearTimeout(timer);
-      listener?.[Symbol.dispose]();
-      reject(new ProcessOwnershipInspectionCancelled(signal?.reason));
-    };
-    const listener =
-      signal === undefined ? undefined : addAbortListener(signal, onAbort);
-    if (signal?.aborted === true) onAbort();
-  });
+  if ((await waitForAbortableDelay(milliseconds, signal)) === "aborted")
+    throw new ProcessOwnershipInspectionCancelled(signal?.reason);
 };
