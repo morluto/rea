@@ -1016,6 +1016,7 @@ export const openPlaywrightScenarioBrowser = async (
     );
 
   throwIfScenarioCancelled(options.signal);
+  const profilePreparationStartedAt = performance.now();
   const profilePath = await createScenarioTempDirectory(
     environment,
     platform,
@@ -1030,6 +1031,10 @@ export const openPlaywrightScenarioBrowser = async (
   try {
     await chmod(profilePath, 0o700);
     await mkdir(artifactsDir, { mode: 0o700 });
+    const profilePreparationElapsedMs = Math.max(
+      0,
+      Math.round(performance.now() - profilePreparationStartedAt),
+    );
     throwIfScenarioCancelled(options.signal);
     launchStarted = true;
     context = await withScenarioCommandDeadline(
@@ -1066,6 +1071,7 @@ export const openPlaywrightScenarioBrowser = async (
       "launch",
       undefined,
       executablePath,
+      { profile_preparation_elapsed_ms: profilePreparationElapsedMs },
     );
   } catch (cause: unknown) {
     const cleanup = new AnalysisCleanupLease(async () => {
