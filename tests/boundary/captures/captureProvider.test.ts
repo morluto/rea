@@ -63,6 +63,7 @@ else { if(readFileSync('capture', 'utf8') !== 'recording bytes') throw Error('wr
     script,
     snapshot: { name: "capture", contents: "existing" },
     diskFullMessage: "No space left on device",
+    probeArguments: ["plugins"],
   });
   const provider = new TsharkCaptureProvider(
     {
@@ -854,7 +855,10 @@ it("discovers installed protocols and field definitions without a capture", asyn
     expect(report).toMatchObject(expected);
     expect(report.tool.arguments).toEqual(["-G", "fields"]);
     expect(report.tool.version_diagnostics).toBe("version warning\n");
+    // Diffs in producer diagnostics are observable, so a glossary dump with
+    // warnings is not reused for later requests.
     expect(report.diagnostics).toBe("glossary warning\n");
+    expect(report.tool.plugins_diagnostics).toBe("glossary warning\n");
     expect(report.limits.output_bytes).toBe(32 * 1024 * 1024);
   }
   expect(
@@ -958,7 +962,9 @@ it("retains completed discovery on late cancellation and cleanup failure", async
     if (mode === "cleanup") {
       await f.service.inspectFields({});
       await f.service.inspect({ path: f.path, fields: ["ip.addr"] });
-      expect(f.calls()).toBe(2);
+      // Version probe, plugin probe and the fields dump launched; the
+      // retained cleanup ownership refuses later requests without launching.
+      expect(f.calls()).toBe(3);
       for (let attempt = 0; attempt < 2; attempt++)
         await expect(f.service.close()).rejects.toMatchObject({
           operation: "inspect_packet_fields",
