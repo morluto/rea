@@ -491,7 +491,7 @@ it("keeps a refused script's syntax facts and states the allowance the host sent
       reason: "resource_constraint",
       detail: expect.stringContaining("more than 8 alias states"),
       limit: refusal.limit,
-      remediation: refusal.remediationAction,
+      remediation: projectAnalysisError(refusal).remediation.action,
       partial: {
         refused_phase: "member-mutations",
         parse_status: "parsed",
@@ -994,8 +994,11 @@ it.each(["heap-exit", "heap-exit-after-noise"] as const)(
         processMemoryLimitBytes: javaScriptWorkerMemoryLimitBytes(heapMb),
       });
       expect(error.message).toContain(webBundleHeapExhaustedReason(exhaustion));
+      const action = projectAnalysisError(error).remediation.action;
+      if (exhaustion.kind === "bun-allocation")
+        expect(action).toBe(webBundleHeapExhaustedRemediation(exhaustion));
+      else expect(action).toContain("max_heap_mb");
       expect(error).toMatchObject({
-        remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
         ...(exhaustion.kind === "bun-allocation"
           ? {}
           : {

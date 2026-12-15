@@ -1,3 +1,4 @@
+import { hex32Literal as hex32 } from "../hex32Literal.js";
 import { readUint32At } from "../binaryContainer.js";
 import { BoundedListCollector, boundedList } from "../boundedList.js";
 import { elfFixedHeaderWidth, readElfFixedHeader } from "../elfFixedHeader.js";
@@ -39,8 +40,6 @@ export const MAX_RETAINED_ELF_TALLIES = 32;
 export const MAX_RETAINED_VECTOR_TABLES = 8;
 export const MAX_SAMPLE_LOCATIONS = 16;
 export const MAX_VECTOR_SCAN_OFFSET = 65536;
-
-const hex32 = (value: number): string => `0x${(value >>> 0).toString(16)}`;
 
 export interface UImageArchTraits {
   readonly cpuFamily: FirmwareCpuFamily;

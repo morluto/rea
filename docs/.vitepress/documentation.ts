@@ -36,6 +36,11 @@ export const documentationSections = [
         "/mcp-prompts",
         "getting-started/",
       ),
+      guideAtRoute(
+        "A temporary MCP session",
+        "/temporary-mcp-session",
+        "getting-started/",
+      ),
     ],
   },
   {

@@ -1,3 +1,4 @@
+import { redactExplicitFailure } from "./explicitSensitiveFailure.js";
 import { describe, expect, it } from "vitest";
 import {
   AnalysisInputError,
@@ -14,6 +15,7 @@ import {
 import { runWithAnalysisRefusalSpelling } from "./analysisRefusalSpelling.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
 import type { AnalysisParameterLimit } from "./analysisSettings.js";
+import { BrowserObservationError } from "./browserObservationError.js";
 
 const budgetError = (
   setting: Parameters<typeof analysisSettingLimit>[0],
@@ -355,7 +357,6 @@ describe("per-call parameter budgets", () => {
   });
   const refusal = (
     limit: AnalysisParameterLimit,
-    remediationAction?: string,
   ): AnalysisResourceConstraintError =>
     new AnalysisResourceConstraintError(
       "inspect_elf_notes",
@@ -365,7 +366,6 @@ describe("per-call parameter budgets", () => {
       {
         retryable: false,
         limit,
-        ...(remediationAction === undefined ? {} : { remediationAction }),
       },
     );
 
@@ -446,19 +446,19 @@ describe("per-call parameter budgets", () => {
       expect(action).not.toContain("Pass a larger");
   });
 
-  it("keeps a producer's authored recovery beside the typed refusal", () => {
-    const projected = projectAnalysisError(
-      refusal(parameterLimit(1024), "Producer recovery."),
-    );
+  it("derives typed refusal guidance without contradicting producer text", () => {
+    const projected = projectAnalysisError(refusal(parameterLimit(1024)));
 
-    expect(projected.remediation.action).toBe("Producer recovery.");
+    expect(projected.remediation.action).toContain(
+      "inspect_elf_notes reached its max_file_bytes budget of 1024 bytes.",
+    );
     expect(projected.details?.refusal).toMatchObject({
       kind: "adjustable_budget",
       control: "max_file_bytes",
     });
   });
 
-  it("leaves an environment control without a typed refusal", () => {
+  it("leaves an environment control without a typed refusal while keeping authored remediation", () => {
     const projected = projectAnalysisError(
       new AnalysisResourceConstraintError(
         "inspect_process",
@@ -476,10 +476,94 @@ describe("per-call parameter budgets", () => {
             default_value: 1,
             applies_at: "next_startup",
           },
+          remediationAction: "Raise REA_EXAMPLE_BYTES above 1.",
         },
       ),
     );
 
     expect(projected.details).not.toHaveProperty("refusal");
+    expect(projected.details?.limit).toMatchObject({
+      control_kind: "environment",
+      environment: "REA_EXAMPLE_BYTES",
+    });
+    expect(projected.remediation.action).toBe(
+      "Raise REA_EXAMPLE_BYTES above 1.",
+    );
+  });
+
+  it("derives typed refusal for BrowserObservationError parameter limits", () => {
+    const projected = projectAnalysisError(
+      new BrowserObservationError("inspect_web_page", "timeout", {
+        detail: "Command timed out.",
+        limit: {
+          control_kind: "parameter",
+          parameter: "command_timeout_ms",
+          effective_value: 5000,
+          unit: "ms",
+          minimum: 1000,
+          maximum: 60000,
+          default_value: 5000,
+          applies_at: "next_call",
+        },
+      }),
+    );
+
+    expect(projected.details?.refusal).toMatchObject({
+      kind: "adjustable_budget",
+      control: "command_timeout_ms",
+    });
+    expect(projected.remediation.action).toContain("command_timeout_ms");
   });
 });
+
+it.each(["reattributed", "redacted"] as const)(
+  "preserves environment recovery and measured capacity when %s",
+  (route) => {
+    const transport = (error: AnalysisResourceConstraintError) =>
+      route === "reattributed"
+        ? reattributedResourceConstraint("inspect_target", error)
+        : redactExplicitFailure(error, ["private-value"]);
+    const environment = new AnalysisResourceConstraintError(
+      "producer",
+      "capacity",
+      "Token buffer exceeded.",
+      null,
+      {
+        limit: {
+          control_kind: "environment",
+          environment: "REA_EXAMPLE_BYTES",
+          effective_value: 1,
+          unit: "bytes",
+          minimum: 1,
+          maximum: 2,
+          default_value: 1,
+          applies_at: "next_startup",
+        },
+        remediationAction: "Raise REA_EXAMPLE_BYTES above 1.",
+      },
+    );
+    const projected = projectAnalysisError(transport(environment));
+    expect(projected.remediation.action).toBe(
+      "Raise REA_EXAMPLE_BYTES above 1.",
+    );
+    expect(projected.details?.limit).toMatchObject({
+      control_kind: "environment",
+      environment: "REA_EXAMPLE_BYTES",
+    });
+    expect(projected.details).not.toHaveProperty("refusal");
+    const occupied = new AnalysisResourceConstraintError(
+      "producer",
+      "capacity",
+      "Another inspection is active.",
+      null,
+      {
+        limit: analysisSettingLimit("asar.max_listing_bytes", 1, "runtime"),
+        measuredExhaustion: true,
+      },
+    );
+    const capacity = projectAnalysisError(transport(occupied));
+    expect(capacity.retryable).toBe(true);
+    expect(capacity.remediation.action).toMatch(/^Wait for an active/u);
+    expect(capacity.details).not.toHaveProperty("refusal");
+  },
+);
