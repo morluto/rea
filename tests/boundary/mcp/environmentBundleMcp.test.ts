@@ -53,6 +53,258 @@ const connect = async () => {
   return { client, session };
 };
 
+it("derives complete starts from retained and file Evidence under the advertised contract", async () => {
+  const { client, session } = await connect();
+  const { ajv, inputSchema, toolDefinition } = await advertisedMcpToolSchemas(
+    client,
+    TOOL,
+  );
+  const root = await createTestTempDirectory("rea-bundle-mcp-seeds-");
+  const primary = timedCaptureEvidence([
+    ["GET", "/api/notes", [{ id: 1, title: "Primary" }]],
+    ["GET", "/api/settings", { theme: "light" }],
+  ]);
+  const alternate = timedCaptureEvidence([
+    ["GET", "/api/notes", []],
+    ["GET", "/api/settings", { theme: "dark", token: "private-value" }],
+  ]);
+  const file = timedCaptureEvidence([
+    ["GET", "/api/notes", [{ id: 1, title: "Changed" }]],
+    ["GET", "/api/settings", { theme: "dark" }],
+  ]);
+  const path = join(root, "other.json");
+  await writeFile(path, JSON.stringify(file));
+  for (const capture of [primary, alternate])
+    expect(session.recordEvidence(capture).ok).toBe(true);
+  const output_directory = join(root, "bundle");
+  const input = {
+    source: { kind: "retained-evidence", evidence_id: primary.evidence_id },
+    seeds: [
+      {
+        name: "empty",
+        source: {
+          kind: "retained-evidence",
+          evidence_id: alternate.evidence_id,
+        },
+      },
+      { name: "edited", source: { kind: "evidence-file", path } },
+    ],
+    output_directory,
+  };
+  expect(ajv.validate(inputSchema, input)).toBe(true);
+  const response = await client.callTool(
+    { name: TOOL, arguments: input },
+    { toolDefinition },
+  );
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const report = toolContract(TOOL).outputSchema.parse(
+    response.structuredContent,
+  );
+  expect(report.seeds).toMatchObject([
+    {
+      name: "empty",
+      entities: 0,
+      documents: 1,
+      capture_evidence_id: alternate.evidence_id,
+    },
+    {
+      name: "edited",
+      entities: 1,
+      documents: 1,
+      capture_evidence_id: file.evidence_id,
+    },
+  ]);
+  expect(report.warnings).toContainEqual(
+    expect.objectContaining({
+      code: "credential-named-members",
+      message: expect.stringContaining("seeds/empty.json"),
+    }),
+  );
+  expect(JSON.stringify(response)).not.toContain("private-value");
+  expect(
+    JSON.parse(
+      await readFile(join(output_directory, "seeds", "edited.json"), "utf8"),
+    ),
+  ).toMatchObject({
+    rea_state: {
+      entities: [{ fields: { title: "Changed" }, record_ordinals: [] }],
+      documents: [{ value: { theme: "dark" } }],
+    },
+  });
+});
+
+it("refuses a different origin or a missing document before creating a directory", async () => {
+  const { client, session } = await connect();
+  const root = await createTestTempDirectory("rea-bundle-mcp-rejected-seeds-");
+  const output_directory = join(root, "bundle");
+  const primary = timedCaptureEvidence([
+    ["GET", "/api/notes", [{ id: 1, title: "One" }]],
+    ["GET", "/api/settings", { theme: "light" }],
+  ]);
+  expect(session.recordEvidence(primary).ok).toBe(true);
+  const different = analysisViewCaptureEvidence(
+    environmentManifestCaptureFixture(
+      ["notes", "settings"].map((name) => ({
+        request: { method: "GET", url: "http://other.example/api/" + name },
+        response: {
+          status: 200,
+          content: {
+            mimeType: "application/json",
+            text: name === "notes" ? "[]" : '{"theme":"light"}',
+          },
+        },
+      })),
+    ),
+  );
+  for (const capture of [
+    different,
+    timedCaptureEvidence([["GET", "/api/notes", []]]),
+  ]) {
+    expect(session.recordEvidence(capture).ok).toBe(true);
+    const response = await client.callTool({
+      name: TOOL,
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: primary.evidence_id },
+        seeds: [
+          {
+            name: "alternate",
+            source: {
+              kind: "retained-evidence",
+              evidence_id: capture.evidence_id,
+            },
+          },
+        ],
+        output_directory,
+      },
+    });
+    expect(parseMcpToolError(response).error).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [
+          {
+            path: ["seeds", 0],
+            message: expect.stringContaining(
+              capture === different ? "origin" : "document",
+            ),
+          },
+        ],
+      },
+    });
+  }
+  await expect(access(output_directory)).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+});
+
+it("keeps detail-only fields and per-view values even when the item precedes the list", async () => {
+  const { client, session } = await connect();
+  const root = await createTestTempDirectory("rea-bundle-seed-detail-");
+  const primary = timedCaptureEvidence([
+    [
+      "GET",
+      "/api/notes",
+      [
+        { id: 1, title: "Short" },
+        { id: 2, title: "Next" },
+      ],
+    ],
+    ["GET", "/api/notes/1", { id: 1, title: "Long", html: "First" }],
+    ["GET", "/api/notes/2", { id: 2, title: "Second", html: "Another" }],
+  ]);
+  const detail = { id: 4, title: "New title", html: "Extra" };
+  const alternate = timedCaptureEvidence([
+    ["GET", "/api/notes/4", detail],
+    [
+      "GET",
+      "/api/notes",
+      [
+        { id: 3, title: "Third" },
+        { id: 4, title: "New" },
+      ],
+    ],
+  ]);
+  const missing = timedCaptureEvidence([["GET", "/api/notes", [{ id: 3 }]]]);
+  for (const capture of [primary, alternate, missing])
+    expect(session.recordEvidence(capture).ok).toBe(true);
+  const output_directory = join(root, "bundle");
+  const run = (evidence_id: string) =>
+    client.callTool({
+      name: TOOL,
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: primary.evidence_id },
+        seeds: [
+          {
+            name: "edited",
+            source: { kind: "retained-evidence", evidence_id },
+          },
+        ],
+        output_directory,
+      },
+    });
+  const failure = parseMcpToolError(await run(missing.evidence_id)).error;
+  expect(failure.message).toContain("edited");
+  expect(failure.message).toContain("Record 0");
+  expect(failure.message).toContain("title");
+  const result = await run(alternate.evidence_id);
+  expect(result.isError, JSON.stringify(result)).not.toBe(true);
+  expect(
+    JSON.parse(
+      await readFile(join(output_directory, "seeds", "edited.json"), "utf8"),
+    ),
+  ).toMatchObject({
+    rea_state: {
+      entities: [
+        { id: "3" },
+        {
+          id: "4",
+          fields: detail,
+          view_fields: [{ tool: "get_notes", fields: { title: "New" } }],
+          record_ordinals: [],
+        },
+      ],
+    },
+  });
+});
+
+it("requires a read even for a concrete collection that the primary lists as empty", async () => {
+  const { client, session } = await connect();
+  const root = await createTestTempDirectory("rea-bundle-seed-shelves-");
+  const primary = timedCaptureEvidence([
+    ["GET", "/api/shelves/1/books", [{ id: 1, title: "One" }]],
+    ["GET", "/api/shelves/2/books", []],
+  ]);
+  const partial = timedCaptureEvidence([["GET", "/api/shelves/1/books", []]]);
+  const both = timedCaptureEvidence([
+    ["GET", "/api/shelves/1/books", []],
+    ["GET", "/api/shelves/2/books", [{ id: 2, title: "Two" }]],
+  ]);
+  for (const capture of [primary, partial, both])
+    expect(session.recordEvidence(capture).ok).toBe(true);
+  const run = (evidence_id: string) =>
+    client.callTool({
+      name: TOOL,
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: primary.evidence_id },
+        seeds: [
+          {
+            name: "shelves",
+            source: { kind: "retained-evidence", evidence_id },
+          },
+        ],
+        output_directory: join(root, "bundle"),
+        dry_run: true,
+      },
+    });
+  const refused = await run(partial.evidence_id);
+  expect(refused.isError, JSON.stringify(refused)).toBe(true);
+  expect(parseMcpToolError(refused).error.message).toContain("collection");
+  const complete = await run(both.evidence_id);
+  expect(complete.isError, JSON.stringify(complete)).not.toBe(true);
+  expect(complete.structuredContent).toMatchObject({
+    seeds: [{ entities: 1, checked_reads: 2 }],
+  });
+});
+
 it("reports an unmodelled literal delete without claiming recorded reads are absent", async () => {
   const { client, session } = await connect();
   const capture = timedCaptureEvidence([

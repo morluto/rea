@@ -1,3 +1,5 @@
+import { fromJsonSchema } from "@modelcontextprotocol/server";
+import type { ReplayArguments } from "./environmentReplay.js";
 import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   decodedSegment,
@@ -17,6 +19,27 @@ import {
   environmentToolArguments,
   type EnvironmentToolDefinition,
 } from "./environmentTools.js";
+
+/** A served tool's input check: the first problem with a call's arguments, or undefined. */
+export type InputCheck = (args: ReplayArguments) => string | undefined;
+
+/** The input schema check the MCP server applies before a served tool answers, so a call it refuses is not compared as answered. */
+const inputCheck = (definition: EnvironmentToolDefinition): InputCheck => {
+  const schema = fromJsonSchema<ReplayArguments>(definition.inputSchema)[
+    "~standard"
+  ];
+  return (args) => {
+    const checked = schema.validate(args);
+    return checked instanceof Promise
+      ? undefined
+      : checked.issues?.[0]?.message;
+  };
+};
+
+export const probeInputChecks = (
+  tools: readonly EnvironmentToolDefinition[],
+): ReadonlyMap<string, InputCheck> =>
+  new Map(tools.map((definition) => [definition.name, inputCheck(definition)]));
 
 const FORMAT_RULES: ReadonlySet<string> = new Set([
   "numeric",

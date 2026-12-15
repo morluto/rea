@@ -29,13 +29,14 @@ export const EXPORT_ENVIRONMENT_BUNDLE_OPERATION = "export_environment_bundle";
 const captureFile = async (
   source: ExportEnvironmentBundleInput["source"],
   lookup: EvidenceLookup | undefined,
+  path: readonly (string | number)[] = ["source", "path"],
 ): Promise<Result<EnvironmentExportFile, AnalysisError>> => {
   if (source.kind === "evidence-file")
     return readEnvironmentExportFile(
       "evidence",
       source.path,
       EXPORT_ENVIRONMENT_BUNDLE_OPERATION,
-      ["source", "path"],
+      path,
     );
   const retained = resolveEvidenceInput(source, lookup);
   if (!retained.ok) return retained;
@@ -71,6 +72,11 @@ export const exportEnvironmentBundleTool = async (
   const capture = await captureFile(input.source, lookup);
   if (!capture.ok) return capture;
   return buildEnvironment({
+    seeds: input.seeds?.map(({ name, source }, index) => ({
+      name,
+      read: () =>
+        captureFile(source, lookup, ["seeds", index, "source", "path"]),
+    })),
     capture: capture.value,
     captureInput: "evidence",
     capturePath: input.source.kind === "evidence-file" ? input.source.path : "",

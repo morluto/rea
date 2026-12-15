@@ -442,10 +442,13 @@ export const scanScenarioCredentialNames = (
 };
 
 /** The credential-name scan's warnings: what it found, and what it could not read. */
-export const credentialScanWarnings = (capture: {
-  readonly records: readonly WebNetworkCaptureRecord[];
-  readonly scenarioEvents: readonly BrowserScenarioEvent[] | null;
-}): EnvironmentBuildWarning[] => {
+export const credentialScanWarnings = (
+  capture: {
+    readonly records: readonly WebNetworkCaptureRecord[];
+    readonly scenarioEvents: readonly BrowserScenarioEvent[] | null;
+  },
+  seedPath?: string,
+): EnvironmentBuildWarning[] => {
   const scanned =
     capture.scenarioEvents === null
       ? scanCredentialNames(capture.records)
@@ -454,13 +457,19 @@ export const credentialScanWarnings = (capture: {
   if (scanned.count > 0)
     warnings.push({
       code: "credential-named-members",
-      message: `${String(scanned.count)} recorded body members have credential-like names and a value; evidence.json ships them, so review it before sharing.`,
+      message:
+        seedPath === undefined
+          ? `${String(scanned.count)} recorded body members have credential-like names and a value; evidence.json ships them, so review it before sharing.`
+          : `The source capture for ${seedPath} contains credential-like names with values. Review the derived state before sharing.`,
       pointers: scanned.pointers,
     });
   if (scanned.skipped.count > 0)
     warnings.push({
       code: "credential-scan-incomplete",
-      message: `${String(scanned.skipped.count)} recorded bodies, header lists or query strings were not scanned: each is cut, over 4 MiB of text, past the 524288 values the credential-name scan reads in all, or a response body whose retained source is unavailable; evidence.json ships what was retained, so review it before sharing.`,
+      message:
+        seedPath === undefined
+          ? `${String(scanned.skipped.count)} recorded bodies, header lists or query strings were not scanned: each is cut, over 4 MiB of text, past the 524288 values the credential-name scan reads in all, or a response body whose retained source is unavailable; evidence.json ships what was retained, so review it before sharing.`
+          : `The source capture for ${seedPath} could only be scanned in part. Review the derived state before sharing.`,
       pointers: scanned.skipped.pointers,
     });
   return warnings;

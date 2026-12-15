@@ -62,11 +62,12 @@ Evidence JSON from `inspect-web-network-capture` (HAR) or
 `inspect-web-network-capture` does (Evidence input skips this), projects the
 environment manifest from that Evidence as retained Evidence, authenticates
 the pair, prepares the state the bundle's server derives at startup, and
-writes the bundle with the export. For the same capture path, every file it
+writes the bundle with the export. Without [additional starts](#use-several-starting-states),
+for the same capture path, every file it
 writes is byte-identical to what `inspect-web-network-capture`,
 `inspect-analysis-view` and `environment-export` write, Evidence ids included,
 when `view.json` lists the same rules in the views' order and the export is
-given the build's name. It reads one file and writes one folder: it fetches
+given the build's name. The build reads the selected inputs and writes one folder. It fetches
 nothing and launches no browser (HAR inspection runs REA's own decoder
 process), so record a browser scenario with `capture-browser-scenario` first
 and pass its Evidence. Other capture formats are refused, as the manifest view
@@ -240,6 +241,75 @@ name the environment after, so a loopback or IP origin needs `name`. Unlike
 `--dry-run`, `dry_run` still checks `output_directory`. Destination refusals
 name `export_environment_bundle`; the others name their stage as
 `environment-build`'s do.
+
+## Use several starting states
+
+Suppose a notes task begins with an empty notebook and another begins with
+two notes. Record the application's reads, writes and confirming reads in
+one primary capture. Record each alternative start separately. Give each
+one a unique kebab-case name and pass it to the same build.
+
+```sh
+rea environment-build notes.har ./bundle --name notes \
+  --seed empty=empty.har --seed pair=two-notes.json --json
+```
+
+The primary capture defines the tools, identity fields, replay responses,
+confirmed writes and default reset state. Each additional capture supplies
+values for those same tools. A seed can contain actions to check against
+the primary rules. It cannot introduce tools or enable a withheld write.
+Keep interactions belonging to different runs in separate files.
+
+- Use a HAR or capture Evidence JSON for each input. Over MCP, pass
+  `seeds` to `export_environment_bundle`, for example
+  `[{"name":"empty","source":{"kind":"evidence-file","path":"/work/empty.json"}}]`.
+  Each source also accepts retained Evidence as above.
+- Record one origin matching the primary origin, with response bodies and
+  request bodies for writes. Start with successful, query-free JSON GETs
+  covering all collections and documents. Include an explicit empty array
+  for an empty list, even for a path such as `/shelves/2/books` that was
+  empty in the primary recording. List reads determine membership and order.
+  Record item GETs too when a detail view needs fields missing from the
+  list. REA merges the views by identity and preserves differing values
+  for each tool. An item read alone cannot show the whole collection.
+  Check that the app returns all rows by default. REA cannot detect a
+  server silently omitting rows.
+- REA saves the state before the first write and checks every call on a
+  disposable copy using the served tools. A recording fallback, an ignored
+  query parameter or a different status or body fails the build before
+  publication. Even generated IDs and timestamps must agree here. Use
+  read-only snapshots and separate probes for actions with variable outputs.
+  A successful check covers only the observed calls.
+
+The report and `seeds.json` list each path, source capture Evidence ID,
+primary state Evidence ID, SHA-256 of the state file, entity and document
+counts, read count and distinct write tools checked. `--dry-run` performs
+the checks and reports the files without creating them. The bundle includes
+the derived `seeds/<name>.json` documents and omits the additional raw
+captures. Review the state values before sharing. Without seeds the bundle
+and report keep their existing layout.
+
+To start a task, send the selected `rea-state/v1` document to the running
+environment using [`data/add`](#serve-from-the-state). For a small document,
+set `ENV_URL` to the local server's base URL and run the following with jq.
+
+```sh
+jq '{jsonrpc:"2.0",id:1,method:"data/add",params:{parts:[{kind:"data",data:.}]}}' \
+  ./bundle/seeds/empty.json | curl -sS -H 'Content-Type: application/json' \
+  --data-binary @- "$ENV_URL/agentenv"
+```
+
+Check for `"result":{}`. Loading replaces the whole state. Load the same
+document again to restart that task. `data/reset` restores the primary state.
+
+Choose the start **before** comparing an independent probe recorded from
+that start. Repeat the command for probes with a different start.
+
+```sh
+rea environment-compare ./bundle/envs/notes/manifest.json \
+  --evidence ./bundle/envs/notes/evidence.json \
+  --initial-state ./bundle/seeds/empty.json --probe empty-probe.json --json
+```
 
 ## From a browser scenario
 
@@ -1090,8 +1160,15 @@ rea environment-compare manifest.json --evidence capture.json \
   --probe probe-crud.json --probe probe-reads.json --json
 ```
 
+By default the environment starts each probe from the primary capture.
+With [`--initial-state`](#use-several-starting-states) it validates and loads
+the specified `rea-state/v1` document before every probe. A replay-only
+environment cannot load one. `environment.initial_state_sha256` identifies
+the loaded state as `data/get` would serialize it, so a generated file can be
+matched to its entry in `seeds.json`.
+
 Each `--probe` is capture Evidence (`inspect-web-network-capture` of a HAR, or `capture-browser-scenario`) of one call
-sequence made against the live application, seeded as it was for the capture and reset before the sequence. The command
+sequence made against the live application, restored to the selected start before the sequence. The command
 makes no network call: whoever records the probes drives the application with its own credentials. For each probe it
 resets the environment's state, takes the requests in the order they were made (record order when any lacks a start time), matches each to the manifest tool of the
 same method whose path template fits with the most literal segments (a format-rule parameter must fit its format once

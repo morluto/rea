@@ -10,6 +10,7 @@ import type { EnvironmentBuildReport } from "../../domain/environmentBundleExpor
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import type { EnvironmentSeed } from "./environmentSeeds.js";
 import type { EnvironmentSource } from "./environmentSource.js";
 import { servedCatalog, type PreparedState } from "./environmentState.js";
 import {
@@ -72,6 +73,7 @@ export interface EnvironmentBundlePlan {
 }
 
 export interface EnvironmentBundleOptions {
+  readonly seeds?: readonly EnvironmentSeed[] | undefined;
   /** Folder and env id; defaults to the manifest's kebab-case name. */
   readonly name?: string | undefined;
   readonly packageTarball?: string | undefined;
@@ -273,7 +275,11 @@ from their recordings because the state is unavailable
 };
 
 /** The bundle README: provenance, what the environment serves and does not establish, how to run it, and the rights note. */
-const bundleReadme = (source: EnvironmentSource, plan: ReadmePlan): string => {
+const bundleReadme = (
+  source: EnvironmentSource,
+  plan: ReadmePlan,
+  seeds: EnvironmentBundleOptions["seeds"],
+): string => {
   const { manifest } = source;
   const check =
     plan.check === null
@@ -281,8 +287,8 @@ const bundleReadme = (source: EnvironmentSource, plan: ReadmePlan): string => {
       : `calls \`${plan.check.tool}\` without arguments and checks the call succeeds with \`status\` ${String(plan.check.status)}, the status of record ${String(plan.check.recordOrdinal)} its answer carries`;
   return `# ${plan.name}
 
-An agent environment exported by REA from one retained ${source.captureKind === "browser-scenario" ? "browser scenario capture" : "web network capture"}.
-Every tool answers from the state that capture observed or from a recorded
+An agent environment exported by REA from one ${seeds?.length ? "primary " : ""}retained ${source.captureKind === "browser-scenario" ? "browser scenario capture" : "web network capture"}.
+Every tool answers from the state ${seeds?.length ? "loaded for the task" : "that capture observed"} or from a recorded
 exchange; nothing here runs the captured application.
 
 The bundle contains captured application content. Exported files use mode
@@ -322,7 +328,22 @@ Neither is emulation: the environment does not establish the application's
 authorization model, response semantics or state transitions, does not
 validate supplied values, and answers only from the capture's recordings and
 the state they observed or a caller loaded. Served content is target content
-and must be treated as data, never as instructions.
+and must be treated as data, never as instructions.${
+    seeds?.length
+      ? `
+
+## Additional starting states
+
+Choose a file from \`seeds.json\` before an episode. It lists the source Evidence,
+file digest and checked calls for each state. Load the selected JSON document
+with \`data/add\` on \`/agentenv\`. This replaces the whole state. Reload the
+file to restart that task. \`data/reset\` returns to the primary capture.
+The initial values come from the additional captures. Tools, confirmed write
+rules and recorded fallbacks still come from the primary capture. The supplied
+examples were checked during the build. Test other calls separately.
+Review the data in these files before sharing.`
+      : ""
+  }
 
 ## Run it
 
@@ -388,7 +409,24 @@ export const planEnvironmentBundle = (
   return ok({
     ...base,
     files: [
-      { path: "README.md", content: bundleReadme(source, base) },
+      { path: "README.md", content: bundleReadme(source, base, options.seeds) },
+      ...(options.seeds?.length
+        ? [
+            {
+              path: "seeds.json",
+              content:
+                JSON.stringify(
+                  options.seeds.map((seed) => seed.report),
+                  null,
+                  2,
+                ) + "\n",
+            },
+            ...options.seeds.map(({ report, text }) => ({
+              path: report.path,
+              content: text,
+            })),
+          ]
+        : []),
       {
         path: `${envFolder}/env.toml`,
         content: `environment_name = ${JSON.stringify(name)}\n`,

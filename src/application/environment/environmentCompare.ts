@@ -1,3 +1,4 @@
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { isSuccessfulHttpStatus } from "../../domain/httpResponseStatus.js";
 import { boundedList } from "../../domain/boundedList.js";
 import {
@@ -6,7 +7,6 @@ import {
   same,
 } from "../../domain/analysisView/environmentStateRules.js";
 import type { FieldRule } from "../../domain/analysisView/environmentStateWriteRules.js";
-import { fromJsonSchema } from "@modelcontextprotocol/server";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -31,6 +31,8 @@ import {
   literalPositions,
   bodyTools,
   matchProbeRequest,
+  probeInputChecks,
+  type InputCheck,
   probeArguments,
   parameterScopes,
   type ProbeToolCall,
@@ -49,19 +51,21 @@ import {
   type EnvironmentSource,
   type ReplayedBody,
 } from "./environmentSource.js";
+import { selectsRecordedLine, type ReplayResult } from "./environmentReplay.js";
 import {
-  selectsRecordedLine,
-  type ReplayArguments,
-  type ReplayResult,
-} from "./environmentReplay.js";
-import { prepareServedState, servedCatalog } from "./environmentState.js";
-import type { StateAnswer } from "./environmentStateAnswer.js";
+  prepareServedState,
+  servedCatalog,
+  type EnvironmentState,
+} from "./environmentState.js";
+import {
+  renderedFromState,
+  type StateAnswer,
+} from "./environmentStateAnswer.js";
 import { EnvironmentStateStore } from "./environmentStateStore.js";
 import {
   environmentToolAnswer,
   type EnvironmentToolAnswer,
 } from "./environmentToolAnswer.js";
-import type { EnvironmentToolDefinition } from "./environmentTools.js";
 
 /** One probe capture file: its label for the report and its parsed JSON. */
 export interface CompareProbeInput {
@@ -109,6 +113,7 @@ export interface CompareReport {
     readonly manifest_evidence_id: string;
     readonly evidence_id: string;
     readonly state: "served" | "replay-only";
+    readonly initial_state_sha256?: string;
   };
   readonly summary: {
     readonly probes: number;
@@ -178,12 +183,6 @@ const entityOf = (
   return { scope, at, identity, rules };
 };
 
-const fromState = (answer: ReplayResult): boolean => {
-  const state = (answer as Partial<StateAnswer>).state;
-  // Missing-item selection comes from state, but its response is a recording.
-  return state?.source === "state" && state.view !== "missing";
-};
-
 /** Identity facts come from decoded JSON or text scalars, never binary presentations or truncated bodies. */
 const identityValue = (body: ReplayedBody): JsonValue | undefined => {
   if (body.kind === "json") return body.value;
@@ -193,7 +192,8 @@ const identityValue = (body: ReplayedBody): JsonValue | undefined => {
 
 /** The environment's body as the application's is read: a replayed recording of empty text, unlike a JSON empty string, is no body. */
 const envBody = (run: ProbeRun, answer: ReplayResult): ReplayedBody => {
-  if (fromState(answer)) return { kind: "json", value: answer.body };
+  if (renderedFromState(answer) !== undefined)
+    return { kind: "json", value: answer.body };
   const exchange = run.source.exchanges.get(answer.replay.record_ordinal);
   if (exchange === undefined)
     return answer.body === ""
@@ -232,7 +232,7 @@ const answersCall = (
   args: Readonly<Record<string, JsonValue>>,
   answer: ReplayResult,
 ): boolean => {
-  if (fromState(answer)) return true;
+  if (renderedFromState(answer) !== undefined) return true;
   const exchange = run.source.exchanges.get(answer.replay.record_ordinal);
   if (
     !answer.replay.exact_match ||
@@ -244,22 +244,6 @@ const answersCall = (
   // A tool with no body parameter matches; one that takes a body matches only the body this call sent, including none.
   if (body === undefined) return true;
   return same(run.recordedBodies.get(exchange.ordinal), ownMember(args, body));
-};
-
-/** A served tool's input check: the first problem with a call's arguments, or undefined. */
-type InputCheck = (args: ReplayArguments) => string | undefined;
-
-/** The input schema check the MCP server applies before a served tool answers, so a call it refuses is not compared as answered. */
-const inputCheck = (definition: EnvironmentToolDefinition): InputCheck => {
-  const schema = fromJsonSchema<ReplayArguments>(definition.inputSchema)[
-    "~standard"
-  ];
-  return (args) => {
-    const checked = schema.validate(args);
-    return checked instanceof Promise
-      ? undefined
-      : checked.issues?.[0]?.message;
-  };
 };
 
 interface ProbeRun {
@@ -482,11 +466,52 @@ const reportFacts = (
   };
 };
 
+/** Each probe owns its state and counters, including when several probes share a starting document. */
+const probeStore = (
+  state: EnvironmentState | undefined,
+  initialState: unknown,
+  operation: string,
+): Result<EnvironmentStateStore | undefined, AnalysisError> => {
+  const store =
+    state === undefined ? undefined : new EnvironmentStateStore(state);
+  if (initialState !== undefined) {
+    if (store === undefined)
+      return err(
+        inputError(
+          operation,
+          [
+            {
+              path: ["initial_state"],
+              reason: "invalid_value",
+              message:
+                "A replay-only environment cannot load an initial state.",
+            },
+          ],
+          "Choose an environment that serves state.",
+        ),
+      );
+    const loaded = store.replace(initialState);
+    if (!loaded.ok)
+      return err(
+        inputError(
+          operation,
+          loaded.error.issues.map((issue) => ({
+            ...issue,
+            path: ["initial_state", ...issue.path],
+          })),
+          "Cannot load this initial state for the selected environment.",
+        ),
+      );
+  }
+  return ok(store);
+};
+
 /** Compare an environment with probe captures of the application: each probe from a reset state, every request answered and compared. */
 export const compareEnvironment = (input: {
   readonly source: EnvironmentSource;
   readonly captureValue: unknown;
   readonly probes: readonly CompareProbeInput[];
+  readonly initialState?: unknown;
   readonly operation: string;
 }): Result<CompareReport, AnalysisError> => {
   const { source, operation } = input;
@@ -495,12 +520,7 @@ export const compareEnvironment = (input: {
   }).state;
   const catalog = servedCatalog(source, state, source.manifest.name, operation);
   if (!catalog.ok) return catalog;
-  const served = new Map(
-    catalog.value.tools.map((definition) => [
-      definition.name,
-      inputCheck(definition),
-    ]),
-  );
+  const served = probeInputChecks(catalog.value.tools);
   const bodies = bodyTools(catalog.value.tools);
   const recorded = parseCaptureEvidence(
     operation,
@@ -515,6 +535,7 @@ export const compareEnvironment = (input: {
         ])
       : [],
   );
+  let initialDigest: string | undefined;
   const probes: CompareProbeReport[] = [];
   for (const [index, probe] of input.probes.entries()) {
     const probeError = (message: string) =>
@@ -537,8 +558,11 @@ export const compareEnvironment = (input: {
       return probeError(
         "a browser probe needs capture.network.response_body selected, or only statuses would compare.",
       );
-    const store =
-      state === undefined ? undefined : new EnvironmentStateStore(state);
+    const initialized = probeStore(state, input.initialState, operation);
+    if (!initialized.ok) return initialized;
+    const store = initialized.value;
+    if (input.initialState !== undefined && store !== undefined)
+      initialDigest ??= sha256Hex(JSON.stringify(store.snapshot()));
     const run: ProbeRun = {
       source,
       recordedBodies,
@@ -573,6 +597,9 @@ export const compareEnvironment = (input: {
       manifest_evidence_id: source.manifestEvidenceId,
       evidence_id: source.evidenceId,
       state: state === undefined ? "replay-only" : "served",
+      ...(initialDigest === undefined
+        ? {}
+        : { initial_state_sha256: initialDigest }),
     },
     ...reportFacts(probes),
     probes,
