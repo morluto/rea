@@ -32,6 +32,12 @@ use `{"kind":"android-class","facet":"methods"}` or select `fields`,
 `inner-classes`, or `mapping-symbols` when a mapping was supplied. For individual
 static references, use `{"kind":"android-references","facet":"references"}`.
 
+For two already inspected APKs, use `compare_android_declarations` with the
+complete inspection IDs (a summary's `normalized_result.parent_evidence_id`).
+It compares selected SDK and component declarations and reports the permission
+names observed on each side. Incomplete coverage or duplicate components can
+leave differences unknown. See [declaration comparison](https://github.com/morluto/rea/blob/main/docs/guides/android/android-analysis.md#compare-retained-declarations).
+
 For JNI implementations, discover `inspect_android_jni_bindings`. Select raw
 DEX class/method identities and optional descriptors, ABI or logical library
 paths. Prefer `detail: "summary"`; complete Evidence remains retained and

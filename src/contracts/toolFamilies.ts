@@ -90,7 +90,10 @@ export const TOOL_FAMILY_DEFINITIONS = [
   {
     id: "android",
     surface: "android-provider",
-    contracts: TOOL_CONTRACT_GROUPS.ANDROID_TOOL_CONTRACTS,
+    contracts: [
+      ...TOOL_CONTRACT_GROUPS.ANDROID_TOOL_CONTRACTS,
+      ...TOOL_CONTRACT_GROUPS.ANDROID_COMPARISON_TOOL_CONTRACTS,
+    ],
   },
   {
     id: "pcap",

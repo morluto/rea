@@ -171,6 +171,9 @@ export const CAPABILITY_DECLARATIONS = {
       providerBinding(JADX_PROVIDER_IDENTITY, {
         group: "ANDROID_TOOL_CONTRACTS",
       }),
+      providerBinding(ANDROID_APPLICATION_PROVIDER, {
+        group: "ANDROID_COMPARISON_TOOL_CONTRACTS",
+      }),
     ],
   },
   androidApplicationGraph: singleOperation(

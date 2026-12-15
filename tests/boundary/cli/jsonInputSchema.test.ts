@@ -10,6 +10,7 @@ import {
   CLI_COMMANDS,
   cliCommandFor,
 } from "../../../src/contracts/cliCommandNames.js";
+import { COMPARE_ANDROID_DECLARATIONS_CONTRACT } from "../../../src/contracts/android/androidComparisonContracts.js";
 import { artifactComparisonInputSchema } from "../../../src/contracts/artifactComparisonContracts.js";
 import {
   compareApplicationVersionsRequestSchema,
@@ -156,6 +157,10 @@ const documents: readonly {
       ["left", "path"],
       ["right", "path"],
     ],
+  },
+  {
+    command: cliCommandFor("compare_android_declarations"),
+    schema: frame(COMPARE_ANDROID_DECLARATIONS_CONTRACT.inputSchema),
   },
   {
     command: cliCommandFor("compare_wasm_interfaces"),
