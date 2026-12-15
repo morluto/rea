@@ -1,10 +1,11 @@
-import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import type {
+  BinaryTarget,
+  MipsElfMetadata,
+} from "../domain/binaryTargetTypes.js";
 import {
   ghidraMipsGnuAttributesUnsupportedReason,
-  ghidraMipsUnsupportedReason,
+  ghidraMipsIncompleteDeclarationsReason,
 } from "./GhidraMipsProfile.js";
-import { ghidraPowerPcUnsupportedReason } from "./GhidraPowerPcProfile.js";
-import { ghidraRiscvUnsupportedReason } from "./GhidraRiscvProfile.js";
 
 /** Allegrex's ELF machine declaration, not a filename or inferred instruction. */
 export const isGhidraPspTarget = (target: BinaryTarget): boolean =>
@@ -14,25 +15,15 @@ export const isGhidraPspTarget = (target: BinaryTarget): boolean =>
   target.mips !== undefined &&
   (target.mips.flags & 0x00ff0000) === 0x00a20000;
 
-/** PSP has its own verified interpretation; generic MIPS rules remain unchanged. */
-export const ghidraProcessorUnsupportedReason = (
-  target: BinaryTarget,
+/** Why the verified PSPSDK Allegrex declaration does not cover this PSP target. */
+export const ghidraPspUnsupportedReason = (
+  metadata: MipsElfMetadata,
 ): string | null => {
-  if (target.kind === "executable" && target.architecture === "powerpc")
-    return ghidraPowerPcUnsupportedReason(target);
-  if (target.kind === "executable" && target.architecture === "riscv")
-    return ghidraRiscvUnsupportedReason(target);
-  if (
-    target.kind !== "executable" ||
-    target.architecture !== "mips" ||
-    !isGhidraPspTarget(target)
-  )
-    return ghidraMipsUnsupportedReason(target);
-  const metadata = target.mips;
-  if (metadata === undefined) return "PSP analysis requires ELF metadata.";
   const gnuAttributesReason =
     ghidraMipsGnuAttributesUnsupportedReason(metadata);
   if (gnuAttributesReason !== null) return gnuAttributesReason;
+  const incomplete = ghidraMipsIncompleteDeclarationsReason(metadata);
+  if (incomplete !== null) return incomplete;
   if (metadata.elfClass !== 32 || metadata.byteOrder !== "little")
     return "The PSP Allegrex profile requires little-endian ELF32.";
   if (metadata.type !== 2)

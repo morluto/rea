@@ -6,10 +6,10 @@ import { describe, expect, it } from "vitest";
 
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
 import {
-  artifactOccurrenceAt,
   artifactParentPaths,
   writeOrderedZip,
 } from "../../fixtures/artifactEntryOrder.js";
+import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const permutations = [

@@ -1,5 +1,10 @@
 [
-  { "code": "en", "name": "English", "readme": "README.md", "dir": "ltr" },
+  {
+    "code": "en",
+    "name": "English",
+    "readme": "README.md",
+    "dir": "ltr"
+  },
   {
     "code": "zh-CN",
     "name": "简体中文",
@@ -112,6 +117,48 @@
     "code": "el",
     "name": "Ελληνικά",
     "readme": "docs/readme/README_el.md",
+    "dir": "ltr"
+  },
+  {
+    "code": "ml",
+    "name": "മലയാളം",
+    "readme": "docs/readme/README_ml.md",
+    "dir": "ltr"
+  },
+  {
+    "code": "ur-Latn",
+    "name": "Roman Urdu",
+    "readme": "docs/readme/README_ur-Latn.md",
+    "dir": "ltr"
+  },
+  {
+    "code": "ro",
+    "name": "Română",
+    "readme": "docs/readme/README_ro.md",
+    "dir": "ltr"
+  },
+  {
+    "code": "bg",
+    "name": "Български",
+    "readme": "docs/readme/README_bg.md",
+    "dir": "ltr"
+  },
+  {
+    "code": "hi",
+    "name": "हिन्दी",
+    "readme": "docs/readme/README_hi.md",
+    "dir": "ltr"
+  },
+  {
+    "code": "nl",
+    "name": "Nederlands",
+    "readme": "docs/readme/README_nl.md",
+    "dir": "ltr"
+  },
+  {
+    "code": "bn",
+    "name": "বাংলা",
+    "readme": "docs/readme/README_bn.md",
     "dir": "ltr"
   }
 ]
