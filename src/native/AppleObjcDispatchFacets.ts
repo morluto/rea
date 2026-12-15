@@ -20,6 +20,7 @@ import type {
 } from "./AppleSwiftDispatchFacets.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ObjcListMemberships } from "./ObjcListMemberships.js";
+import { createObjcListDiagnostics } from "./ObjcListDiagnostics.js";
 
 /** Byte readers shared by Objective-C class/method/ivar decode facets. */
 export interface ObjcDispatchReaders {
@@ -276,18 +277,16 @@ export const decodeObjcDispatchFacets = (input: {
   // unknown may be either, so neither establishes an empty slot. A nonzero
   // word whose fixups are unknown is still read, as structural metadata is,
   // but does not establish the object it names.
-  const createListSlotReader = () => {
+  const createListSlotReader = (subject: string) => {
     let listSlotsExamined = 0;
-    const refuse = (
-      field: bigint,
-      reason: string,
-      kind: "unmapped" | "unresolved",
-    ) => {
-      const admitted = budget.admit();
-      failures.push(`${hex(field)}: ${reason}`);
-      return err(admitted ? kind : ("exhausted" as const));
-    };
-    return (
+    const diagnostics = createObjcListDiagnostics({
+      bindingLabel: (symbol) =>
+        `${subject} bound to ${symbol}, not an object in this image, at `,
+      omitted: `; further ${subject} diagnostics omitted`,
+    });
+    const refuse = (kind: "unmapped" | "unresolved") =>
+      err(budget.admit() ? kind : ("exhausted" as const));
+    const readSlot = (
       field: bigint,
     ): Result<
       { readonly address: bigint; readonly membership: ObjcListMembership },
@@ -303,27 +302,32 @@ export const decodeObjcDispatchFacets = (input: {
         slot = read.resolvePointer(field);
       } catch (cause: unknown) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
-        return refuse(field, errorMessage(cause), "unmapped");
+        diagnostics.note(`${hex(field)}: `, errorMessage(cause));
+        return refuse("unmapped");
       }
       if (slot.kind === "raw" || slot.kind === "rebase")
         return ok({ address: slot.target, membership: "established" });
       if (slot.kind === "unknown" && slot.raw !== 0n) {
-        failures.push(
-          `${hex(field)}: ${slot.reason}; read from its stored word ${hex(slot.raw)}`,
+        diagnostics.note(
+          `${hex(field)}: `,
+          slot.reason,
+          `; read from its stored word ${hex(slot.raw)}`,
         );
         return ok({ address: slot.raw, membership: "unresolved" });
       }
-      return refuse(
-        field,
-        slot.kind === "bind"
-          ? `list slot is bound to ${slot.symbol}, not an object in this image`
-          : slot.reason,
-        "unresolved",
-      );
+      if (slot.kind === "bind")
+        diagnostics.noteBinding(field, () => slot.symbol);
+      else diagnostics.note(`${hex(field)}: `, slot.reason);
+      return refuse("unresolved");
     };
+    const report = () => {
+      const text = diagnostics.text();
+      if (text !== null) failures.push(text);
+    };
+    return { read: readSlot, report };
   };
-  const readProtocolListSlot = createListSlotReader();
-  const readClassListSlot = createListSlotReader();
+  const protocolListSlotReader = createListSlotReader("protocol list slot");
+  const classListSlotReader = createListSlotReader("class list slot");
   for (const section of sections.filter(
     ({ name }) => name === "__objc_protolist",
   )) {
@@ -338,7 +342,7 @@ export const decodeObjcDispatchFacets = (input: {
         break;
       }
       const field = section.address + BigInt(index * 8);
-      const pointer = readProtocolListSlot(field);
+      const pointer = protocolListSlotReader.read(field);
       if (!pointer.ok) {
         if (pointer.error === "exhausted") break;
         continue;
@@ -353,6 +357,7 @@ export const decodeObjcDispatchFacets = (input: {
       }
     }
   }
+  protocolListSlotReader.report();
   const visited = new Set<bigint>();
   const classMemberships = new ObjcListMemberships<
     ObjcSwiftMetadata["objc_classes"][number]
@@ -543,7 +548,7 @@ export const decodeObjcDispatchFacets = (input: {
         break;
       }
       const field = section.address + BigInt(index * 8);
-      const pointer = readClassListSlot(field);
+      const pointer = classListSlotReader.read(field);
       if (!pointer.ok) {
         if (pointer.error === "exhausted") {
           objcClassListScanTruncated = true;
@@ -577,6 +582,7 @@ export const decodeObjcDispatchFacets = (input: {
       }
     }
   }
+  classListSlotReader.report();
   // Only listed class objects decide this coverage: a slot left unexamined
   // or a listed class the budget refused may hide a class.
   const classList: ObjcClassListScan = {

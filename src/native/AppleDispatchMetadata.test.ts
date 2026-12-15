@@ -4093,7 +4093,10 @@ describe("Objective-C protocol class properties", () => {
 });
 
 describe("Objective-C class-list slots", () => {
-  const scan = (slot: ObjcDispatchFixture["readers"]["resolvePointer"]) => {
+  const scan = (
+    slot: ObjcDispatchFixture["readers"]["resolvePointer"],
+    slots = 1,
+  ) => {
     const readers: ObjcDispatchFixture["readers"] = {
       pointer: () => 0n,
       u32: () => 0,
@@ -4105,7 +4108,9 @@ describe("Objective-C class-list slots", () => {
       ...objcDispatchSourceReaders,
     };
     return decodeObjcDispatchFacets({
-      sections: [{ name: "__objc_classlist", address: 0x1000n, size: 8 }],
+      sections: [
+        { name: "__objc_classlist", address: 0x1000n, size: slots * 8 },
+      ],
       segments: [],
       readers,
       budget: {
@@ -4114,29 +4119,49 @@ describe("Objective-C class-list slots", () => {
         isFull: () => false,
         markTruncated: () => {},
       },
-      maxListSlots: 10,
+      maxListSlots: Math.max(10, slots),
       result: emptyObjcDispatchResult(),
     });
   };
+  const boundTo = (symbol: string) => () => ({
+    kind: "bind" as const,
+    symbol,
+    binding_source: "bind" as const,
+    library_ordinal: 1,
+    library: "/System/Library/Frameworks/AppKit.framework/AppKit",
+    weak: false,
+    addend: 0n,
+  });
 
   it("keeps a bound slot unresolved rather than empty", () => {
-    const decoded = scan(() => ({
-      kind: "bind",
-      symbol: "_OBJC_CLASS_$_Document",
-      binding_source: "bind",
-      library_ordinal: 1,
-      library: "/System/Library/Frameworks/AppKit.framework/AppKit",
-      weak: false,
-      addend: 0n,
-    }));
+    const decoded = scan(boundTo("_OBJC_CLASS_$_Document"));
     expect(decoded.classList).toMatchObject({
       examined: 1,
       unread: 0,
       unresolved: 1,
     });
     expect(decoded.failures).toEqual([
-      "0x1000: list slot is bound to _OBJC_CLASS_$_Document, not an object in this image",
+      'class list slot bound to "_OBJC_CLASS_$_Document", not an object in this image, at 0x1000',
     ]);
+  });
+
+  it("names a repeated bound symbol once and bounds the slot diagnostics", () => {
+    const symbol = `_OBJC_CLASS_$_${"A".repeat(1 << 16)}`;
+    const decoded = scan(boundTo(symbol), 1000);
+    expect(decoded.classList).toMatchObject({
+      examined: 1000,
+      unread: 0,
+      unresolved: 1000,
+    });
+    expect(decoded.failures).toHaveLength(1);
+    const [diagnostic] = decoded.failures;
+    expect(diagnostic!.length).toBeLessThanOrEqual(8192);
+    expect(diagnostic).toMatch(
+      /^class list slot bound to "_OBJC_CLASS_\$_A+"… \(65550 UTF-16 code units\), not an object in this image, at 0x1000, 0x1008, /,
+    );
+    expect(diagnostic).toMatch(
+      /; further class list slot diagnostics omitted$/,
+    );
   });
 
   it("keeps a zero slot whose fixups are unknown unresolved", () => {
