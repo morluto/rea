@@ -70,6 +70,26 @@ module TriageLabels
     end
   end
 
+  def self.pr_numbers(repo, repository_id, run, request)
+    head_repository = run["head_repository"]
+    return [] unless run["event"] == "pull_request" && head_repository
+
+    owner = head_repository.fetch("owner").fetch("login")
+    branch = run["head_branch"]
+    sha = run["head_sha"]
+    return [] unless branch && sha
+
+    candidates = request.call("repos/#{repo}/pulls", "--method", "GET", "-f", "state=open",
+                              "-f", "head=#{owner}:#{branch}", "-f", "per_page=100", "--paginate", "--jq",
+                              ".[] | [.number, .state, .base.repo.id, .head.repo.id, .head.ref, .head.sha] | @json")
+    # Fork runs can omit pull_requests. Match current API data to the run's head identity.
+    identity = ["open", repository_id, head_repository.fetch("id"), branch, sha]
+    candidates.each_line.filter_map do |line|
+      number, *candidate_identity = JSON.parse(line)
+      Integer(number) if candidate_identity == identity
+    end
+  end
+
   def self.apply(repo:, number:, is_pr:, request: method(:api))
     config = YAML.safe_load_file(CONFIG)
     issue_path = "repos/#{repo}/issues/#{number}"
@@ -94,8 +114,17 @@ module TriageLabels
 end
 
 if $PROGRAM_NAME == __FILE__
+  repo = ENV.fetch("GITHUB_REPOSITORY")
   event = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH")))
-  is_pr = ENV.fetch("GITHUB_EVENT_NAME") == "pull_request_target"
-  number = Integer(event.fetch(is_pr ? "pull_request" : "issue").fetch("number"))
-  TriageLabels.apply(repo: ENV.fetch("GITHUB_REPOSITORY"), number: number, is_pr: is_pr)
+  case ENV.fetch("GITHUB_EVENT_NAME")
+  when "issues"
+    number = Integer(event.fetch("issue").fetch("number"))
+    TriageLabels.apply(repo: repo, number: number, is_pr: false)
+  when "workflow_run"
+    repository_id = Integer(ENV.fetch("GITHUB_REPOSITORY_ID"))
+    run = event.fetch("workflow_run")
+    TriageLabels.pr_numbers(repo, repository_id, run, TriageLabels.method(:api)).each do |number|
+      TriageLabels.apply(repo: repo, number: number, is_pr: true)
+    end
+  end
 end
