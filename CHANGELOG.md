@@ -80,6 +80,8 @@
 
 - Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
 
+- Reserve time to publish full Source tests reports after slower CI runs. [#19710](https://github.com/morluto/rea/issues/19710).
+
 - Restore automatic pull-request labeling after the title check. An hourly check also labels recently updated open pull requests that miss the title workflow, including those with merge conflicts. [#19642](https://github.com/morluto/rea/issues/19642).
 
 - Release idle artifact member streams when another abort listener stops event propagation. [#19482](https://github.com/morluto/rea/pull/19482). Thanks @ShuaixinHuang.
@@ -255,8 +257,6 @@
 - Explain how to deepen a shallow checkout when `test:changed` cannot find a shared commit. Thanks @Zarl-prog. [#19691](https://github.com/morluto/rea/pull/19691)
 
 - Log active test modules in fast built-dependent CI shards so interrupted jobs retain progress before the final report. [#14685](https://github.com/morluto/rea/pull/14685). Thanks @MalikAhed.
-
-- Reserve time to publish full Source tests reports after slower CI runs. [#19710](https://github.com/morluto/rea/issues/19710).
 
 - Bound retained JavaScript fact, group and module pages by serialized size while preserving exact identities, filters, oversized rows and continuation. [#18632](https://github.com/morluto/rea/pull/18632). Thanks @xu91102.
 
