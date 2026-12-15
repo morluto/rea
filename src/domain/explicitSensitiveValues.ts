@@ -1,5 +1,7 @@
 import { toUSVString } from "node:util";
 
+import { byteToHex } from "../kernel/byteToHex.js";
+
 /**
  * The one owner for redacting declared sensitive values: literals a caller
  * explicitly marked sensitive, and transport credentials REA minted itself.
@@ -92,7 +94,8 @@ export function* explicitValueSpans(
 /**
  * Encoded spellings a declared value can take in retained evidence:
  * - `uri-component`: `encodeURIComponent`;
- * - `uri-query`: a WHATWG special-URL query, which also escapes `'`;
+ * - `uri-query`: `encodeURIComponent` with apostrophes escaped as `%27`, or
+ *   a value encoded using the WHATWG special-query percent-encode set;
  * - `uri-plus-space`: a URI component whose spaces are written `+`;
  * - `form`: `application/x-www-form-urlencoded`;
  * - `json-escaped`: the body of a JSON string literal;
@@ -122,6 +125,18 @@ const base64Stable = (bytes: Buffer, offset: number): string => {
   );
 };
 
+const whatwgQuery = (scalar: string): string => {
+  let encoded = "";
+  for (const byte of Buffer.from(scalar, "utf8")) {
+    const char = String.fromCharCode(byte);
+    encoded +=
+      byte < 0x21 || byte > 0x7e || `"#'<>`.includes(char)
+        ? `%${byteToHex(byte).toUpperCase()}`
+        : char;
+  }
+  return encoded;
+};
+
 const spellingsOf = (value: string, spelling: ExplicitSpelling): string[] => {
   // URL and form serializers replace unpaired surrogates with U+FFFD.
   const scalar = toUSVString(value);
@@ -129,7 +144,10 @@ const spellingsOf = (value: string, spelling: ExplicitSpelling): string[] => {
     case "uri-component":
       return [encodeURIComponent(scalar)];
     case "uri-query":
-      return [encodeURIComponent(scalar).replace(/'/gu, "%27")];
+      return [
+        encodeURIComponent(scalar).replace(/'/gu, "%27"),
+        whatwgQuery(scalar),
+      ];
     case "uri-plus-space":
       return [encodeURIComponent(scalar).replaceAll("%20", "+")];
     case "form":

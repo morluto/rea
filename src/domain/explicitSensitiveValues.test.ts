@@ -142,6 +142,7 @@ it("spells a declared value in each selected encoding", () => {
   ).toEqual([
     "a%20b'%2F%C3%A9",
     "a%20b%27%2F%C3%A9",
+    "a%20b%27/%C3%A9",
     "a+b'%2F%C3%A9",
     "a+b%27%2F%C3%A9",
   ]);
