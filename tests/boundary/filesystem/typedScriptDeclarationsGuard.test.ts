@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 import { expect, it } from "vitest";
 
 import { findTypedScriptSiblingDeclarations } from "../../../scripts/verify/typed-script-declarations-guard.mjs";
@@ -28,6 +30,12 @@ it("accepts a typed script with no sibling declaration file", async () => {
     "tsconfig.scripts.json": JSON.stringify({ files: [scriptPath] }),
     [scriptPath]: "export const value = 1;\n",
   });
+
+  await expect(findTypedScriptSiblingDeclarations(root)).resolves.toEqual([]);
+});
+
+it("reports no sibling declaration for this repository's typed scripts", async () => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
 
   await expect(findTypedScriptSiblingDeclarations(root)).resolves.toEqual([]);
 });

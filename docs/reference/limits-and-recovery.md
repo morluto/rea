@@ -706,6 +706,17 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+Linux romfs parsing enforces five representation allowances: 64 nested
+directory levels ("The romfs directory depth allowance"), 65,536 visited
+headers ("The romfs entry count allowance"), 1,024 bytes per volume or entry
+name ("The romfs filename byte allowance"), 16 MiB of aggregate expanded
+logical, source and resolved hard link target paths ("The romfs expanded path
+allowance"), and 16 MiB of
+aggregate raw bytes for retained symlink targets ("The romfs symlink target
+byte allowance"). This release has no runtime override for them. Regular file bytes share
+`artifact_limits.expanded_bytes`. See
+[Linux romfs images](../guides/firmware/romfs-images.md).
+
 MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
 resources at the MQL program resource record allowance, before the resource
 table is read.
@@ -727,9 +738,7 @@ It has three variants. Each one projects under `details.refusal` with the
 | `adjustable_budget`  | an `AnalysisSettingLimit`, or a `control_kind: "parameter"` limit, bound as `limit`                                                      | `control`, `setting` and `source` (settings only), `effective_value`, `unit`, `range`, `default_value` (parameters only), optional `required_value` |
 | `ambiguous_selector` | `AnalysisInputError` option `ambiguousSelector: { field, candidates }`                                                                   | `field`, `candidates`                                                                                                                               |
 
-Presentation is total over these variants. Authored remediation still wins,
-so a producer that binds a parameter or setting limit omits it unless it adds
-something the facts cannot say. Without it, the variant names the recovery:
+Presentation is total over these variants. Typed refusal guidance takes precedence over authored `remediationAction`, and `limit` is mutually exclusive with a free-text `remediationAction` in resource-constraint error options (except for environment-controlled limits where the type permits an explicit remediation note). The variant names the recovery:
 fixed ceilings and their narrowing step, the budget's control and range for the
 caller's lifetime, or the selector field and its candidates. A resource refusal
 never falls back to text about worker limits, the MCP transport, or doctor. An

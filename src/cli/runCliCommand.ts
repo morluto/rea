@@ -179,7 +179,7 @@ export const runCliCommand = async (
           };
           // Refusal recovery is rendered in this command's spelling.
           const rawValue = await runWithAnalysisRefusalSpelling(
-            cliRefusalSpelling(projection),
+            cliRefusalSpelling(projection, entry.name),
             () =>
               entry.definition.run({
                 ...parsed.value,
