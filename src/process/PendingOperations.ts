@@ -1,5 +1,5 @@
-import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 
 /** Validate a bounded wait before its caller transfers operation ownership. */
 export const validatePendingOperationTimeout = (
