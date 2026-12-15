@@ -4006,6 +4006,7 @@
 * **hooks:** check the advertised-schema summary before pushing source changes ([#15428](https://github.com/morluto/rea/issues/15428)) ([866ff01](https://github.com/morluto/rea/commit/866ff0104f26dbed9c2efad3b3428ced7a33f3c9))
 * preserve fast built shard progress before the job timeout ([#19551](https://github.com/morluto/rea/issues/19551)) ([783b468](https://github.com/morluto/rea/commit/783b4684a682d976ec35d26b03b0e2b85c043888))
 * report progress from fast built test shards ([#14685](https://github.com/morluto/rea/issues/14685)) ([68a7e55](https://github.com/morluto/rea/commit/68a7e551277c9d5a6e014c4698880de847e95d9e))
+* reuse provider preparation for browser verification jobs ([#19702](https://github.com/morluto/rea/issues/19702)) ([f8440d2](https://github.com/morluto/rea/commit/f8440d281924291b325410674fd56792124bbe49))
 * run native host checks for process ownership changes ([#19445](https://github.com/morluto/rea/issues/19445)) ([8484551](https://github.com/morluto/rea/commit/8484551fbb1d00cafe77460425f727d003ccb4d3))
 * **selection:** run the inventory guard when a change only removes tests ([#18964](https://github.com/morluto/rea/issues/18964)) ([e78b55f](https://github.com/morluto/rea/commit/e78b55f0da2cbba8fb9d8a3a31ff7d217bfba66f))
 * **test-selection:** run every portable test when error classification changes ([#15705](https://github.com/morluto/rea/issues/15705)) ([df081bf](https://github.com/morluto/rea/commit/df081bf7ac61538275ebe28e46e8d00d38910dd6))
