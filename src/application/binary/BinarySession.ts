@@ -1516,6 +1516,7 @@ export class BinarySession
       return ok(
         await operation({
           resourceScope: this.resourceScope,
+          isOperationAvailable: (name) => this.#currentlyAvailable(name),
           execute: (name, arguments_, options) =>
             this.#execute(name, arguments_, options, Promise.resolve(), {
               callerOperation: operationName,

@@ -99,7 +99,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "analyze_swift_types",
     providerEffects(evidenceEffects, providerRemoteEffects),
-    'Classify analyzed Swift procedure names into classes, structs, enums, protocols and extensions using manglings or same-address symbol aliases. Returns deduplicated procedure-name counts, not unique source types; provider names, mangled_names and unresolved classifications remain available. Category and case-sensitive literal pattern filters do not suppress unclassified rows. Example: {category: "structs", pattern: "Pair"}.',
+    'Classify analyzed Swift procedure names into classes, structs, enums, protocols and extensions using manglings or same-address symbol aliases. Counts deduplicate procedure names. Results retain provider names, mangled_names and unresolved classifications. The pattern matches a case-sensitive literal in the observed names or aliases. The category filter preserves matching unclassified rows. Where the session has a Mach-O byte reader, inspect_native_dispatch_metadata can report decoded Swift type declarations with separate coverage. Example: {category: "structs", pattern: "Pair"}.',
     enhancedInputSchemas.analyze_swift_types,
   ),
   enhanced(
