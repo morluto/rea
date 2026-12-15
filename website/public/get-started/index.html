@@ -315,9 +315,9 @@ npm -v</code></pre>
               </div>
               <p>
                 If <code>node -v</code> prints v22.23.4+, v24.22.1+ or
-                v26.12.1+, you're ready. If it prints an older version or "not
-                recognized" / "command not found", install
-                <span translate="no">Node.js</span> 24 LTS:
+                v26.12.1+, you're ready. For an older version or a missing
+                command, follow the <span translate="no">Node.js</span>
+                instructions for your system below.
               </p>
               <details class="evidence-details" id="node-windows-help">
                 <summary translate="no">Windows (PowerShell)</summary>
@@ -369,10 +369,14 @@ npm -v</code></pre>
               <details class="evidence-details" id="node-macos-help">
                 <summary translate="no">macOS</summary>
                 <p>
-                  For a first installation, download the
+                  On macOS 12–13.4, use
+                  <a href="https://nodejs.org/en/download/archive/v22.24.0"
+                    >Node.js 22</a
+                  >
+                  (22.23.4+). On 13.5+, run
                   <a href="https://nodejs.org/en/download"
-                    >Node.js 24 LTS macOS installer (.pkg)</a
-                  >, open it and follow the installer. Then reopen Terminal.
+                    >the Node.js 24 LTS installer (.pkg)</a
+                  >. Reopen Terminal.
                 </p>
                 <details class="evidence-details">
                   <summary>Already use Homebrew?</summary>
@@ -1484,7 +1488,13 @@ npx rea-agents setup</code></pre>
                   <tbody>
                     <tr>
                       <td>JavaScript / Electron</td>
-                      <td translate="no">Node.js + npm</td>
+                      <td>
+                        Node.js + npm
+                        <a
+                          href="https://github.com/morluto/rea/blob/main/docs/reference/supported-targets.md#host-compatibility"
+                          >and system tools</a
+                        >
+                      </td>
                       <td><a href="../guides/javascript/">Open guide</a></td>
                     </tr>
                     <tr>
@@ -1564,7 +1574,7 @@ npx rea-agents setup</code></pre>
                     </tr>
                     <tr>
                       <td>SQLite database</td>
-                      <td translate="no">Node.js 24.15+ / 26+</td>
+                      <td translate="no">Node.js 24.22.1+ / 26.12.1+</td>
                       <td>
                         <a
                           href="https://github.com/morluto/rea/blob/main/docs/guides/data/sqlite-databases.md"

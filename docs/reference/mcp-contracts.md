@@ -2065,7 +2065,7 @@ These deadlines have different owners:
 | Hopper startup       | REA allows 120,000 ms by default; `REA_HOPPER_STARTUP_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid values fail configuration validation. Startup failure is reported by the first provider query.                                                                                          |
 | Ghidra startup       | REA allows 330,000 ms by default; `REA_GHIDRA_STARTUP_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid supplied values fail configuration validation. Startup failure is reported by the first provider query.                                                                                 |
 | Darwin swiftc helper | REA allows 120,000 ms by default for ownership-helper compilation; `REA_SWIFTC_COMPILE_TIMEOUT_MS` accepts decimal integers from 1–2,147,483,647 ms. Invalid values fail configuration validation. Set it in the environment that starts REA and restart REA; the next ownership-helper compile uses the new value. |
-| Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.3.1 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
+| Individual tool call | The client bounds its wait, including cold engine startup. The pinned client SDK 2.4.0 defaults to 60,000 ms and can cancel earlier than REA's startup deadline.                                                                                                                                                    |
 
 For [Codex and Kimi registrations](../getting-started/client-configuration.md), setup supplies
 missing tool deadlines from the known provider allowance plus 120 seconds of
@@ -2116,7 +2116,7 @@ The pinned SDK can reset the request's inactivity timeout on progress with
 argument of `callTool`. Without that explicit client policy, the default
 60-second request deadline still expires despite waiting notifications.
 
-SDK 2.3.1 checks `maxTotalTimeout` when progress resets the timer; it does not
+SDK 2.4.0 checks `maxTotalTimeout` when progress resets the timer; it does not
 schedule a separate absolute timer for that setting. A silent interval can
 therefore run beyond the declared total. For an absolute caller deadline,
 also pass `signal: AbortSignal.timeout(totalBudgetMs)`. If the caller already

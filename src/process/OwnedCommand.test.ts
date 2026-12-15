@@ -573,3 +573,44 @@ it("retains binary stdout after the producer reuses its write buffer", async () 
   output.end(chunk);
   expect(output.bytes.equals(Buffer.from([0, 255, 42, 42]))).toBe(true);
 });
+
+it("packs fragmented stdout without exposing spare capacity", () => {
+  const output = new OwnedCommandStdoutBytes();
+  const byte = Buffer.alloc(1);
+  for (let value = 0; value < 7; value++) {
+    byte[0] = value;
+    output.write(byte);
+    output.write(Buffer.alloc(0));
+  }
+  const concat = vi.spyOn(Buffer, "concat");
+  let snapshot: Buffer;
+  try {
+    snapshot = output.bytes;
+    expect(concat.mock.calls[0]![0].length).toBeLessThan(7);
+  } finally {
+    concat.mockRestore();
+  }
+  const expected = Buffer.from([0, 1, 2, 3, 4, 5, 6]);
+  expect(snapshot.equals(expected)).toBe(true);
+  const tail = Buffer.from([255, 0, 42]);
+  output.end(tail);
+  expect(snapshot.equals(expected)).toBe(true);
+  snapshot.fill(0);
+  expect(output.bytes.equals(Buffer.concat([expected, tail]))).toBe(true);
+});
+
+it("retains no buffers for empty writes before binary output", () => {
+  const output = new OwnedCommandStdoutBytes();
+  const empty = Buffer.alloc(0);
+  for (let index = 0; index < 32; index++) output.write(empty);
+  const concat = vi.spyOn(Buffer, "concat");
+  try {
+    expect(output.bytes.length).toBe(0);
+    expect(concat.mock.calls[0]![0]).toHaveLength(0);
+  } finally {
+    concat.mockRestore();
+  }
+  const payload = Buffer.from([0, 255, 42]);
+  output.end(payload);
+  expect(output.bytes.equals(payload)).toBe(true);
+});

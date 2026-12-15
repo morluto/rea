@@ -82,7 +82,12 @@ export const readBoundedFileBytes = async (
     assertActive();
     const { bytesRead } = await read(buffer, total, buffer.length - total);
     assertActive();
-    if (bytesRead === 0) return buffer.subarray(0, total);
+    if (bytesRead === 0) {
+      const bytes = buffer.subarray(0, total);
+      return buffer.buffer.byteLength > Math.max(Buffer.poolSize, 2 * total)
+        ? Buffer.from(bytes)
+        : bytes;
+    }
     total += bytesRead;
     if (total > maxBytes) return undefined;
     if (total === buffer.length) return readChunks([buffer], total);

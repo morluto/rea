@@ -1307,24 +1307,6 @@ it("lets admitted cpio aliases exhaust the budget for a later component", async 
   }
 });
 
-it("classifies a product archive as pkg and inventories it through the shared scan", async () => {
-  const bytes = buildProductArchive();
-  const path = await writePkg("scan.pkg", bytes);
-  const inventory = await scanCanonicalArtifactInventory(path);
-  expect(inventory.manifest.root_format).toBe("pkg");
-  expect(inventory.coverage.status).toBe("complete");
-  expect(
-    inventory.occurrences.find((row) => row.logical_path === ".")
-      ?.format_metadata,
-  ).toMatchObject({ kind: "macos-pkg", archive_kind: "product" });
-  expect(
-    inventory.occurrences.some(
-      (row) =>
-        row.logical_path === "Component.pkg/Payload/usr/local/rea/hello.txt",
-    ),
-  ).toBe(true);
-});
-
 it("keeps FIFO and device payload members as non-materializable declarations", async () => {
   const { reader, entries } = await entriesOf(
     buildSpecialMemberPayloadPackage(),

@@ -1553,6 +1553,83 @@ it("preserves a selected Ghidra project's read-only guidance when an edit is req
   expect(starts).toEqual([]);
 });
 
+it("points unavailable tools to recorded candidate reasons for an unbound target", async () => {
+  const target = await createStubHopperProject("rea-unbound-recovery-");
+  const starts: string[] = [];
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([
+      {
+        ...candidate("alpha", starts),
+        inspectTargetSupport: () => ({
+          status: "unsupported",
+          code: "target_format_unsupported",
+          reason: "The fixture provider cannot open this format.",
+          diagnostics: {},
+        }),
+      },
+    ]),
+  );
+  const server = createServer(
+    { kind: "session", session },
+    { logger: silentLogger },
+  );
+  const mcp = new Client(
+    { name: "unbound-recovery", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  resources.push(mcp, server, { close: () => session.close() });
+  await server.connect(serverTransport);
+  await mcp.connect(clientTransport);
+  expect(
+    (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
+      .isError,
+  ).not.toBe(true);
+
+  const candidateRecovery = expect.stringMatching(
+    /analysis_provider_candidates.*refresh_candidates/,
+  );
+  for (const detail of ["summary", "complete"] as const) {
+    const { parsed } = await sessionStatusOf(mcp, { detail });
+    expect(parsed).toMatchObject({
+      analysis_provider_binding: null,
+      analysis_provider_candidates_observed: "target_selection",
+      analysis_provider_candidates: [
+        {
+          availability: { status: "available" },
+          target_support: {
+            status: "unsupported",
+            code: "target_format_unsupported",
+            reason: "The fixture provider cannot open this format.",
+          },
+        },
+      ],
+    });
+    for (const tool of ["address_name", "get_call_graph"]) {
+      expect(
+        parsed.tool_availability.groups.find((group) =>
+          group.names.includes(tool),
+        ),
+      ).toMatchObject({
+        available: false,
+        reason: "provider_missing",
+        remediation: candidateRecovery,
+      });
+    }
+    const graph = parsed.tool_availability.groups.find((group) =>
+      group.names.includes("get_call_graph"),
+    );
+    for (const name of ["forward", "backward"]) {
+      expect(graph?.modes?.find((mode) => mode.name === name)).toMatchObject({
+        available: false,
+        remediation: candidateRecovery,
+      });
+    }
+  }
+  expect(starts).toEqual([]);
+});
+
 it("labels unbound provider observations as selection-time after a repair", async () => {
   const target = await createStubHopperProject("rea-candidate-observation-");
   let available = false;

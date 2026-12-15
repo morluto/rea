@@ -20,7 +20,7 @@ import {
   type StateView,
 } from "./environmentStateRules.js";
 import { queryValues, replayReason } from "./environmentStateVariants.js";
-import { readClock } from "./environmentStateWriteValues.js";
+import { readClock } from "../environment/environmentStateWriteValues.js";
 
 /** A read a create's observation takes fields from: an item read's respell the response's clocks and add fields, a list read's only add fields. */
 export interface ObservedRead {

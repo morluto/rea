@@ -232,11 +232,14 @@ export class CdpBrowserProvider implements BrowserObservationPort {
       const endpoint = await openCdpEndpoint(
         input.cdp_endpoint,
         "list_browser_targets",
-        options.signal,
-        selectedCdpDiscoveryTimeoutMs(input.discovery_timeout_ms),
-        this.#owner,
-        undefined,
-        { reuseBrowserSocket: true },
+        {
+          signal: options.signal,
+          discoveryTimeoutMs: selectedCdpDiscoveryTimeoutMs(
+            input.discovery_timeout_ms,
+          ),
+          owner: this.#owner,
+          reuseBrowserSocket: true,
+        },
       );
       if (endpoint.connection !== undefined) {
         if (endpoint.reusableBrowserSocket === true)
@@ -566,15 +569,13 @@ const withTargetSession = async <
   const commandTimeoutMs = selectedCdpCommandTimeoutMs(
     input.command_timeout_ms,
   );
-  const endpoint = await openCdpEndpoint(
-    input.cdp_endpoint,
-    operation,
-    options.signal,
+  const endpoint = await openCdpEndpoint(input.cdp_endpoint, operation, {
+    signal: options.signal,
     discoveryTimeoutMs,
     owner,
     commandTimeoutMs,
-    { reuseBrowserSocket: true },
-  );
+    reuseBrowserSocket: true,
+  });
   let targetSession: CdpTargetSession | undefined;
   let attachAttempted = false;
   let attachRejected = false;
