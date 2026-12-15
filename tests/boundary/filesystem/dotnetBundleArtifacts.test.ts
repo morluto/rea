@@ -487,6 +487,46 @@ it.each([1, 2, 6])(
   },
 );
 
+it("downgrades coverage for bytes after the manifest and keeps members extractable", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-trailing-");
+  const fixture = dotnetBundleFixture();
+  const cleanPath = join(root, "clean.exe");
+  await writeFile(cleanPath, fixture.bytes);
+  const clean = await inventoryArtifact(cleanPath, {
+    resourceScope: new ArtifactResourceScope(),
+  });
+  expect(clean.coverage).toEqual({
+    scope: "container-entries",
+    status: "complete",
+  });
+  expect(clean.limitations).toEqual([]);
+
+  const trailing = Buffer.from("HIDDEN-TRAILING-PAYLOAD");
+  const appendedPath = join(root, "appended.exe");
+  await writeFile(appendedPath, Buffer.concat([fixture.bytes, trailing]));
+  const appended = await inventoryArtifact(appendedPath, {
+    resourceScope: new ArtifactResourceScope(),
+  });
+  expect(appended.coverage).toEqual({
+    scope: "container-entries",
+    status: "unknown",
+  });
+  expect(appended.limitations).toEqual([
+    `${String(trailing.length)} byte(s) follow the .NET bundle manifest at offset ${String(fixture.bytes.length)} and were not examined.`,
+  ]);
+  expect(
+    appended.occurrences.some((item) => item.logical_path === "App.dll"),
+  ).toBe(true);
+  const outputRoot = join(root, "output");
+  const result = await extractFixture(appendedPath, "pe", outputRoot);
+  expect(result.containment_verified).toBe(true);
+  expect(
+    (await readFile(join(outputRoot, "App.dll"))).equals(
+      Buffer.from("owned assembly bytes"),
+    ),
+  ).toBe(true);
+});
+
 it.each([
   [
     "one deeply nested path",
