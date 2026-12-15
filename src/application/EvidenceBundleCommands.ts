@@ -4,6 +4,7 @@ import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import {
   EvidenceFileError,
   type PublishedEvidenceFile,
+  type EvidencePublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
@@ -11,7 +12,7 @@ import {
   AnalysisInputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import type { Evidence } from "../domain/evidence.js";
+import { indexEvidenceById, type Evidence } from "../domain/evidence.js";
 import type { EvidenceBundle } from "../domain/evidenceBundle.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
@@ -26,7 +27,7 @@ import {
   readImmutableEvidenceBundle,
   readComparisonEvidenceBundles,
   writeEvidenceBundle,
-  evidenceBundleExportReceipt,
+  evidenceBundleExportResult,
 } from "./EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "./investigation/InspectEvidenceBundle.js";
 import {
@@ -88,6 +89,7 @@ export const exportEvidenceBundleCommand = async (
         overwrite,
         signal,
         "export_evidence_bundle",
+        { operation: "export_evidence_bundle" },
       ),
     {
       providerId: "rea",
@@ -99,7 +101,7 @@ export const exportEvidenceBundleCommand = async (
       diagnostics: (receipt) => ({ evidence_bundle: { ...receipt } }),
     },
   );
-  return projectWrite(loaded.value, written);
+  return evidenceBundleExportResult(loaded.value, written);
 };
 
 /** Selected Evidence delivered after its complete bundle was committed. */
@@ -126,9 +128,7 @@ export const publishEvidenceDelivery = async (input: {
   const { signal, operation } = input;
   // Partial analysis can hold only some of its linked sources. Both delivery
   // adapters must establish closure before committing a complete source bundle.
-  const sources = new Map(
-    input.bundle.records.map((record) => [record.evidence_id, record]),
-  );
+  const sources = indexEvidenceById(input.bundle.records);
   const closure = resolveInvestigationEvidenceClosure(
     { evidenceForAnalysis: (id) => sources.get(id) },
     [input.complete.evidence_id],
@@ -189,6 +189,7 @@ const persistEvidenceBundleCommand = async (
   overwrite: boolean,
   signal?: AbortSignal,
   operation?: string,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<Result<PublishedEvidenceFile, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
   const written = await writeEvidenceBundle(
@@ -198,6 +199,7 @@ const persistEvidenceBundleCommand = async (
     resources,
     signal,
     operation,
+    recovery,
   );
   if (written.ok) return written;
 
@@ -252,12 +254,6 @@ export const compareEvidenceBundlesCommand = async (input: {
   );
 };
 
-const projectWrite = (
-  bundle: EvidenceBundle,
-  written: Result<PublishedEvidenceFile, AnalysisError>,
-): Result<JsonValue, AnalysisError> =>
-  written.ok ? ok(evidenceBundleExportReceipt(bundle, written.value)) : written;
-
 /** Standalone bundle discovery shares the same read owner as import and comparison. */
 export const inspectEvidenceBundleCommand = async (
   input: Parameters<typeof inspectEvidenceBundle>[1] & {
@@ -289,22 +285,18 @@ const withBundleReadResources = async <Value extends JsonValue>(
   signal?: AbortSignal,
 ): Promise<Result<Value, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
-  let readFailed = false;
   return finalizeBundleWork(() => read(resources), {
     providerId: "rea",
     operation,
     signal,
-    inspectPrimary: (primary) => {
-      readFailed = !primary.ok;
-    },
-    close: async () => {
+    close: async (primary) => {
       try {
         await resources.close();
       } catch (cause: unknown) {
         // A failed read already owns its retained leases and observes their
         // resolution in place; a retry must not replace that failure. Only
         // a completed read leaves a close failure without another owner.
-        if (!readFailed) throw cause;
+        if (primary.ok) throw cause;
       } finally {
         await dispatchQueuedInterrupts();
       }

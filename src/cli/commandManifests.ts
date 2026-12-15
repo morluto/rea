@@ -99,10 +99,9 @@ export const formatLlmsIndex = (
   ].join("\n");
 
 const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
-  const heading =
-    definition.description === undefined || definition.description === ""
-      ? `# ${cli} ${name}`
-      : `# ${cli} ${name}\n\n${definition.description}`;
+  let heading = `# ${cli} ${name}`;
+  if (definition.description !== undefined && definition.description !== "")
+    heading += `\n\n${definition.description}`;
   const sections = [heading];
   if (definition.args !== undefined) {
     const json = commandInputJsonSchema(definition.args);

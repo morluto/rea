@@ -1,4 +1,8 @@
 import { describeResidualUnknownGraphConstraint } from "./residualUnknownGraphError.js";
+import {
+  renderSelectorRecovery,
+  type SelectorRecovery,
+} from "./selectorRecovery.js";
 import { WABT_RELEASE_LINE } from "./wasm/wasmArtifact.js";
 import { knownArgumentMistakeRemediation } from "./inputArgumentGuidance.js";
 import {
@@ -33,7 +37,10 @@ import {
 import { ProviderSelectionError } from "./providerSelectionError.js";
 import { ProviderAdapterError } from "./providerAdapterError.js";
 import { isDoctorProviderId } from "./doctorProviderIds.js";
-import { UnknownRegistryError } from "./unknownRegistryError.js";
+import {
+  UnknownRegistryError,
+  type UnknownRegistryFacts,
+} from "./unknownRegistryError.js";
 import { analysisErrorRefusal } from "./analysisErrorRefusal.js";
 import { classifyAnalysisError } from "./analysisErrorClassification.js";
 import {
@@ -102,18 +109,54 @@ export const MCP_TRANSPORT_EVIDENCE_RECORDS = `Request fewer records with get_ev
 export const MCP_TRANSPORT_EVIDENCE_LINKS =
   "Request fewer rows with get_evidence_bundle detail: links, a smaller limit or an exact evidence_id filter, then follow next_offset.";
 
+/**
+ * A duplicate record_unknown already holds the id and revision the caller
+ * needs next; name them rather than only saying "reuse it".
+ */
+const alreadyExistsUnknownMessage = (facts: UnknownRegistryFacts): string => {
+  const id = facts.existingUnknownId;
+  const revision = facts.currentRevision;
+  if (id === undefined)
+    return "This residual unknown already exists in the session. Reuse it or call update_unknown with its current expected_revision; do not repeat record_unknown.";
+  return revision === undefined
+    ? `This residual unknown already exists in the session as ${id}. Reuse that unknown_id or call update_unknown with its current expected_revision; do not repeat record_unknown.`
+    : `This residual unknown already exists in the session as ${id} at revision ${String(revision)}. Reuse that unknown_id or call update_unknown with expected_revision ${String(revision)}; do not repeat record_unknown.`;
+};
+
+/** Point the caller at the stored unknown_id instead of inventing another. */
+const alreadyExistsUnknownRemediation = (
+  facts: UnknownRegistryFacts,
+): string => {
+  const id = facts.existingUnknownId;
+  const revision = facts.currentRevision;
+  if (id === undefined)
+    return "Call list_unknowns to find the existing unknown_id and its current revision, then reuse it or call update_unknown with that expected_revision; do not repeat record_unknown.";
+  return revision === undefined
+    ? `Reuse unknown_id ${id}, or call update_unknown with its current expected_revision after reviewing it with list_unknowns; do not repeat record_unknown.`
+    : `Reuse unknown_id ${id}, or call update_unknown with expected_revision ${String(revision)} after reviewing it with list_unknowns; do not repeat record_unknown.`;
+};
+
 /** Name the next step that is true for how long the caller keeps REA's runtime and session. */
 export const analysisErrorRemediationAction = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): string => {
   error = resolvedAnalysisError(error);
+  const continuingRecovery =
+    callerLifetime === "continuing"
+      ? (error.continuingCallerGuidance?.selectorRecovery ??
+        error.ownPresentation()?.continuing?.selectorRecovery)
+      : undefined;
+  if (continuingRecovery !== undefined)
+    return renderSelectorRecovery(continuingRecovery);
   const continuing =
     callerLifetime === "continuing"
       ? (error.continuingCallerGuidance?.remediationAction ??
         error.ownPresentation()?.continuing?.remediationAction)
       : undefined;
   if (continuing !== undefined) return continuing;
+  if (error.selectorRecovery !== undefined)
+    return renderSelectorRecovery(error.selectorRecovery);
   const owned = error.ownPresentation()?.remediation;
   if (owned !== undefined) return owned;
   if (
@@ -146,6 +189,11 @@ export const analysisErrorRemediationAction = (
     error.fallbackRemediationAction !== undefined
   )
     return error.fallbackRemediationAction;
+  if (
+    error instanceof EvidenceFileError &&
+    error.reason === "destination-changed"
+  )
+    return "Choose another output path or confirm that the current destination can be replaced before retrying.";
   if (error instanceof EvidenceFileError && error.published !== undefined)
     return error.published.path === undefined
       ? "Resolve the reported staging cleanup failure. Publication completed; its path identity is excluded."
@@ -248,6 +296,11 @@ export const analysisErrorRemediationAction = (
     return "Correct the reported load argument (format, architecture, architecture_variant, entry_point, base_address, or vector_table_address) and retry.";
   if (
     error instanceof BinaryTargetError &&
+    error.constraint === "target_in_use"
+  )
+    return "Wait for the file to become available or select a readable copy, then retry.";
+  if (
+    error instanceof BinaryTargetError &&
     error.constraint === "file_format_rejected"
   )
     return "Review the reported file-format reason and select a supported, well-formed target.";
@@ -333,6 +386,11 @@ export const analysisErrorRemediationAction = (
   }
   if (error instanceof UnknownRegistryError && error.reason === "not-found")
     return "Check that the unknown_id belongs to this session, then retry.";
+  if (
+    error instanceof UnknownRegistryError &&
+    error.reason === "already-exists"
+  )
+    return alreadyExistsUnknownRemediation(error.facts);
   if (
     error instanceof UnknownRegistryError &&
     error.reason === "revision-conflict"
@@ -426,7 +484,9 @@ const hasAuthoredRemediation = (
   callerLifetime: AnalysisCallerLifetime,
 ): boolean =>
   (callerLifetime === "continuing" &&
-    error.continuingCallerGuidance?.remediationAction !== undefined) ||
+    (error.continuingCallerGuidance?.remediationAction !== undefined ||
+      error.continuingCallerGuidance?.selectorRecovery !== undefined)) ||
+  error.selectorRecovery !== undefined ||
   ("remediationAction" in error &&
     typeof error.remediationAction === "string") ||
   (error instanceof AnalysisCapabilityUnavailableError &&
@@ -441,7 +501,8 @@ export const composedCallerGuidance = (sources: {
   readonly remediation: AnalysisError;
 }): {
   readonly userMessage?: string;
-  readonly remediationAction: string;
+  readonly remediationAction?: string;
+  readonly selectorRecovery?: SelectorRecovery;
   readonly continuingCallerGuidance?: AnalysisContinuingCallerGuidance;
 } => {
   const message =
@@ -462,17 +523,38 @@ export const composedCallerGuidance = (sources: {
   const continuingRemediation = analysisErrorRemediationAction(
     remediationOwner("continuing"),
   );
+  const invocationOwner = resolvedAnalysisError(remediationOwner("invocation"));
+  const continuingOwner = resolvedAnalysisError(remediationOwner("continuing"));
+  const selectorRecovery = invocationOwner.selectorRecovery;
+  const continuingRecovery =
+    continuingOwner.continuingCallerGuidance?.selectorRecovery ??
+    continuingOwner.ownPresentation()?.continuing?.selectorRecovery ??
+    (continuingOwner.continuingCallerGuidance?.remediationAction ===
+      undefined &&
+    continuingOwner.ownPresentation()?.continuing?.remediationAction ===
+      undefined
+      ? continuingOwner.selectorRecovery
+      : undefined);
   const continuingCallerGuidance = {
     ...(message?.continuing === undefined
       ? {}
       : { userMessage: message.continuing }),
-    ...(continuingRemediation === remediationAction
+    ...(continuingRecovery === undefined ||
+    continuingRecovery === selectorRecovery
+      ? {}
+      : { selectorRecovery: continuingRecovery }),
+    ...(continuingRecovery !== undefined ||
+    (continuingRemediation === remediationAction &&
+      selectorRecovery === undefined) ||
+    (continuingRecovery === selectorRecovery && selectorRecovery !== undefined)
       ? {}
       : { remediationAction: continuingRemediation }),
   };
   return {
     ...(message === undefined ? {} : { userMessage: message.outcome }),
-    remediationAction,
+    ...(selectorRecovery === undefined
+      ? { remediationAction }
+      : { selectorRecovery }),
     ...(Object.keys(continuingCallerGuidance).length === 0
       ? {}
       : { continuingCallerGuidance }),
@@ -516,24 +598,21 @@ const outcomeUserMessage = (error: AnalysisError): string => {
   if (error instanceof EvidenceIntegrityError)
     return "Evidence is invalid or has changed. Recreate or re-import it, then try again.";
   if (error instanceof EvidenceFileError) return evidenceFileMessage(error);
-  if (
-    error instanceof UnknownRegistryError &&
-    error.reason === "already-exists"
-  )
-    return "This residual unknown already exists in the session. Reuse it or call update_unknown with its current expected_revision; do not repeat record_unknown.";
-  if (error instanceof UnknownRegistryError && error.reason === "not-found")
-    return "The requested residual unknown does not exist in this session. Check the unknown_id and try again.";
-  if (error instanceof UnknownRegistryError && error.constraint !== undefined)
-    return describeResidualUnknownGraphConstraint(error.constraint);
-  if (
-    error instanceof UnknownRegistryError &&
-    error.reason === "revision-conflict"
-  )
-    return error.facts.currentRevision === undefined
-      ? "The unknown's stored revision does not match expected_revision."
-      : `The unknown's stored revision is ${String(error.facts.currentRevision)}, which does not match expected_revision.`;
-  if (error instanceof UnknownRegistryError)
-    return "Evidence state changed before the update completed. Refresh the current state and try again.";
+  if (error instanceof UnknownRegistryError) {
+    if (error.reason === "already-exists")
+      return alreadyExistsUnknownMessage(error.facts);
+    if (error.reason === "not-found")
+      return "The requested residual unknown does not exist in this session. Check the unknown_id and try again.";
+    if (error.constraint !== undefined)
+      return describeResidualUnknownGraphConstraint(error.constraint);
+    if (error.reason === "revision-conflict")
+      return error.facts.currentRevision === undefined
+        ? "The unknown's stored revision does not match expected_revision."
+        : `The unknown's stored revision is ${String(error.facts.currentRevision)}, which does not match expected_revision.`;
+    if (error.reason === "invalid-transition")
+      return "REA derived a residual unknown from this workflow's result that does not satisfy the unknown record schema, so it was not recorded.";
+    return "The unknown revision conflicts with the session's stored unknown history, so the Evidence ledger did not apply the change.";
+  }
   if (error instanceof ConfigurationError)
     return error.settings.length === 0
       ? "REA configuration is invalid. Run `rea doctor` and fix the reported setting."
@@ -669,6 +748,11 @@ const mergeRelatedList = (
 const presentedRelatedInputs = (
   error: AnalysisError,
 ): AnalysisRelatedInputs | undefined => {
+  if (
+    error instanceof EvidenceFileError &&
+    error.fileFailure.reason === "hardlink-publication-refused"
+  )
+    return error.fileFailure.recovery.related;
   if (error instanceof BinaryTargetError) {
     if (error.constraint === "directory_requires_file")
       return {
@@ -750,11 +834,16 @@ const evidenceFileMessage = ({
   reason,
   published,
   systemCode,
+  fileFailure,
 }: EvidenceFileError): string => {
   if (published !== undefined)
     return "The output file was published, but staging cleanup remains incomplete.";
   if (reason === "path-limit")
     return "Filesystem path-length constraints prevented reading or atomic publication at the selected path. Choose a shorter local path.";
+  if (fileFailure.reason === "hardlink-publication-refused") {
+    const observed = systemCode === undefined ? "" : ` (${systemCode})`;
+    return `Atomic publication was refused during hard-link creation${observed}. ${fileFailure.recovery.remediationAction}`;
+  }
   if (reason === "storage-limit")
     return systemCode === "EFBIG"
       ? "The host file-size limit prevented Evidence publication. Increase the inherited file-size allowance and retry."
@@ -771,6 +860,8 @@ const evidenceFileMessage = ({
     return "Evidence path does not point to a regular file. Choose a file and try again.";
   if (reason === "exists")
     return "Evidence file already exists. Choose another path or allow overwrite.";
+  if (reason === "destination-changed")
+    return "The output destination changed while REA prepared the export. REA left the destination as it was.";
   if (reason === "invalid-json")
     return "Evidence file is not valid JSON. Repair or recreate the file and try again.";
   return "Evidence file could not be accessed. Check file permissions and try again.";

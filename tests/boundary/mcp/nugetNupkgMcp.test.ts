@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import { nugetNupkgSchema } from "../../../src/domain/nuget/nupkg.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
@@ -36,13 +37,7 @@ mcpTest(
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_nuget_nupkg",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "inspect_nuget_nupkg");
       const root = await createTestTempDirectory("rea-nupkg-mcp-");
       const path = join(root, "Demo.Package.nupkg");
       await writeFile(path, await nugetNupkgFixture());

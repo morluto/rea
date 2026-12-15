@@ -14,7 +14,9 @@ import {
 import { err, ok, type Result } from "../result.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as malformed,
   BinaryReader,
+  exactBinaryNumber as exact,
   BinaryResourceFailure,
   createFileMappingIndex,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
@@ -65,16 +67,6 @@ export type ElfExportTableSelection =
       readonly reason: string;
       readonly issues: NativeExportIssue[];
     };
-
-const malformed = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
-
-const exact = (value: bigint, label: string): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    malformed(`${label} exceeds exact host precision`);
-  return Number(value);
-};
 
 /** The caller's export inventory and structural table budgets. */
 export interface ElfExportTableLimits {
@@ -399,6 +391,35 @@ export function* readElfDynamicExportTables(
   return step.value;
 }
 
+/** Admit an ELF export table span before converting it to host offsets. */
+export const requireElfExportFileRange = (
+  fileSize: number,
+  offset: bigint,
+  size: bigint,
+  label: string,
+): { readonly offset: number; readonly size: number } => {
+  if (offset < 0n || offset > BigInt(fileSize))
+    throw new BinaryFormatFailure(
+      "malformed",
+      `${label} range is outside the file`,
+      {
+        format: "elf",
+        field: label,
+      },
+    );
+  if (size < 0n || size > BigInt(fileSize) - offset)
+    throw new BinaryFormatFailure(
+      "truncated",
+      `${label} range is outside the file`,
+      {
+        format: "elf",
+        field: label,
+        offset: Number(offset),
+      },
+    );
+  return { offset: Number(offset), size: Number(size) };
+};
+
 const requireRangeWithin = (
   fileSize: number,
   offset: bigint,
@@ -409,28 +430,10 @@ const requireRangeWithin = (
   structureBytes: number | null,
 ): number => {
   const bytes = BigInt(count) * BigInt(width);
-  if (offset < 0n || offset > BigInt(fileSize))
-    throw new BinaryFormatFailure(
-      "malformed",
-      `${label} range is outside the file`,
-      {
-        format: "elf",
-        field: label,
-      },
-    );
-  if (bytes > BigInt(fileSize) - offset)
-    throw new BinaryFormatFailure(
-      "truncated",
-      `${label} range is outside the file`,
-      {
-        format: "elf",
-        field: label,
-        offset: Number(offset),
-      },
-    );
+  const range = requireElfExportFileRange(fileSize, offset, bytes, label);
   if (structureBytes !== null)
     requireBinaryTableBudget(bytes, label, structureBytes);
-  return Number(offset);
+  return range.offset;
 };
 
 /** Locate sectionless symbols over a random-access range reader without buffering the full image. */

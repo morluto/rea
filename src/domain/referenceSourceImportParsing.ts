@@ -34,28 +34,15 @@ import {
   isTSImportEqualsDeclaration,
   isTSModuleDeclaration,
 } from "@babel/types";
-import { decodeStrictUtf8 } from "./strictUtf8.js";
+import type { HistoricalSourceGraph } from "./referenceSourceGraph.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
-type ReferenceSourceImportKind =
-  | "imports"
-  | "requires"
-  | "references"
-  | "declares-module";
-
-type ReferenceSourceImportResolution =
-  | "internal"
-  | "external"
-  | "unresolved"
-  | "unknown";
-
-type ReferenceSourceImportParseState = "parsed" | "partial" | "unknown";
-
-interface ReferenceSourceImportRelationship {
-  readonly from_path: string;
-  readonly to: string;
-  readonly kind: ReferenceSourceImportKind;
-  readonly resolution: ReferenceSourceImportResolution;
-  readonly parse_state: ReferenceSourceImportParseState;
+interface ReferenceSourceImportRelationship extends Readonly<
+  Pick<
+    HistoricalSourceGraph["relationships"][number],
+    "from_path" | "to" | "kind" | "resolution" | "parse_state"
+  >
+> {
   /** Distinguishes call-form CommonJS require from TS import-equals `requires`. */
   readonly resolutionStrategy?: "runtime-require";
   /** Internal lookup origin for a proven createRequire URL base. */
@@ -84,7 +71,7 @@ const safeModuleName = (node: Node | null | undefined): string | undefined => {
 
 const resolveSpecifier = (
   specifier: string,
-): ReferenceSourceImportResolution => {
+): ReferenceSourceImportRelationship["resolution"] => {
   if (
     isRelativeJavaScriptModuleSpecifier(specifier) ||
     specifier.startsWith("/")
@@ -99,9 +86,9 @@ const appendRelationship = (
   input: {
     readonly fromPath: string;
     readonly to: string | undefined;
-    readonly kind: ReferenceSourceImportKind;
-    readonly parseState: ReferenceSourceImportParseState;
-    readonly resolution?: ReferenceSourceImportResolution;
+    readonly kind: ReferenceSourceImportRelationship["kind"];
+    readonly parseState: ReferenceSourceImportRelationship["parse_state"];
+    readonly resolution?: ReferenceSourceImportRelationship["resolution"];
     readonly resolutionStrategy?: "runtime-require";
     readonly resolutionBasePath?: string;
   },
@@ -318,11 +305,9 @@ export const parseReferenceSourceImports = (
   if (language !== null && !PARSEABLE_REFERENCE_SOURCE_LANGUAGES.has(language))
     return { relationships: [], parse_failures: [], limitations: [] };
 
-  let source: string;
-  try {
-    // The shared parser owns loader-specific BOM/hashbang preprocessing.
-    source = decodeStrictUtf8(bytes, "preserve");
-  } catch {
+  // The shared parser owns loader-specific BOM/hashbang preprocessing.
+  const source = decodeUtf8PreservingBomOrNull(bytes);
+  if (source === null) {
     return {
       relationships: [],
       parse_failures: [

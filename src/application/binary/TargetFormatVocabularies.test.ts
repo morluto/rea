@@ -108,6 +108,7 @@ const TARGETS: TargetFixtures = {
   "game-boy-rom": { ...archive, format: "game-boy-rom" },
   "gba-rom": { ...archive, format: "gba-rom" },
   nds: { ...archive, format: "nds" },
+  "lua-bytecode": { ...archive, format: "lua-bytecode" },
   "mega-drive-rom": { ...archive, format: "mega-drive-rom" },
   "n64-rom": { ...archive, format: "n64-rom" },
   "psx-exe": { ...archive, format: "psx-exe" },
@@ -116,6 +117,7 @@ const TARGETS: TargetFixtures = {
   wxapkg: { ...archive, format: "wxapkg" },
   tar: { ...archive, format: "tar" },
   ar: { ...archive, format: "ar" },
+  "dotnet-resources": { ...archive, format: "dotnet-resources" },
   dds: { ...archive, format: "dds" },
   glb: { ...archive, format: "glb" },
   ktx: { ...archive, format: "ktx" },
@@ -138,14 +140,17 @@ const TARGETS: TargetFixtures = {
   "android-sparse-image": { ...archive, format: "android-sparse-image" },
   "android-super-image": { ...archive, format: "android-super-image" },
   "ubi-image": { ...archive, format: "ubi-image" },
+  romfs: { ...archive, format: "romfs" },
   uf2: { ...archive, format: "uf2" },
   dfuse: { ...archive, format: "dfuse" },
+  "amiga-hunk": { ...archive, format: "amiga-hunk" },
   bflt: { ...archive, format: "bflt" },
   dmg: { ...archive, format: "dmg" },
   pkg: { ...archive, format: "pkg" },
   "intel-hex": { ...archive, format: "intel-hex" },
   srec: { ...archive, format: "srec" },
   "esp-image": { ...archive, format: "esp-image" },
+  "esp8266-image": { ...archive, format: "esp8266-image" },
   "esp-flash-image": {
     ...archive,
     format: "esp-flash-image",
@@ -166,10 +171,12 @@ const TARGETS: TargetFixtures = {
   sqlite: { ...artifact, format: "sqlite" },
   "windows-shortcut": { ...artifact, format: "windows-shortcut" },
   "python-pyc": { ...artifact, format: "python-pyc" },
+  baml: { ...artifact, format: "baml" },
   devicetree: { ...artifact, format: "devicetree" },
   "esp-nvs": { ...artifact, format: "esp-nvs" },
   deb: { ...artifact, format: "deb" },
   "labview-rsrc": { ...artifact, format: "labview-rsrc" },
+  "hermes-bytecode": { ...artifact, format: "hermes-bytecode" },
 };
 
 const provider = { id: "fixture", name: "Fixture", version: "1" } as const;
@@ -221,10 +228,14 @@ describe("target format vocabularies", () => {
   it.each(openBinaryInputSchema.shape.format.unwrap().options)(
     "admits the caller-selected %s hint only as its own target format",
     (hint) => {
-      // An ESP flash dump is the one caller-selected format read as an archive.
+      // ESP flash dumps and ESP8266 images are the caller-selected formats
+      // read as archives.
       expect(TARGETS[hint]).toMatchObject({
         format: hint,
-        kind: hint === "esp-flash-image" ? "archive" : "executable",
+        kind:
+          hint === "esp-flash-image" || hint === "esp8266-image"
+            ? "archive"
+            : "executable",
       });
     },
   );

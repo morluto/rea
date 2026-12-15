@@ -353,6 +353,7 @@ export async function verifyGhidraBoundaries(
   const largeRead = await call("read_bytes", {
     address,
     length: MAX_READ_BYTES_LENGTH,
+    detail: "complete",
   });
   assert.equal(largeRead.requested_bytes, MAX_READ_BYTES_LENGTH);
   assert.equal(largeRead.complete, false);

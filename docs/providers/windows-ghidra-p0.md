@@ -41,6 +41,16 @@ state, annotations, other target architectures and formats, and Hopper-only
 operations remain unavailable through this provider. Managed PE/CLI inspection
 uses its separate execution-free provider.
 
+## ELF targets on Windows
+
+Windows Ghidra P0 declines ELF executables and shared libraries, including
+Android native libraries, with `target_format_unsupported`. For an ELF
+import, run REA, Linux Ghidra, and a supported Linux JDK inside WSL2 or on a
+supported Linux host. Follow the
+[Ghidra installation instructions](../getting-started/installation.md#ghidra),
+then reopen the target using its Linux path. Launch the REA MCP server in that
+environment so it uses the Linux provider.
+
 Raw 6502 imports retain the same native filesystem and process ownership
 requirements. The complete image must fit in the 16-bit address space; no
 console-specific cartridge loader, CPU variant, or bank-switching model is
@@ -61,6 +71,17 @@ into the analyst process or execute its entry routine. The source-owned DLL
 fixtures have no entry routine or imports and expose two exported functions.
 The same native snapshot, path-admission and cleanup requirements apply to EXEs
 and DLLs.
+
+## Mach-O targets on Windows
+
+Windows Ghidra P0 declines Mach-O executables with `target_format_unsupported`.
+If you already have [IDA configured](ida-provider.md), select it for a supported
+thin Mach-O. For a universal binary, follow IDA's slice guidance before opening
+the target.
+
+To use Ghidra, reopen the target on a supported Linux or macOS host. From
+Windows, follow the [WSL2 setup above](#elf-targets-on-windows) and open the
+Mach-O using its Linux path.
 
 ## Database edit boundary
 
@@ -188,19 +209,25 @@ x64 host. The packaged verifier accepts the same flags. These fixtures are not
 compiler-produced programs. ARM64EC (machine 0xA641) and ARM64X are not admitted;
 this target support does not establish Windows-on-Arm host support.
 
-Recorded on Ghidra 12.1.4 with JDK 21 (no longer accepted); not yet re-run on
-12.2. That Windows x64 run completed the ARM64 application and ARMNT/Thumb DLL
+On Windows x64, Ghidra 12.2 with JDK 25 has completed the x86-64 application,
+x86-64 DLL and ARM64 application fixtures with default analyzers. These runs
+verified all 27 read-only operations, constant-return decompilation, byte searches,
+CLI/MCP file-offset parity, unchanged source bytes and owned cleanup. The x86-64
+application also completed the compact-reference controls.
+
+The earlier Ghidra 12.1.4 with JDK 21 run (no longer accepted) completed the
+ARM64 application and ARMNT/Thumb DLL
 fixtures' 26 read-only operations, constant-return decompilation, byte searches,
 CLI/MCP file-offset parity, source identity, and owned cleanup. The DLL fixture
 also verified the exported caller/callee relationship. The x86/x64 compact-reference value-flow battery does not cover
 ARM or ARM64 instructions. ARM64 EXE file-offset verification includes ambiguous
 mappings; the single-section ARM32 DLL cannot exercise that case.
 
-The runs used two logical CPUs, 512 MiB Node/JVM heaps, a 900-second startup
+Those earlier Ghidra 12.1.4 runs used two logical CPUs, 512 MiB Node/JVM heaps, a 900-second startup
 budget, and an explicit `REA_GHIDRA_DISABLED_ANALYZERS=WindowsResourceReference`
 test configuration. Default-analyzer runs exceeded the selected startup budget;
-resource-reference analysis and default-configuration completion are not
-established by these results. A Microsoft-signed Coreinfo ARM64 application also
+resource-reference analysis and default-configuration completion were not
+established by those earlier results. A Microsoft-signed Coreinfo ARM64 application also
 completed focused MCP decompilation, repeated readback, source-mapped memory
 reads, unchanged-input and cleanup checks. On this constrained host the first
 function query, including cold analysis, took about 434 seconds; its identical

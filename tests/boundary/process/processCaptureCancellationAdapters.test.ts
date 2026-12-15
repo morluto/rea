@@ -38,9 +38,11 @@ const readMarker = async (root: string): Promise<Marker> => {
         JSON.parse(await readFile(join(root, "ready.json"), "utf8")),
       );
     } catch (cause: unknown) {
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
+      if (!(
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      ))
         throw cause;
     }
     await delay(25);

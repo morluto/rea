@@ -124,6 +124,17 @@ class HeaderJson {
     }
     return new JsonNumber(numeric);
   }
+  #key(previous?: Readonly<Record<string, HeaderValue>>): string {
+    if (this.text[this.#position] !== '"')
+      rejectModel("Expected safetensors JSON object key");
+    const key = this.#string();
+    if (previous !== undefined && Object.hasOwn(previous, key))
+      rejectModel(`Duplicate safetensors JSON key ${key}`);
+    this.#space();
+    if (this.text[this.#position++] !== ":")
+      rejectModel("Expected safetensors JSON colon");
+    return key;
+  }
   *read(): Generator<void, HeaderValue> {
     if (this.text[0] !== "{")
       rejectModel("Safetensors header must begin with a JSON object");
@@ -160,13 +171,7 @@ class HeaderJson {
               : [];
         } else if (c === "{") {
           const object = Object.create(null) as { [key: string]: HeaderValue };
-          if (this.text[this.#position] !== '"')
-            rejectModel("Expected safetensors JSON object key");
-          const key = this.#string();
-          this.#space();
-          if (this.text[this.#position++] !== ":")
-            rejectModel("Expected safetensors JSON colon");
-          stack.push({ kind: "object", value: object, key });
+          stack.push({ kind: "object", value: object, key: this.#key() });
           continue parseValue;
         } else {
           stack.push({ kind: "array", value: [] });
@@ -202,15 +207,7 @@ class HeaderJson {
         if (next !== ",") rejectModel("Invalid safetensors JSON container");
         if (frame.kind === "object") {
           this.#space();
-          if (this.text[this.#position] !== '"')
-            rejectModel("Expected safetensors JSON object key");
-          const key = this.#string();
-          if (Object.hasOwn(frame.value, key))
-            rejectModel(`Duplicate safetensors JSON key ${key}`);
-          this.#space();
-          if (this.text[this.#position++] !== ":")
-            rejectModel("Expected safetensors JSON colon");
-          frame.key = key;
+          frame.key = this.#key(frame.value);
         }
         continue parseValue;
       }

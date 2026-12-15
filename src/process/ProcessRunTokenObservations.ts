@@ -1,3 +1,4 @@
+import { PackagedDarwinHelperError } from "./packagedDarwinHelper.js";
 import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { DarwinProcessOwnershipInspectionError } from "./DarwinProcessRunTokenReader.js";
 import {
@@ -11,6 +12,18 @@ import type {
 } from "./ProcessOwnership.js";
 import { liveProcesses } from "./ProcessOwnershipProcessTree.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+
+/** Native preparation transfers its typed helper owner instead of an unavailable row. */
+export const rethrowInspectionFailure = (cause: unknown): void => {
+  // Failure to launch the shared helper is not a per-process unreadable row.
+  if (cause instanceof PackagedDarwinHelperError) throw cause;
+  if (
+    cause instanceof DarwinProcessOwnershipInspectionError &&
+    (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
+  )
+    throw cause;
+  rethrowProcessOwnershipInspectionFailure(cause);
+};
 
 /** Structured native token availability, distinct from failed reads and caller cancellation. */
 export class ProcessRunTokenReadError extends Error {
@@ -51,12 +64,7 @@ export const readProcessRunToken = async (
       runId: processRunIdFromEnvironment(environment),
     };
   } catch (cause: unknown) {
-    if (
-      cause instanceof DarwinProcessOwnershipInspectionError &&
-      (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
-    )
-      throw cause;
-    rethrowProcessOwnershipInspectionFailure(cause);
+    rethrowInspectionFailure(cause);
     const code = systemCodeFromError(cause);
     return {
       state: "unavailable",
@@ -86,12 +94,7 @@ export async function* readProcessRunTokens(
           ? await host.runTokens(processes)
           : await host.runTokens(processes, signal);
     } catch (cause: unknown) {
-      if (
-        cause instanceof DarwinProcessOwnershipInspectionError &&
-        (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
-      )
-        throw cause;
-      rethrowProcessOwnershipInspectionFailure(cause);
+      rethrowInspectionFailure(cause);
       batchFailure = errorMessage(cause);
     }
   }

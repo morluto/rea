@@ -6,25 +6,15 @@ import { registerContractCommand } from "./contractCommand.js";
 import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import { runOnSessionTarget } from "./contractCommandRunners.js";
 
+import { CALLER_SELECTED_ROOT_FORMATS } from "../domain/targetFormats.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { createArtifactExtractionDestination } from "../application/artifacts/ArtifactExtractionDestination.js";
-import { registerArtifactComparisonCommand } from "./artifactComparisonCommand.js";
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 
-export const registerArtifactCommands = (
-  cli: CliInstance,
-  logger: Logger,
-  runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
-  environment: Readonly<NodeJS.ProcessEnv>,
-): void => {
-  registerInventoryCommands(cli, logger, runProviderAnalysis);
-  registerArtifactComparisonCommand(cli, logger, environment);
-  registerAppleBundleCommands(cli, logger, runProviderAnalysis);
-};
-
 /**
- * The artifact as an MCP client opens it: an ESP flash dump is selected with
+ * The artifact as an MCP client opens it: an ESP flash dump or an ESP8266
+ * image, neither of which its bytes establish, is selected with
  * `open_binary`'s format and flash fields.
  */
 const artifactTarget = {
@@ -34,9 +24,9 @@ const artifactTarget = {
     fields: {
       format: {
         name: "targetFormat",
-        values: ["esp-flash-image"],
+        values: ["esp-flash-image", ...CALLER_SELECTED_ROOT_FORMATS],
         description:
-          "Read the target as an ESP flash dump; required with --flash-offset or --partition-table-offset",
+          "Read the target as an ESP flash dump (esp-flash-image; required with --flash-offset or --partition-table-offset) or as an ESP8266 firmware image (esp8266-image, never detected because it shares the ESP32 image magic)",
       },
       flash_offset: {
         description: "Flash address (0xhex) of the dump's first byte",
@@ -60,7 +50,7 @@ const artifactFields = {
 } as const;
 
 /** Inventory and extraction run on the artifact the CLI opens. */
-const registerInventoryCommands = (
+export const registerInventoryCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
@@ -116,7 +106,7 @@ const registerInventoryCommands = (
  * Mach-O an MCP session holds open, so the CLI opens it as the session
  * target and passes the rest of the contract input.
  */
-const registerAppleBundleCommands = (
+export const registerAppleBundleCommands = (
   cli: CliInstance,
   logger: Logger,
   runProviderAnalysis: DirectAnalysis["runProviderAnalysis"],
@@ -141,7 +131,8 @@ const registerAppleBundleCommands = (
       fields: {
         path: {
           name: "archive",
-          description: "Relative archive path when the target is a bundle",
+          description:
+            "Relative archive path (required for bundles; omit for a standalone archive)",
         },
         root: { description: "Named $top archive root" },
         offset: { description: "First original object-table index" },

@@ -179,18 +179,18 @@ export const validateElfSectionTableFields = (tables: {
   return ok(null);
 };
 
-interface TableDeclarationsWithObservation {
+export interface ElfTableDeclarationsObservation {
   readonly declarations: ElfTableDeclarations;
   readonly sectionTruncation?: ElfSectionTruncation;
 }
 
-function* readElfTableDeclarationsWithPolicy(
+export function* readElfTableDeclarationsWithPolicy(
   bytes: Buffer,
   fileSize: number,
   sectionRanges: ElfSectionRangePolicy,
 ): Generator<
   ElfDeclarationRead,
-  Result<TableDeclarationsWithObservation, string>,
+  Result<ElfTableDeclarationsObservation, string>,
   Buffer
 > {
   const fixed = readElfFixedHeader(bytes, fileSize);
