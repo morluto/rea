@@ -10,6 +10,7 @@ import {
   classifyMcpAddDiscovery,
   isProjectScopedAmpRegistration,
   parseCliGlobalArguments,
+  readMcpAddArguments,
 } from "../../../src/cliBuiltinArguments.js";
 
 /** Whether these caller arguments ask for a project-scoped Amp registration. */
@@ -52,6 +53,17 @@ describe("mcp add discovery classification", () => {
 });
 
 describe("project-scoped Amp registration guard", () => {
+  it("only refuses valid project-scoped requests that include Amp", () => {
+    expect(projectScoped(["mcp", "add", "--agent", "amp"])).toBe(false);
+    const project = ["mcp", "add", "--no-global"];
+    expect(projectScoped(project)).toBe(true);
+    expect(projectScoped([...project, "--agent", "amp"])).toBe(true);
+    expect(
+      projectScoped([...project, "--agent", "cursor", "--agent=amp"]),
+    ).toBe(true);
+    expect(projectScoped([...project, "--agents", "cursor"])).toBe(false);
+  });
+
   it("passes project-scoped non-Amp agents through", () => {
     expect(
       projectScoped(["mcp", "add", "--no-global", "--agent", "claude-code"]),
@@ -87,9 +99,17 @@ describe("project-scoped Amp registration guard", () => {
       projectScoped(["mcp", "add", "--no-global", "--agent=claude-code"]),
     ).toBe(false);
     // A --command value is never read as an agent, even in equals form.
-    expect(
-      projectScoped(["mcp", "add", "--no-global", "--command=--agent", "amp"]),
-    ).toBe(true);
+    const options = ["--no-global", "--command=--agent"];
+    expect(projectScoped(["mcp", "add", ...options])).toBe(true);
+    expect(projectScoped(["mcp", "add", ...options, "amp"])).toBe(false);
+    expect(readMcpAddArguments([...options, "amp"])).toMatchObject({
+      agents: [],
+      commandText: "--agent",
+      validation: {
+        ok: false,
+        error: { kind: "unexpected_argument", token: "amp" },
+      },
+    });
   });
 
   it("passes other commands through", () => {

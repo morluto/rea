@@ -52,7 +52,13 @@
 
 - Use the inspected plist's own path, format and digest as its Evidence subject. Consumers that need the session executable should read the session target. [#15134](https://github.com/morluto/rea/pull/15134). Thanks @lennartorlando.
 
+- Use plain decimal slice bounds in `--filter-output`. Replace hexadecimal, exponent, and plus-signed bounds with decimal equivalents. Omit the end bound instead of writing `Infinity`. [#19715](https://github.com/morluto/rea/pull/19715). Thanks @SwintexD.
+
 ### Fixes
+
+- Preserve whether the REA server is enabled in Pi when setup refreshes its configuration. Doctor explains how to enable a disabled server in Pi. [#19692](https://github.com/morluto/rea/issues/19692).
+
+- Release the pending Rizin frame waiter and its timeout if cancellation listener registration fails. [#19688](https://github.com/morluto/rea/issues/19688).
 
 - Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
 
@@ -70,11 +76,15 @@
 
 - Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting. [#19504](https://github.com/morluto/rea/pull/19504).
 
+- Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
+
 - Exclude invalid calendar dates from CI job and step timing aggregates while preserving raw timestamps and valid intervals. [#19429](https://github.com/morluto/rea/pull/19429). Thanks @ShuaixinHuang.
 
 - Ignore non-string workflow timestamps before selecting recent CI runs. [#19595](https://github.com/morluto/rea/pull/19595). Thanks @ShuaixinHuang01.
 
 - Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
+
+- Restore automatic pull-request labeling after the title check. An hourly check also labels recently updated open pull requests that miss the title workflow, including those with merge conflicts. [#19642](https://github.com/morluto/rea/issues/19642).
 
 - Release idle artifact member streams when another abort listener stops event propagation. [#19482](https://github.com/morluto/rea/pull/19482). Thanks @ShuaixinHuang.
 
@@ -83,6 +93,8 @@
 - Keep caller cancellation distinct from unrelated inspection failures during process sampling. [#19662](https://github.com/morluto/rea/pull/19662). Thanks @ShuaixinHuang01.
 
 - Terminate Unity LZMA decode workers when another listener stops abort propagation and dispose abort listeners on completion. [#19477](https://github.com/morluto/rea/pull/19477). Thanks @xu91102.
+
+- Settle pending reads when the UEFI LZMA frame reader closes. [#19654](https://github.com/morluto/rea/pull/19654). Thanks @ShuaixinHuang01.
 
 - Honor cancellation before allocating LZ4 output, including for empty blocks. [#19438](https://github.com/morluto/rea/pull/19438). Thanks @ShuaixinHuang01.
 
@@ -97,6 +109,8 @@
 - Keep MCP stdin detached when the transport closes during startup. [#19665](https://github.com/morluto/rea/pull/19665). Thanks @ShuaixinHuang.
 
 - Reuse verified output directories without repeated filesystem setup while preserving identity and collision checks. [#19367](https://github.com/morluto/rea/pull/19367). Thanks @Plyxen and @kanchanbishtt.
+
+- Include development dependencies in the source-build recovery command, even when npm is configured to omit them. [#19682](https://github.com/morluto/rea/pull/19682). Thanks @Zarl-prog.
 
 - Resolve a retained summary's parent from the same Evidence bundle when a fresh session opens it. [#19479](https://github.com/morluto/rea/pull/19479). Thanks @ambujone.
 
@@ -144,6 +158,8 @@
 
 - Derive recovery from typed refusals while preserving launch environment guidance, measured capacity and partial report counts. Keep bridge-ceiling alignment separate from budget exhaustion and retain measured Apple metadata retry sizes. Preserve browser deadline and reference-source guidance, point CLI recovery at the command the caller ran, and report observed file-size exhaustion without claiming an unverified cap. [#15553](https://github.com/morluto/rea/pull/15553). Thanks @aakash1552005. Preserve recovery guidance in partial WebAssembly interfaces. Preserve browser deadline guidance when declared secrets are redacted.
 
+- Point unavailable analysis tools at the provider and target reasons already recorded for an unbound binary session. [#8402](https://github.com/morluto/rea/issues/8402).
+
 - Distinguish missing and mismatched run tokens in process cleanup diagnostics. [#13789](https://github.com/morluto/rea/pull/13789). Thanks @shengzhaowei.
 
 - Reduce memory used to retain bounded process diagnostics when output arrives in small chunks. [#19604](https://github.com/morluto/rea/pull/19604). Thanks @ShuaixinHuang.
@@ -178,6 +194,8 @@
 
 - Refuse Linux process capture before loading its native PTY when the Node.js runtime does not report a glibc build and runtime. Doctor and capture share the same host requirement. [#7046](https://github.com/morluto/rea/pull/7046). Thanks @innotelinc.
 
+- Let Windows setup update a client configuration through a symbolic link when the current user owns both the link and its target. Thanks @twotnguyen and @vincentkoc. [#19502](https://github.com/morluto/rea/pull/19502)
+
 - Refuse user configuration edits when REA cannot preserve the original in a private, regular backup file. [#19386](https://github.com/morluto/rea/issues/19386). Thanks @PCTEJA.
 
 - Keep file-deadline waits cancellable when another listener stops abort propagation. Dispose abort listeners when the deadline expires. [#19473](https://github.com/morluto/rea/pull/19473). Thanks @xu91102.
@@ -208,11 +226,15 @@
 
 - Quote the setup command printed by the installer so it works when the install path contains spaces or shell punctuation. [#19579](https://github.com/morluto/rea/pull/19579). Thanks @Zarl-prog.
 
+- Print the manual setup command after a successful installation when automatic setup cannot open a terminal. Thanks @Zarl-prog. [#19684](https://github.com/morluto/rea/pull/19684)
+
 - Classify Electron `protocol.handle` calls for `http` and `https` as interception of built-in schemes. [#19329](https://github.com/morluto/rea/pull/19329). Thanks @pedrocormann.
 
 - Report Cutter's fixed descriptor discovery cap and confirm when it blocked a command before dispatch. [#14234](https://github.com/morluto/rea/issues/14234).
 
 - Import the selected slice of universal Mach-O binaries in Ghidra and report file offsets in the original container. [#6392](https://github.com/morluto/rea/pull/6392). Thanks @cpruijsen.
+
+- Trace arm64 dylib loads using the process platform. When platform metadata is missing and the supported slice rankings disagree, report the load as undetermined. [#11839](https://github.com/morluto/rea/pull/11839). Thanks @djrk935.
 
 - Reject invalid file ranges before slicing a cached prefix, using the same validation as direct reads. [#19431](https://github.com/morluto/rea/pull/19431). Thanks @ShuaixinHuang.
 
@@ -234,7 +256,11 @@
 
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
+- Explain how to deepen a shallow checkout when `test:changed` cannot find a shared commit. Thanks @Zarl-prog. [#19691](https://github.com/morluto/rea/pull/19691)
+
 - Log active test modules in fast built-dependent CI shards so interrupted jobs retain progress before the final report. [#14685](https://github.com/morluto/rea/pull/14685). Thanks @MalikAhed.
+
+- Preserve unrelated files when rebuilding conformance fixtures and clear the previous manifest before a rebuild. [#19698](https://github.com/morluto/rea/issues/19698).
 
 - Bound retained JavaScript fact, group and module pages by serialized size while preserving exact identities, filters, oversized rows and continuation. [#18632](https://github.com/morluto/rea/pull/18632). Thanks @xu91102.
 
@@ -314,6 +340,8 @@
 
 - Settle cancelled Hopper requests even when another listener stops abort propagation, while preserving the bridge request order. [#19468](https://github.com/morluto/rea/pull/19468). Thanks @ShuaixinHuang01.
 
+- Keep queued Hopper requests in order when bridge writes fail synchronously. Thanks @ShuaixinHuang. [#19667](https://github.com/morluto/rea/pull/19667)
+
 - Warn in doctor when a Claude Desktop registration may block Hopper automation on macOS. [#11685](https://github.com/morluto/rea/pull/11685). Thanks @Diego-9612.
 
 - Report unsupported Ghidra hosts before suggesting installation when Ghidra is absent. Keep explicit path errors actionable.
@@ -321,6 +349,8 @@
 - Direct Windows Ghidra users who select an ELF executable or shared library to the WSL2 and Linux recovery instructions. Thanks @Tapraj-Pathak.
 
 - Keep the default Android class-search page size out of MCP Evidence unless the caller sets it. An explicit limit of 256 stays visible, matching the CLI.
+
+- Add an optional arm64 CLI and MCP check for Android analysis on Linux and macOS and built-in APK inspection on Windows 11.
 
 - Check the real Android metadata bridge with native Node.js and Java on Linux and Windows x64 and arm64, and on Apple silicon.
 
@@ -392,6 +422,8 @@
 
 - Preserve explicitly filtered CLI results and complete error details on terminal destinations. [#18586](https://github.com/morluto/rea/pull/18586). Thanks @ShuaixinHuang.
 
+- Report invalid `rea mcp add` options before checking whether Amp supports the requested scope. [#19453](https://github.com/morluto/rea/pull/19453). Thanks @Plastic-time.
+
 - Report the enforced control and effective value when MCP stdio input or result delivery exceeds a budget. [#19293](https://github.com/morluto/rea/pull/19293). Thanks @RanaZaid26194.
 
 - Keep Debian package reports readable when a version epoch is invalid and flag the affected field. [#19317](https://github.com/morluto/rea/pull/19317). Thanks @ArianFouladfar.
@@ -433,6 +465,8 @@
 - Update the pinned Node and Go setup actions used by CI while retaining verification and cache settings. [#16908](https://github.com/morluto/rea/pull/16908).
 
 - Report WOW64 modules using their mapped backing-file paths instead of redirected System32 aliases, preserving distinct module identities, directory classification under drive aliases, and explicit unknown paths. [#18622](https://github.com/morluto/rea/pull/18622). Thanks @Plastic-time.
+
+- Save the Kuna executable path with `rea config --set REA_KUNA_COMMAND=/absolute/path/to/kuna`. An environment value still takes precedence. [#19151](https://github.com/morluto/rea/pull/19151). Thanks @SlappeHaring.
 
 - Report partial Debian package coverage when non-zero bytes follow the control or data tar end marker, and preserve that limitation if a later member fails to parse. [#19322](https://github.com/morluto/rea/pull/19322). Thanks @PCTEJA.
 

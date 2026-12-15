@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -150,7 +150,7 @@ export const registerContractDocumentCommand = <
         readonly options: Readonly<Record<string, unknown>>;
       }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, description.command, async () => {
+          logProjected(logger, description.command, async () => {
             // Delivery options are checked before the document is read.
             const delivery = description.admitDelivery(values);
             if (!delivery.ok) return projectAnalysisError(delivery.error);

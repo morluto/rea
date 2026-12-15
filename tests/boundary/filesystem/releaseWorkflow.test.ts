@@ -155,13 +155,6 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
     "fetch-depth": 0,
     "persist-credentials": false,
   });
-  const merged = workflow.jobs["merged-release"];
-  expect(merged.if).toContain("github.event.pull_request.merged == true");
-  expect(merged.if).toContain("github.repository");
-  expect(merged.if).toContain("release-please--branches--main--");
-  expect(workflow.jobs["release-please"].if).toBe(
-    "github.event_name == 'workflow_dispatch'",
-  );
   expect(workflow.concurrency.group).toBe(
     "release-${{ inputs.release_branch || github.event.pull_request.merge_commit_sha || github.ref_name }}",
   );
@@ -178,6 +171,44 @@ const finalizedRelease = {
   headRefName: "release-please--branches--main--components--rea-agents",
   headRepository: { nameWithOwner: "fixture/rea" },
 };
+
+it("gates release validation and manual dispatch by event", async () => {
+  const { jobs } = await readReleaseWorkflow();
+  const entries = ["merged-release", "release-please"] as const;
+  const repository = finalizedRelease.headRepository.nameWithOwner;
+  const release = finalizedRelease.headRefName;
+  for (const [event_name, merged, full_name, ref, expected] of [
+    ["push", false, "", "", []],
+    ["workflow_dispatch", false, "", "", ["release-please"]],
+    ["pull_request", true, repository, release, ["merged-release"]],
+    ["pull_request", false, repository, release, []],
+    ["pull_request", true, "fork/rea", release, []],
+    ["pull_request", true, repository, "topic", []],
+    [
+      "pull_request",
+      true,
+      repository,
+      "release-please--branches--mainline--topic",
+      [],
+    ],
+    ["pull_request", true, repository, `topic/${release}`, []],
+    // Keep an otherwise eligible PR to isolate the event-name check.
+    ["pull_request_target", true, repository, release, []],
+  ] as const) {
+    const pull_request = { merged, head: { repo: { full_name }, ref } };
+    const selected = entries.filter((id) =>
+      conditionValue(jobs[id].if, {
+        github: { event_name, repository, event: { pull_request } },
+        startsWith: (value: string, prefix: string) =>
+          value.toLowerCase().startsWith(prefix.toLowerCase()),
+      }),
+    );
+    expect(
+      selected,
+      `${event_name} ${full_name}:${ref} merged=${merged}`,
+    ).toEqual(expected);
+  }
+});
 
 function editorialPage(nodes: unknown[], hasNextPage = false) {
   return {

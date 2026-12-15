@@ -16,7 +16,7 @@ import {
   DEFAULT_INFO_LOGGING_COMMANDS,
 } from "../contracts/cliCommandNames.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import { parseEnvironmentName } from "../config/environmentName.js";
 import {
   mcpHttpHostSchema,
@@ -527,7 +527,7 @@ const registerBuildCommand = (
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, CLI_COMMANDS.environmentBuild, () =>
+          logProjected(logger, CLI_COMMANDS.environmentBuild, () =>
             buildEnvironmentCommand(
               {
                 capture: args.capture,
@@ -640,7 +640,7 @@ const registerCompareCommand = (cli: CliInstance, logger: Logger): void => {
         ),
     }),
     run: ({ args, options }) =>
-      logCliCommand(logger, CLI_COMMANDS.environmentCompare, () =>
+      logProjected(logger, CLI_COMMANDS.environmentCompare, () =>
         compareEnvironmentCommand({
           manifest: args.manifest,
           evidence: options.evidence,
@@ -676,7 +676,7 @@ const registerExportCommand = (cli: CliInstance, logger: Logger): void => {
         ),
     }),
     run: ({ args, options }) =>
-      logCliCommand(logger, CLI_COMMANDS.environmentExport, () =>
+      logProjected(logger, CLI_COMMANDS.environmentExport, () =>
         exportEnvironmentCommand({
           manifest: args.manifest,
           evidence: options.evidence,
@@ -723,7 +723,7 @@ export const registerEnvironmentCommands = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(logger, CLI_COMMANDS.environmentServe, () =>
+        logProjected(logger, CLI_COMMANDS.environmentServe, () =>
           serveEnvironmentCommand(
             {
               manifest: args.manifest,

@@ -88,7 +88,7 @@ describe("dependency install freshness", () => {
     expect(result.stderr).toContain("npm ci");
   });
 
-  it("reports a missing direct development dependency", async () => {
+  it("reports recovery that includes omitted development dependencies", async () => {
     const result = spawnSync(process.execPath, [script], {
       cwd: await fixture(undefined, true),
       encoding: "utf8",
@@ -97,7 +97,7 @@ describe("dependency install freshness", () => {
     expect(result.stderr).toContain(
       "beta: missing from the installed dependency lockfile",
     );
-    expect(result.stderr).toContain("npm ci");
+    expect(result.stderr).toContain("Run `npm ci --include=dev`, then retry.");
   });
 
   it("reports a missing direct package even when both lockfiles agree", async () => {

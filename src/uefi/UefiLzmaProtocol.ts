@@ -134,6 +134,7 @@ export class LzmaFrameReader {
   }
 
   dispose(): void {
+    this.#ended = true;
     this.stream.off("data", this.#onData);
     this.stream.off("end", this.#onEnd);
     this.stream.off("error", this.#onError);

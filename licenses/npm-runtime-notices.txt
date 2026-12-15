@@ -1,7 +1,7 @@
 REA third-party npm runtime copyright, license and NOTICE texts
 Collected from integrity-verified locked npm archives. Release-specific supplements and upstream notice gaps are identified in their entries.
 External engines are separately obtained; see THIRD_PARTY_NOTICES.md.
-Runtime dependency fingerprint (SHA-256): 4529b32d6ddbcfc22b65f3471d50c23a0c1768fc4410a03646054a701ff3434b
+Runtime dependency fingerprint (SHA-256): 423c37cc61fa4ecf50bd96ee81b9a3f7f1af4d85fe383e0d488724872f94fdcb
 
 ===== @babel/helper-string-parser@8.1.5 =====
 Declared license: MIT
@@ -4313,10 +4313,10 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
-===== isomorphic-git@1.45.0 =====
+===== isomorphic-git@1.45.3 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/isomorphic-git/-/isomorphic-git-1.45.0.tgz
-Integrity: sha512-26V0SjdY7GdVKQDY0xQQZLn3NAq+5oVbrFPS5Ds3dTBPTjO5XuzikYf4gGhRnjc0kocS+Ru6vg6uK7m3TdyUFg==
+Archive: https://registry.npmjs.org/isomorphic-git/-/isomorphic-git-1.45.3.tgz
+Integrity: sha512-Zdp/46GW08Jehpi1UyWg4sWlG9P0hl6MsuU3a29tLa8Cu78sfLI5kky3dkdyluoPKIcctSAqh8vW4vw/RmNJ7Q==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE.md ---
@@ -9097,10 +9097,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-===== tokenx@2.2.2 =====
+===== tokenx@2.3.0 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/tokenx/-/tokenx-2.2.2.tgz
-Integrity: sha512-Oq0Vgd88BUj+Mey7YBdpvRx4SmV2Wv0FwWhBQ1X91L8oihNu5XR0xmK9cD4/ryml7ynVm8y9kzUk1DFABc72SQ==
+Archive: https://registry.npmjs.org/tokenx/-/tokenx-2.3.0.tgz
+Integrity: sha512-0+P6WYAXoRWejUFJWjlTeAJF8pIokWI57rS/E04UM5iKmOqSdT/95/xZtPy72ZPOYTINF3dpmA3F1bqeTNe5fw==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE ---

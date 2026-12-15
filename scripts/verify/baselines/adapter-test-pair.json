@@ -4,7 +4,6 @@
   "tests/acceptance/androidSuperImageCli.test.ts + tests/boundary/mcp/androidSuperImageMcp.test.ts": 1,
   "tests/acceptance/androidVbmetaCli.test.ts + tests/boundary/mcp/androidVbmetaMcp.test.ts": 1,
   "tests/acceptance/appleIpsCli.test.ts + tests/boundary/mcp/appleIpsMcp.test.ts": 1,
-  "tests/acceptance/bamlCli.test.ts + tests/boundary/mcp/bamlMcp.test.ts": 1,
   "tests/acceptance/binaryHardeningCli.test.ts + tests/boundary/mcp/binaryHardeningMcp.test.ts": 1,
   "tests/acceptance/browser/browserSourceMapCancellationCli.test.ts + tests/boundary/mcp/browserSourceMapCancellationMcp.test.ts": 1,
   "tests/acceptance/browser/webBundleContainmentCli.test.ts + tests/boundary/mcp/webBundleContainmentMcp.test.ts": 1,

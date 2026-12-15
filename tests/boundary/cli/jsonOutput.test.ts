@@ -20,9 +20,18 @@ import { describe, expect, it } from "vitest";
 import { writeJsonOutput } from "../../../src/cli/jsonOutput.js";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
-import { logCliCommand } from "../../../src/cliLogging.js";
+import {
+  CliOutcome,
+  cliOutcomeFromResult,
+  logCliCommand,
+  projectedCliOutcome,
+} from "../../../src/cliLogging.js";
+import { z } from "zod";
+import { registerContractCommand } from "../../../src/cli/contractCommand.js";
 import { registerManagedCommands } from "../../../src/cli/managedCommands.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
+import { deadlineParameterLimit } from "../../../src/domain/analysisResourceLimits.js";
+import { analysisParameterLimitSchema } from "../../../src/domain/analysisSettingDefinitions.js";
 import { silentLogger } from "../../../src/logger.js";
 
 /** These managed commands inspect one target; none composes Evidence. */
@@ -118,7 +127,7 @@ const serveLoggedFixture = async <Value>(
   argv: string[],
   value: Value,
   expectedExitCode?: number,
-  isFailure?: (value: Value) => boolean,
+  isFailure?: (value: Value) => boolean | "completedReport",
 ) => {
   const { output, readText } = capturedResultOutput(
     argv,
@@ -268,7 +277,7 @@ describe("CLI command output wrapping", () => {
 
     const cli = createCommandCli(output);
     registerCliCommand(cli, "fixture", {
-      run: () => ({ kind: "command-result" }),
+      run: () => new CliOutcome({ kind: "command-result" }),
     });
 
     let fallback = "";
@@ -376,12 +385,12 @@ describe("CLI result output surface", () => {
         remediation: "Check the package manager, then retry.",
         details: { stage: "install" },
       },
-      isFailure: () => true,
+      isFailure: (): boolean => true,
     },
     {
       name: "unhealthy doctor result",
       value: { healthy: false, checks: [{ name: "provider", ok: false }] },
-      isFailure: undefined,
+      isFailure: (): "completedReport" => "completedReport",
     },
   ])("preserves $name as a full-output error payload", async (scenario) => {
     const text = await serveLoggedFixture(
@@ -445,6 +454,7 @@ it.each([
           checks: [{ name: "provider", ok: false, detail: "x".repeat(400) }],
         },
         1,
+        () => "completedReport",
       )
     ).trim();
     // The selection replaces the report; its detail reaches output only when
@@ -502,15 +512,107 @@ describe("full-output token windows", () => {
 });
 
 describe("logger classification handoff", () => {
+  const sourceError = {
+    code: "target_unavailable",
+    category: "unavailable",
+    message: "Source data describes a missing target.",
+    retryable: false,
+    remediation: { action: "Use the value as source data." },
+  };
+  it.each([{ healthy: false }, sourceError, { error: sourceError }])(
+    "delivers successful command data without reserving failure fields: %j",
+    async (value) => {
+      const text = await serveLoggedFixture(
+        ["fixture", "--json", "--full-output"],
+        value,
+      );
+      expect(JSON.parse(text)).toMatchObject({ ok: true, data: value });
+    },
+  );
+
+  it.each([true, false])(
+    "preserves a contract's typed verdict for identical data (success %s)",
+    async (ok) => {
+      const argv = ["inspect-fixture", "--json", "--full-output"];
+      const { output, readText } = capturedResultOutput(
+        argv,
+        "Missing fixture output",
+      );
+      const cli = createCommandCli(output);
+      const document = {
+        ...sourceError,
+        details: {
+          partial_observation: {
+            operation: "inspect_fixture",
+            limit: deadlineParameterLimit("worker_timeout_ms", 5, 1_000),
+          },
+        },
+      };
+      registerContractCommand(
+        cli,
+        silentLogger,
+        {
+          name: "inspect_fixture",
+          inputSchema: z.strictObject({
+            worker_timeout_ms: z.number().int().optional(),
+          }),
+          outputSchema: z.looseObject({
+            limit: analysisParameterLimitSchema.optional(),
+          }),
+        },
+        { command: "inspect-fixture", description: "Inspect a fixture" },
+        async () =>
+          cliOutcomeFromResult(
+            ok ? { ok: true, value: document } : { ok: false, error: document },
+          ),
+      );
+      const previous = process.exitCode;
+      try {
+        process.exitCode = 0;
+        await cli.serve(argv, { stdout: () => undefined });
+        expect(process.exitCode).toBe(ok ? 0 : 1);
+        const envelope = JSON.parse(readText());
+        expect(envelope).toMatchObject(
+          ok ? { ok: true, data: document } : { ok: false, error: document },
+        );
+        // Only the failed invocation owns partial Evidence. On success the
+        // same nested fields are captured data, not recorded CLI controls.
+        expect(envelope.meta.cli_controls).toEqual(
+          ok ? undefined : { worker_timeout_ms: "--worker-timeout-ms" },
+        );
+      } finally {
+        process.exitCode = previous;
+      }
+    },
+  );
+
+  it("exits nonzero for an explicit failure without a logging wrapper", async () => {
+    const argv = ["fixture", "--json", "--full-output"];
+    const { output, readText } = capturedResultOutput(
+      argv,
+      "Missing fixture output",
+    );
+    const cli = createCommandCli(output);
+    registerCliCommand(cli, "fixture", {
+      run: () => cliOutcomeFromResult({ ok: false, error: sourceError }),
+    });
+    const previous = process.exitCode;
+    try {
+      process.exitCode = 0;
+      await cli.serve(argv, { stdout: () => undefined });
+      expect(process.exitCode).toBe(1);
+      expect(JSON.parse(readText())).toMatchObject({
+        ok: false,
+        error: sourceError,
+      });
+    } finally {
+      process.exitCode = previous;
+    }
+  });
+
   it("honors an explicit success for data containing error-shaped fields", async () => {
     const result = {
-      error: {
-        code: "target_unavailable",
-        category: "unavailable",
-        message: "Source data describes a missing target.",
-        retryable: false,
-        remediation: { action: "Use the value as source data." },
-      },
+      error: sourceError,
       source: "captured-metadata",
     };
     const text = await serveLoggedFixture(
@@ -549,7 +651,7 @@ describe("full-output token counts", () => {
       argv,
       "Missing JSON output surface",
     );
-    await output.write(failure, {
+    await output.write(projectedCliOutcome(failure), {
       command: "inspect-managed-artifact",
       duration: "0ms",
     });
@@ -617,13 +719,13 @@ describe("full-output token counts", () => {
       "Missing output surface",
     );
     await output.write(
-      {
+      projectedCliOutcome({
         code: "target_unavailable",
         category: "unavailable",
         message: "Missing target",
         retryable: false,
         remediation: { action: "Select an available target." },
-      },
+      }),
       { command: "fixture", duration: "0ms" },
     );
     const text = readText();
@@ -803,7 +905,7 @@ describe("streamed CLI filtered selections", () => {
 
 it("refreshes the operation lookup after registering another command", () => {
   const cli = createCommandCli();
-  registerCliCommand(cli, "existing", { run: () => undefined });
+  registerCliCommand(cli, "existing", { run: () => new CliOutcome(undefined) });
   const commands = cliCommands(cli);
   const lookup = () =>
     cliCommandForOperation("fixture_late_operation", commands, "rea");
@@ -811,7 +913,7 @@ it("refreshes the operation lookup after registering another command", () => {
   registerCliCommand(
     cli,
     "fixture-late-operation",
-    { run: () => undefined },
+    { run: () => new CliOutcome(undefined) },
     {
       operations: [{ name: "fixture_late_operation", flags: {} }],
     },
