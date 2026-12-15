@@ -174,6 +174,14 @@ main() {
   [ "$installed_version" = "$version" ] || fail "installed version $installed_version does not match $version. Reinstall the requested version, then retry."
 
   printf 'REA %s is installed.\n' "$version"
+  resolved_rea="$(command -v rea || true)"
+  if [ -z "$resolved_rea" ]; then
+    printf 'NOTE: the installed command is not on PATH: %s\n' "$install_bin"
+    printf 'Add %s to PATH to run rea without a path.\n' "$(dirname "$install_bin")"
+  elif ! [ "$resolved_rea" -ef "$install_bin" ]; then
+    printf 'NOTE: bare rea resolves to %s instead of the new installation.\n' "$resolved_rea"
+    printf 'Run %q to use the new version.\n' "$install_bin"
+  fi
   if [ "$start_setup" = true ] && [ -r /dev/tty ] && [ -w /dev/tty ] && [ -t 1 ] && [ -t 2 ]; then
     printf 'Starting REA setup...\n'
     "$install_bin" setup </dev/tty >/dev/tty

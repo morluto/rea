@@ -1,3 +1,5 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   graphqlContractSchema,
@@ -10,21 +12,17 @@ import {
   type GraphqlContract,
 } from "../apiContract/graphqlContract.js";
 import { graphqlContractViewRequestSchema } from "../apiContract/graphqlContractQuery.js";
-import type { JsonValue } from "../jsonValue.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
+import { matchingViewFields, pickFields } from "./selectViewRows.js";
 
 export const graphqlContractViewContextSchema = graphqlContractSchema.omit({
   types: true,
@@ -35,185 +33,148 @@ export const graphqlContractViewContextSchema = graphqlContractSchema.omit({
   diagnostics: true,
   limitations: true,
 });
+const requiredFields = {
+  types: { type_id: true, source: true },
+  fields: { field_id: true, owner_type_id: true, source: true },
+  definitions: { definition_id: true, source: true },
+  references: {
+    reference_id: true,
+    definition_id: true,
+    source: true,
+    state: true,
+    reason: true,
+  },
+  fragment_spreads: {
+    spread_id: true,
+    definition_id: true,
+    source: true,
+    state: true,
+  },
+  diagnostics: {
+    diagnostic_id: true,
+    source: true,
+    source_role: true,
+    code: true,
+  },
+} as const;
 export const graphqlContractViewItemsSchema = z.union([
+  z.array(graphqlTypeSchema.partial().required(requiredFields.types)),
+  z.array(graphqlFieldSchema.partial().required(requiredFields.fields)),
   z.array(
-    graphqlTypeSchema.partial().required({ type_id: true, source: true }),
+    graphqlDefinitionSchema.partial().required(requiredFields.definitions),
+  ),
+  z.array(graphqlReferenceSchema.partial().required(requiredFields.references)),
+  z.array(
+    graphqlSpreadSchema.partial().required(requiredFields.fragment_spreads),
   ),
   z.array(
-    graphqlFieldSchema
-      .partial()
-      .required({ field_id: true, owner_type_id: true, source: true }),
-  ),
-  z.array(
-    graphqlDefinitionSchema
-      .partial()
-      .required({ definition_id: true, source: true }),
-  ),
-  z.array(
-    graphqlReferenceSchema.partial().required({
-      reference_id: true,
-      definition_id: true,
-      source: true,
-      state: true,
-      reason: true,
-    }),
-  ),
-  z.array(
-    graphqlSpreadSchema.partial().required({
-      spread_id: true,
-      definition_id: true,
-      source: true,
-      state: true,
-    }),
-  ),
-  z.array(
-    graphqlDiagnosticSchema.partial().required({
-      diagnostic_id: true,
-      source: true,
-      source_role: true,
-      code: true,
-    }),
+    graphqlDiagnosticSchema.partial().required(requiredFields.diagnostics),
   ),
 ]);
 type View = z.output<typeof graphqlContractViewRequestSchema>;
-const values = (selected: readonly string[] | undefined) =>
-  selected === undefined ? undefined : new Set(selected);
+const referenceDefaults = [
+  "field_name",
+  "response_key",
+  "parent_type_name",
+  "schema_field_id",
+  "result_type",
+  "parent_reference_id",
+] as const;
 
-/** Scan retained facts once; allocate projections only for the selected page. */
-const select = <Row extends object, Key extends keyof Row>(
-  rows: readonly Row[],
+const selectRows = (
+  report: GraphqlContract,
   view: View,
-  filters: Partial<Record<keyof Row, ReadonlySet<string> | undefined>>,
-  columns: {
-    readonly defaults: readonly string[];
-    readonly required: readonly Key[];
-  },
+  context: { readonly parent_evidence_id: string },
 ) => {
-  const keys = [
-    ...new Set<string | keyof Row>([
-      ...(view.fields ?? columns.defaults),
-      ...columns.required,
-    ]),
-  ];
-  return selectViewRows(
-    rows,
-    view,
-    (row) => {
-      for (const key in filters) {
-        const selected = filters[key];
-        if (
-          selected !== undefined &&
-          (typeof row[key] !== "string" || !selected.has(row[key] as string))
-        )
-          return false;
-      }
-      return true;
-    },
-    (row) => {
-      const source = row as Record<keyof Row, JsonValue>;
-      return Object.fromEntries(
-        keys.map((key) => [key, source[key as keyof Row]]),
-      ) as Partial<Row> & Pick<Row, Key>;
-    },
-  );
-};
-const referenceColumns = {
-  defaults: [
-    "field_name",
-    "response_key",
-    "parent_type_name",
-    "schema_field_id",
-    "result_type",
-    "parent_reference_id",
-  ],
-  required: ["reference_id", "definition_id", "source", "state", "reason"],
-} as const;
-
-const selectRows = (report: GraphqlContract, view: View) => {
+  // Scan retained facts once and allocate projections only for the selected page.
+  const select = <Row extends object, Key extends keyof Row & string>(
+    rows: readonly Row[],
+    filters: readonly [keyof Row, readonly string[] | undefined][],
+    defaults: readonly string[],
+    required: Readonly<Record<Key, true>>,
+  ) => {
+    const keys = new Set<string>(view.fields ?? defaults);
+    for (const key of Object.keys(required)) keys.add(key);
+    return selectViewPageWithSingleRowFallback(
+      rows,
+      view,
+      {
+        matches: matchingViewFields(filters),
+        project: (row) =>
+          pickFields(row as Record<string, unknown>, keys) as Partial<Row> &
+            Pick<Row, Key>,
+      },
+      context,
+      `GraphQL ${view.collection}`,
+    );
+  };
   switch (view.collection) {
     case "types":
       return select(
         report.types,
-        view,
-        {
-          type_id: values(view.type_ids),
-          name: values(view.names),
-        },
-        {
-          defaults: ["name", "kind", "extension"],
-          required: ["type_id", "source"],
-        },
+        [
+          ["type_id", view.type_ids],
+          ["name", view.names],
+        ],
+        ["name", "kind", "extension"],
+        requiredFields.types,
       );
     case "fields":
       return select(
         report.fields,
-        view,
-        {
-          field_id: values(view.field_ids),
-          field_key: values(view.field_keys),
-          owner_type_name: values(view.owner_type_names),
-        },
-        {
-          defaults: ["field_key", "kind", "type_ref"],
-          required: ["field_id", "owner_type_id", "source"],
-        },
+        [
+          ["field_id", view.field_ids],
+          ["field_key", view.field_keys],
+          ["owner_type_name", view.owner_type_names],
+        ],
+        ["field_key", "kind", "type_ref"],
+        requiredFields.fields,
       );
     case "definitions":
       return select(
         report.definitions,
-        view,
-        {
-          definition_id: values(view.definition_ids),
-          name: values(view.names),
-          kind: values(view.kinds),
-        },
-        {
-          defaults: ["name", "kind", "type_condition"],
-          required: ["definition_id", "source"],
-        },
+        [
+          ["definition_id", view.definition_ids],
+          ["name", view.names],
+          ["kind", view.kinds],
+        ],
+        ["name", "kind", "type_condition"],
+        requiredFields.definitions,
       );
     case "references":
       return select(
         report.references,
-        view,
-        {
-          reference_id: values(view.reference_ids),
-          definition_id: values(view.definition_ids),
-          schema_field_id: values(view.schema_field_ids),
-          state: values(view.states),
-        },
-        referenceColumns,
+        [
+          ["reference_id", view.reference_ids],
+          ["definition_id", view.definition_ids],
+          ["schema_field_id", view.schema_field_ids],
+          ["state", view.states],
+        ],
+        referenceDefaults,
+        requiredFields.references,
       );
     case "fragment-spreads":
       return select(
         report.fragment_spreads,
-        view,
-        {
-          definition_id: values(view.definition_ids),
-          name: values(view.names),
-          state: values(view.states),
-        },
-        {
-          defaults: [
-            "name",
-            "target_definition_id",
-            "matching_definitions",
-            "parent_reference_id",
-          ],
-          required: ["spread_id", "definition_id", "source", "state"],
-        },
+        [
+          ["definition_id", view.definition_ids],
+          ["name", view.names],
+          ["state", view.states],
+        ],
+        [
+          "name",
+          "target_definition_id",
+          "matching_definitions",
+          "parent_reference_id",
+        ],
+        requiredFields.fragment_spreads,
       );
     case "diagnostics":
       return select(
         report.diagnostics,
-        view,
-        {
-          code: values(view.codes),
-        },
-        {
-          defaults: ["message"],
-          required: ["diagnostic_id", "source", "source_role", "code"],
-        },
+        [["code", view.codes]],
+        ["message"],
+        requiredFields.diagnostics,
       );
   }
 };
@@ -230,15 +191,8 @@ export const projectGraphqlContractView = (
     "graphql-contract",
   );
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "GraphQL inventories support summary and graphql-contract pages.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "GraphQL inventories support summary and graphql-contract pages.",
     );
   const {
     types: _types,
@@ -251,14 +205,8 @@ export const projectGraphqlContractView = (
     ...context
   } = report;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_api_contract" as const,
-    parent_digest: parent.evidenceId.slice(3),
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    ...viewParentIdentity(parent, "inspect_api_contract"),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns:
       context.source_coverage.status === "partial"
         ? [
@@ -267,27 +215,7 @@ export const projectGraphqlContractView = (
         : [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      artifact: {
-        path: context.artifact.path,
-        sha256: context.artifact.sha256,
-      },
-      summary: context,
-      coverage: completeWithinViewCoverage(1, 1),
-    });
-  const selected = selectRows(report, view);
-  return ok({
-    ...shared,
-    ...context,
-    view,
-    items: selected.rows,
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
-  });
+    return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
+  const envelope = { ...shared, ...context, view };
+  return ok({ ...envelope, ...selectRows(report, view, envelope) });
 };

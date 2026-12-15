@@ -4,11 +4,12 @@ import type { JavaScriptApplicationGraph } from "../../domain/javascript/javascr
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { javascriptDisplayText } from "../../domain/javascript/javascriptAstValues.js";
 import {
-  createJavaScriptSemanticGraphNode,
-  createJavaScriptSemanticGraphUnknown,
-  createJavaScriptSemanticGraphRelation,
+  createOwnedJavaScriptSemanticGraphNode,
+  createOwnedJavaScriptSemanticGraphUnknown,
+  createOwnedJavaScriptSemanticGraphRelation,
   JavaScriptSemanticEvidenceContextRegistry,
-  javaScriptSemanticNodeId,
+  rebindJavaScriptSemanticGraphUnknown,
+  withJavaScriptSemanticNodeApplicationIds,
 } from "../../domain/javascript/javascriptSemanticGraph.js";
 import type {
   JavaScriptSemanticGraphNode,
@@ -20,6 +21,7 @@ import type {
 import type { ApplicationGraphEvidence } from "../../domain/javascript/javascriptApplicationEvidenceSchemas.js";
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import type { JavaScriptSemanticFileProjection } from "../../domain/javascript/javascriptSemanticFileProjection.js";
 import {
   inferredSemanticEvidence,
   observedSemanticEvidence,
@@ -29,8 +31,10 @@ import {
 /** Mutable local projection state hidden from graph callers. */
 export interface SemanticGraphProjectionState {
   readonly nodes: Map<string, JavaScriptSemanticGraphNode>;
+  readonly nodesByLookupKey: Map<string, JavaScriptSemanticGraphNode>;
   readonly relations: Map<string, JavaScriptSemanticGraphRelation>;
   readonly unknowns: Map<string, JavaScriptSemanticGraphUnknown>;
+  readonly unknownEmissionCounts?: Map<string, number>;
   /** Absolute retained unknown count allowed during this file; null outside admission. */
   unknownCapacity: number | null;
   readonly unknownOmissions: Map<string, JavaScriptSemanticUnknownOmission>;
@@ -82,6 +86,7 @@ export interface SemanticRelationConstructionInput {
 export const createSemanticGraphProjectionState =
   (): SemanticGraphProjectionState => ({
     nodes: new Map(),
+    nodesByLookupKey: new Map(),
     relations: new Map(),
     unknowns: new Map(),
     unknownCapacity: null,
@@ -99,18 +104,26 @@ export const bindSemanticGraphApplicationNodes = (
     applicationGraph.nodes,
   );
   for (const [identifier, node] of state.nodes) {
-    state.nodes.set(identifier, {
-      ...node,
-      application_node_ids: [
-        ...(applicationNodeIdsByLocation.get(
-          applicationLocationKey(
-            node.identity.artifact_sha256,
-            node.identity.module_path,
-            node.identity.source_range,
-          ),
-        ) ?? []),
-      ],
-    });
+    const matched = applicationNodeIdsByLocation.get(
+      applicationLocationKey(
+        node.identity.artifact_sha256,
+        node.identity.module_path,
+        node.identity.source_range,
+      ),
+    );
+    if (matched === undefined && node.application_node_ids.length === 0)
+      continue;
+    const updated = withJavaScriptSemanticNodeApplicationIds(
+      node,
+      matched ?? [],
+    );
+    if (updated !== node) {
+      state.nodes.set(identifier, updated);
+      state.nodesByLookupKey.set(
+        semanticNodeIdentityLookupKey(updated),
+        updated,
+      );
+    }
   }
 };
 
@@ -120,7 +133,7 @@ export const constructSemanticGraphNode = (
   input: SemanticNodeConstructionInput,
   state: SemanticGraphProjectionState,
 ): JavaScriptSemanticGraphNode =>
-  createJavaScriptSemanticGraphNode(
+  createOwnedJavaScriptSemanticGraphNode(
     {
       kind: input.kind,
       identity: {
@@ -139,22 +152,40 @@ export const constructSemanticGraphNode = (
     state.evidenceContexts,
   );
 
+const semanticNodeLookupKey = (
+  kind: JavaScriptSemanticGraphNode["kind"],
+  artifactSha256: string,
+  modulePath: string,
+  sourceRange: JavaScriptSourceRange | null,
+  roleKey: string,
+): string =>
+  `${kind}:${artifactSha256}:${String(modulePath.length)}:${modulePath}:${sourceRange === null ? "-" : javascriptSourceRangeKey(sourceRange)}:${roleKey}`;
+
+export const semanticNodeIdentityLookupKey = (
+  node: Pick<JavaScriptSemanticGraphNode, "kind" | "identity">,
+): string =>
+  semanticNodeLookupKey(
+    node.kind,
+    node.identity.artifact_sha256,
+    node.identity.module_path,
+    node.identity.source_range,
+    node.identity.role_key,
+  );
+
 /** Reuse retained identities and reject exhausted budgets before allocation. */
 export const retainSemanticGraphNode = (
   state: SemanticGraphProjectionState,
   file: JavaScriptArtifactFile,
   input: SemanticNodeConstructionInput,
 ): JavaScriptSemanticGraphNode | null => {
-  const identifier = javaScriptSemanticNodeId({
-    kind: input.kind,
-    identity: {
-      artifact_sha256: file.sha256,
-      module_path: file.path,
-      source_range: input.location,
-      role_key: input.roleKey,
-    },
-  });
-  const existing = state.nodes.get(identifier);
+  const lookupKey = semanticNodeLookupKey(
+    input.kind,
+    file.sha256,
+    file.path,
+    input.location,
+    input.roleKey,
+  );
+  const existing = state.nodesByLookupKey.get(lookupKey);
   if (existing !== undefined) return existing;
   if (typeof state.fileNodeBudget === "number" && state.fileNodeBudget <= 0) {
     state.fileNodesDropped = true;
@@ -163,13 +194,28 @@ export const retainSemanticGraphNode = (
   return addSemanticGraphNode(
     state,
     constructSemanticGraphNode(file, input, state),
+    lookupKey,
   );
 };
 
+/** Index each retained operation node by its canonical role key. */
+export const indexRetainedSemanticNodes = <Operation>(
+  operations: readonly Operation[],
+  retain: (operation: Operation) => JavaScriptSemanticGraphNode | null,
+): Map<string, JavaScriptSemanticGraphNode> => {
+  const nodes = new Map<string, JavaScriptSemanticGraphNode>();
+  for (const operation of operations) {
+    const node = retain(operation);
+    if (node !== null) nodes.set(node.identity.role_key, node);
+  }
+  return nodes;
+};
+
 /** Retain one canonical semantic node. */
-export const addSemanticGraphNode = (
+const addSemanticGraphNode = (
   state: SemanticGraphProjectionState,
   node: JavaScriptSemanticGraphNode,
+  knownLookupKey?: string,
 ): JavaScriptSemanticGraphNode | null => {
   const existing = state.nodes.get(node.node_id);
   if (existing !== undefined) return existing;
@@ -182,6 +228,10 @@ export const addSemanticGraphNode = (
     state.fileNodeBudget = budget - 1;
   }
   state.nodes.set(node.node_id, node);
+  state.nodesByLookupKey.set(
+    knownLookupKey ?? semanticNodeIdentityLookupKey(node),
+    node,
+  );
   return node;
 };
 
@@ -198,7 +248,7 @@ export const addSemanticGraphRelation = (
     input.source.node_id === input.target.node_id
   )
     return;
-  const value = createJavaScriptSemanticGraphRelation(
+  const value = createOwnedJavaScriptSemanticGraphRelation(
     {
       source_node_id: input.source.node_id,
       target_node_id: input.target.node_id,
@@ -219,15 +269,15 @@ export const addSemanticGraphRelation = (
 
 /** Aggregate examined omissions without retaining unbounded discarded identities. */
 export const recordSemanticUnknownOmission = (
-  state: SemanticGraphProjectionState,
+  omissions: Map<string, JavaScriptSemanticUnknownOmission>,
   omission: JavaScriptSemanticUnknownOmission,
 ): void => {
   const key = `${omission.family}:${omission.reason}`;
   const occurrences =
-    (state.unknownOmissions.get(key)?.occurrences ?? 0) + omission.occurrences;
+    (omissions.get(key)?.occurrences ?? 0) + omission.occurrences;
   if (!Number.isSafeInteger(occurrences))
     throw new RangeError("Semantic unknown omission count overflow");
-  state.unknownOmissions.set(key, { ...omission, occurrences });
+  omissions.set(key, { ...omission, occurrences });
 };
 
 /** Admit unknown provenance only while its independent retained capacity allows it. */
@@ -245,19 +295,82 @@ export const addSemanticGraphUnknown = (
     state.unknownCapacity !== null &&
     state.unknowns.size >= state.unknownCapacity
   ) {
-    recordSemanticUnknownOmission(state, {
+    recordSemanticUnknownOmission(state.unknownOmissions, {
       family: input.family,
       reason: input.reason,
       occurrences: 1,
     });
     return;
   }
-  const unknown = createJavaScriptSemanticGraphUnknown(
+  const unknown = createOwnedJavaScriptSemanticGraphUnknown(
     input,
     state.evidenceContexts,
   );
-  if (state.unknowns.has(unknown.unknown_id)) return;
+  if (state.unknowns.has(unknown.unknown_id)) {
+    const counts = state.unknownEmissionCounts;
+    if (counts !== undefined)
+      counts.set(unknown.unknown_id, (counts.get(unknown.unknown_id) ?? 1) + 1);
+    return;
+  }
   state.unknowns.set(unknown.unknown_id, unknown);
+};
+
+/** Count all emissions of file-local frontiers dropped at the application ceiling. */
+export const prepareFittedSemanticUnknowns = (
+  nodes: { has(id: string): boolean },
+  existingUnknowns: { has(id: string): boolean },
+  projection: Pick<
+    JavaScriptSemanticFileProjection,
+    "unknowns" | "unknownEmissionCounts"
+  >,
+  capacity: number,
+): {
+  readonly retained: JavaScriptSemanticGraphUnknown[];
+  readonly omissions: JavaScriptSemanticUnknownOmission[];
+  readonly emissionCounts: Readonly<Record<string, number>>;
+  readonly dropped: boolean;
+} => {
+  const eligible = new Map<
+    string,
+    { readonly unknown: JavaScriptSemanticGraphUnknown; occurrences: number }
+  >();
+  for (const unknown of projection.unknowns) {
+    const rebound = rebindJavaScriptSemanticGraphUnknown(unknown, nodes);
+    if (existingUnknowns.has(rebound.unknown_id)) continue;
+    const occurrences =
+      projection.unknownEmissionCounts?.[unknown.unknown_id] ?? 1;
+    const existing = eligible.get(rebound.unknown_id);
+    const total = occurrences + (existing?.occurrences ?? 0);
+    if (!Number.isSafeInteger(total))
+      throw new RangeError("Semantic unknown occurrence count overflow");
+    if (existing === undefined)
+      eligible.set(rebound.unknown_id, {
+        unknown: rebound,
+        occurrences: total,
+      });
+    else existing.occurrences = total;
+  }
+  const retained: JavaScriptSemanticGraphUnknown[] = [];
+  const omissions = new Map<string, JavaScriptSemanticUnknownOmission>();
+  const emissionCounts: Record<string, number> = {};
+  for (const { unknown, occurrences } of eligible.values()) {
+    if (retained.length < capacity) {
+      retained.push(unknown);
+      if (occurrences > 1) emissionCounts[unknown.unknown_id] = occurrences;
+    } else {
+      recordSemanticUnknownOmission(omissions, {
+        family: unknown.family,
+        reason: unknown.reason,
+        occurrences,
+      });
+    }
+  }
+  return {
+    retained,
+    omissions: [...omissions.values()],
+    emissionCounts,
+    dropped: retained.length < eligible.size,
+  };
 };
 
 /** Add a truthful root when no source file could produce semantic IR. */
@@ -267,7 +380,7 @@ export const addSemanticFallbackRoot = (
 ): void => {
   const node = addSemanticGraphNode(
     state,
-    createJavaScriptSemanticGraphNode(
+    createOwnedJavaScriptSemanticGraphNode(
       {
         kind: "module",
         identity: {

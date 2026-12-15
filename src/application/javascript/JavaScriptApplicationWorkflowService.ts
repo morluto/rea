@@ -1,4 +1,4 @@
-import type { ExecutionOptions } from "../AnalysisProvider.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import {
   resolveEvidenceRequest,
   type EvidenceLookup,
@@ -6,12 +6,11 @@ import {
 import {
   compareApplicationVersionsRequestSchema,
   compareJavaScriptExportShapesRequestSchema,
-  compareSourceToBundleCliInputSchema,
   compareSourceToBundleRequestSchema,
   traceApplicationFeatureRequestSchema,
 } from "../../contracts/javascript/applicationWorkflowInputContracts.js";
 import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
-import type { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
+import type { ArtifactResourceScope } from "../../resources/index.js";
 import type { ResolvedSourceToBundleReference } from "./SourceToBundleReference.js";
 
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -37,7 +36,8 @@ import type { SourceToBundleComparisonResult } from "../../domain/javascript/sou
 import {
   applicationGraphEvidenceInputError,
   applicationGraphSubjectTarget,
-  parseApplicationGraphEvidence,
+  applicationGraphSummaryProducers,
+  readApplicationGraph,
   parseNativeApplicationEvidence,
   type ApplicationGraphEvidenceSource,
 } from "./JavaScriptApplicationEvidenceGraph.js";
@@ -55,6 +55,16 @@ export interface ApplicationWorkflowExecution<
   readonly result: Projection;
 }
 
+const comparisonSource = ({
+  evidence,
+  rootArtifactSha256,
+  graph,
+}: ApplicationGraphEvidenceSource) => ({
+  evidenceId: evidence.evidence_id,
+  rootArtifactSha256,
+  graph,
+});
+
 /** Authenticate the resolved graph pair at the owning domain boundary. */
 const parseApplicationGraphPair = (
   operation: string,
@@ -66,12 +76,10 @@ const parseApplicationGraphPair = (
   },
   AnalysisError
 > => {
-  const left = parseApplicationGraphEvidence(input.left, ["left"]);
-  if (!left.ok)
-    return err(applicationGraphEvidenceInputError(operation, left.error));
-  const right = parseApplicationGraphEvidence(input.right, ["right"]);
-  if (!right.ok)
-    return err(applicationGraphEvidenceInputError(operation, right.error));
+  const left = readApplicationGraph(operation, input.left, "left");
+  if (!left.ok) return left;
+  const right = readApplicationGraph(operation, input.right, "right");
+  if (!right.ok) return right;
   return ok({
     left: left.value,
     right: right.value,
@@ -93,17 +101,12 @@ export const traceApplicationFeatureEvidence = (
     rawInput,
     traceApplicationFeatureRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
-  const sourceResult = parseApplicationGraphEvidence(input.application, [
-    "application",
-  ]);
-  if (!sourceResult.ok)
-    return err(
-      applicationGraphEvidenceInputError(operation, sourceResult.error),
-    );
+  const sourceResult = readApplicationGraph(operation, input.application);
+  if (!sourceResult.ok) return sourceResult;
   const nativeResult = parseNativeApplicationEvidence(
     input.native_observations,
     ["native_observations"],
@@ -167,7 +170,7 @@ export const compareApplicationVersionsEvidence = (
     rawInput,
     compareApplicationVersionsRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;
@@ -203,16 +206,8 @@ export const compareApplicationVersionsEvidence = (
       analysisInputErrorFromIssues(operation, identities.error.issues, input),
     );
   const result = compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: left.evidence.evidence_id,
-      rootArtifactSha256: left.rootArtifactSha256,
-      graph: left.graph,
-    },
-    right: {
-      evidenceId: right.evidence.evidence_id,
-      rootArtifactSha256: right.rootArtifactSha256,
-      graph: right.graph,
-    },
+    left: comparisonSource(left),
+    right: comparisonSource(right),
     leftNativeEvidence: leftNative,
     rightNativeEvidence: rightNative,
   });
@@ -235,12 +230,12 @@ export const compareApplicationVersionsEvidence = (
 /** Select the application record and historical graph through their shared owners. */
 export const executeSourceToBundleComparison = async (
   rawInput: unknown,
-  schema:
-    | typeof compareSourceToBundleCliInputSchema
-    | typeof compareSourceToBundleRequestSchema,
   lookup: EvidenceLookup | undefined,
   resources: ArtifactResourceScope,
-  options: Pick<ExecutionOptions, "signal"> = {},
+  options: Pick<ExecutionOptions, "signal"> & {
+    /** The reference file path as the caller spelled it. */
+    readonly requestedReferencePath?: string;
+  } = {},
 ): Promise<
   Result<
     ApplicationWorkflowExecution<SourceToBundleComparisonResult>,
@@ -250,9 +245,9 @@ export const executeSourceToBundleComparison = async (
   const selected = resolveEvidenceRequest(
     "compare_source_to_bundle",
     rawInput,
-    schema,
+    compareSourceToBundleRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!selected.ok) return selected;
   const { resolveSourceToBundleReference } =
@@ -261,6 +256,7 @@ export const executeSourceToBundleComparison = async (
     selected.value.input.reference,
     options.signal,
     resources,
+    options.requestedReferencePath,
   );
   return reference.ok
     ? compareSourceToBundleEvidence({
@@ -278,21 +274,12 @@ const compareSourceToBundleEvidence = (
   AnalysisError
 > => {
   const operation = "compare_source_to_bundle";
-  const applicationResult = parseApplicationGraphEvidence(input.application, [
-    "application",
-  ]);
-  if (!applicationResult.ok)
-    return err(
-      applicationGraphEvidenceInputError(operation, applicationResult.error),
-    );
+  const applicationResult = readApplicationGraph(operation, input.application);
+  if (!applicationResult.ok) return applicationResult;
   const application = applicationResult.value;
   const result = compareSourceToBundle({
     reference: input.reference,
-    application: {
-      evidenceId: application.evidence.evidence_id,
-      rootArtifactSha256: application.rootArtifactSha256,
-      graph: application.graph,
-    },
+    application: comparisonSource(application),
   });
   const evidence = createSourceToBundleComparisonEvidence(
     {
@@ -325,7 +312,7 @@ export const compareJavaScriptExportShapesEvidence = (
     rawInput,
     compareJavaScriptExportShapesRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!request.ok) return request;
   const input = request.value.input;

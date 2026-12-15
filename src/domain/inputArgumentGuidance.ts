@@ -11,6 +11,7 @@ const PROCEDURE_OPERATIONS: ReadonlySet<string> = new Set([
   "analyze_function",
   "annotate_native_function",
   "inspect_native_api",
+  "inspect_procedure_hardware_instructions",
   "procedure_address",
   "procedure_assembly",
   "procedure_callees",
@@ -57,30 +58,42 @@ const QUERY_OPERATIONS: ReadonlySet<string> = new Set([
   "trace_feature",
 ]);
 
-const PROCEDURE_INSTEAD_OF_ADDRESS: ArgumentMistakeGuidance = {
-  expected: "procedure",
-  message: "Unrecognized argument 'address'; did you mean 'procedure'?",
+const argumentCorrection = (
+  given: string,
+  expected: string,
+  detail = "",
+): ArgumentMistakeGuidance => ({
+  expected,
+  message: `Unrecognized argument '${given}'; did you mean '${expected}'?`,
+  remediation: `Use '${expected}'${detail} instead of '${given}'.`,
+});
+
+const PROCEDURE_INSTEAD_OF_ADDRESS = argumentCorrection(
+  "address",
+  "procedure",
+  " (a procedure name or address)",
+);
+const ADDRESS_INSTEAD_OF_PROCEDURE = argumentCorrection("procedure", "address");
+const PATTERN_INSTEAD_OF_QUERY = argumentCorrection("query", "pattern");
+const QUERY_INSTEAD_OF_PATTERN = argumentCorrection("pattern", "query");
+
+/** Names agents carry over from text or byte search into search_instructions. */
+const INSTRUCTION_QUERY_ALIASES: ReadonlySet<string> = new Set([
+  "pattern",
+  "query",
+  "immediate",
+  "constant",
+  "value",
+]);
+
+const instructionQueryInstead = (
+  argumentName: string,
+): ArgumentMistakeGuidance => ({
+  expected: "scalar",
+  message: `Unrecognized argument '${argumentName}'; search_instructions takes mnemonic, operand, or scalar.`,
   remediation:
-    "Use 'procedure' (a procedure name or address) instead of 'address'.",
-};
-
-const ADDRESS_INSTEAD_OF_PROCEDURE: ArgumentMistakeGuidance = {
-  expected: "address",
-  message: "Unrecognized argument 'procedure'; did you mean 'address'?",
-  remediation: "Use 'address' instead of 'procedure'.",
-};
-
-const PATTERN_INSTEAD_OF_QUERY: ArgumentMistakeGuidance = {
-  expected: "pattern",
-  message: "Unrecognized argument 'query'; did you mean 'pattern'?",
-  remediation: "Use 'pattern' instead of 'query'.",
-};
-
-const QUERY_INSTEAD_OF_PATTERN: ArgumentMistakeGuidance = {
-  expected: "query",
-  message: "Unrecognized argument 'pattern'; did you mean 'query'?",
-  remediation: "Use 'query' instead of 'pattern'.",
-};
+    "Use 'scalar' for an immediate value, 'mnemonic' for the instruction name, or 'operand' for operand text.",
+});
 
 /** Lookup known neighboring-tool argument-name confusion for one top-level key. */
 export const knownArgumentMistakeGuidance = (
@@ -88,6 +101,11 @@ export const knownArgumentMistakeGuidance = (
   argumentName: string,
 ): ArgumentMistakeGuidance | undefined => {
   if (operation === undefined) return undefined;
+  if (
+    operation === "search_instructions" &&
+    INSTRUCTION_QUERY_ALIASES.has(argumentName)
+  )
+    return instructionQueryInstead(argumentName);
   if (argumentName === "address" && PROCEDURE_OPERATIONS.has(operation))
     return PROCEDURE_INSTEAD_OF_ADDRESS;
   if (argumentName === "procedure" && ADDRESS_OPERATIONS.has(operation))

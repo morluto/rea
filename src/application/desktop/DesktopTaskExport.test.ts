@@ -1,12 +1,12 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import type { DesktopCheckpoint } from "../../domain/desktop/desktopCapture.js";
 import { exportDesktopApplication } from "./DesktopApplicationExport.js";
-import { namesApp, shippedSeedCheckView } from "./DesktopTaskExport.js";
 import { draftDesktopApplicationTask } from "./DesktopTaskDraft.js";
 import {
   HOME,
@@ -17,6 +17,7 @@ import {
   retained,
   seedEndCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
 
 const NOTE = "Documents/today.txt";
@@ -54,40 +55,36 @@ const task = (checks: unknown[]) => ({
   checks,
 });
 
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
-
-/** The capture with the note present before the edit but its bytes not retained. */
-const unretainedNoteCapture = () => {
+const captureWithNoteCheckpoints = (
+  update: (checkpoint: DesktopCheckpoint) => DesktopCheckpoint,
+) => {
   const base = capture();
   return {
     ...base,
-    state: {
-      ...base.state,
-      checkpoints: base.state.checkpoints.map((checkpoint) => ({
-        ...checkpoint,
-        changes: checkpoint.changes.map((entry) =>
-          entry.path === NOTE_PATH
-            ? {
-                ...entry,
-                kind: "modified" as const,
-                before: {
-                  type: "file" as const,
-                  size: 4,
-                  mode: 0o644,
-                  mtime_ns: "1",
-                  sha256: null,
-                },
-              }
-            : entry,
-        ),
-      })),
-    },
+    state: { ...base.state, checkpoints: base.state.checkpoints.map(update) },
   };
 };
+
+/** The capture with the note present before the edit but its bytes not retained. */
+const unretainedNoteCapture = () =>
+  captureWithNoteCheckpoints((checkpoint) => ({
+    ...checkpoint,
+    changes: checkpoint.changes.map((entry) =>
+      entry.path === NOTE_PATH
+        ? {
+            ...entry,
+            kind: "modified" as const,
+            before: {
+              type: "file" as const,
+              size: 4,
+              mode: 0o644,
+              mtime_ns: "1",
+              sha256: null,
+            },
+          }
+        : entry,
+    ),
+  }));
 
 /** A note of 6,000 lines, more than the 5,000 a text view keeps, and the edit that adds `milk` at its top. */
 const LONG_NOTE = `${Array.from(
@@ -97,38 +94,25 @@ const LONG_NOTE = `${Array.from(
 const MILK_NOTE = `milk\n${LONG_NOTE}`;
 
 /** The capture with the long note at the seed and `milk` added to it by the edit. */
-const longNoteCapture = () => {
-  const base = capture();
-  return {
-    ...base,
-    state: {
-      ...base.state,
-      checkpoints: base.state.checkpoints.map((checkpoint) =>
-        checkpoint.trigger === "baseline"
-          ? {
-              ...checkpoint,
-              retained: [
-                ...checkpoint.retained,
-                retained(NOTE_PATH, LONG_NOTE),
-              ],
-            }
-          : {
-              ...checkpoint,
-              changes: checkpoint.changes.map((entry) =>
-                entry.path === NOTE_PATH
-                  ? change(NOTE_PATH, { before: LONG_NOTE, after: MILK_NOTE })
-                  : entry,
-              ),
-              retained: checkpoint.retained.map((entry) =>
-                entry.path === NOTE_PATH
-                  ? retained(NOTE_PATH, MILK_NOTE)
-                  : entry,
-              ),
-            },
-      ),
-    },
-  };
-};
+const longNoteCapture = () =>
+  captureWithNoteCheckpoints((checkpoint) =>
+    checkpoint.trigger === "baseline"
+      ? {
+          ...checkpoint,
+          retained: [...checkpoint.retained, retained(NOTE_PATH, LONG_NOTE)],
+        }
+      : {
+          ...checkpoint,
+          changes: checkpoint.changes.map((entry) =>
+            entry.path === NOTE_PATH
+              ? change(NOTE_PATH, { before: LONG_NOTE, after: MILK_NOTE })
+              : entry,
+          ),
+          retained: checkpoint.retained.map((entry) =>
+            entry.path === NOTE_PATH ? retained(NOTE_PATH, MILK_NOTE) : entry,
+          ),
+        },
+  );
 
 /** The seed-and-end capture with the app's log, which the seed leaves out, holding `error A` at the seed and not at the end. */
 const LOG = `${HOME}/.config/notes/notes.log`;
@@ -286,7 +270,7 @@ describe("exportDesktopApplication with a task's seed", () => {
     );
     if (kept instanceof Error) throw kept;
     expect(kept.normalized_result).toMatchObject({
-      task: { failing_on_seed: ["row"] },
+      tasks: [{ failing_on_seed: ["row"] }],
     });
   });
 
@@ -312,7 +296,7 @@ describe("exportDesktopApplication with a task's seed", () => {
 
     if (result instanceof Error) throw result;
     expect(result.normalized_result).toMatchObject({
-      task: { checks: 2, failing_on_seed: ["notes"] },
+      tasks: [{ checks: 2, failing_on_seed: ["notes"] }],
     });
   });
 
@@ -363,11 +347,16 @@ describe("exportDesktopApplication with a task", () => {
 
     if (result instanceof Error) throw result;
     expect(result.normalized_result).toMatchObject({
-      task: {
-        name: "note-milk",
-        checks: 3,
-        failing_on_seed: ["milk", "check-2", "check-3"],
-      },
+      tasks: [
+        {
+          name: "note-milk",
+          checks: 3,
+          end_checkpoint: "edited",
+          failing_on_seed: ["milk", "check-2", "check-3"],
+          near_checkpoint: null,
+          failing_on_near: [],
+        },
+      ],
     });
     const steps = JSON.parse(
       await readFile(join(directory, "tasks/note-milk.json"), "utf8"),
@@ -405,8 +394,11 @@ describe("exportDesktopApplication with a task", () => {
 
   it.each([
     [
-      [task([]), task([])],
-      "2 task files were given; a capture yields one task.",
+      [
+        task([{ kind: "lines_present", file: NOTE, lines: ["milk"] }]),
+        task([{ kind: "lines_present", file: NOTE, lines: ["milk"] }]),
+      ],
+      'Two tasks are named "note-milk"',
     ],
     ["{", "is not valid UTF-8 JSON"],
     ["\uFEFF{}", "Save the file as UTF-8 without a byte-order mark"],
@@ -503,7 +495,7 @@ describe("exportDesktopApplication with a task's readers", () => {
 
     if (result instanceof Error) throw result;
     expect(result.normalized_result).toMatchObject({
-      task: { name: "note-milk", checks: 1, failing_on_seed: ["version"] },
+      tasks: [{ name: "note-milk", checks: 1, failing_on_seed: ["version"] }],
     });
     const verifier = await readFile(
       join(directory, "artifacts/note-milk-check/verify.py"),
@@ -590,6 +582,73 @@ describe("exportDesktopApplication with a task's readers", () => {
     expect((result as Error & { userMessage: string }).userMessage).toContain(
       "not under the app's owned paths",
     );
+  });
+});
+
+describe("exportDesktopApplication taskReader port", () => {
+  it("calls the injected taskReader port with the command, timeout, and signal", async () => {
+    const scratch = await createTestTempDirectory("desktop-task-port-");
+    const taskPath = join(scratch, "task.json");
+    const directory = join(scratch, "bundle");
+    const controller = new AbortController();
+    const calls: Array<{
+      readonly argv: readonly string[];
+      readonly timeoutS: number;
+      readonly signal: AbortSignal | undefined;
+    }> = [];
+    await writeFile(
+      taskPath,
+      JSON.stringify(
+        readerTask(["version v2"], {
+          id: "version",
+          file: DATABASE,
+          argv: ["custom-reader", "{file}"],
+          output: "lines",
+          timeout_s: 7,
+        }),
+      ),
+    );
+
+    const result = await exportDesktopApplication(
+      {
+        capture: await writeCaptureFolder(capture()),
+        directory,
+        name: undefined,
+        tasks: [taskPath],
+      },
+      {
+        ...readers,
+        taskReader: async (argv, timeoutS, signal) => {
+          calls.push({ argv, timeoutS, signal });
+          return {
+            exit_code: 0,
+            stdout: `${JSON.stringify({
+              view: {
+                format: "text",
+                view: {
+                  lines: calls.length === 1 ? ["version v2"] : ["version v1"],
+                  line_count: 1,
+                  truncated: false,
+                },
+              },
+            })}\n`,
+            stderr: "",
+            timed_out: false,
+          };
+        },
+      },
+      controller.signal,
+    );
+
+    if (result instanceof Error) throw result;
+    expect(calls).toHaveLength(2);
+    expect(calls.every((call) => call.timeoutS === 37)).toBe(true);
+    expect(calls.every((call) => call.signal === controller.signal)).toBe(true);
+    expect(
+      calls.every((call) =>
+        call.argv.some((part) => part.includes("custom-reader")),
+      ),
+    ).toBe(true);
   });
 });
 
@@ -720,7 +779,7 @@ describe("exportDesktopApplication with a screen-judged task", () => {
     );
     if (result instanceof Error) throw result;
     expect(result.normalized_result).toMatchObject({
-      task: { name: "note-shown", failing_on_seed: [] },
+      tasks: [{ name: "note-shown", failing_on_seed: [] }],
     });
   });
 
@@ -729,7 +788,7 @@ describe("exportDesktopApplication with a screen-judged task", () => {
 
     if (result instanceof Error) throw result;
     expect(result.normalized_result).toMatchObject({
-      task: { name: "note-shown", checks: 1, failing_on_seed: [] },
+      tasks: [{ name: "note-shown", checks: 1, failing_on_seed: [] }],
     });
     expect(
       (result.normalized_result as { limitations: string[] }).limitations.some(
@@ -794,17 +853,20 @@ describe("exportDesktopApplication with a task's prompt", () => {
     expect(naming(named.result.limitations)).toEqual([]);
   });
 
-  it("does not treat a word that only contains the app's name as naming it", () => {
-    const dia = { title: "Dia", name: "dia", aptPackage: "dia" };
-    expect(namesApp("Update the diagram and save it.", dia)).toBe(false);
-    expect(namesApp("In Dia, add a box.", dia)).toBe(true);
-    expect(
-      namesApp("In Notes, write down milk.", {
-        title: "Notes",
-        name: "notes",
-        aptPackage: "notes",
-      }),
-    ).toBe(true);
+  it("does not treat a word that only contains the app's name as naming it", async () => {
+    const checks = [
+      { id: "milk", kind: "lines_present", file: NOTE, lines: ["milk"] },
+    ];
+    const exported = await exportWithTasks({
+      ...task(checks),
+      prompt: "Update the notesheet and save it.",
+    });
+    if (exported.result instanceof Error) throw exported.result;
+    expect(exported.result.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/prompt.*does not name the app/iu),
+      ]),
+    );
   });
 });
 
@@ -884,16 +946,5 @@ describe("draftDesktopApplicationTask", () => {
       prompt: "Write down that I need milk.",
     });
     expect(exported).not.toBeInstanceOf(Error);
-  });
-});
-
-describe("shippedSeedCheckView", () => {
-  const captured = { format: "binary" as const, view: null };
-  const shipped = { format: "text" as const, view: { text: "shipped" } };
-
-  it("treats a file the bundle omits as absent and keeps a shipped non-text file", () => {
-    expect(shippedSeedCheckView(false, undefined, captured)).toBeUndefined();
-    expect(shippedSeedCheckView(true, undefined, captured)).toBe(captured);
-    expect(shippedSeedCheckView(true, shipped, captured)).toBe(shipped);
   });
 });

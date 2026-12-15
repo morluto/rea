@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import {
   analyzeJavaScriptStaticSource,
   analyzeParsedJavaScriptStaticSource,
-} from "./javascriptStaticAnalysis.js";
+} from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { analyzeCommonJsStaticFixture } from "../../../tests/fixtures/javascriptCommonJsAnalysis.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { referenceSourceRequireCalls } from "../referenceSourceRequireBindings.js";
@@ -52,7 +52,7 @@ it.each([
       runInNewContext(source, { require: createRequire(import.meta.url) });
     if (operation === "load") expect(execute().join).toBe(path.join);
     else if (operation === "resolve") expect(execute()).toBe("node:path");
-    else expect(execute).toThrow();
+    else expect(execute).toThrow("require.main is not a function");
     const analysis = analyzeJavaScriptStaticSource(source);
     expect(analysis.parse_error_count).toBe(0);
     expect(analysis.references).toEqual(
@@ -95,6 +95,49 @@ it.each([
   },
 );
 
+it("does not keep a dependency when an immediate call returns a replaced member", () => {
+  const callsFor = (source: string) => {
+    const parsed = parseJavaScriptSource(source, "entry.cjs");
+    if (parsed === null) throw new Error("Expected CommonJS fixture");
+    return [...referenceSourceRequireCalls(parsed, "entry.cjs").values()].map(
+      ({ resolutionBase }) => resolutionBase,
+    );
+  };
+  expect(
+    callsFor(
+      'const box = { load: require }; box.load = () => {}; (() => box.load)()("./dep.cjs");',
+    ),
+  ).toEqual([]);
+  expect(
+    callsFor('const box = { load: require }; (() => box.load)()("./dep.cjs");'),
+  ).toEqual(["source-file"]);
+  expect(
+    callsFor(
+      'const box = { load: require }; box.load = () => {}; (() => (0, box.load))()("./dep.cjs");',
+    ),
+  ).toEqual([]);
+  expect(
+    callsFor(
+      'const box = { load: require }; (() => (0, box.load))()("./dep.cjs");',
+    ),
+  ).toEqual(["source-file"]);
+  expect(
+    callsFor(
+      'let f; const box = { load: require }; box.load = () => {}; (() => (f = box.load))()("./dep.cjs");',
+    ),
+  ).toEqual([]);
+  expect(
+    callsFor(
+      'let f; const box = { load: require }; (() => (f = box.load))()("./dep.cjs");',
+    ),
+  ).toEqual(["source-file"]);
+});
+
+const references = (source: string) =>
+  analyzeCommonJsStaticFixture(source).references.map(
+    ({ operation, specifier }) => ({ operation, specifier }),
+  );
+
 const imported = "import {createRequire as make} from 'node:module';";
 it.each([
   ["call", 'null,"./valid.cjs"', 'null,"./invented.cjs"'],
@@ -102,10 +145,6 @@ it.each([
 ])(
   "distinguishes nested loader-%s replacement from a child property write",
   (method, valid, invented) => {
-    const references = (source: string) =>
-      analyzeCommonJsStaticFixture(source).references.map(
-        ({ operation, specifier }) => ({ operation, specifier }),
-      );
     expect(
       references(
         `const box={load:require};box.load.${method}.extra=1;box.load.${method}(${valid});`,
@@ -119,10 +158,6 @@ it.each([
   },
 );
 it("preserves a native resolver before a later loader receiver escape", () => {
-  const references = (source: string) =>
-    analyzeCommonJsStaticFixture(source).references.map(
-      ({ operation, specifier }) => ({ operation, specifier }),
-    );
   expect(
     references(
       'require.resolve.paths=custom;require.resolve("./first.cjs");require.call.extra=1;require.call(null,"./second.cjs");',
@@ -148,10 +183,6 @@ it("preserves a native resolver before a later loader receiver escape", () => {
   }
 });
 it("retains consecutive native resolver calls while keeping replaced or escaped loaders uncertain", () => {
-  const references = (source: string) =>
-    analyzeCommonJsStaticFixture(source).references.map(
-      ({ operation, specifier }) => ({ operation, specifier }),
-    );
   expect(
     references('require.resolve("./first.js");require.resolve("./second.js");'),
   ).toEqual([

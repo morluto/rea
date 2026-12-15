@@ -40,6 +40,7 @@ export const generatedReferenceNotes = (
           file,
           message:
             "Some array values refer to newly generated record IDs and cannot be checked exactly across runs; review the relationship manually.",
+          // sample-cap: example pointers; the file's change lists every pointer
           pointers: pointers.slice(0, MAX_LISTED),
         },
       ];
@@ -51,40 +52,36 @@ export interface ChangeShape {
   readonly format: string | null;
 }
 
-/** Notes on what a file's views could not show: one cut short, or one no check can read. */
-const viewNotes = (file: string, change: ChangeShape): FileNote[] => {
+/** Why a drafted file's suggestions are thin: its views could not show the change, or its draft's facts. */
+export const fileNotes = (
+  file: string,
+  change: ChangeShape,
+  facts: NamedFacts | undefined,
+): FileNote[] => {
   const home = `~/${file}`;
+  const notes: FileNote[] = [];
   if (
     change.kind === "unreadable" ||
     change.kind === "format" ||
     (change.kind === "content" && change.format === "binary")
   )
-    return [
-      {
-        code: "unreadable_view",
-        file,
-        message:
-          change.format === "binary"
-            ? `REA reads ${home} as binary, so no check can look inside it on its own: give the task one of its readers, the app's own headless command printing what the file holds, and check that reader's view; or save it in a format the app offers that REA reads, such as XML, JSON or text, plain or gzip-compressed, or a zip document, and capture again.`
-            : `REA could not read ${home} at one end the same way as at the other, so no check can look inside it; its versions' view_error says why.`,
-      },
-    ];
-  return change.kind === "content" || change.complete === false
-    ? [
-        {
-          code: "cut_view",
-          file,
-          message: `REA's view of ${home} holds only part of it, so the change may lie outside what a check can see; check what the views do show, or keep the document smaller.`,
-        },
-      ]
-    : [];
-};
-
-/** Notes on why a file's suggested checks are thin, from the facts its draft gathered. */
-const factNotes = (file: string, facts: NamedFacts): FileNote[] => {
-  const home = `~/${file}`;
-  const notes: FileNote[] = [];
+    notes.push({
+      code: "unreadable_view",
+      file,
+      message:
+        change.format === "binary"
+          ? `REA reads ${home} as binary, so no check can look inside it on its own: give the task one of its readers, the app's own headless command printing what the file holds, and check that reader's view; or save it in a format the app offers that REA reads, such as XML, JSON or text, plain or gzip-compressed, or a zip document, and capture again.`
+          : `REA could not read ${home} at one end the same way as at the other, so no check can look inside it; its versions' view_error says why.`,
+    });
+  else if (change.kind === "content" || change.complete === false)
+    notes.push({
+      code: "cut_view",
+      file,
+      message: `REA's view of ${home} holds only part of it, so the change may lie outside what a check can see; check what the views do show, or keep the document smaller.`,
+    });
+  if (facts === undefined) return notes;
   if (facts.positional > 0 || facts.changes === 0) {
+    // sample-cap: example elements; the file's change lists every pointer
     const elements = facts.positionalTags.slice(0, MAX_LISTED);
     notes.push({
       code: "by_position",
@@ -103,27 +100,18 @@ const factNotes = (file: string, facts: NamedFacts): FileNote[] => {
       message: `Every change in ${home} is view state, a renumbered id, a volatile value or a time the app stamps, not an edit: ${facts.flagged.length === 0 ? "no check is suggested" : "the suggested checks are those, kept so the draft is not empty"}. Save the edit the task is about, then capture again.`,
       ...(facts.flagged.length === 0
         ? {}
-        : { pointers: facts.flagged.slice(0, MAX_LISTED) }),
+        : { pointers: facts.flagged.slice(0, MAX_LISTED) }), // sample-cap: example pointers; the file's change lists every pointer
     });
   if (facts.long.length > 0)
     notes.push({
       code: "long_text",
       file,
-      message: `${String(facts.long.length)} value(s) in ${home} exceed the 2,000-character check limit, so whole-value checks were omitted; use a smaller check where supported.`,
+      message: `${String(facts.long.length)} value(s) in ${home} exceed the 2,000-character check limit. The draft omits those checks. Use a smaller check where supported.`,
+      // sample-cap: example pointers; the note states the full count
       pointers: facts.long.slice(0, MAX_LISTED),
     });
   return notes;
 };
-
-/** Why a drafted file's suggestions are thin: its views could not show the change, or its draft's facts. */
-export const fileNotes = (
-  file: string,
-  change: ChangeShape,
-  facts: NamedFacts | undefined,
-): FileNote[] => [
-  ...viewNotes(file, change),
-  ...(facts === undefined ? [] : factNotes(file, facts)),
-];
 
 /** The text a check of whether a file opens like XML reads, enough for a declaration and a DOCTYPE. */
 const OPENING_CHARS = 2048;
@@ -155,12 +143,9 @@ export const readAsTextNotes = (
 ): FileNote[] => {
   const opening = textOpening(lines);
   if (!opensLikeXml(opening)) return [];
-  if (
-    !doctypeHasInternalSubset(opening) &&
-    isWellFormedXml(opening, XML_POLICY)
-  )
-    return [];
-  const why = doctypeHasInternalSubset(opening)
+  const hasSubset = doctypeHasInternalSubset(opening);
+  if (!hasSubset && isWellFormedXml(opening, XML_POLICY)) return [];
+  const why = hasSubset
     ? "its DOCTYPE has an internal subset, which can declare entities"
     : isWellFormedXml(opening, { doctype: "external" })
       ? "its XML names are not supported by the exported reader"

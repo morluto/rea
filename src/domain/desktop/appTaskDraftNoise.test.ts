@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
 import {
+  draftFile,
   draftOf,
   passing,
   pointerOf,
@@ -9,11 +10,28 @@ import {
   xml,
   xmlDraft,
 } from "./appTaskDraft.fixture.js";
+import { zipView } from "./zipView.js";
 
 const FILE = "Documents/doc.xml";
 const CELLS =
   "/root/children/[name=Sheet]/children/[name=Cells]/children/[name=Cell]";
 const SELECTIONS = "/root/children/[name=Sheet]/children/[name=Selections]";
+
+const xmlEntry = (
+  name: string,
+  view: string,
+  { size = view.length, sha256 = view } = {},
+) => ({
+  name,
+  size,
+  sha256,
+  format: "xml",
+  view: xml(view),
+  view_error: null,
+});
+
+const completeXmlArchive = (entries: readonly ReturnType<typeof xmlEntry>[]) =>
+  zipView(entries, entries.length);
 
 /** A spreadsheet's save: where the cursor was, its cells, and what the app stamps on the file. */
 const workbook = (save: {
@@ -290,35 +308,19 @@ describe("draftTaskFiles noise in the app's own state", () => {
 });
 
 describe("draftTaskFiles upkeep in an archive", () => {
-  const entry = (name: string, view: string) => ({
-    name,
-    size: view.length,
-    sha256: view,
-    format: "xml",
-    view: xml(view),
-    view_error: null,
-  });
-  const archive = (content: string, text: string, heading = text) => ({
-    entries: [
-      entry(
+  const archive = (content: string, text: string, heading = text) =>
+    completeXmlArchive([
+      xmlEntry(
         "content.xml",
         `<office><body><p name="Title">${content}</p></body></office>`,
       ),
-      entry(
+      xmlEntry(
         "styles.xml",
         `<styles xmlns:loext="urn:loext" xmlns:fo="urn:fo"><style name="Text">${text}</style><style name="Heading">${heading}</style></styles>`,
       ),
-    ],
-    entry_count: 2,
-    truncated: false,
-  });
-  const drafted = (before: JsonValue, after: JsonValue) => {
-    const [file] = draftOf({
-      "Documents/flyer.odt": statePath("document", "zip", before, after),
-    });
-    if (file === undefined) throw new Error("the file did not change");
-    return file;
-  };
+    ]);
+  const drafted = (before: JsonValue, after: JsonValue) =>
+    draftFile("Documents/flyer.odt", "zip", before, after);
   const filled =
     "/entries/[name=styles.xml]/view/root/children/[name=style][@name=Text]/children/[name=props]/attributes/loext:tab-stop-distance";
 
@@ -403,14 +405,6 @@ describe("draftTaskFiles layout beside a text edit", () => {
 });
 
 describe("draftTaskFiles for a presentation whose save after a reload rewrote its styles", () => {
-  const entry = (name: string, view: string) => ({
-    name,
-    size: view.length,
-    sha256: view,
-    format: "xml",
-    view: xml(view),
-    view_error: null,
-  });
   const NS =
     'xmlns:office="o" xmlns:draw="d" xmlns:presentation="p" xmlns:text="t" xmlns:style="s"';
   /** Slides as Impress keeps them: frames by class, each with an automatic style it shares and renumbers. */
@@ -431,14 +425,11 @@ describe("draftTaskFiles for a presentation whose save after a reload rewrote it
       (_, index) =>
         `<style:master-page style:name="M${String(index)}"><draw:frame presentation:class="footer"><draw:text-box><text:p>${wrapped ? '<text:span text:style-name="MT1"><presentation:footer/></text:span>' : "<presentation:footer/>"}</text:p></draw:text-box></draw:frame></style:master-page>`,
     ).join("")}</office:master-styles></office:document-styles>`;
-  const deck = (title: string, wrapped: boolean) => ({
-    entries: [
-      entry("content.xml", slides(title)),
-      entry("styles.xml", masters(wrapped, wrapped ? "0.9cm" : "0.6cm")),
-    ],
-    entry_count: 2,
-    truncated: false,
-  });
+  const deck = (title: string, wrapped: boolean) =>
+    completeXmlArchive([
+      xmlEntry("content.xml", slides(title)),
+      xmlEntry("styles.xml", masters(wrapped, wrapped ? "0.9cm" : "0.6cm")),
+    ]);
   const SCHEDULE =
     "/entries/[name=content.xml]/view/root/children/[name=office:body]/children/[name=office:presentation]/children/[name=draw:page][@draw:name=Schedule]/children/[name=draw:frame]";
 
@@ -660,9 +651,6 @@ describe("draftTaskFiles for a drawing resized beside a rename", () => {
 
   it("checks the width the user changed when the only other edit is a name outside the drawing", () => {
     const file = xmlDraft(model("Shop", "10"), model("Store", "20"));
-    const width = file.suggested.find(
-      (check) => "pointer" in check && check.pointer.endsWith("width"),
-    );
 
     expect(file.suggested.map(pointerOf)).toContain(
       "/root/children/[name=diagram]/children/[name=widget][@width=20]/name",
@@ -713,7 +701,7 @@ describe("draftTaskFiles when a sibling lock changed", () => {
       (file) => file.file === ".config/app/settings.json",
     );
 
-    expect(settings?.suggested).not.toEqual([]);
+    expect(settings?.suggested.length ?? 0).toBeGreaterThan(0);
   });
 
   it("keeps the settings draft when the selected folder also contains the lock", () => {
@@ -753,7 +741,7 @@ describe("draftTaskFiles when a sibling lock changed", () => {
       (file) => file.file === ".config/app/settings.json",
     );
 
-    expect(settings?.suggested).not.toEqual([]);
+    expect(settings?.suggested.length ?? 0).toBeGreaterThan(0);
   });
 
   it("drafts a lock that was selected itself, beside the file it names", () => {
@@ -776,6 +764,74 @@ describe("draftTaskFiles when a sibling lock changed", () => {
     );
     const lock = files.find((file) => file.file === "Documents/plan.vym.lock");
 
-    expect(lock?.suggested).not.toEqual([]);
+    expect(lock?.suggested.length ?? 0).toBeGreaterThan(0);
   });
+});
+
+it("keeps an added ID-only member when another XML archive entry independently adds the same ID", () => {
+  const archive = (added: boolean) => {
+    const identity = { size: 1, sha256: added ? "end" : "seed" };
+    return completeXmlArchive([
+      xmlEntry(
+        "records.xml",
+        added
+          ? '<doc><record id="6"><title>New record</title></record></doc>'
+          : "<doc/>",
+        identity,
+      ),
+      xmlEntry(
+        "other.xml",
+        added ? '<doc><entry id="6"/></doc>' : "<doc/>",
+        identity,
+      ),
+    ]);
+  };
+  const file = "Documents/project.zip";
+  const [drafted] = draftOf({
+    [file]: statePath("document", "zip", archive(false), archive(true)),
+  });
+  expect(
+    drafted?.values.find(({ pointer }) => pointer.includes("[name=other.xml]"))
+      ?.note,
+  ).toBeUndefined();
+  const checks = (drafted?.suggested ?? []).filter(
+    (check) => "pointer" in check && check.pointer.includes("[name=other.xml]"),
+  );
+  expect(passing(file, archive(false), checks, "zip")).toContain(false);
+  expect(passing(file, archive(true), checks, "zip").every(Boolean)).toBe(true);
+});
+
+it("keeps changed display text when its matching label belongs to another XML archive entry", () => {
+  const archive = (text: string) => {
+    const identity = { size: 1, sha256: text };
+    return completeXmlArchive([
+      xmlEntry(
+        "source.xml",
+        `<doc><record><field name="function">Independent function</field><field name="label">${text}</field></record></doc>`,
+        identity,
+      ),
+      xmlEntry(
+        "display.xml",
+        `<doc><record><display><text>${text}</text><info_name>label</info_name></display></record></doc>`,
+        identity,
+      ),
+    ]);
+  };
+  const file = "Documents/project.zip";
+  const [drafted] = draftOf({
+    [file]: statePath("document", "zip", archive("Old"), archive("New")),
+  });
+  expect(
+    drafted?.values.find(({ pointer }) =>
+      pointer.includes("[name=display.xml]"),
+    )?.note,
+  ).toBeUndefined();
+  const checks = (drafted?.suggested ?? []).filter(
+    (check) =>
+      "pointer" in check && check.pointer.includes("[name=display.xml]"),
+  );
+  expect(passing(file, archive("Old"), checks, "zip")).toContain(false);
+  expect(passing(file, archive("New"), checks, "zip").every(Boolean)).toBe(
+    true,
+  );
 });

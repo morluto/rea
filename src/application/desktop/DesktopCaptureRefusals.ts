@@ -1,25 +1,34 @@
 import { readdir } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
-import { bindArtifactFileCleanup } from "../../artifacts/ArtifactFileOperation.js";
-import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisCancelledError,
+  ArtifactReaderFailure,
+  artifactFileCancellationError,
+  bindArtifactFileCleanup,
+} from "../../resources/index.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
+import {
   AnalysisCapabilityUnavailableError,
-  AnalysisInputError,
+  type AnalysisInputError,
+  cancelledBy,
+  carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
+import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import { describeValidationFailure } from "../../domain/validationFailure.js";
 import { regularFileCancellation } from "../../filesystem/OwnedRegularFile.js";
 import {
   bindRegularFileCleanup,
   RetainedRegularFileCleanupFailure,
-} from "../RegularFileRead.js";
-import type { LinuxApplicationRefusal } from "../../desktop/LinuxApplicationInventory.js";
-import { resolveProgram } from "../../desktop/ProgramLookup.js";
-import type { ObservedWindow } from "../../desktop/X11WindowObserver.js";
+} from "../../process/RegularFileRead.js";
+import type {
+  DesktopCaptureProvider,
+  LinuxApplicationRefusal,
+  ObservedWindow,
+} from "../../ports/DesktopApplicationSession.js";
 import type { OutputRefusal } from "./DesktopCaptureOutput.js";
+import { processInspectionCancellationError } from "../../providers/OwnedCommandCleanup.js";
 
 export const DESKTOP_OPERATION = "capture_desktop_application";
 
@@ -35,11 +44,10 @@ const inputError = (
   path: readonly string[],
   remediationAction: string,
 ) =>
-  new AnalysisInputError(
-    DESKTOP_OPERATION,
-    { userMessage, remediationAction, conformsToInputContract: true },
-    [{ path, reason: "invalid_value", message: userMessage }],
-  );
+  invalidAnalysisInputValue(DESKTOP_OPERATION, path, userMessage, {
+    remediationAction,
+    conformsToInputContract: true,
+  });
 
 /** The host cannot run or observe a desktop capture. */
 export const unavailable = (
@@ -151,6 +159,7 @@ export const checkDesktopCaptureHost = async (
   host: {
     readonly platform: NodeJS.Platform;
     readonly environment: NodeJS.ProcessEnv;
+    readonly desktop: Pick<DesktopCaptureProvider, "resolveProgram">;
   },
 ) => {
   if (host.platform !== "linux")
@@ -168,7 +177,11 @@ export const checkDesktopCaptureHost = async (
     );
   const xprop = host.environment.REA_XPROP_COMMAND ?? "xprop";
   if (
-    (await resolveProgram(xprop, host.environment, process.cwd())) === undefined
+    (await host.desktop.resolveProgram(
+      xprop,
+      host.environment,
+      process.cwd(),
+    )) === undefined
   )
     throw unavailable(
       "executable_missing",
@@ -193,6 +206,8 @@ export const checkDesktopCaptureHost = async (
     );
   const existing = await readdir(request.output).catch((cause: unknown) => {
     if ((cause as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if ((cause as NodeJS.ErrnoException).code === "ENOTDIR")
+      throw outputRefusal(request.output, "not_a_directory");
     throw cause;
   });
   if (existing.length > 0) throw outputRefusal(request.output, "not_empty");
@@ -206,8 +221,15 @@ export const desktopOperationFailure = (
   operation: string,
   label: string,
 ): AnalysisError => {
-  if (cause instanceof AnalysisError) return cause;
-  if (cause instanceof RetainedRegularFileCleanupFailure) {
+  let failure: AnalysisError;
+  const inspectionCancellation = processInspectionCancellationError(
+    cause,
+    operation,
+  );
+  if (cause instanceof AnalysisError) failure = cause;
+  else if (inspectionCancellation !== undefined)
+    failure = inspectionCancellation;
+  else if (cause instanceof RetainedRegularFileCleanupFailure) {
     const cancellation = regularFileCancellation(cause);
     const primary =
       cause.outcome.kind === "failed" &&
@@ -215,9 +237,7 @@ export const desktopOperationFailure = (
         ? cause.outcome.cause
         : cancellation === undefined
           ? undefined
-          : new AnalysisCancelledError(operation, {
-              cause: cancellation.reason,
-            });
+          : cancelledBy(operation, carriedReason(cancellation.reason));
     const error = new ProviderAdapterError(DESKTOP_PROVIDER.id, operation, {
       cause,
       ...(primary === undefined ? {} : { cleanupPrimary: primary }),
@@ -228,24 +248,38 @@ export const desktopOperationFailure = (
       userMessage: `${label} could not close an input file.`,
     });
     bindRegularFileCleanup(cause, error);
-    return error;
+    failure = error;
   }
   // A resource that could not be released stays reported, with its owner.
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
+  else if (
+    cause instanceof ArtifactReaderFailure &&
+    cause.cleanup !== undefined
+  ) {
+    const primary =
+      cause.reason === "cancelled"
+        ? artifactFileCancellationError(operation, cause)
+        : undefined;
     const error = new ProviderAdapterError(DESKTOP_PROVIDER.id, operation, {
       cause,
+      ...(primary === undefined ? {} : { cleanupPrimary: primary }),
       cleanup: cause.cleanup,
       diagnostics: { phase: operation },
       userMessage: `${label} could not release a resource it used: ${describeValidationFailure(cause)}`,
     });
     bindArtifactFileCleanup(cause, error);
-    return error;
-  }
-  if (signal?.aborted === true)
-    return new AnalysisCancelledError(operation, { cause: signal.reason });
-  return new ProviderAdapterError(DESKTOP_PROVIDER.id, operation, {
-    cause,
-    diagnostics: { phase: operation },
-    userMessage: `${label} could not complete: ${describeValidationFailure(cause)}`,
-  });
+    failure = error;
+  } else if (
+    cause instanceof ArtifactReaderFailure &&
+    cause.reason === "cancelled"
+  ) {
+    failure = artifactFileCancellationError(operation, cause);
+  } else
+    failure = new ProviderAdapterError(DESKTOP_PROVIDER.id, operation, {
+      cause,
+      diagnostics: { phase: operation },
+      userMessage: `${label} could not complete: ${describeValidationFailure(cause)}`,
+    });
+  return signal?.aborted === true
+    ? analysisErrorWithCancellation(failure, cancelledBy(operation, signal))
+    : failure;
 };

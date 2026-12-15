@@ -1,3 +1,4 @@
+import { unknownTarget } from "./targetIdentity.js";
 import { createHash } from "node:crypto";
 
 import canonicalize from "canonicalize";
@@ -45,7 +46,7 @@ const digest = (character: string): string => character.repeat(64);
 
 const EVIDENCE_RECORDS = ["1", "2", "3", "4", "5"].map((character) =>
   createEvidence(
-    undefined,
+    unknownTarget("derived-from-linked-evidence"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       predicateType: "rea.coverage-fixture",
@@ -62,6 +63,8 @@ const EVIDENCE_RECORDS = ["1", "2", "3", "4", "5"].map((character) =>
 );
 
 /** Fixed evaluation time used by reconstruction-coverage tests. */
+const DEFAULT_BOUNDARY_ID = "replacement.cli";
+
 export const RECONSTRUCTION_COVERAGE_NOW = Date.parse(
   "2026-07-16T12:00:00.000Z",
 );
@@ -170,7 +173,7 @@ export const completeReconstructionCoverageData = () => {
     ],
     boundaries: [
       {
-        boundary_id: "replacement.cli",
+        boundary_id: DEFAULT_BOUNDARY_ID,
         title: "CLI replacement",
         required_surface_ids: ["cli.help"],
         required_claim_ids: ["claim.cli.help"],
@@ -188,8 +191,8 @@ export const completeReconstructionCoverageData = () => {
 /** Assert successful domain parsing and evaluation for semantic test fixtures. */
 export const assertReconstructionCoverageEvaluation = (
   input: unknown,
-  boundaryId: string,
-  nowEpochMs: number,
+  boundaryId = DEFAULT_BOUNDARY_ID,
+  nowEpochMs = RECONSTRUCTION_COVERAGE_NOW,
 ) => {
   const parsed = readReconstructionCoverageData(input, ["coverage"]);
   if (!parsed.ok) throw parsed.error;

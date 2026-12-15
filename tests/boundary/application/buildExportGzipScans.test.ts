@@ -1,4 +1,4 @@
-import { chmod, mkdir, readdir, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
@@ -10,7 +10,8 @@ import {
   BUILD_TASK as TASK,
   buildCaptureFakes,
 } from "../../fixtures/buildCaptureFakes.js";
-import { callOk, startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -59,7 +60,7 @@ it("decompresses a gzip seed file once to check it for known secrets and its siz
   gunzipped.length = 0;
   const refused = await client.callTool({
     name: "export_build_environment",
-    arguments: { computer_id: id, task: TASK, directory },
+    arguments: { computer_id: id, tasks: [{ task: TASK }], directory },
   });
   const { error } = parseMcpToolError(refused as CallToolResult);
   expect(error.code).toBe("invalid_request");
@@ -69,5 +70,5 @@ it("decompresses a gzip seed file once to check it for known secrets and its siz
   expect(
     gunzipped.filter((bytes) => Buffer.from(bytes).equals(compressed)),
   ).toHaveLength(1);
-  expect(await readdir(directory).catch(() => [])).toEqual([]);
+  await expect(lstat(directory)).rejects.toMatchObject({ code: "ENOENT" });
 });

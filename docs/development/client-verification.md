@@ -15,11 +15,94 @@ not establish live model-service acceptance.
 
 `rea mcp doctor --json` starts the production MCP adapter with the current runtime
 executable and environment. A healthy result establishes that adapter's
-initialization, discovery and target-free request flow; it does not verify a
+initialization, discovery and target-free request flow, with the request-flow
+reply validated against the canonical `binary_session` output contract whatever
+output schema profile the server lists. It does not verify a
 client's configured launcher or its inherited environment. Test the generated
 registration through the actual client, including a reduced `PATH` when checking
 desktop or service startup. Record the client version and launch environment
 separately from terminal doctor results. See [launcher troubleshooting](../getting-started/client-configuration.md#launchers-and-path).
+
+### Check the catalog delivered by a native client
+
+`npm run verify:codex-client` uses the installed Codex app-server and an isolated
+`CODEX_HOME`. It reads the registered servers and their tool names after startup.
+The production REA server must expose the selected families. Two probes must
+receive the literal selector with both the short and structured `env_vars`
+spellings, and a third must start with the selector absent. Use
+`REA_VERIFY_CODEX_COMMAND` to select a specific executable, including a desktop
+build's bundled CLI. On a registration failure, the verifier prints the path to
+a JSON report with the status response and the last 64 KiB of client stderr.
+The desktop Work window has its own registration path.
+
+Run `npm run verify:claude-client -- scoped-chat`,
+`npm run verify:gemini-client -- scoped-chat`, or
+`npm run verify:opencode-client -- scoped-chat` with that client installed.
+Each lane passes `--tool-families electron,javascript-runtime` only to REA setup.
+The client launches with the setting absent from its environment. A loopback
+model checks the exact registered tool names and returns a final answer.
+Claude Code can advertise deferred names in its system reminder. OpenCode V2
+can expose the namespace through its paginated Code Mode search. The receipt
+reports how many schemas the client actually sent inline.
+
+The **Native MCP registration** workflow runs pinned client versions on changes
+to the covered paths and on manual dispatch. Its weekly Linux jobs check the
+current npm releases. Linux client jobs run in containers with tracked source
+and no injected GitHub credentials or runner mounts. The OpenCode Windows job
+runs on a hosted Windows runner. It builds and installs the tested revision in
+temporary directories, then saves the call receipt and package provenance. The
+Codex job uploads its registration failure report when available.
+
+### Check a desktop release
+
+Use this manual check when verifying a new ChatGPT Work build or investigating
+a desktop-specific report. Routine PR coverage runs the native CLI checks above
+unattended. Work reads project registrations through a separate launch path.
+
+In a disposable, trusted project, add these entries to `.codex/config.toml`.
+Use the absolute path to Node, the probe in a checkout with `npm ci`, and two
+unused receipt paths in an existing writable directory. Keep the selector out
+of the parent environment so that only the literal registration supplies it.
+
+```toml
+[mcp_servers.probe_literal]
+command = "/absolute/path/to/node"
+args = [
+  "/checkout/scripts/verify/clients/environment-probe.mjs",
+  "/test-project/literal.json",
+]
+env_vars = ["LANG"]
+[mcp_servers.probe_literal.env]
+REA_MCP_TOOL_FAMILIES = "electron,javascript-runtime"
+
+[mcp_servers.probe_control]
+command = "/absolute/path/to/node"
+args = [
+  "/checkout/scripts/verify/clients/environment-probe.mjs",
+  "/test-project/control.json",
+]
+env_vars = ["LANG"]
+```
+
+1. Open the test project in a fresh Work window and send an ordinary message,
+   such as “Reply OK without using tools.” The client starts its MCP servers as
+   part of the turn. A tool call or approval is unnecessary.
+2. Read both JSON receipts after the turn. Each probe writes its receipt after
+   MCP initialization. The literal registration should report
+   `probe_environment_selected` and the control `probe_environment_absent`.
+   If neither file appears, check the project, executable, probe, and output
+   paths before interpreting the result.
+3. To investigate structured environment references, change only the control's
+   `env_vars` to `[{name="LANG", source="local"}]`. Give both servers unused
+   receipt paths, open a fresh Work window, and repeat. Then move the structured
+   reference to the literal registration and restore the control to `["LANG"]`.
+   Repeat with fresh paths and a fresh window. A missing receipt that follows
+   the structured spelling distinguishes that failure from a server starting
+   with a missing selector.
+
+Record the app build, bundled CLI version, and receipts for each registration.
+Record a stream error separately from the handshake result. The same build can
+complete a turn while a server is missing. [Worked example](https://github.com/morluto/rea/issues/15077#issuecomment-7259889703)
 
 ## Published Pi code-mode renderer limit
 
@@ -28,12 +111,10 @@ declaration renderers rendered the full `compare_web_captures` input as
 `args: unknown`: its generated TypeScript type exceeds Pi's 16,000-character
 default. REA keeps the full advertisement's fields by inlining references when
 the shared form would exceed Pi's 32-reference expansion limit; retaining that
-shared form would leave later fields unknown instead. The existing
-`REA_MCP_INPUT_SCHEMA_PROFILE=compact` profile lets callers stay below
-its character limit by advertising reduced nested validation structure, while
-REA continues to validate calls against the complete canonical input schema.
-Compact is the default for the server's advertised inputs; an explicit `full`
-choice is preserved. See the [compact input schema profile](../reference/mcp-contracts.md#compact-input-schema-profile)
+shared form would leave later fields unknown instead. The compact
+input presentation keeps advertised inputs below its character limit by
+reducing nested validation structure, while REA continues to validate calls
+against the complete canonical input schema. See the [compact input schema profile](../reference/mcp-contracts.md#compact-input-schema-profile)
 for details of its reduced forms.
 
 Custom renderer hosts can raise `inputMaxChars` through `renderToolSignature` or
@@ -43,15 +124,45 @@ does not establish broader Pi compatibility. See the pinned upstream
 [`declarations.ts`](https://github.com/earendil-works/pi/blob/b45e0ebcc5ae2fc42a6f2f23104d10e656e6bedb/packages/codemode/src/declarations.ts)
 and [renderer usage notes](https://github.com/earendil-works/pi/blob/b45e0ebcc5ae2fc42a6f2f23104d10e656e6bedb/packages/codemode/README.md#declarations-for-the-model).
 
+## Cline
+
+The last real-client run, on 2026-11-11 on Linux (Fedora 45) with Cline CLI
+3.0.74 and REA `main` at `9924bf344`, checked client config listing and a direct
+registered-server MCP handshake that listed the complete catalog of that build.
+It predates the current verifier lifecycle and does not establish its
+real-client behavior.
+
+`npm run verify:cline-client` creates its sandbox home before launching commands
+and removes inherited `CLINE_MCP_SETTINGS_PATH`, `CLINE_DATA_DIR` and `CLINE_DIR`.
+Setup therefore exercises the default
+`~/.cline/data/settings/cline_mcp_settings.json` path under the sandboxed home.
+Cline's CLI must list that registration using the sandbox's explicit
+`--data-dir`; this checks the file parser, not independent default-home discovery.
+The exact registered launcher then
+completes SDK initialization and tool discovery through REA's owned stdio
+transport. Stdin stays open until discovery finishes. Command and transport
+cleanup completes before the verifier records lineage or reports success.
+
+The orchestration has recording-port coverage for delayed discovery, failed
+server identification and failed cleanup. These tests use the installed SDK and
+verifier lifecycle owner, but do not execute Cline or a real REA server.
+
+Not covered by the lane: a model-driven tool call inside Cline. Cline's provider
+configuration (`providers.json`) is versioned and auth-shaped, and the CLI ignores
+`OPENAI_BASE_URL`, so the loopback model fixture cannot drive it without depending
+on that private schema. The IDE extension is not covered either: its MCP settings are
+UI-managed and live under editor-specific `globalStorage` roots, which `rea setup`
+does not write in this release.
+
 <a id="llamacpp"></a>
 
 ## llama.cpp
 
 The [manual stdio connection](../getting-started/client-configuration.md#llamacpp) was checked on
 macOS arm64 with Node.js 24.18.0, llama-server b11715 (`9d1878a43`), and the
-published `rea-agents@6.5.0` package. `GET /tools` exposed 207 REA tools without
+published `rea-agents@6.5.0` package. `GET /tools` exposed REA tools without
 enabling llama.cpp's built-in tools. With the source checkout at `9e372c6`, all
-207 forwarded names, descriptions and input schemas matched a direct MCP client.
+forwarded names, descriptions and input schemas matched a direct MCP client.
 
 Calls through `POST /tools` returned session metadata and JavaScript analysis
 Evidence for a fixture at a Unicode path. A missing target returned REA's input
@@ -69,14 +180,22 @@ The checks exercised HTTP and stdio, not browser interaction with the Web UI.
 
 ## End-to-end, integration and golden evidence
 
+When `REA_VERIFY_RUNTIME_ROOT` selects an installed package, the Claude, Command
+Code, Copilot, DeepSeek, Gemini, Grok, native-agent, OMP and Qwen lanes check the
+client's catalog, input schemas and Evidence against the contracts in that
+package's `dist/`, not this checkout's. Each lane keeps its own compatibility
+checks.
+
 The optional `verify:qwen-client`, `verify:pi-client`, and `verify:hermes-client`
 lanes require an installed native client. Select its executable with
 `REA_VERIFY_QWEN_COMMAND`, `REA_VERIFY_PI_COMMAND`, or `REA_VERIFY_HERMES_COMMAND`.
 They configure disposable profiles through the public REA CLI, preserve caller
 settings and backups, and exercise real stdio MCP calls and skill loading. The
 `call` mode checks complete catalog discovery and actual JavaScript Evidence;
-pass `-- chat` to check plain chat with REA enabled. Qwen also reads the full
-result that its client offloads, and Pi exercises default codemode execution.
+pass `-- chat` to check plain chat with REA enabled. When Qwen saves the installed
+skill's tool output, the fixture uses native `read_file` pages and verifies the
+complete body and reported digest before analysis. It also reads offloaded REA
+Evidence. Pi exercises default codemode execution.
 Use `REA_VERIFY_RUNTIME_ROOT` to select a production-only installed REA package.
 Receipts retain client versions, result digests, host coverage and owned-process
 cleanup. These lanes use a deterministic loopback model and do not prove live
@@ -125,18 +244,52 @@ Google API compatibility remains unverified. The lane disables
 the client's memory-based relaunch to preserve the caller's Node heap budget.
 
 `verify:opencode-client` requires an installed OpenCode (verified with
-`opencode-ai@1.18.35`); select it with `REA_VERIFY_OPENCODE_COMMAND`.
-The optional POSIX lane configures isolated XDG roots and `OPENCODE_CONFIG_DIR`,
-checks setup plans, backups, preserved JSONC comments and idempotence, activates
-the installed skill, validates all forwarded input schemas and verifies complete
-JavaScript Evidence for a Unicode path. JSONC is the default fixture; set
+`@opencode/cli@2.2.7` / `opencode v2.2.7` on native Windows packaged-runtime
+`call` and on POSIX `scoped-chat`; the prior `opencode-ai@1.18.35` POSIX
+result was for OpenCode V1); select it with
+`REA_VERIFY_OPENCODE_COMMAND`. The lane configures isolated XDG roots,
+`OPENCODE_CONFIG_DIR` and a redirected home, checks setup plans, backups,
+preserved JSONC comments and idempotence, and activates the installed skill.
+When `call` runs against a matching packaged runtime, it validates all
+forwarded input schemas and verifies complete JavaScript Evidence for a
+Unicode path. The selected runtime must have the same package name, version
+and tool names as this checkout. Catalog and Evidence fixtures use the selected
+runtime's contracts, including its schema rules; matching names alone do not
+establish schema equality. An incompatible package is refused before the client
+runs.
+JSONC is the default fixture; set
 `REA_VERIFY_OPENCODE_CONFIG_FORMAT=json` for JSON. Use `-- chat` for ordinary
-chat or `REA_VERIFY_RUNTIME_ROOT` for a production-only installed package.
-The native core runs with external plugins disabled through `OPENCODE_PURE`;
-the local OpenAI-compatible fixture has a caller-declared one-million-token
-context and synthetic usage. Skills use an explicit isolated `skills.paths`
-directory, so default OS-home discovery remains unverified. Live model APIs and
-native Windows are also unverified.
+chat with REA enabled, or `-- scoped-chat` to check a reduced registered catalog
+through OpenCode V2's paginated Code Mode search. On Windows, `call` requires
+`REA_VERIFY_RUNTIME_ROOT` pointing at a matching packaged runtime or build:
+this checkout's native artifact cannot complete the JavaScript Evidence step,
+so Windows source-checkout call coverage remains unverified. The native-client
+CI lane builds matching Windows controls, packs and installs the runtime from
+the tested head, then records its source revision and package digest beside the
+V2 call receipt. On POSIX,
+checked-in V2 coverage is `scoped-chat` Code Mode catalog search only; POSIX V2
+`call` and JavaScript Evidence remain unverified.
+`REA_VERIFY_RUNTIME_ROOT` still selects an optional production-only installed
+package that matches this checkout.
+The default lane targets OpenCode V2: it registers REA in the native
+`mcp.servers` table, reads additional skill sources from the `skills` array,
+grants tool access with a `permissions` ruleset, and starts a private server so
+the shared background service cannot supply the caller's own configuration.
+OpenCode V2 groups MCP tools behind its Code Mode tool by default. Call and
+chat set the documented `codemode: false` server option so the lane observes
+the forwarded catalog as direct function tools; setup preserves that
+client-owned option across its refresh. The lane refuses foreign project and
+system configuration, managed preferences, and automatically discovered plugin
+directories before starting the client. Other discovered skills remain outside
+this isolation claim. Scoped-chat leaves Code Mode enabled
+and asserts the paginated `execute` search. Set
+`REA_VERIFY_OPENCODE_DIALECT=v1` for the OpenCode V1 dialect, which keeps the
+legacy `mcp` table, the `skills.paths` map, the `permission` map,
+`OPENCODE_PURE` plugin isolation and the V1 `name` skill argument.
+The local OpenAI-compatible fixture has a caller-declared one-million-token
+context and synthetic usage. Skills use an explicit isolated directory, so
+default OS-home discovery remains unverified. Live model APIs remain
+unverified.
 
 `verify:claude-client` requires installed Claude Code (verified with
 `@anthropic-ai/claude-code@2.1.296` on POSIX and native Windows); select it
@@ -174,39 +327,18 @@ ID). Every actual HTTP request's model is checked and recorded separately.
 Both `HOME` and `USERPROFILE` point to the disposable account; native `skill add`
 still selects the installed skill directory explicitly.
 
-The same native client passed full-profile chat and analysis with the actual
-wire model `gpt-4.1` under a distinct BYOK model ID:
+With the built-in `gpt-4.1` model ID, the verifier compares the input schemas
+forwarded by Copilot with REA's compact advertisement:
 
 ```bash
-REA_VERIFY_COPILOT_MODEL=rea-gpt-4.1 REA_VERIFY_COPILOT_WIRE_MODEL=gpt-4.1 npm run verify:copilot-client -- chat
-REA_VERIFY_COPILOT_MODEL=rea-gpt-4.1 REA_VERIFY_COPILOT_WIRE_MODEL=gpt-4.1 npm run verify:copilot-client -- call
+REA_VERIFY_COPILOT_MODEL=gpt-4.1 npm run verify:copilot-client -- chat
+REA_VERIFY_COPILOT_MODEL=gpt-4.1 npm run verify:copilot-client -- call
 ```
 
-These runs retain full canonical input/output schemas, all tools, installed-skill
-loading and complete Evidence readback. They use the fixture's requested
-one-million-token BYOK prompt setting; effective capacity and live API acceptance
-remain unknown. With the built-in `gpt-4.1` model ID, the verified client still
-blocks the full input-schema profile before HTTP with
-`compaction_static_context_blocked`, even when requesting a larger BYOK prompt
-capacity. The effective capacity is unknown. The default verifier preserves
-the complete catalog and full schemas. To verify the existing compact profile:
-
-```bash
-REA_VERIFY_COPILOT_MODEL=gpt-4.1 REA_VERIFY_COPILOT_SCHEMA_PROFILE=compact npm run verify:copilot-client -- chat
-REA_VERIFY_COPILOT_MODEL=gpt-4.1 REA_VERIFY_COPILOT_SCHEMA_PROFILE=compact npm run verify:copilot-client -- call
-```
-
-The verifier explicitly writes either selected profile into its disposable
-registration and compares the input schemas forwarded by Copilot with that
-profile's advertised schemas. A run must not infer `full` from an unset setting:
-REA's runtime default is now `compact`. The recorded client results above remain
-scoped to their executed revisions; this verifier correction is not a new client run.
-
-Both native workflows passed with the complete tool inventory. The verifier selects the
-profile only in its disposable Copilot registration and records it in the
-receipt. Compact advertisements can reduce nested validation structure; the
-server still validates complete canonical inputs. This is a tested alternate
-workflow, not a fix for the full-profile client/model limit tracked in #1554.
+Recorded client results remain scoped to their executed revisions. Compact
+native workflows passed
+with the complete tool inventory. Compact advertisements can reduce nested
+validation structure; the server still validates complete canonical inputs.
 Live model APIs, native Windows and default OS-home skill discovery remain
 unverified.
 
@@ -216,7 +348,9 @@ POSIX lane isolates `GROK_HOME`, an independent Git workspace and additional
 skill roots, disables foreign configuration discovery, guards setup writes,
 preserves unrelated registrations/backups and checks idempotence. Call mode
 loads the full skill through native `read_file`, queries all REA names and input
-schemas through native `search_tool`, and calls analysis through `use_tool`.
+schemas through bounded native `search_tool` keyword queries, checking the
+collected union against the complete catalog, and calls analysis through
+`use_tool`.
 If discovery reports `partial`, the native agent diagnoses REA registration and
 retries discovery. No startup-timeout override or fixed readiness delay is used.
 A larger Unicode-path fixture exercises native result offloading: the full
@@ -282,14 +416,23 @@ through the public CLI and checks that only caller patches remain. `HOME` and
 `USERPROFILE` point to the disposable account. The native default
 `~/.agents/skills` search path discovers
 the installed skill without a `DSH_AGENTS_HOME` override. A separate Git root prevents inherited project skills from
-masking a missing installation. The default `call` mode checks skill loading,
+masking a missing installation. SIGINT and SIGTERM cancel the active owned
+command and run cleanup before reporting failure. The receipt records the
+interruption and the kept artifacts include any captured headless output.
+The default `call` mode checks skill loading,
 complete catalog discovery, the actual forwarded input schemas and regexes,
 and full JavaScript Evidence for a Unicode path. Use `-- chat` for ordinary
 chat with REA enabled, or `REA_VERIFY_RUNTIME_ROOT` for an installed package.
 The fixture uses Harness's custom OpenAI adapter and the one-million-token
 context capacity declared by its default DeepSeek Flash model; it does not
 establish live DeepSeek API or native Windows coverage. Receipts include
-request artifacts, result digests and owned-process lineage.
+request artifacts, result digests and owned-process lineage. `finalSeen`
+records the model fixture's answer, and `clientFinalSeen` records the exact
+answer in the terminal headless JSON event. A passing receipt also requires
+successful client termination, uninstall, and verifier cleanup.
+
+Passing native verifier receipts require verified lineage with no live
+descendants.
 
 The DSH acceptance journey also exercises public setup, approval, doctor,
 generated-launcher MCP startup and uninstall without an installed Harness.
@@ -643,3 +786,65 @@ npm run evidence:check
 
 The records preserve unsupported and unverified coverage as explicit unknowns.
 Run the matching real-tool prerequisites described in this guide.
+
+### Focused tool-description trials
+
+For a wording or discoverability question, begin with one representative case
+per affected workflow boundary and its nearest valid alternative. Repeat a
+concrete failure or ambiguous result after repair. Add repetitions when the
+requested confidence or comparison needs them; a large matrix is not the default.
+Use the user's selected model and budget, and verify the actual client and Node
+executables used by the trial rather than assuming the development shell's
+versions apply.
+
+Reuse the existing optional lane and source-owned scenarios where they fit:
+
+```bash
+REA_AGENT_EVAL_SCENARIOS=javascript-module-view npm run verify:agent
+```
+
+Select the account-supported model with `REA_AGENT_EVAL_MODEL`. Read the selected
+prompt and rubric before interpreting the gate: closed factual scenarios request
+complete producer Evidence, while `javascript-module-view` exercises retained
+views with heuristic scoring. Neither gate alone proves correct selection or
+fully supported prose for a different task. Extend the narrow scenario or grader
+in the existing evaluation tooling when necessary; reusable runners and fixtures
+belong there, not in skills or copied temporary harnesses.
+
+Capture the actual `initialize` and `tools/list` surface. Compact presentation may
+remove parameter descriptions or nested selector shapes, so a concise exact call
+example can remain necessary. Verify the producer-to-consumer handoff before
+removing its visible syntax. For a wording comparison, hold prompts, schemas,
+tool order, fixtures, permissions and host settings fixed; change one surface at
+a time. Use fresh agent context without the audit's answers. Record later source,
+fixture or runtime changes separately rather than claiming a controlled delta.
+
+Score these outcomes separately:
+
+- Tool selection, accepting other valid routes.
+- Canonical argument validity and the exact requested paths, IDs, selectors,
+  fields, units and delivery. Structurally valid arguments can select the wrong
+  input; fixtures should refuse that selection instead of returning the expected
+  answer anyway.
+- Recovery and cleanup. A valid unresolved lookup is not a malformed request;
+  normal status reads and cleanup-only retries are not automatically mistakes.
+  Do not infer that work stopped from a host-only timeout.
+- Final claims against returned facts and coverage. Correct text does not erase
+  malformed-call loops, and valid calls do not prove every claim. A failed name
+  lookup is not a negative reference search; an exhausted partial page does not
+  establish absence in unexamined source. Generic responses without state facts
+  cannot establish that a session is closed.
+
+Retain prompts, condition/catalog hashes, actual calls/results, failures, final
+answers, model/client/runtime versions and cleanup outcomes. Report whole-task
+input, cached input, output and elapsed time when available, and label unmeasured
+CPU or process-family memory. Fewer description bytes do not establish fewer
+task tokens or faster execution. Remove copied authentication after owned
+processes settle and review retained artifacts before sharing them.
+
+Controlled errors can test agent recovery without target effects. Label them as
+simulated and verify applicable workflows separately through the production
+adapter and real provider boundaries. State tool-subset versus full/progressive
+catalog scope and remaining provider/host coverage. Small one-shot trials are
+smoke checks, not statistical success rates or evidence that newer models need
+less guidance in general.

@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import {
   analyzeJavaScriptStaticSource,
   analyzeParsedJavaScriptStaticSource,
-} from "../../domain/javascript/javascriptStaticAnalysis.js";
+} from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { parseJavaScriptSource } from "../../domain/javascript/javascriptSourceParser.js";
 
 const analyzeCommonJsSource = (source: string) => {
@@ -20,17 +20,17 @@ import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSe
 import { getterExpansionSource } from "../../../tests/fixtures/javascriptGetterExpansion.js";
 import { aliasSelectionBudgetSource } from "../../../tests/fixtures/javascriptAliasSelectionBudget.js";
 
-it("preserves independent static coverage and historical unmeasured facts", () => {
+it("preserves independent static coverage and refuses facts without it", () => {
   const facts = analyzeJavaScriptStaticSource("require(moduleName);");
   expect(
     javaScriptWorkerStaticAnalysisSchema.parse(
       JSON.parse(JSON.stringify(facts)),
     ),
   ).toEqual(facts);
-  const { analysis_coverage: _coverage, ...historical } = facts;
-  expect(javaScriptWorkerStaticAnalysisSchema.parse(historical)).toEqual(
-    historical,
-  );
+  const { analysis_coverage: _coverage, ...unmeasured } = facts;
+  expect(
+    javaScriptWorkerStaticAnalysisSchema.safeParse(unmeasured).success,
+  ).toBe(false);
   expect(
     javaScriptWorkerStaticAnalysisSchema.safeParse({
       ...facts,
@@ -154,6 +154,7 @@ it("retains candidate endpoint interpretation across the worker boundary", () =>
   const facts = analyzeJavaScriptStaticSource(`
     client.get("settingKey");
     fetch("/api");
+    http.request("POST", target);
   `);
   expect(facts.endpoints).toEqual([
     expect.objectContaining({
@@ -161,6 +162,11 @@ it("retains candidate endpoint interpretation across the worker boundary", () =>
       interpretation: "candidate",
     }),
     expect.objectContaining({ value: "/api" }),
+    expect.objectContaining({
+      kind: "network",
+      value: "POST",
+      interpretation: "candidate",
+    }),
   ]);
   expect(facts.endpoints[1]).not.toHaveProperty("interpretation");
   const serialized = JSON.parse(JSON.stringify(facts)) as unknown;
@@ -176,54 +182,33 @@ it("retains candidate endpoint interpretation across the worker boundary", () =>
   ).toBe(false);
 });
 
-it.each(["babel-ast-v1", "babel-ast-v2"])(
-  "versions fingerprints through the worker schema and rejects %s",
-  (oldAlgorithm) => {
-    const facts =
-      analyzeJavaScriptStaticSource(`globalThis.webpackChunkApp.push([[1], {
+it("admits the current fingerprint version and refuses an incompatible one", () => {
+  const facts =
+    analyzeJavaScriptStaticSource(`globalThis.webpackChunkApp.push([[1], {
     17(module, exports) { const key = selectKey(); exports.read = value[key]; }
   }]);`);
-    expect(facts.bundler_registrations[0]?.modules[0]).toMatchObject({
-      structural_fingerprint_algorithm: "babel-ast-v3",
-      structural_fingerprint_sha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
-    });
-    expect(
-      javaScriptWorkerStaticAnalysisSchema.safeParse(
-        JSON.parse(JSON.stringify(facts)) as unknown,
-      ).success,
-    ).toBe(true);
-    const old = {
-      ...facts,
-      bundler_registrations: facts.bundler_registrations.map(
-        (registration) => ({
-          ...registration,
-          modules: registration.modules.map((module) => ({
-            ...module,
-            structural_fingerprint_algorithm: oldAlgorithm,
-          })),
-        }),
-      ),
-    };
-    expect(javaScriptWorkerStaticAnalysisSchema.safeParse(old).success).toBe(
-      false,
-    );
-  },
-);
-
-it("accepts candidate endpoint interpretations from static analysis", () => {
-  const facts = analyzeJavaScriptStaticSource(`http.request("POST", target);`);
-  expect(facts.endpoints).toContainEqual(
-    expect.objectContaining({
-      kind: "network",
-      value: "POST",
-      interpretation: "candidate",
-    }),
-  );
+  expect(facts.bundler_registrations[0]?.modules[0]).toMatchObject({
+    structural_fingerprint_algorithm: "babel-ast-v3",
+    structural_fingerprint_sha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
+  });
   expect(
     javaScriptWorkerStaticAnalysisSchema.safeParse(
       JSON.parse(JSON.stringify(facts)) as unknown,
     ).success,
   ).toBe(true);
+  const old = {
+    ...facts,
+    bundler_registrations: facts.bundler_registrations.map((registration) => ({
+      ...registration,
+      modules: registration.modules.map((module) => ({
+        ...module,
+        structural_fingerprint_algorithm: "babel-ast-v2",
+      })),
+    })),
+  };
+  expect(javaScriptWorkerStaticAnalysisSchema.safeParse(old).success).toBe(
+    false,
+  );
 });
 
 it("preserves partial request targets through the strict worker schema", () => {
@@ -263,6 +248,73 @@ it("preserves scoped IPC receiver provenance and rejects malformed scope metadat
           ...facts.electron,
           ipc: [{ ...finding, receiver }],
         },
+      }).success,
+    ).toBe(false);
+  }
+});
+
+import { webBundleScriptAnalysisSchema } from "../../domain/webBundleScriptAnalysis.js";
+
+it("preserves known and unknown SDK base URLs across worker messages", () => {
+  for (const extra of [
+    { base_url: "https://api.example.test/supabase/" },
+    {},
+  ]) {
+    const summary = {
+      profile: "supabase-js",
+      origins: ["https://api.example.test"],
+      exported_clients: [
+        {
+          export_name: "db",
+          binding_id: "fixture-db",
+          origin: "https://api.example.test",
+          ...extra,
+        },
+      ],
+      has_sdk_marker: true,
+    };
+    const worker = {
+      ...analyzeJavaScriptStaticSource(""),
+      sdk_clients: [summary],
+    };
+    const web = {
+      status: "analyzed",
+      script_key: "scr_" + "1".repeat(64),
+      parse_status: "parsed",
+      visited_ast_nodes: 0,
+      widened_return_references: false,
+      observations: {
+        edges: [],
+        routes: [],
+        endpoints: [],
+        webmcp_declarations: [],
+        unresolved_endpoints: [],
+        sdk_clients: [summary],
+      },
+      inferences: [],
+    };
+    expect(
+      javaScriptWorkerStaticAnalysisSchema.parse(
+        JSON.parse(JSON.stringify(worker)),
+      ),
+    ).toEqual(worker);
+    expect(
+      webBundleScriptAnalysisSchema.parse(JSON.parse(JSON.stringify(web))),
+    ).toEqual(web);
+    const invalid = {
+      ...summary,
+      exported_clients: [{ ...summary.exported_clients[0], base_url: 123 }],
+    };
+    expect(
+      javaScriptWorkerStaticAnalysisSchema.safeParse({
+        ...worker,
+        sdk_clients: [invalid],
+      }).success,
+    ).toBe(false);
+    expect(
+      webBundleScriptAnalysisSchema.safeParse({
+        ...web,
+        observations: { ...web.observations, sdk_clients: [invalid] },
       }).success,
     ).toBe(false);
   }

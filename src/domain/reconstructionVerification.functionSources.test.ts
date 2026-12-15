@@ -1,3 +1,4 @@
+import { unknownTarget } from "./targetIdentity.js";
 import { describe, expect, it } from "vitest";
 
 import { AnalysisInputError } from "./analysisErrorCore.js";
@@ -20,53 +21,13 @@ import {
 import { createResidualUnknown } from "./residualUnknown.js";
 
 import { compareFunctions } from "./functionComparison.js";
-import { functionSnapshotFixture } from "./functionDossierEvidence.fixture.js";
+import {
+  functionDossierFixture,
+  functionSnapshotFixture,
+} from "./functionDossierEvidence.fixture.js";
 import { verifyReconstruction } from "./reconstructionVerification.js";
 const dossier = jsonValueSchema.parse(
-  functionDossierSchema.parse({
-    procedure: {
-      address: "0x1000",
-      name: "main",
-      symbol: {
-        primary: true,
-        dynamic: false,
-        external: false,
-        type: "function",
-        source: "imported",
-      },
-      classification: null,
-      body: {
-        available: false,
-        reason:
-          "Hopper's public Python API does not expose complete function body ranges",
-      },
-      signature: "int main(void)",
-      locals: [],
-    },
-    pseudocode: "return 0;",
-    assembly: [],
-    comments: [],
-    callers: [],
-    callees: [],
-    incoming_references: [],
-    outgoing_references: [],
-    referenced_strings: [],
-    referenced_names: [],
-    native_api: null,
-    native_value_flow: null,
-    facet_availability: {
-      pseudocode: { available: true },
-      assembly: { available: true },
-      comments: { available: true },
-      callers: { available: true },
-      callees: { available: true },
-      references: { available: true },
-      strings_names: { available: true },
-      cfg: { available: true },
-    },
-    basic_blocks: [{ start: "0x1000", end: "0x1001", successors: [] }],
-    limitations: [],
-  }),
+  functionDossierFixture("return 0;", "0x1000", []),
 );
 
 const source = (
@@ -82,7 +43,7 @@ const source = (
           sha256: digit.repeat(64),
           format: "file",
         }
-      : undefined,
+      : unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture function analysis", version: "1" },
     {
       operation: "analyze_function",
@@ -141,20 +102,24 @@ const comparison = (
     ...dimension,
     evidence_links: links,
   }));
-  return createEvidence(identity.target, identity.provider ?? provider, {
-    predicateType: "rea.function-comparison",
-    operation: "compare_functions",
-    parameters,
-    result: jsonValueSchema.parse({
-      ...resultInput,
-      dimensions,
-      changes: dimensions.filter(({ status }) => status !== "unchanged"),
-    }),
-    confidence: "derived",
-    authority: "analyst-inference",
-    evidenceLinks: links,
-    ...observation,
-  });
+  return createEvidence(
+    identity.target ?? unknownTarget("derived-from-linked-evidence"),
+    identity.provider ?? provider,
+    {
+      predicateType: "rea.function-comparison",
+      operation: "compare_functions",
+      parameters,
+      result: jsonValueSchema.parse({
+        ...resultInput,
+        dimensions,
+        changes: dimensions.filter(({ status }) => status !== "unchanged"),
+      }),
+      confidence: "derived",
+      authority: "analyst-inference",
+      evidenceLinks: links,
+      ...observation,
+    },
+  );
 };
 
 const specification = (evidence: Evidence, dimension = "pseudocode") => ({
@@ -281,11 +246,16 @@ describe("historical calls-only reconstruction changes", () => {
             : {
                 relationshipCoverage:
                   coverage === "unknown"
-                    ? { status: "unknown", reason: "Call graph unavailable." }
+                    ? {
+                        status: "unknown",
+                        reason: "Call graph unavailable.",
+                        limited_directions: ["callers", "callees"],
+                      }
                     : coverage === "partial"
                       ? {
                           status: "partial",
                           limitations: ["Additional edges omitted."],
+                          limited_directions: ["callers", "callees"],
                         }
                       : { status: "complete" },
               }),
@@ -361,26 +331,19 @@ describe("historical calls-only reconstruction changes", () => {
 describe("function reconstruction call coverage", () => {
   it("preserves complete call diagnostics while passing equal call claims", () => {
     const diagnostic = "Indirect calls remain unresolved.";
-    const leftWithDiagnostic = source("a", {
-      relationshipCoverage: {
-        status: "complete",
-        diagnostics: [diagnostic],
-        discovery: {
-          callers: { status: "complete" },
-          callees: { status: "complete" },
+    const sourceWithDiagnostic = (digit: string) =>
+      source(digit, {
+        relationshipCoverage: {
+          status: "complete",
+          diagnostics: [diagnostic],
+          discovery: {
+            callers: { status: "complete" },
+            callees: { status: "complete" },
+          },
         },
-      },
-    });
-    const rightWithDiagnostic = source("b", {
-      relationshipCoverage: {
-        status: "complete",
-        diagnostics: [diagnostic],
-        discovery: {
-          callers: { status: "complete" },
-          callees: { status: "complete" },
-        },
-      },
-    });
+      });
+    const leftWithDiagnostic = sourceWithDiagnostic("a");
+    const rightWithDiagnostic = sourceWithDiagnostic("b");
     const observed = compareFunctions(
       functionSnapshotFixture(leftWithDiagnostic),
       functionSnapshotFixture(rightWithDiagnostic),
@@ -429,6 +392,7 @@ describe("function reconstruction call coverage", () => {
       relationshipCoverage: {
         status: "unknown",
         reason: "Call graph unavailable.",
+        limited_directions: ["callers", "callees"],
         diagnostics: ["Indirect calls remain unresolved."],
       },
     });
@@ -490,6 +454,7 @@ describe("function reconstruction with independent changes", () => {
       relationshipCoverage: {
         status: "unknown",
         reason: "Call graph unavailable.",
+        limited_directions: ["callers", "callees"],
       },
     });
     const changedResult = compareFunctions(
@@ -847,7 +812,7 @@ describe("function reconstruction evidence integrity", () => {
 
   it("retains active source unknowns as a gating result", () => {
     const evidence = comparison(singular);
-    const mutation = createEvidence(undefined, provider, {
+    const mutation = createEvidence(unknownTarget("not-observed"), provider, {
       predicateType: "rea.residual-unknown-mutation",
       operation: "record_unknown",
       parameters: {},

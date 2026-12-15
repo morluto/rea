@@ -1,7 +1,10 @@
+import type { JavaScriptMemberMutationAllowance } from "./javascriptSemanticWorkAllowance.js";
+import type { JavaScriptSemanticPrecisionInput } from "./javascriptSemanticPrecision.js";
 import type {
   JavaScriptSemanticProjectionCapacity,
   JavaScriptSemanticFileProjection,
 } from "./javascriptSemanticFileProjection.js";
+import type { AnalysisSettingLimit } from "../analysisSettings.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import type { Result } from "../result.js";
@@ -38,8 +41,37 @@ export interface JavaScriptSourceAnalysisFailure {
 
 /** Operational choices for source analysis, independent of transport framing. */
 export interface JavaScriptSourceAnalysisLimits {
+  readonly semanticPrecision?: JavaScriptSemanticPrecisionInput;
+  /** Accepted member-mutation work allowance; absent means the default. */
+  readonly memberMutationAllowance?: JavaScriptMemberMutationAllowance;
   readonly heapMb: number;
+  /** Where `heapMb` was selected. Absent when the caller did not record it. */
+  readonly heapSource?: AnalysisSettingLimit["source"];
   readonly timeoutMs: number;
+  /** Where `timeoutMs` was selected. Absent when the caller did not record it. */
+  readonly timeoutSource?: AnalysisSettingLimit["source"];
+}
+
+/** A caller-owned fit prepared without changing the application graph. */
+export interface JavaScriptPreparedSourceProjection {
+  readonly projection: JavaScriptSemanticFileProjection | null;
+  readonly admitted: () => void;
+}
+
+/** Distinguish the original source ceilings from a worker-side application fit. */
+export interface JavaScriptSourceProjectionLimits {
+  readonly nodes: boolean;
+  readonly unknowns: boolean;
+  readonly applicationNodes: boolean;
+  readonly applicationUnknowns: boolean;
+}
+
+export interface JavaScriptSourceProjectionFit {
+  readonly capacity: JavaScriptSemanticProjectionCapacity;
+  readonly prepare: (
+    projection: JavaScriptSemanticFileProjection,
+    sourceLimits?: JavaScriptSourceProjectionLimits,
+  ) => JavaScriptPreparedSourceProjection;
 }
 
 /** Sequential source-analysis authority with independently verified cleanup. */
@@ -51,8 +83,12 @@ export interface JavaScriptSourceAnalysisPort {
     onPhase?: (phase: string) => Promise<void>,
     /** Effective package/loader context; declared .js preloads use commonjs. */
     packageType?: JavaScriptPackageType,
-    /** Discover loader declarations without retaining semantic projections. */
-    purpose?: "analysis" | "preload-discovery",
+    /** Discover loader declarations, or return static facts without semantic analysis. */
+    purpose?: "analysis" | "preload-discovery" | "structure-only",
+    prepareProjection?: JavaScriptSourceProjectionFit,
   ): Promise<Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>>;
+  settleGraphRetention?(
+    retainedProjection: JavaScriptSemanticFileProjection | null,
+  ): void;
   close(): Promise<void>;
 }

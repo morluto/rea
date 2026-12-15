@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { getHeapStatistics } from "node:v8";
 
@@ -6,24 +6,47 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { z } from "zod";
 
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
-import { jsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
+import { Deadline } from "../domain/deadline.js";
+import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
+import { isCanonicalBase64 } from "../domain/stringPatterns.js";
 import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
-import { validateMcpHttpResponse } from "../providers/Utf8McpResponse.js";
-import type {
-  ComputerHelper,
-  ComputerRelease,
-} from "./AgentEnvComputerHelper.js";
 import {
+  MCP_HTTP_MAX_MESSAGE_BYTES,
+  validateMcpHttpResponse,
+} from "../providers/Utf8McpResponse.js";
+import type { ComputerHelper } from "./AgentEnvComputerHelper.js";
+import type { ComputerRelease } from "../domain/desktop/computerRelease.js";
+import type {
+  ComputerCommandResult,
+  ControlledComputer,
+} from "../ports/BuildComputerControl.js";
+import {
+  DATA_OBJECTS,
   dataGetSchema,
   readHomeFiles,
   writeHomeFiles,
 } from "./ComputerHomeFiles.js";
-import { drawnScreenshot } from "./DrawnScreenshot.js";
+import { DRAWN_WAIT_MS, drawnScreenshot } from "./DrawnScreenshot.js";
 import { awaitHttpReply, type HttpReply } from "./HttpReply.js";
+import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const READY_TIMEOUT_MS = 180_000;
 const REQUEST_TIMEOUT_MS = 120_000;
-const PROGRESS_MS = 5_000;
+
+/** How long a computer's first screenshot waits for the desktop to draw, and how often its start and the tool calls waiting on it report progress. */
+export interface ComputerStartTiming {
+  readonly drawnWaitMs: number;
+  readonly progressMs: number;
+}
+
+/** The shipped start timing; only tests shorten it. */
+export const COMPUTER_START_TIMING: ComputerStartTiming = {
+  drawnWaitMs: DRAWN_WAIT_MS,
+  progressMs: 5_000,
+};
+
 const RECORDINGS = ".agentenv-recordings";
 /** A control route's answer: readiness, or a recording's manifest, near 1.5 MB for a day of 15 s segments. */
 const CONTROL_RESPONSE_BYTES = 4 * 1024 * 1024;
@@ -37,13 +60,13 @@ export const guestFileAnswerBytes = (bytes: number, files: number): number =>
 /** The most REA reads into memory for one answer of unknown size: a quarter of the V8 heap, as for recordings. */
 const heapQuarter = () => Math.floor(getHeapStatistics().heap_size_limit / 4);
 /** Where the data/get answer ceiling comes from. The guest's reported size does not change it. */
-export const GUEST_FILE_ANSWER_SOURCE = "v8.heap_size_limit/4";
+const GUEST_FILE_ANSWER_SOURCE = "v8.heap_size_limit/4";
 /**
  * Copies of one answer held together while it is parsed: the raw chunks, the
  * concatenated buffer, and the text. The decoded files replace the text
  * afterward and are smaller than the base64 body.
  */
-export const GUEST_FILE_ANSWER_COPIES = 3;
+const GUEST_FILE_ANSWER_COPIES = 3;
 
 /** The host ceiling for one data/get answer, including base64 expansion and each file's envelope. */
 export const guestFileAnswerCeiling = (): number => heapQuarter();
@@ -104,7 +127,7 @@ export interface GuestFilePart {
  * The decoded files, or a refusal when they contain more bytes than the
  * computer reported. An underreported size must not admit the larger body.
  */
-export const retainGuestFiles = (
+const retainGuestFiles = (
   parts: readonly GuestFilePart[],
   reportedBytes: number,
   files: number,
@@ -119,7 +142,7 @@ export const retainGuestFiles = (
     if (part.path !== undefined) retained.set(part.path, part.bytes);
   }
   if (decodedBytes <= reportedBytes) return { ok: true, files: retained };
-  const remediation = `The computer reported ${String(reportedBytes)} file bytes, but the data/get answer decoded to ${String(decodedBytes)} bytes. The extra bytes were not kept. A reported size is only a ceiling when the answer is no larger.`;
+  const remediation = `The computer reported ${String(reportedBytes)} file bytes, but the data/get answer decoded to ${String(decodedBytes)} bytes. The extra bytes were not kept. Correct the guest's file-size report before trying again.`;
   return {
     ok: false,
     error: guestFileAnswerError(
@@ -167,15 +190,14 @@ const rpcSchema = z.union([
   z.object({ result: z.looseObject({}) }),
   z.object({ error: z.looseObject({ message: z.string() }) }),
 ]);
-const execSchema = z.object({
+/** `computer-exec/v1`'s answer: a command's outcome, its output without the control token. */
+const execSchema: z.ZodType<ComputerCommandResult> = z.object({
   exit_code: z.int().nullable(),
   stdout: z.string(),
   stderr: z.string(),
   truncated: z.boolean(),
   timed_out: z.boolean(),
 });
-/** A command's outcome through `computer-exec/v1`, its output without the control token. */
-export type ComputerCommandResult = z.infer<typeof execSchema>;
 const cardSchema = z.looseObject({
   children_environments: z
     .array(z.looseObject({ name: z.string(), url: z.string().optional() }))
@@ -195,6 +217,17 @@ export interface DriverResult {
   readonly content: readonly Readonly<Record<string, JsonValue>>[];
   readonly structured: Readonly<Record<string, JsonValue>> | null;
 }
+
+/** Decode the driver's first screenshot only when its encoded bytes are intact. */
+export const readComputerScreenshotBytes = (
+  reply: DriverResult,
+): Buffer | undefined => {
+  if (reply.isError) return undefined;
+  const data = reply.content.find((block) => block.type === "image")?.data;
+  if (typeof data !== "string" || data.length === 0 || !isCanonicalBase64(data))
+    return undefined;
+  return Buffer.from(data, "base64");
+};
 
 /** A response body read only while it stays within `maxBytes`. */
 const readBounded = async (
@@ -250,6 +283,7 @@ const progressHeartbeat = (
   helper: ComputerHelper,
   phase: { readonly name: string },
   progress: ((message: string) => void) | undefined,
+  intervalMs: number,
 ) => {
   if (progress === undefined) return undefined;
   const startedAt = Date.now();
@@ -263,7 +297,7 @@ const progressHeartbeat = (
     progress(
       `${phase.name} (${String(Math.round((Date.now() - startedAt) / 1000))} s)${line === undefined || line === "" ? "" : `: ${line}`}`,
     );
-  }, PROGRESS_MS);
+  }, intervalMs);
 };
 
 const connectDriver = async (
@@ -278,9 +312,16 @@ const connectDriver = async (
     new StreamableHTTPClientTransport(new URL(mcpUrl), {
       requestInit: { redirect: "error" },
       fetch: async (input, init) =>
-        validateMcpHttpResponse(await fetch(input, init), () => {
-          void transport.close().catch(() => undefined);
-        }),
+        validateMcpHttpResponse(
+          await fetch(input, init),
+          () => {
+            void transport.close().catch(() => undefined);
+          },
+          {
+            label: "agentenv driver MCP",
+            maxMessageBytes: MCP_HTTP_MAX_MESSAGE_BYTES,
+          },
+        ),
     });
   await client.connect(transport, { timeout: REQUEST_TIMEOUT_MS, signal });
   return client;
@@ -307,7 +348,7 @@ export class AppDataRefusal extends Error {
   }
 }
 
-export class AgentEnvComputer {
+export class AgentEnvComputer implements ControlledComputer {
   readonly sandboxId: string;
   readonly #baseUrl: string;
   readonly #token: string | null;
@@ -339,14 +380,25 @@ export class AgentEnvComputer {
     helper: ComputerHelper,
     signal: AbortSignal,
     progress?: (message: string) => void,
+    timing: ComputerStartTiming = COMPUTER_START_TIMING,
   ): Promise<{
     readonly computer: AgentEnvComputer;
     readonly frame: DriverResult;
   }> {
     const phase = { name: "agentenv is deploying the computer" };
-    const heartbeat = progressHeartbeat(helper, phase, progress);
+    const heartbeat = progressHeartbeat(
+      helper,
+      phase,
+      progress,
+      timing.progressMs,
+    );
     try {
-      return await AgentEnvComputer.#connect(helper, signal, phase);
+      return await AgentEnvComputer.#connect(
+        helper,
+        signal,
+        phase,
+        timing.drawnWaitMs,
+      );
     } finally {
       clearInterval(heartbeat);
     }
@@ -356,6 +408,7 @@ export class AgentEnvComputer {
     helper: ComputerHelper,
     signal: AbortSignal,
     phase: { name: string },
+    drawnWaitMs: number,
   ): ReturnType<typeof AgentEnvComputer.connect> {
     const handshake = await helper.handshake(signal);
     if (handshake === undefined || "error" in handshake)
@@ -387,6 +440,7 @@ export class AgentEnvComputer {
       const frame = await drawnScreenshot(
         (retry) => computer.callTool("computer_screenshot", {}, retry),
         signal,
+        drawnWaitMs,
       );
       return { computer, frame };
     } catch (cause: unknown) {
@@ -394,7 +448,7 @@ export class AgentEnvComputer {
       if (signal.aborted) throw signal.reason;
       if (cause instanceof ComputerStartFailure) throw cause;
       throw new ComputerStartFailure(
-        `The computer came up but REA could not use it: ${cause instanceof Error ? cause.message : String(cause)}`,
+        `The computer came up but REA could not use it: ${errorMessage(cause)}`,
         undefined,
         { cause, reason: stage === "readiness" ? "not_ready" : "unusable" },
       );
@@ -411,10 +465,14 @@ export class AgentEnvComputer {
       { name, arguments: args },
       { timeout: REQUEST_TIMEOUT_MS, signal },
     );
-    const structured = jsonObjectSchema.safeParse(result.structuredContent);
+    const structured = ownedJsonObjectSchema.safeParse(
+      result.structuredContent,
+    );
     return {
       isError: result.isError === true,
-      content: result.content.map((block) => jsonObjectSchema.parse(block)),
+      content: result.content.map((block) =>
+        ownedJsonObjectSchema.parse(block),
+      ),
       structured: structured.success ? structured.data : null,
     };
   }
@@ -498,17 +556,14 @@ export class AgentEnvComputer {
     );
     if ("error" in answer)
       throw new Error(
-        `data/get of recording segment ${segment.path} failed: ${answer.error.message}`,
+        `data/get of recording segment ${segment.path} failed: ${this.redacted(answer.error.message)}`,
       );
     const encoded = answer.result.parts.find(
-      (part) => Object.values(part.metadata ?? {})[0]?.path === path,
+      (part) => part.metadata?.[DATA_OBJECTS]?.path === path,
     )?.file?.bytes;
     const bytes =
       encoded === undefined ? undefined : Buffer.from(encoded, "base64");
-    if (
-      bytes?.length !== segment.bytes ||
-      createHash("sha256").update(bytes).digest("hex") !== segment.sha256
-    )
+    if (bytes?.length !== segment.bytes || sha256Hex(bytes) !== segment.sha256)
       throw new Error(
         `Recording segment ${segment.path} is missing or differs from its manifest.`,
       );
@@ -639,7 +694,7 @@ export class AgentEnvComputer {
   }
 
   async #waitReady(signal: AbortSignal): Promise<void> {
-    const deadline = Date.now() + READY_TIMEOUT_MS;
+    const deadline = Deadline.after(READY_TIMEOUT_MS);
     for (;;) {
       const status = readinessSchema.parse(
         await this.#request(
@@ -651,11 +706,13 @@ export class AgentEnvComputer {
       if (status.ready) return;
       const waiting = status.checks.filter((check) => !check.ok);
       const failed = waiting.find((check) => check.final === true);
-      if (failed !== undefined || Date.now() > deadline)
+      if (failed !== undefined || deadline.expired())
         throw new ComputerStartFailure(
-          failed === undefined
-            ? `The computer was not ready within ${String(READY_TIMEOUT_MS / 1000)} s; waiting on ${waiting.map((check) => check.name).join(", ")}.`
-            : `The computer's ${failed.name} check failed: ${failed.detail ?? "no detail"}.`,
+          this.redacted(
+            failed === undefined
+              ? `The computer was not ready within ${String(READY_TIMEOUT_MS / 1000)} s; waiting on ${waiting.map((check) => check.name).join(", ")}.`
+              : `The computer's ${failed.name} check failed: ${failed.detail ?? "no detail"}.`,
+          ),
           "Read the helper's output; `agent-env run <bundle> --task smoke --no-emulate` reproduces the deploy.",
           { reason: "not_ready" },
         );
@@ -667,7 +724,9 @@ export class AgentEnvComputer {
   redacted(text: string): string {
     return this.#token === null
       ? text
-      : text.replaceAll(this.#token, "[control token]");
+      : redactExplicitText(text, [this.#token], {
+          replacement: "[control token]",
+        });
   }
 
   /** A framework-only route of the computer, with its control token; its answer is read within `bounds.limit`. */
@@ -702,8 +761,15 @@ export class AgentEnvComputer {
     const text = await readBounded(response, limit.bytes, limit.what);
     if (response.status < 200 || response.status > 299)
       throw new Error(
-        `The computer answered ${path} with HTTP ${String(response.status)}: ${this.redacted(text.slice(0, 512))}`,
+        `The computer answered ${path} with HTTP ${String(response.status)}: ${this.redacted(text).slice(0, 512)}`,
       );
-    return JSON.parse(text) as unknown;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      // Parser diagnostics can quote a token fragment that exact redaction cannot match.
+      throw new Error(
+        `The computer answered ${path} with invalid JSON: ${this.redacted(text).slice(0, 512)}`,
+      );
+    }
   }
 }

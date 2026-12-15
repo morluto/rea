@@ -46,6 +46,20 @@ const inferredParameterTypeSchema = z.strictObject({
   ordinal: z.int().min(0),
 });
 
+/** Provider basis of a reported parameter list, and whether it admits variable arguments. */
+export const nativeParameterListSchema = z.strictObject({
+  basis: z
+    .enum(["signature", "recovered"])
+    .describe(
+      "signature: the provider fixed these parameters from the function's stored, non-default signature (see signature_source); that signature has no other fixed parameters. recovered: the decompiler inferred them from observed uses and may omit parameters.",
+    ),
+  variadic: z
+    .boolean()
+    .describe(
+      "Whether the provider's prototype is variadic. With signature basis, variable arguments follow the listed fixed parameters. With recovered basis, the fixed prefix may be incomplete. No storage is reported for variable arguments. false reports the selected prototype, not proof that the original source function is fixed-arity.",
+    ),
+});
+
 const jumpTableDataSourceSchema = z
   .object({
     address: z.string().min(1),
@@ -87,6 +101,31 @@ const inferredJumpTableSchema = z
   })
   .strict();
 
+const prototypeConflictFacts = {
+  inferred_signature: z.string().min(1),
+  signature_source: z.string().min(1),
+  inferred_parameter_count: z.int().nonnegative(),
+  instruction_address: z.string().min(1),
+  instruction: z.string().min(1),
+  unresolved_assumptions: z.array(z.string().min(1)).min(1),
+} as const;
+const prototypeConflictSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...prototypeConflictFacts,
+    kind: z.literal("stack-argument-read"),
+    frame_offset_bytes: z.int().positive(),
+  }),
+  z.strictObject({
+    ...prototypeConflictFacts,
+    kind: z.literal("return-stack-cleanup"),
+    cleanup_bytes: z.int().nonnegative(),
+    inferred_stack_bytes: z.int().nonnegative(),
+  }),
+]);
+
+/** One instruction-level disagreement between an inferred prototype and observed code. */
+export type NativePrototypeConflict = z.infer<typeof prototypeConflictSchema>;
+
 export const availableNativeApiBoundarySchema = z
   .object({
     available: z.literal(true),
@@ -95,6 +134,13 @@ export const availableNativeApiBoundarySchema = z
     calling_convention: z.string().min(1),
     return_type: inferredReturnTypeSchema,
     parameters: z.array(inferredParameterTypeSchema),
+    parameter_list: nativeParameterListSchema
+      .exactOptional()
+      .describe(
+        "Absent when the provider did not report it, as in older Evidence; parameter completeness and variable arguments then remain unknown.",
+      ),
+    /** Omitted on older dossiers or providers without an instruction consistency check. */
+    prototype_conflicts: z.array(prototypeConflictSchema).exactOptional(),
     jump_tables: z.array(inferredJumpTableSchema),
     pseudocode: z
       .object({

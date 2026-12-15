@@ -12,7 +12,11 @@ import type { Il2cppMetadata } from "../../domain/il2cpp/il2cppMetadata.js";
 import { err, ok } from "../../domain/result.js";
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
-import type { Il2cppSeedWriterPort } from "./Il2cppSeedWriterPort.js";
+import type { Il2cppSeedWriterPort } from "../../ports/il2cpp/Il2cppSeedWriterPort.js";
+import { toolContract } from "../../contracts/toolContracts.js";
+import { z } from "zod";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
 const identity = {
   id: "fixture-il2cpp",
@@ -20,6 +24,38 @@ const identity = {
   version: "1",
 };
 const report = createEmptyIl2cppMetadataFixture();
+
+it.each([
+  { binary_architecture: "arm64" },
+  { generic_instances: true },
+  { max_binary_bytes: 1024 },
+  { max_structure_bytes: 1024 },
+  { max_native_index_bytes: 1024 },
+  { max_native_type_text_bytes: 1024 },
+  { max_native_candidates: 128 },
+  { max_module_array_candidates: 16 },
+])(
+  "binds binary-dependent selectors in the named input contract: %j",
+  (selection) => {
+    const schema = toolContract("inspect_il2cpp_metadata").inputSchema;
+    const validate = new Ajv2020({ strict: false }).compile(
+      z.toJSONSchema(schema, { io: "input" }),
+    );
+    const missingBinary = { path: report.artifact.path, ...selection };
+    const selectedBinary = {
+      ...missingBinary,
+      binary_path: "/artifacts/GameAssembly.dll",
+    };
+    expect(schema.safeParse(missingBinary).success).toBe(false);
+    expect(validate(missingBinary)).toBe(false);
+    expect(schema.safeParse(selectedBinary).success).toBe(true);
+    expect(validate(selectedBinary)).toBe(true);
+    expect(
+      schema.safeParse({ path: report.artifact.path, generic_instances: false })
+        .success,
+    ).toBe(true);
+  },
+);
 
 const serviceReturning = (value: Il2cppMetadata, calls = { count: 0 }) =>
   new Il2cppMetadataService({
@@ -73,9 +109,21 @@ it("returns explicit complete artifact-bound Evidence without retention", async 
   expect(result.value.parameters).toEqual({ path: report.artifact.path });
   expect(result.value.normalized_result).toEqual(report);
   expect(result.value.subject).toMatchObject({
-    format: "file",
     local_path: report.artifact.path,
-    digest: { sha256: report.artifact.sha256 },
+    identity: { format: "file", sha256: report.artifact.sha256 },
+  });
+
+  const explicit = await serviceReturning(report).inspect({
+    path: report.artifact.path,
+    detail: "complete",
+    max_file_bytes: 4096,
+    max_output_bytes: 8192,
+  });
+  if (!explicit.ok) throw explicit.error;
+  expect(explicit.value.parameters).toEqual({
+    path: report.artifact.path,
+    max_file_bytes: 4096,
+    max_output_bytes: 8192,
   });
 });
 
@@ -264,9 +312,9 @@ it("closes both ports and keeps combined cleanup incomplete until both owners re
     "metadata-reader",
     "seed-output",
   ]);
-  output.resolveCleanup();
+  releaseOwnedCleanup(output);
   expect(failure.cleanupIncomplete).toBe(true);
-  metadata.resolveCleanup();
+  releaseOwnedCleanup(metadata);
   expect(failure.cleanupIncomplete).toBe(false);
 });
 it.each([

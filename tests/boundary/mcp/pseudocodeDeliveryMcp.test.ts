@@ -1,7 +1,10 @@
+import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolContracts.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
@@ -10,6 +13,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const connectPseudocode = async (text: string | null) => {
   const harness = await connectGhidraMcp(
@@ -40,15 +44,11 @@ it("retains a complete pseudocode observation once and pages its exact text thro
   const schema = await advertisedMcpToolSchemas(mcp, "procedure_pseudo_code");
   const input = { procedure: "fixture_main", detail: "summary" };
   expect(schema.ajv.validate(schema.inputSchema, input)).toBe(true);
-  const reply = await mcp.callTool({
-    name: "procedure_pseudo_code",
-    arguments: input,
-  });
+  const reply = await mcp.callTool(
+    { name: "procedure_pseudo_code", arguments: input },
+    { toolDefinition: schema.toolDefinition },
+  );
   expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-  expect(
-    schema.ajv.validate(schema.outputSchema, reply.structuredContent),
-    JSON.stringify(schema.ajv.errors),
-  ).toBe(true);
   const summary = parseEvidence(reply.structuredContent);
   const result = jsonObjectSchema.parse(summary.normalized_result);
   expect(result).toMatchObject({
@@ -114,13 +114,11 @@ it("retains a complete pseudocode observation once and pages its exact text thro
   }
   expect(restored).toBe(text);
   expect(calls).toEqual(executions);
-  for (const detail of [undefined, "complete"] as const) {
+  // Omitted detail is budgeted; complete delivery is requested explicitly.
+  for (const detail of ["complete"] as const) {
     const complete = await mcp.callTool({
       name: "procedure_pseudo_code",
-      arguments: {
-        procedure: "fixture_main",
-        ...(detail === undefined ? {} : { detail }),
-      },
+      arguments: { procedure: "fixture_main", detail },
     });
     expect(complete.isError).not.toBe(true);
     expect(
@@ -163,7 +161,7 @@ it.each([
     if (typeof result.parent_evidence_id !== "string")
       throw new Error("Missing parent reference");
     const parent = harness.session.evidenceById(result.parent_evidence_id);
-    if (parent === undefined || parent.subject === null)
+    if (parent === undefined || parent.subject.identity.kind !== "file")
       throw new Error("Missing retained artifact observation");
     const locations = [
       { kind: "artifact-path", path: parent.subject.local_path },
@@ -270,11 +268,13 @@ it("refuses summary delivery before calling a fixed provider without retention",
     },
     { environment: {} },
   );
-  const client = new Client({ name: "pseudocode-no-retention", version: "1" });
-  onTestFinished(async () => {
-    await client.close();
-    await server.close();
-  });
+  const client = new Client(
+    { name: "pseudocode-no-retention", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  onTestFinished(() =>
+    closeVerifierResources([() => client.close(), () => server.close()]),
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
@@ -295,7 +295,7 @@ it("keeps transport-overflow recovery usable for the original pseudocode observa
   const { mcp, session, calls } = await connectPseudocode(text);
   const response = await mcp.callTool({
     name: "procedure_pseudo_code",
-    arguments: { procedure: "fixture_main" },
+    arguments: { procedure: "fixture_main", detail: "complete" },
   });
   const failure = parseMcpToolError(response).error;
   expect(failure.code).toBe("resource_constraint");
@@ -323,4 +323,65 @@ it("keeps transport-overflow recovery usable for the original pseudocode observa
   ).toBe(text);
   expect(calls).toEqual(["procedure_pseudo_code"]);
   await mcp.ping();
+});
+
+it("splits oversized pseudocode requests across byte-bounded inspect_analysis_view MCP pages", async () => {
+  const text = `${"a".repeat(1_047_990)}😀${"b".repeat(252_008)}`;
+  const { mcp, calls } = await connectPseudocode(text);
+  const summaryReply = await mcp.callTool({
+    name: "procedure_pseudo_code",
+    arguments: { procedure: "fixture_main", detail: "summary" },
+  });
+  expect(summaryReply.isError).not.toBe(true);
+  const summaryView = jsonObjectSchema.parse(
+    parseEvidence(summaryReply.structuredContent).normalized_result,
+  );
+  if (typeof summaryView.parent_evidence_id !== "string")
+    throw new Error("Missing parent reference");
+
+  let offset: number | null = 0;
+  let restored = "";
+  const pageSizes: number[] = [];
+  while (offset !== null) {
+    const pageReply = await mcp.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: summaryView.parent_evidence_id,
+        },
+        view: {
+          kind: "native",
+          facet: "pseudocode",
+          offset,
+          limit: 2_000_000,
+        },
+      },
+    });
+    expect(pageReply.isError).not.toBe(true);
+    const view = analysisViewResultSchema.parse(
+      parseEvidence(pageReply.structuredContent).normalized_result,
+    );
+    if (
+      view.kind !== "native" ||
+      typeof view.item !== "object" ||
+      view.item === null ||
+      Array.isArray(view.item) ||
+      !("text" in view.item) ||
+      typeof view.item.text !== "string"
+    )
+      throw new Error("Expected native pseudocode page");
+    expect(Buffer.byteLength(JSON.stringify(view), "utf8")).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    restored += view.item.text;
+    pageSizes.push(view.item.text.length);
+    const nextOffset = view.coverage.next_offset;
+    if (nextOffset !== null) expect(nextOffset).toBeGreaterThan(offset);
+    offset = nextOffset;
+    expect(pageSizes.length).toBeLessThanOrEqual(4);
+  }
+  expect(pageSizes.length).toBeGreaterThanOrEqual(2);
+  expect(restored).toBe(text);
+  expect(calls).toEqual(["procedure_pseudo_code"]);
 });

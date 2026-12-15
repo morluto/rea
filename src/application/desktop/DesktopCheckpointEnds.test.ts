@@ -1,4 +1,4 @@
-import { access, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -16,6 +16,7 @@ import {
   retained,
   seedEndCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
 
 const NOTE = "Documents/today.txt";
@@ -104,12 +105,6 @@ const exportBetween = async (
   return { result, directory };
 };
 
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
-
 describe("exportDesktopApplication between named checkpoints", () => {
   it("seeds the files as they were at the seed checkpoint and keeps a task that fails there and passes at the end", async () => {
     const { result, directory } = await exportBetween(
@@ -121,7 +116,7 @@ describe("exportDesktopApplication between named checkpoints", () => {
     expect(result.normalized_result).toMatchObject({
       checkpoints: { seed: "seed", end: "end" },
       seed_files: [".config/notes/settings.ini", NOTE],
-      task: { name: "add-eggs", failing_on_seed: ["eggs"] },
+      tasks: [{ name: "add-eggs", failing_on_seed: ["eggs"] }],
     });
     const seed = join(directory, "envs/notes/seed");
     expect(await readFile(join(seed, NOTE), "utf8")).toBe(SAVED_NOTE);
@@ -157,7 +152,7 @@ describe("exportDesktopApplication between named checkpoints", () => {
     if (atExit.result instanceof Error) throw atExit.result;
     expect(atExit.result.normalized_result).toMatchObject({
       checkpoints: { seed: "seed", end: "exit" },
-      task: { failing_on_seed: ["eggs", "wrap"] },
+      tasks: [{ failing_on_seed: ["eggs", "wrap"] }],
     });
   });
 
@@ -184,7 +179,7 @@ describe("exportDesktopApplication between named checkpoints", () => {
     if (between.result instanceof Error) throw between.result;
     expect(between.result.normalized_result).toMatchObject({
       checkpoints: { seed: "seed", end: "end" },
-      task: { failing_on_seed: ["eggs"] },
+      tasks: [{ failing_on_seed: ["eggs"] }],
     });
     expect(
       (fromBaseline.result as { userMessage: string }).userMessage,
@@ -232,20 +227,6 @@ describe("draftDesktopApplicationTask between named checkpoints", () => {
       task: {
         checks: [{ kind: "lines_present", file: NOTE, lines: ["eggs"] }],
       },
-    });
-  });
-
-  it("refuses an unknown checkpoint under its own operation", async () => {
-    const result = await draftDesktopApplicationTask(
-      await folder(),
-      readers,
-      undefined,
-      { seed: "saved" },
-    );
-
-    expect(result).toMatchObject({
-      operation: "describe_desktop_application_task",
-      issues: [{ path: ["seed_checkpoint"], reason: "invalid_value" }],
     });
   });
 });

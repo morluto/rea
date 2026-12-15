@@ -23,10 +23,10 @@ import {
 import {
   buildComputerFakes,
   bundleFolder,
-  callOk,
   connectBuildServer,
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -107,7 +107,12 @@ const exportTo = async (
   const directory = join(await createTestTempDirectory("build-out-"), "notes");
   const result = (await client.callTool({
     name: "export_build_environment",
-    arguments: { computer_id: id, task: TASK, directory, ...fields },
+    arguments: {
+      computer_id: id,
+      tasks: [{ task: TASK }],
+      directory,
+      ...fields,
+    },
   })) as CallToolResult;
   return { result, directory };
 };

@@ -15,7 +15,8 @@ import {
   BUILD_TASK as TASK,
   buildCaptureFakes,
 } from "../../fixtures/buildCaptureFakes.js";
-import { callOk, startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -84,7 +85,7 @@ const exportTo = async (
     name: "export_build_environment",
     arguments: {
       computer_id: id,
-      task: TASK,
+      tasks: [{ task: TASK }],
       directory: join(await createTestTempDirectory("build-out-"), "notes"),
     },
   });
@@ -107,7 +108,9 @@ it("makes a file named in state_paths the app's document, which the draft covers
     (await exportTo(client, id)).structuredContent,
   );
   expect(exported.seed_files).toContain(DOCUMENT);
-  expect(exported.task).toMatchObject({ name: TASK.name });
+  expect(exported.tasks).toEqual([
+    expect.objectContaining({ name: TASK.name, end_checkpoint: "end" }),
+  ]);
 });
 
 it("says why a draft has no files when the app's document is not recognized, and the export names state_paths", async () => {

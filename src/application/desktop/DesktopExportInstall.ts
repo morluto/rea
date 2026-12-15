@@ -1,7 +1,11 @@
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import { cancelledBy, carriedReason } from "../../domain/analysisErrorCore.js";
+import { invalidAnalysisInputValue } from "../../domain/inputIssueProjection.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
-import { readRegularFileText } from "../RegularFileRead.js";
+import {
+  readRegularFileText,
+  RegularFileReadFailure,
+} from "../../process/RegularFileRead.js";
 import {
   downloadInstallFiles,
   downloadInstallSchema,
@@ -19,7 +23,10 @@ import {
   withExtraPackages,
 } from "../../domain/desktop/appExportInstall.js";
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
-import { isPortableBundleName } from "../environment/environmentBundle.js";
+import {
+  isPortableBundleName,
+  PORTABLE_BUNDLE_NAME_CONSTRAINT,
+} from "../../domain/portableBundleName.js";
 
 const OPERATION = "export_desktop_application";
 const MAX_DOWNLOAD_INSTALL_BYTES = 64 * 1024;
@@ -30,11 +37,10 @@ export const refuse = (
   field: string,
   remediationAction: string,
 ) =>
-  new AnalysisInputError(
-    OPERATION,
-    { userMessage, remediationAction, conformsToInputContract: true },
-    [{ path: [field], reason: "invalid_value", message: userMessage }],
-  );
+  invalidAnalysisInputValue(OPERATION, [field], userMessage, {
+    remediationAction,
+    conformsToInputContract: true,
+  });
 
 /** The environment name: the caller's, else one from the desktop entry id or program; refused unless portable. */
 export const exportEnvironmentName = (
@@ -54,7 +60,7 @@ export const exportEnvironmentName = (
     throw refuse(
       `${source} is not a portable environment name.`,
       "name",
-      "Pass --name with lowercase letters, digits and hyphens.",
+      `Pass --name with ${PORTABLE_BUNDLE_NAME_CONSTRAINT}; for example app-1.`,
     );
   return source;
 };
@@ -78,17 +84,20 @@ export const readDownloadInstall = async (
   try {
     text = await readRegularFileText(path, {
       signal,
+      cancellationFailure: (reason) =>
+        cancelledBy(OPERATION, carriedReason(reason)),
       admit: (state) => {
         if (state.size > MAX_DOWNLOAD_INSTALL_BYTES) throw unreadable();
       },
     });
   } catch (cause: unknown) {
+    const failure =
+      cause instanceof RegularFileReadFailure ? cause.operationCause : cause;
     if (
-      signal?.aborted === true ||
-      cause instanceof AnalysisError ||
-      cause instanceof RegularFileCleanupFailure
+      failure instanceof AnalysisError ||
+      failure instanceof RegularFileCleanupFailure
     )
-      throw cause;
+      throw failure;
     throw unreadable();
   }
   let value: unknown;

@@ -137,33 +137,28 @@ describe("openSeedDocument", () => {
 
 describe("openSeedDocument captured document spelling", () => {
   it("respells an argument the seed holds through a selected link", () => {
-    const opened = openSeedDocument(["editor", "storage/report.md"], {
+    const facts = {
       ...AT_HOME,
       exec: "editor %f",
       documents: ["Documents/report.md"],
-      isDocument: (path) => path === "Documents/report.md",
-      spell: (path) =>
+      isDocument: (path: string) => path === "Documents/report.md",
+      spell: (path: string) =>
         path === "storage/report.md" ? "Documents/report.md" : path,
-    });
-
-    expect(opened).toEqual({
+    };
+    const expected = {
       argv: ["editor", `${HOME}/Documents/report.md`],
       opens: { kind: "captured" },
-    });
+    };
+
+    expect(openSeedDocument(["editor", "storage/report.md"], facts)).toEqual(
+      expected,
+    );
     expect(
       openSeedDocument(["editor", "report.md"], {
-        ...AT_HOME,
+        ...facts,
         workingDirectory: `${HOME}/storage`,
-        exec: "editor %f",
-        documents: ["Documents/report.md"],
-        isDocument: (path) => path === "Documents/report.md",
-        spell: (path) =>
-          path === "storage/report.md" ? "Documents/report.md" : path,
       }),
-    ).toEqual({
-      argv: ["editor", `${HOME}/Documents/report.md`],
-      opens: { kind: "captured" },
-    });
+    ).toEqual(expected);
   });
 
   it("respells selected file URLs in arguments and options while retaining their URL details", () => {
@@ -340,20 +335,40 @@ describe("openSeedDocument settings spelling", () => {
     });
   });
 
-  it("remaps a captured path in an env assignment and leaves the program", () => {
-    expect(
-      openSeedDocument(["env", `GNUPGHOME=${HOME}/storage/profile`, "gpa"], {
-        ...AT_HOME,
-        exec: "gpa",
-        documents: [],
-        isCaptured: (path) => path === "storage/profile" || path === ".gnupg",
-        spell: (path) => (path === "storage/profile" ? ".gnupg" : path),
-      }),
-    ).toEqual({
-      argv: ["env", `GNUPGHOME=${HOME}/.gnupg`, "gpa"],
-      opens: { kind: "empty" },
-    });
-  });
+  it.each([
+    { terminated: false, application: ["gpa"] },
+    { terminated: true, application: ["gpa"] },
+    {
+      terminated: true,
+      application: ["flatpak", "run", "--branch", "stable", "org.example.Gpa"],
+    },
+  ])(
+    "remaps a captured path in an env assignment and leaves $application (terminated prefix $terminated)",
+    ({ terminated, application }) => {
+      const delimiter = terminated ? ["--"] : [];
+      expect(
+        openSeedDocument(
+          [
+            "env",
+            ...delimiter,
+            `GNUPGHOME=${HOME}/storage/profile`,
+            ...application,
+          ],
+          {
+            ...AT_HOME,
+            exec: "gpa",
+            documents: [],
+            isCaptured: (path) =>
+              path === "storage/profile" || path === ".gnupg",
+            spell: (path) => (path === "storage/profile" ? ".gnupg" : path),
+          },
+        ),
+      ).toEqual({
+        argv: ["env", ...delimiter, `GNUPGHOME=${HOME}/.gnupg`, ...application],
+        opens: { kind: "empty" },
+      });
+    },
+  );
 
   it("leaves an empty env value empty when the working directory moves", () => {
     expect(

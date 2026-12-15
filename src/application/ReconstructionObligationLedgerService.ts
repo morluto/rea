@@ -1,6 +1,7 @@
+import { inferredWorkflowObservation } from "./InferredWorkflowObservation.js";
+import { unknownTarget } from "../domain/targetIdentity.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
-import type { ReconstructionObligationLedger } from "../domain/reconstructionObligationLedgerSchemas.js";
 import { ok, type Result } from "../domain/result.js";
 import { JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 import { deriveReconstructionObligationCandidates } from "./ReconstructionObligationCandidates.js";
@@ -32,24 +33,19 @@ export const buildResolvedReconstructionObligationLedgerEvidence = (
     manifest: request.manifest,
     generationLimitations: generated.limitations,
   });
-  return createLedgerEvidence(ledger);
-};
-
-const createLedgerEvidence = (
-  ledger: ReconstructionObligationLedger,
-): Evidence =>
-  createEvidence(undefined, JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER, {
-    predicateType: "rea.reconstruction-obligation-ledger",
-    operation: OPERATION,
-    parameters: {
-      ledger_id: ledger.ledger_id,
-      closure_digest: ledger.closure_digest,
+  return createEvidence(
+    unknownTarget("derived-from-linked-evidence"),
+    JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER,
+    {
+      predicateType: "rea.reconstruction-obligation-ledger",
+      operation: OPERATION,
+      parameters: {
+        ledger_id: ledger.ledger_id,
+        closure_digest: ledger.closure_digest,
+      },
+      ...inferredWorkflowObservation(ledger),
+      rawResult: null,
+      environment: null,
     },
-    result: ledger,
-    rawResult: null,
-    confidence: "inferred",
-    authority: "analyst-inference",
-    environment: null,
-    limitations: ledger.limitations,
-    evidenceLinks: ledger.evidence_links,
-  });
+  );
+};

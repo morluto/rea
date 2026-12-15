@@ -1,3 +1,4 @@
+import { asRecord } from "../../kernel/isRecord.js";
 /** Parsed declarations borrow source strings; they do not decode bodies or normalize media types. */
 export type RecordedRequestBody =
   | { readonly kind: "request-unavailable" }
@@ -18,16 +19,11 @@ export type RecordedRequestBody =
           };
     };
 
-const object = (value: unknown): Record<string, unknown> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-
 /** Read HAR request body declarations once without turning omission or null into absence. */
 export const readRecordedRequestBody = (
   reported: unknown,
 ): RecordedRequestBody => {
-  const request = object(object(reported)?.request);
+  const request = asRecord(asRecord(reported)?.request);
   if (request === undefined) return { kind: "request-unavailable" };
   const size = request.bodySize;
   const bodySize: Extract<
@@ -40,7 +36,7 @@ export const readRecordedRequestBody = (
         ? { kind: "number", value: size }
         : { kind: "invalid" };
   const source = request.postData;
-  const postData = object(source);
+  const postData = asRecord(source);
   return {
     kind: "request",
     bodySize,

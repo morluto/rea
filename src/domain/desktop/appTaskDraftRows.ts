@@ -2,15 +2,11 @@ import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import { countTaskRows } from "./appTaskChecks.js";
 import type { DesktopStatePath } from "./desktopState.js";
-import { sqliteRowIdentity } from "./stateChanges.js";
+import { sqliteRowKey } from "./stateChanges.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 type Version = DesktopStatePath["versions"][number];
 type Suggestion = DesktopTaskCheckInput;
-
-const isRecord = (
-  value: JsonValue | null | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 interface TableView {
   readonly columns: readonly string[];
@@ -18,11 +14,14 @@ interface TableView {
   readonly rows: readonly (readonly JsonValue[])[];
 }
 
-const tableViews = (version: Version): ReadonlyMap<string, TableView> => {
-  const tables = new Map<string, TableView>();
+/** Keep unread tables distinct from absence in a complete table inventory. */
+const tableViews = (version: Version) => {
+  const tables = new Map<string, TableView | undefined>();
   const view = version.present ? version.view : null;
-  if (!isRecord(view) || !isRecord(view.tables)) return tables;
+  if (!isRecord(view) || !isRecord(view.tables))
+    return { tables, complete: false };
   for (const [name, table] of Object.entries(view.tables)) {
+    tables.set(name, undefined);
     if (!isRecord(table) || table.truncated !== false) continue;
     const strings = (value: JsonValue | undefined) =>
       Array.isArray(value)
@@ -34,7 +33,7 @@ const tableViews = (version: Version): ReadonlyMap<string, TableView> => {
       rows: Array.isArray(table.rows) ? table.rows.filter(Array.isArray) : [],
     });
   }
-  return tables;
+  return { tables, complete: view.tables_truncated === false };
 };
 
 /** Column values of a row, without volatile values or the columns left out. */
@@ -50,56 +49,22 @@ const rowWhere = (
     }),
   );
 
-/** Match uniquely keyed rows separately from multiset row conditions. */
-const keyedRows = (table: TableView) =>
-  new Map(
-    table.rows.flatMap((row) => {
-      const identity = sqliteRowIdentity(table.columns, table.key, row);
-      return identity.keyed ? [[identity.value, row] as const] : [];
-    }),
-  );
-
-/** The predicates a task can express after volatile values are omitted. */
-const rowConditions = (table: TableView) => {
+/** Index keyed rows and expressible predicates for the remaining rows. */
+const indexRows = (table: TableView) => {
+  const keyed = new Map<string, readonly JsonValue[]>();
   const conditions = new Map<string, Record<string, JsonValue>>();
+  const keyOf = sqliteRowKey(table.columns, table.key);
   for (const row of table.rows) {
-    if (sqliteRowIdentity(table.columns, table.key, row).keyed) continue;
+    const key = keyOf(row);
+    if (key !== undefined) {
+      keyed.set(key, row);
+      continue;
+    }
     const where = rowWhere(table, row, () => true);
-    if (Object.keys(where).length === 0) continue;
-    conditions.set(JSON.stringify(where), where);
+    if (Object.keys(where).length > 0)
+      conditions.set(JSON.stringify(where), where);
   }
-  return conditions;
-};
-
-const unkeyedRowSuggestions = (
-  file: string,
-  table: string,
-  baseline: TableView,
-  final: TableView,
-): Suggestion[] => {
-  const conditions = new Map([
-    ...rowConditions(final),
-    ...rowConditions(baseline),
-  ]);
-  const suggestions: Suggestion[] = [];
-  for (const where of conditions.values()) {
-    const previous = countTaskRows(baseline.columns, baseline.rows, where);
-    const count = countTaskRows(final.columns, final.rows, where);
-    if (previous === count) continue;
-    if (count === 0)
-      suggestions.push({ kind: "row_absent", file, table, where });
-    else if (previous === 0)
-      suggestions.push({ kind: "row_present", file, table, where });
-    else
-      suggestions.push({
-        kind: "row_count",
-        file,
-        table,
-        where,
-        equals: count,
-      });
-  }
-  return suggestions;
+  return { keyed, conditions };
 };
 
 /** Rows a database's tables gained, changed and lost, and new row counts, without volatile values. */
@@ -110,55 +75,75 @@ export const rowSuggestions = (
 ): Suggestion[] => {
   const before = tableViews(baseline);
   const suggestions: Suggestion[] = [];
-  const push = (
-    kind: "row_present" | "row_absent",
-    table: string,
-    where: Record<string, JsonValue>,
-  ) => {
-    if (Object.keys(where).length > 0)
-      suggestions.push({ kind, file, table, where });
-  };
-  for (const [name, table] of tableViews(final)) {
-    const old = before.get(name) ?? { ...table, rows: [] };
-    const oldRows = keyedRows(old);
-    const newRows = keyedRows(table);
-    for (const [id, row] of newRows) {
-      const previous = oldRows.get(id);
-      if (previous === undefined)
-        push(
-          "row_present",
-          name,
-          rowWhere(table, row, (column) => !table.key.includes(column)),
-        );
-      else if (JSON.stringify(previous) !== JSON.stringify(row))
-        push(
-          "row_present",
-          name,
-          rowWhere(
-            table,
-            row,
-            (column) =>
+  for (const [name, table] of tableViews(final).tables) {
+    if (table === undefined) continue;
+    const previousTable = before.tables.get(name);
+    if (
+      previousTable === undefined &&
+      (before.tables.has(name) || !before.complete)
+    )
+      continue;
+    const old = previousTable ?? { ...table, rows: [] };
+    const tableLocation = { file, table: name };
+    // Judge the predicate after volatile values are omitted, using the same
+    // matching semantics as the evaluator rather than raw row positions.
+    const push = (
+      kind: "row_present" | "row_absent",
+      where: Record<string, JsonValue>,
+      previousRow?: readonly JsonValue[],
+    ) => {
+      if (Object.keys(where).length === 0) return;
+      // A paired row is sufficient only while the predicate retains its
+      // complete key. Omitted timestamp keys can let siblings match too.
+      const previousRows =
+        previousRow !== undefined &&
+        old.key.every((column) => Object.hasOwn(where, column))
+          ? [previousRow]
+          : old.rows;
+      if (
+        kind === "row_present"
+          ? countTaskRows(old.columns, previousRows, where) === 0
+          : countTaskRows(table.columns, table.rows, where) === 0
+      )
+        suggestions.push({ kind, ...tableLocation, where });
+    };
+    const oldRows = indexRows(old);
+    const newRows = indexRows(table);
+    for (const [id, row] of newRows.keyed) {
+      const previous = oldRows.keyed.get(id);
+      const includeColumn =
+        previous === undefined
+          ? (column: string) => !table.key.includes(column)
+          : (column: string) =>
               table.key.includes(column) ||
               JSON.stringify(row[table.columns.indexOf(column)]) !==
-                JSON.stringify(previous[old.columns.indexOf(column)]),
-          ),
-        );
+                JSON.stringify(previous[old.columns.indexOf(column)]);
+      push("row_present", rowWhere(table, row, includeColumn), previous);
     }
-    for (const [id, row] of oldRows)
-      if (!newRows.has(id))
+    for (const [id, row] of oldRows.keyed)
+      if (!newRows.keyed.has(id))
         push(
           "row_absent",
-          name,
           rowWhere(old, row, (column) => old.key.includes(column)),
         );
-    suggestions.push(...unkeyedRowSuggestions(file, name, old, table));
-    if (old.rows.length !== table.rows.length)
-      suggestions.push({
-        kind: "row_count",
-        file,
-        table: name,
-        equals: table.rows.length,
-      });
+    const conditions = new Map([...newRows.conditions, ...oldRows.conditions]);
+    for (const where of conditions.values()) {
+      const previous = countTaskRows(old.columns, old.rows, where);
+      const count = countTaskRows(table.columns, table.rows, where);
+      if (previous === count) continue;
+      const kind =
+        count === 0
+          ? "row_absent"
+          : previous === 0
+            ? "row_present"
+            : "row_count";
+      if (kind === "row_count")
+        suggestions.push({ kind, ...tableLocation, where, equals: count });
+      else suggestions.push({ kind, ...tableLocation, where });
+    }
+    const equals = table.rows.length;
+    if (old.rows.length !== equals)
+      suggestions.push({ kind: "row_count", ...tableLocation, equals });
   }
   return suggestions;
 };

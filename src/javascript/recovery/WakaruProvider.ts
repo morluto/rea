@@ -1,26 +1,36 @@
+import { QueuedProviderClose } from "../../providers/QueuedProviderClose.js";
 import { snapshotEnvironment } from "../../process/snapshotEnvironment.js";
+import {
+  HOST_PLATFORM,
+  type HostPlatform,
+} from "../../platform/HostPlatform.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { JavaScriptRecoveryPort } from "../../application/javascript/JavaScriptRecoveryPort.js";
+import type { JavaScriptRecoveryPort } from "../../ports/javascript/JavaScriptRecoveryPort.js";
 import type {
   AnalysisExecution,
   ExecutionOptions,
-} from "../../application/AnalysisProvider.js";
-import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
-import { AnalysisCleanupLease } from "../../artifacts/AnalysisCleanupLease.js";
-import { SafeOutputTree } from "../../artifacts/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../artifacts/SafeOutputTreeCreationFailure.js";
-import { AnalysisError } from "../../domain/analysisErrorBase.js";
+} from "../../ports/AnalysisProvider.js";
 import {
-  AnalysisCancelledError,
+  ArtifactResourceScope,
+  AnalysisCleanupLease,
+  ArtifactReaderFailure,
+  artifactFileCancellationError,
+  SafeOutputTree,
+  SafeOutputTreeCreationFailure,
+} from "../../resources/index.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
+import {
+  AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
-import { artifactFileCancellationCause } from "../../artifacts/ArtifactFileOperation.js";
 import {
   javascriptRecoveryResultSchema,
   type JavaScriptRecoveryInput,
+  type JavaScriptRecoveryPartialObservation,
 } from "../../domain/javascript/javascriptRecovery.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
@@ -28,7 +38,6 @@ import { err, ok, type Result } from "../../domain/result.js";
 import {
   checkRecoveryCancellation,
   checkRecoveryDeadline,
-  recoveryFailureMessage,
   recoveryInputFailure,
   snapshotRecoveryInputs,
 } from "./RecoveryFiles.js";
@@ -41,6 +50,7 @@ import type { ProviderProcessSupervisor } from "../../process/ProviderProcess.js
 import { prepareWakaruExecution } from "./WakaruExecution.js";
 import { RECOVERY_LIMITS } from "./WakaruRelease.js";
 import { WakaruReportReadFailure } from "./WakaruReport.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "recover_javascript_sources";
 
@@ -53,9 +63,7 @@ interface PendingRecoveryCleanup {
 /** Serialized recovery adapter retaining failed process, workspace and publication cleanup. */
 export class WakaruProvider implements JavaScriptRecoveryPort {
   readonly #resources = new ArtifactResourceScope();
-  #tail: Promise<void> = Promise.resolve();
-  #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeState = new QueuedProviderClose();
   #pendingCleanup:
     | {
         readonly resources: PendingRecoveryCleanup;
@@ -68,6 +76,8 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
       Record<string, string | undefined>
     > = process.env,
     readonly launcher?: WakaruLauncher,
+    /** The host Wakaru runs on; selects the supported-host gate and environment rules. */
+    readonly host: HostPlatform = HOST_PLATFORM,
   ) {}
 
   /** Recover selected scripts using validated reports and verified output bytes. */
@@ -75,34 +85,18 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
     input: JavaScriptRecoveryInput,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    if (this.#closing)
-      return Promise.resolve(
-        err(
-          new ProviderCleanupError(
-            "wakaru",
-            [],
-            { reason: "Provider is closing" },
-            { operation: OPERATION },
-          ),
-        ),
-      );
-    const operation = this.#tail.then(() =>
-      this.#closing
-        ? err(
-            new ProviderCleanupError(
-              "wakaru",
-              [],
-              { reason: "Provider is closing" },
-              { operation: OPERATION },
-            ),
-          )
-        : this.#recover(input, options),
+    return this.#closeState.run(
+      () => this.#recover(input, options),
+      () => err(this.#closedError()),
     );
-    this.#tail = operation.then(
-      () => undefined,
-      () => undefined,
+  }
+
+  #closedError(): AnalysisCapabilityUnavailableError {
+    return new AnalysisCapabilityUnavailableError(
+      "wakaru",
+      OPERATION,
+      "Provider is closing",
     );
-    return operation;
   }
 
   async #recover(
@@ -112,7 +106,10 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
     const pending = await this.#retire();
     if (pending !== undefined) return err(pending);
     // Capture configuration after queue/cleanup admission; later requests may select updates.
-    const environment = snapshotEnvironment(this.environment);
+    const environment = snapshotEnvironment(
+      this.environment,
+      this.host.platform,
+    );
     let root: string | undefined;
     let tree: SafeOutputTree | undefined;
     let failed: { readonly cause: unknown } | undefined;
@@ -122,6 +119,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
       checkRecoveryCancellation(options?.signal);
       const engine = await resolveWakaruCommand(
         environment,
+        this.host,
         this.#resources,
         options?.signal,
       );
@@ -142,7 +140,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
         if (cause instanceof SafeOutputTreeCreationFailure) tree = cause.tree;
         throw recoveryInputFailure(
           "output_directory",
-          `Cannot create new recovery directory ${input.output_directory}: ${recoveryFailureMessage(cause)}`,
+          `Cannot create new recovery directory ${input.output_directory}: ${errorMessage(cause)}`,
           cause,
         );
       }
@@ -172,12 +170,11 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
           ? failed.cause
           : undefined;
       const primary = reportFailure?.failure ?? failed.cause;
-      const failure =
+      let failure =
         primary instanceof ArtifactReaderFailure &&
         primary.reason === "cancelled" &&
         primary.cleanup === undefined
-          ? new AnalysisCancelledError(OPERATION, {
-              cause: artifactFileCancellationCause(primary),
+          ? artifactFileCancellationError(OPERATION, primary, {
               ...(primary.partialObservation === undefined
                 ? {}
                 : { partialObservation: primary.partialObservation }),
@@ -201,7 +198,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
           residuals.push(tree.outputRoot);
           cleanupFailures.push({
             resource: tree.outputRoot,
-            reason: recoveryFailureMessage(cause),
+            reason: errorMessage(cause),
           });
         }
       }
@@ -218,7 +215,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
           residuals.push(failedRoot);
           cleanupFailures.push({
             resource: failedRoot,
-            reason: recoveryFailureMessage(cause),
+            reason: errorMessage(cause),
           });
         }
       }
@@ -258,6 +255,29 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
         if (root !== undefined) residuals.push(root);
         root = undefined;
       }
+      // Cleanup can settle after the caller cancels. Preserve the established
+      // physical outcome and record the exact later cancellation on its primary.
+      const signal = options?.signal;
+      if (signal?.aborted === true) {
+        const analysisFailure =
+          failure instanceof AnalysisError
+            ? failure
+            : new ProviderAdapterError("wakaru", OPERATION, {
+                cause: failure,
+                diagnostics: { reason: errorMessage(failure) },
+                ...(failure instanceof ArtifactReaderFailure &&
+                failure.partialObservation !== undefined
+                  ? { partialObservation: failure.partialObservation }
+                  : {}),
+                ...(reportFailure === undefined
+                  ? {}
+                  : { capturedOutput: reportFailure.capturedOutput }),
+              });
+        failure = analysisErrorWithCancellation(
+          analysisFailure,
+          cancelledBy(OPERATION, signal),
+        );
+      }
       if (residuals.length > 0) {
         const error = new ProviderCleanupError(
           "wakaru",
@@ -269,12 +289,18 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
             previous_error:
               failure instanceof WakaruCleanupFailure
                 ? (failure.diagnostics?.previous_error ?? null)
-                : recoveryFailureMessage(failure),
+                : errorMessage(failure),
             cleanup_failures: cleanupFailures,
           },
           {
             operation: OPERATION,
             cause: failure,
+            ...(failure instanceof AnalysisError
+              ? {
+                  cleanupPrimary: failure,
+                  capturedOutput: failure.capturedOutput,
+                }
+              : {}),
             ...(reportFailure === undefined
               ? {}
               : { capturedOutput: reportFailure.capturedOutput }),
@@ -285,9 +311,10 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
                     result: javascriptRecoveryResultSchema.parse(
                       execution.result,
                     ),
-                  },
+                  } satisfies JavaScriptRecoveryPartialObservation,
                 }
-              : failure instanceof ArtifactReaderFailure &&
+              : (failure instanceof AnalysisError ||
+                    failure instanceof ArtifactReaderFailure) &&
                   failure.partialObservation !== undefined
                 ? { partialObservation: failure.partialObservation }
                 : {}),
@@ -295,6 +322,8 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
         );
         const lease = this.#pendingCleanup?.lease;
         if (lease !== undefined) {
+          if (failure instanceof WakaruCleanupFailure)
+            lease.bindCleanupError(failure);
           lease.bindCleanupError(error);
           error.bindCleanupResourceOwner(lease);
         }
@@ -307,7 +336,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
           ? failure
           : new ProviderAdapterError("wakaru", OPERATION, {
               cause: failure,
-              diagnostics: { reason: recoveryFailureMessage(failure) },
+              diagnostics: { reason: errorMessage(failure) },
               ...(reportFailure === undefined
                 ? {}
                 : { capturedOutput: reportFailure.capturedOutput }),
@@ -322,17 +351,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
   }
 
   async close(): Promise<void> {
-    this.#closing = true;
-    this.#closePromise ??= this.#tail
-      .then(async () => {
-        const failure = await this.#retire();
-        if (failure !== undefined) throw failure;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+    return this.#closeState.close(() => this.#retire());
   }
 
   async #retire(): Promise<ProviderCleanupError | undefined> {
@@ -346,7 +365,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
       const error = new ProviderCleanupError(
         "wakaru",
         pending.lease.cleanupResources ?? [],
-        { reason: recoveryFailureMessage(cause) },
+        { reason: errorMessage(cause) },
         { operation: OPERATION, cause },
       ).bindCleanupResourceOwner(pending.lease);
       pending.lease.bindCleanupError(error);

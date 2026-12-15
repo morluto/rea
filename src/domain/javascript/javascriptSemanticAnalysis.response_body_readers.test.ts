@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import { responseReaderFacts } from "./javascriptSemanticResponseConsumers.fixture.js";
 
 /**
  * Only `fetch` resolves to a `Response`, and only once its promise settles.
@@ -9,15 +9,6 @@ import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
  * `fetch` returns a `Promise`. In every one of those the call throws at the call
  * site instead of reading a body, so it is not a response consumer.
  */
-const consumersFor = (source: string) =>
-  analyzeJavaScriptSemantics(source)
-    .requestOperations.filter(({ kind }) => kind === "response-consumer")
-    .map(({ method, endpoint, resolution }) => ({
-      method,
-      endpoint,
-      resolution,
-    }));
-
 it.each([
   [
     "an un-awaited fetch",
@@ -38,7 +29,7 @@ it.each([
     `function f(){ const ws = new WebSocket("wss://api.test/x"); return ws.json(); }`,
   ],
 ])("emits no response consumer for %s", (_name, source) => {
-  expect(consumersFor(source)).toEqual([]);
+  expect(responseReaderFacts(source)).toEqual([]);
 });
 
 it.each([
@@ -47,7 +38,7 @@ it.each([
   ["arrayBuffer", "arrayBuffer"],
 ] as const)("keeps the settled fetch body reader for %s", (_name, method) => {
   expect(
-    consumersFor(
+    responseReaderFacts(
       `async function f(){ const res = await fetch("https://api.test/x"); return res.${method}(); }`,
     ),
   ).toEqual([
@@ -61,7 +52,7 @@ it.each([
 
 it("keeps a settled fetch reader through a wrapper expression", () => {
   expect(
-    consumersFor(
+    responseReaderFacts(
       `async function f(){ const res = await fetch("https://api.test/x"); return (res).json(); }`,
     ),
   ).toHaveLength(1);
@@ -70,11 +61,11 @@ it("keeps a settled fetch reader through a wrapper expression", () => {
 it("keeps the fetch candidate when the binding also holds another request", () => {
   // The mixed binding keeps its fetch link, so the consumer stays a candidate
   // rather than losing the endpoint entirely.
-  const consumers = consumersFor(`
+  const consumers = responseReaderFacts(`
     import http from "node:http";
     async function f(){
       let res = await fetch("https://api.test/x");
-      res = await http.get("https://api.test/y");
+      res = await http.get("http://api.test/y");
       return res.json();
     }
   `);
