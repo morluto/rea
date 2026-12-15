@@ -69,3 +69,37 @@ it("aborts a pending large-body read when its stream pauses", async () => {
     close();
   }
 });
+
+it("settles a pending frame as clean EOF after the reader is disposed", async () => {
+  const { reader, close } = await openReader();
+  try {
+    const pending = reader.readExact(1, { allowCleanEof: true });
+    reader.dispose();
+    const checkpoint = new Promise((resolve) => {
+      setImmediate(() => resolve("still waiting"));
+    });
+    await expect(Promise.race([pending, checkpoint])).resolves.toBe(null);
+  } finally {
+    close();
+  }
+});
+
+it("reports incomplete frames when disposed before the worker exit is observed", async () => {
+  const { stream, reader, close } = await openReader();
+  const reason = new Error("incomplete worker reply");
+  try {
+    stream.push(Buffer.from([1]));
+    const pending = reader.readExact(2, {
+      allowCleanEof: true,
+      isClosed: () => false,
+      onEof: () => reason,
+    });
+    reader.dispose();
+    const checkpoint = new Promise((resolve) => {
+      setImmediate(() => resolve("still waiting"));
+    });
+    await expect(Promise.race([pending, checkpoint])).rejects.toBe(reason);
+  } finally {
+    close();
+  }
+});

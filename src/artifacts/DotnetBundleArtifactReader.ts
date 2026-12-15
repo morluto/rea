@@ -22,6 +22,7 @@ import {
   unsupportedArtifact,
 } from "../resources/index.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import type { DotnetBundleAdmission } from "./dotnet/DotnetBundleAdmission.js";
 import {
   findDotnetBundleHeader,
@@ -42,6 +43,7 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     (signal) => this.#assertOpen(signal),
   );
   #closed = false;
+  #coverageLimitations: readonly string[] = [];
   readonly #entries = new Map<
     string,
     { entry: ArtifactEntry; file: DotnetBundleFile }
@@ -85,7 +87,9 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     }
     await this.#source.readSelectedPath(signal);
     this.#assertOpen(signal);
-    options?.onCoverage?.({ status: "complete", limitations: [] });
+    options?.onCoverage?.(
+      readerCoverageFromLimitations([...this.#coverageLimitations]),
+    );
   }
 
   async #prepare(signal?: AbortSignal): Promise<void> {
@@ -111,6 +115,13 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     );
     await this.#source.readSelectedPath(signal);
     this.#assertOpen(signal);
+    const trailingBytes = source.initial.size - bundle.manifestEnd;
+    this.#coverageLimitations =
+      trailingBytes === 0
+        ? []
+        : [
+            `${String(trailingBytes)} byte(s) follow the .NET bundle manifest at offset ${String(bundle.manifestEnd)} and were not examined.`,
+          ];
     this.#indexEntries(bundle);
     this.#admission = undefined;
   }
@@ -237,6 +248,7 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
     );
     await this.#source.close();
     this.#entries.clear();
+    this.#coverageLimitations = [];
     this.#admission = undefined;
     this.#preparation.clear();
   }
