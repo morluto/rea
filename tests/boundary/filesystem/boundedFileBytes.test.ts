@@ -212,7 +212,7 @@ it.each(["", "short"])(
         expectedSize,
       });
       expect(actual?.equals(Buffer.from(content))).toBe(true);
-      expect(actual?.buffer.byteLength).toBeLessThanOrEqual(Buffer.poolSize);
+      expect(actual?.buffer.byteLength).toBeLessThan(expectedSize);
     } finally {
       await handle.close();
     }
