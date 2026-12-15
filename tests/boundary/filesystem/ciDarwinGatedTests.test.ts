@@ -81,6 +81,37 @@ it("lists exactly the tracked tests that run on macOS but never on Linux", async
   expect(stdout.trim().split("\n")).toEqual(GATED);
 });
 
+it("confirms every selected candidate before clearing the macOS lane", async () => {
+  const portable = `${DIRECTORY}/portable.test.ts`;
+  const gated = `${DIRECTORY}/notLinux.test.ts`;
+  const directory = await fixtureRepository({
+    [portable]:
+      'const target = { platform: "linux" }; it.skipIf(process.platform === "win32")("portable", () => target);',
+    [gated]: FIXTURES["notLinux.test.ts"],
+  });
+  const confirm = (files: readonly string[]) =>
+    executeWorkflowFixture(process.execPath, [script, "--confirm-selected"], {
+      cwd: directory,
+      env: {
+        ...workflowFixtureEnvironment(),
+        CI_TEST_SELECTION: JSON.stringify({
+          version: 3,
+          mode: "selected",
+          reason: "changed tests",
+          files,
+          shards: 1,
+        }),
+      },
+    });
+  await expect(confirm([portable])).resolves.toMatchObject({
+    stdout: "apple=false\n",
+  });
+  await expect(confirm([portable, gated])).resolves.toMatchObject({
+    stdout: "apple=true\n",
+  });
+  await expect(confirm([])).rejects.toMatchObject({ code: 1 });
+});
+
 it("fails closed when no test is gated to macOS", async () => {
   const directory = await fixtureRepository({
     [`${DIRECTORY}/ungated.test.ts`]: FIXTURES["ungated.test.ts"],

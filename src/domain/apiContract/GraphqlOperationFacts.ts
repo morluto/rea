@@ -1,24 +1,23 @@
+import { prefixedCanonicalId } from "../canonicalDigest.js";
 import {
   Kind,
   TypeInfo,
   isExecutableDefinitionNode,
   type DocumentNode,
+  type ExecutableDefinitionNode,
   type GraphQLSchema,
   type FieldNode,
   type FragmentSpreadNode,
   type SelectionSetNode,
 } from "graphql";
+import { appendToMapList } from "../appendToMapList.js";
 import type {
   GraphqlDefinition,
   GraphqlReference,
   GraphqlSpread,
 } from "./graphqlContract.js";
 import type { GraphqlSourceDocument } from "./GraphqlDocuments.js";
-import {
-  GraphqlInventory,
-  graphqlIdentity,
-  graphqlSource,
-} from "./GraphqlInventory.js";
+import { GraphqlInventory, graphqlSource } from "./GraphqlInventory.js";
 
 interface DefinitionContext {
   readonly progress: { examined: number };
@@ -59,7 +58,7 @@ const reference = (
             ? "parent-type-unavailable"
             : "unknown-field";
   return {
-    reference_id: graphqlIdentity("graphql_reference", source),
+    reference_id: prefixedCanonicalId("graphql_reference", source),
     definition_id: definitionId,
     parent_reference_id: parentId,
     field_name: node.name.value,
@@ -81,7 +80,7 @@ const spread = (
   const candidates = fragments.get(node.name.value) ?? [];
   const source = graphqlSource(input.artifact, "operations", node);
   const row: GraphqlSpread = {
-    spread_id: graphqlIdentity("graphql_spread", source),
+    spread_id: prefixedCanonicalId("graphql_spread", source),
     definition_id: definitionId,
     parent_reference_id: parentId,
     name: node.name.value,
@@ -96,8 +95,7 @@ const spread = (
           : "ambiguous",
     source,
   };
-  inventory.retain(row);
-  inventory.spreads.push(row);
+  inventory.retain(inventory.spreads, row);
 };
 
 /** Only output selections affect field binding; input values/directives remain outside this profile. */
@@ -115,8 +113,7 @@ function* collectSelections(
         let childParent = parentId;
         if (node.kind === Kind.FIELD) {
           const row = reference(node, parentId, context);
-          inventory.retain(row);
-          inventory.references.push(row);
+          inventory.retain(inventory.references, row);
           childParent = row.reference_id;
         } else if (node.kind === Kind.FRAGMENT_SPREAD) {
           spread(node, parentId, context);
@@ -146,7 +143,7 @@ export function* collectGraphqlOperationFacts(
 ): Generator<void> {
   inventory.operations = "partial";
   const fragments = new Map<string, GraphqlDefinition[]>();
-  const owners = new Map<number, GraphqlDefinition>();
+  const owners: [ExecutableDefinitionNode, string][] = [];
   for (const definition of document.definitions) {
     if (!isExecutableDefinitionNode(definition)) {
       inventory.diagnostic(
@@ -159,7 +156,7 @@ export function* collectGraphqlOperationFacts(
     }
     const source = graphqlSource(input.artifact, "operations", definition);
     const row: GraphqlDefinition = {
-      definition_id: graphqlIdentity("graphql_definition", source),
+      definition_id: prefixedCanonicalId("graphql_definition", source),
       kind:
         definition.kind === Kind.FRAGMENT_DEFINITION
           ? "fragment"
@@ -171,28 +168,18 @@ export function* collectGraphqlOperationFacts(
           : null,
       source,
     };
-    inventory.retain(row);
-    inventory.definitions.push(row);
-    owners.set(source.start_utf16, row);
-    if (row.kind === "fragment" && row.name !== null) {
-      const candidates = fragments.get(row.name) ?? [];
-      candidates.push(row);
-      fragments.set(row.name, candidates);
-    }
+    inventory.retain(inventory.definitions, row);
+    owners.push([definition, row.definition_id]);
+    if (row.kind === "fragment" && row.name !== null)
+      appendToMapList(fragments, row.name, row);
     yield;
   }
   const progress = { examined: 0 };
-  for (const definition of document.definitions) {
-    if (!isExecutableDefinitionNode(definition)) continue;
-    const owner =
-      definition.loc === undefined
-        ? undefined
-        : owners.get(definition.loc.start);
-    if (owner === undefined) continue;
+  for (const [definition, definitionId] of owners) {
     const info = model === undefined ? undefined : new TypeInfo(model);
     const context = {
       progress,
-      definitionId: owner.definition_id,
+      definitionId,
       input,
       inventory,
       info,

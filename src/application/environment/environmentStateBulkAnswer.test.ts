@@ -8,6 +8,7 @@ import {
   BOTH_BOOKS_RENAMED_ROWS,
   FIRST_BOOK,
   SECOND_BOOK,
+  numberedUuid as uuid,
   renamedBook,
   type Book,
 } from "../../../tests/fixtures/environmentStateWrites.js";
@@ -376,9 +377,6 @@ describe("served bulk writes whose recordings answered every entity", () => {
     );
   });
 });
-
-const uuid = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 /** A book holding child rows, which an update gives fresh ids. */
 const withRows = (id: number, name: string, row: number) => ({

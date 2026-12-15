@@ -28,7 +28,10 @@ in another `http://maven.apache.org/POM/` model namespace is
 `unsupported_target`, and so is a project in a Maven POM namespace whose
 `modelVersion` names another model. A legacy unqualified project that declares
 another `modelVersion` is read with the 4.0.0 model rules. REA reads structural
-declarations in the project's namespace. A Gradle metadata object starts with
+declarations in the project's namespace. A POM is read as UTF-8, as UTF-16
+with a byte order mark, or as ISO-8859-1 when its XML declaration says so; a
+POM that declares another encoding is `unsupported_target`. A Gradle metadata
+object starts with
 `formatVersion`.
 Version `1.1` can omit `component` and `variants`. For other revisions, REA
 also requires a `component` object or `variants` array as format evidence.
@@ -88,11 +91,32 @@ spelling and identify their dependency and constraint rows. Duplicate names
 fail as malformed metadata (see below). Variant dependencies are `origin`
 `variant-dependencies`; `dependencyConstraints` are `origin`
 `variant-constraints`. Rich versions keep `requires`, `prefers`, `strictly`,
-and `rejects`. A variant whose category is `platform` or `enforced-platform`
+and `rejects`. When present, Gradle group and module coordinates and the
+version in `component` or `available-at` must be strings. Other JSON types,
+including explicit `null`, are malformed. Omitted coordinates remain `null`.
+
+When a dependency selects a specific artifact, Gradle records the selection
+in `thirdPartyCompatibility.artifactSelector`. REA copies the selector's
+`classifier` and `type` to the dependency row as written, corresponding to
+`<classifier>` and `<type>` in a POM. The selector must be an object. The
+`classifier` and `type` must be strings when present.
+
+The same string requirement applies to `createdBy.gradle.version`,
+`available-at.url`, `org.gradle.category` and `org.gradle.usage`. Other
+variant attributes are not interpreted.
+A variant whose category is `platform` or `enforced-platform`
 marks its constraints `platform: true`. `available-at` is not fetched. URL
 userinfo credentials in `available_at.url` are removed and
 `url_credentials_redacted` is `true`; when the credential span cannot be
 located, `url` is `null`.
+
+A Gradle publication can declare the same component coordinates in several
+`.module` files. For example, a platform-specific file can point back to the
+root publication through `component.url`. REA records that spelling in
+`gradle.component_metadata.url` and applies the same transport credential
+redaction as for variant links. It reads only the selected file.
+`component_metadata: null` means the component object omitted its URL.
+An absent field means the location was unreported, including in older Evidence.
 
 For unfamiliar Gradle format versions with a recognizable metadata structure,
 REA interprets familiar fields using the 1.1 rules and reports the limitation.
@@ -119,7 +143,8 @@ each counted before its report records are built: `xml_nodes` (1,048,576 XML
 nodes: elements, attributes, text, CDATA, comments and processing
 instructions), `dependency_rows` (65,536 dependency and constraint rows),
 `variants` (4,096 Gradle variants), `exclusions` (65,536 dependency exclusions
-summed over every row), `unresolved_records` (65,536 property-reference and
+summed over every row), `rejected_versions` (65,536 Gradle version rejection
+entries across dependencies and constraints), `unresolved_records` (65,536 property-reference and
 coordinate-gap records) and `repeated_variant_name_chars` (4,194,304 UTF-16
 code units of variant names repeated across dependency and constraint rows).
 A refusal reports the field, its effective value and range in `details.limit`;

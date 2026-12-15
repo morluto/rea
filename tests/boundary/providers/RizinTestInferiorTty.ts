@@ -62,7 +62,7 @@ export const stopFakeNoInferior = async (
   stopOwnedDebuggerProcess(
     {
       ...session,
-      inferiorStateUnknown: () => false,
+      verifiedInferior: () => "none_observed" as const,
       detachInferior: async () => ({ status: "no-inferior" }),
     },
     debuggerName,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import {
   isJSONRPCResultResponse,
@@ -18,6 +18,7 @@ import { createToolResultDelivery } from "./toolResult.js";
 import { paginateToolsList } from "./toolListPagination.js";
 import { createMcpSchemaValidation } from "../../tests/fixtures/mcpSchemaValidation.js";
 import { canonicalJson } from "../domain/comparisonSemantics.js";
+import * as canonicalDigest from "../domain/canonicalDigest.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
 /**
@@ -128,12 +129,12 @@ const connect = async (server: EvidenceMcpServer) => {
   }
 };
 
+const createPagedCatalogServer = () =>
+  createCatalogServer(80, pageBudget(PAGING_TEST_PAGE_BUDGET_BYTES));
+
 describe("tools/list pagination", () => {
   it("pages an oversized catalog into sub-limit events and returns the whole catalog", async () => {
-    const { server } = createCatalogServer(
-      80,
-      pageBudget(PAGING_TEST_PAGE_BUDGET_BYTES),
-    );
+    const { server } = createPagedCatalogServer();
     const { client, replies, close } = await connect(server);
     try {
       const listed = await client.listTools();
@@ -163,22 +164,25 @@ describe("tools/list pagination", () => {
   it("returns a small catalog in one response without a cursor", async () => {
     const { server } = createCatalogServer(3);
     const { client, replies, close } = await connect(server);
+    const digest = vi.spyOn(canonicalDigest, "digestCanonicalValue");
     try {
       const listed = await client.listTools();
       expect(listed.tools).toHaveLength(3);
       const pages = replies.filter(isToolsListReply);
       expect(pages).toHaveLength(1);
       expect(pages[0]?.result.nextCursor).toBeUndefined();
+      expect(
+        digest.mock.calls.filter(([, context]) => context === "tools/list")
+          .length,
+      ).toBe(0);
     } finally {
+      digest.mockRestore();
       await close();
     }
   });
 
   it("rejects an unknown cursor", async () => {
-    const { server } = createCatalogServer(
-      80,
-      pageBudget(PAGING_TEST_PAGE_BUDGET_BYTES),
-    );
+    const { server } = createPagedCatalogServer();
     const { client, close } = await connect(server);
     try {
       await expect(
@@ -192,10 +196,7 @@ describe("tools/list pagination", () => {
   });
 
   it("rejects a stale cursor after the catalog changes", async () => {
-    const { server, registered } = createCatalogServer(
-      80,
-      pageBudget(PAGING_TEST_PAGE_BUDGET_BYTES),
-    );
+    const { server, registered } = createPagedCatalogServer();
     const { client, replies, close } = await connect(server);
     try {
       await client.listTools();
@@ -216,15 +217,8 @@ describe("tools/list pagination", () => {
   });
 
   it("fails a single oversized tool with the page-budget setting", async () => {
-    const server = new EvidenceMcpServer(
-      { name: "tools-list-pagination-test", version: "1" },
-      { capabilities: {} },
-      undefined,
-      createToolResultDelivery(10 * 1024 * 1024),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
+    const { server } = createCatalogServer(
+      0,
       pageBudget(OVERSIZED_TEST_PAGE_BUDGET_BYTES),
     );
     server.registerTool(

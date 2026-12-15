@@ -16,6 +16,8 @@ import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
   MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS,
+  DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+  MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_HOPPER_STARTUP_TIMEOUT_MS,
@@ -85,7 +87,7 @@ import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
   MAXIMUM_ARTIFACT_READER_COUNT,
 } from "./artifactReaderLimits.js";
-import { AGENT_BUDGET_OPERATIONS } from "./agentBudgetOperations.js";
+import { AGENT_BUDGET_OPERATIONS } from "./analysisView/retainedViewOperations.js";
 interface SettingDefinition {
   readonly environment?: string;
   readonly defaultValue: number | null;
@@ -98,6 +100,8 @@ interface SettingDefinition {
   readonly relatedProviders?: readonly string[];
   readonly operations: readonly string[];
   readonly parameter?: string;
+  /** Operation-specific guidance that accompanies an adjustable budget refusal. */
+  readonly budgetRecoveryContext?: string;
 }
 const timer = {
   minimum: 1,
@@ -105,6 +109,22 @@ const timer = {
   unit: "ms",
   appliesAt: "next_operation",
 } as const;
+
+const asarRelatedProviders = [
+  "rea-javascript-application",
+  "rea-cdp-electron",
+  "rea-v8-inspector",
+] as const;
+
+const asarOperations = [
+  "open_binary",
+  "inspect_artifact",
+  "inventory_artifact",
+  "extract_artifact",
+  "analyze_javascript_application",
+  "inspect_electron_page",
+  "observe_javascript_runtime",
+] as const;
 
 /** Operations that invoke Ghidra's decompiler directly or through a workflow. */
 const ghidraDecompileOperations = [
@@ -180,6 +200,7 @@ const hopperAndGhidraBridgeOperations = [
   "binary_overview",
   "inspect_native_load_image",
   "search_bytes",
+  "search_instructions",
   "annotate_native_function",
   "define_native_data_types",
   "inspect_native_data_type",
@@ -209,7 +230,22 @@ export const ANALYSIS_SETTINGS = {
     unit: "count",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    operations: ["inspect_artifact", "inventory_artifact", "extract_artifact"],
+    relatedProviders: [
+      "flutter",
+      "rea-playwright-trace",
+      "web-network-capture",
+      "jadx",
+    ],
+    operations: [
+      "inspect_artifact",
+      "inventory_artifact",
+      "extract_artifact",
+      "identify_flutter_build",
+      "inspect_dart_aot",
+      "inspect_playwright_trace",
+      "inspect_web_network_capture",
+      "inspect_android_jni_bindings",
+    ],
   },
   "asar.max_listing_bytes": {
     updateMode: "runtime",
@@ -220,20 +256,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.value_flow_max_operations": {
     updateMode: "runtime",
@@ -280,6 +304,17 @@ export const ANALYSIS_SETTINGS = {
       "trace_native_values",
     ],
   },
+  "ghidra.instruction_search_max_instructions": {
+    updateMode: "runtime",
+    environment: "REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS",
+    defaultValue: DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+    minimum: 1,
+    maximum: MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "ghidra",
+    operations: ["search_instructions"],
+  },
   "asar.max_header_bytes": {
     updateMode: "runtime",
     environment: "REA_ASAR_MAX_HEADER_BYTES",
@@ -289,20 +324,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.startup_timeout_ms": {
     updateMode: "runtime",
@@ -513,6 +536,8 @@ export const ANALYSIS_SETTINGS = {
     appliesAt: "next_operation",
     provider: "rea-function-comparison",
     operations: ["match_native_functions"],
+    budgetRecoveryContext:
+      "This allowance bounds retained representation. Splitting inventories changes global name and body uniqueness and can change the match results.",
   },
   "bridge.max_request_bytes": {
     updateMode: "runtime",
@@ -544,6 +569,8 @@ export const ANALYSIS_SETTINGS = {
     provider: "hopper",
     relatedProviders: ["ghidra"],
     operations: hopperAndGhidraBridgeOperations,
+    budgetRecoveryContext:
+      "Request a smaller page or narrower selection. The oversized reply ended the bridge connection. Start a new provider session before retrying.",
   },
   "debugger.command_deadline_ms": {
     updateMode: "runtime",
@@ -720,6 +747,7 @@ export const ANALYSIS_SETTINGS = {
     relatedProviders: [
       "gpu-code-objects",
       "rea-dwarf-units",
+      "rea-native-toolchain",
       "rea-elf-notes",
       "rea-binary-hardening",
       "rea-elf-unwind-ranges",
@@ -737,6 +765,7 @@ export const ANALYSIS_SETTINGS = {
       "extract_artifact",
       "inspect_gpu_code_objects",
       "inspect_dwarf_units",
+      "identify_native_toolchain",
       "inspect_elf_notes",
       "inspect_binary_hardening",
       "inspect_elf_unwind_ranges",

@@ -12,6 +12,7 @@ import {
 } from "../domain/uimageFormat.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 
 const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
@@ -186,8 +187,7 @@ it("inventories a kernel image with its stored payload", async () => {
   });
   const reader = new UImageArtifactReader(path);
   try {
-    const entries = [];
-    for await (const item of reader.entries()) entries.push(item);
+    const entries = await collectEntries(reader);
     expect(entries).toHaveLength(1);
     expect((await buffer(await reader.open(entries[0]!))).equals(payload)).toBe(
       true,
@@ -225,7 +225,7 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
     "uimage-multi",
     buildUImage({
       type: 4,
-      name: "multi",
+      name: "multi-test",
       payload: buildMultiPayload([partA, partB]),
     }),
   );
@@ -234,13 +234,13 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
   const root = snapshot.occurrences.find((row) => row.logical_path === ".");
   expect(root?.format_metadata).toMatchObject({
     type_name: "multi",
+    name: "multi-test",
     sub_image_count: 2,
   });
   expect(snapshot.limitations.join(" ")).toContain("size table");
   const reader = new UImageArtifactReader(multi);
   try {
-    const entries = [];
-    for await (const item of reader.entries()) entries.push(item);
+    const entries = await collectEntries(reader);
     expect(entries.map((item) => item.path).sort()).toEqual([
       "image-0.bin",
       "image-1.bin",
@@ -278,8 +278,7 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
   ).toMatchObject({ compression_name: "gzip" });
   const gzipReader = new UImageArtifactReader(gzip);
   try {
-    const entries = [];
-    for await (const item of gzipReader.entries()) entries.push(item);
+    const entries = await collectEntries(gzipReader);
     expect(
       (await buffer(await gzipReader.open(entries[0]!))).equals(gzipPayload),
     ).toBe(true);
@@ -306,8 +305,7 @@ it("splits a script image's size table like a multi image", async () => {
   expect(snapshot.limitations.join(" ")).toContain("size table");
   const reader = new UImageArtifactReader(path);
   try {
-    const entries = [];
-    for await (const item of reader.entries()) entries.push(item);
+    const entries = await collectEntries(reader);
     const byPath = new Map(entries.map((item) => [item.path, item]));
     expect([...byPath.keys()].sort()).toEqual(["image-0.bin", "payload.bin"]);
     expect(
@@ -335,7 +333,9 @@ it("fails closed on corrupt header CRC, truncation, and default-policy data CRC 
     [
       "truncated payload",
       buildUImage({ payload: Buffer.from("twelve-bytes") }).subarray(0, 70),
-      /truncated/u,
+      // The sentence names the reason the reader established: a payload that runs
+      // past the file is short, not structurally wrong.
+      /^uImage is truncated:/u,
     ],
   ];
   for (const [label, bytes, pattern] of formatCases) {

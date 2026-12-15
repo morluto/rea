@@ -141,3 +141,29 @@ it.each([
     await expect(result).resolves.toBe(expected);
   },
 );
+
+it("rejects caller cancellation even when another listener stops propagation", async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const reason = new Error("operator stopped the armed window");
+  controller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const window = new CdpExecutionWindow(
+    selectedSession({ signal: controller.signal }),
+  );
+  try {
+    const settled = vi.fn();
+    void window.start(100).then(settled, settled);
+    controller.abort(reason);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ cause: reason }),
+    );
+    expect(window.active).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    window.dispose();
+    vi.useRealTimers();
+  }
+});

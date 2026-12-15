@@ -92,7 +92,7 @@ export const listAdbPackagesOperation = async ({
   );
   if (!ran.ok) return ran;
   const { packages, unparsedLines } = parsePackageListOutput(ran.value.stdout);
-  const page = pageListingItems(packages, "packages", request.input);
+  const page = pageListingItems(packages, request.input);
   return ok(
     parsedListingExecution(
       {
@@ -100,14 +100,13 @@ export const listAdbPackagesOperation = async ({
         serial: request.input.serial,
         scope: request.input.scope,
         packages: page.items,
+        page: page.page,
       },
       unparsedLines,
       provider,
       [
         "base_apk_device_path is a device filesystem path, not a host-local path",
-        ...page.limitations,
       ],
-      page.truncated,
     ),
   );
 };
@@ -243,7 +242,7 @@ export const listAdbProcessesOperation = async ({
   const { columns, processes, unparsedLines } = parseProcessListOutput(
     ran.value.stdout,
   );
-  const page = pageListingItems(processes, "processes", request.input);
+  const page = pageListingItems(processes, request.input);
   return ok(
     parsedListingExecution(
       {
@@ -251,11 +250,10 @@ export const listAdbProcessesOperation = async ({
         serial: request.input.serial,
         columns,
         processes: page.items,
+        page: page.page,
       },
       unparsedLines,
       provider,
-      page.limitations,
-      page.truncated,
     ),
   );
 };
@@ -292,7 +290,7 @@ export const listAdbDirectoryOperation = async ({
   );
   if (!ran.ok) return ran;
   const { entries, unparsedLines } = parseAdbDirectoryListing(ran.value.stdout);
-  const page = pageListingItems(entries, "directory entries", request.input);
+  const page = pageListingItems(entries, request.input);
   return ok(
     parsedListingExecution(
       {
@@ -300,14 +298,13 @@ export const listAdbDirectoryOperation = async ({
         serial: request.input.serial,
         device_path: request.input.device_path,
         entries: page.items,
+        page: page.page,
       },
       unparsedLines,
       provider,
       [
         "Entry kinds derive from stat permission mode; directory contents and link targets may change during capture",
-        ...page.limitations,
       ],
-      page.truncated,
     ),
   );
 };
@@ -326,14 +323,17 @@ export const listAdbFeaturesOperation = async ({
   });
   if (!ran.ok) return ran;
   const { features, unparsedLines } = parseFeatureListOutput(ran.value.stdout);
-  const page = pageListingItems(features, "features", request.input);
+  const page = pageListingItems(features, request.input);
   return ok(
     parsedListingExecution(
-      { client, serial: request.input.serial, features: page.items },
+      {
+        client,
+        serial: request.input.serial,
+        features: page.items,
+        page: page.page,
+      },
       unparsedLines,
       provider,
-      page.limitations,
-      page.truncated,
     ),
   );
 };
@@ -352,14 +352,17 @@ export const listAdbServicesOperation = async ({
   });
   if (!ran.ok) return ran;
   const { services, unparsedLines } = parseServiceListOutput(ran.value.stdout);
-  const page = pageListingItems(services, "services", request.input);
+  const page = pageListingItems(services, request.input);
   return ok(
     parsedListingExecution(
-      { client, serial: request.input.serial, services: page.items },
+      {
+        client,
+        serial: request.input.serial,
+        services: page.items,
+        page: page.page,
+      },
       unparsedLines,
       provider,
-      page.limitations,
-      page.truncated,
     ),
   );
 };

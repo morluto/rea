@@ -71,10 +71,12 @@ const nativeFixture = () => {
     message: undefined as FridaMessage | undefined,
   };
   let detached = false;
-  let onDetached: (() => void) | undefined;
-  const markDetached = () => {
+  let onDetached:
+    | ((reason: unknown, crash: { readonly summary?: unknown } | null) => void)
+    | undefined;
+  const markDetached = (reason: unknown = "process-terminated") => {
     detached = true;
-    onDetached?.();
+    onDetached?.(reason, null);
   };
   const nativeSession: Session = {
     pid: 512,
@@ -94,7 +96,7 @@ const nativeFixture = () => {
         controls.detachFailures -= 1;
         throw new Error("transient detach failure");
       }
-      markDetached();
+      markDetached("application-requested");
     },
     async createScript(source) {
       created.push(source);
@@ -384,13 +386,17 @@ it("retains detached state and resume evidence when remote cleanup needs retry",
     name: "frida_session_status",
     arguments: { session_id: id },
   });
+  // REA's own detach is the one Frida reported, so status names that reason.
   expect(
     fridaSessionStatusSchema.parse(
       toolContract("frida_session_status").outputSchema.parse(
         result.structuredContent,
       ).normalized_result,
-    ).state,
-  ).toBe("detached");
+    ),
+  ).toMatchObject({
+    state: "detached",
+    detachment: { reason: "application-requested" },
+  });
   expect(fixture.manager.status(id)?.targetResumeObserved).toBe(true);
   expect(fixture.controls.detachCalls).toBe(1);
   expect(fixture.controls.resumes).toBe(1);

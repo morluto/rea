@@ -5,7 +5,11 @@ import { ArtifactOperationError } from "../../src/domain/artifactOperationError.
 import { ConfigurationError } from "../../src/domain/configurationErrors.js";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 
-import { isCliOperationFailure, logCliCommand } from "../../src/cliLogging.js";
+import {
+  logProjected,
+  isCliOperationFailure,
+  logCliCommand,
+} from "../../src/cliLogging.js";
 import { silentLogger } from "../../src/logger.js";
 import { runSetup } from "../../src/application/Setup.js";
 import {
@@ -45,9 +49,9 @@ it("logs error-looking source data as a successful command result", async () => 
       write: (line) => records.push(JSON.parse(line) as unknown),
     },
   );
-  expect(await logCliCommand(logger, "fixture", async () => value)).toEqual(
-    value,
-  );
+  expect(
+    (await logCliCommand(logger, "fixture", async () => value)).value,
+  ).toEqual(value);
   expect(process.exitCode).toBeUndefined();
   expect(records).toEqual([
     expect.objectContaining({
@@ -57,6 +61,27 @@ it("logs error-looking source data as a successful command result", async () => 
       msg: "CLI command completed",
     }),
   ]);
+});
+
+it("keeps independent verdicts when commands share an object", async () => {
+  const report = { healthy: false };
+  const failed = await logCliCommand(
+    silentLogger,
+    "doctor",
+    async () => report,
+    () => "completedReport",
+  );
+  expect(process.exitCode).toBe(1);
+  process.exitCode = 0;
+  const success = await logCliCommand(
+    silentLogger,
+    "fixture",
+    async () => report,
+  );
+  expect(process.exitCode).toBe(0);
+  expect(success.failure).toBeUndefined();
+  expect(failed.failure?.kind).toBe("completedReport");
+  expect(failed.failurePayload).toBe(success.value);
 });
 
 it("does not classify nested Evidence as command failure", () => {
@@ -82,6 +107,7 @@ describe("CLI command outcome classification", () => {
         ),
       installVersion: () => Promise.resolve(err("not called")),
       installedVersion: () => Promise.resolve(err("not called")),
+      optionalProviderReadiness: () => Promise.resolve([]),
       planMaintenance: () =>
         Promise.resolve({ status: "current", plannedActions: [] }),
     };
@@ -93,7 +119,7 @@ describe("CLI command outcome classification", () => {
       async () => result,
       isUpdateFailure,
     );
-    expect(output).toBe(result);
+    expect(output.value).toBe(result);
     expect(process.exitCode).toBe(1);
   });
 
@@ -121,7 +147,7 @@ describe("CLI command outcome classification", () => {
         async () => setup,
         isSetupFailure,
       );
-      expect(output).toBe(setup);
+      expect(output.value).toBe(setup);
       expect(process.exitCode).toBe(1);
     },
   );
@@ -162,7 +188,7 @@ describe("CLI thrown analysis failures", () => {
         },
       );
     });
-    expect(projected).toMatchObject({
+    expect(projected.value).toMatchObject({
       code: "artifact_integrity_mismatch",
       category: "integrity_mismatch",
       details: {
@@ -195,7 +221,7 @@ describe("CLI successful setup outcomes", () => {
         async () => result,
         isSetupFailure,
       );
-      expect(output).toBe(result);
+      expect(output.value).toBe(result);
       expect(process.exitCode).toBeUndefined();
       expect(host.hopperInstalls).toBe(0);
       expect(host.configurations).toBe(0);
@@ -218,11 +244,10 @@ describe("CLI structured failure output", () => {
       ),
     };
 
-    await expect(
-      logCliCommand(silentLogger, "inspect-artifact", () =>
-        Promise.resolve(output),
-      ),
-    ).resolves.toBe(output);
+    const outcome = await logProjected(silentLogger, "inspect-artifact", () =>
+      Promise.resolve(output),
+    );
+    expect(outcome.value).toBe(output);
     expect(process.exitCode).toBe(1);
   });
 });

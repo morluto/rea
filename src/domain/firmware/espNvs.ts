@@ -89,17 +89,13 @@ export const inspectEspNvsInputSchema = espNvsProviderInputSchema.extend({
     .max(MAX_ESP_NVS_INLINE_ENTRIES)
     .optional()
     .describe(
-      "Optional inline cap on decoded NVS key-value entries returned in normalized_result.entries; omitted entries remain in the retained complete Evidence.",
+      "Maximum decoded NVS entries returned inline. Summary detail has no inline entry rows. The summary count and retained Evidence cover all decoded entries.",
     ),
 });
-
-export type InspectEspNvsInput = z.output<typeof inspectEspNvsInputSchema>;
 
 export const inspectEspNvsRequestSchema = inspectEspNvsInputSchema.extend({
   detail: z.enum(["complete", "summary"]).optional(),
 });
-
-export type InspectEspNvsRequest = z.output<typeof inspectEspNvsRequestSchema>;
 
 /**
  * ESP-IDF `Page::PageState`: UNINITIALIZED (0xffffffff) is reported as

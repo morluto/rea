@@ -10,8 +10,7 @@ import {
   searchGuidanceInputSchema,
 } from "../contracts/guidanceContracts.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { logCliCommand } from "../cliLogging.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { cliOutcomeFromResult, logProjected } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
@@ -94,7 +93,7 @@ export const registerGuidanceCommands = (
           }
         }),
       run: ({ options }) =>
-        logCliCommand(logger, CLI_COMMANDS.guidance, async () => {
+        logProjected(logger, CLI_COMMANDS.guidance, async () => {
           const resources = (retainedResources ??= new ArtifactResourceScope());
           const result =
             options.action === "search"
@@ -118,7 +117,7 @@ export const registerGuidanceCommands = (
                   },
                   resources,
                 );
-          return result.ok ? result.value : projectAnalysisError(result.error);
+          return cliOutcomeFromResult(result);
         }),
     },
     {

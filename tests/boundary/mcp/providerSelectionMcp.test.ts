@@ -39,7 +39,11 @@ import { err, ok } from "../../../src/domain/result.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
-import { existingProjectCapabilities } from "../../../src/ghidra/GhidraProviderCapabilities.js";
+import {
+  existingProjectCapabilities,
+  windowsP0Capabilities,
+} from "../../../src/ghidra/GhidraProviderCapabilities.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { BINARY_SESSION_SUMMARY_OMITTED_FIELDS } from "../../../src/contracts/sessionStatusContract.js";
@@ -1549,6 +1553,83 @@ it("preserves a selected Ghidra project's read-only guidance when an edit is req
   expect(starts).toEqual([]);
 });
 
+it("points unavailable tools to recorded candidate reasons for an unbound target", async () => {
+  const target = await createStubHopperProject("rea-unbound-recovery-");
+  const starts: string[] = [];
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([
+      {
+        ...candidate("alpha", starts),
+        inspectTargetSupport: () => ({
+          status: "unsupported",
+          code: "target_format_unsupported",
+          reason: "The fixture provider cannot open this format.",
+          diagnostics: {},
+        }),
+      },
+    ]),
+  );
+  const server = createServer(
+    { kind: "session", session },
+    { logger: silentLogger },
+  );
+  const mcp = new Client(
+    { name: "unbound-recovery", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  resources.push(mcp, server, { close: () => session.close() });
+  await server.connect(serverTransport);
+  await mcp.connect(clientTransport);
+  expect(
+    (await mcp.callTool({ name: "open_binary", arguments: { path: target } }))
+      .isError,
+  ).not.toBe(true);
+
+  const candidateRecovery = expect.stringMatching(
+    /analysis_provider_candidates.*refresh_candidates/,
+  );
+  for (const detail of ["summary", "complete"] as const) {
+    const { parsed } = await sessionStatusOf(mcp, { detail });
+    expect(parsed).toMatchObject({
+      analysis_provider_binding: null,
+      analysis_provider_candidates_observed: "target_selection",
+      analysis_provider_candidates: [
+        {
+          availability: { status: "available" },
+          target_support: {
+            status: "unsupported",
+            code: "target_format_unsupported",
+            reason: "The fixture provider cannot open this format.",
+          },
+        },
+      ],
+    });
+    for (const tool of ["address_name", "get_call_graph"]) {
+      expect(
+        parsed.tool_availability.groups.find((group) =>
+          group.names.includes(tool),
+        ),
+      ).toMatchObject({
+        available: false,
+        reason: "provider_missing",
+        remediation: candidateRecovery,
+      });
+    }
+    const graph = parsed.tool_availability.groups.find((group) =>
+      group.names.includes("get_call_graph"),
+    );
+    for (const name of ["forward", "backward"]) {
+      expect(graph?.modes?.find((mode) => mode.name === name)).toMatchObject({
+        available: false,
+        remediation: candidateRecovery,
+      });
+    }
+  }
+  expect(starts).toEqual([]);
+});
+
 it("labels unbound provider observations as selection-time after a repair", async () => {
   const target = await createStubHopperProject("rea-candidate-observation-");
   let available = false;
@@ -1706,7 +1787,10 @@ it("preserves the bound client when a candidate refresh is cancelled during fina
     );
     await candidateRefresh.reached(refreshing, "candidate refresh");
     controller.abort();
-    await expect(refreshing).rejects.toThrow();
+    await expect(refreshing).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     candidateRefresh.release();
     await done;
     hold = false;
@@ -2171,3 +2255,64 @@ it.each(["ready", "cancelled", "physical"] as const)(
     }
   },
 );
+
+it("preserves Windows P0 edit recovery through MCP while keeping reads available", async () => {
+  const target = await createStubHopperProject("rea-windows-edit-refusal-");
+  const starts: string[] = [];
+  const base = candidate("ghidra", starts);
+  const capabilities = windowsP0Capabilities({ available: true });
+  const annotation = capabilities.find(
+    (entry) => entry.operation === "annotate_native_function",
+  );
+  if (annotation === undefined || annotation.available)
+    throw new Error("Expected Windows P0 annotation refusal");
+  expect(annotation.remediation).toContain(
+    "No configuration flag enables database edits",
+  );
+  expect(annotation.remediation).toContain("WSL2/Linux");
+  const provider = {
+    ...base,
+    capabilities: () =>
+      capabilities.map((entry) => ({ ...entry, provider: base.identity() })),
+  };
+  const session = composeBinarySession(
+    new AnalysisProviderRegistry([provider]),
+  );
+  const { client } = await createApplicationMcpHarness({ session });
+  expect(
+    (
+      await client.callTool({
+        name: "open_binary",
+        arguments: { path: target },
+      })
+    ).isError,
+  ).not.toBe(true);
+  const refused = await client.callTool({
+    name: "annotate_native_function",
+    arguments: { procedure: "fixture", comment: "must not be applied" },
+  });
+  expect(refused.isError).toBe(true);
+  expect(parseMcpToolError(refused)).toMatchObject({
+    error: {
+      code: "capability_unavailable",
+      details: {
+        reason: "Windows Ghidra P0 does not admit database mutation.",
+      },
+      remediation: { action: annotation.remediation },
+    },
+  });
+  const status = await sessionStatusOf(client, { detail: "complete" });
+  expect(
+    status.parsed.tool_availability.groups.find((group) =>
+      group.names.includes("annotate_native_function"),
+    ),
+  ).toMatchObject({
+    available: false,
+    remediation: annotation.remediation,
+  });
+  expect(starts).toEqual([]);
+  expect(
+    (await session.execute("address_name", { address: "0x1000" })).ok,
+  ).toBe(true);
+  expect(starts).toEqual(["ghidra"]);
+});

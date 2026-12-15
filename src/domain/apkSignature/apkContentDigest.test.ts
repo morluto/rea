@@ -3,27 +3,16 @@ import {
   u32,
   u64,
 } from "../../../tests/fixtures/apkSignature/integers.js";
-import { createHash } from "node:crypto";
+import { nodeSha2Hash } from "../../kernel/nodeSha2Hash.js";
 
 import { describe, expect, it } from "vitest";
 
 import {
   computeApkContentDigest,
   computeApkContentDigestStreaming,
-  type HashFactory,
 } from "./apkContentDigest.js";
 import { parseZipTailFromReader } from "./apkSigningBlock.js";
 import { bufferByteSource } from "../byteSource.js";
-
-const nodeHash: HashFactory = (algorithm) => {
-  const hash = createHash(algorithm);
-  return {
-    update: (data) => {
-      hash.update(data);
-    },
-    digest: () => new Uint8Array(hash.digest()),
-  };
-};
 
 const eocd = (cdSize: number, cdOffset: number): number[] => [
   ...u32(0x06054b50),
@@ -85,7 +74,7 @@ const digestOf = async (
   return computeApkContentDigest(
     bytes,
     { tail: tail.value.tail, blockStart, algorithm },
-    nodeHash,
+    nodeSha2Hash,
   );
 };
 
@@ -144,7 +133,7 @@ describe("computeApkContentDigest", () => {
       computeApkContentDigest(
         bytes,
         { tail: gapped, blockStart: ENTRIES.length, algorithm: "sha256" },
-        nodeHash,
+        nodeSha2Hash,
       ),
     ).toBeNull();
   });
@@ -164,7 +153,7 @@ describe("computeApkContentDigest", () => {
           },
         },
         { tail: tail.value.tail, blockStart: ENTRIES.length, algorithm },
-        nodeHash,
+        nodeSha2Hash,
       );
       expect(streamed).toEqual(
         await digestOf(bytes, ENTRIES.length, algorithm),

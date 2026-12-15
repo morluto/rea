@@ -5,7 +5,7 @@ import { z } from "zod";
 import {
   artifactFileCleanupError,
   ArtifactReaderFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
   artifactFileCancellationError,
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
@@ -213,10 +213,11 @@ const webArtifactPrimaryError = (
         : cause.message,
       {
         cause,
-        ...(limit === undefined ? {} : { limit }),
-        ...(cause.reason === "limit" && context.limitRecovery !== undefined
-          ? { remediationAction: context.limitRecovery }
-          : {}),
+        ...(limit !== undefined
+          ? { limit }
+          : cause.reason === "limit" && context.limitRecovery !== undefined
+            ? { remediationAction: context.limitRecovery }
+            : {}),
         ...(cause.integrityCheck === undefined
           ? {}
           : { integrityCheck: cause.integrityCheck }),
@@ -279,12 +280,7 @@ const selectedFileError = (
   const selected = (message: string) =>
     new AnalysisInputError(
       context.operation,
-      {
-        cause,
-        ...(cause instanceof ArtifactReaderFailure
-          ? stableArtifactInputRecovery(cause)
-          : {}),
-      },
+      stableArtifactInputOptions(cause),
       [{ path: context.field, reason: "invalid_value", message }],
     );
   if (

@@ -10,10 +10,10 @@ import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { evidenceSchema } from "../../../src/domain/evidence.js";
 import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSession.js";
+import * as frames from "../../../src/rizin/RizinDebugFrames.js";
 import { rizinTestInferiorTty } from "./RizinTestInferiorTty.js";
 import {
   createRizinCoverageHarness,
-  abortOnCheck,
   createInjectedProcess,
 } from "./RizinDebugSessionCoverage.fixtures.js";
 
@@ -26,7 +26,12 @@ it.skipIf(process.platform === "win32")(
     const injected = createInjectedProcess();
     const { manager, started } = await startInjected(
       injected.spawnProcess,
-      { stopProcess: async () => ({ status: "stopped" }) },
+      {
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
+      },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "10" },
     );
     if (!started.ok) throw started.error;
@@ -77,7 +82,10 @@ it.skipIf(process.platform === "win32")(
     const { manager, started } = await startInjected(
       injected.spawnProcess,
       {
-        stopProcess: async () => ({ status: "stopped" }),
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "1000" },
     );
@@ -151,7 +159,10 @@ it.skipIf(process.platform === "win32")(
     const { manager, started } = await startInjected(
       injected.spawnProcess,
       {
-        stopProcess: async () => ({ status: "stopped" }),
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "100" },
     );
@@ -303,21 +314,32 @@ it.skipIf(process.platform === "win32")(
       },
     });
     const { manager, started } = await startInjected(injected.spawnProcess, {
-      stopProcess: async () => ({ status: "stopped" }),
+      stopProcess: async () => ({
+        status: "stopped",
+        inferior: { state: "none_observed" },
+      }),
     });
     if (!started.ok) throw started.error;
-    const signal = abortOnCheck(5, reason);
-    const registration = vi.spyOn(signal, "addEventListener");
-    const result = await manager.execute(
-      started.value.session_id,
-      "dr",
-      signal,
-    );
+    const controller = new AbortController();
+    const wait = frames.waitForCommandFrames;
+    const spy = vi.spyOn(frames, "waitForCommandFrames");
+    let captured: string | undefined;
+    spy.mockImplementationOnce(async (...args) => {
+      const result = await wait(...args);
+      if (result.ok) {
+        captured = result.value.output;
+        controller.abort(reason);
+      }
+      return result;
+    });
+    const result = await manager
+      .execute(started.value.session_id, "dr", controller.signal)
+      .finally(() => spy.mockRestore());
+    expect(captured).toBe("registers");
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(reason);
-    expect(registration).toHaveBeenCalledTimes(1);
     expect(result.error.capturedOutput?.stdout).toBe("registers");
     expect(result.error.partialObservation).toMatchObject({
       parameters: { session_id: started.value.session_id, command: "dr" },
@@ -333,23 +355,30 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const injected = createInjectedProcess();
     const { manager, started } = await startInjected(injected.spawnProcess, {
-      stopProcess: async () => ({ status: "stopped" }),
+      stopProcess: async () => ({
+        status: "stopped",
+        inferior: { state: "none_observed" },
+      }),
     });
     if (!started.ok) throw started.error;
     const reason = { stage: "frame waiter installation" };
-    const signal = abortOnCheck(5, reason);
-    const registration = vi.spyOn(signal, "addEventListener");
-    const result = await manager.execute(
-      started.value.session_id,
-      "wait",
-      signal,
-    );
+    const controller = new AbortController();
+    const wait = frames.waitForCommandFrames;
+    const spy = vi.spyOn(frames, "waitForCommandFrames");
+    let installed = false;
+    spy.mockImplementationOnce((...args) => {
+      const session = args[0];
+      const pending = wait(...args);
+      installed = session.frameWaiters.length === 1;
+      controller.abort(reason);
+      return pending;
+    });
+    const result = await manager
+      .execute(started.value.session_id, "wait", controller.signal)
+      .finally(() => spy.mockRestore());
+    expect(installed).toBe(true);
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(registration).toHaveBeenCalledTimes(2);
-    expect(registration).toHaveBeenCalledWith("abort", expect.any(Function), {
-      once: true,
-    });
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(reason);
     expect(result.error.capturedOutput?.stdout).toBe("");
@@ -376,7 +405,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
                 code: "stop-failed",
                 reason: "injected stop uncertainty",
               }
-            : { status: "stopped" },
+            : { status: "stopped", inferior: { state: "none_observed" } },
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "1000" },
     );
@@ -530,7 +559,7 @@ it
               code: "stop-failed",
               reason: "owned stop pending",
             }
-          : { status: "stopped" },
+          : { status: "stopped", inferior: { state: "none_observed" } },
     });
     if (!started.ok) throw started.error;
     const result = await manager.execute(
@@ -574,11 +603,15 @@ it.skipIf(process.platform === "win32")(
         // The injected stream has no OS process identity. Exercise protocol detach
         // here; real debugger process ownership is covered by process boundaries.
         stopProcess: async (session) => {
-          if (session.exited) return { status: "already_exited" };
+          if (session.exited)
+            return {
+              status: "already_exited",
+              inferior: { state: "none_observed" },
+            };
           try {
             await session.detachInferior?.();
             injected.control.exit();
-            return { status: "stopped" };
+            return { status: "stopped", inferior: { state: "none_observed" } };
           } catch (cause) {
             return {
               status: "incomplete",
@@ -707,7 +740,7 @@ it.skipIf(process.platform === "win32").each([
                 code: "stop-failed",
                 reason: "stop settlement pending",
               }
-            : { status: "stopped" };
+            : { status: "stopped", inferior: { state: "none_observed" } };
         },
       },
       {
@@ -775,7 +808,7 @@ it.skipIf(process.platform === "win32")(
           try {
             await session.detachInferior?.();
             injected.control.exit();
-            return { status: "stopped" };
+            return { status: "stopped", inferior: { state: "none_observed" } };
           } catch (cause) {
             return {
               status: "incomplete",
@@ -794,7 +827,7 @@ it.skipIf(process.platform === "win32")(
     expect(Buffer.byteLength(cleanupReadback, "utf8")).toBeGreaterThan(8);
     const closed = await manager.close(started.value.session_id);
     if (!closed.ok) throw closed.error;
-    expect(closed.value).toEqual({ target_state: "unknown" });
+    expect(closed.value).toEqual({ target_state: "none_observed" });
   },
 );
 
@@ -845,7 +878,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
                 code: "stop-failed",
                 reason: "stop settlement pending",
               }
-            : { status: "stopped" };
+            : { status: "stopped", inferior: { state: "none_observed" } };
         },
       },
     );

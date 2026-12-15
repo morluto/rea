@@ -21,6 +21,7 @@ import {
   evidenceFileTarget,
   evidenceSubjectDisplay,
   evidenceSubject,
+  type EvidenceSubjectInput,
 } from "./evidence.js";
 import {
   MAX_JSON_DEPTH,
@@ -43,6 +44,30 @@ const TARGET: BinaryTarget = {
 };
 const PROVIDER = { id: "fixture", name: "Fixture provider", version: "1" };
 const PROFILE = createAnalysisProfile(PROVIDER, { loader: "default" });
+const inspectEvidence = (target: EvidenceSubjectInput) =>
+  createEvidence(target, PROVIDER, {
+    operation: "inspect",
+    parameters: {},
+    result: null,
+  });
+/** Matches a ZodError whose only issue has this path and code. */
+const issueAt = (path: readonly (string | number)[], code: string) =>
+  expect.objectContaining({
+    issues: [expect.objectContaining({ path, code })],
+  });
+/** Matches a root union refusal with one branch failing only at this path and code. */
+const unionBranchAt = (path: readonly (string | number)[], code: string) =>
+  expect.objectContaining({
+    issues: [
+      expect.objectContaining({
+        path: [],
+        code: "invalid_union",
+        errors: expect.arrayContaining([
+          [expect.objectContaining({ path, code })],
+        ]),
+      }),
+    ],
+  });
 
 describe("subject target identity", () => {
   const raw = (entryPoint: string): BinaryTarget => ({
@@ -54,16 +79,10 @@ describe("subject target identity", () => {
     availableArchitectures: ["arm"],
     rawLoad: rawLoadAtEntry(entryPoint),
   });
-  const observe = (target: BinaryTarget) =>
-    createEvidence(target, PROVIDER, {
-      operation: "inspect",
-      parameters: {},
-      result: null,
-    });
 
   it("commits to the selection, so entry points of the same bytes are different subjects", () => {
-    const first = observe(raw("0x0"));
-    const second = observe(raw("0x100"));
+    const first = inspectEvidence(raw("0x0"));
+    const second = inspectEvidence(raw("0x100"));
     expect(evidenceFileTarget(first)).toEqual({
       kind: "file",
       sha256: "b".repeat(64),
@@ -76,7 +95,7 @@ describe("subject target identity", () => {
   });
 
   it("keeps the ID when only the display path changes", () => {
-    const original = observe(raw("0x0"));
+    const original = inspectEvidence(raw("0x0"));
     const rebound = rebindEvidenceToTargetPath(original, {
       ...raw("0x0"),
       path: "/elsewhere/firmware.bin",
@@ -99,7 +118,7 @@ describe("subject target identity", () => {
   });
 
   it("names the subject only by its identity and display facts", () => {
-    const record = observe(raw("0x0"));
+    const record = inspectEvidence(raw("0x0"));
     expect(Object.keys(record.subject ?? {}).sort()).toEqual([
       "identity",
       "local_path",
@@ -121,7 +140,7 @@ describe("subject target identity", () => {
   });
 
   it("refuses a subject identity that its format does not admit", () => {
-    const record = JSON.parse(JSON.stringify(observe(raw("0x0"))));
+    const record = JSON.parse(JSON.stringify(inspectEvidence(raw("0x0"))));
     const forged = (identity: Record<string, unknown>) => ({
       ...record,
       subject: {
@@ -178,24 +197,16 @@ it.each(RAW_ONLY_ARCHITECTURES)(
       format: "raw-binary" as const,
       architecture,
     };
-    expect(
-      createEvidence(selected, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }).subject,
-    ).toMatchObject({ identity: { format: "raw-binary", architecture } });
+    expect(inspectEvidence(selected).subject).toMatchObject({
+      identity: { format: "raw-binary", architecture },
+    });
     const malformed = {
       ...selected,
       format: "pe" as const,
     };
-    expect(() =>
-      createEvidence(malformed, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }),
-    ).toThrow();
+    expect(() => inspectEvidence(malformed)).toThrow(
+      unionBranchAt(["identity", "architecture"], "invalid_value"),
+    );
   },
 );
 
@@ -206,32 +217,20 @@ it("keeps 6502 confined to explicit raw Evidence subjects alongside iNES", () =>
     format: "raw-binary" as const,
     architecture: "6502" as const,
   };
+  expect(inspectEvidence(selected).subject).toMatchObject({
+    identity: { format: "raw-binary", architecture: "6502" },
+  });
   expect(
-    createEvidence(selected, PROVIDER, {
-      operation: "inspect",
-      parameters: {},
-      result: null,
+    inspectEvidence({
+      path: selected.path,
+      sha256: selected.sha256,
+      format: "ines",
     }).subject,
-  ).toMatchObject({ identity: { format: "raw-binary", architecture: "6502" } });
-  expect(
-    createEvidence(
-      {
-        path: selected.path,
-        sha256: selected.sha256,
-        format: "ines",
-      },
-      PROVIDER,
-      { operation: "inspect", parameters: {}, result: null },
-    ).subject,
   ).toMatchObject({ identity: { format: "ines", architecture: null } });
   for (const format of ["pe", "ines"] as const) {
-    expect(() =>
-      createEvidence({ ...selected, format }, PROVIDER, {
-        operation: "inspect",
-        parameters: {},
-        result: null,
-      }),
-    ).toThrow();
+    expect(() => inspectEvidence({ ...selected, format })).toThrow(
+      unionBranchAt(["identity", "architecture"], "invalid_value"),
+    );
   }
 });
 
@@ -280,7 +279,9 @@ it("requires explicit coverage in serialized Evidence while producers encode omi
   const oldEnvelope = { ...evidence } as Record<string, unknown>;
   delete oldEnvelope.relationship_coverage;
   expect(evidenceSchema.safeParse(oldEnvelope).success).toBe(false);
-  expect(() => parseEvidence(oldEnvelope)).toThrow();
+  expect(() => parseEvidence(oldEnvelope)).toThrow(
+    issueAt(["relationship_coverage"], "invalid_type"),
+  );
 });
 
 it("preserves saved format-2 Evidence and bundles whose unknown/partial coverage omits limited_directions", () => {
@@ -499,7 +500,9 @@ it("retains verbatim caller input without changing semantic identity or copying 
     evidenceSchema.safeParse({ ...original, caller_input_path: undefined })
       .success,
   ).toBe(false);
-  expect(() => withEvidenceCallerInputPath(second, "invalid\0path")).toThrow();
+  expect(() => withEvidenceCallerInputPath(second, "invalid\0path")).toThrow(
+    issueAt([], "invalid_format"),
+  );
 });
 
 it("retains the recording session's provider selection without changing semantic identity", () => {
@@ -574,7 +577,7 @@ it("refuses provider selection provenance that names no single provider", () => 
         selection_source: "auto-single-candidate",
         candidates,
       }),
-    ).toThrow();
+    ).toThrow(issueAt(["candidates"], "custom"));
 });
 
 it("refuses a selected provider the registry could never have bound", () => {
@@ -607,7 +610,7 @@ it("refuses a selected provider the registry could never have bound", () => {
         selection_source: "request",
         candidates: [candidate(status)],
       }),
-    ).toThrow();
+    ).toThrow(issueAt(["candidates"], "custom"));
 });
 
 it("retains named auxiliary path choices without changing identity, history or shared payloads", () => {
@@ -655,7 +658,7 @@ it("retains named auxiliary path choices without changing identity, history or s
     withEvidenceCallerInputPath(original, "./schema.graphql", {
       operations_path: "invalid\0path",
     }),
-  ).toThrow();
+  ).toThrow(issueAt(["operations_path"], "invalid_format"));
 });
 
 it.each(["caller selection", "subject display"])(
@@ -751,23 +754,35 @@ it("preserves producer envelope admission and profile validation", () => {
       analysis_profile: undefined,
     }).success,
   ).toBe(false);
-  const candidates: unknown[] = [
-    missingProfile,
-    unprofiled,
-    profiled,
-    { ...unprofiled, analysis_profile: undefined },
-    { ...unprofiled, analysis_profile: null },
-    {
-      ...profiled,
-      analysis_profile: { ...PROFILE, provider: { ...PROVIDER, id: "other" } },
-    },
-    { ...unprofiled, unexpected: true },
+  const candidates: [candidate: unknown, accepted: boolean][] = [
+    [missingProfile, false],
+    [unprofiled, true],
+    [profiled, true],
+    [{ ...unprofiled, analysis_profile: undefined }, false],
+    [{ ...unprofiled, analysis_profile: null }, true],
+    [
+      {
+        ...profiled,
+        analysis_profile: {
+          ...PROFILE,
+          provider: { ...PROVIDER, id: "other" },
+        },
+      },
+      false,
+    ],
+    [{ ...unprofiled, unexpected: true }, false],
   ];
-  for (const candidate of candidates) {
+  for (const [candidate, accepted] of candidates) {
     const canonical = evidenceSchema.safeParse(candidate);
+    expect(canonical.success).toBe(accepted);
     if (canonical.success)
       expect(parseEvidence(candidate)).toEqual(canonical.data);
-    else expect(() => parseEvidence(candidate)).toThrow();
+    else
+      expect(() => parseEvidence(candidate)).toThrow(
+        expect.objectContaining({
+          issues: expect.arrayContaining(canonical.error.issues),
+        }),
+      );
   }
 });
 
@@ -1203,7 +1218,9 @@ it("borrows a previously sealed envelope only after authenticating all semantic 
     ...original,
     normalized_result: { fact: 2 },
   });
-  expect(() => immutableEvidence(changed)).toThrow();
+  expect(() => immutableEvidence(changed)).toThrow(
+    issueAt(["evidence_id"], "custom"),
+  );
 });
 
 it("borrows variable-size collections for admission", () => {
@@ -1224,11 +1241,7 @@ it("borrows variable-size collections for admission", () => {
 });
 
 it("retains safe auxiliary paths when the direct caller path is unavailable", () => {
-  const original = createEvidence(TARGET, PROVIDER, {
-    operation: "inspect",
-    parameters: {},
-    result: null,
-  });
+  const original = inspectEvidence(TARGET);
   const rebound = withEvidenceCallerInputPath(original, undefined, {
     descriptor_set_path: "./schema.pb",
   });
@@ -1241,7 +1254,7 @@ it("retains safe auxiliary paths when the direct caller path is unavailable", ()
     withEvidenceCallerInputPath(original, undefined, {
       descriptor_set_path: "bad\0path",
     }),
-  ).toThrow();
+  ).toThrow(issueAt(["descriptor_set_path"], "invalid_format"));
 });
 
 it("validates a debugger session subject's launch file with the file subject declaration", () => {
@@ -1269,7 +1282,7 @@ it("validates a debugger session subject's launch file with the file subject dec
         target: { ...session.target, format: "not-a-format" },
       }),
     "the nested launch file obeys the format-owned declaration",
-  ).toThrow();
+  ).toThrow(unionBranchAt(["identity", "target", "format"], "invalid_union"));
   expect(
     evidenceSubject({ ...session, target: unknownTarget("not-observed") })
       .identity,
@@ -1318,7 +1331,7 @@ it("rejects rejection codes on a selected provider while retaining unselected re
       selection_source: "request",
       candidates: [selected],
     }),
-  ).toThrow();
+  ).toThrow(issueAt(["candidates"], "custom"));
   expect(
     withEvidenceProviderSelection(original, {
       selection_source: "request",

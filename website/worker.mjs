@@ -11,22 +11,19 @@ function prefersMarkdown(accept) {
       const q = quality === undefined ? 1 : Number(quality.slice(2));
       return {
         type: type.trim(),
-        q: Number.isFinite(q) && q >= 0 && q <= 1 ? q : 0,
+        q: q >= 0 && q <= 1 ? q : 0,
       };
     });
-  const quality = (type) => {
-    for (const match of [type, "text/*", "*/*"]) {
+  const quality = (types) => {
+    for (const match of types) {
       const matches = ranges.filter((range) => range.type === match);
       if (matches.length) return Math.max(...matches.map((range) => range.q));
     }
     return 0;
   };
   // Wildcards alone never opt a browser into Markdown; HTML wins ties.
-  return (
-    ranges.some((range) => range.type === "text/markdown") &&
-    quality("text/markdown") > 0 &&
-    quality("text/markdown") > quality("text/html")
-  );
+  const markdown = quality(["text/markdown"]);
+  return markdown > 0 && markdown > quality(["text/html", "text/*", "*/*"]);
 }
 
 function advertiseMarkdown(response, path) {
@@ -88,9 +85,13 @@ export default {
     // Every answer that does not negotiate Markdown must honor the caller's
     // own validators and ranges, which the probe may have removed.
     const url = new URL(request.url);
+    // A 304 may omit Content-Type; the Markdown sidecar still has to exist.
+    const isHtml =
+      original.headers.get("Content-Type")?.startsWith("text/html") ??
+      original.status === 304;
     if (
       ![200, 206, 304].includes(original.status) ||
-      !original.headers.get("Content-Type")?.startsWith("text/html") ||
+      !isHtml ||
       (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html"))
     )
       return htmlFallback(original, request, probeChanged, env);
