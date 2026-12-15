@@ -1,5 +1,19 @@
 import { addAbortListener } from "node:events";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+
+/** Validate a bounded wait before its caller transfers operation ownership. */
+export const validatePendingOperationTimeout = (
+  timeoutMs: number | undefined,
+): void => {
+  if (
+    timeoutMs !== undefined &&
+    (!Number.isFinite(timeoutMs) ||
+      timeoutMs < 0 ||
+      timeoutMs > MAX_NODE_TIMER_DELAY_MS)
+  )
+    throw new RangeError("Invalid pending operation timeout");
+};
 
 /** Timeout and cancellation projections for one correlated operation. */
 export type PendingOperationOptions<Value> = {
@@ -42,6 +56,8 @@ export class PendingOperations<Key, Value> {
       throw new ProcessAdmissionError("duplicate_key");
     if (options.signal?.aborted === true)
       return new Promise((resolve) => resolve(options.cancelledValue()));
+
+    validatePendingOperationTimeout(options.timeoutMs);
 
     return new Promise((resolve, reject) => {
       const timer =
