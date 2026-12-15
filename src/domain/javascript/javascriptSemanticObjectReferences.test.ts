@@ -155,29 +155,6 @@ it("resolves exact keys with source-order overrides, spreads and accessors", () 
   ).toEqual([['"one"', "[]"]]);
 });
 
-it("retains large instance field reference lists without argument spreading", () => {
-  const count = 600_000;
-  const klass = t.classExpression(
-    null,
-    null,
-    t.classBody(
-      Array.from({ length: count }, (_, index) =>
-        t.classProperty(t.identifier(`field${index}`), t.identifier("shared")),
-      ),
-    ),
-  );
-  const state = completeSemanticSteps(
-    indexJavaScriptBindingsSteps(t.program([])),
-  );
-  const references = semanticClassPropertyReferences(
-    { owner: klass, kind: "instance", fieldsOnly: true },
-    [null, "value"],
-    state,
-  );
-  expect(references).toHaveLength(count);
-  expect(references[0]).toMatchObject({ path: ["value"] });
-});
-
 it("preserves references through a small static getter permutation", () => {
   const getters = Array.from(
     { length: 5 },
@@ -214,6 +191,29 @@ it("preserves references through a small static getter permutation", () => {
     ),
   );
   expect(references).toHaveLength(distinctReferences.size);
+});
+
+it("retains large instance field reference lists without argument spreading", () => {
+  const count = 600_000;
+  const klass = t.classExpression(
+    null,
+    null,
+    t.classBody(
+      Array.from({ length: count }, (_, index) =>
+        t.classProperty(t.identifier(`field${index}`), t.identifier("shared")),
+      ),
+    ),
+  );
+  const state = completeSemanticSteps(
+    indexJavaScriptBindingsSteps(t.program([])),
+  );
+  const references = semanticClassPropertyReferences(
+    { owner: klass, kind: "instance", fieldsOnly: true },
+    [null, "value"],
+    state,
+  );
+  expect(references).toHaveLength(count);
+  expect(references[0]).toMatchObject({ path: ["value"] });
 });
 
 it("widens a large static getter permutation to one escaped reference", () => {

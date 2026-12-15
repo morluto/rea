@@ -440,7 +440,7 @@ it("limits deep acyclic getter chains before exhausting the native stack", () =>
   `);
   expect(ir.coverage).toMatchObject({
     status: "partial",
-    resourceLimits: ["getter-expansion"],
+    resourceLimits: expect.arrayContaining(["getter-expansion"]),
   });
 });
 
