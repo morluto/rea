@@ -8,7 +8,7 @@ import {
   retainSemanticAmbientEffect,
 } from "./javascriptSemanticAmbientWrites.js";
 import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
-import { isIntrinsicMapLookup } from "./javascriptSemanticIntrinsicInstances.js";
+import { isIntrinsicKeyedCollectionLookup } from "./javascriptSemanticIntrinsicInstances.js";
 import { JavaScriptSemanticWorkMeter } from "./javascriptSemanticWorkAllowance.js";
 import {
   isIntrinsicTypedArrayConstruction,
@@ -2416,7 +2416,7 @@ export function* collectSemanticMemberMutationsSteps(
       else if (argument !== definedTarget) markEscaped(argument, node);
     // Constructing a member does not pass its container as `this`.
     if (!t.isNewExpression(node)) {
-      const mapLookup = isIntrinsicMapLookup(node, state);
+      const mapLookup = isIntrinsicKeyedCollectionLookup(node, state);
       if (mapLookup === undefined) deferredMapReceivers.add(node);
       else if (!mapLookup) markReceiver(node.callee, node);
     }
@@ -2794,13 +2794,16 @@ export function* collectSemanticMemberMutationsSteps(
         reference,
       );
     }
-    // Native Map lookup methods do not expose their receiver to user code.
+    // Native keyed-collection lookups do not expose their receiver to user code.
     // Settle genuine effects first, then replay every unproven receiver escape.
     // Keep proven sites until convergence: later propagated effects can revoke them.
     let receiverIndex = 0;
     for (const node of deferredMapReceivers) {
       if (receiverIndex++ % 64 === 0) yield;
-      if (isIntrinsicMapLookup(node, state, { mayObserve }) === true) continue;
+      if (
+        isIntrinsicKeyedCollectionLookup(node, state, { mayObserve }) === true
+      )
+        continue;
       deferredMapReceivers.delete(node);
       markReceiver(node.callee, node);
     }

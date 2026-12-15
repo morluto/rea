@@ -1,3 +1,5 @@
+import { windowsNativeHostSupported } from "../domain/windowsNativeArtifactHost.js";
+import type { HostPlatform } from "../platform/HostPlatform.js";
 import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 
 import { homeDirectoryFromEnvironment } from "../config/homeDirectory.js";
@@ -39,10 +41,11 @@ export const hopperHostSupported = (platform: NodeJS.Platform): boolean =>
  * Plain-language advice for a host `hopperHostSupported` rejects: why Hopper
  * is unavailable, and the native providers people can set up instead.
  */
-export const unsupportedHopperHostAdvice = (platform: NodeJS.Platform) => ({
-  reason: `Hopper does not run on ${platform === "win32" ? "Windows" : platform}, so setup cannot install it.`,
-  alternative:
-    "For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA",
+export const unsupportedHopperHostAdvice = (host: HostPlatform) => ({
+  reason: `Hopper does not run on ${host.platform === "win32" ? "Windows" : host.platform}, so setup cannot install it.`,
+  alternative: windowsNativeHostSupported(host)
+    ? "For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA"
+    : "For native analysis, use REA on a supported Linux, macOS, or Windows x64 computer",
 });
 
 /** Select the automatic Hopper launcher candidates for one platform. */

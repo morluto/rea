@@ -138,8 +138,12 @@ arithmetic does. A zero LSDA pointer is reported as a null
 `lsda`, even when the CIE declares an LSDA encoding. An FDE whose initial
 location is zero marks a function the linker discarded. It is not reported
 as a range, `examined_records` still counts it, and a limitation counts how
-many were skipped. In a relocatable object an unrelocated initial location
-is also zero, so those FDEs are skipped too.
+many were skipped. Relocations are not applied, so an initial location in a
+relocatable object is unrelocated and names no function: it holds zero on
+`SHT_RELA` targets such as x86-64, and the implicit addend on `SHT_REL`
+targets such as i386. None of those FDEs is reported as a range;
+`examined_records` counts them, a separate limitation counts how many were
+skipped, and `coverage.status` is `partial`.
 
 `page` reports `offset`, `limit`, `returned`, `total`, and `next_offset`.
 `next_offset` is null when the page reaches the end of the decoded list.

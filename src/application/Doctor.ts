@@ -191,8 +191,6 @@ export type DoctorProviderProbeHost = Pick<
   | "configuredIlspyCmdPath"
   | "executable"
   | "linuxHopperLinkerCheck"
-  | "macosVersion"
-  | "linuxDistribution"
   | "inspectLinuxHopper"
   | "linuxDemoRuntimeCheck"
   | "macHopperPythonCheck"
@@ -1229,11 +1227,6 @@ export const systemDoctorHost = (
       platform,
       architecture,
       homeDirectory: probeHome,
-      // The platform facts are host-scoped, not environment-scoped: a selected
-      // client's environment changes paths and settings, not the machine.
-      macosVersion: () =>
-        readMacosVersion(hostExecFileOutput, commandEnvironment),
-      linuxDistribution: () => readLinuxDistribution(architecture),
       ...(probeEnvironment.HOPPER_LAUNCHER_PATH === undefined
         ? {}
         : { configuredHopperPath: probeEnvironment.HOPPER_LAUNCHER_PATH }),
@@ -1331,6 +1324,9 @@ export const systemDoctorHost = (
   const host: DoctorHost = {
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...terminalProbeHost,
+    macosVersion: () =>
+      readMacosVersion(hostExecFileOutput, commandEnvironment),
+    linuxDistribution: () => readLinuxDistribution(architecture),
     ...(packageRunner === undefined ? {} : { packageRunner }),
     runtime: javaScriptRuntime(process.versions),
     async inspectTarget(path) {
