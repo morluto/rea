@@ -127,8 +127,7 @@ const base64Stable = (bytes: Buffer, offset: number): string => {
 
 const whatwgQuery = (scalar: string): string => {
   let encoded = "";
-  // The URL parser removes ASCII tab and newline before it serializes.
-  for (const byte of Buffer.from(scalar.replace(/[\t\n\r]/gu, ""), "utf8")) {
+  for (const byte of Buffer.from(scalar, "utf8")) {
     const char = String.fromCharCode(byte);
     encoded +=
       byte < 0x21 || byte > 0x7e || `"#'<>`.includes(char)
@@ -148,6 +147,9 @@ const spellingsOf = (value: string, spelling: ExplicitSpelling): string[] => {
       return [
         encodeURIComponent(scalar).replace(/'/gu, "%27"),
         whatwgQuery(scalar),
+        // The URL parser removes ASCII tab and newline before it serializes,
+        // while page code that encodes the value itself keeps them.
+        whatwgQuery(scalar.replace(/[\t\n\r]/gu, "")),
       ];
     case "uri-plus-space":
       return [encodeURIComponent(scalar).replaceAll("%20", "+")];

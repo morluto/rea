@@ -146,9 +146,10 @@ it("spells a declared value in each selected encoding", () => {
     "a+b'%2F%C3%A9",
     "a+b%27%2F%C3%A9",
   ]);
-  // The URL parser drops tab and newline from a raw value.
+  // Page code keeps tab and newline; the URL parser drops them from a raw value.
   expect(explicitTextSpellings("a b/\n", ["uri-query"])).toEqual([
     "a%20b%2F%0A",
+    "a%20b/%0A",
     "a%20b/",
   ]);
   expect(explicitTextSpellings('q"\\n', ["json-escaped"])).toEqual([

@@ -96,6 +96,27 @@ describe("browser scenario cursor redaction", () => {
     },
   );
 
+  it("redacts a declared secret with a newline that page code encoded itself", () => {
+    const secret = "pass\n word/1";
+    const resolved = BrowserScenarioSecrets.resolve(
+      browserScenarioSchema.parse({
+        ...scenario,
+        secrets: [
+          { secret_id: "session", environment_variable: "REA_TEST_SESSION" },
+        ],
+      }),
+      { REA_TEST_SESSION: secret },
+    );
+    if (!resolved.ok) throw resolved.error;
+    const secrets = resolved.value;
+    const reported = new URL(
+      `https://app.example.test/api?t=${encodeURI(secret)}`,
+    ).href;
+    expect(reported).toBe("https://app.example.test/api?t=pass%0A%20word/1");
+    expect(secrets.sanitizeUrl(reported).url).not.toContain("pass%0A%20word/1");
+    expect(secrets.redact(`GET ${reported}`)).not.toContain("pass%0A%20word/1");
+  });
+
   it("redacts multiple occurrences, longest-match overlaps, percent case escapes, and reconstructed secrets", () => {
     const resolved = BrowserScenarioSecrets.resolve(
       browserScenarioSchema.parse({
