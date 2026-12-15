@@ -182,3 +182,51 @@ it.each(["range", "eof"])(
     expect(calls).toBe(boundary === "range" ? 1 : 2);
   },
 );
+
+it("releases unused descriptor storage on short reads", async () => {
+  let remaining = 2;
+  const read = (async (target: Buffer) => {
+    target[0] = remaining;
+    return { bytesRead: remaining-- > 0 ? 1 : 0, buffer: target };
+  }) as unknown as FileHandle["read"];
+  const source = readFileHandleChunks({ read });
+  const chunks: Buffer[] = [];
+  source.on("data", (chunk: Buffer) => chunks.push(chunk));
+  await new Promise<void>((resolve, reject) => {
+    source.once("end", resolve);
+    source.once("error", reject);
+  });
+  expect(Buffer.concat(chunks).equals(Buffer.from([2, 1]))).toBe(true);
+  expect(chunks.map((chunk) => chunk.buffer.byteLength)).toEqual([1, 1]);
+  expect(source.readCoverage()).toEqual({
+    kind: "complete",
+    bytes: 2n,
+    boundary: "eof",
+  });
+});
+
+it.each([32_768, 32_769])(
+  "copies at most half a descriptor buffer for a %i-byte read",
+  async (size) => {
+    let storage: ArrayBufferLike | undefined;
+    const read = (async (target: Buffer) => {
+      if (storage !== undefined) return { bytesRead: 0, buffer: target };
+      storage = target.buffer;
+      target.fill(0x61, 0, size);
+      return { bytesRead: size, buffer: target };
+    }) as unknown as FileHandle["read"];
+    const source = readFileHandleChunks({ read });
+    const chunks: Buffer[] = [];
+    source.on("data", (chunk: Buffer) => chunks.push(chunk));
+    await new Promise<void>((resolve, reject) => {
+      source.once("end", resolve);
+      source.once("error", reject);
+    });
+    expect(chunks).toHaveLength(1);
+    const chunk = chunks[0]!;
+    expect(chunk.equals(Buffer.alloc(size, 0x61))).toBe(true);
+    expect(storage?.byteLength).toBe(65_536);
+    if (size === 32_768) expect(chunk.buffer.byteLength).toBe(size);
+    else expect(chunk.buffer).toBe(storage);
+  },
+);

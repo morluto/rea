@@ -281,6 +281,33 @@ it("retains available quality diagnostics after failure without keeping canceled
   expect(options["if-no-files-found"]).toBe("warn");
 });
 
+it("runs workflow validation inside required static checks when selected", async () => {
+  const jobs = await workflow();
+  expect(jobs.workflows).toBeUndefined();
+  const steps =
+    jobs.static?.steps?.filter((step) => step.run?.includes("actionlint")) ??
+    [];
+  expect(steps).toHaveLength(1);
+  const [validation] = steps;
+  expect(validation?.["continue-on-error"] ?? false).toBe(false);
+
+  const condition = z.string().parse(validation?.if);
+  for (const [tier, code, workflows] of [
+    ["fast", "false", "true"],
+    ["fast", "true", "true"],
+    ["fast", "true", "false"],
+    ["fast", "false", "false"],
+    ["full", "true", "true"],
+    ["warm", "true", "false"],
+  ] as const) {
+    const outputs = { tier, code, workflows };
+    expect(
+      evaluateCondition(condition, { needs: { changes: { outputs } } }),
+      JSON.stringify(outputs),
+    ).toBe(workflows === "true");
+  }
+});
+
 it("wires changed-file typed lint into fast Static checks", async () => {
   const jobs = await workflow();
   expect(jobs.changes?.outputs).toMatchObject({
