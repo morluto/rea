@@ -46,7 +46,7 @@ import {
   resolveSpecifier,
   isUrlLikeModuleSpecifier,
 } from "./webBundleAnalyzerAst.js";
-import { createJavaScriptClientSdkScan } from "./javascript/javascriptClientSdkEndpoints.js";
+import { createJavaScriptClientSdkScan } from "./javascript/javascriptClientSdkScan.js";
 import { createJavaScriptRpcScan } from "./javascript/javascriptRpcEndpoints.js";
 import { semanticStaticModuleSource } from "./javascript/javascriptModuleDeclaration.js";
 import { addFindingOnce } from "./javascript/javascriptStaticAnalysisFindings.js";
