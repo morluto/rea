@@ -8,7 +8,7 @@ import {
 } from "./javascriptAstValues.js";
 import { semanticIdentifierRole } from "./javascriptSemanticProjection.js";
 import {
-  resolveSemanticBindingState,
+  identifierBindingId,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
@@ -17,7 +17,7 @@ import { evaluateSemanticExpression } from "./javascriptSemanticValues.js";
 
 type Bootstrap = NonNullable<ReturnType<typeof javascriptBootstrapAt>>;
 
-/** Slots a visible literal write may have replaced; the rest stay as declared. */
+/** Slots a visible write may have replaced; the rest stay as declared. */
 export interface JavaScriptBootstrapIntegrity {
   readonly replacedKeys: ReadonlySet<string>;
 }
@@ -38,8 +38,8 @@ interface LoaderShape {
  * `table[key]`: every normal completion of the loader returns the dispatched
  * module's exports or a cache entry it created for that module, the table has
  * only literal keys, and the table and cache are referenced only by the loader
- * or through the runtime's `loader.m`/`loader.c` exposure. Literal-key writes
- * through that exposure replace their slot. Returns undefined when any of this
+ * or through the runtime's `loader.m`/`loader.c` exposure. Writes with finite keys
+ * through that exposure invalidate each affected slot. Returns undefined when any of this
  * is unproven.
  */
 export const proveJavaScriptBootstrapIntegrity = (
@@ -61,7 +61,7 @@ export const proveJavaScriptBootstrapIntegrity = (
       t.isFunctionDeclaration(statement) &&
       statement.id !== null &&
       statement.id !== undefined &&
-      bindingOf(state, statement.id) === bootstrap.loaderBindingId,
+      identifierBindingId(state, statement.id) === bootstrap.loaderBindingId,
   );
   const shape =
     loader === undefined
@@ -78,7 +78,7 @@ const loaderShape = (
 ): LoaderShape | undefined => {
   const [parameter] = loader.params;
   const parameterId = t.isIdentifier(parameter)
-    ? bindingOf(state, parameter)
+    ? identifierBindingId(state, parameter)
     : undefined;
   // A rewritten key would dispatch a different slot than the caller named,
   // and falling off the end returns undefined instead of the exports.
@@ -186,13 +186,13 @@ const tableDispatch = (
     !slot.computed ||
     !t.isIdentifier(slot.object) ||
     !t.isIdentifier(slot.property) ||
-    bindingOf(state, slot.object) !== tableId ||
-    bindingOf(state, slot.property) !== parameterId
+    identifierBindingId(state, slot.object) !== tableId ||
+    identifierBindingId(state, slot.property) !== parameterId
   )
     return undefined;
   const module = call.arguments[viaCall ? 1 : 0];
   const moduleId = t.isIdentifier(module)
-    ? bindingOf(state, module)
+    ? identifierBindingId(state, module)
     : undefined;
   return moduleId === undefined
     ? { table: slot.object }
@@ -300,7 +300,7 @@ const moduleObjectContained = (
       const ancestors = readAncestors();
       if (semanticIdentifierRole(node, parent, () => ancestors) === null)
         return;
-      if (bindingOf(state, node) !== moduleId) return;
+      if (identifierBindingId(state, node) !== moduleId) return;
       contained =
         !ancestors.some((ancestor) => t.isFunction(ancestor)) &&
         moduleUse(node, parent, dispatch, writtenTargets.has(parent));
@@ -377,7 +377,7 @@ const returnsModuleExports = (
     semanticStaticPropertyKey(value.property, value.computed) !== "exports"
   )
     return false;
-  const id = bindingOf(state, value.object);
+  const id = identifierBindingId(state, value.object);
   if (id === shape.moduleId) return true;
   if (id === undefined || shape.cacheId === undefined) return false;
   const binding = state.bindingsById.get(id);
@@ -400,7 +400,7 @@ const sideEffectBeforeReturn = (
     !t.isAssignmentExpression(expression) ||
     !t.isMemberExpression(expression.left) ||
     !t.isIdentifier(expression.left.object) ||
-    bindingOf(state, expression.left.object) !== shape.moduleId
+    identifierBindingId(state, expression.left.object) !== shape.moduleId
   )
     return false;
   const key = semanticStaticPropertyKey(
@@ -420,8 +420,8 @@ const keyedSlot = (
   node.computed &&
   t.isIdentifier(node.object) &&
   t.isIdentifier(node.property) &&
-  bindingOf(state, node.property) === parameterId
-    ? bindingOf(state, node.object)
+  identifierBindingId(state, node.property) === parameterId
+    ? identifierBindingId(state, node.object)
     : undefined;
 
 const referencesAreContained = (
@@ -461,7 +461,7 @@ const referencesAreContained = (
       const ancestors = readAncestors();
       if (semanticIdentifierRole(node, parent, () => ancestors) === null)
         return;
-      const id = bindingOf(state, node);
+      const id = identifierBindingId(state, node);
       const role = id === undefined ? undefined : tracked.get(id);
       if (role === undefined) return;
       const use: Use = { node, parent, ancestors, shape, loaderIds, state };
@@ -504,7 +504,7 @@ const unreadRuntimeDefinitions = (
       const ancestors = readAncestors();
       if (
         semanticIdentifierRole(node, parent, () => ancestors) === null ||
-        !loaderIds.has(bindingOf(state, node) ?? "")
+        !loaderIds.has(identifierBindingId(state, node) ?? "")
       )
         return;
       if (
@@ -574,7 +574,7 @@ const isRuntimeExposure = (use: Use, key: "m" | "c"): boolean => {
     t.isIdentifier(parent.left.object) &&
     semanticStaticPropertyKey(parent.left.property, parent.left.computed) ===
       key &&
-    loaderIds.has(bindingOf(state, parent.left.object) ?? "")
+    loaderIds.has(identifierBindingId(state, parent.left.object) ?? "")
   );
 };
 
@@ -612,7 +612,7 @@ const exposedTableUse = (use: Use): "other" | "contained" | "escaped" => {
   return entryWritten ? "escaped" : "contained";
 };
 
-/** Unknown computed writes may replace any existing slot; fresh installation is unproven. */
+/** Retain all finite written keys. An unknown key leaves every slot uncertain. */
 const exposedSlotWrite = (use: Use, replacedKeys: Set<string>): boolean => {
   const { parent, ancestors, state } = use;
   const slot = ancestors.at(-2);
@@ -632,24 +632,27 @@ const exposedSlotWrite = (use: Use, replacedKeys: Set<string>): boolean => {
     )
   )
     return true;
-  if (!slot.computed) {
-    const key = semanticStaticPropertyKey(slot.property, false);
-    if (key === null) return false;
-    replacedKeys.add(key);
-    return true;
-  }
-  const key = evaluateSemanticExpression(slot.property, state);
+  const key = slot.computed
+    ? evaluateSemanticExpression(slot.property, state)
+    : {
+        status: "literal" as const,
+        value: semanticStaticPropertyKey(slot.property, false),
+      };
+  const keys =
+    key.status === "union"
+      ? key.values
+      : key.status === "literal"
+        ? [key.value]
+        : [];
   if (
-    key.status !== "literal" ||
-    (typeof key.value !== "string" && typeof key.value !== "number")
+    keys.length === 0 ||
+    keys.some(
+      (key) =>
+        (typeof key !== "string" && typeof key !== "number") ||
+        key === "__proto__",
+    )
   )
     return false;
-  replacedKeys.add(String(key.value));
+  for (const key of keys) replacedKeys.add(String(key));
   return true;
 };
-
-const bindingOf = (
-  state: JavaScriptSemanticAnalysisState,
-  identifier: t.Identifier,
-): string | undefined =>
-  resolveSemanticBindingState(state, identifier, identifier.name)?.bindingId;

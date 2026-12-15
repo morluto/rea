@@ -1,12 +1,9 @@
-import { AnalysisCleanupLease } from "../../../../src/artifacts/AnalysisCleanupLease.js";
+import { AnalysisCleanupLease } from "../../../../src/resources/AnalysisCleanupLease.js";
 import { expect, it, vi, onTestFinished } from "vitest";
 import * as runtimes from "../../../../src/native/NativeUiHelperRuntime.js";
 import { observeNativeUi } from "../../../../src/native/NativeUiObservation.js";
-import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
-import {
-  NativeFixtureRunner,
-  nativeMachoTarget,
-} from "../../../fixtures/nativeCommands.js";
+import { NativeUiProvider } from "../../../../src/native/NativeUiProvider.js";
+import { nativeMachoTarget } from "../../../fixtures/nativeCommands.js";
 import { ExecFileOutputCancelledError } from "../../../../src/process/ExecFileOutput.js";
 import { resolvedAnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 
@@ -99,11 +96,7 @@ it("retains native UI facts and caller reason when cancellation arrives during f
   const factory = vi
     .spyOn(runtimes, "createNativeUiHelperRuntime")
     .mockReturnValue(runtime);
-  const client = new NativeMacOSProvider(
-    {},
-    new NativeFixtureRunner(),
-    "darwin",
-  ).createClient(target);
+  const client = new NativeUiProvider({}, "darwin").createClient(target);
   onTestFinished(async () => {
     factory.mockRestore();
     await client.close();
@@ -130,11 +123,7 @@ it("resolves every native UI cleanup error only after its exact runtime releases
   const factory = vi
     .spyOn(runtimes, "createNativeUiHelperRuntime")
     .mockReturnValue(runtime);
-  const client = new NativeMacOSProvider(
-    {},
-    new NativeFixtureRunner(),
-    "darwin",
-  ).createClient(target);
+  const client = new NativeUiProvider({}, "darwin").createClient(target);
   onTestFinished(async () => {
     allowClose = true;
     await client.close();
@@ -212,11 +201,7 @@ it("preserves a physical helper failure and all cleanup facts across a late abor
   const factory = vi
     .spyOn(runtimes, "createNativeUiHelperRuntime")
     .mockReturnValue(runtime);
-  const client = new NativeMacOSProvider(
-    {},
-    new NativeFixtureRunner(),
-    "darwin",
-  ).createClient(target);
+  const client = new NativeUiProvider({}, "darwin").createClient(target);
   onTestFinished(async () => {
     allowClose = true;
     await client.close();
@@ -248,11 +233,7 @@ it.each([false, true])(
     const factory = vi
       .spyOn(runtimes, "createNativeUiHelperRuntime")
       .mockReturnValue(runtime);
-    const client = new NativeMacOSProvider(
-      {},
-      new NativeFixtureRunner(),
-      "darwin",
-    ).createClient(target);
+    const client = new NativeUiProvider({}, "darwin").createClient(target);
     onTestFinished(async () => {
       allowClose = true;
       await client.close();

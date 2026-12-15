@@ -1,28 +1,40 @@
 import { access, lstat } from "node:fs/promises";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { join } from "node:path";
 import { z } from "zod";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import { readWindowsPrivateRuntimeFile } from "../windows/WindowsPrivateRuntime.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
+  ArtifactResourceScope,
+  ArtifactReaderFailure,
   assertArtifactReadActive,
   artifactFilePrimaryFacts,
   artifactFileCancellationCause,
   bindArtifactFileCleanup,
   withArtifactRegularFile,
-} from "../artifacts/ArtifactFileOperation.js";
-import { readArtifactFileChunks } from "../artifacts/readArtifactFileChunks.js";
+  readArtifactFileChunks,
+} from "../resources/index.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
 import {
   GhidraSessionError,
   bindGhidraSessionFailure,
 } from "./GhidraSessionError.js";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 
 /** Local bridge transports used by the current Ghidra session. */
 export type GhidraTransportKind = "unix-socket" | "authenticated-loopback-tcp";
+
+/**
+ * The bridge transport a host supports: Windows has no Unix sockets the Java
+ * bridge can share, so it uses the authenticated loopback TCP endpoint. This is
+ * the single owner of that decision for the provider client and the client.
+ */
+export const defaultGhidraTransport = (
+  platform: NodeJS.Platform,
+): GhidraTransportKind =>
+  platform === "win32" ? "authenticated-loopback-tcp" : "unix-socket";
 
 /** Private runtime coordinate used to discover one bridge listener. */
 export interface GhidraEndpoint {
@@ -83,9 +95,12 @@ export const observeGhidraEndpoint = async (
   options: {
     readonly signal?: AbortSignal;
     readonly resourceScope?: ArtifactResourceScope;
+    /** The host whose endpoint file this reads; the running host unless a test selects one. */
+    readonly platform?: NodeJS.Platform;
   } = {},
 ): Promise<Result<GhidraConnectTarget | null, GhidraSessionError>> => {
   const resources = options.resourceScope ?? new ArtifactResourceScope();
+  const platform = options.platform ?? HOST_PLATFORM.platform;
   try {
     const target = await resources.run(async () => {
       assertArtifactReadActive(options.signal);
@@ -94,12 +109,15 @@ export const observeGhidraEndpoint = async (
         assertArtifactReadActive(options.signal);
         return { path: endpoint.path };
       }
-      if (process.platform === "win32") {
+      if (platform === "win32") {
         const encoded = readWindowsPrivateRuntimeFile(
           endpoint.path,
           MAX_TCP_ENDPOINT_BYTES,
         );
         assertArtifactReadActive(options.signal);
+        // Windows publishes in place. Its final newline commits the record;
+        // native reads can observe a prefix while the writer still owns it.
+        if (!encoded.endsWith("\n")) return null;
         return parseTcpEndpoint(endpoint, encoded);
       }
       return withArtifactRegularFile(
@@ -152,8 +170,8 @@ export const observeGhidraEndpoint = async (
     return ok(target);
   } catch (cause: unknown) {
     if (
-      isMissing(cause) ||
-      (process.platform === "win32" && isWindowsEndpointWriterBusy(cause))
+      systemCodeFromError(cause) === "ENOENT" ||
+      (platform === "win32" && isWindowsEndpointWriterBusy(cause))
     )
       return ok(null);
     return err(observationFailure(endpoint, cause));
@@ -223,9 +241,6 @@ const endpointFailure = (
     transport: endpoint.transport,
     endpoint_path: endpoint.path,
   }))("start", message, cause);
-
-const isMissing = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
 const isWindowsEndpointWriterBusy = (cause: unknown): boolean =>
   cause instanceof Error && "win32Code" in cause && cause.win32Code === 32;

@@ -1,10 +1,14 @@
+import { compareUtf16Strings as compare } from "../canonicalOrdering.js";
+import { parentPath } from "../inventoryParentPath.js";
 import { z } from "zod";
+import type { MachoReadFailure } from "./machoContainer.js";
+import { knownCoverageStatusSchema } from "../coverage.js";
+import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { machoArchitectureFamily } from "./machoCpuIdentity.js";
-import { AnalysisCancelledError } from "../analysisErrorCore.js";
+import { cancelledBy } from "../analysisErrorCore.js";
 
 import {
   compatibleSlice,
-  directoryOf,
   expandPrefix,
   resolveTreePath,
   type Expansion,
@@ -21,6 +25,7 @@ import {
   isLazyLoadCommand,
   type TracedRootSlice,
 } from "./dylibResolutionFindings.js";
+import { appendAll } from "../appendAll.js";
 
 /**
  * Normalized path below the analyzed root: nonempty segments joined by single
@@ -93,9 +98,14 @@ export const machoSliceSchema = z.strictObject({
   fat_alignment_exponent: z.int().nonnegative().nullable(),
   file_type: z.enum(["execute", "dylib", "bundle", "other"]),
   file_type_code: z.int().nonnegative(),
-  /** Raw LC_BUILD_VERSION platform number; null means no such command was observed. */
+  /**
+   * The one build platform the image declares. Null when no
+   * LC_BUILD_VERSION/version-min command was observed, or when the
+   * declarations name more than one platform (for example a zippered macOS
+   * and macCatalyst image); `platforms` distinguishes the two.
+   */
   platform: z.int().nonnegative().nullable(),
-  /** Every distinct build platform declared by LC_BUILD_VERSION/version-min commands. */
+  /** Each LC_BUILD_VERSION/version-min platform declaration, in load-command order. */
   platforms: z.array(z.int().nonnegative()),
   install_name: z.string().nullable(),
   dependencies: z.array(dependencySchema),
@@ -107,19 +117,20 @@ export const machoSliceSchema = z.strictObject({
 export type MachoDependency = z.infer<typeof dependencySchema>;
 export type MachoSlice = z.infer<typeof machoSliceSchema>;
 
-/** Header parse of one file; malformed and unsupported images keep their reason. */
-export type MachoImageFacts =
+/** Header parse of one file; an unreadable image keeps the owner's failure. */
+export type MachoImageFacts = {
+  /** End of a verified FAT table, including a declared hidden ARM64 row. */
+  readonly fatTableEnd?: number;
+} & (
   | {
       readonly status: "parsed";
       readonly slices: readonly MachoSlice[];
       /** Apple lipo's ARM64 compatibility row, stored beyond raw nfat_arch. */
       readonly hiddenSlices?: readonly MachoSlice[];
     }
-  | {
-      readonly status: "malformed" | "unsupported";
-      readonly reason: string;
-    }
-  | { readonly status: "not-mach-o" };
+  | { readonly status: "failed"; readonly failure: MachoReadFailure }
+  | { readonly status: "not-mach-o" }
+);
 
 /** Return every slice that can participate in architecture selection. */
 export const machoImageSlices = (
@@ -228,7 +239,7 @@ export const dylibResolutionResultSchema = z.strictObject({
   edges: z.array(edgeSchema),
   findings: z.array(findingSchema),
   coverage: z.strictObject({
-    status: z.enum(["complete", "partial"]),
+    status: knownCoverageStatusSchema,
     unparsed_images: z.array(z.string()),
     roots_without_architecture: z.array(z.string()),
   }),
@@ -318,7 +329,7 @@ const candidateTemplates = (
 ): CandidateTemplate[] => {
   const name = dependency.install_name;
   if (!name.startsWith("@rpath/")) {
-    const expansion = expandCandidatePath(name, directoryOf(loader), context);
+    const expansion = expandCandidatePath(name, parentPath(loader), context);
     return [
       {
         expansion,
@@ -332,7 +343,7 @@ const candidateTemplates = (
   const owners = [...chain].reverse();
   return owners.flatMap((owner) =>
     (context.loaded.get(owner)?.slice.rpaths ?? []).map((rpath) => {
-      const base = expandCandidatePath(rpath, directoryOf(owner), context);
+      const base = expandCandidatePath(rpath, parentPath(owner), context);
       const lookupPath = base.scope === "target" ? base.lookupPath : undefined;
       const expansion: Expansion = {
         scope: base.scope,
@@ -377,7 +388,10 @@ const evaluateCandidate = async (
     return { ...base, outcome: "absent", resolved_path: null };
   const facts = await imageFacts(context, lookup.path);
   let outcome: Candidate["outcome"];
-  if (facts.status !== "parsed") outcome = facts.status;
+  if (facts.status === "not-mach-o") outcome = facts.status;
+  else if (facts.status === "failed")
+    outcome =
+      facts.failure.kind === "unsupported" ? "unsupported" : "malformed";
   else {
     const selection = compatibleSlice(
       machoImageSlices(facts),
@@ -428,8 +442,6 @@ const platformLoadability = (
 ): PlatformLoadabilityResult => {
   const { platforms: processPlatforms } = context;
   const { file_type_code: fileType, platforms: imagePlatforms } = image;
-  let effectiveImagePlatforms = imagePlatforms;
-  let basis: Candidate["platform_basis"];
   if (imagePlatforms.length === 0) {
     // macOS dyld supplies an implicit macOS platform to old dylibs on these
     // CPU types. Keep the parsed platform facts untouched; this is only the
@@ -439,28 +451,24 @@ const platformLoadability = (
       processPlatforms.length === 1 &&
       processPlatforms[0] === IMPLICIT_MACOS_PLATFORM &&
       MACOS_DYLD_IMPLICIT_PLATFORM_CPU_TYPES.has(image.cpu_type)
-    ) {
-      effectiveImagePlatforms = [IMPLICIT_MACOS_PLATFORM];
-      basis = "macos-dyld-implicit";
-    } else return { outcome: "unknown" };
+    )
+      return { outcome: "compatible", basis: "macos-dyld-implicit" };
+    return { outcome: "unknown" };
   }
   if (processPlatforms.length === 0) return { outcome: "unknown" };
   const outcomes = processPlatforms.map((processPlatform) =>
     imageLoadabilityForPlatform(
       processPlatform,
-      effectiveImagePlatforms,
+      imagePlatforms,
       fileType,
       image.architecture,
     ),
   );
   if (outcomes.every((outcome) => outcome === "compatible"))
-    return { outcome: "compatible", ...(basis === undefined ? {} : { basis }) };
+    return { outcome: "compatible" };
   if (outcomes.every((outcome) => outcome === "incompatible"))
-    return {
-      outcome: "incompatible",
-      ...(basis === undefined ? {} : { basis }),
-    };
-  return { outcome: "unknown", ...(basis === undefined ? {} : { basis }) };
+    return { outcome: "incompatible" };
+  return { outcome: "unknown" };
 };
 
 const imageLoadabilityForPlatform = (
@@ -630,10 +638,7 @@ const traceProcess = async (
     { image: context.root, chain: [context.root], conditional: false },
   ];
   while (pending.length > 0) {
-    if (signal?.aborted)
-      throw new AnalysisCancelledError("trace_dylib_resolution", {
-        cause: signal.reason,
-      });
+    if (signal?.aborted) throw cancelledBy("trace_dylib_resolution", signal);
     const next = pending.pop();
     if (next === undefined || expanded.has(next.image)) continue;
     const loader = next.image;
@@ -713,12 +718,16 @@ const projectTraceResult = (input: {
     roots: input.roots,
     images: reported.map(([path, facts]) => ({
       path,
+      // The published status keeps its two refusal values: a form outside
+      // coverage, or bytes that cannot be read (broken, cut short or changed).
       parse_status:
-        facts.status === "not-mach-o" ? "unsupported" : facts.status,
-      reason:
-        facts.status === "parsed" || facts.status === "not-mach-o"
-          ? null
-          : facts.reason,
+        facts.status === "parsed"
+          ? "parsed"
+          : facts.status === "not-mach-o" ||
+              facts.failure.kind === "unsupported"
+            ? "unsupported"
+            : "malformed",
+      reason: facts.status === "failed" ? facts.failure.detail : null,
       slices:
         facts.status === "parsed"
           ? machoImageSlices(facts).map(withoutDependencies)
@@ -727,16 +736,23 @@ const projectTraceResult = (input: {
     edges: [...input.edges],
     findings: deriveFindings(input.edges, input.rootSlices),
     coverage: {
-      status:
-        unparsed.length === 0 &&
-        input.withoutArchitecture.length === 0 &&
-        input.environmentRoots.size === 0 &&
-        input.unknownArchitectureCandidates.size === 0 &&
-        input.unknownPlatformCandidates.size === 0 &&
-        input.undecodableSymlinkTargets.size === 0 &&
-        input.rootEnumeration?.status !== "unknown"
-          ? "complete"
-          : "partial",
+      status: (() => {
+        const acc = new CoverageAccumulator().recordComplete();
+        if (unparsed.length > 0) acc.recordOmission("unparsed images");
+        if (input.withoutArchitecture.length > 0)
+          acc.recordOmission("roots without architecture");
+        if (input.environmentRoots.size > 0)
+          acc.recordOmission("environment roots");
+        if (input.unknownArchitectureCandidates.size > 0)
+          acc.recordOmission("unknown architecture candidates");
+        if (input.unknownPlatformCandidates.size > 0)
+          acc.recordOmission("unknown platform candidates");
+        if (input.undecodableSymlinkTargets.size > 0)
+          acc.recordOmission("undecodable symlink targets");
+        if (input.rootEnumeration?.status === "unknown")
+          acc.recordOmission("root enumeration unknown");
+        return acc.finalizeKnown();
+      })(),
       unparsed_images: unparsed,
       roots_without_architecture: [...input.withoutArchitecture],
     },
@@ -823,8 +839,9 @@ export const traceDylibLoading = async (
         environmentRoots.add(root);
       roots.push({ image: root, architecture: slice.architecture });
       rootSlices.push({ image: root, slice });
-      edges.push(
-        ...(await traceProcess(
+      appendAll(
+        edges,
+        await traceProcess(
           {
             view,
             root,
@@ -847,7 +864,7 @@ export const traceDylibLoading = async (
           },
           slice,
           request.signal,
-        )),
+        ),
       );
     }
   }
@@ -887,6 +904,3 @@ const withoutDependencies = (
   dyld_environment: slice.dyld_environment,
   code_signature_present: slice.code_signature_present,
 });
-
-const compare = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;

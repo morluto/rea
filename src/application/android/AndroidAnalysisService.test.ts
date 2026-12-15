@@ -1,6 +1,7 @@
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { expect, it, vi } from "vitest";
 import { AndroidAnalysisService } from "./AndroidAnalysisService.js";
-import type { AndroidAnalysisPort } from "./AndroidAnalysisPort.js";
+import type { AndroidAnalysisPort } from "../../ports/android/AndroidAnalysisPort.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { ok } from "../../domain/result.js";
@@ -9,7 +10,8 @@ import { createAnalysisProfile } from "../../domain/analysisProfile.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { createAnalysisExecution } from "../AnalysisProvider.js";
+import { createAnalysisExecution } from "../../ports/AnalysisProvider.js";
+import { ANDROID_CLASS_SEARCH_PAGE } from "../../domain/android/androidAnalysis.js";
 
 it("retains the selected subject in bounded search Evidence", () => {
   const provider = { id: "fixture", name: "Fixture", version: "1" };
@@ -17,6 +19,7 @@ it("retains the selected subject in bounded search Evidence", () => {
   const relationshipCoverage = {
     status: "unknown",
     reason: "Class search does not inspect calls",
+    limited_directions: ["callers", "callees"] as ["callers", "callees"],
   } as const;
   const source = createEvidence(
     {
@@ -66,8 +69,9 @@ it.each(["omitted", "null", "explicit"] as const)(
     const relationshipCoverage = {
       status: "unknown",
       reason: "Calls were not inspected",
+      limited_directions: ["callers", "callees"] as ["callers", "callees"],
     } as const;
-    const source = createEvidence(undefined, provider, {
+    const source = createEvidence(unknownTarget("not-observed"), provider, {
       operation: "read_dex",
       parameters: {},
       result: { inventory: true },
@@ -122,7 +126,7 @@ it.each(["omitted", "null", "explicit"] as const)(
       expect(evidence).toMatchObject({
         subject:
           subjectKind === "null"
-            ? null
+            ? { identity: { kind: "unknown", reason: "not-observed" } }
             : { local_path: subjectKind === "omitted" ? path : explicit.path },
       });
     }
@@ -152,4 +156,31 @@ it("retains selector correction issues before target acquisition", async () => {
     },
   });
   expect(execute).not.toHaveBeenCalled();
+});
+
+it("pages an omitted class-search limit without recording it as a caller choice", async () => {
+  const root = await createTestTempDirectory("rea-android-search-default-");
+  const path = join(root, "selected.apk");
+  await writeFile(
+    path,
+    Buffer.concat([Buffer.from([0x50, 0x4b, 0x05, 0x06]), Buffer.alloc(18)]),
+  );
+  const provider = { id: "fixture", name: "Fixture", version: "1" };
+  const execute = vi.fn<AndroidAnalysisPort["execute"]>(async () =>
+    ok(createAnalysisExecution({ classes: [] }, provider)),
+  );
+  const service = new AndroidAnalysisService({
+    inspectAvailability: vi.fn(),
+    close: vi.fn(),
+    execute,
+  });
+  const result = await service.execute("search_android_classes", {
+    path,
+    query: "",
+  });
+  if (!result.ok) throw result.error;
+  expect(execute.mock.calls[0]?.[1]).toMatchObject({
+    input: { limit: ANDROID_CLASS_SEARCH_PAGE },
+  });
+  expect(result.value.parameters).toEqual({ path, query: "" });
 });

@@ -6,6 +6,7 @@ import {
   mediaTypeEssence,
 } from "../../domain/analysisView/recordedMediaType.js";
 import {
+  countOriginRecord,
   primaryOrigin,
   type OriginStats,
 } from "../../domain/analysisView/environmentManifestOrigin.js";
@@ -47,7 +48,6 @@ export interface ProbeStep {
 const BODYLESS_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 
 const startedSchema = z.object({ startedDateTime: z.string() });
-const methodSchema = z.object({ request: z.object({ method: z.string() }) });
 
 const startedInstant = (
   record: WebNetworkCaptureRecord,
@@ -56,18 +56,6 @@ const startedInstant = (
   if (!started.success) return undefined;
   return readRecordedStart(started.data.startedDateTime)?.instant;
 };
-
-/** Whether a probe makes calls that carry a request body: a POST, PUT or PATCH. */
-export const sendsBodies = (
-  records: readonly WebNetworkCaptureRecord[],
-): boolean =>
-  records.some((record) => {
-    const parsed = methodSchema.safeParse(record.reported);
-    return (
-      parsed.success &&
-      ["POST", "PUT", "PATCH"].includes(parsed.data.request.method)
-    );
-  });
 
 /** The JSON a request body holds, its text when it is not JSON, or undefined without one. */
 export const requestBody = (
@@ -106,10 +94,11 @@ const probeOrigin = (
   const origins = new Map<string, OriginStats>();
   for (const line of lines.values()) {
     if (line?.kind !== "line") continue;
-    const stats = origins.get(line.origin) ?? { records: 0, jsonLike: 0 };
-    stats.records += 1;
-    if (isJsonLike(mediaTypeEssence(line.rawMime))) stats.jsonLike += 1;
-    origins.set(line.origin, stats);
+    countOriginRecord(
+      origins,
+      line.origin,
+      isJsonLike(mediaTypeEssence(line.rawMime)),
+    );
   }
   return primaryOrigin(origins);
 };

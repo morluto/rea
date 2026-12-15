@@ -1,3 +1,6 @@
+import { buildFeatureTraceReport } from "../../fixtures/featureTraceReport.js";
+import { fileIdentity } from "../../fixtures/evidenceSubject.js";
+import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -5,15 +8,19 @@ import { afterAll, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisView.js";
-import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import {
+  createEvidence,
+  parseEvidence,
+  type Evidence,
+} from "../../../src/domain/evidence.js";
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
 import { jsonObjectSchema } from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { deliverApplicationEvidence } from "../../../src/server/registerApplicationTools/helpers.js";
+import { deliverApplicationExecution } from "../../../src/server/deliverApplicationExecution.js";
+import { settledExecution } from "../../../src/application/ApplicationToolExecutions.js";
 import { traceApplicationFeatureEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
-import { silentLogger } from "../../../src/logger.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -21,6 +28,7 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
+import { structuredEvidence } from "../../support/mcp/toolResult.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
@@ -68,10 +76,7 @@ contextBridge.exposeInMainWorld("api",{${CHANNELS.map(
   return root;
 };
 
-const connect = async (
-  profile: "full" | "compact",
-  maximumResponseBytes?: number,
-) => {
+const connect = async (profile: "compact", maximumResponseBytes?: number) => {
   const application = await analyzeJavaScriptApplication({
     input_path: await writeApplication(),
   });
@@ -103,8 +108,7 @@ const connect = async (
     client.callTool({ name, arguments: args });
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await reply(name, args);
-    expect(result.isError, JSON.stringify(result)).not.toBe(true);
-    return { evidence: parseEvidence(result.structuredContent), result };
+    return { evidence: structuredEvidence(result), result };
   };
   return { client, session, inputs, reply, call };
 };
@@ -117,7 +121,7 @@ const bytes = (value: unknown): number =>
 
 type Harness = Awaited<ReturnType<typeof connect>>;
 
-it.each(["full", "compact"] as const)(
+it.each(["compact"] as const)(
   "returns selected feature-trace facts and retains the complete trace (%s)",
   async (profile) => {
     const harness = await connect(profile);
@@ -143,13 +147,10 @@ it.each(["full", "compact"] as const)(
     expect(summary.evidence.normalized_result).toMatchObject({
       kind: "summary",
       parent_operation: "trace_application_feature",
-      artifact:
-        parent.subject === null
-          ? null
-          : {
-              path: parent.subject.local_path,
-              sha256: parent.subject.digest.sha256,
-            },
+      artifact: {
+        path: parent.subject.local_path,
+        sha256: fileIdentity(parent.subject).sha256,
+      },
       summary: {
         trace_id: full.trace_id,
         source_evidence_id: full.source_evidence_id,
@@ -169,7 +170,9 @@ it.each(["full", "compact"] as const)(
       ({ name }) => name === "trace_application_feature",
     )!;
     expect(ajv.validateSchema(traceTool.inputSchema)).toBe(true);
-    const outputSchema: Record<string, unknown> = traceTool.outputSchema!;
+    const outputSchema: Record<string, unknown> = canonicalOutputSchema(
+      traceTool.name,
+    );
     expect(ajv.validateSchema(outputSchema)).toBe(true);
     const request = {
       kind: "feature-trace",
@@ -341,7 +344,7 @@ const assertRetainedTracePages = async (
 };
 
 it("keeps a no-match trace's discovery and empty collections explicit", async () => {
-  const { inputs, call } = await connect("full");
+  const { inputs, call } = await connect("compact");
   const missing = {
     ...inputs,
     seed: { kind: "string", value: "absent-literal", match: "exact" },
@@ -374,7 +377,10 @@ it("refuses a selected view before tracing when the server retains no Evidence",
     throw new Error("No deep provider");
   });
   const server = createServer({ kind: "fixed", analysis: session });
-  const client = new Client({ name: "feature-trace-fixed", version: "1" });
+  const client = new Client(
+    { name: "feature-trace-fixed", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   onTestFinished(async () => {
@@ -408,7 +414,7 @@ it("refuses a selected view before tracing when the server retains no Evidence",
 
 it("recovers an oversized completed trace through its retained paths page", async () => {
   const budget = 64 * 1024;
-  const { session, inputs, call, reply } = await connect("full", budget);
+  const { session, inputs, call, reply } = await connect("compact", budget);
   const failed = await reply("trace_application_feature", inputs);
   const error = parseMcpToolError(failed).error;
   expect(error.code).toBe("resource_constraint");
@@ -460,7 +466,7 @@ it("recovers an oversized completed trace through its retained paths page", asyn
 
 it("names the retained trace and a smaller page when a selected page is oversized", async () => {
   const budget = 64 * 1024;
-  const { session, inputs, reply } = await connect("full", budget);
+  const { session, inputs, reply } = await connect("compact", budget);
   const selection = {
     kind: "feature-trace",
     collection: "nodes",
@@ -515,25 +521,20 @@ it("commits no session facts when cancelled after the trace completes", async ()
     JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
   );
   if (!traceExecution.ok) throw traceExecution.error;
-  const artifactResources = new ArtifactResourceScope();
-  onTestFinished(() => artifactResources.close());
   const before = session.exportEvidenceBundle();
   for (const view of [undefined, { kind: "summary" } as const]) {
     const cancelled = new AbortController();
     cancelled.abort(new Error("client cancelled"));
     // Cancellation can only arrive between completion and commit through this
     // staging step, which the public workflow cannot schedule deterministically.
-    const delivered = await deliverApplicationEvidence(
-      { delivery: createToolResultDelivery(undefined) },
+    const delivered = await deliverApplicationExecution(
+      createToolResultDelivery(undefined),
       {
-        artifactResources,
-        logger: silentLogger,
         evidenceById: (id) => session.evidenceById(id),
         recordEvidence: (evidence) => session.recordEvidence(evidence),
-        recordEvidenceWithUnknown: undefined,
       },
       toolContract("trace_application_feature"),
-      traceExecution.value,
+      settledExecution(traceExecution.value),
       view,
       cancelled.signal,
     );
@@ -544,3 +545,129 @@ it("commits no session facts when cancelled after the trace completes", async ()
     expect(session.exportEvidenceBundle()).toEqual(before);
   }
 });
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "preserves feature-trace rows across %s byte-bounded MCP pages",
+  async (mode) => {
+    const payloads =
+      mode === "ordinary"
+        ? Array.from(
+            { length: 16 },
+            (_, idx) => `p_${String(idx)}_${"a".repeat(150_000)}`,
+          )
+        : ["head", `big_${"x".repeat(1_200_000)}`, "tail"];
+    const filterEdges = mode === "ordinary";
+    const report = buildFeatureTraceReport(payloads, {
+      includeHandoffs: true,
+      sortNodesByDigest: mode === "oversized-singleton",
+    });
+    const graph = report.graph!;
+    const oversizedEdgeIndex = graph.edges.findIndex((edge) =>
+      edge.evidence.limitations.some((line) => line.length > 1_000_000),
+    );
+    const expectedRows = {
+      paths: report.paths,
+      nodes: graph.nodes.map(({ node_id, observations }) =>
+        expect.objectContaining({ node_id, observations }),
+      ),
+      edges: graph.edges.filter(
+        ({ relation }) => !filterEdges || relation === "calls",
+      ),
+      native_handoffs: report.native_handoffs,
+    };
+    const parent = createEvidence(
+      { kind: "unknown", reason: "not-observed" },
+      { id: "feature-trace-mcp-test", name: "Feature Trace MCP", version: "1" },
+      {
+        predicateType: "rea.analysis",
+        operation: "trace_application_feature",
+        parameters: {},
+        result: report,
+      },
+    );
+    const session = createTestBinarySession(() => {
+      throw new Error("selected views must not start a deep provider");
+    });
+    const { client } = await createApplicationMcpHarness({
+      session,
+      schemaValidator: schemaValidation,
+    });
+    expect(session.recordEvidence(parent).ok).toBe(true);
+
+    for (const collection of [
+      "paths",
+      "nodes",
+      "edges",
+      "native_handoffs",
+    ] as const) {
+      const total =
+        collection === "edges" && filterEdges
+          ? payloads.length / 2
+          : payloads.length;
+      const rows: unknown[] = [];
+      const offsets: Array<number | null> = [];
+      const pageSizes: number[] = [];
+      const pageBytes: number[] = [];
+      let next: number | null = 0;
+      while (next !== null) {
+        const reply = await client.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: parent.evidence_id,
+            },
+            view: {
+              kind: "feature-trace",
+              collection,
+              ...(collection === "nodes" ? { include_observations: true } : {}),
+              ...(collection === "edges" && filterEdges
+                ? { where: { relations: ["calls"] } }
+                : {}),
+              offset: next,
+              limit: payloads.length,
+            },
+          },
+        });
+        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+        const page = analysisViewResultSchema.parse(
+          parseEvidence(reply.structuredContent).normalized_result,
+        );
+        if (
+          page.kind !== "feature-trace" ||
+          page.view.collection !== collection
+        )
+          throw new Error("Expected feature-trace page");
+        const bytes = Buffer.byteLength(JSON.stringify(page));
+        if (mode === "ordinary")
+          expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
+        expect(page.coverage.total).toBe(total);
+        expect(page.items.length).toBeGreaterThan(0);
+        rows.push(...page.items);
+        pageSizes.push(page.items.length);
+        pageBytes.push(bytes);
+        next = page.coverage.next_offset;
+        offsets.push(next);
+        expect(offsets.length).toBeLessThanOrEqual(total);
+      }
+      if (mode === "oversized-singleton") {
+        const bigIndex = collection === "edges" ? oversizedEdgeIndex : 1;
+        const expectedOffsets =
+          bigIndex === 0
+            ? [1, null]
+            : bigIndex === payloads.length - 1
+              ? [bigIndex, null]
+              : [bigIndex, bigIndex + 1, null];
+        expect(offsets).toEqual(expectedOffsets);
+        const oversizedPages = pageBytes.flatMap((bytes, pageIndex) =>
+          bytes > ANALYSIS_VIEW_PAGE_BYTES ? [pageIndex] : [],
+        );
+        expect(oversizedPages).toHaveLength(1);
+        expect(pageSizes[oversizedPages[0]!]).toBe(1);
+      } else {
+        expect(offsets.length).toBeGreaterThan(1);
+      }
+      expect(rows).toEqual(expectedRows[collection]);
+    }
+  },
+);

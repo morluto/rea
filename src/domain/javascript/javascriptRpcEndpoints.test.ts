@@ -1,18 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { runInNewContext } from "node:vm";
 
-import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
-
-const endpoints = (source: string) =>
-  analyzeJavaScriptStaticSource(source).endpoints.map(
-    ({ kind, value, mechanism }) => ({ kind, value, mechanism }),
-  );
+import { endpoints } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 
 const rpcEndpoints = (source: string) =>
   endpoints(source).filter(
     ({ mechanism }) =>
       mechanism.startsWith("trpc:") || mechanism.startsWith("graphql:"),
   );
+
+const expectedProcedure = (value: string, method: string) => ({
+  kind: "network",
+  value,
+  mechanism: `trpc:procedure:${method}`,
+});
 
 describe("RPC object property ownership", () => {
   it.each([
@@ -35,6 +36,9 @@ describe("RPC object property ownership", () => {
     ['url: "/trpc/live", [0x1n]: {}', "/trpc/live"],
     ['url: "/trpc/live", [0b1n]: {}', "/trpc/live"],
     ['url: "/trpc/live", [-1n]: {}', "/trpc/live"],
+    ["url: `/trpc/\\u006cive`", "/trpc/live"],
+    ['url: "/trpc/old", url: `/trpc/live`', "/trpc/live"],
+    ['url: "/trpc/old", url: `/trpc/${runtimeUrl}`', null],
   ] as const)(
     "reads only the final known link URL from {%s}",
     (options, value) => {
@@ -48,6 +52,11 @@ describe("RPC object property ownership", () => {
 
   it.each([
     ['operation: "mutation"', "Old", "graphql:mutation"],
+    [
+      "kind: `OperationDefinition`, operation: `mutation`, name: { kind: `Name`, value: `Current` }",
+      "Current",
+      "graphql:mutation",
+    ],
     ['name: { kind: "Name", value: "Current" }', "Current", "graphql:query"],
     ['kind: "FragmentDefinition"', null, null],
     ["name: runtimeName", null, null],
@@ -85,17 +94,9 @@ describe("tRPC procedure recognition", () => {
         value: "/api/trpc",
         mechanism: "trpc:link:httpBatchLink",
       },
-      { kind: "network", value: "archive", mechanism: "trpc:procedure:query" },
-      {
-        kind: "network",
-        value: "history.list",
-        mechanism: "trpc:procedure:query",
-      },
-      {
-        kind: "network",
-        value: "endpoints.list",
-        mechanism: "trpc:procedure:query",
-      },
+      expectedProcedure("archive", "query"),
+      expectedProcedure("history.list", "query"),
+      expectedProcedure("endpoints.list", "query"),
     ]);
   });
 
@@ -109,31 +110,11 @@ describe("tRPC procedure recognition", () => {
         n.invoice.list.useSuspenseQuery();
       `),
     ).toEqual([
-      {
-        kind: "network",
-        value: "post.byId",
-        mechanism: "trpc:procedure:useQuery",
-      },
-      {
-        kind: "network",
-        value: "post.add",
-        mechanism: "trpc:procedure:useMutation",
-      },
-      {
-        kind: "network",
-        value: "feed",
-        mechanism: "trpc:procedure:useInfiniteQuery",
-      },
-      {
-        kind: "network",
-        value: "onEvent",
-        mechanism: "trpc:procedure:useSubscription",
-      },
-      {
-        kind: "network",
-        value: "invoice.list",
-        mechanism: "trpc:procedure:useSuspenseQuery",
-      },
+      expectedProcedure("post.byId", "useQuery"),
+      expectedProcedure("post.add", "useMutation"),
+      expectedProcedure("feed", "useInfiniteQuery"),
+      expectedProcedure("onEvent", "useSubscription"),
+      expectedProcedure("invoice.list", "useSuspenseQuery"),
     ]);
   });
 
@@ -145,16 +126,8 @@ describe("tRPC procedure recognition", () => {
         client.invalidateQueries({ queryKey: e.invoice.list.queryKey() });
       `),
     ).toEqual([
-      {
-        kind: "network",
-        value: "invoice.list",
-        mechanism: "trpc:procedure:queryOptions",
-      },
-      {
-        kind: "network",
-        value: "invoice.create",
-        mechanism: "trpc:procedure:mutationOptions",
-      },
+      expectedProcedure("invoice.list", "queryOptions"),
+      expectedProcedure("invoice.create", "mutationOptions"),
     ]);
   });
 });
@@ -176,17 +149,9 @@ describe("tRPC procedure recognition", () => {
         value: "/api/trpc",
         mechanism: "trpc:link:httpBatchLink",
       },
-      { kind: "network", value: "getUser", mechanism: "trpc:procedure:query" },
-      {
-        kind: "network",
-        value: "post.add",
-        mechanism: "trpc:procedure:mutate",
-      },
-      {
-        kind: "network",
-        value: "onPost",
-        mechanism: "trpc:procedure:subscribe",
-      },
+      expectedProcedure("getUser", "query"),
+      expectedProcedure("post.add", "mutate"),
+      expectedProcedure("onPost", "subscribe"),
     ]);
     expect(
       rpcEndpoints(`
@@ -221,16 +186,8 @@ describe("tRPC procedure recognition", () => {
         e.invoice.onChange.subscribe(undefined, { onData() {} });
       `),
     ).toEqual([
-      {
-        kind: "network",
-        value: "invoice.list",
-        mechanism: "trpc:procedure:query",
-      },
-      {
-        kind: "network",
-        value: "invoice.onChange",
-        mechanism: "trpc:procedure:subscribe",
-      },
+      expectedProcedure("invoice.list", "query"),
+      expectedProcedure("invoice.onChange", "subscribe"),
     ]);
   });
 
@@ -261,8 +218,8 @@ describe("tRPC binding identity and bundled syntax", () => {
       try {} catch (c) { c.users.query(); }
     `),
     ).toEqual([
-      { kind: "network", value: "users", mechanism: "trpc:procedure:query" },
-      { kind: "network", value: "posts", mechanism: "trpc:procedure:query" },
+      expectedProcedure("users", "query"),
+      expectedProcedure("posts", "query"),
     ]);
   });
 
@@ -277,9 +234,7 @@ describe("tRPC binding identity and bundled syntax", () => {
       rpcEndpoints(`
       var c = createTRPCClient({}); c.users.query();
     `),
-    ).toEqual([
-      { kind: "network", value: "users", mechanism: "trpc:procedure:query" },
-    ]);
+    ).toEqual([expectedProcedure("users", "query")]);
   });
 
   it("retains one client initializer across variable redeclarations", () => {
@@ -303,9 +258,7 @@ describe("tRPC binding identity and bundled syntax", () => {
       if (flag) { var conditional = createTRPCClient({}); }
       conditional.groups.query();
     `),
-    ).toEqual([
-      { kind: "network", value: "users", mechanism: "trpc:procedure:query" },
-    ]);
+    ).toEqual([expectedProcedure("users", "query")]);
   });
 
   it("recognizes surviving factory names inside bundled call wrappers", () => {
@@ -317,7 +270,8 @@ describe("tRPC binding identity and bundled syntax", () => {
       c.users.query();
       const p = (t.createTRPCProxyClient as any)({});
       p.posts.query();
-      (0, t.httpLink)({ url: "/api/other" });
+      (0, t.httpLink)({ url: \`/api/other\` });
+      (track(), t.httpLink)({ url: "/api/effect" });
     `),
     ).toEqual([
       {
@@ -325,16 +279,16 @@ describe("tRPC binding identity and bundled syntax", () => {
         value: "/api/rpc",
         mechanism: "trpc:link:httpBatchLink",
       },
-      { kind: "network", value: "users", mechanism: "trpc:procedure:query" },
-      { kind: "network", value: "posts", mechanism: "trpc:procedure:query" },
+      expectedProcedure("users", "query"),
+      expectedProcedure("posts", "query"),
       { kind: "network", value: "/api/other", mechanism: "trpc:link:httpLink" },
     ]);
   });
 
-  it("preserves procedure paths beyond the former nesting cutoff", () => {
+  it("preserves a procedure path of 64 segments", () => {
     const path = Array.from({ length: 64 }, (_, i) => `router${i}`).join(".");
     expect(rpcEndpoints(`root.${path}.useQuery();`)).toEqual([
-      { kind: "network", value: path, mechanism: "trpc:procedure:useQuery" },
+      expectedProcedure(path, "useQuery"),
     ]);
   });
 });

@@ -47,12 +47,9 @@ const fileEntry = (
 const unavailableFileEntry = (
   overrides: Partial<UnavailableFileEntry> = {},
 ): UnavailableFileEntry => ({
-  path: "src/main.ts",
-  kind: "file",
+  ...fileEntry(),
   sha256: null,
   size: null,
-  language: "TypeScript",
-  classifications: ["source"],
   content_state: "unreadable",
   limitations: ["Permission denied"],
   ...overrides,
@@ -138,7 +135,16 @@ const registerSourceCommitmentTests = (): void => {
           symlinkEntry(),
         ],
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["entries", 1, "sha256"],
+            code: "invalid_type",
+          }),
+        ],
+      }),
+    );
   });
 
   it("rejects stale roots and commits file, directory, and symlink semantics", () => {
@@ -166,6 +172,7 @@ const registerSourceCommitmentTests = (): void => {
         input.exclusions = [
           {
             path: "private.env",
+            entry_kind: "file",
             reason: "configured-secret",
             pattern: ".env",
           },
@@ -187,7 +194,12 @@ const registerSourceCommitmentTests = (): void => {
         ...graphInput(),
         inventory_state: "partial",
         exclusions: [
-          { path: "private.env", reason: "configured-secret", pattern },
+          {
+            path: "private.env",
+            entry_kind: "file",
+            reason: "configured-secret",
+            pattern,
+          },
         ],
       });
     expect(graphWith(".env").root_sha256).not.toBe(
@@ -243,7 +255,16 @@ describe("historical source graph", () => {
           local_diagnostics: undefined,
         })),
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["entries", 0, "local_diagnostics"],
+            code: "invalid_type",
+          }),
+        ]),
+      }),
+    );
   });
 
   registerSourceCommitmentTests();
@@ -402,7 +423,16 @@ describe("partial historical source graphs", () => {
             : entry,
         ),
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["entries", 2, "target"],
+            code: "invalid_type",
+          }),
+        ],
+      }),
+    );
   });
 
   it("preserves partial observations but rejects every partial complete graph", () => {
@@ -427,6 +457,7 @@ describe("partial historical source graphs", () => {
         exclusions: [
           {
             path: "secret",
+            entry_kind: "file" as const,
             reason: "configured-secret" as const,
             pattern: "secret",
           },
@@ -475,13 +506,28 @@ describe("historical source graph validation", () => {
   it("rejects strict unknown fields, invalid VCS, and dangling internal edges", () => {
     expect(() =>
       createHistoricalSourceGraph({ ...graphInput(), surprise: true }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({ path: [], code: "unrecognized_keys" }),
+        ],
+      }),
+    );
     expect(() =>
       createHistoricalSourceGraph({
         ...graphInput(),
         vcs: { kind: "git", head: "main", dirty: false },
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["vcs", "head"],
+            code: "invalid_format",
+          }),
+        ],
+      }),
+    );
     expect(() =>
       createHistoricalSourceGraph({
         ...graphInput(),
@@ -503,7 +549,13 @@ describe("historical source graph validation", () => {
         ...createHistoricalSourceGraph(graphInput()),
         extra: true,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({ path: [], code: "unrecognized_keys" }),
+        ],
+      }),
+    );
   });
 });
 
@@ -560,10 +612,8 @@ describe("historical source graph excluded symlink targets", () => {
       path: "secret.txt",
       reason: "configured-secret",
       pattern: "secret.txt",
-    };
-    expect(() => createHistoricalSourceGraph(input)).toThrow(
-      /recorded exclusion/u,
-    );
+    } as (typeof input.exclusions)[number];
+    expect(() => createHistoricalSourceGraph(input)).toThrow(/entry_kind/u);
   });
 });
 
@@ -632,7 +682,16 @@ it.each([
   const input = graphInput();
   input.entries = [fileEntry({ path })];
   input.relationships = [];
-  expect(() => createHistoricalSourceGraph(input)).toThrow();
+  expect(() => createHistoricalSourceGraph(input)).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          path: ["entries", 0, "path"],
+          code: "custom",
+        }),
+      ],
+    }),
+  );
 });
 
 it("rejects NUL in observed symlink targets before graph identity", () => {

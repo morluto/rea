@@ -1,21 +1,17 @@
 import { uniqueSorted } from "../domain/canonicalOrdering.js";
 import { blocksProcessStart } from "../config/processStart.js";
-import type {
-  ClientRegistrationStatus,
-  UnhealthyClientRegistrationStatus,
-} from "./ClientRegistrationStatus.js";
+import type { ClientRegistrationStatus } from "./ClientRegistrationStatus.js";
 import { manualRegistrationRemediation } from "./SupportedClients.js";
 import { isDesktopBuildInformationalCheck } from "./DesktopBuildDoctor.js";
 import {
   DESKTOP_BUILD_PROVIDER_ID,
   isDesktopBuildCheck,
-} from "./DoctorProviderIds.js";
+} from "../domain/doctorProviderIds.js";
+import type { DoctorScope, DoctorSkillState } from "./Doctor.js";
 import type {
   DoctorCheck,
   DoctorProviderInspection,
-  DoctorScope,
-  DoctorSkillState,
-} from "./Doctor.js";
+} from "../ports/DoctorProviderInspection.js";
 
 /** Normalized readiness boundary included in every doctor response. */
 export interface DoctorScopeReport {
@@ -27,9 +23,12 @@ export interface DoctorScopeReport {
   readonly target: string | null;
 }
 
-interface DoctorProviderState {
+/** Provider facts that decide which providers a scope can select. */
+export interface DoctorProviderState {
   readonly hopperAvailable: boolean;
   readonly hopperConfigured: boolean;
+  /** A launcher was found, whether or not its later checks pass. */
+  readonly hopperDiscovered?: boolean;
   readonly providerInspections: readonly DoctorProviderInspection[] | undefined;
 }
 
@@ -40,6 +39,119 @@ interface DoctorScopeInput {
   readonly providers: DoctorProviderState;
   readonly scope: DoctorScopeReport;
 }
+
+/**
+ * The clients, providers and skill this host has set up, with their readiness
+ * under the explicit-scope rules, so an audit-wide report can tell a failure in
+ * the configured workflow apart from one in components the user never set up.
+ */
+export interface DoctorConfiguredScopeReport {
+  readonly clients: readonly string[];
+  readonly providers: readonly string[];
+  readonly skill: boolean;
+  readonly healthy: boolean;
+  /** The exact, unquoted arguments of the doctor invocation for this scope. */
+  readonly argv: readonly string[];
+  /** `argv` quoted for this host's shell: PowerShell on Windows, POSIX elsewhere. */
+  readonly command: string;
+  /** The checks that make this scope unhealthy; empty when it is healthy. */
+  readonly failing_checks: readonly DoctorCheck[];
+}
+
+/** Clients and providers this host has set up. */
+export interface DoctorConfiguredSelection {
+  readonly clients: readonly string[];
+  readonly providers: readonly string[];
+}
+
+/**
+ * Select the registered clients with the configured or discovered providers;
+ * absent when nothing is set up. Hopper is selected by presence, not
+ * readiness, so a found but failing Hopper stays visible.
+ */
+export const selectConfiguredDoctorScope = (
+  clients: readonly string[],
+  providers: DoctorProviderState,
+): DoctorConfiguredSelection | undefined => {
+  const selectedProviders = uniqueSorted([
+    ...(providers.providerInspections ?? [])
+      .filter(({ configured }) => configured)
+      .map(({ id }) => id),
+    ...(providers.hopperConfigured || providers.hopperDiscovered === true
+      ? ["hopper"]
+      : []),
+  ]);
+  return clients.length === 0 && selectedProviders.length === 0
+    ? undefined
+    : { clients: uniqueSorted(clients), providers: selectedProviders };
+};
+
+/**
+ * Judge a configured selection as `rea doctor` judges its explicit scope. The
+ * facts must be the ones that scope collects, including the skill copies of
+ * the selected clients rather than every installed copy.
+ */
+export const configuredDoctorScope = (
+  input: Omit<DoctorScopeInput, "scope"> & {
+    readonly selection: DoctorConfiguredSelection;
+    readonly target: string | null;
+    /** Whether any selected skill copy exists, including a partial install. */
+    readonly skillInstalled: boolean;
+    readonly platform: NodeJS.Platform;
+    /** How this process was launched: `rea`, or a pinned `npx`/`bunx` package. */
+    readonly launcher: readonly string[];
+  },
+): DoctorConfiguredScopeReport => {
+  const { clients, providers } = input.selection;
+  const skill = input.skillInstalled;
+  const judged = scopeDoctorChecks({
+    ...input,
+    scope: {
+      mode: "explicit",
+      clients,
+      providers,
+      skill,
+      target: input.target,
+    },
+  });
+  const argv = [
+    ...input.launcher,
+    "doctor",
+    ...clients.flatMap((client) => ["--client", client]),
+    ...providers.flatMap((provider) => ["--provider", provider]),
+    ...(skill ? ["--skill"] : []),
+    // Attached, so a flag-shaped path such as `--json` or PowerShell's
+    // stop-parsing `--%` stays the option's value rather than a token.
+    ...(input.target === null ? [] : [`--target=${input.target}`]),
+  ];
+  return {
+    clients,
+    providers,
+    skill,
+    healthy: judged.healthy,
+    argv,
+    command: argv
+      .map((argument) => shellArgument(argument, input.platform))
+      .join(" "),
+    failing_checks: judged.scopeChecks.filter(({ ok }) => !ok),
+  };
+};
+
+/**
+ * Quote one argument only when it needs it: single quotes with doubled quotes
+ * for PowerShell, REA's documented Windows shell, or POSIX escaping elsewhere.
+ * PowerShell also gives a leading `@` (splatting, `@()`, `@{}`) and `,` (array
+ * construction) special meaning in argument mode, so those are quoted there.
+ */
+const shellArgument = (value: string, platform: NodeJS.Platform): string => {
+  if (platform === "win32")
+    return /^(?!@)[\w./:@%+=-]+$/u.test(value)
+      ? value
+      : `'${value.replaceAll("'", "''")}'`;
+  return /^[\w./:@%+=,-]+$/u.test(value)
+    ? value
+    : `'${value.replaceAll("'", "'\\''")}'`;
+};
 
 /** Normalize a caller-selected doctor readiness boundary. */
 export const normalizeDoctorScope = (
@@ -56,6 +168,34 @@ export const normalizeDoctorScope = (
   target: target ?? null,
 });
 
+/** Evaluate audit-wide health while treating unconfigured providers as optional. */
+export const doctorHealthy = (
+  checks: readonly DoctorCheck[],
+  providers: DoctorProviderState,
+): boolean => {
+  const { providerInspections } = providers;
+  const requiredChecksPass = checks.every(({ name, ok }) => {
+    if (isDesktopBuildCheck(name) || ok) return true;
+    // Validate the supplied setting independently of provider discovery.
+    if (
+      providerInspections === undefined ||
+      name === "hopper-startup-timeout" ||
+      !isProviderCheck(name, providerInspections)
+    )
+      return false;
+    if (isHopperCheck(name)) return !providers.hopperConfigured;
+    return !providerInspections.some(
+      ({ id, configured }) => configured && doctorProviderCheckName(id, name),
+    );
+  });
+  return (
+    requiredChecksPass &&
+    (providerInspections === undefined ||
+      providers.hopperAvailable ||
+      providerInspections.some(({ available }) => available))
+  );
+};
+
 /** Partition diagnostics into required and informational scope checks. */
 export const scopeDoctorChecks = (
   input: DoctorScopeInput,
@@ -71,12 +211,14 @@ export const scopeDoctorChecks = (
     ({ name }) =>
       name === "node" || (input.scope.target !== null && name === "target"),
   );
-  const clientChecks = input.scope.clients.map((client) =>
-    selectedRegistrationCheck(
-      client,
-      input.registrations.find((candidate) => candidate.client === client),
-    ),
-  );
+  const clientChecks = input.scope.clients.map((client) => {
+    const status = input.registrations.find(
+      (candidate) => candidate.client === client,
+    );
+    return status === undefined
+      ? undetectedRegistrationCheck(client)
+      : clientRegistrationCheck(status);
+  });
   const environmentChecks = input.checks.filter((check) =>
     registrationEnvironmentInScope(check, input.scope),
   );
@@ -156,11 +298,13 @@ const registrationEnvironmentInScope = (
   );
 };
 
+const isHopperCheck = (name: string): boolean => name.startsWith("hopper");
+
 const isProviderCheck = (
   name: string,
   inspections: readonly DoctorProviderInspection[] | undefined,
 ): boolean =>
-  name.startsWith("hopper") ||
+  isHopperCheck(name) ||
   inspections?.some(({ id }) => doctorProviderCheckName(id, name)) === true;
 
 const selectedProviderChecksFor = (
@@ -170,7 +314,7 @@ const selectedProviderChecksFor = (
 ): readonly DoctorCheck[] => {
   const selected = checks.filter(({ name }) =>
     providerId === "hopper"
-      ? name.startsWith("hopper")
+      ? isHopperCheck(name)
       : doctorProviderCheckName(providerId, name),
   );
   const available =
@@ -178,8 +322,7 @@ const selectedProviderChecksFor = (
       ? providers.hopperAvailable
       : providers.providerInspections?.find(({ id }) => id === providerId)
           ?.available === true;
-  if (available && selected.every(({ ok }) => ok)) return selected;
-  if (selected.some(({ ok }) => !ok)) return selected;
+  if (available || selected.some(({ ok }) => !ok)) return selected;
   return [
     ...selected,
     {
@@ -213,46 +356,40 @@ const requiredDesktopBuildChecks = (
       ];
 };
 
-const selectedRegistrationCheck = (
-  client: string,
-  status: ClientRegistrationStatus | undefined,
-): DoctorCheck => {
+const undetectedRegistrationCheck = (client: string): DoctorCheck => {
   const manual = manualRegistrationRemediation(client);
-  if (status === undefined && manual !== undefined)
-    return {
-      name: `registration:${client}`,
-      ok: false,
-      classification: "config_drift",
-      detail: `${client} is not registered through a local configuration file.`,
-      remediation: manual,
-    };
-  return status === undefined
-    ? {
-        name: `registration:${client}`,
-        ok: false,
-        classification: "config_drift",
-        detail: `Requested client ${client} was not detected.`,
-        remediation: `Install or select ${client}, then run rea setup --client ${client}.`,
-      }
-    : status.state === "aligned"
-      ? {
-          name: `registration:${client}`,
-          ok: true,
-          classification: "healthy",
-          detail: status.config_path,
-        }
-      : registrationCheck(status);
+  return {
+    name: `registration:${client}`,
+    ok: false,
+    classification: "config_drift",
+    detail:
+      manual === undefined
+        ? `Requested client ${client} was not detected.`
+        : `${client} is not registered through a local configuration file.`,
+    remediation:
+      manual ??
+      `Install or select ${client}, then run rea setup --client ${client}.`,
+  };
 };
 
-const registrationCheck = (
-  status: UnhealthyClientRegistrationStatus,
-): DoctorCheck => ({
-  name: `registration:${status.client}`,
-  ok: false,
-  classification: status.state === "unknown" ? "unknown" : "config_drift",
-  detail: status.config_path,
-  remediation: status.remediation,
-});
+/** Project a detected registration for either an explicit client check or an audit. */
+export const clientRegistrationCheck = (
+  status: ClientRegistrationStatus,
+): DoctorCheck => {
+  const aligned = status.state === "aligned";
+  return {
+    name: `registration:${status.client}`,
+    ok: aligned,
+    classification: aligned
+      ? "healthy"
+      : status.state === "unknown"
+        ? "unknown"
+        : "config_drift",
+    detail: status.config_path,
+    ...(status.scope === undefined ? {} : { details: { scope: status.scope } }),
+    ...(aligned ? {} : { remediation: status.remediation }),
+  };
+};
 
 const selectedSkillCheck = (
   state: DoctorScopeInput["skillState"],

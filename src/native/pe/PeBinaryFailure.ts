@@ -1,30 +1,22 @@
+import type { AnalysisParameterLimit } from "../../domain/analysisSettings.js";
+import { decodeLimit } from "../../domain/parseFailure.js";
+import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import {
-  stableArtifactInputRecovery,
-  projectStableArtifactFailure,
-} from "../../artifacts/StableArtifactFailure.js";
-import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
-import type { StableArtifactSnapshot } from "../../artifacts/readStableArtifact.js";
+  artifactFileCeilingConstraint,
+  artifactReadBudgetConstraint,
+  type CompletedStableArtifact,
+} from "../../resources/index.js";
+import type {
+  AnalysisError,
+  AnalysisErrorOptions,
+  AnalysisPartialObservation,
+} from "../../domain/analysisErrorBase.js";
+import type { ResourceConstraintRecovery } from "../../domain/analysisErrorCore.js";
 import {
-  artifactFilePrimaryFacts,
-  artifactFileCancellationCause,
-  type ArtifactFilePrimaryFacts,
-} from "../../artifacts/ArtifactFileOperation.js";
-import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisAccessDeniedError,
-  AnalysisArtifactChangedError,
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
-  type ResourceConstraintRecovery,
-} from "../../domain/analysisErrorCore.js";
-import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
-import {
-  BinaryFormatFailure,
   BinaryResourceFailure,
-} from "../metadata/BinaryContainer.js";
+  binaryResourceAllowance,
+} from "../../domain/binaryContainer.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 
 interface PeBinaryInput {
   readonly path: string;
@@ -33,122 +25,99 @@ interface PeBinaryInput {
 interface PeBinaryFailureOptions<Limit extends string> {
   readonly operation: string;
   readonly providerId: string;
-  readonly fileSizeRemediation: () => string;
-  readonly limit: (cause: BinaryResourceFailure) => Limit | null;
-  readonly limitRecovery: (limit: Limit | null) => ResourceConstraintRecovery;
+  /**
+   * The whole-file ceiling of the identity pass (`max_file_bytes` does not
+   * raise it), or an adjustable `max_file_bytes` parameter limit when
+   * `max_file_bytes` directly bounds the whole-file read.
+   */
+  readonly fileCeiling:
+    | { readonly name: string; readonly bytes: number }
+    | { readonly parameterLimit: AnalysisParameterLimit };
+  /** The allowances the parser names in its `BinaryResourceFailure`; no other reaches these readers. */
+  readonly limits?: readonly Limit[];
+  /** The control or recovery of the named allowance. */
+  readonly limitRecovery?: (
+    limit: Limit,
+    failure: BinaryResourceFailure,
+  ) => Parameters<typeof parseLimitConstraint>[3];
+  /** A verified report the failure keeps, such as one completed before final cleanup failed. */
+  readonly completed?: AnalysisPartialObservation;
 }
 
-const peBinaryFailurePrimary = <Limit extends string>(
-  facts: ArtifactFilePrimaryFacts,
-  input: PeBinaryInput,
-  options: PeBinaryFailureOptions<Limit>,
-): AnalysisError => {
-  const { operation, providerId } = options;
-  const { cause, origin } = facts;
-  if (origin === "owned-or-classified" && cause instanceof AnalysisError)
-    return cause;
-  if (
-    origin === "owned-or-classified" &&
-    cause instanceof ArtifactReaderFailure &&
-    cause.reason === "integrity"
-  )
-    return new AnalysisArtifactChangedError(
-      operation,
-      input.path,
-      cause.message,
-      { cause },
-    );
-  if (
-    origin === "owned-or-classified" &&
-    cause instanceof ArtifactReaderFailure &&
-    cause.reason === "cancelled"
-  )
-    return new AnalysisCancelledError(operation, {
-      cause: artifactFileCancellationCause(cause),
-    });
-  if (cause instanceof BinaryResourceFailure) {
-    const limit = options.limit(cause);
-    return new AnalysisResourceConstraintError(
-      operation,
-      "capacity",
-      `Selected artifact ${input.path}: ${cause.message}`,
-      { boundary: cause.boundary, maximum: cause.maximum_bytes, limit },
-      { cause, ...options.limitRecovery(limit) },
-    );
-  }
-  if (cause instanceof BinaryFormatFailure)
-    return cause.kind === "unsupported"
-      ? new AnalysisUnsupportedTargetError(
-          operation,
-          input.path,
-          cause.message,
-          { cause },
-        )
-      : new AnalysisInputError(operation, { cause }, [
-          {
-            path: ["path"],
-            reason: "invalid_format",
-            message: `Selected artifact ${input.path}: ${cause.message}`,
-          },
-        ]);
-  if (
-    origin === "owned-or-classified" &&
-    cause instanceof ArtifactReaderFailure
-  ) {
-    if (cause.reason === "limit")
-      return new AnalysisResourceConstraintError(
-        operation,
-        "file-size",
-        cause.message,
-        { max_file_bytes: input.max_file_bytes },
-        {
-          cause,
-          retryable: false,
-          remediationAction: options.fileSizeRemediation(),
-        },
-      );
-    if (cause.reason === "path" || cause.reason === "format")
-      return new AnalysisInputError(
-        operation,
-        { cause, ...stableArtifactInputRecovery(cause) },
-        [{ path: ["path"], reason: "invalid_format", message: cause.message }],
-      );
-  }
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(operation, input.path, cause.code, {
-        cause,
-      });
-    if (isSelectedRegularFileError(cause))
-      return new AnalysisInputError(operation, { cause }, [
-        {
-          path: ["path"],
-          reason: "invalid_value",
-          message: `Selected image could not be read (${String(cause.code)}): ${input.path}.`,
-        },
-      ]);
-  }
-  return new ProviderAdapterError(providerId, operation, {
-    cause,
-    diagnostics: {
-      path: input.path,
-      reason: cause instanceof Error ? cause.message : String(cause),
-    },
-  });
-};
-
 /** Keep one PE error interpretation while preserving the provider's cleanup and partial facts. */
-export const projectPeBinaryFailure = <Limit extends string>(
+export const projectPeBinaryFailure = <Limit extends string = never>(
   cause: unknown,
   input: PeBinaryInput,
   options: PeBinaryFailureOptions<Limit>,
-  snapshot?: StableArtifactSnapshot,
-): AnalysisError =>
-  projectStableArtifactFailure(
+  snapshot?: CompletedStableArtifact,
+): AnalysisError => {
+  const { operation, providerId } = options;
+  return projectOfflineArtifactFailure(
     cause,
-    peBinaryFailurePrimary(artifactFilePrimaryFacts(cause), input, options),
-    input.path,
-    options.providerId,
-    options.operation,
+    {
+      providerId,
+      operation,
+      path: input.path,
+      description: "image",
+      recognise: (failure) => {
+        const readBudget = artifactReadBudgetConstraint(operation, failure, {
+          max_file_bytes: input.max_file_bytes,
+        });
+        if (readBudget !== undefined) return readBudget;
+        if (
+          failure instanceof BinaryResourceFailure &&
+          options.limits !== undefined &&
+          options.limitRecovery !== undefined
+        ) {
+          const limit = binaryResourceAllowance(failure, options.limits);
+          if (limit === null) return undefined;
+          return parseLimitConstraint(operation, "capacity", failure, {
+            path: input.path,
+            ...options.limitRecovery(limit, failure),
+          });
+        }
+        return undefined;
+      },
+      fileSize: (failure) => {
+        if (!("parameterLimit" in options.fileCeiling))
+          return artifactFileCeilingConstraint(
+            operation,
+            failure,
+            options.fileCeiling,
+            {
+              max_file_bytes: input.max_file_bytes,
+            },
+          );
+        const { parameterLimit } = options.fileCeiling;
+        const requiredBytes = failure.observedBytes;
+        const limit: AnalysisParameterLimit =
+          requiredBytes === undefined ||
+          requiredBytes > BigInt(Number.MAX_SAFE_INTEGER)
+            ? parameterLimit
+            : { ...parameterLimit, required_value: Number(requiredBytes) };
+        return parseLimitConstraint(
+          operation,
+          "file-size",
+          decodeLimit(
+            "pe",
+            failure.message,
+            {
+              name: parameterLimit.parameter,
+              maximum: parameterLimit.effective_value,
+              ...(requiredBytes === undefined
+                ? {}
+                : { required: requiredBytes }),
+            },
+            { cause: failure },
+          ),
+          {
+            retryable: false,
+            limit,
+          },
+        );
+      },
+    },
     snapshot,
+    options.completed,
   );
+};

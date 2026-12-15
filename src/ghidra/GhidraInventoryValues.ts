@@ -3,10 +3,14 @@ import {
   parseGhidraAddressNameResult,
 } from "./GhidraAddressNameValues.js";
 import { GHIDRA_INVENTORY_OPERATIONS } from "./GhidraInventoryOperations.js";
+import { exportBodyMetadataSchema } from "../domain/native/nativeOperationFacts.js";
 import { nativeSearchFields } from "../domain/native/nativeSearch.js";
 import { nativeSymbolMetadataSchema } from "../domain/native/nativeSymbol.js";
 import { nativeAddressObservationSchema } from "../domain/native/nativeAddress.js";
-import { nativeByteReadSchema } from "../domain/native/nativeByteRead.js";
+import {
+  MAX_READ_BYTES_LENGTH,
+  nativeByteReadSchema,
+} from "../domain/native/nativeByteRead.js";
 import { z } from "zod";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import {
@@ -15,6 +19,12 @@ import {
   validateBytePattern,
   byteSearchResultSchema,
 } from "../domain/native/bytePattern.js";
+import {
+  MAX_INSTRUCTION_SEARCH_MATCHES,
+  instructionQueryFields,
+  instructionSearchResultSchema,
+  validateInstructionSearch,
+} from "../domain/native/nativeInstructionSearch.js";
 import {
   normalizeNativeLoadImageObservation,
   nativeLoadImageObservationSchema,
@@ -26,12 +36,14 @@ import {
   AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
 import { projectBinaryOverview } from "../domain/native/nativeSegments.js";
+import { outputContractDiagnostics } from "../domain/native/nativeProviderOutput.js";
 import {
   availableFunctionBodySchema,
   functionBodyEntryAgrees,
+  type functionBodySchema,
 } from "../domain/native/functionBody.js";
 import { procedureIdentitySchema } from "../domain/native/procedureInfo.js";
-import { jsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 
@@ -83,11 +95,22 @@ const inputSchemas = {
       cursor: z.string().min(1).optional(),
     })
     .superRefine(validateBytePattern),
+  search_instructions: z
+    .strictObject({
+      ...instructionQueryFields,
+      document,
+      procedure: identifier.optional(),
+      start: explicitAddress.optional(),
+      end: explicitAddress.optional(),
+      limit: z.int().min(1).max(MAX_INSTRUCTION_SEARCH_MATCHES).default(100),
+      cursor: z.string().min(1).optional(),
+    })
+    .superRefine(validateInstructionSearch),
   inspect_native_load_image: z.strictObject({}),
   read_bytes: z.strictObject({
     document,
     address: explicitAddress,
-    length: z.int().min(1).max(Number.MAX_SAFE_INTEGER).default(256),
+    length: z.int().min(1).max(MAX_READ_BYTES_LENGTH).default(256),
   }),
   address_to_file_offset: z.strictObject({
     document,
@@ -198,6 +221,15 @@ export const ghidraFunctionBodySchema = availableFunctionBodySchema.safeExtend({
     }),
   ),
 });
+
+/** A reported local function body must cover its own entry point. */
+export const ghidraProcedureBodyEntryAgrees = (
+  body: z.infer<typeof functionBodySchema>,
+  entry: string,
+  external: boolean,
+): boolean =>
+  functionBodyEntryAgrees(body, entry) &&
+  (!body.available || external || body.contains_entry);
 
 /** Canonical Ghidra identity, retaining the generic dossier's name and symbol admission. */
 export const ghidraFunctionIdentitySchema = procedureIdentitySchema
@@ -319,6 +351,13 @@ const canonicalByteCoverage = byteCoverage.blocks.element.safeExtend({
   end: nativeAddressObservationSchema,
 });
 
+const instructionMatch = instructionSearchResultSchema.shape.matches.element;
+const canonicalInstructionRange = z.strictObject({
+  start: nativeAddressObservationSchema,
+  end: nativeAddressObservationSchema,
+});
+const instructionSearched = instructionSearchResultSchema.shape.searched;
+
 const resultSchemas = {
   read_binary_inventory_summary: z
     .strictObject({
@@ -337,6 +376,24 @@ const resultSchemas = {
       skipped_overlays: z.array(canonicalByteCoverage),
     }),
   }),
+  search_instructions: instructionSearchResultSchema.safeExtend({
+    matches: z
+      .array(
+        instructionMatch.safeExtend({
+          address: nativeAddressObservationSchema,
+          procedure: instructionMatch.shape.procedure
+            .unwrap()
+            .safeExtend({ address: nativeAddressObservationSchema })
+            .nullable(),
+        }),
+      )
+      .max(MAX_INSTRUCTION_SEARCH_MATCHES),
+    searched: instructionSearched.safeExtend({
+      ranges: z.array(canonicalInstructionRange),
+      first: nativeAddressObservationSchema.nullable(),
+      last: nativeAddressObservationSchema.nullable(),
+    }),
+  }),
   inspect_native_load_image: nativeLoadImageObservationSchema,
   read_bytes: nativeByteReadSchema
     .safeExtend({ address: nativeAddressObservationSchema })
@@ -348,7 +405,22 @@ const resultSchemas = {
   address_name: z.string().nullable(),
   list_documents: z.array(z.string().min(1)).length(1),
   list_names: z.array(symbolItem),
-  list_procedures: z.array(procedureItem),
+  list_procedures: z.array(
+    procedureItem
+      .extend({ export_body_metadata: z.unknown().exactOptional() })
+      .transform(({ export_body_metadata: advisory, ...row }) => {
+        if (advisory === undefined) return row;
+        const parsed = exportBodyMetadataSchema.safeParse(advisory);
+        return parsed.success &&
+          ghidraProcedureBodyEntryAgrees(
+            parsed.data.body,
+            row.address,
+            row.procedure.external,
+          )
+          ? { ...row, export_body_metadata: parsed.data }
+          : row;
+      }),
+  ),
   list_segments: z.array(segment),
   list_strings: z.array(stringItem),
   procedure_address: nativeAddressObservationSchema,
@@ -391,7 +463,7 @@ export function parseGhidraInventoryResult(
     const parsed = resultSchemas.inspect_native_load_image.safeParse(value);
     return parsed.success
       ? ok({ value: normalizeNativeLoadImageObservation(parsed.data) })
-      : err(inventoryOutputFailure(operation, parsed.error));
+      : err(inventoryOutputFailure(operation, parsed.error, value));
   }
   if (operation === "set_address_name" || operation === "set_addresses_names") {
     return parseGhidraAddressNameResult(operation, value, namingRequest);
@@ -399,22 +471,25 @@ export function parseGhidraInventoryResult(
   const parsed = resultSchemas[operation].safeParse(value);
   return parsed.success
     ? ok({
-        value: jsonValueSchema.parse(parsed.data),
+        // `value` was already admitted as JsonValue and `resultSchemas[operation]`
+        // outputs fresh plain objects/arrays whose fields are all JSON-safe.
+        value: parsed.data as JsonValue,
         // The overview omits detailed segment permissions, sections and provenance.
         // Load-image observations above undergo separate local attestation.
         ...(operation === "read_binary_inventory_summary"
           ? { rawResult: value }
           : {}),
       })
-    : err(inventoryOutputFailure(operation, parsed.error));
+    : err(inventoryOutputFailure(operation, parsed.error, value));
 }
 
 const inventoryOutputFailure = (
   operation: GhidraInventoryOperation,
-  cause: unknown,
+  cause: z.ZodError,
+  value: JsonValue,
 ): AnalysisOutputError =>
   new AnalysisOutputError(
     operation,
     "Ghidra bridge output did not match the inventory contract",
-    { cause },
+    { cause, diagnostics: outputContractDiagnostics(cause, value) },
   );

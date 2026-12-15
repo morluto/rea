@@ -2,13 +2,10 @@ import { Client } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
 
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
+import { failureLeaves } from "../../support/lifecycleHarness.js";
 import { err, ok } from "../../../src/domain/result.js";
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
-
-const failureLeaves = (reason: unknown): unknown[] =>
-  reason instanceof AggregateError
-    ? reason.errors.flatMap(failureLeaves)
-    : [reason];
+import { releaseOwnedCleanup } from "../../support/cleanupRelease.js";
 
 it("reports independent cleanup failures and retries only retained owners", async () => {
   const sdkFailure = new Error("controlled client close failure");
@@ -18,7 +15,7 @@ it("reports independent cleanup failures and retries only retained owners", asyn
   let allowProviderClose = false;
   const closeProvider = vi.fn(async () => {
     if (!allowProviderClose) return err(providerFailure);
-    providerFailure.resolveCleanup();
+    releaseOwnedCleanup(providerFailure);
     return ok(null);
   });
   const harness = await connectGhidraMcp("ghidra-harness-close", undefined, {

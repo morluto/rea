@@ -1,7 +1,8 @@
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { AnalysisOperationPort } from "../../../src/application/AnalysisProvider.js";
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
+import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisCancelledError,
@@ -12,7 +13,10 @@ import { batchDecompileResultSchema } from "../../../src/domain/native/batchDeco
 import { ENHANCED_TOOL_CONTRACTS } from "../../../src/contracts/enhancedToolContracts.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
 import { err, ok as resultOk } from "../../../src/domain/result.js";
-import { MAX_ENHANCED_RECORDS } from "../../../src/contracts/enhancedInputs.js";
+import {
+  enhancedInputSchemas,
+  MAX_ENHANCED_RECORDS,
+} from "../../../src/contracts/enhancedInputs.js";
 
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
@@ -20,7 +24,10 @@ import {
   connect,
   jsonResult,
 } from "./enhancedToolsHarness.js";
-import { observed as ok } from "../../fixtures/analysisExecution.js";
+import {
+  createFixtureProviderIdentity,
+  observed as ok,
+} from "../../fixtures/analysisExecution.js";
 
 afterEach(closeEnhancedToolResources);
 
@@ -30,18 +37,14 @@ const relationshipExecution = (
   relationshipCoverage?: RelationshipCoverage,
 ) =>
   resultOk(
-    createAnalysisExecution(
-      result,
-      { id: "fixture", name: "Fixture analysis provider", version: "1" },
-      {
-        limitations,
-        ...(relationshipCoverage === undefined ? {} : { relationshipCoverage }),
-      },
-    ),
+    createAnalysisExecution(result, createFixtureProviderIdentity(), {
+      limitations,
+      ...(relationshipCoverage === undefined ? {} : { relationshipCoverage }),
+    }),
   );
 
 describe("enhanced MCP relationship limitations", () => {
-  it("preserves per-node relationship limitations and keeps observed edges", async () => {
+  it("reports a node's relationship limitations once, in its coverage, and keeps observed edges", async () => {
     const limitation = "ARM64 call targets are only partially resolved.";
     const client = await connect({
       execute: async (name, arguments_) => {
@@ -53,7 +56,11 @@ describe("enhanced MCP relationship limitations", () => {
           arguments_.procedure === "0x1" ? ["0x2"] : [],
           arguments_.procedure === "0x1" ? [limitation] : [],
           arguments_.procedure === "0x1"
-            ? { status: "partial", limitations: [limitation] }
+            ? {
+                status: "partial",
+                limitations: [limitation],
+                limited_directions: ["callees"],
+              }
             : { status: "complete" },
         );
       },
@@ -71,7 +78,6 @@ describe("enhanced MCP relationship limitations", () => {
               address: "0x1",
               status: "ok",
               calls: ["0x2"],
-              limitations: [limitation],
               relationship_coverage: {
                 status: "partial",
                 limitations: [limitation],
@@ -82,6 +88,13 @@ describe("enhanced MCP relationship limitations", () => {
         limitations: [limitation],
       },
     });
+    // The node does not repeat what its coverage already states.
+    const root = (
+      graph.structuredContent as {
+        normalized_result: { graph: Record<string, object[]> };
+      }
+    ).normalized_result.graph["0"]?.[0];
+    expect(root).not.toHaveProperty("limitations");
     const trace = await client.callTool({
       name: "trace_call_path",
       arguments: { start: "0x1", goal: "0x2" },
@@ -125,7 +138,6 @@ describe("enhanced MCP graph caveats", () => {
     });
     expect(graph.structuredContent).toMatchObject({
       limitations: [
-        expect.stringMatching(/artifact identity.*unavailable/iu),
         "Derived by an REA composed workflow.",
         `Fixture analysis provider (fixture 1) procedure_callees: ${caveat}`,
         `Fixture analysis provider (fixture 1) procedure_callees: ${leafCaveat}`,
@@ -204,10 +216,7 @@ describe("enhanced MCP graph caveats", () => {
             {
               status: "ok",
               relationship_coverage: { status: "unknown" },
-              limitations: [
-                "Provider did not report relationship coverage.",
-                caveat,
-              ],
+              limitations: [caveat],
             },
           ],
         },
@@ -280,6 +289,7 @@ describe("trace_call_path MCP outcome semantics", () => {
         return relationshipExecution([], [], {
           status: "partial",
           limitations: ["one or more callees may be missing"],
+          limited_directions: ["callees"],
         });
       },
     });
@@ -383,7 +393,10 @@ describe("trace_call_path MCP outcome semantics", () => {
         },
         { signal: controller.signal },
       ),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     expect(calls).toEqual([
       "procedure_address",
       "procedure_address",
@@ -457,45 +470,78 @@ describe("enhanced MCP batch cancellation", () => {
   );
 });
 
-describe("enhanced MCP batches", () => {
-  it("advertises and enforces the batch input budget before provider calls", async () => {
-    let calls = 0;
-    const client = await connect(
-      {
-        execute: async () => {
-          calls += 1;
-          throw new Error("provider must not be called for invalid input");
-        },
+it("enforces the batch input budget before provider calls", async () => {
+  let calls = 0;
+  const client = await connect(
+    {
+      execute: async () => {
+        calls += 1;
+        throw new Error("provider must not be called for invalid input");
       },
-      {
-        // Admit the array plus its object member before schema validation.
-        REA_MCP_MAX_INPUT_ELEMENTS: String(MAX_ENHANCED_RECORDS + 2),
-      },
-    );
-    const { tools } = await client.listTools();
-    expect(
-      tools.find(({ name }) => name === "batch_decompile")?.inputSchema,
-    ).toMatchObject({
-      properties: { addresses: { maxItems: MAX_ENHANCED_RECORDS } },
-    });
+    },
+    {
+      // Admit the array plus its object member before schema validation.
+      REA_MCP_MAX_INPUT_ELEMENTS: String(MAX_ENHANCED_RECORDS + 2),
+    },
+  );
+  const { tools } = await client.listTools();
+  const served = tools.find(({ name }) => name === "batch_decompile");
+  if (served === undefined) throw new Error("batch_decompile is not served");
 
-    const result = await client.callTool({
-      name: "batch_decompile",
-      arguments: {
-        addresses: Array.from(
-          { length: MAX_ENHANCED_RECORDS + 1 },
-          () => "0x0",
-        ),
-      },
-    });
+  const addresses = Array.from({ length: MAX_ENHANCED_RECORDS }, () => "0x0");
+  const overLimit = { addresses: [...addresses, "0x1"] };
+  expect(
+    enhancedInputSchemas.batch_decompile.safeParse({ addresses }).success,
+  ).toBe(true);
+  expect(
+    enhancedInputSchemas.batch_decompile.safeParse(overLimit).success,
+  ).toBe(false);
+  // A batch at the limit passes the served schema; the handler refuses
+  // the oversized one whether or not the served schema states the bound.
+  const validate = new Ajv2020({
+    strict: false,
+    validateFormats: false,
+  }).compile(served.inputSchema);
+  expect(validate({ addresses })).toBe(true);
 
-    expect(result.isError).toBe(true);
-    expect(parseMcpToolError(result)).toMatchObject({
-      error: { code: "invalid_request", category: "invalid_input" },
-    });
-    expect(calls).toBe(0);
+  const result = await client.callTool({
+    name: "batch_decompile",
+    arguments: overLimit,
   });
 
+  expect(result.isError).toBe(true);
+  expect(parseMcpToolError(result)).toMatchObject({
+    error: {
+      code: "invalid_request",
+      category: "invalid_input",
+      details: {
+        issues: [
+          {
+            path: ["addresses"],
+            reason: "out_of_range",
+            maximum: MAX_ENHANCED_RECORDS,
+          },
+        ],
+      },
+    },
+  });
+  const malformed = await client.callTool({
+    name: "batch_decompile",
+    arguments: { addresses: "bad" },
+  });
+  expect(malformed.isError).toBe(true);
+  expect(parseMcpToolError(malformed)).toMatchObject({
+    error: {
+      code: "invalid_request",
+      details: {
+        issues: [{ path: ["addresses"], reason: "invalid_type" }],
+      },
+    },
+  });
+  expect(calls).toBe(0);
+});
+
+describe("enhanced MCP batches", () => {
   it("returns every batch item in caller order with its own result", async () => {
     const addresses = Array.from(
       { length: 37 },
@@ -550,7 +596,7 @@ describe("enhanced MCP batches", () => {
     });
   });
 
-  it("returns ordered typed batch failures and zero counts for empty input", async () => {
+  it("returns ordered typed batch failures and rejects empty input", async () => {
     const client = await connect({
       execute: async (name, arguments_) =>
         name === "procedure_address"
@@ -589,12 +635,13 @@ describe("enhanced MCP batches", () => {
             category: "execution_failure",
             details: { operation: "decompile", reason: "failed" },
             message: expect.stringMatching(
-              /unreadable result.*rea doctor.*repeating the unchanged request.*not expected to succeed/i,
+              /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,
             ),
             retryable: false,
+            retry_class: "never",
             remediation: {
               action: expect.stringMatching(
-                /unreadable result.*rea doctor.*repeating the unchanged request.*not expected to succeed/i,
+                /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,
               ),
             },
           },
@@ -604,12 +651,12 @@ describe("enhanced MCP batches", () => {
       succeeded: 1,
       failed: 1,
     });
-    expect(empty.isError).not.toBe(true);
-    expect(jsonResult(empty)).toEqual({
-      items: [],
-      total: 0,
-      succeeded: 0,
-      failed: 0,
+    expect(empty.isError).toBe(true);
+    expect(jsonResult(empty)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        category: "invalid_input",
+      },
     });
   });
 });
@@ -652,7 +699,7 @@ describe("enhanced MCP batch answers without pseudocode", () => {
         return resultOk(
           createAnalysisExecution(
             answer.result,
-            { id: "fixture", name: "Fixture analysis provider", version: "1" },
+            createFixtureProviderIdentity(),
             { limitations: answer.limitations },
           ),
         );
@@ -678,7 +725,13 @@ describe("enhanced MCP batch answers without pseudocode", () => {
     const evidence = contract.outputSchema.parse(result.structuredContent);
     expect(evidence.normalized_result).toMatchObject({
       items: [
-        { address: "0x1", status: "ok", pseudocode: answers["0x1"]?.result },
+        // Successful text keeps its own observation's caveats (#8350).
+        {
+          address: "0x1",
+          status: "ok",
+          pseudocode: answers["0x1"]?.result,
+          limitations: answers["0x1"]?.limitations,
+        },
         {
           address: "0x2",
           status: "unavailable",
@@ -725,9 +778,9 @@ describe("enhanced MCP batch answers without pseudocode", () => {
     const { items } = batchDecompileResultSchema.parse(
       evidence.normalized_result,
     );
-    // Successful text, a caveat-free null and a typed provider failure carry
-    // no item caveats; the batch Evidence aggregates every observation's.
-    for (const index of [0, 2, 5])
+    // A caveat-free null and a typed provider failure carry no item caveats;
+    // the batch Evidence aggregates every observation's.
+    for (const index of [2, 5])
       expect(items[index]).not.toHaveProperty("limitations");
     expect(evidence.limitations).toEqual(
       expect.arrayContaining([

@@ -7,9 +7,114 @@ import { z } from "zod";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { parseApplicationResult } from "../../support/cli/javascriptApplication.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
 const filter = "evidence_id,normalized_result.graph.nodes[0,1].node_id";
+
+const readStreamGraph = async (
+  cli: TestCli,
+  prefix: string,
+  filename: string,
+  source: string,
+) => {
+  const root = await createTestTempDirectory(prefix);
+  await writeFile(join(root, filename), source);
+  const output = await cli.run({
+    arguments: ["analyze-javascript-application", root, "--json"],
+  });
+  expect(output.exitCode).toBe(0);
+  return parseApplicationResult(output.json).semantic_graph;
+};
+
+const expectCandidateStreamLifecycle = (
+  graph: Awaited<ReturnType<typeof readStreamGraph>>,
+) => {
+  for (const relation of ["acquires", "releases"])
+    expect(graph.relations).toContainEqual(
+      expect.objectContaining({ relation, resolution: "candidate" }),
+    );
+};
+
+cliTest(
+  "reports a replaced stream constructor as an uncertain resource",
+  async ({ cli }) => {
+    const graph = await readStreamGraph(
+      cli,
+      "rea-js-stream-constructor-",
+      "main.js",
+      `
+    const fs = require("node:fs");
+    Object.defineProperty(fs, "ReadStream", { value: Custom });
+    const stream = fs.createReadStream("input", { start: -1 });
+    stream.close();
+  `,
+    );
+    expectCandidateStreamLifecycle(graph);
+    expect(graph.unknowns).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          family: "resource-lifecycle",
+          relation_kinds: ["acquires"],
+        }),
+      ]),
+    );
+  },
+);
+
+cliTest(
+  "retains stream resources after named constructor and validator mutations",
+  async ({ cli }) => {
+    const graph = await readStreamGraph(
+      cli,
+      "rea-js-stream-named-import-",
+      "main.mjs",
+      `
+    import fs, { ReadStream } from "node:fs";
+    import { Buffer as B } from "node:buffer";
+    Object.defineProperty(ReadStream.prototype, "start", { get() { return 0; }, set(value) {} });
+    B.isEncoding = () => true;
+    const reader = fs.createReadStream("input", { start: -1 });
+    reader.close();
+    const writer = fs.createWriteStream("output", { encoding: "nope" });
+    writer.close();
+  `,
+    );
+    expect(
+      graph.relations.filter(({ relation }) => relation === "acquires"),
+    ).toHaveLength(2);
+    expect(
+      graph.relations.filter(({ relation }) => relation === "releases"),
+    ).toHaveLength(2);
+    expectCandidateStreamLifecycle(graph);
+  },
+);
+
+cliTest(
+  "retains stream resources after inherited prototype mutations and constructor escapes",
+  async ({ cli }) => {
+    const graph = await readStreamGraph(
+      cli,
+      "rea-js-stream-shared-prototype-",
+      "main.mjs",
+      `
+    import fs, { ReadStream } from "node:fs";
+    import { Writable } from "node:stream";
+    import { Buffer as B } from "node:buffer";
+    configure(ReadStream); configure(B);
+    Object.defineProperty(Writable.prototype, "start", { get() { return 0; }, set(value) {} });
+    const reader = fs.createReadStream("input", { start: -1 }); reader.close();
+    const writer = fs.createWriteStream("output", { start: -1 }); writer.close();
+  `,
+    );
+    expect(
+      graph.relations.filter(({ relation }) => relation === "acquires"),
+    ).toHaveLength(2);
+    expect(
+      graph.relations.filter(({ relation }) => relation === "releases"),
+    ).toHaveLength(2);
+  },
+);
 
 for (const scenario of [
   {
@@ -151,7 +256,7 @@ cliTest(
     });
     expect(output.json).toMatchObject({
       code: "invalid_request",
-      details: { issues: [{ path: ["input_path"], reason: "invalid_value" }] },
+      details: { issues: [{ path: ["path"], reason: "invalid_value" }] },
     });
   },
 );

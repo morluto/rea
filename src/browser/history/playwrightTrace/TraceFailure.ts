@@ -1,73 +1,106 @@
 import { AnalysisError } from "../../../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
-  AnalysisArtifactChangedError,
-  AnalysisCancelledError,
-  AnalysisInputError,
+  AnalysisTargetFailureError,
   AnalysisResourceConstraintError,
+  fixedCeilingConstraint,
 } from "../../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../../domain/artifactOperationError.js";
-import { PLAYWRIGHT_TRACE_OPERATION as operation } from "../../../domain/playwrightTrace/playwrightTrace.js";
-import { ArtifactReaderFailure } from "../../../artifacts/ArtifactReader.js";
-import { artifactFileCancellationCause } from "../../../artifacts/ArtifactFileOperation.js";
-import { isSelectedRegularFileError } from "../../../filesystem/RegularFile.js";
-import { stableArtifactInputRecovery } from "../../../artifacts/StableArtifactFailure.js";
+import {
+  PLAYWRIGHT_TRACE_OPERATION as operation,
+  playwrightTraceLimitRecovery,
+  type PlaywrightTraceLimits,
+} from "../../../domain/playwrightTrace/playwrightTrace.js";
+import { fixedAllowanceOptions } from "../../../domain/fixedAllowanceRemediation.js";
+import {
+  ArtifactReaderFailure,
+  artifactFileCancellationError,
+  stableArtifactInputFailure,
+  readerIntegrityFailure,
+  artifactOperationReason,
+  projectSelectedArtifactFileFailure,
+} from "../../../resources/index.js";
+import type { ArtifactMemberCount } from "../../../domain/artifactReaderLimits.js";
+import { zipMemberCountConstraint } from "../../../config/artifactMemberCount.js";
 
 /** Classify the archive owner's facts without interpreting opaque cancellation reasons. */
-export const traceFailure = (cause: unknown, path: string): AnalysisError => {
+export const traceFailure = (
+  cause: unknown,
+  path: string,
+  limits: PlaywrightTraceLimits,
+  memberCount: ArtifactMemberCount | undefined,
+): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
   if (cause instanceof ArtifactReaderFailure) {
     if (cause.reason === "cancelled")
-      return new AnalysisCancelledError(operation, {
-        cause: artifactFileCancellationCause(cause),
-      });
+      return artifactFileCancellationError(operation, cause);
     if (cause.reason === "integrity")
-      return new AnalysisArtifactChangedError(operation, path, cause.message, {
-        cause,
-      });
-    if (cause.reason === "limit")
+      return readerIntegrityFailure(operation, path, cause);
+    if (cause.reason === "limit") {
+      if (cause.fixedAllowance !== undefined)
+        return fixedCeilingConstraint(
+          operation,
+          cause.boundary ?? "memory",
+          cause.message,
+          cause.fixedAllowance,
+          { cause },
+        );
+      const count =
+        memberCount === undefined
+          ? undefined
+          : zipMemberCountConstraint(operation, cause, memberCount);
+      if (count !== undefined) return count;
+      // The ZIP reader's plaintext-work budget grows with the archive size;
+      // this tool selects no expansion control, so it is fixed per archive.
+      if (cause.readerLimit !== undefined)
+        return fixedCeilingConstraint(
+          operation,
+          cause.boundary ?? "memory",
+          cause.message,
+          fixedAllowanceOptions(
+            "The Playwright trace ZIP expansion allowance (derived from the archive size)",
+            "parser",
+            {
+              limit: cause.readerLimit.effective_value,
+              unit: cause.readerLimit.unit,
+            },
+          ).fixedAllowance,
+          { cause },
+        );
+      // The remaining ZIP limit is the metadata read budget this tool selects.
       return new AnalysisResourceConstraintError(
         operation,
         cause.boundary ?? "memory",
         cause.message,
-        null,
-        {
-          cause,
-          remediationAction:
-            "Select a smaller complete recorder chunk. Reply selection does not increase archive parsing allowances.",
-        },
+        { max_metadata_bytes: limits.metadata_bytes },
+        { cause, ...playwrightTraceLimitRecovery("metadata_bytes", limits) },
       );
-    if (cause.reason === "format" || cause.reason === "path")
-      return new AnalysisInputError(
+    }
+    // The archive owner established malformed or truncated bytes: a target
+    // refusal. Only a path-kind refusal is the caller's selection.
+    if (cause.parseFailure !== undefined)
+      return new AnalysisTargetFailureError(
         operation,
-        { cause, ...stableArtifactInputRecovery(cause) },
-        [{ path: ["path"], reason: "invalid_format", message: cause.message }],
+        path,
+        cause.parseFailure,
+        { cause },
       );
+    if (cause.reason === "path")
+      return stableArtifactInputFailure(cause, operation);
     return new ArtifactOperationError(
       operation,
-      cause.reason,
+      artifactOperationReason(cause),
       undefined,
       cause.message,
       { cause },
     );
   }
-  if (
-    cause instanceof Error &&
-    "code" in cause &&
-    (cause.code === "EACCES" || cause.code === "EPERM")
-  )
-    return new AnalysisAccessDeniedError(operation, path, cause.code, {
-      cause,
-    });
-  if (cause instanceof Error && isSelectedRegularFileError(cause))
-    return new AnalysisInputError(operation, { cause }, [
-      {
-        path: ["path"],
-        reason: "invalid_format",
-        message:
-          "Expected a readable regular trace archive without a symbolic link.",
-      },
-    ]);
+  const selected = projectSelectedArtifactFileFailure(
+    cause,
+    operation,
+    path,
+    "trace archive",
+  );
+  if (selected !== undefined) return selected;
   return new ArtifactOperationError(
     operation,
     "io",

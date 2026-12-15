@@ -1,9 +1,16 @@
 import { createHash, type Hash } from "node:crypto";
+import { byteToHex } from "../../kernel/byteToHex.js";
 
+import type {
+  Esp8266ImageMetadata,
+  EspImageMetadata,
+} from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
 import {
+  deriveEsp8266Image,
   deriveEspImage,
   type EspImage,
+  type EspImageObservations,
   type ObservedSegmentHeader,
 } from "./espImageFacts.js";
 import {
@@ -23,7 +30,11 @@ import {
  */
 export const ESP_IMAGE_MAGIC = 0xe9;
 export const ESP_IMAGE_HEADER_BYTES = 24;
+/** The common header that esptool's `load_common_header` reads for ESP8266. */
+export const ESP8266_IMAGE_HEADER_BYTES = 8;
 export const ESP_IMAGE_MAX_SEGMENTS = 16;
+/** esptool's `ESP8266V2FirmwareImage.IMAGE_V2_MAGIC`. */
+const ESP8266_V2_MAGIC = 0xea;
 const CHECKSUM_SEED = 0xef;
 /** `esp_image_spi_freq_t` values; every esptool target uses only these. */
 const SPI_SPEEDS = new Set([0x0, 0x1, 0x2, 0xf]);
@@ -34,6 +45,9 @@ const LAST_SPI_MODE = 5;
  * `ESP8266ROM.MEMORY_MAP`, IRAM extended through the cache area Arduino's
  * eboot links at 0x4010F000, and esptool's IROM window
  * (`IROM_MAP_START`-`IROM_MAP_END`), where v3 and Arduino images begin.
+ * Recognition windows only: the wider "usual segment" range that merely
+ * warns in `deriveEsp8266Image` (espImageFacts.ts ESP8266_USUAL_*) is a
+ * different, deliberately looser bound — do not merge the two.
  */
 const ESP8266_LOAD_REGIONS = [
   [0x3ffe_8000, 0x4000_0000],
@@ -41,24 +55,34 @@ const ESP8266_LOAD_REGIONS = [
   [0x4020_0000, 0x4030_0000],
 ] as const;
 
-export const ESP8266_REFUSAL =
-  "ESP8266 firmware images are not supported: they share the 0xE9 magic but have an 8-byte header without the ESP32 extended header";
+const ESP8266_UNNAMED =
+  "ESP8266 images share the 0xE9 magic with ESP32-family images, and their 8-byte header does not name the chip";
+
+export const ESP8266_REFUSAL = `REA reads an ESP8266 image only when the caller names the chip: ${ESP8266_UNNAMED}. To read this file as one, use open_binary with format esp8266-image, or inspect-artifact or extract-artifact with --target-format esp8266-image.`;
+
+/**
+ * A region of an ESP flash dump is read as an ESP8266 image only as its own
+ * file, so the caller extracts it before naming the chip.
+ */
+export const ESP8266_REGION_REFUSAL = `The region begins with an ESP8266 image header, which REA reads only when the caller names the chip: ${ESP8266_UNNAMED}. To read it, extract the region with extract_artifact or extract-artifact, then open the extracted file with open_binary format esp8266-image, or inspect-artifact --target-format esp8266-image.`;
 
 export type EspImageRecognition = "esp-image" | "esp8266";
 
 /** A whole-image refusal; no partial facts accompany it. */
 export interface EspImageFailure {
-  readonly kind: "format" | "unsupported";
+  readonly kind: "malformed" | "unsupported";
   readonly message: string;
 }
 
-export interface EspImageDecoder {
+export interface EspImageDecoder<
+  Metadata extends EspImageMetadata | Esp8266ImageMetadata = EspImageMetadata,
+> {
   /** Consume the next file bytes in order; chunks may split any field. */
   write(chunk: Uint8Array): void;
   /** True once later bytes can no longer change the result. */
   readonly satisfied: boolean;
   /** Decode after `satisfied` or after the last byte of the file. */
-  finish(): Result<EspImage, EspImageFailure>;
+  finish(): Result<EspImage<Metadata>, EspImageFailure>;
 }
 
 const alignUp = (value: number, alignment: number): number =>
@@ -123,9 +147,105 @@ export const recognizeEspImage = (
   return u32(prefix, 28) % 4 === 0 ? "esp-image" : undefined;
 };
 
+/**
+ * Admit the header of an image whose caller named the ESP8266 chip. esptool
+ * reads a 0xE9 image as its v1 layout for ESP8266 (`LoadFirmwareImage`), and
+ * `verify` refuses more than 16 segments.
+ */
+export const admitEsp8266ImageHeader = (
+  header: Uint8Array,
+  fileSize: number,
+): Result<null, EspImageFailure> => {
+  const held = Math.min(header.length, fileSize);
+  if (held < ESP8266_IMAGE_HEADER_BYTES)
+    return err({
+      kind: "malformed",
+      message: `ESP8266 image header needs ${String(ESP8266_IMAGE_HEADER_BYTES)} bytes; the file holds ${String(held)}`,
+    });
+  if (header[0] === ESP8266_V2_MAGIC)
+    return err({
+      kind: "unsupported",
+      message:
+        "ESP8266 v2 images (magic 0xea), which second-stage bootloaders load, are not supported; REA reads ESP8266 images with magic 0xe9, esptool's v1 layout",
+    });
+  if (header[0] !== ESP_IMAGE_MAGIC)
+    return err({
+      kind: "malformed",
+      message: `ESP8266 image header needs magic 0xe9; the file begins with 0x${byteToHex(header[0] ?? 0)}`,
+    });
+  const count = header[1] ?? 0;
+  if (count > ESP_IMAGE_MAX_SEGMENTS)
+    return err({
+      kind: "malformed",
+      message: `ESP8266 image header declares ${String(count)} segments; esptool accepts at most ${String(ESP_IMAGE_MAX_SEGMENTS)}`,
+    });
+  return ok(null);
+};
+
+/** How one image family lays out the bytes the shared decoder walks. */
+interface EspImageLayout<
+  Metadata extends EspImageMetadata | Esp8266ImageMetadata,
+> {
+  /** How error messages name the image. */
+  readonly label: string;
+  readonly headerBytes: number;
+  /** A whole-image refusal from the complete header, if any. */
+  readonly admitHeader: (
+    header: Uint8Array,
+    fileSize: number,
+  ) => EspImageFailure | undefined;
+  /**
+   * ESP32-family images may append a SHA-256 and a Secure Boot v2 sector,
+   * which need the image's digests; ESP8266 images have neither.
+   */
+  readonly secured: boolean;
+  readonly derive: (observed: EspImageObservations) => EspImage<Metadata>;
+}
+
+const ESP32_LAYOUT: EspImageLayout<EspImageMetadata> = {
+  label: "ESP image",
+  headerBytes: ESP_IMAGE_HEADER_BYTES,
+  admitHeader: (header, fileSize) => {
+    const recognized = recognizeHeader(header, fileSize);
+    if (recognized === "esp-image") return undefined;
+    return recognized === "esp8266"
+      ? { kind: "unsupported", message: ESP8266_REFUSAL }
+      : {
+          kind: "malformed",
+          message:
+            "ESP image header is not recognized: it needs magic 0xe9, at most 16 segments, ESP-IDF flash mode and speed codes, and a hash_appended byte of 0 or 1",
+        };
+  },
+  secured: true,
+  derive: deriveEspImage,
+};
+
+const ESP8266_LAYOUT: EspImageLayout<Esp8266ImageMetadata> = {
+  label: "ESP8266 image",
+  headerBytes: ESP8266_IMAGE_HEADER_BYTES,
+  admitHeader: (header, fileSize) => {
+    const admitted = admitEsp8266ImageHeader(header, fileSize);
+    return admitted.ok ? undefined : admitted.error;
+  },
+  secured: false,
+  derive: deriveEsp8266Image,
+};
+
 /** Start a decoder that reads each byte once and retains bounded state. */
-export const createEspImageDecoder = (fileSize: number): EspImageDecoder =>
-  new StreamingEspImageDecoder(fileSize);
+export const createEspImageDecoder = (
+  fileSize: number,
+): EspImageDecoder<EspImageMetadata> =>
+  new StreamingEspImageDecoder(fileSize, ESP32_LAYOUT);
+
+/**
+ * Start a decoder for an image whose caller named the ESP8266 chip: the
+ * 8-byte header, the segments and the checksum, then erased or undescribed
+ * bytes.
+ */
+export const createEsp8266ImageDecoder = (
+  fileSize: number,
+): EspImageDecoder<Esp8266ImageMetadata> =>
+  new StreamingEspImageDecoder(fileSize, ESP8266_LAYOUT);
 
 /** File regions in order; each ends where the next begins. */
 type Stage =
@@ -139,21 +259,27 @@ type Stage =
   | "sector"
   | "rest";
 
-class StreamingEspImageDecoder implements EspImageDecoder {
+class StreamingEspImageDecoder<
+  Metadata extends EspImageMetadata | Esp8266ImageMetadata,
+> implements EspImageDecoder<Metadata> {
   readonly #fileSize: number;
-  readonly #header = new Uint8Array(ESP_IMAGE_HEADER_BYTES);
+  readonly #layout: EspImageLayout<Metadata>;
+  readonly #header: Uint8Array;
   readonly #segmentHeader = new Uint8Array(ESP_IMAGE_SEGMENT_HEADER_BYTES);
   readonly #segments: ObservedSegmentHeader[] = [];
-  readonly #descriptor = new Uint8Array(ESP_APP_DESC_BYTES);
-  readonly #digest = new Uint8Array(ESP_IMAGE_DIGEST_BYTES);
-  readonly #sector = new Uint8Array(ESP_FLASH_SECTOR_BYTES);
+  // ESP32-family-only state (app descriptor, appended digest, signature
+  // sector and its hashes): an ESP8266 image has none of these, so the
+  // decoder neither allocates nor fills them in that layout.
+  readonly #descriptor: Uint8Array;
+  readonly #digest: Uint8Array;
+  readonly #sector: Uint8Array;
   /** Hash every byte before the sector; signatures cover all of them. */
-  readonly #sha256: Hash = createHash("sha256");
-  readonly #sha384: Hash = createHash("sha384");
+  readonly #sha256: Hash | undefined;
+  readonly #sha384: Hash | undefined;
   #stage: Stage = "header";
   #position = 0;
   #regionStart = 0;
-  #regionEnd = ESP_IMAGE_HEADER_BYTES;
+  #regionEnd: number;
   #segmentCount = 0;
   #checksum = CHECKSUM_SEED;
   #descriptorBytes = 0;
@@ -168,11 +294,28 @@ class StreamingEspImageDecoder implements EspImageDecoder {
   #contentSha384: string | undefined;
   #failure: EspImageFailure | undefined;
 
-  constructor(fileSize: number) {
+  constructor(fileSize: number, layout: EspImageLayout<Metadata>) {
     this.#fileSize = fileSize;
+    this.#layout = layout;
+    this.#header = new Uint8Array(layout.headerBytes);
+    this.#regionEnd = layout.headerBytes;
+    this.#descriptor = layout.secured
+      ? new Uint8Array(ESP_APP_DESC_BYTES)
+      : new Uint8Array(0);
+    this.#digest = layout.secured
+      ? new Uint8Array(ESP_IMAGE_DIGEST_BYTES)
+      : new Uint8Array(0);
+    this.#sector = layout.secured
+      ? new Uint8Array(ESP_FLASH_SECTOR_BYTES)
+      : new Uint8Array(0);
+    this.#sha256 = layout.secured ? createHash("sha256") : undefined;
+    this.#sha384 = layout.secured ? createHash("sha384") : undefined;
   }
 
-  /** Reading stops at the first byte after the sector that is not erased. */
+  /**
+   * Reading stops at the first byte that is not erased after the image, or
+   * after the signature sector that may follow an ESP32-family image.
+   */
   get satisfied(): boolean {
     return (
       this.#failure !== undefined ||
@@ -196,20 +339,21 @@ class StreamingEspImageDecoder implements EspImageDecoder {
     }
   }
 
-  finish(): Result<EspImage, EspImageFailure> {
+  finish(): Result<EspImage<Metadata>, EspImageFailure> {
     if (this.#failure !== undefined) return err(this.#failure);
+    const { label } = this.#layout;
     if (!this.satisfied && this.#position !== this.#fileSize)
       return err({
-        kind: "format",
-        message: `ESP image input ended at offset ${offsetText(this.#position)}, before the admitted size ${offsetText(this.#fileSize)}`,
+        kind: "malformed",
+        message: `${label} input ended at offset ${offsetText(this.#position)}, before the admitted size ${offsetText(this.#fileSize)}`,
       });
     if (this.#stage === "header")
       return err({
-        kind: "format",
-        message: `ESP image header needs ${String(ESP_IMAGE_HEADER_BYTES)} bytes; the file holds ${String(this.#position)}`,
+        kind: "malformed",
+        message: `${label} header needs ${String(this.#layout.headerBytes)} bytes; the file holds ${String(this.#position)}`,
       });
     return ok(
-      deriveEspImage({
+      this.#layout.derive({
         fileSize: this.#fileSize,
         observedEnd: this.#position,
         header: this.#header,
@@ -248,6 +392,7 @@ class StreamingEspImageDecoder implements EspImageDecoder {
           checksum ^= bytes[index] ?? 0;
         this.#checksum = checksum;
         if (
+          this.#layout.secured &&
           this.#segments.length === 1 &&
           this.#descriptorBytes < ESP_APP_DESC_BYTES
         ) {
@@ -280,11 +425,11 @@ class StreamingEspImageDecoder implements EspImageDecoder {
     }
     // Regions never span the sector boundary, so this is exact.
     if (
-      this.#sectorOffset === undefined ||
-      this.#position < this.#sectorOffset
+      this.#layout.secured &&
+      (this.#sectorOffset === undefined || this.#position < this.#sectorOffset)
     ) {
-      this.#sha256.update(bytes);
-      this.#sha384.update(bytes);
+      this.#sha256?.update(bytes);
+      this.#sha384?.update(bytes);
     }
     this.#position += bytes.length;
   }
@@ -293,18 +438,8 @@ class StreamingEspImageDecoder implements EspImageDecoder {
   #advance(): void {
     switch (this.#stage) {
       case "header": {
-        const recognized = recognizeHeader(this.#header, this.#fileSize);
-        if (recognized !== "esp-image") {
-          this.#failure =
-            recognized === "esp8266"
-              ? { kind: "unsupported", message: ESP8266_REFUSAL }
-              : {
-                  kind: "format",
-                  message:
-                    "ESP image header is not recognized: it needs magic 0xe9, at most 16 segments, ESP-IDF flash mode and speed codes, and a hash_appended byte of 0 or 1",
-                };
-          return;
-        }
+        this.#failure = this.#layout.admitHeader(this.#header, this.#fileSize);
+        if (this.#failure !== undefined) return;
         this.#segmentCount = this.#header[1] ?? 0;
         this.#nextSegment();
         return;
@@ -327,8 +462,12 @@ class StreamingEspImageDecoder implements EspImageDecoder {
         this.#enter("checksum", 1);
         return;
       case "checksum":
+        if (!this.#layout.secured) {
+          this.#endImage();
+          return;
+        }
         // The appended digest covers every byte through the checksum.
-        this.#imageSha256 = this.#sha256.copy().digest("hex");
+        this.#imageSha256 = this.#sha256!.copy().digest("hex");
         if (this.#header[23] === 1)
           this.#enter("digest", ESP_IMAGE_DIGEST_BYTES);
         else this.#endImage();
@@ -337,8 +476,8 @@ class StreamingEspImageDecoder implements EspImageDecoder {
         this.#endImage();
         return;
       case "gap":
-        this.#contentSha256 = this.#sha256.digest("hex");
-        this.#contentSha384 = this.#sha384.digest("hex");
+        this.#contentSha256 = this.#sha256!.digest("hex");
+        this.#contentSha384 = this.#sha384!.digest("hex");
         this.#enter("sector", ESP_FLASH_SECTOR_BYTES);
         return;
       case "sector":
@@ -368,6 +507,10 @@ class StreamingEspImageDecoder implements EspImageDecoder {
 
   #endImage(): void {
     this.#imageEnd = this.#position;
+    if (!this.#layout.secured) {
+      this.#enter("rest", Number.POSITIVE_INFINITY);
+      return;
+    }
     // A signature sector begins at the next 4 KiB flash sector boundary.
     this.#sectorOffset = alignUp(this.#position, ESP_FLASH_SECTOR_BYTES);
     this.#enter("gap", this.#sectorOffset - this.#position);

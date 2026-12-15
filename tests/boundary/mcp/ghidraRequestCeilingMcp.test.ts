@@ -1,6 +1,6 @@
 import { access } from "node:fs/promises";
 
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
@@ -13,6 +13,7 @@ import { silentLogger } from "../../../src/logger.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
+import { waitFor } from "../../support/testWait.js";
 
 it("reports local Ghidra admission through SDK MCP without dispatching or losing the warm session", async () => {
   const launcher = new GhidraFixtureLauncher();
@@ -74,13 +75,11 @@ it("reports local Ghidra admission through SDK MCP without dispatching or losing
           diagnostics: { failure_kind: "admission" },
         },
         remediation: {
-          action: expect.stringContaining("REA_BRIDGE_MAX_REQUEST_BYTES"),
+          action: expect.stringContaining("update_analysis_settings"),
         },
       },
     });
-    expect(projected.error.remediation?.action).toContain(
-      "only the REA client applies",
-    );
+    expect(projected.error.message).toContain("only the REA client applies");
     expect(
       projected.error.remediation?.action.includes("Restart Hopper or Cutter"),
     ).toBe(false);
@@ -90,7 +89,7 @@ it("reports local Ghidra admission through SDK MCP without dispatching or losing
       arguments: {},
     });
     expect(after.isError).not.toBe(true);
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(
         launcher.requests.filter((method) => method === "list_strings"),
       ).toHaveLength(2),
@@ -108,4 +107,4 @@ it("reports local Ghidra admission through SDK MCP without dispatching or losing
     for (const child of launcher.processes)
       expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
   }
-}, 30_000);
+});

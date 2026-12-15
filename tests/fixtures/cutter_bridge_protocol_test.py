@@ -79,6 +79,7 @@ class Dispatcher:
     def __init__(self):
         self.dispatch = self
         self.commands = []
+        self.command_output = None
         self.completed_commands = {}
         self.lock = threading.Lock()
         self.command_started = threading.Event()
@@ -113,6 +114,8 @@ class Dispatcher:
                     reply.update({"ok": True, "acknowledged": self.completed_commands.pop(request["request_id"], None) is not None})
                 else:
                     reply.update({"ok": True, "execution_state": "complete"})
+                    if self.command_output is not None:
+                        reply["output"] = self.command_output
                     if kind == "command" and isinstance(request.get("request_id"), str):
                         self.completed_commands[request["request_id"]] = "complete"
                 request["_event"].set()
@@ -176,6 +179,8 @@ class ServeDispatcher:
                 "ok": False,
                 "error": "active-document-generation-changed",
                 "execution_state": "not_started",
+                "document_generation": self.generation,
+                "output_truncated": False,
             })
             self.completed_commands[request["request_id"]] = "not_started"
         elif request.get("kind") == "command" and request.get("command") == "fixture-unknown":
@@ -194,6 +199,7 @@ class ServeDispatcher:
                 "cutter_version": self.cutter_version,
                 "identity_status": "partial",
                 "execution_state": "complete",
+                "output_truncated": False,
             })
             self.completed_commands[request["request_id"]] = "complete"
             self.fail_next_ack = True
@@ -206,6 +212,7 @@ class ServeDispatcher:
                 "cutter_version": self.cutter_version,
                 "identity_status": "partial",
                 "execution_state": "complete",
+                "output_truncated": False,
             })
             self.completed_commands[request["request_id"]] = "complete"
             self.malformed_next_ack = True
@@ -222,6 +229,7 @@ class ServeDispatcher:
                 "cutter_version": self.cutter_version,
                 "identity_status": "partial",
                 "execution_state": "complete",
+                "output_truncated": False,
             })
             if request.get("kind") == "command":
                 self.completed_commands[request["request_id"]] = "complete"
@@ -376,10 +384,13 @@ class DocumentIdentityTest(unittest.TestCase):
             stale = handle(kind="command", request_id=str(uuid.uuid4()), expected_generation=0, command="iI")
             self.assertEqual(stale["error"], "active-document-generation-changed")
             self.assertEqual(stale["execution_state"], "not_started")
+            self.assertEqual(stale["document_generation"], 1)
+            self.assertIs(stale["output_truncated"], False)
             self.assertEqual(commands, [])
             current = handle(kind="command", request_id=str(uuid.uuid4()), expected_generation=1, command="iI")
             self.assertEqual(current["output"], "observed")
             self.assertEqual(current["document_generation"], 1)
+            self.assertIs(current["output_truncated"], False)
             self.assertEqual(commands, ["iI"])
 
     def test_absent_or_unreadable_document_config_remains_unknown(self):
@@ -485,37 +496,259 @@ class ProtocolProducerTest(unittest.TestCase):
             time.sleep(0.02)
         self.assertGreaterEqual(latest, earlier_ordinal)
 
-    def test_worker_admission_is_bounded_and_keeps_listening(self):
-        previous = bridge.MAX_CONNECTION_WORKERS
-        bridge.MAX_CONNECTION_WORKERS = 1
-        stalled = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+    def _assert_closed_by_bridge(self, connection):
+        connection.settimeout(2)
         try:
-            _send(stalled, {"kind": "rea-auth-v2", "nonce": "d" * 64})
-            self.assertEqual(_frame(stalled)["session_id"], self.server.session_id)
-            rejected = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
-            try:
-                rejected.settimeout(1)
-                try:
-                    observed = rejected.recv(16)
-                except (ConnectionResetError, ConnectionAbortedError):
-                    observed = b""
-                self.assertEqual(observed, b"")
-            finally:
-                rejected.close()
-        finally:
-            stalled.close()
-            bridge.MAX_CONNECTION_WORKERS = previous
+            observed = connection.recv(16)
+        except (ConnectionResetError, ConnectionAbortedError):
+            observed = b""
+        self.assertEqual(observed, b"")
+
+    def _wait_for_idle_workers(self):
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline and any(
             worker.is_alive() for worker in self.server._workers
         ):
             time.sleep(0.01)
+        self.assertFalse(any(worker.is_alive() for worker in self.server._workers))
+
+    def _wait_for_slot_count(self, count):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            with self.server._connections_lock:
+                if len(self.server._connections) == count:
+                    return
+            time.sleep(0.01)
+        self.fail("bridge connections did not settle")
+
+    def test_full_slots_evict_the_oldest_unauthenticated_peer(self):
+        previous = bridge.MAX_CONNECTION_WORKERS
+        bridge.MAX_CONNECTION_WORKERS = 2
+        stalled = []
+        try:
+            for nonce in ("d", "e"):
+                peer = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+                stalled.append(peer)
+                _send(peer, {"kind": "rea-auth-v2", "nonce": nonce * 64})
+                self.assertEqual(_frame(peer)["session_id"], self.server.session_id)
+            # Both slots now hold peers that never prove the token.
+            response, _nonce = self.exchange({
+                "kind": "status",
+                "session_id": self.server.session_id,
+            })
+            self.assertTrue(response["ok"])
+            self._assert_closed_by_bridge(stalled[0])
+            self._wait_for_slot_count(1)
+            # The newer stalled peer kept its slot; refill the second one,
+            # and the next client evicts the oldest remaining stalled peer.
+            refill = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+            stalled.append(refill)
+            _send(refill, {"kind": "rea-auth-v2", "nonce": "f" * 64})
+            self.assertEqual(_frame(refill)["session_id"], self.server.session_id)
+            response, _nonce = self.exchange({
+                "kind": "status",
+                "session_id": self.server.session_id,
+            })
+            self.assertTrue(response["ok"])
+            self._assert_closed_by_bridge(stalled[1])
+            # Only the refill peer is left once the status worker exits. A
+            # worker closes its socket before releasing it, so inspect the
+            # set only after it settles.
+            self._wait_for_slot_count(1)
+            with self.server._connections_lock:
+                self.assertEqual(list(self.server._unauthenticated), [
+                    connection for connection in self.server._connections
+                    if connection.getpeername() == refill.getsockname()
+                ])
+        finally:
+            for peer in stalled:
+                peer.close()
+            bridge.MAX_CONNECTION_WORKERS = previous
+        # Evicted workers released their slots and accounting.
+        self._wait_for_idle_workers()
+        with self.server._connections_lock:
+            self.assertEqual(self.server._connections, set())
+            self.assertEqual(self.server._unauthenticated, {})
+            self.assertEqual(self.server._evicted, set())
+        self.assertTrue(self.server.descriptor.exists())
+
+    def test_full_slots_never_evict_an_authenticated_connection(self):
+        previous_workers = bridge.MAX_CONNECTION_WORKERS
+        previous_timeout = bridge.SOCKET_TIMEOUT_SECONDS
+        bridge.MAX_CONNECTION_WORKERS = 1
+        bridge.SOCKET_TIMEOUT_SECONDS = 5
+        result = {}
+
+        def run_command():
+            result["response"], _nonce = self.exchange({
+                "kind": "command",
+                "session_id": self.server.session_id,
+                "request_id": "held-command",
+                "command": "i",
+            })
+
+        holder = threading.Thread(target=run_command, daemon=True)
+        try:
+            holder.start()
+            self.assertTrue(self.dispatcher.command_started.wait(2))
+            refused = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+            try:
+                self._assert_closed_by_bridge(refused)
+            finally:
+                refused.close()
+        finally:
+            self.dispatcher.finish_command.set()
+            holder.join(timeout=3)
+            bridge.MAX_CONNECTION_WORKERS = previous_workers
+            bridge.SOCKET_TIMEOUT_SECONDS = previous_timeout
+        self.assertFalse(holder.is_alive())
+        self.assertTrue(result["response"]["ok"])
+        self.assertEqual(result["response"]["execution_state"], "complete")
+        self._wait_for_idle_workers()
         response, _nonce = self.exchange({
             "kind": "status",
             "session_id": self.server.session_id,
         })
         self.assertTrue(response["ok"])
-        self.assertTrue(self.server.descriptor.exists())
+
+    def test_evicted_worker_keeps_its_slot_until_it_exits(self):
+        previous_workers = bridge.MAX_CONNECTION_WORKERS
+        previous_wait = bridge.EVICTED_WORKER_EXIT_SECONDS
+        bridge.MAX_CONNECTION_WORKERS = 1
+        bridge.EVICTED_WORKER_EXIT_SECONDS = 0.2
+        original_receive = self.server._receive_frame
+        gate = threading.Event()
+        busy = threading.Event()
+        frames = {}
+
+        def receive_frame(connection, *args, **kwargs):
+            # The victim's authenticated frame stays in processing after
+            # eviction, as a buffered frame being parsed would, and does not
+            # read the socket again until the gate opens.
+            count = frames.get(connection, 0) + 1
+            frames[connection] = count
+            if count == 2 and len(frames) == 1:
+                busy.set()
+                gate.wait(5)
+            return original_receive(connection, *args, **kwargs)
+
+        self.server._receive_frame = receive_frame
+        victim = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+        try:
+            _send(victim, {"kind": "rea-auth-v2", "nonce": "d" * 64})
+            self.assertEqual(_frame(victim)["session_id"], self.server.session_id)
+            self.assertTrue(busy.wait(2))
+            # The victim's worker is still running, so this accept gets no
+            # slot: its hello is never answered.
+            refused = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+            try:
+                try:
+                    _send(refused, {"kind": "rea-auth-v2", "nonce": "e" * 64})
+                except OSError:
+                    pass
+                self._assert_closed_by_bridge(refused)
+            finally:
+                refused.close()
+            with self.server._connections_lock:
+                alive = [worker for worker in self.server._workers if worker.is_alive()]
+                self.assertEqual(len(alive), 1)
+                self.assertEqual(len(self.server._evicted), 1)
+        finally:
+            gate.set()
+            victim.close()
+            try:
+                self._wait_for_idle_workers()
+            finally:
+                del self.server._receive_frame
+                bridge.MAX_CONNECTION_WORKERS = previous_workers
+                bridge.EVICTED_WORKER_EXIT_SECONDS = previous_wait
+        with self.server._connections_lock:
+            self.assertEqual(self.server._connections, set())
+            self.assertEqual(self.server._evicted, set())
+        response, _nonce = self.exchange({
+            "kind": "status",
+            "session_id": self.server.session_id,
+        })
+        self.assertTrue(response["ok"])
+
+    def test_stop_during_admit_wait_serves_no_pending_connection(self):
+        previous_workers = bridge.MAX_CONNECTION_WORKERS
+        previous_wait = bridge.EVICTED_WORKER_EXIT_SECONDS
+        bridge.MAX_CONNECTION_WORKERS = 1
+        bridge.EVICTED_WORKER_EXIT_SECONDS = 5
+        original_receive = self.server._receive_frame
+        gate = threading.Event()
+        busy = threading.Event()
+        frames = {}
+
+        def receive_frame(connection, *args, **kwargs):
+            count = frames.get(connection, 0) + 1
+            frames[connection] = count
+            if count == 2 and len(frames) == 1:
+                busy.set()
+                gate.wait(5)
+            return original_receive(connection, *args, **kwargs)
+
+        self.server._receive_frame = receive_frame
+        victim = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+        pending = None
+        try:
+            _send(victim, {"kind": "rea-auth-v2", "nonce": "a" * 64})
+            self.assertEqual(_frame(victim)["session_id"], self.server.session_id)
+            self.assertTrue(busy.wait(2))
+            pending = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+            _send(pending, {"kind": "rea-auth-v2", "nonce": "b" * 64})
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with self.server._connections_lock:
+                    if len(self.server._evicted) == 1:
+                        break
+                time.sleep(0.005)
+            # The accept thread is now waiting for the evicted slot; stopping
+            # must wake it and close the pending connection unserved.
+            self.server.stop()
+            self._assert_closed_by_bridge(pending)
+        finally:
+            gate.set()
+            victim.close()
+            if pending is not None:
+                pending.close()
+            try:
+                self._wait_for_idle_workers()
+            finally:
+                if hasattr(self.server, "_receive_frame"):
+                    del self.server._receive_frame
+                bridge.MAX_CONNECTION_WORKERS = previous_workers
+                bridge.EVICTED_WORKER_EXIT_SECONDS = previous_wait
+
+    def test_evicted_peer_that_proves_the_token_runs_nothing(self):
+        token = self.server.token.encode()
+        client_nonce = "f" * 64
+        connection = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+        try:
+            _send(connection, {"kind": "rea-auth-v2", "nonce": client_nonce})
+            server_nonce = _frame(connection)["nonce"]
+            with self.server._connections_lock:
+                [victim] = list(self.server._unauthenticated)
+                # Evict without shutting the socket down, so the valid proof
+                # still arrives and reaches the authentication transition.
+                del self.server._unauthenticated[victim]
+                self.server._evicted.add(victim)
+            request_bytes = json.dumps({
+                "kind": "command",
+                "session_id": self.server.session_id,
+                "request_id": "evicted-command",
+                "command": "i",
+            }, separators=(",", ":"))
+            proof = hmac.new(token, f"rea-cutter-client-v2:{self.server.session_id}:{client_nonce}:{server_nonce}:{request_bytes}".encode(), hashlib.sha256).hexdigest()
+            _send(connection, {"request": request_bytes, "proof": proof})
+            self._assert_closed_by_bridge(connection)
+        finally:
+            connection.close()
+        self._wait_for_idle_workers()
+        self.assertEqual(self.dispatcher.commands, [])
+        with self.server._connections_lock:
+            self.assertEqual(self.server._evicted, set())
 
     def test_failed_worker_start_does_not_stop_the_listener(self):
         calls = {"n": 0}
@@ -593,6 +826,49 @@ class ProtocolProducerTest(unittest.TestCase):
             expected_response = hmac.new(token, f"rea-cutter-response-v2:{self.server.session_id}:{client_nonce}:{server_nonce}:{response}".encode(), hashlib.sha256).hexdigest()
             self.assertTrue(hmac.compare_digest(frame["proof"], expected_response))
             return json.loads(response), client_nonce
+
+    def test_oversized_hello_is_rejected_before_any_command_is_read(self):
+        with socket.create_connection(("127.0.0.1", self.server.port), timeout=2) as connection:
+            # One byte past the hello ceiling, with no terminating LF: the
+            # bridge must refuse on the bound itself, not wait for a frame end.
+            connection.sendall(
+                b'{"kind":"rea-auth-v2","nonce":"' + b"a" * bridge.HELLO_FRAME_MAX_BYTES
+            )
+            self.assertTrue(
+                _frame(connection)["error"].startswith("frame-limit-exceeded:")
+            )
+        started = time.monotonic()
+        response, _nonce = self.exchange({
+            "kind": "status",
+            "session_id": self.server.session_id,
+        })
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertTrue(response["ok"])
+
+    def test_hello_ceiling_is_far_below_the_command_budget(self):
+        self.assertLessEqual(bridge.HELLO_FRAME_MAX_BYTES, 4 * 1024)
+        self.assertLess(bridge.HELLO_FRAME_MAX_BYTES, bridge.MAX_FRAME_BYTES)
+
+    def test_shared_command_output_round_trips_over_authenticated_socket(self):
+        shared_dict = {"name": "雪"}
+        shared_list = [shared_dict, shared_dict]
+        shared_tuple = (shared_list, shared_list)
+        self.dispatcher.command_output = [shared_tuple, shared_tuple]
+        self.dispatcher.finish_command.set()
+
+        response, _nonce = self.exchange({
+            "kind": "command",
+            "session_id": self.server.session_id,
+            "request_id": str(uuid.uuid4()),
+            "expected_generation": self.dispatcher.generation,
+            "command": "iI",
+        })
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["execution_state"], "complete")
+        expected_list = [{"name": "雪"}, {"name": "雪"}]
+        self.assertEqual(response["output"], [[expected_list, expected_list]] * 2)
+        self.assertNotIn("output_truncated", response)
 
     def test_request_session_uuid_is_checked_after_secret_proof(self):
         spoofed = {"kind": "status", "session_id": "client-chosen-session"}
@@ -792,6 +1068,18 @@ class ProtocolProducerTest(unittest.TestCase):
 
 
 class RequestFrameLimitTest(unittest.TestCase):
+    def test_recovery_for_the_fixed_hello_limit(self):
+        message = str(bridge._hello_frame_limit_exceeded(bridge.HELLO_FRAME_MAX_BYTES))
+        self.assertIn("fixed %d-byte payload limit" % bridge.HELLO_FRAME_MAX_BYTES, message)
+        self.assertIn("Send a smaller hello", message)
+        self.assertNotIn("REA_BRIDGE_MAX_REQUEST_BYTES", message)
+
+    def test_recovery_for_the_configured_request_limit(self):
+        message = str(bridge._frame_limit_exceeded())
+        self.assertIn("%d-byte payload limit" % bridge.MAX_FRAME_BYTES, message)
+        self.assertIn("Set REA_BRIDGE_MAX_REQUEST_BYTES", message)
+        self.assertIn("restart REA", message)
+
     def test_payload_limit_excludes_the_line_terminator(self):
         payload = b"{}" + b" " * (bridge.MAX_FRAME_BYTES - 2)
         self.assertEqual(
@@ -1049,6 +1337,21 @@ class BridgeRequestCeilingTest(unittest.TestCase):
         self.assertNotIn("output_truncated", response)
         overflow = {"ok": True, "output": [0] * 8000, "execution_state": "complete"}
         self.assertFalse(module._within_response_limit(overflow))
+
+    def test_response_preflight_refuses_direct_and_indirect_cycles(self):
+        direct = []
+        direct.append(direct)
+        indirect = {}
+        indirect["child"] = (indirect,)
+        for value in (direct, indirect):
+            with self.subTest(container=type(value).__name__):
+                self.assertFalse(bridge._within_response_limit({"output": value}))
+
+    def test_response_preflight_counts_every_use_of_shared_output(self):
+        module = _load_cutter_bridge("shared_output", "8192")
+        shared = [0] * 2500
+        self.assertTrue(module._within_response_limit({"output": shared}))
+        self.assertFalse(module._within_response_limit({"output": [shared, shared]}))
 
     def test_invalid_ceilings_are_refused(self):
         for raw in ("7463", "536870888", "0", "-1", "abc", "016777216", "٨١٩٢"):

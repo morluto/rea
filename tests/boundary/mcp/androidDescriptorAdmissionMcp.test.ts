@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
-it.each(["compact", "full"])(
+it.each(["compact"])(
   "enforces DEX dimensions with %s input-schema delivery",
   async (profile) => {
     const execute = vi.fn(() => {
@@ -29,16 +29,16 @@ it.each(["compact", "full"])(
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     expect(ajv.validateSchema(definition.inputSchema)).toBe(true);
     const validate = ajv.compile(definition.inputSchema);
+    // Grammar-constrained providers reject the large counted repeat, so the
+    // served schema must widen it while the handler keeps the DEX bound.
+    expect(JSON.stringify(definition.inputSchema)).not.toContain("[{0,255}");
     for (const dimensions of [255, 256]) {
       const type = "[".repeat(dimensions) + "I";
       const request = {
         path: "/nonexistent/selected.apk",
         descriptors: [`(${type})${type}`],
       };
-      expect(validate(request), JSON.stringify(validate.errors)).toBe(
-        // Compact delivery intentionally omits scalar pattern constraints.
-        profile === "compact" || dimensions === 255,
-      );
+      expect(validate(request), JSON.stringify(validate.errors)).toBe(true);
       if (dimensions === 256) {
         const result = await client.callTool({
           name: "inspect_android_jni_bindings",

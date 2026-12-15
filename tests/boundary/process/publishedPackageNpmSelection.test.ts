@@ -27,8 +27,8 @@ export async function runUpdate(previousVersion, host) {
 const prerequisiteProgram = `
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-export const readNpmRelease = async () => ({ status: "published", taggedVersion: "6.9.0", stableVersion: "6.9.0" });
-export const stableUpdateVersion = () => "6.9.0";
+export { stableUpdateVersion } from ${JSON.stringify(pathToFileURL(resolve("scripts/ci/npm-release.mjs")).href)};
+export const readNpmRelease = async () => ({ status: "published", tag: "latest", taggedVersion: "6.9.0", stableVersion: "6.9.0" });
 export const verifyInstalledCanaryPackage = async () => ({ controlled_protocol_prerequisite: true });
 export async function installCanaryPackage(specifier, workspace) {
   const root = join(workspace, "controlled-updater");
@@ -73,20 +73,12 @@ const prepare = async () => {
   await symlink(resolve("node_modules"), join(controller, "node_modules"));
   const prerequisites = join(root, "prerequisites.mjs");
   await writeFile(prerequisites, prerequisiteProgram);
+  // The two prerequisites above are replaced; every other relative import of
+  // the copied verifier resolves from the repository verifier, so new helper
+  // modules need no entry here.
   const replacements = new Map([
     ["./lib/release-package-canary.mjs", pathToFileURL(prerequisites).href],
     ["./ci/npm-release.mjs", pathToFileURL(prerequisites).href],
-    ...[
-      "verify-package-commands.mjs",
-      "verifier-cleanup.mjs",
-      "verifier-run.mjs",
-    ].map(
-      (name) =>
-        [
-          `./lib/${name}`,
-          pathToFileURL(resolve("scripts/lib", name)).href,
-        ] as const,
-    ),
   ]);
   const hook = join(root, "selected-dependencies.mjs");
   await writeFile(
@@ -94,8 +86,12 @@ const prepare = async () => {
     `import { registerHooks } from "node:module";
 const selected = new Map(${JSON.stringify([...replacements])});
 const owner = ${JSON.stringify(pathToFileURL(join(controller, "scripts/verify-published-package.mjs")).href)};
+const repositoryOwner = ${JSON.stringify(pathToFileURL(resolve("scripts/verify-published-package.mjs")).href)};
+const relative = (specifier) => specifier.startsWith("./") || specifier.startsWith("../");
 registerHooks({ resolve(specifier, context, next) {
-  return next(context.parentURL === owner ? selected.get(specifier) ?? specifier : specifier, context);
+  if (context.parentURL !== owner) return next(specifier, context);
+  const replacement = selected.get(specifier) ?? (relative(specifier) ? new URL(specifier, repositoryOwner).href : specifier);
+  return next(replacement, context);
 } });
 `,
   );
@@ -105,9 +101,14 @@ registerHooks({ resolve(specifier, context, next) {
   return { root, controller, hook, selectedNpm, bin };
 };
 
-processTest.skipIf(process.platform === "win32").for([true, false])(
-  "preserves npm selection for all published-update operations (explicit selection: %s)",
-  async (selected, { processes }) => {
+processTest.skipIf(process.platform === "win32").for([
+  { selected: true, recovery: false },
+  { selected: false, recovery: false },
+  { selected: true, recovery: true },
+])(
+  "preserves npm selection for published-update operations (explicit: $selected, recovery: $recovery)",
+  async ({ selected, recovery }, { processes }) => {
+    const version = recovery ? "6.8.5" : "6.9.0";
     const { root, controller, hook, selectedNpm, bin } = await prepare();
     const log = join(root, "npm-operations.jsonl");
     const env = {
@@ -119,8 +120,14 @@ processTest.skipIf(process.platform === "win32").for([true, false])(
     };
     const result = await processes.run(
       process.execPath,
-      ["--import", hook, "scripts/verify-published-package.mjs", "6.9.0"],
-      { cwd: controller, env, timeoutMs: 20_000 },
+      [
+        "--import",
+        hook,
+        "scripts/verify-published-package.mjs",
+        version,
+        ...(recovery ? ["--recovery"] : []),
+      ],
+      { cwd: controller, env },
     );
     expect(result.exitCode, result.stderr).toBe(0);
     const calls = z
@@ -164,7 +171,7 @@ processTest.skipIf(process.platform === "win32").for([true, false])(
       ["root", "--global"],
     ]);
     expect(JSON.parse(result.stdout)).toMatchObject({
-      version: "6.9.0",
+      version,
       update: {
         status: "updated",
         previousVersion: "6.8.0",

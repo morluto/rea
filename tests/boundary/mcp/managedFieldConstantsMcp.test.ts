@@ -1,11 +1,10 @@
+import { createManagedStaticTestSession } from "../../fixtures/managedStaticSession.js";
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
 import { buildManagedPeFixture } from "../../../scripts/fixtures/managed/pe.mjs";
-import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
-import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
-import { ManagedStaticProvider } from "../../../src/dotnet/ManagedStaticProvider.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { managedMemberInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -26,9 +25,7 @@ it("retains lossless field constants in MCP Evidence and pages them after the so
     }),
   );
   const harness = await createApplicationMcpHarness({
-    session: composeBinarySession(new AnalysisProviderRegistry([]), [
-      new ManagedStaticProvider(),
-    ]),
+    session: createManagedStaticTestSession(),
   });
   onTestFinished(harness.close);
   const { client } = harness;
@@ -36,11 +33,10 @@ it("retains lossless field constants in MCP Evidence and pages them after the so
   const definition = tools.find(
     (tool) => tool.name === "inspect_managed_members",
   );
-  if (definition?.outputSchema === undefined)
-    throw new Error("Member output schema missing");
+  if (definition === undefined) throw new Error("Member output schema missing");
   const reply = await client.callTool(
     { name: definition.name, arguments: { path, detail: "complete" } },
-    { toolDefinition: definition },
+    { toolDefinition: withCanonicalOutputSchema(definition) },
   );
   expect(reply.isError).not.toBe(true);
   const parent = parseEvidence(reply.structuredContent);
@@ -60,8 +56,7 @@ it("retains lossless field constants in MCP Evidence and pages them after the so
   );
   await unlink(path);
   const viewTool = tools.find((tool) => tool.name === "inspect_analysis_view");
-  if (viewTool?.outputSchema === undefined)
-    throw new Error("View output schema missing");
+  if (viewTool === undefined) throw new Error("View output schema missing");
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   const request = {
     source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
@@ -79,7 +74,7 @@ it("retains lossless field constants in MCP Evidence and pages them after the so
   ).toBe(true);
   const page = await client.callTool(
     { name: viewTool.name, arguments: request },
-    { toolDefinition: viewTool },
+    { toolDefinition: withCanonicalOutputSchema(viewTool) },
   );
   expect(page.isError).not.toBe(true);
   const view = parseEvidence(page.structuredContent).normalized_result;

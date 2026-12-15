@@ -1,11 +1,13 @@
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisView.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { callStructured } from "../../support/mcp/mcpFixture.js";
 
 const selected = {
   address: "0x1000",
@@ -33,7 +35,7 @@ const fixture = {
   unresolved_calls: [{ address: "0x1003", reason: "indirect destination" }],
 };
 
-const setup = async (profile: "full" | "compact") => {
+const setup = async (profile: "compact") => {
   const session = createTestBinarySession(() => {
     throw new Error("View opened provider");
   });
@@ -53,11 +55,11 @@ const setup = async (profile: "full" | "compact") => {
   };
 };
 
-it.each(["full", "compact"] as const)(
+it.each(["compact"] as const)(
   "pages procedure reference Evidence across a %s offline handoff",
   async (profile) => {
     const parent = createEvidence(
-      undefined,
+      unknownTarget("not-observed"),
       { id: "fixture", name: "Fixture", version: "1" },
       {
         operation: "procedure_references",
@@ -71,22 +73,13 @@ it.each(["full", "compact"] as const)(
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
     };
-    const invoke = async (
-      client: typeof first.client,
-      name: string,
-      args: Record<string, unknown>,
-    ) => {
-      const reply = await client.callTool({ name, arguments: args });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      return reply.structuredContent;
-    };
     const view = async (
       client: typeof first.client,
       request: Record<string, unknown>,
     ) =>
       analysisViewResultSchema.parse(
         parseEvidence(
-          await invoke(client, "inspect_analysis_view", {
+          await callStructured(client, "inspect_analysis_view", {
             source,
             view: { kind: "native-procedure-references", ...request },
           }),
@@ -171,13 +164,13 @@ it.each(["full", "compact"] as const)(
         },
       });
       expect(invalid.isError).toBe(true);
-      await invoke(first.client, "export_evidence_bundle", { path });
+      await callStructured(first.client, "export_evidence_bundle", { path });
     } finally {
       await first.close();
     }
     const second = await setup(profile);
     try {
-      await invoke(second.client, "import_evidence_bundle", { path });
+      await callStructured(second.client, "import_evidence_bundle", { path });
       expect(
         await view(second.client, {
           collection: "references",
@@ -203,12 +196,12 @@ it("bounds a requested page by bytes and keeps oversized-row recovery available"
     kind: { available: false as const, reason: largeReason },
   }));
   const provider = { id: "fixture", name: "Fixture", version: "1" };
-  const parent = createEvidence(undefined, provider, {
+  const parent = createEvidence(unknownTarget("not-observed"), provider, {
     operation: "procedure_references",
     parameters: {},
     result: { ...fixture, references: rows },
   });
-  const oversize = createEvidence(undefined, provider, {
+  const oversize = createEvidence(unknownTarget("not-observed"), provider, {
     operation: "procedure_references",
     parameters: {},
     result: {

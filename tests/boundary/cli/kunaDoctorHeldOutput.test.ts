@@ -76,13 +76,11 @@ process.exit(0);
           markerContents = await readFile(marker, "utf8");
           break;
         } catch (cause: unknown) {
-          if (
-            !(
-              cause instanceof Error &&
-              "code" in cause &&
-              cause.code === "ENOENT"
-            )
-          )
+          if (!(
+            cause instanceof Error &&
+            "code" in cause &&
+            cause.code === "ENOENT"
+          ))
             throw cause;
         }
         // CLI startup and the probe are separate phases. The owned command's
@@ -125,10 +123,11 @@ process.exit(0);
         providerInspections: expect.arrayContaining([
           expect.objectContaining({
             id: "kuna",
-            available: false,
+            // Admission decides availability; the version probe is its own check.
+            available: true,
             checks: expect.arrayContaining([
               expect.objectContaining({
-                name: "installation",
+                name: "version",
                 ok: false,
                 code: "version_unresolved",
                 details: expect.objectContaining({

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 
 const EXPECTED_CHECKS = [
   "positive_decimal",
@@ -46,6 +48,7 @@ export async function verifySwitchEvidenceControls({
   target,
   workspace,
   runId,
+  signal,
 }) {
   const { spawnOwnedProviderProcess, ProviderProcessSupervisor } =
     await import("../dist/process/ProviderProcess.js");
@@ -61,6 +64,7 @@ export async function verifySwitchEvidenceControls({
   await mkdir(project);
   const sourceDigest = digest(await readFile(bridge));
   const targetDigest = digest(await readFile(target));
+  if (signal?.aborted) throw signal.reason;
   const launch = await spawnOwnedProviderProcess({
     command: installation.analyzeHeadlessPath,
     arguments: [
@@ -77,8 +81,10 @@ export async function verifySwitchEvidenceControls({
       bridge,
       "-deleteProject",
     ],
+    env: await ghidraFixtureHome(join(workspace, "guard-home")),
     runId,
     expectedCommand: null,
+    ...(signal === undefined ? {} : { signal }),
   });
   const supervisor = new ProviderProcessSupervisor({
     ...launch,
@@ -87,7 +93,7 @@ export async function verifySwitchEvidenceControls({
   });
   try {
     assert.ok(
-      await supervisor.waitForExit(120000),
+      await waitForExitOrSignal(supervisor, signal),
       "Production switch guard lane exceeded its 120-second headless deadline",
     );
     const snapshot = supervisor.snapshot();
@@ -127,9 +133,27 @@ export async function verifySwitchEvidenceControls({
   }
 }
 
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
+// The caller may suppress SIGINT and SIGTERM. Stop this wait when that signal
+// aborts so `finally` can reach supervisor.stop() before a later SIGKILL.
+const waitForExitOrSignal = (supervisor, signal) =>
+  new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const onAbort = () => reject(signal.reason);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    supervisor.waitForExit(120000).then(
+      (exited) => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(exited);
+      },
+      (cause) => {
+        signal?.removeEventListener("abort", onAbort);
+        reject(cause);
+      },
+    );
+  });
 
 function assertControlReport(report, bridge, sourceDigest, version) {
   assert.ok(

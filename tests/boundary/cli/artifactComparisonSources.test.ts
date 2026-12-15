@@ -29,7 +29,7 @@ const retained = (evidenceId: string) => ({
 /** Two archives inspected in one stdio MCP session. */
 const inspectedPair = async (
   prefix: string,
-  profile: "full" | "compact" = "compact",
+  profile: "compact" = "compact",
 ) => {
   const root = await createTestTempDirectory(prefix);
   const one = join(root, "one.zip");
@@ -58,9 +58,8 @@ const inspectedPair = async (
   return { root, one, call, client, inspect, left, right };
 };
 
-cliTest.for(["full", "compact"] as const)(
+cliTest.for(["compact"] as const)(
   "gives one comparison for retained, inline, file and mixed sources through MCP and the CLI (%s)",
-  { timeout: 60_000 },
   async (profile, { cli }) => {
     const { root, one, call, client, inspect, left, right } =
       await inspectedPair("rea-artifact-sources-", profile);
@@ -175,7 +174,7 @@ cliTest.for(["full", "compact"] as const)(
       left: { kind: "evidence-file", path: summaryOnly },
     });
     expect(parseMcpToolError(missingParent).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: { evidence_id: parentId, reason: "missing", actual: null },
     });
     const fresh = await freshCall("compare_artifacts", fileSummary);
@@ -203,7 +202,7 @@ cliTest(
       right: retained(right.evidence_id),
     });
     expect(parseMcpToolError(missing).error).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: {
         evidence_id: foreign.evidence_id,
         reason: "missing",
@@ -247,7 +246,7 @@ cliTest(
     });
     expect(refused.exitCode).not.toBe(0);
     expect(refused.json).toMatchObject({
-      code: "evidence_integrity_mismatch",
+      code: "invalid_request",
       details: {
         evidence_id: foreign.evidence_id,
         reason: "missing",

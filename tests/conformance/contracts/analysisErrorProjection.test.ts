@@ -2,19 +2,18 @@ import { describe, expect, it } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
 
 import { ProcessCaptureError } from "../../../src/process/capture/ProcessCaptureError.js";
-import {
-  analysisErrorJsonSchema,
-  analysisErrorProjectionSchema,
-} from "../../../src/contracts/errorSchemas.js";
+import { analysisErrorJsonSchema } from "../../../src/contracts/analysisErrorJsonSchema.js";
+import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { ArtifactOperationError } from "../../../src/domain/artifactOperationError.js";
 import { EvidenceFileError } from "../../../src/domain/evidenceErrors.js";
-import { HopperRemoteError } from "../../../src/domain/hopperErrors.js";
+import { HopperRemoteError } from "../../../src/hopper/HopperErrors.js";
 import { UnknownRegistryError } from "../../../src/domain/unknownRegistryError.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { BrowserObservationError } from "../../../src/domain/browserObservationError.js";
 import {
   AnalysisCancelledError,
   AnalysisTimeoutError,
+  unsupportedTarget,
 } from "../../../src/domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 
@@ -51,6 +50,29 @@ it.each([
     analysisErrorJsonSchema,
   );
   expect(validate(projected), JSON.stringify(validate.errors)).toBe(true);
+});
+
+it("rejects the removed target-failure retry field in every reader", () => {
+  const projected = projectAnalysisError(
+    unsupportedTarget(
+      "inspect_elf_notes",
+      "/tmp/t",
+      "elf",
+      "not an ELF variant this reader decodes",
+    ),
+  );
+  const validate = new Ajv2020({ strict: false }).compile(
+    analysisErrorJsonSchema,
+  );
+  // The projection itself is valid in both readers.
+  expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(true);
+  expect(validate(projected), JSON.stringify(validate.errors)).toBe(true);
+  // retry_class owns retry semantics; the old field is not accepted back.
+  const withRetry = { ...projected, retry: "none" };
+  expect(analysisErrorProjectionSchema.safeParse(withRetry).success).toBe(
+    false,
+  );
+  expect(validate(withRetry)).toBe(false);
 });
 
 describe("analysis error projection contract", () => {
@@ -130,7 +152,6 @@ describe("analysis error projection contract", () => {
       ...(
         [
           "cancelled",
-          "format",
           "integrity",
           "limit",
           "path",
@@ -157,7 +178,6 @@ describe("analysis error projection contract", () => {
           "revision-conflict",
           "invalid-transition",
           "integrity",
-          "limit",
         ] as const
       ).map((reason) => new UnknownRegistryError(reason)),
       ...(["capture_failed", "cleanup_incomplete", "cancelled"] as const).map(

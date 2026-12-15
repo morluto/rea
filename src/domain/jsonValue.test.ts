@@ -3,12 +3,16 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import {
+  countJsonValues,
+  equalJsonValues,
   jsonObjectSchema,
   ownedJsonObjectSchema,
+  jsonValueExceedsDepth,
   jsonValueSchema,
   jsonValueValidationIssue,
   jsonValueValidationSteps,
   MAX_JSON_DEPTH,
+  serializedJsonValueSchema,
 } from "./jsonValue.js";
 
 const values = [
@@ -41,6 +45,23 @@ it("still parses only JSON values at runtime", () => {
     expect(jsonValueSchema.safeParse(value).success).toBe(true);
   for (const value of [undefined, Number.NaN, Infinity, () => 0, [undefined]])
     expect(jsonValueSchema.safeParse(value).success).toBe(false);
+});
+
+it("compares admitted values by JSON meaning and distinguishes an absent root", () => {
+  const left = ownedJsonObjectSchema.parse(
+    JSON.parse('{"__proto__":{"q":1},"value":[-0,"𐐷"],"nested":{"b":2,"a":1}}'),
+  );
+  const right = ownedJsonObjectSchema.parse(
+    JSON.parse('{"nested":{"a":1,"b":2},"value":[0,"𐐷"],"__proto__":{"q":1}}'),
+  );
+  expect(equalJsonValues(left, right)).toBe(true);
+  expect(equalJsonValues(left, { ...right, value: ["𐐷", 0] })).toBe(false);
+  expect(equalJsonValues({ value: null }, { other: null })).toBe(false);
+  expect(equalJsonValues(undefined, undefined)).toBe(true);
+  expect(equalJsonValues(undefined, null)).toBe(false);
+  expect(equalJsonValues({ value: true }, { value: 1 })).toBe(false);
+  expect(equalJsonValues([0], { "0": 0 })).toBe(false);
+  expect(equalJsonValues({ constructor: 1 }, { constructor: 2 })).toBe(false);
 });
 
 it("retains owned object identity while caller objects remain isolated", () => {
@@ -78,6 +99,24 @@ describe("jsonValueSchema depth bound", () => {
     expect(jsonValueSchema.safeParse(deepObject(MAX_JSON_DEPTH)).success).toBe(
       true,
     );
+    expect(jsonValueExceedsDepth({}, 0)).toBe(false);
+    expect(jsonValueExceedsDepth([], 0)).toBe(false);
+    expect(jsonValueExceedsDepth({ a: 1 }, 0)).toBe(true);
+    expect(jsonValueExceedsDepth([1], 0)).toBe(true);
+    expect(jsonValueExceedsDepth({ a: [1] }, 2)).toBe(false);
+    expect(jsonValueExceedsDepth({ a: [1] }, 1)).toBe(true);
+    expect(
+      jsonValueExceedsDepth(
+        deepObject(MAX_JSON_DEPTH) as Record<string, never>,
+        MAX_JSON_DEPTH,
+      ),
+    ).toBe(false);
+    expect(
+      jsonValueExceedsDepth(
+        deepObject(MAX_JSON_DEPTH + 1) as Record<string, never>,
+        MAX_JSON_DEPTH,
+      ),
+    ).toBe(true);
   });
 
   it("rejects values nested past the maximum depth without throwing", () => {
@@ -266,5 +305,79 @@ describe("inert JSON data boundaries", () => {
       },
     });
     expect(jsonValueSchema.parse(value)).toEqual([1, { nested: "preserved" }]);
+  });
+});
+
+describe("countJsonValues", () => {
+  it.each([
+    ["{}", 1],
+    ['{"a":[1,-2.5e+3,true,null,"x"]}', 8],
+    ['["{[\\"]", "\\\\", {"k":"v"}]', 6],
+    ["  [ 0 , 1 ]  ", 3],
+  ])("counts the values JSON.parse allocates in %s", (text, expected) => {
+    expect(countJsonValues(text, 100)).toBe(expected);
+  });
+
+  it("stops one value past the limit", () => {
+    expect(countJsonValues(`[${"0,".repeat(10)}0]`, 4)).toBe(5);
+  });
+});
+
+describe("serialized JSON values", () => {
+  it("omits undefined object members as JSON.stringify does", () => {
+    const shared = { unchanged: [1, { kept: true }] };
+    const value = {
+      kept: "a",
+      absent: undefined,
+      nested: { absent: undefined, value: 2 },
+      list: [{ absent: undefined }, shared],
+    };
+    const parsed = serializedJsonValueSchema.parse(value);
+    expect(parsed).toEqual(JSON.parse(JSON.stringify(value)));
+    expect(Object.keys(parsed as object)).toEqual(["kept", "nested", "list"]);
+    expect(value.nested).toHaveProperty("absent");
+  });
+
+  it("judges every other member without running caller code", () => {
+    let calls = 0;
+    const array: unknown[] = [{ absent: undefined }];
+    Object.defineProperty(array, 1, {
+      enumerable: true,
+      get: () => {
+        calls += 1;
+        return 1;
+      },
+    });
+    Object.defineProperty(array, Symbol.iterator, {
+      value: () => {
+        throw new Error("iterated");
+      },
+    });
+    expect(serializedJsonValueSchema.safeParse(array).success).toBe(false);
+    expect(calls).toBe(0);
+    expect(
+      serializedJsonValueSchema.safeParse({
+        absent: undefined,
+        [Symbol("fact")]: 1,
+      }).success,
+    ).toBe(false);
+    const cyclic: Record<string, unknown> = { absent: undefined };
+    cyclic.left = cyclic;
+    cyclic.right = cyclic;
+    expect(serializedJsonValueSchema.safeParse(cyclic).success).toBe(false);
+  });
+
+  it("still rejects values JSON cannot carry", () => {
+    for (const rejected of [
+      [undefined],
+      { count: Number.NaN },
+      { at: new Date(0) },
+      {
+        get computed() {
+          return 1;
+        },
+      },
+    ])
+      expect(serializedJsonValueSchema.safeParse(rejected).success).toBe(false);
   });
 });

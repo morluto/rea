@@ -1,7 +1,10 @@
 import { parseOpenStep } from "plist";
 
+import { hexDigitValue } from "../kernel/hexDigitValue.js";
 import { MAX_PLIST_DEPTH, PlistNestingLimitError } from "./apple/plistValue.js";
+import { ParseFailureError } from "./parseFailure.js";
 import { markPlistDictionary } from "./apple/plistUid.js";
+import type { PlistDuplicateKeyCollector } from "./apple/plistDuplicateKeys.js";
 
 const OPEN_STEP_SYNTAX_CODES = [
   "unterminated_block_comment",
@@ -34,6 +37,18 @@ const NEXT_STEP_LATIN_TABLE: readonly number[] = [
   0x0131, 0x00fc, 0x00fd, 0x0142, 0x00f8, 0x0153, 0x00df, 0x00fe, 0x00ff,
   0xfffd, 0xfffd,
 ];
+
+const readUnicodeEscape = (content: string, start: number) => {
+  let value = 0;
+  let end = start;
+  while (end < content.length && end - start < 4) {
+    const digit = hexDigitValue(content.charCodeAt(end));
+    if (digit < 0) break;
+    value = (value << 4) | digit;
+    end += 1;
+  }
+  return { value, end };
+};
 
 /**
  * Decode OpenStep quoted string escape sequences according to Apple CoreFoundation CFOldStylePList:
@@ -78,46 +93,20 @@ export const decodeOpenStepQuotedString = (token: string): string => {
       case "v":
         result += "\v";
         break;
-      case '"':
-        result += '"';
-        break;
-      case "\\":
-        result += "\\";
-        break;
-      case "\n":
-        result += "\n";
-        break;
       case "U": {
-        let num = 0;
-        let digits = 0;
-        while (digits < 4 && i < content.length) {
-          const hexChar = content[i]!;
-          if (/^[0-9a-fA-F]$/.test(hexChar)) {
-            num = (num << 4) | parseInt(hexChar, 16);
-            i += 1;
-            digits += 1;
-          } else {
-            break;
-          }
-        }
+        const { value: num, end } = readUnicodeEscape(content, i);
+        i = end;
         if (num >= 0xd800 && num <= 0xdbff) {
           if (content[i] === "\\" && content[i + 1] === "U") {
-            let lowNum = 0;
-            let lowDigits = 0;
-            let j = i + 2;
-            while (lowDigits < 4 && j < content.length) {
-              const hexChar = content[j]!;
-              if (/^[0-9a-fA-F]$/.test(hexChar)) {
-                lowNum = (lowNum << 4) | parseInt(hexChar, 16);
-                j += 1;
-                lowDigits += 1;
-              } else {
-                break;
-              }
-            }
-            if (lowDigits === 4 && lowNum >= 0xdc00 && lowNum <= 0xdfff) {
-              i = j;
-              result += String.fromCharCode(num, lowNum);
+            const lowStart = i + 2;
+            const low = readUnicodeEscape(content, lowStart);
+            if (
+              low.end - lowStart === 4 &&
+              low.value >= 0xdc00 &&
+              low.value <= 0xdfff
+            ) {
+              i = low.end;
+              result += String.fromCharCode(num, low.value);
               break;
             }
           }
@@ -138,24 +127,15 @@ export const decodeOpenStepQuotedString = (token: string): string => {
       case "6":
       case "7": {
         let num = esc.charCodeAt(0) - 48;
-        for (let j = 0; j < 2; j += 1) {
-          if (i < content.length) {
-            const octChar = content[i]!;
-            if (octChar >= "0" && octChar <= "7") {
-              num = ((num << 3) + (octChar.charCodeAt(0) - 48)) & 0xff;
-              i += 1;
-            } else {
-              break;
-            }
-          }
+        for (let j = 0; j < 2 && i < content.length; j += 1) {
+          const octChar = content[i]!;
+          if (octChar < "0" || octChar > "7") break;
+          num = ((num << 3) + (octChar.charCodeAt(0) - 48)) & 0xff;
+          i += 1;
         }
-        if (num < 0x80) {
-          result += String.fromCharCode(num);
-        } else {
-          const codePoint = NEXT_STEP_LATIN_TABLE[num - 0x80];
-          result +=
-            codePoint !== undefined ? String.fromCharCode(codePoint) : "\ufffd";
-        }
+        const codePoint = num < 0x80 ? num : NEXT_STEP_LATIN_TABLE[num - 0x80];
+        result +=
+          codePoint === undefined ? "\ufffd" : String.fromCharCode(codePoint);
         break;
       }
       default:
@@ -169,14 +149,12 @@ export const decodeOpenStepQuotedString = (token: string): string => {
 export type OpenStepPropertyListCode = (typeof OPEN_STEP_SYNTAX_CODES)[number];
 
 /** OpenStep syntax refusal. `code` is the contract; `position` is the source offset. */
-class OpenStepPropertyListError extends Error {
-  readonly _tag = "OpenStepPropertyListError";
-
+class OpenStepPropertyListError extends ParseFailureError<"malformed"> {
   constructor(
     readonly code: OpenStepPropertyListCode,
     readonly position?: number,
   ) {
-    super(code);
+    super({ kind: "malformed", format: "openstep-plist", detail: code });
     this.name = "OpenStepPropertyListError";
   }
 }
@@ -223,6 +201,7 @@ const skipTrivia = (text: string, start: number, strict = true): number => {
 export const decodeOpenStepPropertyList = (
   text: string,
   maximumDepth = MAX_PLIST_DEPTH,
+  duplicates?: PlistDuplicateKeyCollector,
 ): unknown => {
   let cursor = 0;
   const trivia = () => {
@@ -240,6 +219,7 @@ export const decodeOpenStepPropertyList = (
       assertDepth(depth);
       cursor += 1;
       const dictionary: Record<string, unknown> = {};
+      const keys: string[] = [];
       markPlistDictionary(dictionary);
       while (true) {
         trivia();
@@ -250,6 +230,7 @@ export const decodeOpenStepPropertyList = (
           );
         if (text[cursor] === "}") {
           cursor += 1;
+          duplicates?.dictionary(keys);
           return dictionary;
         }
         const key = value(depth + 1, true);
@@ -258,6 +239,7 @@ export const decodeOpenStepPropertyList = (
           throw new OpenStepPropertyListError("expected_equals", cursor);
         cursor += 1;
         const entry = value(depth + 1);
+        keys.push(String(key));
         Object.defineProperty(dictionary, String(key), {
           value: entry,
           enumerable: true,
@@ -273,28 +255,19 @@ export const decodeOpenStepPropertyList = (
       cursor += 1;
       const array: unknown[] = [];
       trivia();
-      if (text[cursor] === ")") {
-        cursor += 1;
-        return array;
-      }
-      while (true) {
+      while (text[cursor] !== ")") {
         array.push(value(depth + 1));
         trivia();
         if (cursor >= text.length)
           throw new OpenStepPropertyListError("unterminated_array", cursor);
-        if (text[cursor] === ")") {
-          cursor += 1;
-          return array;
-        }
+        if (text[cursor] === ")") break;
         if (text[cursor] !== ",")
           throw new OpenStepPropertyListError("expected_separator", cursor);
         cursor += 1;
         trivia();
-        if (text[cursor] === ")") {
-          cursor += 1;
-          return array;
-        }
       }
+      cursor += 1;
+      return array;
     }
     const start = cursor;
     if (character === '"') {

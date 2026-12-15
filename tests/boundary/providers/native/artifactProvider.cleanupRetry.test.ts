@@ -6,19 +6,12 @@ import { expect, it, onTestFinished, vi } from "vitest";
 
 import { ArtifactProvider } from "../../../../src/artifacts/ArtifactProvider.js";
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
-import { ArtifactReaderFailure } from "../../../../src/artifacts/ArtifactReader.js";
+import { ArtifactReaderFailure } from "../../../../src/resources/ArtifactReader.js";
 import { AsarArtifactReader } from "../../../../src/artifacts/AsarArtifactReader.js";
-import { SafeOutputTree } from "../../../../src/artifacts/SafeOutputTree.js";
+import { SafeOutputTree } from "../../../../src/resources/SafeOutputTree.js";
 import { ProviderCleanupError } from "../../../../src/domain/providerCleanupError.js";
+import { createDeferred } from "../../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-
-const deferred = () => {
-  let resolve: () => void = () => {};
-  const promise = new Promise<void>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-};
 
 const createArchive = async () => {
   const root = await createTestTempDirectory("rea-artifact-cleanup-retry-");
@@ -74,7 +67,7 @@ it("retains a failed reader close, blocks new work, and retries the same reader"
       cleanup: { resources: [expect.stringContaining("artifact reader")] },
     },
   });
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   expect(closeOwners).toHaveLength(2);
 
   const blocked = await client.execute("inventory_artifact", {});
@@ -163,7 +156,7 @@ it("retains a failed rollback owner and preserves the materialization failure", 
   expect(await client.close()).toMatchObject({ ok: true });
   expect(rollbackOwners).toHaveLength(2);
   expect(rollbackOwners[1]).toBe(rollbackOwners[0]);
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("retains a tree whose setup failed after root identity was captured", async () => {
@@ -204,7 +197,7 @@ it("retains a tree whose setup failed after root identity was captured", async (
   expect(await readFile(blocker, "utf8")).toBe("keep until owner retry");
   await rm(blocker);
   expect(await client.close()).toMatchObject({ ok: true });
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("waits for admitted extraction before close and rejects later work", async () => {
@@ -212,8 +205,8 @@ it("waits for admitted extraction before close and rejects later work", async ()
   const output = join(root, "output");
   const client = await createClient(archive);
   const originalWrite = SafeOutputTree.prototype.write;
-  const started = deferred();
-  const finish = deferred();
+  const started = createDeferred<void>();
+  const finish = createDeferred<void>();
   let writeCalls = 0;
   let closeFinished = false;
   onTestFinished(async () => {

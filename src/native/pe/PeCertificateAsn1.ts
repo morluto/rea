@@ -1,9 +1,13 @@
+import { isGregorianCalendarDay } from "../../domain/gregorianCalendar.js";
 import { decodeAsn1Oid } from "../../domain/asn1Oid.js";
 import {
   Asn1BerFailure,
   Asn1BerReader,
   type Asn1BerNode,
 } from "../../domain/asn1Ber.js";
+import { BinaryReader } from "../../domain/binaryContainer.js";
+import { isStrictUtf8 } from "../../domain/strictUtf8.js";
+import { byteToHex } from "../../kernel/byteToHex.js";
 
 const OID_NAMES: Readonly<Record<string, string>> = {
   "1.2.840.113549.1.7.1": "data",
@@ -37,11 +41,39 @@ export interface PeCertificateDecodeAllowance {
   readonly limit: number;
 }
 
+/**
+ * Why SignerInfo signedAttrs were refused, and the attribute type involved.
+ * - `absent`: no signedAttrs field, although eContentType is not id-data.
+ * - `malformed`: an attribute is not SEQUENCE { OBJECT IDENTIFIER, SET }.
+ * - `missing`: signedAttrs lacks a required attribute.
+ * - `repeated`: a required attribute appears more than once.
+ * - `invalid-value`: a required attribute does not hold one value of its type.
+ * - `mismatched`: the content-type value differs from eContentType.
+ */
+export interface PeSignedAttributeDefect {
+  readonly reason:
+    | "absent"
+    | "malformed"
+    | "missing"
+    | "repeated"
+    | "invalid-value"
+    | "mismatched";
+  /**
+   * Dotted OID; null when signedAttrs is absent or a malformed attribute has
+   * no readable type.
+   */
+  readonly attribute: string | null;
+}
+
 export class PeCertificateAsn1Failure extends Error {
   constructor(
     message: string,
     /** Set when a fixed decoder allowance, not malformed DER, refused the payload. */
     readonly exhausted: PeCertificateDecodeAllowance | null = null,
+    /** Set when valid DER uses a form this decoder does not implement. */
+    readonly unsupportedForm = false,
+    /** Set when SignerInfo signedAttrs break an RFC 5652 attribute rule. */
+    readonly signedAttribute: PeSignedAttributeDefect | null = null,
   ) {
     super(message);
     this.name = "PeCertificateAsn1Failure";
@@ -52,17 +84,21 @@ const fail = (message: string): never => {
   throw new PeCertificateAsn1Failure(message);
 };
 
-const required = <T>(value: T | undefined, message: string): T =>
-  value === undefined ? fail(message) : value;
-
 // Authenticode signatures with full chains and countersignatures decode to a
 // few thousand nodes; the budget bounds sibling fan-out, which depth does not.
-export const ASN1_NODE_BUDGET = 16_384;
+const ASN1_NODE_BUDGET = 16_384;
+
+// Windows dual signing embeds whole SignedData values in unsigned attributes:
+// a nested signature (1.3.6.1.4.1.311.2.4.1) holding an RFC 3161 timestamp
+// (1.3.6.1.4.1.311.3.3.1). Each embedding adds eight levels, and signed system
+// binaries put values 33 levels below the outermost one, past the shared
+// reader's default of 32. The cap still bounds recursion for hostile input.
+const ASN1_DEPTH_BUDGET = 64;
 
 /** Decode one bounded ASN.1 TLV, including indefinite constructed BER values. */
 export const readAsn1 = (bytes: Buffer): Asn1BerNode => {
   try {
-    return new Asn1BerReader(bytes, ASN1_NODE_BUDGET).read();
+    return new Asn1BerReader(bytes, ASN1_NODE_BUDGET, ASN1_DEPTH_BUDGET).read();
   } catch (cause: unknown) {
     if (cause instanceof Asn1BerFailure)
       throw new PeCertificateAsn1Failure(
@@ -91,8 +127,8 @@ export const oidName = (oid: string): string | null => OID_NAMES[oid] ?? null;
 
 // One arc grows a BigInt by a shift per byte. Certificate OIDs, including a
 // 2.25 UUID arc, fit under both caps; the caps stop that growth.
-export const MAX_OID_BYTES = 256;
-export const MAX_OID_ARC_BYTES = 32;
+const MAX_OID_BYTES = 256;
+const MAX_OID_ARC_BYTES = 32;
 
 // One PKCS#7 payload shares this ceiling. Real issuer and subject names are
 // far smaller; the cap stops one wide string from occupying the file budget.
@@ -145,9 +181,10 @@ const decodeBmpString = (bytes: Buffer, budget: DecodedNameBudget): string => {
   // cons-string chain of about sixteen heap bytes per source byte.
   chargeDecodedName(budget, bytes.length);
   if (bytes.length === 0) return "";
+  const reader = new BinaryReader(bytes, false, "pe-certificate-table");
   const decoded = Buffer.allocUnsafe(bytes.length);
   for (let index = 0; index < bytes.length; index += 2) {
-    const codeUnit = bytes.readUInt16BE(index);
+    const codeUnit = reader.u16(index);
     // BMPString is UCS-2: even a paired UTF-16 surrogate is not a BMP character.
     if (codeUnit >= 0xd800 && codeUnit <= 0xdfff)
       return fail("BMPString holds a surrogate code point.");
@@ -162,10 +199,11 @@ const decodeUtf32Be = (bytes: Buffer, budget: DecodedNameBudget): string => {
   // Four source bytes become at most four UTF-16 bytes, so the source length
   // bounds the decoded string before any code point is copied.
   chargeDecodedName(budget, bytes.length);
+  const reader = new BinaryReader(bytes, false, "pe-certificate-table");
   const decoded = Buffer.allocUnsafe(bytes.length);
   let at = 0;
   for (let index = 0; index < bytes.length; index += 4) {
-    const codePoint = bytes.readUInt32BE(index);
+    const codePoint = reader.u32(index);
     if (codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff))
       return fail("UniversalString holds an invalid code point.");
     if (codePoint > 0xffff) {
@@ -183,11 +221,9 @@ const decodeUtf32Be = (bytes: Buffer, budget: DecodedNameBudget): string => {
 
 const decodeUtf8 = (bytes: Buffer, budget: DecodedNameBudget): string => {
   chargeDecodedName(budget, bytes.length);
-  const decoded = bytes.toString("utf8");
   // U+FFFD would hide the original bytes and collapse distinct invalid names.
-  if (!Buffer.from(decoded, "utf8").equals(bytes))
-    return fail("DirectoryString is not valid UTF-8.");
-  return decoded;
+  if (!isStrictUtf8(bytes)) return fail("DirectoryString is not valid UTF-8.");
+  return bytes.toString("utf8");
 };
 
 const decodeDirectoryString = (
@@ -221,8 +257,10 @@ const decodeDirectoryString = (
       // OpenSSL also assumes ISO-8859-1 when converting legacy T61String.
       return node.content.toString("latin1");
     default:
-      return fail(
-        `Unsupported certificate name encoding (DER tag 0x${node.tag.toString(16).padStart(2, "0")}).`,
+      throw new PeCertificateAsn1Failure(
+        `Unsupported certificate name encoding (DER tag 0x${byteToHex(node.tag)}).`,
+        null,
+        true,
       );
   }
 };
@@ -306,6 +344,8 @@ const decodeName = (
 ): {
   readonly text: string;
   readonly attributes: readonly Attribute[];
+  readonly start: number;
+  readonly end: number;
 } => {
   const attributes: Attribute[] = [];
   for (const [rdnIndex, rdn] of sequence(node, "Name").entries()) {
@@ -350,7 +390,12 @@ const decodeName = (
     openAttributes.push(`${key}=${attribute.value}`);
   }
   finishRdn();
-  return { text: renderedRdns.join(", "), attributes };
+  return {
+    text: renderedRdns.join(", "),
+    attributes,
+    start: node.start,
+    end: node.end,
+  };
 };
 
 // RFC 5280 4.1.2.5 and X.690 11.7-11.8: UTC with seconds, a final "Z", and
@@ -371,17 +416,11 @@ const VALIDITY_TIMES = {
 const isCalendarInstant = (
   year: number,
   [month = 0, day = 0, hour = 24, minute = 60, second = 60]: number[],
-): boolean => {
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return (
-    day >= 1 &&
-    day <= (days[month - 1] ?? 0) &&
-    hour <= 23 &&
-    minute <= 59 &&
-    second <= 59
-  );
-};
+): boolean =>
+  isGregorianCalendarDay(year, month, day) &&
+  hour <= 23 &&
+  minute <= 59 &&
+  second <= 59;
 
 const validityTime = (node: Asn1BerNode, budget: DecodedNameBudget): string => {
   if (node.tag !== 0x17 && node.tag !== 0x18)
@@ -653,9 +692,103 @@ const signerIdentifier = (
   );
 };
 
+const ID_DATA = "1.2.840.113549.1.7.1";
+const CONTENT_TYPE_ATTRIBUTE = "1.2.840.113549.1.9.3";
+const MESSAGE_DIGEST_ATTRIBUTE = "1.2.840.113549.1.9.4";
+
+// RFC 5652 5.3 and 11.1-11.2: present signedAttrs MUST hold one content-type
+// and one message-digest attribute, each with a single value of its type.
+// Without the digest, the signature does not cover the signed content.
+const REQUIRED_SIGNED_ATTRIBUTES = [
+  [CONTENT_TYPE_ATTRIBUTE, "content-type", 0x06, "OBJECT IDENTIFIER"],
+  [MESSAGE_DIGEST_ATTRIBUTE, "message-digest", 0x04, "OCTET STRING"],
+] as const;
+
+const signedAttributeFailure = (
+  defect: PeSignedAttributeDefect,
+  message: string,
+): never => {
+  throw new PeCertificateAsn1Failure(message, null, false, defect);
+};
+
+// A malformed OID inside signedAttrs is a signed-attribute defect. A fixed
+// decoder allowance still surfaces as its own failure.
+const signedAttributeOid = (node: Asn1BerNode | undefined): string | null => {
+  if (node?.tag !== 0x06) return null;
+  try {
+    return decodeOid(node.content);
+  } catch (cause: unknown) {
+    if (cause instanceof PeCertificateAsn1Failure && cause.exhausted === null)
+      return null;
+    throw cause;
+  }
+};
+
+// signedAttrs is a SET OF Attribute. An element that is not
+// SEQUENCE { OBJECT IDENTIFIER, SET } is malformed DER even when its type is
+// optional, and Windows CryptMsg refuses that SignerInfo too. The values of
+// other attributes are not interpreted here. The content-type value MUST equal
+// the encapsulated content type (RFC 5652 11.1). The message digest is not
+// recomputed: that belongs to signature verification.
+const requireSignedAttributes = (
+  node: Asn1BerNode,
+  encapsulatedContentType: string,
+): void => {
+  const found = new Map<string, Asn1BerNode>();
+  for (const attribute of node.children) {
+    const [oid, values] = attribute.tag === 0x30 ? attribute.children : [];
+    const type = signedAttributeOid(oid);
+    if (
+      type === null ||
+      values?.tag !== 0x31 ||
+      attribute.children.length !== 2
+    )
+      return signedAttributeFailure(
+        { reason: "malformed", attribute: type },
+        "SignerInfo signed attribute is missing its type or values.",
+      );
+    const rule = REQUIRED_SIGNED_ATTRIBUTES.find(([id]) => id === type);
+    if (rule === undefined) continue;
+    if (found.has(type))
+      return signedAttributeFailure(
+        { reason: "repeated", attribute: type },
+        `SignerInfo signedAttrs repeats the ${rule[1]} attribute.`,
+      );
+    found.set(type, values);
+  }
+  for (const [type, label, tag, typeName] of REQUIRED_SIGNED_ATTRIBUTES) {
+    const values = found.get(type);
+    if (values === undefined)
+      return signedAttributeFailure(
+        { reason: "missing", attribute: type },
+        `SignerInfo signedAttrs lacks a ${label} attribute.`,
+      );
+    const value = values.children[0];
+    if (
+      values.children.length !== 1 ||
+      value?.tag !== tag ||
+      (tag === 0x06 && signedAttributeOid(value) === null)
+    )
+      return signedAttributeFailure(
+        { reason: "invalid-value", attribute: type },
+        `SignerInfo ${label} attribute does not hold one ${typeName} value.`,
+      );
+  }
+  // Compared only once both required attributes are present and well formed.
+  const contentType = signedAttributeOid(
+    found.get(CONTENT_TYPE_ATTRIBUTE)?.children[0],
+  );
+  if (contentType !== encapsulatedContentType)
+    return signedAttributeFailure(
+      { reason: "mismatched", attribute: CONTENT_TYPE_ATTRIBUTE },
+      `SignerInfo content-type attribute ${String(contentType)} does not match eContentType ${encapsulatedContentType}.`,
+    );
+};
+
 const parseSigner = (
   node: Asn1BerNode,
   names: DecodedNameBudget,
+  encapsulatedContentType: string,
 ): ParsedSigner => {
   const children = sequence(node, "SignerInfo");
   const version = children[0];
@@ -683,6 +816,7 @@ const parseSigner = (
   const authenticated = children[cursor]?.tag === 0xa0;
   if (authenticated) {
     requireDefiniteEncoding(children[cursor]!, "SignerInfo signedAttrs");
+    requireSignedAttributes(children[cursor]!, encapsulatedContentType);
     cursor += 1;
   }
   const signatureAlg = children[cursor];
@@ -712,6 +846,14 @@ const parseSigner = (
   }
   if (cursor !== children.length)
     return fail("SignerInfo has unexpected trailing fields.");
+  // RFC 5652 5.3: signedAttrs MUST be present unless eContentType is id-data.
+  // Checked after the fields so a mis-tagged or cut-off SignerInfo stays a
+  // structural failure.
+  if (!authenticated && encapsulatedContentType !== ID_DATA)
+    return signedAttributeFailure(
+      { reason: "absent", attribute: null },
+      `SignerInfo lacks signedAttrs for eContentType ${encapsulatedContentType}.`,
+    );
   return {
     digest_algorithm_oid: algorithmOid(digestAlg),
     signature_algorithm_oid: algorithmOid(signatureAlg),
@@ -748,6 +890,9 @@ const parseSignedData = (
     encapContentInfo.children[0]?.tag !== 0x06
   )
     return fail("SignedData is missing encapContentInfo.");
+  const encapsulatedContentType = decodeOid(
+    encapContentInfo.children[0]!.content,
+  );
   const digest_algorithm_oids = digestSet.children.map(algorithmOid);
   // RFC 5652 order: [0] certificates, [1] crls, both optional, then the
   // required signerInfos SET as the final field.
@@ -767,7 +912,7 @@ const parseSignedData = (
     parseCertificate(certificate, names),
   );
   const signers = signerSet.children.map((signer) =>
-    parseSigner(signer, names),
+    parseSigner(signer, names, encapsulatedContentType),
   );
   return {
     content_type_oid: "1.2.840.113549.1.7.2",

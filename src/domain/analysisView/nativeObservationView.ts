@@ -1,8 +1,8 @@
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { z } from "zod";
-import { evidenceSubjectIdentity } from "../evidence.js";
+import { evidenceTargetIdentity } from "../evidence.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { jsonValueSchema } from "../jsonValue.js";
+import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
 import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -12,12 +12,19 @@ import {
 } from "../native/nativeObservation.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  PLACEHOLDER_COVERAGE,
+  selectViewPageWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import {
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import {
+  analysisViewInputError,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import {
   pageViewCoverage,
   unavailableViewCoverage,
@@ -44,36 +51,28 @@ const readResolution = createAnalysisViewResultReader(
 const readGraph = createAnalysisViewResultReader(
   nativeObservationSourceSchemas.get_call_graph,
 );
+const observationResult = <
+  Operation extends NativeObservation["operation"],
+  Value,
+>(
+  operation: Operation,
+  read: Result<Value, AnalysisError>,
+) => (read.ok ? ok({ operation, result: read.value }) : read);
+
 const readSource = (
   parent: AnalysisViewParent,
 ): Result<NativeObservation, AnalysisError> => {
   switch (parent.operation) {
     case "procedure_callees":
     case "procedure_callers":
-    case "xrefs": {
-      const read = readAddresses(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
-    case "procedure_address": {
-      const read = readAddress(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
-    case "resolve_containing_procedure": {
-      const read = readResolution(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
-    case "get_call_graph": {
-      const read = readGraph(parent);
-      return read.ok
-        ? ok({ operation: parent.operation, result: read.value })
-        : read;
-    }
+    case "xrefs":
+      return observationResult(parent.operation, readAddresses(parent));
+    case "procedure_address":
+      return observationResult(parent.operation, readAddress(parent));
+    case "resolve_containing_procedure":
+      return observationResult(parent.operation, readResolution(parent));
+    case "get_call_graph":
+      return observationResult(parent.operation, readGraph(parent));
     default:
       return err(
         analysisViewInputError([
@@ -116,68 +115,119 @@ const readContext = (
         ),
       );
 };
-const selectedRows = <Value>(
-  values: readonly Value[],
-  selection: { readonly offset: number; readonly limit: number },
-) =>
-  values
-    .slice(selection.offset, selection.offset + selection.limit)
-    .map((value, index) => ({ source_index: selection.offset + index, value }));
+const recordRow = <Value>(record: Value, source_index: number) => ({
+  source_index,
+  record,
+});
+const textRow = (text: string, source_index: number) => ({
+  source_index,
+  text,
+});
+
+const addressRow = (address: string, source_index: number) => ({
+  source_index,
+  address,
+});
 
 const observationRows = (
   source: NativeObservation,
   view: { readonly offset: number; readonly limit: number },
+  baseEnvelope: Readonly<Record<string, unknown>>,
 ) => {
   switch (source.operation) {
     case "procedure_address":
-      return {
-        parent_operation: source.operation,
-        total: 1,
-        items: {
-          type: "addresses" as const,
-          rows: selectedRows([source.result], view).map((row) => ({
-            source_index: row.source_index,
-            address: row.value,
-          })),
-        },
-      };
     case "procedure_callees":
     case "procedure_callers":
-    case "xrefs":
+    case "xrefs": {
+      const addresses =
+        source.operation === "procedure_address"
+          ? [source.result]
+          : source.result;
+      const page = selectViewPageWithSingleRowFallback(
+        addresses,
+        view,
+        { matches: undefined, project: addressRow },
+        baseEnvelope as { readonly parent_evidence_id: string },
+        `native observation ${source.operation}`,
+        {
+          envelope: {
+            ...baseEnvelope,
+            items: { type: "addresses" as const, rows: [] },
+          } as unknown as JsonValue,
+        },
+      );
       return {
         parent_operation: source.operation,
-        total: source.result.length,
-        items: {
-          type: "addresses" as const,
-          rows: selectedRows(source.result, view).map((row) => ({
-            source_index: row.source_index,
-            address: row.value,
-          })),
-        },
+        total: page.coverage.total,
+        items: { type: "addresses" as const, rows: page.items },
       };
-    case "resolve_containing_procedure":
+    }
+    case "resolve_containing_procedure": {
+      const page = selectViewPageWithSingleRowFallback(
+        [source.result],
+        view,
+        { matches: undefined, project: recordRow },
+        baseEnvelope as { readonly parent_evidence_id: string },
+        "native observation resolve_containing_procedure",
+        {
+          envelope: {
+            ...baseEnvelope,
+            items: { type: "resolutions" as const, rows: [] },
+          } as unknown as JsonValue,
+        },
+      );
       return {
         parent_operation: source.operation,
-        total: 1,
-        items: {
-          type: "resolutions" as const,
-          rows: selectedRows([source.result], view).map((row) => ({
-            source_index: row.source_index,
-            record: row.value,
-          })),
-        },
+        total: page.coverage.total,
+        items: { type: "resolutions" as const, rows: page.items },
       };
+    }
     case "get_call_graph":
       return {
         parent_operation: source.operation,
-        ...projectNativeGraphRows(source.result, view),
+        ...projectNativeGraphRows(source.result, view, {
+          ...baseEnvelope,
+          items: { type: "graph-nodes" as const, messages: [], rows: [] },
+        } as unknown as JsonValue),
       };
   }
 };
 const contextRows = (
   source: NativeSourceContext,
   view: z.output<typeof nativeContextViewRequestSchema>,
+  shared: Readonly<Record<string, unknown>> & {
+    readonly parent_evidence_id: string;
+  },
 ) => {
+  const page = <Facet extends typeof view.facet, Value, Row>(
+    facet: Facet,
+    values: readonly Value[],
+    project: (value: Value, sourceIndex: number) => Row,
+  ) => {
+    const viewWithFacet = { ...view, facet };
+    const { items: rows, coverage } = selectViewPageWithSingleRowFallback(
+      values,
+      view,
+      { matches: undefined, project },
+      shared,
+      `native context ${facet}`,
+      {
+        envelope: {
+          ...shared,
+          facet,
+          view: viewWithFacet,
+          items: { type: facet, rows: [] },
+          coverage: PLACEHOLDER_COVERAGE,
+        } as unknown as JsonValue,
+      },
+    );
+    return {
+      facet,
+      view: viewWithFacet,
+      items: { type: facet, rows },
+      coverage,
+    };
+  };
   switch (view.facet) {
     case "overview": {
       const {
@@ -186,97 +236,49 @@ const contextRows = (
         result_limitations: _result,
         ...overview
       } = source;
-      return {
-        facet: view.facet,
-        view: { ...view, facet: view.facet },
-        total: 1,
-        items: {
-          type: "overview" as const,
-          rows: selectedRows(
-            [
-              {
-                ...overview,
-                analysis_profile_digest: analysis_profile?.digest ?? null,
-              },
-            ],
-            view,
-          ).map((row) => ({
-            source_index: row.source_index,
-            record: row.value,
-          })),
-        },
-      };
+      return page(
+        view.facet,
+        [
+          {
+            ...overview,
+            analysis_profile_digest: analysis_profile?.digest ?? null,
+          },
+        ],
+        recordRow,
+      );
     }
     case "analysis-profile":
-      return {
-        facet: view.facet,
-        view: { ...view, facet: view.facet },
-        total: 1,
-        items: {
-          type: "analysis-profile" as const,
-          rows: selectedRows([source.analysis_profile], view).map((row) => ({
-            source_index: row.source_index,
-            record: row.value,
-          })),
-        },
-      };
+      return page(view.facet, [source.analysis_profile], recordRow);
     case "limitations":
-      return {
-        facet: view.facet,
-        view: { ...view, facet: view.facet },
-        total: source.limitations.length,
-        items: {
-          type: "limitations" as const,
-          rows: selectedRows(source.limitations, view).map((row) => ({
-            source_index: row.source_index,
-            text: row.value,
-          })),
-        },
-      };
-    case "result-limitations":
-      return {
-        facet: view.facet,
-        view: { ...view, facet: view.facet },
-        total: source.result_limitations?.length ?? null,
-        items: {
-          type: "result-limitations" as const,
-          rows:
-            source.result_limitations === null
-              ? null
-              : selectedRows(source.result_limitations, view).map((row) => ({
-                  source_index: row.source_index,
-                  text: row.value,
-                })),
-        },
-      };
+      return page(view.facet, source.limitations, textRow);
+    case "result-limitations": {
+      const { result_limitations: limitations } = source;
+      return limitations === null
+        ? {
+            facet: view.facet,
+            view: { ...view, facet: view.facet },
+            items: { type: view.facet, rows: null },
+            coverage: null,
+          }
+        : page(view.facet, limitations, textRow);
+    }
   }
 };
 
 /** Select recorded native facts without repeating provider profiles or complete caveat inventories. */
 export const projectNativeObservationView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (
-    view.kind !== "summary" &&
-    view.kind !== "native-observation" &&
-    view.kind !== "native-context"
-  )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "Use summary, native-observation or native-context with this source.",
-        },
-      ]),
-    );
-  assertOwnedView<
+  const view = ownedView<
     | SummaryAnalysisView
     | z.output<typeof nativeObservationViewRequestSchema>
     | z.output<typeof nativeContextViewRequestSchema>
-  >(view, "summary", "native-observation", "native-context");
+  >(admitted, "summary", "native-observation", "native-context");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Use summary, native-observation or native-context with this source.",
+    );
   const source = readSource(parent);
   if (!source.ok) return source;
   const context = readContext(parent, source.value);
@@ -286,7 +288,7 @@ export const projectNativeObservationView = (
     digest: digestCanonicalValue(
       {
         ...context.value,
-        subject: evidenceSubjectIdentity(context.value.subject),
+        subject: evidenceTargetIdentity(context.value),
       },
       "Native source context",
     ),
@@ -308,52 +310,41 @@ export const projectNativeObservationView = (
     ],
   };
   if (view.kind === "native-context") {
-    const selected = contextRows(context.value, view);
     const shared = {
       ...common,
       kind: "native-context" as const,
       parent_operation: source.value.operation,
     };
-    if (selected.facet === "result-limitations") {
-      const { total, ...page } = selected;
+    const page = contextRows(context.value, view, shared);
+    if (page.coverage === null)
       return ok({
         ...shared,
         ...page,
-        coverage:
-          total === null
-            ? unavailableViewCoverage()
-            : pageViewCoverage(
-                view.offset,
-                page.items.rows?.length ?? 0,
-                total,
-              ),
-        unknowns:
-          total === null
-            ? [
-                "Result limitations are not applicable to this primitive observation; null does not report an examined empty list.",
-              ]
-            : common.unknowns,
+        coverage: unavailableViewCoverage(),
+        unknowns: [
+          "Result limitations are not applicable to this primitive observation; null does not report an examined empty list.",
+        ],
       });
-    }
-    const { total, ...page } = selected;
-    return ok({
-      ...shared,
-      ...page,
-      coverage: pageViewCoverage(
-        view.offset,
-        page.items.rows?.length ?? 0,
-        total,
-      ),
-    });
+    return ok({ ...shared, ...page });
   }
   const selection = view.kind === "summary" ? { offset: 0, limit: 64 } : view;
-  const page = observationRows(source.value, selection);
-  const { total, ...payload } = page;
-  const observation = {
+  const observationPrefix = {
     ...common,
     ...(source.value.operation === "xrefs"
       ? { unknowns: [...common.unknowns, XREFS_ADDRESS_PAGE_LIMITATION] }
       : {}),
+    parent_operation: source.value.operation,
+  };
+  const page = observationRows(source.value, selection, {
+    ...observationPrefix,
+    kind: view.kind,
+    view,
+    summary: { observations: Number.MAX_SAFE_INTEGER },
+    coverage: PLACEHOLDER_COVERAGE,
+  });
+  const { total, ...payload } = page;
+  const observation = {
+    ...observationPrefix,
     ...payload,
     summary: { observations: total },
     coverage: pageViewCoverage(selection.offset, page.items.rows.length, total),

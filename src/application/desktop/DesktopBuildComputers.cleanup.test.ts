@@ -12,7 +12,10 @@ import { ComputerHelper } from "../../desktop/AgentEnvComputerHelper.js";
 import { ScreenJudgeProcess } from "../../desktop/ScreenJudgeProcess.js";
 import { BuildComputerLongRuns } from "../../desktop/BuildComputerLongRuns.js";
 import { DesktopBuildComputers } from "./DesktopBuildComputers.js";
+import { DesktopBuildCapture } from "./DesktopBuildCapture.js";
 import { DesktopRemoteTaskReaders } from "./DesktopRemoteTaskReaders.js";
+import { readHostFile } from "../../desktop/HostFileRead.js";
+import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 
 it("resolves the original failed start's cleanup after its retained computer closes", async () => {
   const release = vi
@@ -30,10 +33,13 @@ it("resolves the original failed start's cleanup after its retained computer clo
   const connect = vi
     .spyOn(AgentEnvComputer, "connect")
     .mockRejectedValue(new Error("readiness failed"));
-  const computers = new DesktopBuildComputers({
-    REA_AGENT_ENV_COMMAND: "/runner",
-    REA_DOCKER_COMMAND: "/docker",
-  });
+  const computers = new DesktopBuildComputers(
+    {
+      REA_AGENT_ENV_COMMAND: "/runner",
+      REA_DOCKER_COMMAND: "/docker",
+    },
+    readHostFile,
+  );
   try {
     const started = await computers.start(
       { source: { kind: "bundle", path: "/bundle" } },
@@ -75,10 +81,13 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const connect = vi
       .spyOn(AgentEnvComputer, "connect")
       .mockRejectedValue(original);
-    const computers = new DesktopBuildComputers({
-      REA_AGENT_ENV_COMMAND: "/runner",
-      REA_DOCKER_COMMAND: "/docker",
-    });
+    const computers = new DesktopBuildComputers(
+      {
+        REA_AGENT_ENV_COMMAND: "/runner",
+        REA_DOCKER_COMMAND: "/docker",
+      },
+      readHostFile,
+    );
     try {
       const started = await computers.start(
         { source: { kind: "bundle", path: bundle } },
@@ -117,11 +126,14 @@ it("retains a failed bundle workspace and its write error until shutdown retries
       );
       return workspace;
     });
-  const computers = new DesktopBuildComputers({
-    REA_AGENT_ENV_COMMAND: "/runner",
-    REA_DOCKER_COMMAND: "/docker",
-    REA_BUILD_COMPUTER_REA_ARCHIVE: payload,
-  });
+  const computers = new DesktopBuildComputers(
+    {
+      REA_AGENT_ENV_COMMAND: "/runner",
+      REA_DOCKER_COMMAND: "/docker",
+      REA_BUILD_COMPUTER_REA_ARCHIVE: payload,
+    },
+    readHostFile,
+  );
   try {
     const started = await computers.start(
       {
@@ -188,10 +200,13 @@ it.each([false, true])(
       computer: { close: computerClose, sandboxId: "sandbox" },
       frame: { structured: null, content: [] },
     } as never);
-    const computers = new DesktopBuildComputers({
-      REA_AGENT_ENV_COMMAND: "/runner",
-      REA_DOCKER_COMMAND: "/docker",
-    });
+    const computers = new DesktopBuildComputers(
+      {
+        REA_AGENT_ENV_COMMAND: "/runner",
+        REA_DOCKER_COMMAND: "/docker",
+      },
+      readHostFile,
+    );
     try {
       const started = await computers.start(
         { source: { kind: "bundle", path: "/bundle" } },
@@ -228,6 +243,73 @@ it.each([false, true])(
   },
 );
 
+it("tears the computer down when a long run is unsettled, and resolves that run only after teardown", async () => {
+  const computerClose = vi
+    .fn()
+    .mockResolvedValueOnce({
+      verified: false,
+      reason: "container busy",
+      resources: ["sandbox"],
+    })
+    .mockResolvedValue({ verified: true, teardown: "agentenv" });
+  const resolve = vi.spyOn(
+    BuildComputerLongRuns.prototype,
+    "resolveAfterVerifiedComputerTeardown",
+  );
+  const commands = vi
+    .spyOn(BuildComputerLongRuns.prototype, "release")
+    .mockResolvedValue({
+      verified: false,
+      reason: "command output is incomplete",
+      resources: ["job"],
+    });
+  const spawn = vi
+    .spyOn(ComputerHelper, "spawn")
+    .mockResolvedValue({} as never);
+  const connect = vi.spyOn(AgentEnvComputer, "connect").mockResolvedValue({
+    computer: { close: computerClose, sandboxId: "sandbox" },
+    frame: { structured: null, content: [] },
+  } as never);
+  const computers = new DesktopBuildComputers(
+    {
+      REA_AGENT_ENV_COMMAND: "/runner",
+      REA_DOCKER_COMMAND: "/docker",
+    },
+    readHostFile,
+  );
+  try {
+    const started = await computers.start(
+      { source: { kind: "bundle", path: "/bundle" } },
+      new AbortController().signal,
+    );
+    if (!started.ok) throw started.error;
+    const id = started.value.value.computer_id;
+    const first = await computers.close(id);
+    if (first.ok) throw new Error("expected incomplete cleanup");
+    expect(computerClose).toHaveBeenCalledTimes(1);
+    expect(resolve).not.toHaveBeenCalled();
+    expect(first.error.cleanupResources).toEqual(
+      expect.arrayContaining(["job", "sandbox"]),
+    );
+    expect(first.error.diagnostics?.reason).toContain(
+      "command output is incomplete",
+    );
+    expect(first.error.diagnostics?.reason).toContain("container busy");
+    const second = await computers.close(id);
+    expect(second.ok).toBe(true);
+    if (!second.ok) throw new Error("expected teardown");
+    expect(computerClose).toHaveBeenCalledTimes(2);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(first.error.cleanupIncomplete).toBe(false);
+  } finally {
+    await computers.closeAll().catch(() => computers.closeAll());
+    resolve.mockRestore();
+    commands.mockRestore();
+    spawn.mockRestore();
+    connect.mockRestore();
+  }
+});
+
 it("retains the computer while command and reader cleanup fail, but still releases the judge", async () => {
   const computerClose = vi
     .fn()
@@ -263,10 +345,13 @@ it("retains the computer while command and reader cleanup fail, but still releas
     computer: { close: computerClose, sandboxId: "sandbox" },
     frame: { structured: null, content: [] },
   } as never);
-  const computers = new DesktopBuildComputers({
-    REA_AGENT_ENV_COMMAND: "/runner",
-    REA_DOCKER_COMMAND: "/docker",
-  });
+  const computers = new DesktopBuildComputers(
+    {
+      REA_AGENT_ENV_COMMAND: "/runner",
+      REA_DOCKER_COMMAND: "/docker",
+    },
+    readHostFile,
+  );
   try {
     const started = await computers.start(
       { source: { kind: "bundle", path: "/bundle" } },
@@ -292,4 +377,125 @@ it("retains the computer while command and reader cleanup fail, but still releas
     spawn.mockRestore();
     connect.mockRestore();
   }
+});
+
+it("tears the computer down when a remote task reader is terminally uncertain, and resolves that reader after teardown", async () => {
+  const computerClose = vi
+    .fn()
+    .mockResolvedValue({ verified: true, teardown: "agentenv" });
+  const exec = vi.fn().mockResolvedValue({
+    exit_code: null,
+    timed_out: true,
+    stdout: "",
+    stderr: "",
+  });
+  const spawn = vi
+    .spyOn(ComputerHelper, "spawn")
+    .mockResolvedValue({} as never);
+  const connect = vi.spyOn(AgentEnvComputer, "connect").mockResolvedValue({
+    computer: { close: computerClose, exec, sandboxId: "sandbox" },
+    frame: { structured: null, content: [] },
+  } as never);
+  const computers = new DesktopBuildComputers(
+    {
+      REA_AGENT_ENV_COMMAND: "/runner",
+      REA_DOCKER_COMMAND: "/docker",
+    },
+    readHostFile,
+  );
+  try {
+    const started = await computers.start(
+      { source: { kind: "bundle", path: "/bundle" } },
+      new AbortController().signal,
+    );
+    if (!started.ok) throw started.error;
+    const id = started.value.value.computer_id;
+    const steps = computers.steps(id);
+    if (steps === undefined) throw new Error("Expected live computer steps");
+    await expect(
+      steps.witness.readers.read(
+        [
+          {
+            id: "note",
+            file: "Documents/note",
+            argv: ["reader", "{file}"],
+            output: "json",
+          },
+        ],
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(ProviderCleanupError);
+    const closed = await computers.close(id);
+    expect(closed.ok).toBe(true);
+    expect(computerClose).toHaveBeenCalledTimes(1);
+  } finally {
+    await computers.closeAll().catch(() => computers.closeAll());
+    spawn.mockRestore();
+    connect.mockRestore();
+  }
+});
+
+it("DesktopBuildCapture.start runs stop rollback with an un-aborted signal when cancelled during launch", async () => {
+  const controller = new AbortController();
+  let stopSignalAborted: boolean | undefined;
+  const schemaBytes = Buffer.from(
+    JSON.stringify({
+      options: {
+        properties: { syntheticSeed: {}, taskEnd: {} },
+      },
+    }),
+  );
+  const capture = new DesktopBuildCapture(
+    {
+      exec: async (
+        argv: readonly string[],
+        _timeoutS: number,
+        signal?: AbortSignal,
+      ) => {
+        const command = argv[4];
+        if (command === "run") {
+          return {
+            exit_code: 0,
+            timed_out: false,
+            stdout: JSON.stringify({
+              exit_code: 0,
+              stdout_bytes: schemaBytes.length,
+              stderr: "",
+            }),
+            stderr: "",
+          };
+        }
+        if (command === "start") {
+          controller.abort("caller cancelled start");
+          throw controller.signal.reason;
+        }
+        if (command === "stop") {
+          stopSignalAborted = signal?.aborted ?? false;
+          return {
+            exit_code: 0,
+            timed_out: false,
+            stdout: JSON.stringify({ absent: true }),
+            stderr: "",
+          };
+        }
+        return {
+          exit_code: 0,
+          timed_out: false,
+          stdout: JSON.stringify({ ok: true }),
+          stderr: "",
+        };
+      },
+      homeFiles: async (paths: readonly string[]) =>
+        new Map(paths.map((p) => [p, schemaBytes])),
+      redacted: (text: string) => text,
+      callTool: async () => ({ isError: false, structured: null, content: [] }),
+      addHomeFiles: async () => undefined,
+    } as never,
+    request({ kind: "archive", package: "mousepad", extra_packages: [] }),
+  );
+  const captureStarted = await capture.start({}, controller.signal);
+  expect(captureStarted.ok).toBe(false);
+  expect(stopSignalAborted).toBe(false);
+  if (!captureStarted.ok)
+    expect(captureStarted.error._tag).toBe("AnalysisCancelledError");
 });

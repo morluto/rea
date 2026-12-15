@@ -1,4 +1,8 @@
+import { consumeCount, countValues } from "../../domain/valueCounts.js";
+import { ellipsisExcerpt } from "../../domain/excerpt.js";
+import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import type { JsonObject } from "../../domain/analysisView/environmentStateRules.js";
+import { identifierCharacterClasses } from "../../domain/analysisView/environmentManifestSpelling.js";
 import type { FieldRule } from "../../domain/analysisView/environmentStateWriteRules.js";
 import { matchesClockFormat } from "../../domain/analysisView/environmentStateWriteClockFormats.js";
 import {
@@ -19,9 +23,10 @@ import {
   IDENTITY_FIELD,
   keyedByLearnedIds,
   pairElements,
-  translateValue,
   type IdMap,
 } from "./environmentCompareIds.js";
+import { compareIdentifierList } from "./environmentCompareListIds.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 export const DIFFERENCE_CATEGORIES = [
   "status",
@@ -64,18 +69,11 @@ const TIME_FIELD =
   /(?:^|[_-])(?:at|time|date|timestamp|created|updated|modified)$/iu;
 const TIME_FIELD_CAMEL =
   /(?:At|Time|Date|Timestamp|Created|Updated|Modified)$/u;
-const ID_LIST_FIELD = /^(ids|uuids|guids)$/u;
-
-const isObject = (value: JsonValue | undefined): value is JsonObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const shown = (value: JsonValue | undefined): string => {
   const text = value === undefined ? "<absent>" : JSON.stringify(value);
-  return text.length > VALUE_CHARS ? `${text.slice(0, VALUE_CHARS)}…` : text;
+  return ellipsisExcerpt(text, VALUE_CHARS);
 };
-
-const escapePointer = (key: string): string =>
-  key.replaceAll("~", "~0").replaceAll("/", "~1");
 
 const formatKey = (format: ClockFormat): string =>
   format.kind === "epoch"
@@ -97,16 +95,7 @@ const clockReading = (
 };
 
 const characterClasses = (text: string): string =>
-  [
-    ...new Set(
-      text
-        .replaceAll(/\d/gu, "0")
-        .replaceAll(/[a-z]/gu, "a")
-        .replaceAll(/[A-Z]/gu, "A"),
-    ),
-  ]
-    .sort()
-    .join("");
+  [...identifierCharacterClasses(text)].sort().join("");
 
 /** A confirmed response field's rule, and the pointer within that field (`*` marks actual array traversal). */
 interface Generation {
@@ -147,6 +136,12 @@ const generatedPair = (
   );
 };
 
+interface ComparisonPosition {
+  readonly key?: string;
+  readonly own?: boolean;
+  readonly clockKey?: string | undefined;
+}
+
 class Differ {
   readonly #rules: ReadonlyMap<string, FieldRule>;
   readonly #composedRules: readonly Extract<FieldRule, { rule: "composed" }>[];
@@ -182,6 +177,15 @@ class Differ {
     this.differences.push(difference);
   }
 
+  addValues(
+    pointer: string,
+    live: JsonValue | undefined,
+    env: JsonValue | undefined,
+    category: "value" | "clock-format" = "value",
+  ): void {
+    this.add({ category, pointer, live: shown(live), env: shown(env) });
+  }
+
   /** One answer's generated identities must rename consistently in both directions. */
   #pairGenerated(
     live: string | number,
@@ -215,7 +219,7 @@ class Differ {
   /** Whether a value compares within the call's collection, as an entity's own identity or a create's bare id does; other ids compare by the probe's mapping. */
   #inCollection(
     pointer: string,
-    at: { readonly key?: string; readonly own?: boolean },
+    at: Pick<ComparisonPosition, "key" | "own">,
   ): boolean {
     return (
       (this.entity.identity && pointer === this.entity.at) ||
@@ -227,7 +231,7 @@ class Differ {
   #reassigned(
     value: JsonValue,
     pointer: string,
-    at: { readonly key?: string; readonly own?: boolean },
+    at: Pick<ComparisonPosition, "key" | "own">,
   ): boolean {
     if (typeof value !== "string" && typeof value !== "number") return false;
     if (!this.#inCollection(pointer, at)) return false;
@@ -239,11 +243,7 @@ class Differ {
     live: JsonValue,
     env: JsonValue,
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly clockKey?: string | undefined;
-    } = {},
+    at: ComparisonPosition = {},
     generation?: Generation,
   ): void {
     const key = at.clockKey ?? at.key;
@@ -262,12 +262,7 @@ class Differ {
         : undefined;
     if (live === env) {
       if (generatedMatch === false || this.#reassigned(live, pointer, at))
-        this.add({
-          category: "value",
-          pointer,
-          live: shown(live),
-          env: shown(env),
-        });
+        this.addValues(pointer, live, env);
       return;
     }
     const field = at.key;
@@ -303,13 +298,7 @@ class Differ {
               matchesClockFormat(format, envClock)
             : formatKey(liveClock.format) === formatKey(envClock.format);
         if (matches) this.normalised.clocks += 1;
-        else
-          this.add({
-            category: "clock-format",
-            pointer,
-            live: shown(live),
-            env: shown(env),
-          });
+        else this.addValues(pointer, live, env, "clock-format");
         return;
       }
       if (generatedMatch === true) {
@@ -317,23 +306,26 @@ class Differ {
         return;
       }
     }
-    this.add({
-      category: "value",
-      pointer,
-      live: shown(live),
-      env: shown(env),
-    });
+    this.addValues(pointer, live, env);
   }
 
   array(
     live: JsonValue[],
     env: JsonValue[],
     pointer: string,
-    clockKey: string | undefined,
+    at: ComparisonPosition,
     generation: Generation | undefined,
   ): void {
     const own = pointer === this.entity.at;
-    if (this.sameItems(live, env, pointer)) {
+    const clockKey = at.clockKey ?? at.key;
+    const ids = compareIdentifierList(
+      live,
+      env,
+      at.key,
+      this.map,
+      own || at.own === true ? this.entity.scope : undefined,
+    );
+    if (ids === undefined && this.sameItems(live, env, pointer)) {
       // Equal/reordered scalar sets still establish unchanged generated pairs;
       // otherwise another field could split an alias hidden by this fast path.
       if (generation !== undefined)
@@ -347,7 +339,14 @@ class Differ {
           );
       return;
     }
-    const pairs = pairElements(live, env);
+    const pairs =
+      ids === undefined
+        ? pairElements(live, env)
+        : live.flatMap((_, index) => {
+            const right =
+              ids.survivors.get(index) ?? ids.replacements.get(index);
+            return right === undefined ? [] : [[index, right] as const];
+          });
     if (live.length !== env.length || pairs.length !== live.length)
       this.add({
         category: "length",
@@ -357,14 +356,26 @@ class Differ {
       });
     const envOrder = pairs.map(([, right]) => right);
     if (
+      ids?.reordered ??
       envOrder.some((right, index) => index > 0 && right < envOrder[index - 1]!)
     )
       this.add({ category: "order", pointer });
-    for (const [left, right] of pairs)
+    for (const [left, right] of pairs) {
+      const liveValue = live[left]!;
+      const envValue = env[right]!;
+      const atItem = `${pointer}/${String(left)}`;
+      if (ids?.survivors.has(left) && liveValue !== envValue) {
+        this.normalised.ids += 1;
+        continue;
+      }
+      if (ids?.replacements.has(left) && ids.hasMapping.has(left)) {
+        this.addValues(atItem, liveValue, envValue);
+        continue;
+      }
       this.value(
-        live[left]!,
-        env[right]!,
-        `${pointer}/${String(left)}`,
+        liveValue,
+        envValue,
+        atItem,
         {
           own,
           clockKey,
@@ -373,33 +384,27 @@ class Differ {
           ? undefined
           : { ...generation, pointer: `${generation.pointer}/*` },
       );
+    }
   }
 
   /** Arrays of scalars holding the same items in another order differ only in order, as sets an application returns unordered do. */
   sameItems(live: JsonValue[], env: JsonValue[], pointer: string): boolean {
-    const scalar = (item: JsonValue): boolean =>
-      item === null || typeof item !== "object";
-    if (live.length !== env.length || !live.every(scalar) || !env.every(scalar))
-      return false;
-    // Only identifier lists or known string identifiers are translated; numeric measurements stay literal.
-    const field = pointer.slice(pointer.lastIndexOf("/") + 1);
-    const mapped = live.map((item) => {
+    if (live.length !== env.length) return false;
+    let sameOrder = true;
+    for (let i = 0; i < live.length; i += 1) {
+      const a = live[i]!;
+      const b = env[i]!;
       if (
-        (typeof item === "string" && this.map.isStateReference(item, field)) ||
-        ((typeof item === "number" || typeof item === "string") &&
-          ID_LIST_FIELD.test(field))
+        (a !== null && typeof a === "object") ||
+        (b !== null && typeof b === "object")
       )
-        return translateValue(item, this.map);
-      return item;
-    });
-    const key = (items: JsonValue[]): string =>
-      JSON.stringify(items.map((item) => JSON.stringify(item)).sort());
-    if (key(mapped) !== key(env)) return false;
-    this.normalised.ids += mapped.filter(
-      (item, index) => item !== live[index],
-    ).length;
-    if (JSON.stringify(mapped) !== JSON.stringify(env))
-      this.add({ category: "order", pointer });
+        return false;
+      if (a !== b) sameOrder = false;
+    }
+    if (sameOrder) return true;
+    const counts = countValues(live);
+    for (const item of env) if (!consumeCount(counts, item)) return false;
+    this.add({ category: "order", pointer });
     return true;
   }
 
@@ -427,7 +432,7 @@ class Differ {
         ? { agreed: new Set<string>(), fields: new Map<string, string>() }
         : undefined;
     for (const [key, value] of Object.entries(live)) {
-      const child = `${pointer}/${escapePointer(key)}`;
+      const child = `${pointer}/${escapeJsonPointerToken(key)}`;
       const other = envKey(key);
       // A translated key and a verbatim key may name the same entry; an
       // environment member can account for only one live member.
@@ -460,7 +465,7 @@ class Differ {
               ? undefined
               : {
                   ...generation,
-                  pointer: `${generation.pointer}/${escapePointer(key)}`,
+                  pointer: `${generation.pointer}/${escapeJsonPointerToken(key)}`,
                 },
         );
         if (this.differences.length === before) composed?.agreed.add(key);
@@ -487,19 +492,18 @@ class Differ {
           composed.agreed.add(rule.field);
           if (live[rule.field] !== env[other]) this.normalised.generated += 1;
         } else
-          this.add({
-            category: "value",
-            pointer: `${pointer}/${escapePointer(rule.field)}`,
-            live: shown(live[rule.field]),
-            env: shown(env[other]),
-          });
+          this.addValues(
+            `${pointer}/${escapeJsonPointerToken(rule.field)}`,
+            live[rule.field],
+            env[other],
+          );
       }
     }
     for (const [key, value] of Object.entries(env))
       if (!matched.has(key))
         this.add({
           category: "extra-field",
-          pointer: `${pointer}/${escapePointer(key)}`,
+          pointer: `${pointer}/${escapeJsonPointerToken(key)}`,
           env: shown(value),
         });
   }
@@ -509,17 +513,12 @@ class Differ {
     live: JsonValue,
     env: JsonValue,
     pointer: string,
-    at: {
-      readonly key?: string;
-      readonly own?: boolean;
-      readonly keyed?: boolean;
-      readonly clockKey?: string | undefined;
-    } = {},
+    at: ComparisonPosition & { readonly keyed?: boolean } = {},
     generation?: Generation,
   ): void {
     if (Array.isArray(live) && Array.isArray(env))
-      this.array(live, env, pointer, at.clockKey ?? at.key, generation);
-    else if (isObject(live) && isObject(env))
+      this.array(live, env, pointer, at, generation);
+    else if (isRecord(live) && isRecord(env))
       this.object(
         live,
         env,
@@ -530,15 +529,10 @@ class Differ {
     else if (
       Array.isArray(live) ||
       Array.isArray(env) ||
-      isObject(live) ||
-      isObject(env)
+      isRecord(live) ||
+      isRecord(env)
     )
-      this.add({
-        category: "value",
-        pointer,
-        live: shown(live),
-        env: shown(env),
-      });
+      this.addValues(pointer, live, env);
     else this.scalar(live, env, pointer, at, generation);
   }
 }
@@ -567,6 +561,7 @@ export const compareAnswers = (
     scope: entity.scope,
     at: entity.at ?? "",
     identity: entity.identity === true,
+    // optional-fact-default: a caller-selected comparison option, not an observation.
     rules: entity.rules ?? [],
   });
   if (live.status !== env.status)
@@ -604,19 +599,9 @@ export const compareAnswers = (
       envBytes === undefined ||
       !liveBytes.equals(envBytes)
     )
-      differ.add({
-        category: "value",
-        pointer: "",
-        live: shown(live.body),
-        env: shown(env.body),
-      });
+      differ.addValues("", live.body, env.body);
   } else if (live.body.kind !== env.body.kind)
-    differ.add({
-      category: "value",
-      pointer: "",
-      live: shown(live.body),
-      env: shown(env.body),
-    });
+    differ.addValues("", live.body, env.body);
   else if (live.body.kind === "json" && env.body.kind === "json")
     differ.value(live.body.value, env.body.value, "");
   else if (live.body.kind === "text" && env.body.kind === "text")

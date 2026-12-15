@@ -1,12 +1,12 @@
 import { z } from "zod";
 
-import { browserEndpointSchema } from "../browserObservation.js";
+import { inspectorEndpointSchema } from "../browserObservation.js";
 import { prefixedDigestSchema } from "../digests.js";
 
 const observationTextSchema = z.string().min(1);
 
 const runtimeEndpoint = {
-  inspector_endpoint: browserEndpointSchema,
+  inspector_endpoint: inspectorEndpointSchema,
 };
 
 /** Input for listing targets exposed by an explicit Node/Electron Inspector endpoint. */
@@ -190,10 +190,7 @@ export const javascriptRuntimeObservationSchema = z.strictObject({
     parse_failed_total: z
       .int()
       .min(0)
-      .optional()
-      .describe(
-        "Valid scriptFailedToParse events observed; absent in legacy snapshots.",
-      ),
+      .describe("Valid scriptFailedToParse events observed."),
     excluded: z.strictObject({
       unsupported_location: z.int().min(0),
       invalid_protocol_value: z.int().min(0),

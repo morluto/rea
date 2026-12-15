@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { createLoadImageChecks } from "./GhidraLoadImageChecks.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -49,12 +50,11 @@ type FileFacts = {
   readonly loaded: boolean;
   readonly overlay: boolean;
   readonly address_space: string;
-  readonly readable?: boolean | undefined;
-  readonly writable?: boolean | undefined;
-  readonly executable?: boolean | undefined;
+  readonly readable: boolean;
+  readonly writable: boolean;
+  readonly executable: boolean;
 };
 type BssFacts = Omit<FileFacts, "file_offset" | "sha256" | "source_file_index">;
-const hex = (value: number): string => `0x${value.toString(16)}`;
 const byStart = <
   T extends { readonly start: string; readonly address_space: string },
 >(
@@ -88,7 +88,7 @@ export const attestGhidraDolLoadImage = (
   if (snapshot.sectionSha256.length !== header.sections.length)
     return err("Ghidra DOL snapshot section digests do not match the header");
   const language = ghidraDolLanguage(languageOverride);
-  const { checks, check } = createLoadImageChecks();
+  const { checks, check, checkSource } = createLoadImageChecks();
 
   // Field order is fixed: checks compare serialized values.
   const fileFacts = (mapping: FileFacts) => ({
@@ -102,9 +102,9 @@ export const attestGhidraDolLoadImage = (
     loaded: mapping.loaded,
     overlay: mapping.overlay,
     address_space: mapping.address_space,
-    readable: mapping.readable ?? null,
-    writable: mapping.writable ?? null,
-    executable: mapping.executable ?? null,
+    readable: mapping.readable,
+    writable: mapping.writable,
+    executable: mapping.executable,
   });
   const bssFacts = (mapping: BssFacts) => ({
     start: mapping.start,
@@ -114,9 +114,9 @@ export const attestGhidraDolLoadImage = (
     loaded: mapping.loaded,
     overlay: mapping.overlay,
     address_space: mapping.address_space,
-    readable: mapping.readable ?? null,
-    writable: mapping.writable ?? null,
-    executable: mapping.executable ?? null,
+    readable: mapping.readable,
+    writable: mapping.writable,
+    executable: mapping.executable,
   });
 
   const expectedFileMappings = header.sections
@@ -171,19 +171,6 @@ export const attestGhidraDolLoadImage = (
   const observedBss = observedBssBlocks
     .map((mapping) => bssFacts(mapping))
     .sort(byStart);
-  // Permissions are attested only when measured; an older observation without them fails closed.
-  const unmeasured = observations.mappings
-    .filter(
-      (mapping) =>
-        (mapping.source_file_index !== null ||
-          observedBssBlocks.includes(mapping)) &&
-        (mapping.readable === undefined ||
-          mapping.writable === undefined ||
-          mapping.executable === undefined),
-    )
-    .map((mapping) => mapping.block);
-
-  const source = observations.source_files[0];
   check("executable_format", "Raw Binary", observations.executable_format);
   check("language_id", language.languageId, observations.language_id);
   if (language.compilerSpecId !== undefined)
@@ -193,10 +180,7 @@ export const attestGhidraDolLoadImage = (
       observations.compiler_spec_id,
     );
   check("image_base", "0x0", observations.image_base);
-  check("source_file_count", 1, observations.source_files.length);
-  check("source_file_size", snapshot.bytes, source?.size ?? null);
-  check("original_file_sha256", target.sha256, source?.original_sha256 ?? null);
-  check("modified_file_sha256", target.sha256, source?.modified_sha256 ?? null);
+  checkSource(observations.source_files, snapshot.bytes, target.sha256);
   check("file_backed_mappings", expectedFileMappings, observedFileMappings);
   check("bss_mappings", expectedBss, observedBss);
   // One check per observed block, so a mismatch names the block that broke.
@@ -236,8 +220,6 @@ export const attestGhidraDolLoadImage = (
       (entry) => entry === hex(header.entryPoint),
     ) ?? null,
   );
-  if (unmeasured.length > 0)
-    check("block_permissions_measured", [], unmeasured);
   check("relocation_records", [], observations.relocations);
   return ok(
     nativeLoadImageSchema.parse({

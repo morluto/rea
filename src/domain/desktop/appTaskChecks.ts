@@ -1,6 +1,6 @@
-import { cut } from "./compactValue.js";
+import { ellipsisExcerpt } from "../excerpt.js";
 import { CHECK_VALUE_CHARS } from "./valueCuts.js";
-import type { JsonValue } from "../jsonValue.js";
+import { equalJsonValues, type JsonValue } from "../jsonValue.js";
 import {
   collapseWhitespace,
   countComparison,
@@ -20,8 +20,11 @@ import {
   viewlessEntryAt,
   zipArrayLeavesOut,
   zipEntryAt,
+  zipEntryFormatAt,
   zipLeavesOutAt,
 } from "./zipView.js";
+import { textViewLines } from "./desktopTextSyntax.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 /** One file as the app's data/get reports it: its view, or why it has none. An absent file has no entry. */
 export interface TaskFileView {
@@ -36,15 +39,10 @@ export interface TaskFileView {
 const selectorFormat = (
   entry: TaskFileView | undefined,
   pointer: string,
-): string | null | undefined => {
-  if (entry?.format !== "zip") return entry?.format;
-  const member = zipEntryAt(entry.view, pointer);
-  return typeof member === "object" &&
-    member !== null &&
-    typeof member.format === "string"
-    ? member.format
-    : "zip";
-};
+): string | null | undefined =>
+  entry?.format === "zip"
+    ? (zipEntryFormatAt(entry.view, pointer) ?? "zip")
+    : entry?.format;
 
 /**
  * How one check came out against one set of views. `undecided` marks a failure
@@ -82,34 +80,6 @@ const undecided = (file: string): Verdict =>
 /** A failure to find what a check looks for, undecided when its view is cut, since it may lie past what the view kept. */
 const notFound = (description: string, cut: boolean): Verdict =>
   cut ? unread(description) : fail(description);
-
-const isRecord = (
-  value: JsonValue | null | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** JSON equality: numbers by value, objects by their keys, arrays in order. */
-export const sameJson = (
-  actual: JsonValue | undefined,
-  expected: JsonValue,
-): boolean => {
-  if (Array.isArray(expected))
-    return (
-      Array.isArray(actual) &&
-      actual.length === expected.length &&
-      expected.every((item, index) => sameJson(actual[index], item))
-    );
-  if (isRecord(expected))
-    return (
-      isRecord(actual) &&
-      Object.keys(actual).length === Object.keys(expected).length &&
-      Object.entries(expected).every(
-        ([key, item]) =>
-          Object.hasOwn(actual, key) && sameJson(actual[key], item),
-      )
-    );
-  return actual === expected;
-};
 
 /** A decimal numeral as FreeCAD and other apps write numbers in text, such as `5.0000000000000000`. */
 const NUMERAL = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/u;
@@ -191,10 +161,7 @@ const lineVerdict = (
 ): Verdict => {
   const read = viewOf(check, entry, "text");
   if ("passed" in read) return read;
-  const lines =
-    isRecord(read.view) && Array.isArray(read.view.lines)
-      ? read.view.lines.filter((line) => typeof line === "string")
-      : [];
+  const lines = textViewLines(read.view);
   const file = check.file;
   if (check.kind === "lines_present") {
     const missing = check.lines.find((line) => !lines.includes(line));
@@ -220,24 +187,6 @@ const lineVerdict = (
       ? `line(s) of ${file} match ${shown(exact ?? "")}`
       : `line(s) of ${file} contain ${shown(contains)}`,
   );
-};
-
-/**
- * Whether `value` is an XML element whose joined text is the number: an XML
- * file, or an XML entry inside a zip. A JSON object with the same shape is
- * the value itself, not a cell.
- */
-const joinsElementText = (
-  format: string | null | undefined,
-  view: JsonValue | null,
-  pointer: string,
-  value: JsonValue,
-): boolean => {
-  if (!isXmlElement(value)) return false;
-  if (format === "xml") return true;
-  if (format !== "zip") return false;
-  const entry = zipEntryAt(view, pointer);
-  return typeof entry === "object" && entry.format === "xml";
 };
 
 /** A value compared within a tolerance: numbers, and numeral strings, by their difference. An XML element's text is joined only when `join` says the view is XML. */
@@ -327,12 +276,9 @@ const valueVerdict = (
     if (located.kind === "none") return noValue(at, located, truncated);
     if (check.tolerance !== undefined && typeof check.value === "number") {
       // A cut element's kept runs can join into a number the file never held.
-      const join = joinsElementText(
-        entry?.format,
-        read.view,
-        check.pointer,
-        located.value,
-      );
+      const join =
+        isXmlElement(located.value) &&
+        selectorFormat(entry, check.pointer) === "xml";
       if (join && truncated) return undecided(check.file);
       return nearVerdict(
         at,
@@ -343,7 +289,7 @@ const valueVerdict = (
         shown,
       );
     }
-    return sameJson(located.value, check.value)
+    return equalJsonValues(located.value, check.value)
       ? pass(`${at} is ${shown(check.value)}`)
       : fail(`${at} is ${shown(located.value)}, not ${shown(check.value)}`);
   }
@@ -504,7 +450,7 @@ const tableOf = (
   check: Check<"row_present" | "row_absent" | "row_count">,
   view: JsonValue | null,
 ):
-  | { columns: JsonValue[]; rows: JsonValue[]; truncated: boolean }
+  | { columns: JsonValue[]; rows: JsonValue[][]; truncated: boolean }
   | Verdict => {
   const sqlite = isRecord(view) ? view : {};
   const tables = isRecord(sqlite.tables) ? sqlite.tables : {};
@@ -520,7 +466,7 @@ const tableOf = (
     );
   return {
     columns: Array.isArray(read.columns) ? read.columns : [],
-    rows: Array.isArray(read.rows) ? read.rows : [],
+    rows: Array.isArray(read.rows) ? read.rows.filter(Array.isArray) : [],
     truncated: read.truncated === true,
   };
 };
@@ -538,7 +484,7 @@ export const countTaskRows = (
   for (const row of rows)
     if (
       conditions.every(
-        ([index, value]) => index >= 0 && sameJson(row[index], value),
+        ([index, value]) => index >= 0 && equalJsonValues(row[index], value),
       )
     )
       count += 1;
@@ -556,11 +502,7 @@ const rowVerdict = (
   if ("passed" in table) return table;
   const { columns, rows } = table;
   const name = `${check.file} table ${check.table}`;
-  const n = countTaskRows(
-    columns,
-    rows.filter(Array.isArray),
-    check.where ?? {},
-  );
+  const n = countTaskRows(columns, rows, check.where ?? {});
   if (check.kind === "row_present")
     return n > 0
       ? pass(`${name} has a row with ${shown(check.where)}`)
@@ -587,13 +529,12 @@ const verdict = (
 ): Verdict => {
   switch (check.kind) {
     case "file_present":
-      return entry === undefined
-        ? fail(`${check.file} does not exist`)
-        : pass(`${check.file} exists`);
-    case "file_absent":
-      return entry === undefined
-        ? pass(`${check.file} does not exist`)
-        : fail(`${check.file} exists`);
+    case "file_absent": {
+      const present = entry !== undefined;
+      return (present === (check.kind === "file_present") ? pass : fail)(
+        `${check.file} ${present ? "exists" : "does not exist"}`,
+      );
+    }
     case "lines_present":
     case "lines_absent":
     case "line_count":
@@ -621,7 +562,7 @@ export const evaluateTaskChecks = (
   redact: (value: JsonValue) => JsonValue = (value) => value,
 ): readonly TaskCheckOutcome[] => {
   const shown: ShowValue = (value) =>
-    cut(JSON.stringify(redact(value)), CHECK_VALUE_CHARS);
+    ellipsisExcerpt(JSON.stringify(redact(value)), CHECK_VALUE_CHARS);
   return checks.map((check) => ({
     id: check.id,
     ...(check.kind === "screen_judge"

@@ -1,17 +1,21 @@
-import { createHash } from "node:crypto";
-import { open, readFile, stat, writeFile } from "node:fs/promises";
+import { sha256 } from "../../../tests/support/sha256.js";
+import { open, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 
 import { expect, it, vi } from "vitest";
 
-import { ArtifactReaderFailure } from "../ArtifactReader.js";
+import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
+import { collectEntries } from "../../../tests/fixtures/artifactEntries.js";
 import {
   materializeArtifactInventory,
   scanCanonicalArtifactInventory,
 } from "../../../tests/fixtures/artifactInventory.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../../tests/fixtures/temporaryDirectory.js";
 import { PyInstallerArtifactReader } from "../PyInstallerArtifactReader.js";
 import { reconstructedPycHeader } from "./PythonBytecode.js";
 import { parsePythonPyc } from "../../python/PythonPycParser.js";
@@ -22,20 +26,18 @@ import {
   cArchiveBytecodeExecutable,
   cookieRangeOutsideFile,
   pyzArchive,
+  storedPyzMember,
   type CArchiveFixtureMember,
 } from "./CArchive.fixture.js";
-
-const sha256 = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 const PYTHON_313_MAGIC = Buffer.from("f30d0d0a", "hex");
 
 it.each(["close", "cancel"] as const)(
   "does not complete a PyInstaller inventory after %s while paused",
   async (interruption) => {
-    const path = join(await createTestTempDirectory("rea-pyi-paused-"), "app");
-    await writeFile(
-      path,
+    const path = await createTestTempFile(
+      "rea-pyi-paused-",
+      "app",
       cArchiveExecutable({
         layout: "2.1",
         pythonVersion: 311,
@@ -68,54 +70,8 @@ it.each(["close", "cancel"] as const)(
 const derived = (payload: Buffer): Buffer =>
   Buffer.concat([reconstructedPycHeader(PYTHON_39_MAGIC), payload]);
 
-const internedString = (value: string): Buffer => {
-  const bytes = Buffer.from(value, "utf8");
-  const length = Buffer.alloc(4);
-  length.writeInt32LE(bytes.length);
-  return Buffer.concat([Buffer.from([0xf4]), length, bytes]);
-};
-
-const marshalInteger = (value: number): Buffer => {
-  const integer = Buffer.alloc(5);
-  integer[0] = 0x69;
-  integer.writeInt32LE(value, 1);
-  return integer;
-};
-
-const marshalTuple = (values: readonly Buffer[]): Buffer =>
-  Buffer.concat([Buffer.from([0x29, values.length]), ...values]);
-
-const marshalList = (values: readonly Buffer[]): Buffer => {
-  const count = Buffer.alloc(4);
-  count.writeInt32LE(values.length);
-  return Buffer.concat([Buffer.from([0x5b]), count, ...values]);
-};
-
-const pyzWithInternedModuleName = (name: string, body: Buffer): Buffer => {
-  const ordinary = pyzArchive({
-    magic: PYTHON_313_MAGIC,
-    modules: [{ name: "cafe", typeCode: 0, body }],
-  });
-  const tableOffset = ordinary.readUInt32BE(8);
-  const table = marshalList([
-    marshalTuple([
-      internedString(name),
-      marshalTuple([
-        marshalInteger(0),
-        marshalInteger(12),
-        marshalInteger(tableOffset - 12),
-      ]),
-    ]),
-  ]);
-  return Buffer.concat([ordinary.subarray(0, tableOffset), table]);
-};
-
-const writeArchive = async (name: string, bytes: Buffer): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-pyinstaller-");
-  const path = join(directory, name);
-  await writeFile(path, bytes);
-  return path;
-};
+const writeArchive = (name: string, bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-pyinstaller-", name, bytes);
 
 const sampleMembers = (
   script: Buffer,
@@ -138,8 +94,7 @@ it("preserves legacy pyc bytes and derives only modern headerless CArchive bytec
   const path = await writeArchive("bytecode-layouts", fixture.archive);
   const reader = new PyInstallerArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     for (const module of fixture.modules) {
       const entry = entries.find((item) => item.path === module.name)!;
       expect(entry.formatMetadata).toMatchObject({
@@ -275,15 +230,17 @@ it("decodes an interned Unicode module name from the PYZ table", async () => {
       layout: "2.1",
       pythonVersion: 313,
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzWithInternedModuleName(
-            "café",
-            Buffer.from("value = 42\n"),
-          ),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_313_MAGIC,
+          modules: [
+            {
+              name: "café",
+              typeCode: 0,
+              internedName: true,
+              body: Buffer.from("value = 42\n"),
+            },
+          ],
+        }),
       ],
     }),
   );
@@ -469,17 +426,12 @@ it("reports encrypted PYZ entries and refuses to extract them", async () => {
           payload: Buffer.from("key"),
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: "secret", typeCode: 0, body: Buffer.from("hidden") },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: "secret", typeCode: 0, body: Buffer.from("hidden") },
+          ],
+        }),
       ],
     }),
   );
@@ -629,7 +581,7 @@ it("rejects a truncated table of contents", async () => {
     (error: unknown) => error,
   );
   expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-  expect(failure).toMatchObject({ reason: "format" });
+  expect(failure).toMatchObject({ reason: "malformed" });
 });
 
 it("rejects a cookie whose package range is outside the file", async () => {
@@ -638,57 +590,51 @@ it("rejects a cookie whose package range is outside the file", async () => {
   await expect(async () => {
     for await (const entry of reader.entries()) void entry;
   }).rejects.toMatchObject({
-    reason: "format",
+    reason: "malformed",
     message: expect.stringContaining("outside the file"),
   });
   await reader.close();
 });
 
-it("rejects a member whose declared size exceeds the decompression budget", async () => {
-  const path = await writeArchive(
-    "bomb",
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 314,
-      pythonLibrary: "libpython3.14.dylib",
-      members: [
-        {
-          name: "bomb.bin",
-          typeCode: "b",
-          payload: Buffer.alloc(0),
-          compress: true,
-          declaredUncompressedSize: 300 * 1024 * 1024,
-        },
-      ],
-    }),
-  );
-  await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
-    reason: "limit",
-  });
-});
-
-it("rejects a zlib member that expands past its declared size", async () => {
-  const path = await writeArchive(
-    "expand",
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 314,
-      pythonLibrary: "libpython3.14.dylib",
-      members: [
-        {
-          name: "expand.bin",
-          typeCode: "b",
-          payload: Buffer.from("hello world hello world"),
-          compress: true,
-          declaredUncompressedSize: 4,
-        },
-      ],
-    }),
-  );
-  await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
-    reason: "limit",
-  });
-});
+it.each([
+  ["an oversized declaration", "", 300 * 1024 * 1024, { reason: "limit" }],
+  [
+    "plaintext longer than declared",
+    "hello world",
+    4,
+    { reason: "integrity", integrityCheck: "declared-size" },
+  ],
+  [
+    "nonempty plaintext declared empty",
+    "x",
+    0,
+    { reason: "integrity", integrityCheck: "declared-size" },
+  ],
+] as const)(
+  "distinguishes %s when hashing a compressed CArchive member",
+  async (_, body, declaredSize, expected) => {
+    const path = await writeArchive(
+      "compressed-size",
+      cArchiveExecutable({
+        layout: "2.1",
+        pythonVersion: 314,
+        pythonLibrary: "libpython3.14.dylib",
+        members: [
+          {
+            name: "member.bin",
+            typeCode: "b",
+            payload: Buffer.from(body),
+            compress: true,
+            declaredUncompressedSize: declaredSize,
+          },
+        ],
+      }),
+    );
+    await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject(
+      expected,
+    );
+  },
+);
 
 it("reads a compressed member whose uncompressed size is zero", async () => {
   const path = await writeArchive(
@@ -710,15 +656,10 @@ it("reads a compressed member whose uncompressed size is zero", async () => {
           payload: Buffer.alloc(0),
           compress: true,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "app", typeCode: 0, body: Buffer.from("app") }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "app", typeCode: 0, body: Buffer.from("app") }],
+        }),
       ],
     }),
   );
@@ -731,27 +672,6 @@ it("reads a compressed member whose uncompressed size is zero", async () => {
       (node) => node.sha256 === sha256(derived(Buffer.alloc(0))),
     ),
   ).toMatchObject({ size: derived(Buffer.alloc(0)).length });
-
-  const expanded = await writeArchive(
-    "zero-declared",
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 309,
-      pythonLibrary: "libpython3.9.so",
-      members: [
-        {
-          name: "expand.bin",
-          typeCode: "x",
-          payload: Buffer.from("x"),
-          compress: true,
-          declaredUncompressedSize: 0,
-        },
-      ],
-    }),
-  );
-  await expect(scanCanonicalArtifactInventory(expanded)).rejects.toMatchObject({
-    reason: "limit",
-  });
 });
 
 it("preserves an uppercase Z ZIP member as a readable file", async () => {
@@ -798,15 +718,10 @@ it("keeps a PYZ data entry resource path", async () => {
       pythonVersion: 309,
       pythonLibrary: "libpython3.9.so",
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "pkg/config.json", typeCode: 2, body }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "pkg/config.json", typeCode: 2, body }],
+        }),
       ],
     }),
   );
@@ -955,7 +870,7 @@ it("retains the descriptor owner when admission cleanup fails", async () => {
     await expect(
       reader.entries()[Symbol.asyncIterator]().next(),
     ).rejects.toMatchObject({
-      reason: "format",
+      reason: "path",
       message: expect.stringContaining(directory),
       cleanup: {
         reason: closeFailure.message,
@@ -997,18 +912,13 @@ const posixPathFixture = async () => {
           payload: slashPayload,
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: backslashName, typeCode: 2, body: backslashPayload },
-              { name: slashName, typeCode: 2, body: slashPayload },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: backslashName, typeCode: 2, body: backslashPayload },
+            { name: slashName, typeCode: 2, body: slashPayload },
+          ],
+        }),
       ],
     }),
   );
@@ -1116,11 +1026,48 @@ it("reads a PE signature beyond the carrier prefix before projecting paths", asy
   );
   const reader = new PyInstallerArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     expect(entries.map((entry) => entry.path)).toContain("pkg/data.bin");
   } finally {
     await reader.close();
+  }
+});
+
+it("requires DOS magic before a PE-like record can select Windows path semantics", async () => {
+  const storedName = String.raw`pkg\data.bin`;
+  const carrier = cArchiveExecutable({
+    carrier: "pe",
+    layout: "2.1",
+    pythonVersion: 309,
+    members: [
+      {
+        name: storedName,
+        typeCode: "x",
+        payload: Buffer.from("data"),
+        compress: false,
+      },
+    ],
+  });
+  const withoutDosMagic = Buffer.from(carrier);
+  withoutDosMagic.write("XX");
+  for (const [bytes, expectedPath] of [
+    [carrier, "pkg/data.bin"],
+    [withoutDosMagic, storedName],
+  ] as const) {
+    const reader = new PyInstallerArtifactReader(
+      await writeArchive("carrier", bytes),
+    );
+    try {
+      const entries = await collectEntries(reader);
+      expect(entries).toContainEqual(
+        expect.objectContaining({
+          path: expectedPath,
+          formatMetadata: expect.objectContaining({ source_name: storedName }),
+        }),
+      );
+    } finally {
+      await reader.close();
+    }
   }
 });
 
@@ -1144,9 +1091,7 @@ it("rejects a stored member whose declared size disagrees with its bytes", async
   );
   await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
     reason: "integrity",
-    message: expect.stringContaining(
-      "Stored CArchive member size disagrees with its table entry",
-    ),
+    integrityCheck: "layout-consistency",
   });
 });
 
@@ -1160,15 +1105,10 @@ it("keeps compressed member spans on the physical extent or unknown", async () =
       pythonLibrary: "python39.dll",
       members: [
         { name: "payload.bin", typeCode: "x", payload, compress: true },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "app", typeCode: 0, body: payload }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "app", typeCode: 0, body: payload }],
+        }),
       ],
     }),
   );
@@ -1192,13 +1132,9 @@ it("keeps compressed member spans on the physical extent or unknown", async () =
         )?.size,
       ).toBeGreaterThan(fileSize);
     }
-    const span = occurrence?.source_location;
-    if (span === null || span === undefined) {
-      expect(span).toBeNull();
-      continue;
-    }
-    expect(span.length).toBe(occurrence?.compressed_size);
-    expect(span.offset + span.length).toBeLessThanOrEqual(fileSize);
+    // Both declared sizes exceed the physical extent, so no file span can be
+    // published; a span here would point past the stored bytes.
+    expect(occurrence?.source_location).toBeNull();
   }
   for (const occurrence of snapshot.occurrences) {
     const span = occurrence.source_location;
@@ -1218,15 +1154,10 @@ it("reconstructs each PYZ image's bytecode with that image's own magic", async (
       pythonVersion: 314,
       pythonLibrary: "libpython3.14.dylib",
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          compress: false,
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "first", typeCode: 0, body: first }],
-          }),
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "first", typeCode: 0, body: first }],
+        }),
         {
           name: "second.pyz",
           typeCode: "z",
@@ -1279,8 +1210,7 @@ it("opens selected PYZ modules lazily and permits repeat reads without retaining
   );
   const reader = new PyInstallerArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const selected = entries.find(
       (entry) => entry.path === "PYZ.pyz/selected.pyc",
     );
@@ -1293,7 +1223,7 @@ it("opens selected PYZ modules lazily and permits repeat reads without retaining
     for (let attempt = 0; attempt < 2; attempt += 1)
       expect(await buffer(await reader.open(selected))).toEqual(derived(good));
     await expect(buffer(await reader.open(damaged))).rejects.toMatchObject({
-      reason: "format",
+      reason: "malformed",
     });
   } finally {
     await reader.close();
@@ -1327,8 +1257,7 @@ it.each([false, true])(
     );
     const reader = new PyInstallerArtifactReader(path);
     try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
+      const entries = await collectEntries(reader);
       const selected = entries.find(
         (entry) => entry.path === "PYZ.pyz/selected.pyc",
       );
@@ -1351,16 +1280,11 @@ it("uses known PYZ magic for separate CArchive scripts when the marshal table st
       pythonVersion: 309,
       members: [
         { name: "hello", typeCode: "s", payload: script, compress: true },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          compress: false,
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [],
-            toc: Buffer.from([0x4e]),
-          }),
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [],
+          toc: Buffer.from([0x4e]),
+        }),
       ],
     }),
   );
@@ -1612,19 +1536,13 @@ it.each([
         pythonVersion: 309,
         members: [
           { name: "framed", typeCode, payload: original, compress: true },
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-            compress: false,
-          },
+          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
         ],
       }),
     );
     const reader = new PyInstallerArtifactReader(path);
     try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
+      const entries = await collectEntries(reader);
       const framed = entries.find((entry) => entry.path === "framed");
       if (framed === undefined) throw new Error("Missing framed module");
       expect(framed.formatMetadata).toMatchObject({
@@ -1702,8 +1620,7 @@ it("keeps mixed CArchive roles distinct across declarations, bytecode, and store
   const path = await writeArchive("mixed-roles", fixture.archive);
   const reader = new PyInstallerArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     expect(reader.formatMetadata()).toMatchObject({
       entry_count: 9,
       runtime_option_count: 1,

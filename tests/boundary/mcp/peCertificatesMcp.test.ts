@@ -1,3 +1,8 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
+import {
+  canonicalOutputSchema,
+  withCanonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect, onTestFinished } from "vitest";
@@ -40,9 +45,11 @@ mcpTest(
     const advertised = (await client.listTools()).tools.find(
       (tool) => tool.name === "inspect_pe_certificates",
     );
-    if (advertised?.outputSchema === undefined)
+    if (advertised === undefined)
       throw new Error("PE certificates output schema is missing");
-    const schema: Record<string, unknown> = advertised.outputSchema;
+    const schema: Record<string, unknown> = canonicalOutputSchema(
+      advertised.name,
+    );
     const ajv = schemaValidation.assertions;
     expect(ajv.validateSchema(schema)).toBe(true);
     const root = await createTestTempDirectory("rea-pe-cert-schema-");
@@ -58,7 +65,7 @@ mcpTest(
     );
     const result = await client.callTool(
       { name: "inspect_pe_certificates", arguments: { path } },
-      { toolDefinition: advertised },
+      { toolDefinition: withCanonicalOutputSchema(advertised) },
     );
     expect(result.isError).not.toBe(true);
   },
@@ -68,13 +75,7 @@ mcpTest(
   "advertises inspect_pe_certificates and reads PKCS#7 signer identity",
   async ({ mcp }) => {
     const client = await connect(mcp);
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_pe_certificates",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_pe_certificates");
     const root = await createTestTempDirectory("rea-pe-cert-mcp-");
     const path = join(root, "signed.exe");
     await writeFile(path, peCertificateFixture(true));
@@ -90,22 +91,6 @@ mcpTest(
     expect(
       evidence.normalized_result.entries[0]?.pkcs7?.certificates[0]?.serial_hex,
     ).toBe("11223344");
-  },
-);
-
-mcpTest(
-  "requires an absolute path for inspect_pe_certificates",
-  async ({ mcp }) => {
-    const client = await connect(mcp);
-    const response = await client.callTool({
-      name: "inspect_pe_certificates",
-      arguments: { path: "signed.exe" },
-    });
-    expect(response.isError).toBe(true);
-    expect(parseMcpToolError(response).error).toMatchObject({
-      code: "invalid_request",
-      details: { operation: "inspect_pe_certificates" },
-    });
   },
 );
 

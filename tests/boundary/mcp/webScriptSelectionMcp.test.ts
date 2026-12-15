@@ -6,15 +6,18 @@ import { promisify } from "node:util";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished } from "vitest";
 
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { silentLogger } from "../../../src/logger.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
-import { registerWebScriptTool } from "../../../src/server/registerWebScriptTool.js";
+import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { scriptScenarioFixture } from "../../fixtures/webScriptCapture.js";
+import {
+  scriptCaptureEvidenceFixture,
+  scriptScenarioFixture,
+} from "../../fixtures/webScriptCapture.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
@@ -37,11 +40,11 @@ it.skipIf(process.platform === "win32")(
       createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
     );
     const artifactResources = new ArtifactResourceScope();
-    registerWebScriptTool(server, {
-      logger: silentLogger,
-      recordEvidence: undefined,
-      artifactResources: artifactResources,
-    });
+    registerServiceTools(
+      server,
+      { webScripts: artifactResources },
+      { logger: silentLogger },
+    );
     const mcp = createTestMcp();
     onTestFinished(() =>
       closeVerifierResources([
@@ -102,11 +105,11 @@ it("refuses an existing output directory as invalid output_directory input", asy
     createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
   );
   const artifactResources = new ArtifactResourceScope();
-  registerWebScriptTool(server, {
-    logger: silentLogger,
-    recordEvidence: undefined,
-    artifactResources,
-  });
+  registerServiceTools(
+    server,
+    { webScripts: artifactResources },
+    { logger: silentLogger },
+  );
   const mcp = createTestMcp();
   onTestFinished(() =>
     closeVerifierResources([
@@ -126,9 +129,10 @@ it("refuses an existing output directory as invalid output_directory input", asy
   expect(parseMcpToolError(result).error).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
-    recovery: {
-      kind: "inspect_input_contract",
-      operation: "export_web_scripts",
+    // A schema-valid path the filesystem refused: the fix is named,
+    // not the input schema.
+    remediation: {
+      action: expect.stringContaining("Choose a different destination path"),
     },
     details: {
       operation: "export_web_scripts",
@@ -199,4 +203,95 @@ it("publishes script bytes and retains the returned Evidence without starting an
     output_directory: outputDirectory,
     scripts: exported.scripts,
   });
+});
+
+it("exports a capture selected by retained reference or by its retained summary", async () => {
+  const root = await createTestTempDirectory("rea-script-export-reference-");
+  const session = createTestBinarySession(() => {
+    throw new Error("local script export must not start an analysis provider");
+  });
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "script-export-reference", version: "1" },
+  });
+  const capture = scriptCaptureEvidenceFixture();
+  expect(session.recordEvidence(capture).ok).toBe(true);
+  const summaryResponse = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: capture.evidence_id },
+      view: { kind: "summary" },
+    },
+  });
+  expect(summaryResponse.isError).not.toBe(true);
+  const summary = parseEvidence(summaryResponse.structuredContent);
+  expect(summary.operation).toBe("inspect_analysis_view");
+  for (const [name, evidenceId] of [
+    ["reference", capture.evidence_id],
+    ["summary", summary.evidence_id],
+  ] as const) {
+    const outputDirectory = join(root, name);
+    const response = await client.callTool({
+      name: "export_web_scripts",
+      arguments: {
+        capture: { kind: "retained-evidence", evidence_id: evidenceId },
+        output_directory: outputDirectory,
+      },
+    });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    const evidence = parseEvidence(response.structuredContent);
+    // The export reads the complete capture, never the summary page.
+    expect(evidence.evidence_links).toEqual([capture.evidence_id]);
+    expect(evidence.parameters).toEqual({
+      capture: { kind: "retained-evidence", evidence_id: capture.evidence_id },
+      output_directory: outputDirectory,
+    });
+    const exported = webScriptExportResultSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(exported).toMatchObject({
+      capture_path: null,
+      capture_sha256: null,
+      capture_kind: "browser-scenario",
+      source_evidence_id: capture.evidence_id,
+      output_directory: outputDirectory,
+    });
+    expect(exported.scripts.map(({ content }) => content.state)).toEqual([
+      "exported",
+    ]);
+  }
+  const missingId = `ev_${"0".repeat(64)}`;
+  const missing = await client.callTool({
+    name: "export_web_scripts",
+    arguments: {
+      capture: { kind: "retained-evidence", evidence_id: missingId },
+      output_directory: join(root, "missing"),
+    },
+  });
+  expect(parseMcpToolError(missing).error).toMatchObject({
+    details: { evidence_id: missingId, reason: "missing" },
+  });
+  const ambiguous = await client.callTool({
+    name: "export_web_scripts",
+    arguments: {
+      capture_path: join(root, "capture.json"),
+      capture: { kind: "retained-evidence", evidence_id: capture.evidence_id },
+      output_directory: join(root, "ambiguous"),
+    },
+  });
+  expect(parseMcpToolError(ambiguous).error).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [
+        expect.objectContaining({
+          path: ["capture"],
+          message: "Supply exactly one of capture_path or capture",
+        }),
+      ],
+    },
+  });
+  for (const directory of ["missing", "ambiguous"])
+    await expect(access(join(root, directory))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 });

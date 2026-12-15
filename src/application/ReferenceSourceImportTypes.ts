@@ -1,29 +1,48 @@
+import type { JavaScriptMemberMutationAllowance } from "../domain/javascript/javascriptSemanticWorkAllowance.js";
 import {
-  AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisOutputError,
+  cancelledBy,
+  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import type {
   AnalysisError,
   AnalysisErrorOptions,
-  AnalysisCleanupObservation,
 } from "../domain/analysisErrorBase.js";
 import type { ReferenceSourcePolicy } from "../domain/referenceSourcePolicy.js";
-import type { ReferenceSourceRead } from "../reference/ReferenceSourceReaderTypes.js";
+import type { ReferenceSourceReaderError } from "../reference/ReferenceSourceReaderTypes.js";
 
 /** Typed expected failure returned by historical-source imports. */
-export interface ReferenceSourceImportError {
+export interface ReferenceSourceImportError extends Omit<
+  ReferenceSourceReaderError,
+  "tag" | "code"
+> {
   readonly tag: "reference-source-import";
-  readonly code: "cancelled" | "invalid-root" | "unsupported" | "io" | "parse";
-  readonly message: string;
-  readonly remediationAction?: string;
-  readonly cleanup?: AnalysisCleanupObservation;
-  readonly partial?: ReferenceSourceRead;
-  readonly cause?: unknown;
-  readonly secondaryCancellation?: { readonly cause: unknown };
+  readonly code: ReferenceSourceReaderError["code"] | "parse";
 }
+
+export const referenceSourceImportFailure = (
+  code: ReferenceSourceImportError["code"],
+  message: string,
+): ReferenceSourceImportError => ({
+  tag: "reference-source-import",
+  code,
+  message,
+});
+
+export const cancelledReferenceSourceImport = (
+  cause: unknown,
+  partial?: ReferenceSourceImportError["partial"],
+): ReferenceSourceImportError => ({
+  ...referenceSourceImportFailure(
+    "cancelled",
+    "Reference source import cancelled",
+  ),
+  cause,
+  ...(partial === undefined ? {} : { partial }),
+});
 
 const IMPORT_FAILURE_GUIDANCE = {
   cancelled:
@@ -71,12 +90,14 @@ export const referenceSourceImportAnalysisError = (
   };
   let primary: AnalysisError;
   switch (error.code) {
-    case "cancelled":
-      primary = new AnalysisCancelledError("import_reference_source", {
-        ...options,
+    case "cancelled": {
+      const { cause: reason, ...rest } = options;
+      primary = cancelledBy("import_reference_source", carriedReason(reason), {
+        ...rest,
         userMessage: message,
       });
       break;
+    }
     case "invalid-root":
       primary = new AnalysisInputError(
         "import_reference_source",
@@ -115,9 +136,10 @@ export const referenceSourceImportAnalysisError = (
     ? primary
     : analysisErrorWithCancellation(
         primary,
-        new AnalysisCancelledError("import_reference_source", {
-          cause: error.secondaryCancellation.cause,
-        }),
+        cancelledBy(
+          "import_reference_source",
+          carriedReason(error.secondaryCancellation.cause),
+        ),
       );
 };
 
@@ -130,13 +152,15 @@ export interface ReferenceSourceImportOptions {
   readonly importer?: string;
   readonly importerVersion?: string | null;
   readonly excludePaths?: readonly string[];
+  /** Accepted member-mutation work allowance; absent means the default. */
+  readonly memberMutationAllowance?: JavaScriptMemberMutationAllowance;
 }
 
 export const DEFAULT_REFERENCE_SOURCE_IGNORE_PATTERNS = [
+  // The last matching rule supplies provenance, so directories must match ".git/" last.
+  ".git",
   ".git/",
   ".git/hooks/",
-  // Match pointer files after directory rules to preserve their provenance.
-  ".git",
   "node_modules/",
   "dist/",
   "build/",
