@@ -92,8 +92,7 @@ it("records only the caller's selections as Evidence parameters", async () => {
     overrides: { "floss.max_strings": 2000 },
   }));
   const result = await service.inspect(INPUT);
-  expect(result.ok).toBe(true);
-  if (!result.ok) return;
+  if (!result.ok) throw result.error;
   expect(result.value.parameters).toEqual(INPUT);
   expect(inspect.mock.calls[0]?.[0].settings.max_strings).toEqual({
     value: 2000,

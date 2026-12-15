@@ -57,8 +57,7 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
   it("binds recovered strings to the file digest and passes argv without a shell", async () => {
     const { sample, args, service } = await fixture("strings");
     const result = await service.inspect({ path: sample });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     const report = flossStringsSchema.parse(result.value.normalized_result);
     const recorded = JSON.parse(await readFile(args, "utf8")) as {
       args: string[];
@@ -172,8 +171,7 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
       format: "sc32",
       max_strings: 1,
     });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     const report = flossStringsSchema.parse(result.value.normalized_result);
     const recorded = JSON.parse(await readFile(args, "utf8")) as {
       args: string[];
@@ -211,8 +209,7 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
       path: sample,
       string_types: ["static", "stack"],
     });
-    expect(result.ok, JSON.stringify(result)).toBe(true);
-    if (!result.ok) return;
+    if (!result.ok) throw result.error;
     const report = flossStringsSchema.parse(result.value.normalized_result);
     expect(report.classes[0]).toMatchObject({
       type: "static",

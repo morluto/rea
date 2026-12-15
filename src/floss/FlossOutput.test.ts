@@ -53,8 +53,7 @@ const document = (overrides: {
 describe("parseFlossResult", () => {
   it("lists the requested classes with their producing locations", () => {
     const parsed = parseFlossResult(document({}), ["stack", "decoded"], 100);
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.value.strings).toEqual([
       {
         type: "stack",
@@ -104,8 +103,7 @@ describe("parseFlossResult", () => {
       ["static", "stack", "tight", "decoded"],
       2,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.value.strings.map((entry) => entry.string)).toEqual([
       "This program",
       "first",
@@ -149,8 +147,7 @@ describe("parseFlossResult", () => {
       ["decoded", "tight", "stack", "static"],
       5,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(
       parsed.value.strings.map((entry) => [entry.type, entry.string]),
     ).toEqual([
@@ -200,8 +197,7 @@ describe("parseFlossResult", () => {
       ["static", "stack", "tight", "decoded"],
       2,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(
       parsed.value.strings.map((entry) => [entry.type, entry.string]),
     ).toEqual([
@@ -307,8 +303,7 @@ describe("parseFlossResult", () => {
       ["static", "stack", "tight", "decoded"],
       2,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.value.strings.map((entry) => entry.string)).toEqual([
       "s0",
       "s1",
@@ -335,8 +330,7 @@ describe("parseFlossResult", () => {
       ["static", "stack", "tight", "decoded"],
       0,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.value.strings).toEqual([]);
     expect(parsed.value.totalStrings).toBe(5);
     expect(
@@ -359,8 +353,7 @@ describe("parseFlossResult", () => {
       ["decoded"],
       100,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.value.strings).toEqual([]);
     expect(
       parsed.value.classes.find((entry) => entry.type === "decoded"),
@@ -381,8 +374,7 @@ describe("parseFlossResult", () => {
       ["static"],
       count,
     );
-    expect(parsed.ok).toBe(true);
-    if (!parsed.ok) return;
+    if (!parsed.ok) throw new Error(parsed.error);
     expect(parsed.value.strings).toHaveLength(count);
     expect(parsed.value.strings.at(-1)?.string).toBe(`s${String(count - 1)}`);
   });
@@ -404,7 +396,8 @@ describe("parseFlossResult", () => {
 
   it("reports FLOSS's own run facts", () => {
     const parsed = parseFlossResult(document({}), ["stack"], 100);
-    expect(parsed.ok && parsed.value.run).toEqual({
+    if (!parsed.ok) throw new Error(parsed.error);
+    expect(parsed.value.run).toEqual({
       version: "3.1.1",
       imagebase: 0x400000,
       min_length: 4,
