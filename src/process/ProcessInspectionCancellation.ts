@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { ProcessIdentityObservation } from "./ProcessOwnership.js";
 import {
   RegularFileCancelled,
@@ -156,16 +157,17 @@ export const waitForProcessOwnershipInspection = async (
   assertProcessOwnershipInspectionActive(signal);
   return new Promise((resolve, reject) => {
     const finish = () => {
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
       resolve();
     };
     const timer = setTimeout(finish, milliseconds);
     const onAbort = () => {
       clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
       reject(new ProcessOwnershipInspectionCancelled(signal?.reason));
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const listener =
+      signal === undefined ? undefined : addAbortListener(signal, onAbort);
     if (signal?.aborted === true) onAbort();
   });
 };
