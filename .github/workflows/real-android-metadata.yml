@@ -2,6 +2,11 @@ name: Real Android metadata bridge
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_arm:
+        description: Exercise the REA CLI and MCP on native arm64 runners
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -30,7 +35,7 @@ jobs:
     env:
       EXPECTED_ARCH: ${{ matrix.architecture }}
       JDK_VARIABLE: ${{ matrix.jdk }}
-    timeout-minutes: 10
+    timeout-minutes: ${{ inputs.verify_arm && matrix.architecture == 'arm64' && 30 || 10 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,6 +74,10 @@ jobs:
           # Derive the fixture's file name from the pinned release identity so an
           # engine upgrade cannot leave this workflow pointing at a stale path.
           jar="$android_root/$(node --input-type=module -e 'import { JADX_RELEASE } from "./src/android/JadxRelease.ts"; console.log("jadx-headless-mcp-" + JADX_RELEASE.version + "-all.jar");')"
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            echo "REA_JADX_MCP_JAR=$jar" >> "$GITHUB_ENV"
+            echo "REA_ANDROID_TEST_APK=$android_root/ApiDemos-debug.apk" >> "$GITHUB_ENV"
+          fi
           mkdir -p "$classes"
           classpath="$classes:$jar"
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -93,3 +102,18 @@ jobs:
             | tee "$android_root/external-references.log"
           grep -F 'EXTERNAL_REFERENCE_REGRESSION_PASS prototypes=2 using_nodes=3 sites=4' \
             "$android_root/external-references.log"
+      - name: Prepare REA for arm64 checks
+        if: inputs.verify_arm && matrix.architecture == 'arm64'
+        run: |
+          git sparse-checkout disable
+          npm ci
+      - name: Verify real JADX CLI and MCP on arm64
+        if: inputs.verify_arm && matrix.architecture == 'arm64' && runner.os != 'Windows'
+        run: npm run verify:android
+      - name: Verify built-in APK inspection on Windows arm64
+        if: inputs.verify_arm && matrix.os == 'windows-11-arm'
+        # The isolated runner has one build writer. test:focused would first
+        # require the x64-only Job Object helper to lock shared build output.
+        run: |
+          npm run compile
+          node scripts/run-exact-tests.mjs run tests/acceptance/apkSignatureViewsCliMcp.test.ts
