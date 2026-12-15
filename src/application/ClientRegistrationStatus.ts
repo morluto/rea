@@ -756,9 +756,6 @@ export const readClientRegistrationInspections = async (
           (sharedDisabledConflict
             ? sharedDisabledActivationRemediation()
             : undefined) ??
-          (piDisabledConflict
-            ? "Open /mcp in Pi and enable the REA server."
-            : undefined) ??
           (transientPaths.length > 0 && effectiveIdentity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined) ??
@@ -771,6 +768,9 @@ export const readClientRegistrationInspections = async (
           (duplicates.count > 0
             ? `Multiple "${PRODUCT_IDENTITY.mcpServerKey}" registrations exist in ${configPath}. ${remediation(effectiveClient, configPath, selectedScope)}`
             : undefined),
+        activationRemediation: piDisabledConflict
+          ? "Open /mcp in Pi and enable the REA server."
+          : undefined,
         approvalRemediation: ampApprovalUnknown
           ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
           : undefined,
@@ -1016,6 +1016,7 @@ const configuredStatus = (input: {
   readonly commandIdentity: ClientRegistrationCommandIdentity;
   readonly state: "aligned" | "stale" | "unknown";
   readonly policyRemediation: string | undefined;
+  readonly activationRemediation: string | undefined;
   readonly approvalRemediation: string | undefined;
   readonly packageReference: string | undefined;
   readonly advisory: string | undefined;
@@ -1031,6 +1032,7 @@ const configuredStatus = (input: {
     commandIdentity,
     state,
     policyRemediation,
+    activationRemediation,
     approvalRemediation,
     packageReference,
     advisory,
@@ -1084,7 +1086,8 @@ const configuredStatus = (input: {
         )
       : undefined);
   const activationRepair =
-    activation === "disabled" &&
+    activationRemediation ??
+    (activation === "disabled" &&
     (scope === "project" ||
       launcherScope === "project" ||
       activationScope === "project")
@@ -1093,7 +1096,7 @@ const configuredStatus = (input: {
           activationConfigPath ?? configPath,
           activationScope ?? scope,
         )
-      : undefined;
+      : undefined);
   const repairs = [
     ...new Set(
       [launcherRepair, activationRepair, approvalRemediation].filter(

@@ -213,6 +213,39 @@ describe("Pi registration semantics", () => {
     },
   );
 
+  it("reports a missing launcher before advising how to enable Pi's server", async () => {
+    const { home, client } = await piClient();
+    const script = join(
+      home,
+      "npm-cache",
+      "_npx",
+      "af752b90495482d7",
+      "node_modules",
+      "rea-agents",
+      "scripts",
+      "rea.mjs",
+    );
+    await writeFile(
+      client.configPath,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            ...piLauncherEntry([process.execPath, script, "mcp"]),
+            enabled: false,
+          },
+        },
+      }),
+    );
+
+    const status = (await readStatusesWithEmptyEnvironment(home)).find(
+      ({ client: name }) => name === "pi",
+    );
+    expect(status).toMatchObject({ state: "stale", command_identity: "owned" });
+    expect(status?.remediation).toMatch(
+      /npx cache entry that npm has removed.*Open \/mcp in Pi and enable the REA server\./u,
+    );
+  });
+
   it("preserves unrelated content and OMP-only lists during setup, repeat, and uninstall", async () => {
     const { home, client } = await piClient();
     // Pi loads mcp.json with strict JSON, so the retained unrelated settings
