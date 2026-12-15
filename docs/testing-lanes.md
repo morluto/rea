@@ -790,7 +790,11 @@ Shared process/contract/CLI boundaries, dependencies, other packaging inputs,
 unknown paths, and changes to the planner select the fast Linux x64 baseline:
 portable code checks and the installed-package runtime lane, without provider
 lanes or the multi-host package matrix. A shared file with exactly one owner
-still selects that owner. Full qualification still selects every lane.
+still selects that owner. Native process changes also select the hosts they
+affect. Darwin helpers and the terminal lifecycle select the Apple job. Windows launch and authority
+helpers select the package matrix and curated Windows job. Changes to host
+identity, shared command launch or process ownership select both. Full
+qualification still selects every lane.
 CI timing collection, timing history, and test-report helper edits retain static
 checks and the complete portable suite without selecting unrelated host/provider
 lanes. Classification, qualification, gate, release receipt, and unknown CI

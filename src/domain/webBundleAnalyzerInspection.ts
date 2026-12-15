@@ -24,7 +24,7 @@ import {
 } from "./javascript/javascriptSemanticTraversal.js";
 import { indexJavaScriptBindingsWithReceiversSteps } from "./javascript/javascriptSemanticAnalysis.js";
 import type { JavaScriptOpenReceiverFact } from "./javascript/javascriptSemanticReceiverFacts.js";
-import { isIntrinsicMapLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
+import { isIntrinsicKeyedCollectionLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
 import { isUnmodifiedGlobalReference } from "./javascript/javascriptSemanticGlobalReference.js";
 import {
   stringValue,
@@ -103,13 +103,15 @@ export const analyzeScript = (
   const isMapLookup = (
     node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   ): boolean => {
-    const proof = isIntrinsicMapLookup(node, index.bindings);
+    const proof = isIntrinsicKeyedCollectionLookup(node, index.bindings);
     if (proof !== undefined) return proof;
     if (!mutationFactsIndexed) {
       completeSemanticSteps(index.indexMemberMutationFactsSteps());
       mutationFactsIndexed = true;
     }
-    return isIntrinsicMapLookup(node, index.bindings, index) === true;
+    return (
+      isIntrinsicKeyedCollectionLookup(node, index.bindings, index) === true
+    );
   };
   const isXhrRequest = createXhrOpenRequestQuery(index);
   const rpc = createJavaScriptRpcScan(
