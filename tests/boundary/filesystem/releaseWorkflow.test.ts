@@ -441,6 +441,7 @@ printf '%s\\n' '${tip}'
       if (!enabled) continue;
       expect(step["continue-on-error"] ?? false).toBe(false);
       const env: NodeJS.ProcessEnv = {
+        HOME: directory,
         PATH: `${directory}${delimiter}${process.env.PATH ?? ""}`,
         RELEASE_PLEASE_TOKEN: customToken,
         GITHUB_REF:
