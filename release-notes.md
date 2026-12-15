@@ -1126,6 +1126,7 @@
 * classify static JavaScript module format in one pass ([#17791](https://github.com/morluto/rea/issues/17791)) ([20656a3](https://github.com/morluto/rea/commit/20656a3c3ea01f1cf650a91c32ad03126ddb36e6))
 * **cli:** build manifest headings once ([#17626](https://github.com/morluto/rea/issues/17626)) ([39cb1e0](https://github.com/morluto/rea/commit/39cb1e080372f402f3daf5b94a783db1cf9cd8a3))
 * **cli:** build one document refusal record ([#18872](https://github.com/morluto/rea/issues/18872)) ([3bdad99](https://github.com/morluto/rea/commit/3bdad99c4b4c7804785156769fe1c738ef37ae51))
+* **cli:** carry command verdicts through result delivery ([#19552](https://github.com/morluto/rea/issues/19552)) ([b8a19b8](https://github.com/morluto/rea/commit/b8a19b81846f1a6fe2cf22963c9f359cbaa87967))
 * **cli:** collect projected command fields once ([#16206](https://github.com/morluto/rea/issues/16206)) ([f464877](https://github.com/morluto/rea/commit/f4648773cffb974540a4b8486142f94b2f5b1037))
 * **cli:** derive Android dispatch from the selected contract ([#16600](https://github.com/morluto/rea/issues/16600)) ([d96b027](https://github.com/morluto/rea/commit/d96b0274496b08330e9f99db016fb71b7d54feea))
 * **cli:** derive setup scope from selected flags ([#18533](https://github.com/morluto/rea/issues/18533)) ([d94e528](https://github.com/morluto/rea/commit/d94e5289c5cd63d6656f17f420b2f0dc608ac233))
