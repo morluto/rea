@@ -181,6 +181,7 @@
 * **apktool:** name apktool.yml when an Apktool 3 string escape is invalid ([#15530](https://github.com/morluto/rea/issues/15530)) ([8e4e067](https://github.com/morluto/rea/commit/8e4e06704fa4c66045b38f02f088a9c799e7cec9))
 * **apktool:** preserve oversized retained resource strings ([#18609](https://github.com/morluto/rea/issues/18609)) ([a0cbab7](https://github.com/morluto/rea/commit/a0cbab74dacbede5d4308989a217ed32e33eec67))
 * **apple:** bound retained Interface Builder pages by bytes ([#18601](https://github.com/morluto/rea/issues/18601)) ([1d0b047](https://github.com/morluto/rea/commit/1d0b047072b07b28819fb303e1db6d269eaa4d1d))
+* **apple:** grade arm64 process slices as dyld does with keys off ([#11839](https://github.com/morluto/rea/issues/11839)) ([86e8f9b](https://github.com/morluto/rea/commit/86e8f9bac7c6642459777e8a283f806f63694b1b))
 * **application:** resolve client configuration paths for target platform ([#17850](https://github.com/morluto/rea/issues/17850)) ([364ae75](https://github.com/morluto/rea/commit/364ae752f1963732f974a05d225e1aa89fc28c69))
 * **artifacts/ar:** keep members after a misplaced Arm64EC index ([#15956](https://github.com/morluto/rea/issues/15956)) ([cac839a](https://github.com/morluto/rea/commit/cac839a9adeb52bf218f260cc6510e548cb6d9ce))
 * **artifacts/ar:** list members recorded under absolute paths ([#15631](https://github.com/morluto/rea/issues/15631)) ([3ff4a50](https://github.com/morluto/rea/commit/3ff4a5048169cc6af5d015a173d3aebc30fba6b3)), refs [#15618](https://github.com/morluto/rea/issues/15618)
