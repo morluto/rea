@@ -1055,6 +1055,7 @@
 * **binary:** share session status options ([#17057](https://github.com/morluto/rea/issues/17057)) ([37da005](https://github.com/morluto/rea/commit/37da005e14bdf458bfb15f23b04f90686aad0a51))
 * **binary:** share snapshot recording inputs ([#17028](https://github.com/morluto/rea/issues/17028)) ([04d4a20](https://github.com/morluto/rea/commit/04d4a2039f7b7d7b135cd4e921023a514260b0c7))
 * **bink:** share table layout results ([#15736](https://github.com/morluto/rea/issues/15736)) ([67a4531](https://github.com/morluto/rea/commit/67a4531be25d7bf393178c08007e3857eb47c1ad))
+* **browser:** name CDP endpoint deadlines and socket ownership ([#19709](https://github.com/morluto/rea/issues/19709)) ([8be7690](https://github.com/morluto/rea/commit/8be7690d5666ceee6445c9ddd512fa499c99394e))
 * **browser:** pass retained trace rows and filters directly ([#16673](https://github.com/morluto/rea/issues/16673)) ([0171965](https://github.com/morluto/rea/commit/01719650d3f698b9c122147e10fcf7e9e418add3))
 * **browser:** project the scenario step deadline through its owner ([#12408](https://github.com/morluto/rea/issues/12408)) ([edd5bd9](https://github.com/morluto/rea/commit/edd5bd9d1ed8e6418ac030cae41fdbabda96d306))
 * **browser:** reuse aligned step comparison context ([#16666](https://github.com/morluto/rea/issues/16666)) ([4cf68e6](https://github.com/morluto/rea/commit/4cf68e60346daba3a927960a82e61776ce5294e8))
