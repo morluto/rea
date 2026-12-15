@@ -1,5 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
-import { isImmutableJsonSnapshot } from "../immutableJson.js";
+import { cachedImmutableJsonIndex } from "../immutableJson.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import type { JavaScriptSemanticGraph } from "./javascriptSemanticGraph.js";
 import type {
@@ -54,23 +54,11 @@ export interface SemanticGraphIndex {
   getSeedIndex(): SemanticSeedIndex;
 }
 
-const semanticGraphIndexes = new WeakMap<
-  JavaScriptSemanticGraph,
-  SemanticGraphIndex
->();
-
 /** Return a cached structural index when `graph` is an authenticated immutable snapshot. */
-export const getSemanticGraphIndex = (
-  graph: JavaScriptSemanticGraph,
-): SemanticGraphIndex | undefined => {
-  if (!isImmutableJsonSnapshot(graph)) return undefined;
-  let index = semanticGraphIndexes.get(graph);
-  if (index === undefined) {
-    index = createSemanticGraphIndex(graph);
-    semanticGraphIndexes.set(graph, index);
-  }
-  return index;
-};
+export const getSemanticGraphIndex = cachedImmutableJsonIndex(
+  (graph: JavaScriptSemanticGraph): SemanticGraphIndex =>
+    createSemanticGraphIndex(graph),
+);
 
 /** Build outgoing and incoming relation adjacency lists in a single pass. */
 export const buildSemanticAdjacency = (
@@ -296,11 +284,13 @@ const pushSetBucket = <Key>(
   bucket.add(value);
 };
 
+const sortBucket = (list: string[]): string[] =>
+  list.length > 1 ? list.sort(compareUnicodeCodePoints) : list;
+
 const sortStringBuckets = (
   buckets: Map<string, string[]>,
 ): ReadonlyMap<string, readonly string[]> => {
-  for (const list of buckets.values())
-    if (list.length > 1) list.sort(compareUnicodeCodePoints);
+  for (const list of buckets.values()) sortBucket(list);
   return buckets;
 };
 
@@ -308,10 +298,6 @@ const sortSetBuckets = <Key>(
   buckets: Map<Key, Set<string>>,
 ): ReadonlyMap<Key, readonly string[]> => {
   const sorted = new Map<Key, readonly string[]>();
-  for (const [key, set] of buckets) {
-    const list = [...set];
-    if (list.length > 1) list.sort(compareUnicodeCodePoints);
-    sorted.set(key, list);
-  }
+  for (const [key, set] of buckets) sorted.set(key, sortBucket([...set]));
   return sorted;
 };

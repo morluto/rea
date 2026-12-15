@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import {
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   type AnalysisInputIssue,
 } from "./analysisErrorCore.js";
 import {
@@ -38,13 +39,17 @@ export const analysisInputErrorFromIssues = (
     ],
   );
 
-/** Report one semantic refusal after the caller input has passed schema validation. */
+type InvalidValueOptions<Options = AnalysisInputErrorOptions> =
+  Options extends unknown ? Omit<Options, "userMessage"> : never;
+
+/** Report one invalid field using the same message for the refusal and the issue. */
 export const invalidAnalysisInputValue = (
   operation: string,
   path: readonly (string | number)[],
   message: string,
+  options: InvalidValueOptions = {},
 ): AnalysisInputError =>
-  new AnalysisInputError(operation, { userMessage: message }, [
+  new AnalysisInputError(operation, { ...options, userMessage: message }, [
     { path, reason: "invalid_value", message },
   ]);
 
@@ -179,6 +184,15 @@ const chargeUnionProjection = (
     charge(6 * issue.discriminator.length + 16);
 };
 
+const chargeProjectionBytes = (
+  budget: { remaining: number } | undefined,
+  amount: number,
+): void => {
+  if (budget === undefined) return;
+  budget.remaining -= amount;
+  if (budget.remaining < 0) throw projectionBudgetExceeded;
+};
+
 const chargeProjection = (
   issue: z.core.$ZodIssue,
   budget: { remaining: number },
@@ -187,10 +201,7 @@ const chargeProjection = (
 ): void => {
   // Six bytes per UTF-16 code unit covers JSON escaping. The fixed allowance
   // covers the projected object, property names, scalar values and delimiters.
-  const charge = (amount: number) => {
-    budget.remaining -= amount;
-    if (budget.remaining < 0) throw projectionBudgetExceeded;
-  };
+  const charge = (amount: number) => chargeProjectionBytes(budget, amount);
   charge(256);
   let pathCost = 0;
   for (const part of issue.path) {
@@ -236,8 +247,10 @@ const nestedIssue = (
   if (budget !== undefined) {
     // The combined path is allocated before the child is projected. Charge
     // its references first so a long nested path cannot bypass the allowance.
-    budget.remaining -= 32 + 8 * (parent.path.length + child.path.length);
-    if (budget.remaining < 0) throw projectionBudgetExceeded;
+    chargeProjectionBytes(
+      budget,
+      32 + 8 * (parent.path.length + child.path.length),
+    );
   }
   return { ...child, path: [...parent.path, ...child.path] };
 };
@@ -289,10 +302,7 @@ const candidateDiscriminatorKeys = (
   const keys: string[] = [];
   for (const k of CANDIDATE_DISCRIMINATOR_KEYS) {
     if (Object.hasOwn(targetRecord, k)) {
-      if (budget !== undefined) {
-        budget.remaining -= 32;
-        if (budget.remaining < 0) throw projectionBudgetExceeded;
-      }
+      chargeProjectionBytes(budget, 32);
       keys.push(k);
     }
   }
@@ -302,10 +312,7 @@ const candidateDiscriminatorKeys = (
     if ((CANDIDATE_DISCRIMINATOR_KEYS as readonly string[]).includes(key))
       continue;
     if (otherKeys >= 32) break;
-    if (budget !== undefined) {
-      budget.remaining -= 32;
-      if (budget.remaining < 0) throw projectionBudgetExceeded;
-    }
+    chargeProjectionBytes(budget, 32);
     keys.push(key);
     otherKeys++;
   }
@@ -318,18 +325,12 @@ const branchAcceptsKey = (
   key: string,
   budget?: { remaining: number },
 ): boolean => {
-  if (budget !== undefined) {
-    budget.remaining -= 16;
-    if (budget.remaining < 0) throw projectionBudgetExceeded;
-  }
+  chargeProjectionBytes(budget, 16);
   for (const err of branchErrors) {
     if (err.path.length === 1 && err.path[0] === key) return false;
     if (err.code === "unrecognized_keys" && err.path.length === 0) {
       for (const rejectedKey of err.keys) {
-        if (budget !== undefined) {
-          budget.remaining -= 4;
-          if (budget.remaining < 0) throw projectionBudgetExceeded;
-        }
+        chargeProjectionBytes(budget, 4);
         if (rejectedKey === key) return false;
       }
     }
@@ -355,10 +356,7 @@ const branchHasKeyIssue = (
   matchesCode: (code: z.core.$ZodIssue["code"]) => boolean,
   budget?: { remaining: number },
 ): boolean => {
-  if (budget !== undefined) {
-    budget.remaining -= 16;
-    if (budget.remaining < 0) throw projectionBudgetExceeded;
-  }
+  chargeProjectionBytes(budget, 16);
   for (const err of branchErrors) {
     if (err.path.length === 1 && err.path[0] === key && matchesCode(err.code))
       return true;
@@ -392,17 +390,13 @@ const collectKeyExpectedValues = (
   key: string,
   budget?: { remaining: number },
 ): readonly unknown[] => {
-  if (budget !== undefined) {
-    budget.remaining -= 16;
-    if (budget.remaining < 0) throw projectionBudgetExceeded;
-  }
+  chargeProjectionBytes(budget, 16);
   const result: unknown[] = [];
   for (const err of branchErrors) {
     if (err.path.length === 1 && err.path[0] === key) {
       const expected = extractIssueExpectedValues(err);
       if (budget !== undefined && expected.length > 0) {
-        budget.remaining -= 16 * expected.length;
-        if (budget.remaining < 0) throw projectionBudgetExceeded;
+        chargeProjectionBytes(budget, 16 * expected.length);
       }
       result.push(...expected);
     } else if (err.code === "invalid_union" && err.path.length === 0) {
@@ -513,10 +507,7 @@ const narrowByOmittedArguments = (
   const omitted = branches.map((branch) => {
     const keys = new Set<string>();
     for (const issue of branch) {
-      if (budget !== undefined) {
-        budget.remaining -= 16;
-        if (budget.remaining < 0) throw projectionBudgetExceeded;
-      }
+      chargeProjectionBytes(budget, 16);
       const [key] = issue.path;
       if (
         issue.path.length === 1 &&
@@ -579,6 +570,13 @@ const projectUnionIssue = (
   const targetValue = valueAtPath(input, path);
   let activeErrors: readonly (readonly z.core.$ZodIssue[])[] = issue.errors;
   if (isRecord(targetValue)) {
+    const conflict = conflictingAlternativeArguments(
+      issue.errors,
+      targetValue,
+      path,
+      budget,
+    );
+    if (conflict !== undefined) return conflict;
     const candidateKeys = candidateDiscriminatorKeys(targetValue, budget);
     let narrowed = narrowUnionBranches(
       issue.errors,
@@ -635,6 +633,58 @@ const projectUnionIssue = (
     alternativeRequiredArguments(branches, path, budget) ??
     uniqueIssues(branches.flat())
   );
+};
+
+/**
+ * Alternatives that each refuse only arguments another alternative admits
+ * were all completed by the input, which must select one of them. Narrowing
+ * would instead follow key order and refuse the other alternative's arguments
+ * as unknown.
+ */
+const conflictingAlternativeArguments = (
+  branches: readonly (readonly z.core.$ZodIssue[])[],
+  targetValue: Readonly<Record<string, unknown>>,
+  path: readonly (string | number)[],
+  budget?: { remaining: number },
+): readonly AnalysisInputIssue[] | undefined => {
+  if (branches.length < 2) return undefined;
+  const refused: Set<string>[] = [];
+  for (const branch of branches) {
+    const keys = new Set<string>();
+    for (const issue of branch) {
+      chargeProjectionBytes(budget, 16);
+      if (issue.code !== "unrecognized_keys" || issue.path.length !== 0)
+        return undefined;
+      for (const key of issue.keys) {
+        chargeProjectionBytes(budget, 4);
+        keys.add(key);
+      }
+    }
+    refused.push(keys);
+  }
+  const alternatives: string[][] = refused.map(() => []);
+  for (const key in targetValue) {
+    if (!Object.hasOwn(targetValue, key)) continue;
+    let admitted = false;
+    for (const [index, keys] of refused.entries()) {
+      if (keys.has(key)) continue;
+      // Charged before the key joins this alternative's expected set.
+      chargeProjectionBytes(budget, 6 * key.length + 32);
+      alternatives[index]!.push(key);
+      admitted = true;
+    }
+    if (!admitted) return undefined;
+  }
+  if (alternatives.some((keys) => keys.length === 0)) return undefined;
+  chargeProjectionBytes(budget, 32 + 8 * (path.length + 1));
+  return [
+    {
+      path,
+      reason: "invalid_value",
+      expected: alternatives,
+      message: `Provide only one of these argument sets: ${alternatives.map((keys) => keys.join(" and ")).join(", or ")}.`,
+    },
+  ];
 };
 
 /**
@@ -708,20 +758,26 @@ const projectIssue = (
     );
   if (issue.code === "unrecognized_keys")
     return projectUnrecognizedKeyIssues(issue.keys, path, input, operation);
-  if (issue.code === "invalid_type")
+  if (issue.code === "invalid_type" || issue.code === "invalid_value") {
+    const invalidType = issue.code === "invalid_type";
+    const reason = !invalidType
+      ? "invalid_value"
+      : valueAtPath(input, path) === undefined
+        ? "missing_argument"
+        : "invalid_type";
     return [
       {
         path,
-        reason:
-          valueAtPath(input, path) === undefined
-            ? "missing_argument"
-            : "invalid_type",
-        expected: safeExpected(issue.expected),
+        reason,
+        expected: invalidType
+          ? safeExpected(issue.expected)
+          : issue.values.filter(isSafeExpected),
         ...(viewGuidance !== undefined
           ? { message: viewGuidance.message }
           : {}),
       },
     ];
+  }
   if (issue.code === "too_small")
     return [boundedIssue(path, "minimum", numericBound(issue.minimum), issue)];
   if (issue.code === "too_big")
@@ -734,17 +790,6 @@ const projectIssue = (
         expected: issue.format,
         ...(issue.format === "regex" && issue.message.length > 0
           ? { message: issue.message }
-          : {}),
-      },
-    ];
-  if (issue.code === "invalid_value")
-    return [
-      {
-        path,
-        reason: "invalid_value",
-        expected: issue.values.filter(isSafeExpected),
-        ...(viewGuidance !== undefined
-          ? { message: viewGuidance.message }
           : {}),
       },
     ];

@@ -1,4 +1,5 @@
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { spawn } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import {
   type FakeCdpBrowser,
 } from "../../fixtures/fakeCdpBrowser.js";
 import { writeElectronBoundaryFixture } from "../../fixtures/electronBoundaryApplication.js";
+import { partialElectronScriptOptions } from "../../fixtures/webRuntime.js";
 import {
   SOURCE,
   applicationFixture,
@@ -43,23 +45,7 @@ it("returns the same endpoint-scoped Electron Evidence contracts", async () => {
   const root = await createTestTempDirectory("rea-electron-cli-");
   await writeFile(join(root, "index.html"), "<script src='app.js'></script>");
   await writeFile(join(root, "app.js"), "export const app = true;");
-  const browser = await startFakeCdpBrowser({
-    electronFileUrl: `${pathToFileURL(join(root, "index.html")).href}?next=%2Fsettings#%5Csettings`,
-    commandEvents: ({ method }) =>
-      method === "Debugger.enable"
-        ? [
-            {
-              method: "Debugger.scriptParsed",
-              sessionId: "session-1",
-              params: {
-                scriptId: "partial-script",
-                url: pathToFileURL(join(root, "app.js")).href,
-                executionContextId: 1,
-              },
-            },
-          ]
-        : undefined,
-  });
+  const browser = await startFakeCdpBrowser(partialElectronScriptOptions(root));
   browsers.push(browser);
   const environment = { ...process.env };
   const listed = parseEvidence(
@@ -396,7 +382,7 @@ describe("Electron CLI runtime reconciliation", () => {
     const loadStates = normalized?.static_load_states;
     if (!Array.isArray(reconciliations) || !Array.isArray(loadStates))
       throw new Error("Missing runtime reconciliation output");
-    const ambiguous = reconciliations.find(
+    const ambiguous: unknown = reconciliations.find(
       (item) =>
         isRecord(item) &&
         item.status === "ambiguous" &&
@@ -461,9 +447,6 @@ describe("Electron CLI runtime reconciliation", () => {
     });
   });
 });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const runCliResult = async (
   arguments_: readonly string[],

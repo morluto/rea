@@ -7,9 +7,12 @@ import {
 import {
   scanCanonicalArtifactInventoryInScope,
   scanCanonicalArtifactInventoryForExtractionInScope,
-  type TransferredArtifactInventorySource,
+  scanCanonicalWithMemberAccessInScope,
 } from "./scanCanonical.js";
-import type { ArtifactInventoryOptions } from "./types.js";
+import type {
+  ArtifactInventoryMemberAccess,
+  ArtifactInventoryOptions,
+} from "./types.js";
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
 import {
@@ -42,6 +45,27 @@ export const inventoryArtifactInScope = async (
     await scanArtifactInventoryInScope(inputPath, options),
   );
 
+/** Inventory and pass live member readers to a scoped consumer before closing them. */
+export const withArtifactInventoryMembersInScope = async <T>(
+  inputPath: string,
+  options: ArtifactInventoryOptions,
+  consume: (
+    inventory: ArtifactInventoryResult,
+    members: ArtifactInventoryMemberAccess,
+  ) => Promise<T>,
+): Promise<T> => {
+  abortIfNeeded(options.signal);
+  const path = await resolveArtifactSourcePath(inputPath);
+  return scanCanonicalWithMemberAccessInScope(
+    path,
+    options,
+    (snapshot, members) =>
+      consume(artifactInventoryResultSchema.parse(snapshot), members),
+    undefined,
+    absoluteCallerPath(options.selectedPath ?? inputPath),
+  );
+};
+
 export const scanArtifactInventoryInScope = async (
   inputPath: string,
   options: ArtifactInventoryOptions,
@@ -60,10 +84,7 @@ export const scanArtifactInventoryForExtractionInScope = async (
   inputPath: string,
   options: ArtifactInventoryOptions,
   probeFacts?: ArtifactEmbeddedFormatProbeFacts,
-): Promise<{
-  readonly snapshot: ArtifactInventorySnapshot;
-  readonly transferredSource: TransferredArtifactInventorySource | undefined;
-}> => {
+) => {
   abortIfNeeded(options.signal);
   const path = await resolveArtifactSourcePath(inputPath);
   return scanCanonicalArtifactInventoryForExtractionInScope(

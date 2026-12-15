@@ -1,30 +1,14 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import type { Evidence } from "../../src/domain/evidence.js";
 import { occurrenceAt } from "../fixtures/artifactEvidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
 import { buildUnityFs, type UnityFsMember } from "../fixtures/unityfs.js";
 
 it("compares UnityFS member declarations without their layout", async () => {
-  const root = await createTestTempDirectory("rea-unityfs-comparison-");
-  const { inspect: inspectFile, compare } =
-    await connectArtifactComparisonMcp();
-  const inspect = async (
-    name: string,
-    members: readonly UnityFsMember[],
-  ): Promise<Evidence> => {
-    const path = join(root, name);
-    await writeFile(path, buildUnityFs(members));
-    return inspectFile(path);
-  };
-
-  const memberChanges = async (left: Evidence, right: Evidence) =>
-    (await compare(left, right)).changes.filter(
-      ({ logical_path }) => logical_path !== ".",
-    );
+  const { inspect, memberChanges } = await connectArtifactFixtureComparison(
+    "rea-unityfs-comparison-",
+    (members: readonly UnityFsMember[]) => buildUnityFs(members),
+  );
 
   const nfc = "CAB-café";
   const serialized = { path: nfc, data: "serialized file bytes", flags: 4 };

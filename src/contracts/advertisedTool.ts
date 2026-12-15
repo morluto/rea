@@ -107,28 +107,6 @@ const compactedOutput = new WeakMap<
   Map<number, Record<string, unknown>>
 >();
 
-const isRecordedOutputAdvertisement = (
-  presentation: AdvertisedToolPresentation["output"],
-): presentation is RecordedOutputAdvertisement =>
-  typeof presentation === "object" &&
-  presentation !== null &&
-  "recordedTools" in presentation;
-
-/**
- * The budget for one listed tool, or undefined when that tool's schema is
- * already the recorded advertisement.
- */
-const outputBudget = (
-  presentation: Exclude<AdvertisedToolPresentation["output"], undefined>,
-  toolName: string | undefined,
-): number | undefined => {
-  if (!isRecordedOutputAdvertisement(presentation))
-    return presentation.budgetBytes;
-  if (toolName !== undefined && presentation.recordedTools.has(toolName))
-    return undefined;
-  return presentation.live.budgetBytes;
-};
-
 /** The advertised output schema, or undefined when the presentation omits it. */
 export const advertiseToolOutput = (
   outputSchema: Record<string, unknown>,
@@ -136,8 +114,18 @@ export const advertiseToolOutput = (
   toolName?: string,
 ): Record<string, unknown> | undefined => {
   if (presentation === undefined) return undefined;
-  const budgetBytes = outputBudget(presentation, toolName);
-  // This named tool's schema was bounded when the catalog was recorded.
+  let budgetBytes: number | undefined;
+  if (
+    typeof presentation === "object" &&
+    presentation !== null &&
+    "recordedTools" in presentation
+  ) {
+    // Named recorded tools already carry their bounded schema.
+    if (toolName === undefined || !presentation.recordedTools.has(toolName))
+      budgetBytes = presentation.live.budgetBytes;
+  } else {
+    budgetBytes = presentation.budgetBytes;
+  }
   if (budgetBytes === undefined) return outputSchema;
   let byBudget = compactedOutput.get(outputSchema);
   if (byBudget === undefined)

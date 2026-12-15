@@ -68,8 +68,11 @@ export const NUMBERED_UNLESS_SENT_ROWS: readonly TimedCaptureRow[] = (() => {
   ];
 })();
 
-/** Tasks marked done: each answer stamps `done_at` to the nanosecond, the read after it to the second. */
-export const DONE_CLOCK_ROWS: readonly TimedCaptureRow[] = (() => {
+const completedTaskRows = (
+  firstAnswerSuffix: string,
+  secondAnswerSuffix: string,
+  readSuffix: string,
+): readonly TimedCaptureRow[] => {
   const task = (id: number, title: string): Entity => ({
     id,
     title,
@@ -77,10 +80,10 @@ export const DONE_CLOCK_ROWS: readonly TimedCaptureRow[] = (() => {
     done_at: "0001-01-01T00:00:00Z",
   });
   const [trim, oil] = [task(1, "Trim the wicks"), task(2, "Order lamp oil")];
-  const done = (entity: Entity, at: number, fraction: string): Entity => ({
+  const done = (entity: Entity, at: number, suffix: string): Entity => ({
     ...entity,
     done: true,
-    done_at: bookClock(at).replace("Z", fraction),
+    done_at: bookClock(at).replace("Z", suffix),
   });
   return [
     ["GET", "/api/tasks", [trim, oil]],
@@ -89,15 +92,28 @@ export const DONE_CLOCK_ROWS: readonly TimedCaptureRow[] = (() => {
     [
       "PATCH",
       "/api/tasks/1",
-      done(trim, 3, ".001234567Z"),
+      done(trim, 3, firstAnswerSuffix),
       200,
       { done: true },
     ],
-    ["GET", "/api/tasks/1", done(trim, 3, "Z")],
-    ["PATCH", "/api/tasks/2", done(oil, 5, ".002345678Z"), 200, { done: true }],
-    ["GET", "/api/tasks/2", done(oil, 5, "Z")],
+    ["GET", "/api/tasks/1", done(trim, 3, readSuffix)],
+    [
+      "PATCH",
+      "/api/tasks/2",
+      done(oil, 5, secondAnswerSuffix),
+      200,
+      { done: true },
+    ],
+    ["GET", "/api/tasks/2", done(oil, 5, readSuffix)],
   ];
-})();
+};
+
+/** Tasks marked done: each answer stamps `done_at` to the nanosecond, the read after it to the second. */
+export const DONE_CLOCK_ROWS = completedTaskRows(
+  ".001234567Z",
+  ".002345678Z",
+  "Z",
+);
 
 /** Tasks marked done, each answer to the nanosecond: the first read spells `done_at` to the millisecond, the second to the second. */
 export const DONE_MIXED_ROWS: readonly TimedCaptureRow[] = DONE_CLOCK_ROWS.map(
@@ -147,29 +163,7 @@ export const SENT_THEN_DELETED_ROWS: readonly TimedCaptureRow[] = (() => {
 })();
 
 /** Tasks marked done: each answer stamps `done_at` to the millisecond in `Z`, the read after it to the second in `+00:00`. */
-export const DONE_ZONE_ROWS: readonly TimedCaptureRow[] = (() => {
-  const task = (id: number, title: string): Entity => ({
-    id,
-    title,
-    done: false,
-    done_at: "0001-01-01T00:00:00Z",
-  });
-  const [trim, oil] = [task(1, "Trim the wicks"), task(2, "Order lamp oil")];
-  const done = (entity: Entity, at: number, suffix: string): Entity => ({
-    ...entity,
-    done: true,
-    done_at: bookClock(at).replace("Z", suffix),
-  });
-  return [
-    ["GET", "/api/tasks", [trim, oil]],
-    ["GET", "/api/tasks/1", trim],
-    ["GET", "/api/tasks/2", oil],
-    ["PATCH", "/api/tasks/1", done(trim, 3, ".123Z"), 200, { done: true }],
-    ["GET", "/api/tasks/1", done(trim, 3, "+00:00")],
-    ["PATCH", "/api/tasks/2", done(oil, 5, ".234Z"), 200, { done: true }],
-    ["GET", "/api/tasks/2", done(oil, 5, "+00:00")],
-  ];
-})();
+export const DONE_ZONE_ROWS = completedTaskRows(".123Z", ".234Z", "+00:00");
 
 /** Tag PUTs: one leaves the owner out and the application clears it, the other sends it and keeps it. */
 export const PUT_CLEARS_ROWS: readonly TimedCaptureRow[] = (() => {

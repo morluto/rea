@@ -8,13 +8,13 @@ import type {
   MacosPkgRefusal,
 } from "../domain/formatMetadata/macosPkgMetadata.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { hasXarMagic } from "../domain/binaryContainer.js";
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_TOC_UNCOMPRESSED_BYTES,
   XAR_HEADER_MIN_BYTES,
   XAR_MAGIC_TEXT,
   XAR_VERSION,
-  hasXarMagic,
   macosPkgCpioBudget,
   macosPkgLimitFailure,
   macosPkgMetadataBudget,
@@ -71,9 +71,11 @@ import {
   parsePackageInfoXml,
 } from "./macosPkg/InstallerXml.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
+import { xarHeapCoverage } from "./macosPkg/XarHeapCoverage.js";
 import {
   heapRangeRefusal,
   parseXarTocXml,
+  xarRecordCarriesData,
   type XarTocFile,
 } from "./macosPkg/XarToc.js";
 
@@ -88,6 +90,24 @@ type StoredEntry = ArtifactEntry & {
       }
     | { readonly kind: "memory"; readonly bytes: Buffer };
 };
+
+const xarEntryMetadata = (
+  file: XarTocFile,
+  data: XarTocFile["data"],
+): MacosPkgEntryMetadata => ({
+  kind: "macos-pkg-entry",
+  role: "xar-file",
+  encoding: data?.encoding ?? null,
+  data_offset: data?.offset ?? null,
+  archived_length: data?.length ?? null,
+  extracted_size: data?.size ?? null,
+  archived_checksum: data?.archivedChecksum ?? null,
+  extracted_checksum: data?.extractedChecksum ?? null,
+  mode: file.mode,
+  uid: null,
+  gid: null,
+  symlink_target: file.link,
+});
 
 const xarExpansionCharge = (entry: StoredEntry): number =>
   entry.origin.kind === "xar" &&
@@ -118,6 +138,7 @@ const emptyMetadata = (): MacosPkgMetadata => ({
     certificates: [],
     verification: "not_verified",
   },
+  stapled_ticket: null,
   archive_kind: "unknown",
   distribution: null,
   packages: [],
@@ -243,7 +264,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   readonly #refusedContent = new Map<string, string>();
   readonly #streams = new Set<Readable>();
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   readonly #expandedBytes: number | undefined;
   #expansionBudgetBytes = 0;
   #metadata: MacosPkgMetadata = emptyMetadata();
@@ -286,11 +310,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
@@ -432,6 +452,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#expansionBudgetBytes =
       this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
     const metadata = emptyMetadata();
+    const finishUnknown = (message: string): void => {
+      this.#metadata = metadata;
+      this.#coverage = { status: "unknown", limitations: [message] };
+    };
     const prefix = await readArtifactFileBytes(
       MACOS_PKG_FORMAT,
       handle,
@@ -453,23 +477,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         message: `XAR header is truncated: ${String(prefix.length)} bytes, expected ${String(XAR_HEADER_MIN_BYTES)}`,
         path: null,
       });
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [metadata.refusals[0]!.message],
-      };
-      return;
+      return finishUnknown(metadata.refusals[0]!.message);
     }
     const parsed = parseXarHeader(prefix);
     if (!parsed.ok) {
       metadata.refusals.push(refusalFromParse(parsed.error, null));
       if (parsed.error.kind === "limit") throw readerFailure(parsed.error);
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [parsed.error.message],
-      };
-      return;
+      return finishUnknown(parsed.error.message);
     }
     const header = parsed.value;
     metadata.xar = {
@@ -495,12 +509,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         message: `XAR TOC compressed length ${String(header.tocCompressedLength)} extends past the ${String(initial.size)}-byte file`,
         path: null,
       });
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [metadata.refusals.at(-1)!.message],
-      };
-      return;
+      return finishUnknown(metadata.refusals.at(-1)!.message);
     }
     const compressedToc = await readArtifactFileBytes(
       MACOS_PKG_FORMAT,
@@ -535,23 +544,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
             : "XAR TOC zlib inflate failed",
         path: null,
       });
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [metadata.refusals.at(-1)!.message],
-      };
-      return;
+      return finishUnknown(metadata.refusals.at(-1)!.message);
     }
     const toc = parseXarTocXml(tocXml);
     if (!toc.ok) {
       if (toc.error.kind === "limit") throw readerFailure(toc.error);
       metadata.refusals.push(refusalFromParse(toc.error, null));
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [toc.error.message],
-      };
-      return;
+      return finishUnknown(toc.error.message);
     }
     const heapLength = metadata.xar.heap_length ?? 0;
     const signatures = toc.value.signatures;
@@ -573,6 +572,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       verification: "not_verified",
     };
     const limitations: string[] = [];
+    const unexposedExtents: string[] = [];
     if (metadata.signature.present)
       limitations.push(
         "XAR table of contents signature is reported and not verified.",
@@ -598,9 +598,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         limitations.push(rangeError.message);
         continue;
       }
-      if (file.type === "directory" || file.data === null)
-        this.#addXarDeclaration(file, index);
-      else {
+      if (!xarRecordCarriesData(file) || file.data === null) {
+        const unexposed = this.#addXarDeclaration(file, index);
+        if (unexposed !== undefined) unexposedExtents.push(unexposed);
+      } else {
         const adapterKey = this.#addXarFile(file, index, header.heapOffset);
         if (
           adapterKey !== undefined &&
@@ -632,6 +633,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       }
       chargedXarBytes += charge;
     }
+    const heap = await xarHeapCoverage({
+      handle,
+      fileSize: initial.size,
+      heapOffset: header.heapOffset,
+      toc: toc.value,
+      signal,
+    });
+    metadata.stapled_ticket = heap.stapledTicket;
+    limitations.push(...unexposedExtents, ...heap.limitations);
     const skipped = await this.#decodeInstallerDocuments(
       handle,
       metadata,
@@ -639,10 +649,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       signal,
     );
     this.#metadata = metadata;
-    // Completeness comes from examined coverage: a budget skip or any refusal
-    // that left content unread (heap range, encoding, decode, cpio, pbzx)
-    // keeps coverage unknown. A version notice still reads every field.
+    // Completeness comes from examined coverage: a budget skip, heap bytes no
+    // TOC range declares, a non-file record's unexposed heap extent, or any
+    // refusal that left content unread (heap range, encoding, decode, cpio,
+    // pbzx) keeps coverage unknown. A version notice still reads every field.
     const unexamined =
+      unexposedExtents.length > 0 ||
+      heap.limitations.length > 0 ||
       this.#refusedContent.size > 0 ||
       skipped.length > 0 ||
       metadata.refusals.some((item) => item.code !== "header-version");
@@ -666,20 +679,14 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   ): string | undefined {
     const data = file.data;
     if (data === null) return undefined;
-    const role = "xar-file" as const;
     // Key by TOC occurrence: a later record at the same path is a distinct
     // occurrence, not a replacement of the earlier one.
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
     const executable = xarModeIsExecutable(file.mode);
-    const kind = file.type === "symlink" ? "symlink" : "file";
-    const linkTarget =
-      kind === "symlink" && file.link !== null
-        ? observedSymlinkTarget(Buffer.from(file.link, "utf8"))
-        : undefined;
     this.#entries.set(adapterKey, {
       path: file.path,
       sourcePath: file.path,
-      kind,
+      kind: "file",
       declaredSize: data.size,
       compressedSize: data.length,
       executable,
@@ -690,21 +697,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       unpacked: data.encoding !== "application/octet-stream",
       limitations: [],
       adapterKey,
-      ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: {
-        kind: "macos-pkg-entry",
-        role,
-        encoding: data.encoding,
-        data_offset: data.offset,
-        archived_length: data.length,
-        extracted_size: data.size,
-        archived_checksum: data.archivedChecksum,
-        extracted_checksum: data.extractedChecksum,
-        mode: file.mode,
-        uid: null,
-        gid: null,
-        symlink_target: file.link,
-      },
+      formatMetadata: xarEntryMetadata(file, data),
       origin: {
         kind: "xar",
         heapOffset: heapStart + data.offset,
@@ -716,18 +709,21 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   }
 
   /**
-   * Keep a TOC record with no heap body (a directory, a `<link>`-only symlink,
-   * an empty file or a special node) as its own occurrence. Nothing is read
-   * from the heap; a symlink opens as its declared target text.
+   * Keep a TOC record that is not a regular file with a heap body (a
+   * directory, a symlink, an empty file or a special node) as its own
+   * occurrence, classified and opened by its declared type. Nothing is read
+   * from the heap; a symlink opens as its declared target text. Returns the
+   * limitation for a non-empty heap extent the record declares but this
+   * occurrence does not expose, so coverage cannot claim completeness.
    */
-  #addXarDeclaration(file: XarTocFile, tocIndex: number): void {
+  #addXarDeclaration(file: XarTocFile, tocIndex: number): string | undefined {
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
     const kind =
       file.type === "directory"
         ? "directory"
         : file.type === "symlink"
           ? "symlink"
-          : file.type === "file"
+          : xarRecordCarriesData(file)
             ? "file"
             : "metadata";
     const bytes =
@@ -739,41 +735,36 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         ? observedSymlinkTarget(bytes)
         : undefined;
     const sized = kind === "file" || kind === "symlink";
+    const data = file.data;
+    const unexposed =
+      data !== null && kind !== "file" && (data.length > 0 || data.size > 0)
+        ? `XAR ${file.type} record ${file.path} declares heap data at heap offset ${String(data.offset)} (archived length ${String(data.length)}, extracted size ${String(data.size)}, encoding ${data.encoding}) that is not exposed as file contents.`
+        : undefined;
     this.#entries.set(adapterKey, {
       path: file.path,
       sourcePath: file.path,
       kind,
       declaredSize: sized ? bytes.length : null,
-      compressedSize: null,
+      compressedSize: data?.length ?? null,
       executable: kind !== "metadata" && xarModeIsExecutable(file.mode),
       encrypted: false,
       byteOffset: null,
       declaredIntegrity: null,
       unpacked: false,
-      limitations:
-        kind === "metadata"
+      limitations: [
+        ...(kind === "metadata"
           ? [
               `XAR ${file.type} record has no file contents and is not materialized.`,
             ]
-          : [],
+          : []),
+        ...(unexposed === undefined ? [] : [unexposed]),
+      ],
       adapterKey,
       ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: {
-        kind: "macos-pkg-entry",
-        role: "xar-file",
-        encoding: null,
-        data_offset: null,
-        archived_length: null,
-        extracted_size: null,
-        archived_checksum: null,
-        extracted_checksum: null,
-        mode: file.mode,
-        uid: null,
-        gid: null,
-        symlink_target: file.link,
-      },
+      formatMetadata: xarEntryMetadata(file, data),
       origin: { kind: "memory", bytes },
     });
+    return unexposed;
   }
 
   async #decodeInstallerDocuments(
@@ -814,6 +805,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       remainingBytes: metadataPolicy.totalBytes,
       remainingRecords: metadataPolicy.maxRecords,
     };
+    const refuseOversizeXml = (path: string, message: string): undefined => {
+      metadata.refusals.push({ code: "oversize", message, path });
+      return undefined;
+    };
     const readMetadataXml = async (
       entry: StoredEntry,
     ): Promise<Buffer | undefined> => {
@@ -835,35 +830,26 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         limitedByShared || metadataPolicy.callerControlled
           ? "artifact_limits.expanded_bytes"
           : "default package installer metadata XML";
-      if (effectiveRemaining <= 0) {
-        metadata.refusals.push({
-          code: "oversize",
-          message: `${entry.path} exceeds the ${String(effectiveAllowance)}-byte ${allowanceLabel} allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`,
-          path: entry.path,
-        });
-        return undefined;
-      }
+      if (effectiveRemaining <= 0)
+        return refuseOversizeXml(
+          entry.path,
+          `${entry.path} exceeds the ${String(effectiveAllowance)}-byte ${allowanceLabel} allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`,
+        );
       const declared = entry.declaredSize;
-      if (declared !== null && declared > effectiveRemaining) {
-        metadata.refusals.push({
-          code: "oversize",
-          message: `${entry.path} declares ${String(declared)} bytes, exceeding the ${String(effectiveRemaining)} bytes remaining in the ${String(effectiveAllowance)}-byte ${allowanceLabel} allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`,
-          path: entry.path,
-        });
-        return undefined;
-      }
+      if (declared !== null && declared > effectiveRemaining)
+        return refuseOversizeXml(
+          entry.path,
+          `${entry.path} declares ${String(declared)} bytes, exceeding the ${String(effectiveRemaining)} bytes remaining in the ${String(effectiveAllowance)}-byte ${allowanceLabel} allowance; raise artifact_limits.expanded_bytes to admit more installer metadata`,
+        );
       const maxBytes = Math.min(
         metadataPolicy.perDocumentBytes,
         effectiveRemaining,
       );
-      if (declared !== null && declared > maxBytes) {
-        metadata.refusals.push({
-          code: "oversize",
-          message: `${entry.path} declares ${String(declared)} bytes, exceeding the ${String(maxBytes)}-byte default per-document installer metadata XML allowance; raise artifact_limits.expanded_bytes to admit larger installer metadata`,
-          path: entry.path,
-        });
-        return undefined;
-      }
+      if (declared !== null && declared > maxBytes)
+        return refuseOversizeXml(
+          entry.path,
+          `${entry.path} declares ${String(declared)} bytes, exceeding the ${String(maxBytes)}-byte default per-document installer metadata XML allowance; raise artifact_limits.expanded_bytes to admit larger installer metadata`,
+        );
       const bytes = await this.#readXarEntry(
         handle,
         entry,
@@ -895,28 +881,11 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           metadataBudget.remainingRecords = Math.max(
             0,
             metadataBudget.remainingRecords -
-              (parsed.value.pkgRefs.length +
+              (parsed.value.pkg_refs.length +
                 parsed.value.choices.length +
-                parsed.value.allowedOsVersions.length),
+                parsed.value.allowed_os_versions.length),
           );
-          metadata.distribution = {
-            title: parsed.value.title,
-            pkg_refs: parsed.value.pkgRefs.map((ref) => ({
-              id: ref.id,
-              version: ref.version,
-              install_kbytes: ref.installKBytes,
-            })),
-            choices: [...parsed.value.choices],
-            allowed_os_versions: parsed.value.allowedOsVersions.map(
-              (range) => ({
-                min: range.min,
-                max: range.max,
-              }),
-            ),
-            installation_check_script_bytes:
-              parsed.value.installationCheckScriptBytes,
-            volume_check_script_bytes: parsed.value.volumeCheckScriptBytes,
-          };
+          metadata.distribution = parsed.value;
         } else
           metadata.refusals.push(
             refusalFromParse(parsed.error, distribution.path),
@@ -949,25 +918,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         0,
         metadataBudget.remainingRecords - (1 + parsed.value.bundles.length),
       );
-      metadata.packages.push({
-        path: pkg.path,
-        identifier: parsed.value.identifier,
-        version: parsed.value.version,
-        install_location: parsed.value.installLocation,
-        auth: parsed.value.auth,
-        postinstall_action: parsed.value.postinstallAction,
-        bundles: parsed.value.bundles.map((bundle) => ({
-          id: bundle.id,
-          path: bundle.path,
-          cf_bundle_identifier: bundle.cfBundleIdentifier,
-          cf_bundle_version: bundle.cfBundleVersion,
-          ...(bundle.cfBundleShortVersion === null
-            ? {}
-            : { cf_bundle_short_version: bundle.cfBundleShortVersion }),
-        })),
-        preinstall: parsed.value.preinstall,
-        postinstall: parsed.value.postinstall,
-      });
+      metadata.packages.push({ path: pkg.path, ...parsed.value });
     }
     metadata.archive_kind =
       metadata.distribution !== null

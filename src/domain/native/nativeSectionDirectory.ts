@@ -6,7 +6,7 @@ import {
   mzWindowsHeaderLayoutLimitation,
   parseMzHeaderEvidence,
 } from "../dosMz.js";
-import { elfFixedHeaderWidth } from "../elfFixedHeader.js";
+import { elfFixedHeaderWidth, requireElfMagic } from "../elfFixedHeader.js";
 import { readElfSectionHeader } from "../elfSectionHeader.js";
 import { readElfProgramHeader } from "../elfProgramHeader.js";
 import { observePeCoffFrame, PE_COFF_FRAME_BYTES } from "../peCoffHeader.js";
@@ -22,7 +22,9 @@ import {
 import { readPeOptionalHeaderStructure } from "../peOptionalHeader.js";
 import {
   BinaryFormatFailure,
+  rejectMalformedBinary as reject,
   BinaryReader,
+  exactBinaryNumber,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
   declaredFileRange,
   nativeStructureFailure,
@@ -125,9 +127,6 @@ export type ElfSectionDirectory = NativeSectionDirectory & {
   readonly elf_type: number;
 };
 
-const reject = (message: string): never => {
-  throw new BinaryFormatFailure("malformed", message);
-};
 const requireSectionNames = (
   result: ElfCompressedSectionResult | undefined,
 ): ElfCompressedSectionResult => {
@@ -135,11 +134,8 @@ const requireSectionNames = (
     return reject("ELF section-name decode was not satisfied");
   return result;
 };
-const exact = (value: bigint): number => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
-    reject("Native offset exceeds exact host precision");
-  return Number(value);
-};
+const exact = (value: bigint): number =>
+  exactBinaryNumber(value, "Native offset");
 const directoryRequest = (
   fileSize: number,
   offset: bigint,
@@ -172,7 +168,8 @@ export function* readElfSectionDirectory(
   const maximumSourceAndDecodedNamesBytes = budgets.sourceAndDecodedNamesBytes;
   const request = (fileSize: number, offset: bigint, size: bigint) =>
     directoryRequest(fileSize, offset, size, structureBytes);
-  const prefix = yield request(fileSize, 0n, 16n);
+  const prefix = yield request(fileSize, 0n, BigInt(Math.min(fileSize, 16)));
+  requireElfMagic(prefix);
   const headerSize = elfFixedHeaderWidth(prefix[4] === 1 ? 32 : 64);
   const bytes = yield request(fileSize, 0n, BigInt(headerSize));
   const parsed = yield* readElfTableDeclarations(bytes, fileSize);

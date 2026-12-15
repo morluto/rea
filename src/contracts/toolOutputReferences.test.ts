@@ -1,9 +1,9 @@
-import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
 import { expect, it } from "vitest";
 import { z } from "zod";
 
+import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { toolContract } from "./toolContracts.js";
 import { toolOutputSchemaWithMetadata } from "./toolSchemaMetadata.js";
 import { RAW_ONLY_ARCHITECTURES } from "../domain/binaryTargetTypes.js";
@@ -124,10 +124,7 @@ it.each(["draft-2020-12", "draft-07"] as const)(
       ...toolContract("open_binary"),
       outputSchema: canonical,
     })["~standard"].jsonSchema.output({ target });
-    const ajv =
-      target === "draft-2020-12"
-        ? new Ajv2020({ strict: false })
-        : new Ajv({ strict: false });
+    const ajv = validatorFor(target);
     const validate = ajv.compile(advertised);
     const valid = {
       before: { offset: 0, length: 1, exclusive: 1 },
@@ -169,10 +166,7 @@ it.each(["draft-2020-12", "draft-07"] as const)(
       ...toolContract("open_binary"),
       outputSchema: canonical,
     })["~standard"].jsonSchema.output({ target });
-    const ajv =
-      target === "draft-2020-12"
-        ? new Ajv2020({ strict: false })
-        : new Ajv({ strict: false });
+    const ajv = validatorFor(target);
     const validate = ajv.compile(advertised);
     for (const value of [
       "setFoo:",
@@ -238,10 +232,7 @@ it.each(["draft-2020-12", "draft-07"] as const)(
       target,
     );
     expect(projected).not.toHaveProperty("$id");
-    const ajv =
-      target === "draft-2020-12"
-        ? new Ajv2020({ strict: false })
-        : new Ajv({ strict: false });
+    const ajv = validatorFor(target);
     ajv.addSchema({
       $id: "child.json",
       type: "object",

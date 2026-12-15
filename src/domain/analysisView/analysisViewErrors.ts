@@ -71,23 +71,27 @@ export const analysisViewInputError = (
 ): AnalysisInputError =>
   new AnalysisInputError(INSPECT_ANALYSIS_VIEW_OPERATION, undefined, issues);
 
+const invalidViewInput = (
+  path: AnalysisInputIssue["path"],
+  message: string,
+): Result<never, AnalysisInputError> =>
+  err(analysisViewInputError([{ path, reason: "invalid_value", message }]));
+
 /** An invalid selection or field within the requested view. */
 export const invalidAnalysisView = (
   message: string,
   ...fields: string[]
 ): Result<never, AnalysisInputError> =>
-  err(
-    analysisViewInputError([
-      { path: ["view", ...fields], reason: "invalid_value", message },
-    ]),
-  );
+  invalidViewInput(["view", ...fields], message);
+
+/** The parent Evidence comes from an operation the view cannot summarize. */
+export const invalidAnalysisViewOperation = (
+  message: string,
+): Result<never, AnalysisInputError> =>
+  invalidViewInput(["source", "operation"], message);
 
 /** The parent Evidence subject does not identify the artifact required by the view. */
 export const invalidAnalysisViewSubject = (
   message: string,
 ): Result<never, AnalysisInputError> =>
-  err(
-    analysisViewInputError([
-      { path: ["source", "subject"], reason: "invalid_value", message },
-    ]),
-  );
+  invalidViewInput(["source", "subject"], message);

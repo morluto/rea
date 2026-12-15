@@ -115,10 +115,13 @@ export const isSwiftSymbolName = (name: string): boolean =>
 const identifierEnd = (
   mangling: string,
   offset: number,
+  initial?: "_",
 ): number | undefined => {
   const lengthToken = /^[1-9][0-9]*/u.exec(mangling.slice(offset))?.[0];
   if (lengthToken === undefined) return undefined;
   const start = offset + lengthToken.length;
+  if (initial !== undefined && mangling.charAt(start) !== initial)
+    return undefined;
   const end = start + Number(lengthToken);
   // Swift identifiers with substitutions/punycode need a fuller decoder.
   if (
@@ -139,13 +142,7 @@ const filePrivateDiscriminatorEnd = (
   mangling: string,
   offset: number,
 ): number | undefined => {
-  const lengthToken = /^[1-9][0-9]*/u.exec(mangling.slice(offset))?.[0];
-  if (
-    lengthToken === undefined ||
-    mangling.charAt(offset + lengthToken.length) !== "_"
-  )
-    return undefined;
-  const end = identifierEnd(mangling, offset);
+  const end = identifierEnd(mangling, offset, "_");
   if (end === undefined || !mangling.startsWith("LL", end)) return undefined;
   return end + 2;
 };

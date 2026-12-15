@@ -222,13 +222,7 @@ export const requireMcpLifecycleResult = (result, operation) => {
   const contract = toolContract(operation);
   if (operationResultKey(contract) !== "result")
     throw new Error(`${operation} requires the Evidence result extractor`);
-  return expandOperationResult(
-    operation,
-    projectOperationResult(
-      requireMcpOutput(result, operation, contract),
-      "result",
-    ),
-  );
+  return requireMcpOperationResult(result, operation, contract);
 };
 
 /**

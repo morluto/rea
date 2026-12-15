@@ -77,7 +77,10 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
   readonly #scope = new ArtifactResourceScope();
   readonly #lifecycle = new ArtifactStreamLifecycle(LABEL);
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   readonly #limits: AndroidSparseImageReaderLimits;
   readonly #expandedBytes: number | undefined;
   #prepared: PreparedSparseImage | undefined;
@@ -115,11 +118,7 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
       if (this.#prepared !== undefined) await this.#source.read(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
     });
     this.#assertOpen(signal);
     const prepared = this.#prepared;

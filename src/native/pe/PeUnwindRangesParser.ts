@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import { setImmediate } from "node:timers/promises";
 
 import {
@@ -25,6 +26,7 @@ import {
   type PeUnwindEntry,
   type PeUnwindRanges,
 } from "../../domain/native/peUnwindRanges.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 /** IMAGE_DIRECTORY_ENTRY_EXCEPTION. */
 const EXCEPTION_DIRECTORY = 3;
@@ -60,8 +62,6 @@ const ISSUES = [
 ] as const satisfies readonly PeUnwindEntry["issues"][number][];
 const issueBit = (issue: (typeof ISSUES)[number]): number =>
   1 << ISSUES.indexOf(issue);
-
-const hex = (value: number | bigint): string => `0x${value.toString(16)}`;
 
 /** Bounded windowed reads, so per-entry unwind headers do not issue one read each. */
 const windowedReader = (handle: StableArtifactHandle) => {
@@ -226,20 +226,15 @@ const lowerBound = (
   order: Uint32Array,
   { begin, end, unwind }: { begin: number; end: number; unwind: number },
 ): number => {
-  let low = 0;
-  let high = table.count;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
+  return partitionPoint(table.count, (middle) => {
     const at = order[middle]!;
-    const below =
+    return (
       table.begin[at]! < begin ||
       (table.begin[at] === begin &&
         (table.end[at]! < end ||
-          (table.end[at] === end && table.unwind[at]! < unwind)));
-    if (below) low = middle + 1;
-    else high = middle;
-  }
-  return low;
+          (table.end[at] === end && table.unwind[at]! < unwind)))
+    );
+  });
 };
 
 /**

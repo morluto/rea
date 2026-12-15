@@ -38,13 +38,7 @@ import {
   AnalysisTargetFailureError,
   unrecognizedTarget,
 } from "../../domain/analysisErrorCore.js";
-import {
-  binaryDatePrecisionOverlapLimitation,
-  negativeZeroRealLimitation,
-  nonFiniteRealLimitation,
-  unknownDateLimitation,
-  unknownScalarLimitation,
-} from "../../domain/apple/plistValue.js";
+import { projectedScalarLimitations } from "../../domain/apple/plistValue.js";
 import { createPlistNumberProjection } from "../../domain/apple/plistNumbers.js";
 import {
   scanBinaryPlistScalars,
@@ -77,7 +71,10 @@ const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_DECODE_BYTES = 8 * MAX_BYTES;
 
 /** Share typed selector validation across bundle and standalone reads. */
-const parseKeyedArchiveInput = (parameters: unknown) => {
+const parseKeyedArchiveInput = (
+  parameters: unknown,
+  target: "standalone" | "bundle",
+) => {
   const parsed = keyedArchiveInputSchema.safeParse(parameters);
   if (!parsed.success)
     throw analysisInputErrorFromIssues(
@@ -86,7 +83,12 @@ const parseKeyedArchiveInput = (parameters: unknown) => {
       parameters,
       { cause: parsed.error },
     );
-  return parsed.data;
+  if (parsed.data.path === undefined && target === "bundle")
+    throw archivePathError(
+      "missing_argument",
+      "Select a keyed archive path relative to the active app bundle.",
+    );
+  return { ...parsed.data, path: parsed.data.path ?? "." };
 };
 
 /** Parse inert plist bytes, preserving data and dates with explicit typed values. */
@@ -164,26 +166,15 @@ export const decodeKeyedArchiveBytes = (
       ...graph.limitations,
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(parsed.duplicateKeys),
-      ...(nonFiniteRealCount === 0
-        ? []
-        : [nonFiniteRealLimitation(nonFiniteRealCount)]),
-      ...(negativeZeroRealCount === 0
-        ? []
-        : [negativeZeroRealLimitation(negativeZeroRealCount)]),
-      ...(unknownDateCount === 0
-        ? []
-        : [unknownDateLimitation(unknownDateCount)]),
-      ...(binaryExpansion === undefined ||
-      binaryExpansion.datePrecisionOverlapCount === 0
-        ? []
-        : [
-            binaryDatePrecisionOverlapLimitation(
-              binaryExpansion.datePrecisionOverlapCount,
-            ),
-          ]),
-      ...(unknownScalarCount === 0
-        ? []
-        : [unknownScalarLimitation(unknownScalarCount)]),
+      ...projectedScalarLimitations(
+        {
+          nonFiniteRealCount,
+          negativeZeroRealCount,
+          unknownDateCount,
+          unknownScalarCount,
+        },
+        binaryExpansion?.datePrecisionOverlapCount,
+      ),
     ],
   };
 };
@@ -221,11 +212,12 @@ interface BundleKeyedArchiveInput {
 export const inspectBundleKeyedArchive = (input: BundleKeyedArchiveInput) => {
   const resources = input.resources ?? new ArtifactResourceScope();
   return resources.run(async () => {
+    const selected = parseKeyedArchiveInput(input.parameters, "bundle");
     return withBundleReader(
       "inspect_keyed_archive",
       resources,
       input.bundlePath,
-      (reader) => readSelectedKeyedArchive(input, reader),
+      (reader) => readSelectedKeyedArchive(input, reader, selected),
     );
   });
 };
@@ -241,7 +233,7 @@ export const inspectStandaloneKeyedArchive = (input: {
   readonly signal?: AbortSignal;
 }) =>
   input.resources.run(async () => {
-    const selected = parseKeyedArchiveInput(input.parameters);
+    const selected = parseKeyedArchiveInput(input.parameters, "standalone");
     const selectedBasename = basename(input.selectedPath);
     const physicalBasename = basename(input.path);
     const basenames = [...new Set([selectedBasename, physicalBasename])];
@@ -348,8 +340,8 @@ const assertStandaloneArchiveSelection = async (
 const readSelectedKeyedArchive = async (
   input: BundleKeyedArchiveInput,
   reader: DirectoryArtifactReader,
+  selected: ReturnType<typeof parseKeyedArchiveInput>,
 ) => {
-  const selected = parseKeyedArchiveInput(input.parameters);
   if (
     selected.path.startsWith("/") ||
     selected.path
@@ -439,7 +431,7 @@ const decodeSelectedArchive = (
     readonly targetSha256: BundleKeyedArchiveInput["targetSha256"];
     readonly archiveSha256: string;
     readonly resourceRoot?: BundleKeyedArchiveInput["resourceRoot"];
-    readonly parameters: ReturnType<typeof keyedArchiveInputSchema.parse>;
+    readonly parameters: ReturnType<typeof parseKeyedArchiveInput>;
     readonly platform?: NodeJS.Platform | undefined;
     readonly archivePath: string;
     readonly artifactPath: string;
@@ -505,7 +497,7 @@ const decodeSelectedArchive = (
 
 /** A caller-selected archive path, not the artifact, failed its constraint. */
 const archivePathError = (
-  reason: "invalid_format" | "invalid_value",
+  reason: "missing_argument" | "invalid_format" | "invalid_value",
   message: string,
 ) =>
   new AnalysisInputError("inspect_keyed_archive", undefined, [
