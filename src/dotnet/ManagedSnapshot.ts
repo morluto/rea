@@ -1,3 +1,4 @@
+import type { FileSnapshotPartialObservation } from "../domain/fileSnapshotObservation.js";
 import { createHash } from "node:crypto";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import type { Stats } from "node:fs";
@@ -82,7 +83,6 @@ const managedSnapshotCapacityError = (
     { max_snapshot_bytes: maxBytes },
     {
       retryable: false,
-      remediationAction: `Increase max_snapshot_bytes above ${String(maxBytes)} bytes on the next inspection to admit the complete selected file. No REA restart is required. Metadata representation, transport and host memory limits remain independent; repeating the unchanged request cannot raise this budget.`,
       limit: managedSnapshotLimit(maxBytes),
     },
   );
@@ -189,7 +189,7 @@ const readManagedFile = <Value extends ManagedSourceObservation>(
           path,
           bytes: value.byteLength,
           sha256: value.sha256,
-        });
+        } satisfies FileSnapshotPartialObservation);
       }
       return value;
     })

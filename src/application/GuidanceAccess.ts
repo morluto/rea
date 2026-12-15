@@ -4,6 +4,7 @@ import {
   type FileStatStamp,
 } from "../filesystem/FileStatStamp.js";
 import { boundedList, type BoundedList } from "../domain/boundedList.js";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type { z } from "zod";
@@ -576,7 +577,7 @@ const rankSections = (
       right.score - left.score ||
       // Prefer a focused recipe over a long overview when term scores tie.
       left.section.content.length - right.section.content.length ||
-      compareText(left.section.guide, right.section.guide) ||
+      compareUtf16Strings(left.section.guide, right.section.guide) ||
       left.section.ordinal - right.section.ordinal,
   );
   return { coverage, ranked };
@@ -792,22 +793,17 @@ const contextFor = (content: string, matched: readonly string[]): string => {
   const lines = content.split("\n");
   const heading = lines[0] ?? "";
   const terms = new Set(matched);
-  let bestIndex = -1;
+  // Center an unmatched excerpt on the second body line.
+  let bestIndex = 2;
   let bestScore = 0;
-  lines.slice(1).forEach((line, index) => {
-    const score = words(line).filter((word) => terms.has(word)).length;
-    if (score > bestScore) {
-      bestScore = score;
-      bestIndex = index + 1;
-    }
-  });
-  const excerptStart = bestIndex < 0 ? 1 : Math.max(1, bestIndex - 1);
-  const excerptEnd = bestIndex < 0 ? 4 : bestIndex + 2;
-  return [heading, ...lines.slice(excerptStart, excerptEnd)]
+  for (let index = 1; index < lines.length; index += 1) {
+    const score = words(lines[index]!).filter((word) => terms.has(word)).length;
+    if (score <= bestScore) continue;
+    bestScore = score;
+    bestIndex = index;
+  }
+  return [heading, ...lines.slice(Math.max(1, bestIndex - 1), bestIndex + 2)]
     .join(" ")
     .replaceAll(/\s+/gu, " ")
     .slice(0, 500);
 };
-
-const compareText = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;

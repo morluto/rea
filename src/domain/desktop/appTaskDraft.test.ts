@@ -7,6 +7,7 @@ import type { JsonValue } from "../jsonValue.js";
 import { draftTaskFiles, type TaskDraftFile } from "./appTaskDraft.js";
 import {
   draftOf,
+  expectedValueCheck,
   passing as passingChecks,
   statePath,
   xml,
@@ -159,17 +160,6 @@ describe("draftTaskFiles", () => {
       ],
     });
   });
-});
-
-const expectedValueCheck = (
-  file: string,
-  pointer: string,
-  value: JsonValue,
-) => ({
-  kind: "value_equals",
-  file,
-  pointer,
-  value,
 });
 
 describe("draftTaskFiles for structured views", () => {

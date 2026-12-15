@@ -106,9 +106,13 @@ cliTest(
         },
       },
     });
-    expect(
-      JSON.stringify((refused.json as { remediation: unknown }).remediation),
-    ).not.toContain("--");
+    expect(refused.json).toMatchObject({
+      remediation: {
+        action: expect.stringContaining(
+          "--max-snapshot-bytes on the next rea inspect-managed-artifact run",
+        ),
+      },
+    });
     const admitted = ["--max-snapshot-bytes", String(bytes.length)];
     const partial = await cli.run({
       arguments: [

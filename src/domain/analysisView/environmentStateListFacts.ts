@@ -53,24 +53,19 @@ export const listFacts = (
       if (items.length >= 2)
         for (const [name, value] of Object.entries(parent))
           if (name !== root && listsIds(value, items, field)) listing.add(name);
-      const totals = itemTotals(parent, plan.pointer);
-      const counted = totals.filter(
-        ([, value]) => recordedItemCount(value) !== undefined,
-      );
-      counting.set(
-        record.ordinal,
-        counted
-          .filter(([, value]) => recordedItemCount(value) === items.length)
-          .map(([counter]) => counter),
-      );
+      const matchingCounters: string[] = [];
+      let partialTotal = false;
+      for (const [counter, value] of itemTotals(parent, plan.pointer)) {
+        if (recordedItemCount(value) === items.length)
+          matchingCounters.push(counter);
+        else if (value !== undefined) partialTotal = true;
+      }
+      counting.set(record.ordinal, matchingCounters);
       // Only a line that pages at most can hold its whole collection; a total that differs from
       // the number listed, or a next page, shows it is partial.
       if (
         !startsAtBeginning(record.query) ||
-        totals.some(
-          ([, value]) =>
-            value !== undefined && recordedItemCount(value) !== items.length,
-        ) ||
+        partialTotal ||
         hasContinuation(parent, root)
       )
         return;

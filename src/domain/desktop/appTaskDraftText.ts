@@ -194,14 +194,14 @@ const MAX_TAG_CLIMB = 3;
 /** A formatting run a later save may split, merge, or drop while keeping the paragraph. */
 const RUN_TAG = /^(?:a|b|c|em|i|span|strong|tspan|u)$/u;
 
+const localName = (name: string) => name.split(":").at(-1) ?? name;
+
 /** The tag a diff pointer's last step names, without a namespace prefix. */
 const tagOf = (pointer: string) =>
-  (
+  localName(
     /\[name=(?<name>[^\][]+)/u.exec(pointer.split("/").at(-1) ?? "")?.groups
-      ?.name ?? ""
-  )
-    .split(":")
-    .at(-1) ?? "";
+      ?.name ?? "",
+  );
 
 /**
  * Clean places for a text check, innermost first. A formatting run is left
@@ -342,8 +342,7 @@ const INLINE_TAG =
 const INLINE_PREFIX = /^(?:size|link):/u;
 
 const isInline = (name: string) =>
-  INLINE_PREFIX.test(name) ||
-  INLINE_TAG.test((name.split(":").at(-1) ?? name).toLowerCase());
+  INLINE_PREFIX.test(name) || INLINE_TAG.test(localName(name).toLowerCase());
 
 /**
  * Whether an element holds fields: only elements, layout whitespace aside, as
@@ -361,7 +360,7 @@ export const holdsFields = (value: JsonValue | undefined): boolean =>
     (child) =>
       isXmlElement(child) || (typeof child === "string" && isWhitespace(child)),
   ) &&
-  !TEXT_TAG.test(value.name.split(":").at(-1) ?? value.name) &&
+  !TEXT_TAG.test(localName(value.name)) &&
   value.children.some(
     (child) => isXmlElement(child) && !isInline(child.name),
   ) &&
@@ -389,10 +388,7 @@ const inText = (view: JsonValue | null, pointer: string): boolean => {
     parent = xmlParentPointer(parent)
   ) {
     const element = resolvePointer(view, parent, "xml");
-    if (
-      isXmlElement(element) &&
-      TEXT_TAG.test(element.name.split(":").at(-1) ?? element.name)
-    )
+    if (isXmlElement(element) && TEXT_TAG.test(localName(element.name)))
       return true;
   }
   return false;

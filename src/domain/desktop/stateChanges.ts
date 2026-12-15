@@ -1,5 +1,6 @@
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
+import { countValues } from "../valueCounts.js";
 import type { DesktopStateFormat } from "./stateFormats.js";
 import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { memberLookup } from "./viewPointer.js";
@@ -232,14 +233,12 @@ const lineDifference = (
   before: JsonValue,
   after: JsonValue,
 ): DesktopStateDifference => {
-  const counts = new Map<string, number>();
-  for (const line of textViewLines(before))
-    counts.set(line, (counts.get(line) ?? 0) - 1);
+  const counts = countValues(textViewLines(before));
   for (const line of textViewLines(after))
-    counts.set(line, (counts.get(line) ?? 0) + 1);
+    counts.set(line, (counts.get(line) ?? 0) - 1);
   const [added, removed] = [found(), found()];
   for (const [line, count] of counts)
-    countListed(count < 0 ? removed : added, line, Math.abs(count));
+    countListed(count > 0 ? removed : added, line, Math.abs(count));
   return listedDifference("lines", added, removed, found());
 };
 

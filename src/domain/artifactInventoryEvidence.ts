@@ -204,9 +204,9 @@ export const parseArtifactInventoryEvidence = (
           "Artifact inventory requires inventory_artifact or inspect_artifact Evidence",
           index,
         );
-      return parseInspectionEvidencePayload(
-        carrier.normalized_result,
-        carrier.subject,
+      const { normalized_result, subject } = carrier;
+      return withInventoryValidation(
+        () => parseInspectionInventoryPayload(normalized_result, subject).pages,
       );
     });
     if (pageGroups.length === 1)
@@ -234,12 +234,9 @@ export const parseArtifactInventoryEvidence = (
   }
 };
 
-const parseInspectionEvidencePayload = (
-  input: unknown,
-  subject: Evidence["subject"] | undefined,
-): readonly ArtifactInventoryResult[] => {
+const withInventoryValidation = <Value>(parse: () => Value): Value => {
   try {
-    return parseInspectionInventoryPayload(input, subject).pages;
+    return parse();
   } catch (cause: unknown) {
     if (!(cause instanceof z.ZodError)) throw cause;
     throw new ArtifactInventoryValidationError(cause.message, { cause });
@@ -378,12 +375,9 @@ const parseInventoryEvidencePage = (
     throw new ArtifactInventoryValidationError(
       "Artifact inventory page must be inventory_artifact Evidence",
     );
-  try {
-    return parseInventoryPage(evidence.normalized_result, evidence.subject);
-  } catch (cause: unknown) {
-    if (!(cause instanceof z.ZodError)) throw cause;
-    throw new ArtifactInventoryValidationError(cause.message, { cause });
-  }
+  return withInventoryValidation(() =>
+    parseInventoryPage(evidence.normalized_result, evidence.subject),
+  );
 };
 
 /** What an inventory's root names: a file, a directory, or an explicit unknown. */

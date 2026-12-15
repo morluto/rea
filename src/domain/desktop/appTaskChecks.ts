@@ -450,7 +450,7 @@ const tableOf = (
   check: Check<"row_present" | "row_absent" | "row_count">,
   view: JsonValue | null,
 ):
-  | { columns: JsonValue[]; rows: JsonValue[]; truncated: boolean }
+  | { columns: JsonValue[]; rows: JsonValue[][]; truncated: boolean }
   | Verdict => {
   const sqlite = isRecord(view) ? view : {};
   const tables = isRecord(sqlite.tables) ? sqlite.tables : {};
@@ -466,7 +466,7 @@ const tableOf = (
     );
   return {
     columns: Array.isArray(read.columns) ? read.columns : [],
-    rows: Array.isArray(read.rows) ? read.rows : [],
+    rows: Array.isArray(read.rows) ? read.rows.filter(Array.isArray) : [],
     truncated: read.truncated === true,
   };
 };
@@ -502,11 +502,7 @@ const rowVerdict = (
   if ("passed" in table) return table;
   const { columns, rows } = table;
   const name = `${check.file} table ${check.table}`;
-  const n = countTaskRows(
-    columns,
-    rows.filter(Array.isArray),
-    check.where ?? {},
-  );
+  const n = countTaskRows(columns, rows, check.where ?? {});
   if (check.kind === "row_present")
     return n > 0
       ? pass(`${name} has a row with ${shown(check.where)}`)

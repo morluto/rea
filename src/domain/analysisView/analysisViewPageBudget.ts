@@ -14,6 +14,16 @@ export const viewPageBytesWithDigest = (
 ): number =>
   DIGEST_BYTES + jsonValueByteLength(envelope, maxBytes - DIGEST_BYTES);
 
+/** Empty and single-row fallback pages must fit the allowance before adding rows. */
+export const fallbackEnvelopeTooLarge = (
+  rowCount: number,
+  envelope: object,
+  coverage: unknown,
+): boolean =>
+  rowCount <= 1 &&
+  viewPageBytesWithDigest({ ...envelope, coverage } as JsonValue) >
+    ANALYSIS_VIEW_PAGE_BYTES;
+
 export interface RowByteBudget {
   readonly envelopeFits: boolean;
   readonly canAdmitMore: () => boolean;

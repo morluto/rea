@@ -71,7 +71,7 @@ type ByteBoundedRowSelection<Source, Row> = {
  * rows the page returns.
  */
 export const selectByteBoundedViewRows = <Source, Row>(
-  rows: readonly Source[],
+  rows: ArrayLike<Source>,
   view: { readonly offset: number; readonly limit: number },
   { matches, project, candidateIndices }: ByteBoundedRowSelection<Source, Row>,
   owner: ByteBoundedPageOwner,
@@ -187,7 +187,7 @@ export const createByteBoundedFacetSelector =
     rows: readonly Source[],
     project: (row: Source) => Row,
   ) => {
-    const selected = selectByteBoundedViewRows(
+    const selected = selectByteBoundedViewRowsWithSingleRowFallback(
       rows,
       view,
       { matches: undefined, project },
@@ -201,7 +201,6 @@ export const createByteBoundedFacetSelector =
         facet: `${label} ${facet}`,
       },
     );
-    if (!selected.ok) return selected;
-    const { items, coverage } = selectedViewPage(view.offset, selected.value);
+    const { items, coverage } = selectedViewPage(view.offset, selected);
     return ok({ ...envelope, page: { facet, items }, coverage });
   };

@@ -60,6 +60,7 @@ export class ProcessOutputTokenScanner {
   readonly #marker: Buffer;
   #lineTail: Buffer = EMPTY_BUFFER;
   #lineTailCut = false;
+  #overlap: Buffer = EMPTY_BUFFER;
   #latest: Match | undefined;
   #pending: Match | undefined;
   constructor(marker: string) {
@@ -121,7 +122,7 @@ export class ProcessOutputTokenScanner {
       }
       index = index === 0 ? -1 : chunk.lastIndexOf(this.#marker, index - 1);
     }
-    if (!foundConfirmed && carried > 0) {
+    if (!foundConfirmed && carried > 0 && this.#canSpanBoundary(chunk)) {
       // Only a match straddling the `#lineTail` / `chunk` seam remains possible.
       const seamEnd = Math.min(
         chunk.byteLength,
@@ -213,6 +214,20 @@ export class ProcessOutputTokenScanner {
       latest.suffix = Buffer.concat([latest.suffix, chunk.subarray(0, taken)]);
     latest.suffixCut = taken < available;
     latest.open = lineEnd < 0 && taken === available;
+  }
+  #canSpanBoundary(chunk: Buffer): boolean {
+    // A split marker needs at most length - 1 bytes on either side.
+    // Only join the larger diagnostic context when the literal is present.
+    const width = this.#marker.length - 1;
+    const left = Math.min(width, this.#lineTail.length);
+    const right = Math.min(width, chunk.length);
+    const size = left + right;
+    if (size < this.#marker.length) return false;
+    if (this.#overlap.length < size)
+      this.#overlap = Buffer.allocUnsafe(2 * width);
+    this.#lineTail.copy(this.#overlap, 0, this.#lineTail.length - left);
+    chunk.copy(this.#overlap, left, 0, right);
+    return this.#overlap.subarray(0, size).includes(this.#marker);
   }
   #retainLineTail(chunk: Buffer): void {
     const lineStart = chunk.lastIndexOf(NEWLINE) + 1;

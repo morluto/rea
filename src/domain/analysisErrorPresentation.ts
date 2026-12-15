@@ -167,15 +167,15 @@ export const analysisErrorRemediationAction = (
     return error.remediationAction;
   if (error instanceof ProviderAdapterError && error.userMessage === undefined)
     return unclassifiedProviderRemediation(error.providerId);
-  if (
-    error instanceof BrowserObservationError &&
-    error.remediationAction !== undefined
-  )
-    return error.remediationAction;
   if (error instanceof BrowserObservationError) {
     const refusal = analysisErrorRefusal(error);
-    if (refusal !== undefined)
-      return analysisRefusalRemediation(refusal, callerLifetime);
+    if (refusal !== undefined) {
+      const recovery = analysisRefusalRemediation(refusal, callerLifetime);
+      return error.deadlineRecoveryContext === undefined
+        ? recovery
+        : `${recovery} ${error.deadlineRecoveryContext}`;
+    }
+    if (error.remediationAction !== undefined) return error.remediationAction;
   }
   if (
     error instanceof BrowserObservationError &&
@@ -189,6 +189,11 @@ export const analysisErrorRemediationAction = (
     error.fallbackRemediationAction !== undefined
   )
     return error.fallbackRemediationAction;
+  if (
+    error instanceof EvidenceFileError &&
+    error.reason === "destination-changed"
+  )
+    return "Choose another output path or confirm that the current destination can be replaced before retrying.";
   if (error instanceof EvidenceFileError && error.published !== undefined)
     return error.published.path === undefined
       ? "Resolve the reported staging cleanup failure. Publication completed; its path identity is excluded."
@@ -211,11 +216,11 @@ export const analysisErrorRemediationAction = (
       analysisErrorRelatedInputs(error),
     );
   if (error instanceof AnalysisResourceConstraintError) {
-    if (error.remediationAction !== undefined) return error.remediationAction;
     const refusal = analysisErrorRefusal(error);
-    return refusal === undefined
-      ? measuredResourceRemediation(error.resource)
-      : analysisRefusalRemediation(refusal, callerLifetime);
+    if (refusal !== undefined)
+      return analysisRefusalRemediation(refusal, callerLifetime);
+    if (error.remediationAction !== undefined) return error.remediationAction;
+    return measuredResourceRemediation(error.resource);
   }
   if (
     error instanceof AnalysisTimeoutError &&
@@ -223,15 +228,11 @@ export const analysisErrorRemediationAction = (
   )
     return error.remediationAction;
   if (error instanceof AnalysisTimeoutError) return timeoutRemediation(error);
-  if (
-    error instanceof ArtifactOperationError &&
-    error.remediationAction !== undefined
-  )
-    return error.remediationAction;
   if (error instanceof ArtifactOperationError) {
     const refusal = analysisErrorRefusal(error);
     if (refusal !== undefined)
       return analysisRefusalRemediation(refusal, callerLifetime);
+    if (error.remediationAction !== undefined) return error.remediationAction;
   }
   if (
     error instanceof ArtifactOperationError &&
@@ -289,6 +290,11 @@ export const analysisErrorRemediationAction = (
     error.constraint === "load_selection_rejected"
   )
     return "Correct the reported load argument (format, architecture, architecture_variant, entry_point, base_address, or vector_table_address) and retry.";
+  if (
+    error instanceof BinaryTargetError &&
+    error.constraint === "target_in_use"
+  )
+    return "Wait for the file to become available or select a readable copy, then retry.";
   if (
     error instanceof BinaryTargetError &&
     error.constraint === "file_format_rejected"
@@ -588,24 +594,21 @@ const outcomeUserMessage = (error: AnalysisError): string => {
   if (error instanceof EvidenceIntegrityError)
     return "Evidence is invalid or has changed. Recreate or re-import it, then try again.";
   if (error instanceof EvidenceFileError) return evidenceFileMessage(error);
-  if (
-    error instanceof UnknownRegistryError &&
-    error.reason === "already-exists"
-  )
-    return alreadyExistsUnknownMessage(error.facts);
-  if (error instanceof UnknownRegistryError && error.reason === "not-found")
-    return "The requested residual unknown does not exist in this session. Check the unknown_id and try again.";
-  if (error instanceof UnknownRegistryError && error.constraint !== undefined)
-    return describeResidualUnknownGraphConstraint(error.constraint);
-  if (
-    error instanceof UnknownRegistryError &&
-    error.reason === "revision-conflict"
-  )
-    return error.facts.currentRevision === undefined
-      ? "The unknown's stored revision does not match expected_revision."
-      : `The unknown's stored revision is ${String(error.facts.currentRevision)}, which does not match expected_revision.`;
-  if (error instanceof UnknownRegistryError)
-    return "Evidence state changed before the update completed. Refresh the current state and try again.";
+  if (error instanceof UnknownRegistryError) {
+    if (error.reason === "already-exists")
+      return alreadyExistsUnknownMessage(error.facts);
+    if (error.reason === "not-found")
+      return "The requested residual unknown does not exist in this session. Check the unknown_id and try again.";
+    if (error.constraint !== undefined)
+      return describeResidualUnknownGraphConstraint(error.constraint);
+    if (error.reason === "revision-conflict")
+      return error.facts.currentRevision === undefined
+        ? "The unknown's stored revision does not match expected_revision."
+        : `The unknown's stored revision is ${String(error.facts.currentRevision)}, which does not match expected_revision.`;
+    if (error.reason === "invalid-transition")
+      return "REA derived a residual unknown from this workflow's result that does not satisfy the unknown record schema, so it was not recorded.";
+    return "The unknown revision conflicts with the session's stored unknown history, so the Evidence ledger did not apply the change.";
+  }
   if (error instanceof ConfigurationError)
     return error.settings.length === 0
       ? "REA configuration is invalid. Run `rea doctor` and fix the reported setting."
@@ -741,6 +744,11 @@ const mergeRelatedList = (
 const presentedRelatedInputs = (
   error: AnalysisError,
 ): AnalysisRelatedInputs | undefined => {
+  if (
+    error instanceof EvidenceFileError &&
+    error.fileFailure.reason === "hardlink-publication-refused"
+  )
+    return error.fileFailure.recovery.related;
   if (error instanceof BinaryTargetError) {
     if (error.constraint === "directory_requires_file")
       return {
@@ -822,11 +830,16 @@ const evidenceFileMessage = ({
   reason,
   published,
   systemCode,
+  fileFailure,
 }: EvidenceFileError): string => {
   if (published !== undefined)
     return "The output file was published, but staging cleanup remains incomplete.";
   if (reason === "path-limit")
     return "Filesystem path-length constraints prevented reading or atomic publication at the selected path. Choose a shorter local path.";
+  if (fileFailure.reason === "hardlink-publication-refused") {
+    const observed = systemCode === undefined ? "" : ` (${systemCode})`;
+    return `Atomic publication was refused during hard-link creation${observed}. ${fileFailure.recovery.remediationAction}`;
+  }
   if (reason === "storage-limit")
     return systemCode === "EFBIG"
       ? "The host file-size limit prevented Evidence publication. Increase the inherited file-size allowance and retry."
@@ -843,6 +856,8 @@ const evidenceFileMessage = ({
     return "Evidence path does not point to a regular file. Choose a file and try again.";
   if (reason === "exists")
     return "Evidence file already exists. Choose another path or allow overwrite.";
+  if (reason === "destination-changed")
+    return "The output destination changed while REA prepared the export. REA left the destination as it was.";
   if (reason === "invalid-json")
     return "Evidence file is not valid JSON. Repair or recreate the file and try again.";
   return "Evidence file could not be accessed. Check file permissions and try again.";

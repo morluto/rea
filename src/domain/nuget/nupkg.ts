@@ -95,10 +95,10 @@ export const nugetNupkgEntryRole = (name: string): NugetNupkgEntryRole => {
     lower.endsWith(".rels")
   )
     return "opc";
-  if (lower.endsWith(".nuspec")) return "nuspec";
   const slash = lower.indexOf("/");
-  const head = slash === -1 ? lower : lower.slice(0, slash);
-  return FOLDER_ROLES.get(head) ?? "unknown";
+  // NuGet reads only a root .nuspec as the manifest (PackageHelper.IsManifest).
+  if (slash === -1) return lower.endsWith(".nuspec") ? "nuspec" : "unknown";
+  return FOLDER_ROLES.get(lower.slice(0, slash)) ?? "unknown";
 };
 
 /** Complete bounded inspection of one NuGet .nupkg ZIP. */
@@ -128,7 +128,6 @@ const dependencySchema = z.strictObject({
   version: nullableText,
   include: nullableText,
   exclude: nullableText,
-  development_dependency: z.boolean().nullable(),
 });
 
 const dependencyGroupSchema = z.strictObject({
@@ -156,6 +155,7 @@ export const nugetNupkgSchema = z.strictObject({
       version: nullableText,
       authors: nullableText,
       description: nullableText,
+      development_dependency: z.boolean().nullable(),
     })
     .nullable(),
   license: z

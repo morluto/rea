@@ -2,6 +2,7 @@ import { markPlistDictionary } from "./apple/plistUid.js";
 import type { Node } from "@xmldom/xmldom";
 
 import { readXmlPlistSource } from "./propertyListXmlSource.js";
+import { xmlDirectText } from "./xmlDocument.js";
 
 import { createPlistNumberCollector } from "./apple/plistNumbers.js";
 import { createPlistDuplicateKeyCollector } from "./apple/plistDuplicateKeys.js";
@@ -28,17 +29,6 @@ export const decodeXmlPropertyList = (
   const textNode = (node: Node) => node.nodeType === node.TEXT_NODE;
   const characterNode = (node: Node) =>
     textNode(node) || node.nodeType === node.CDATA_SECTION_NODE;
-  const content = (node: Node, accepts: (child: Node) => boolean) => {
-    let text = "";
-    for (
-      let child = node.firstChild;
-      child !== null;
-      child = child.nextSibling
-    ) {
-      if (accepts(child)) text += child.nodeValue ?? "";
-    }
-    return text;
-  };
   const hasUnsupportedMarkup = (
     node: Node,
     accepts: (child: Node) => boolean,
@@ -51,7 +41,7 @@ export const decodeXmlPropertyList = (
     for (let child = node.firstChild; child !== null; child = child.nextSibling)
       if (child.nodeType === child.ELEMENT_NODE)
         return String(node.firstChild?.nodeValue ?? null);
-    return content(node, characterNode);
+    return xmlDirectText(node);
   };
   const members = function* (node: Node) {
     for (let child = node.firstChild; child !== null; child = child.nextSibling)
@@ -116,7 +106,7 @@ export const decodeXmlPropertyList = (
         return value;
       }
       case "string":
-        return content(node, characterNode);
+        return xmlDirectText(node);
       case "integer":
       case "real":
       case "date":

@@ -1003,7 +1003,12 @@ describe("interactive setup completion", () => {
     host: {
       readonly providers: readonly string[];
       readonly platform: NodeJS.Platform;
-    } = { providers: ["hopper", "ghidra"], platform: "linux" },
+      readonly offerHopper: boolean;
+    } = {
+      providers: ["hopper", "ghidra"],
+      platform: "linux",
+      offerHopper: false,
+    },
   ) =>
     execute(
       process.execPath,
@@ -1025,7 +1030,7 @@ describe("interactive setup completion", () => {
               identity: { skill: { state: "aligned" }, registrations },
             },
           })};`,
-          `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify(host.platform)}) });`,
+          `renderInteractiveSetupResult({ ...result, nextStep: setupNextStep(result.clients, result.doctor, ${JSON.stringify({ platform: host.platform, offerHopper: host.offerHopper })}) });`,
         ].join("\n"),
       ],
       {
@@ -1069,6 +1074,7 @@ describe("interactive setup completion", () => {
       {
         providers: ["jadx"],
         platform: "win32",
+        offerHopper: false,
       },
     );
     expect(windows.stderr).toContain(
@@ -1083,6 +1089,7 @@ describe("interactive setup completion", () => {
       {
         providers: [],
         platform: "darwin",
+        offerHopper: true,
       },
     );
     expect(mac.stderr).toContain(
@@ -1096,6 +1103,7 @@ describe("interactive setup completion", () => {
       {
         providers: ["ghidra"],
         platform: "win32",
+        offerHopper: false,
       },
     );
     expect(ready.stderr).not.toContain("rea.tools/get-started");

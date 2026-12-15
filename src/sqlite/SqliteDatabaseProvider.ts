@@ -1,3 +1,4 @@
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import {
@@ -108,7 +109,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     PendingSnapshotCleanup
   >();
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   #retryPromise: Promise<Result<null, AnalysisError>> | undefined;
   constructor(
     readonly environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -166,8 +167,8 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
   /** Await inspections and retry retained descriptors, workers, and snapshot roots. */
   close(): Promise<void> {
     this.#closed = true;
-    this.#closePromise ??= Promise.allSettled(this.#active)
-      .then(async () => {
+    return this.#closeAttempt.run(() =>
+      Promise.allSettled(this.#active).then(async () => {
         let descriptorFailure: AnalysisError | undefined;
         try {
           await this.#artifactResources.close();
@@ -190,12 +191,8 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         }
         if (descriptorFailure !== undefined) throw descriptorFailure;
         if (!cleaned.ok) throw cleaned.error;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+      }),
+    );
   }
 
   #retryCleanup(): Promise<Result<null, AnalysisError>> {

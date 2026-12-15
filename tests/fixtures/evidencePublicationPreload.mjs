@@ -75,6 +75,25 @@ const deliverAndObserve = async () => {
   await observed;
 };
 
+const publish = fs.link;
+fs.link = async (...arguments_) => {
+  if (input.hardlink_failure !== undefined && owned(arguments_[0])) {
+    assert.ok(
+      ["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(
+        input.hardlink_failure,
+      ),
+    );
+    writeFileSync(
+      input.marker,
+      JSON.stringify({ hardlink_failure: input.hardlink_failure }),
+    );
+    throw Object.assign(new Error("injected hard-link refusal"), {
+      code: input.hardlink_failure,
+    });
+  }
+  return publish(...arguments_);
+};
+
 const remove = fs.rmdir;
 fs.rmdir = async (...arguments_) => {
   if (cleanupFailures > 0 && owned(arguments_[0])) {

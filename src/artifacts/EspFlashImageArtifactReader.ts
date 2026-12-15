@@ -34,6 +34,7 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 
 const LABEL = "ESP flash image";
 
@@ -65,15 +66,9 @@ export class EspFlashImageArtifactReader extends PositionalArtifactReader<EspFla
     admitted?: EspFlashAdmission | StableRegularFileDescriptor,
     selection: EspFlashSelection = {},
   ) {
-    const admission =
-      admitted !== undefined && "kind" in admitted ? admitted : undefined;
-    super(
-      path,
-      LABEL,
-      admission?.source ??
-        (admitted as StableRegularFileDescriptor | undefined),
-    );
-    this.#located = admission?.location;
+    const { source, format } = splitArtifactReaderAdmission(admitted);
+    super(path, LABEL, source);
+    this.#located = format?.location;
     this.#selection = selection;
   }
 

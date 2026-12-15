@@ -6,12 +6,12 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { SchemaAnnotations } from "../domain/schemaAnnotations.js";
 import { isRecord as isObject } from "../kernel/isRecord.js";
+import { setJsonProperty } from "../kernel/setJsonProperty.js";
 import {
   schemaArrays,
   schemaChildren,
   schemaMaps,
   schemaPointerSteps,
-  setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
 
 /**
@@ -230,7 +230,7 @@ const omitNestedDefaults = (
   for (const [key, value] of Object.entries(schema)) {
     const childPath = trackPaths ? [...path, key] : path;
     if (trackPaths && kept.has(JSON.stringify(childPath))) {
-      setOwnSchemaProperty(output, key, value);
+      setJsonProperty(output, key, value);
       continue;
     }
     if (key === "default") continue;
@@ -238,7 +238,7 @@ const omitNestedDefaults = (
     if (schemaMaps.has(key) && isObject(value)) {
       const mapped: Record<string, unknown> = {};
       for (const [name, child] of Object.entries(value)) {
-        setOwnSchemaProperty(
+        setJsonProperty(
           mapped,
           name,
           omitNestedDefaults(
@@ -255,7 +255,7 @@ const omitNestedDefaults = (
     ) {
       projected = omitNestedDefaults(value, kept, childPath);
     }
-    setOwnSchemaProperty(output, key, projected);
+    setJsonProperty(output, key, projected);
   }
   return output;
 };

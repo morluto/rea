@@ -1,5 +1,4 @@
-import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
-import type { JsonValue } from "../jsonValue.js";
+import { fallbackEnvelopeTooLarge } from "./analysisViewPageBudget.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
@@ -26,7 +25,6 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  ANALYSIS_VIEW_PAGE_BYTES,
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -302,12 +300,7 @@ export const projectGoBinaryView = (
             pageEnvelope,
             `Go ${collection}`,
           );
-    // Empty and single-row fallback pages still need room for their metadata.
-    if (
-      items.length <= 1 &&
-      viewPageBytesWithDigest({ ...pageEnvelope, coverage } as JsonValue) >
-        ANALYSIS_VIEW_PAGE_BYTES
-    )
+    if (fallbackEnvelopeTooLarge(items.length, pageEnvelope, coverage))
       return analysisViewPageTooLarge(
         parent.evidenceId,
         "The Go view exceeds the page byte allowance before adding any rows.",

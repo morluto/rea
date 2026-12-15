@@ -1,3 +1,4 @@
+import { parentPath } from "../inventoryParentPath.js";
 import type { DownloadInstall } from "./appDownloadInstall.js";
 import {
   desktopViewPolicy,
@@ -193,12 +194,11 @@ export const ownedPaths = (
   const folders = new Set<string>();
   const owner = (file: string, folder: string) =>
     SHARED_FOLDERS.has(folder) ? file : folder;
-  const folderOf = (file: string) => file.split("/").slice(0, -1).join("/");
   for (const file of stateFiles)
     folders.add(
-      owner(file, stateDirectoryOf(file, stateDirectories) ?? folderOf(file)),
+      owner(file, stateDirectoryOf(file, stateDirectories) ?? parentPath(file)),
     );
-  for (const file of documents) folders.add(owner(file, folderOf(file)));
+  for (const file of documents) folders.add(owner(file, parentPath(file)));
   const sorted = [...folders].filter((folder) => folder.length > 0).sort();
   return sorted.filter(
     (folder) =>
@@ -533,10 +533,7 @@ export const exportedStateFiles = (
   const selected = homePaths(roleFacts(capture).selectedRoots);
   const isLeftOut = leftOutFiles(files, stateDirectories, selected);
   // A lock directly in the home or a shared folder must not own that path, as Poedit's `~/poedit.lock` would. One inside the app's own folder still marks the folder, so settings beside the lock stay seeded.
-  const marksFolder = (home: string) => {
-    const folder = home.split("/").slice(0, -1).join("/");
-    return !SHARED_FOLDERS.has(folder);
-  };
+  const marksFolder = (home: string) => !SHARED_FOLDERS.has(parentPath(home));
   const paths = ownedPaths(
     withRole("application_state").filter(
       (home) => !isLeftOut(home) || marksFolder(home),
@@ -835,26 +832,20 @@ const scrubNotes = ({
   recovered = [],
 }: SeedScrubReport): string =>
   [
-    ...(scrubbed.length === 0
-      ? []
-      : [`\n  Rewritten: ${markdownPathList(scrubbed)}.`]),
-    ...(recompressed.length === 0
-      ? []
-      : [
-          `\n  ${String(recompressed.length)} gzip file(s) were compressed again only to clear their headers, their content unchanged.`,
-        ]),
-    ...(recovered.length === 0
-      ? []
-      : [
-          `\n- LibreOffice's list of the documents it had open, which would start it into document recovery instead of
+    scrubbed.length === 0
+      ? ""
+      : `\n  Rewritten: ${markdownPathList(scrubbed)}.`,
+    recompressed.length === 0
+      ? ""
+      : `\n  ${String(recompressed.length)} gzip file(s) were compressed again only to clear their headers, their content unchanged.`,
+    recovered.length === 0
+      ? ""
+      : `\n- LibreOffice's list of the documents it had open, which would start it into document recovery instead of
   its window, is left out of ${markdownPathList(recovered)}.`,
-        ]),
-    ...(unscrubbed.length === 0
-      ? []
-      : [
-          `\n- Still holding the capture host's name, user@host or home, in their name or in content REA does not rewrite:
+    unscrubbed.length === 0
+      ? ""
+      : `\n- Still holding the capture host's name, user@host or home, in their name or in content REA does not rewrite:
   ${markdownPathList(unscrubbed)}. Read them before sharing the bundle.`,
-        ]),
   ].join("");
 
 /** The bundle README: what was exported, how to run it, and what to keep in mind; a task's section follows. */

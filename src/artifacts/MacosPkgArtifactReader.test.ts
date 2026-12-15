@@ -73,7 +73,6 @@ import {
 } from "./macosPkg/MacosPkg.fixture.js";
 import {
   CPIO_ODC_HEADER_BYTES,
-  parseCpioOdc,
   parseCpioOdcPrefix,
 } from "./macosPkg/CpioOdc.js";
 
@@ -126,10 +125,9 @@ it("round-trips odc cpio members including a symlink", () => {
     { name: "hello.txt", mode: 0o100644, data: Buffer.from("hi") },
     { name: "link", mode: 0o120777, data: Buffer.from("hello.txt") },
   ]);
-  const parsed = parseCpioOdc(archive);
-  expect(parsed.ok).toBe(true);
-  if (!parsed.ok) return;
-  expect(parsed.value).toMatchObject([
+  const parsed = parseCpioOdcPrefix(archive);
+  expect(parsed.failure).toBeNull();
+  expect(parsed.members).toMatchObject([
     {
       name: "hello.txt",
       kind: "file",
@@ -164,37 +162,38 @@ it("resolves single-body cpio hard-link aliases and retires completed groups", (
     "",
   ]);
 
-  const disagreeing = parseCpioOdc(
+  const disagreeing = parseCpioOdcPrefix(
     buildCpioOdc([
       { ...linked, links: 3, name: "first.txt", data: Buffer.from("first") },
       { ...linked, links: 3, name: "second.txt", data: Buffer.from("second") },
       { ...linked, links: 3, name: "unresolved.txt" },
     ]),
   );
-  if (!disagreeing.ok) throw disagreeing.error;
+  expect(disagreeing.failure).toBeNull();
   expect(
-    disagreeing.value.map((member) => member.contents?.toString()),
+    disagreeing.members.map((member) => member.contents?.toString()),
   ).toEqual(["first", "second", undefined]);
 });
+
+const cpioMemberContents = (members: Parameters<typeof buildCpioOdc>[0]) => {
+  const parsed = parseCpioOdcPrefix(buildCpioOdc(members));
+  expect(parsed.failure).toBeNull();
+  return new Map(
+    parsed.members.map((member) => [member.name, member.contents]),
+  );
+};
 
 it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
   const metadata = appleDoubleResourceFork();
-  const contentsOf = (members: Parameters<typeof buildCpioOdc>[0]) => {
-    const parsed = parseCpioOdc(buildCpioOdc(members));
-    if (!parsed.ok) throw parsed.error;
-    return new Map(
-      parsed.value.map((member) => [member.name, member.contents]),
-    );
-  };
 
-  const combined = contentsOf(appleDoubleHardLinkMembers(metadata));
+  const combined = cpioMemberContents(appleDoubleHardLinkMembers(metadata));
   expect(combined.get("._ordinary")?.toString()).toBe("A");
   expect(combined.get("./base")?.toString()).toBe("C");
   expect(combined.get("._alias")?.length).toBe(0);
   expect(combined.get("._base")?.equals(metadata)).toBe(true);
 
-  const aliasFirst = contentsOf([
+  const aliasFirst = cpioMemberContents([
     { ...linked, name: "alias", data: Buffer.from("C") },
     { ...linked, name: "._alias" },
     { ...linked, name: "._base", data: metadata },
@@ -203,7 +202,7 @@ it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", ()
   expect(aliasFirst.get("base")?.toString()).toBe("C");
   expect(aliasFirst.get("._alias")?.length).toBe(0);
 
-  const empty = contentsOf([
+  const empty = cpioMemberContents([
     { ...linked, name: "empty.txt" },
     { ...linked, name: "._empty.txt", data: metadata },
     { ...linked, name: "empty-alias.txt" },
@@ -273,20 +272,14 @@ it("resolves a large hard-link group with many trailing AppleDouble sidecars", (
 it("consumes a trailing AppleDouble sidecar so the next hard-link group resolves", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
   const metadata = appleDoubleResourceFork();
-  const parsed = parseCpioOdc(
-    buildCpioOdc([
-      { ...linked, name: "a1", data: Buffer.from("A") },
-      { ...linked, name: "a2" },
-      { ...linked, name: "._a1", data: metadata },
-      { ...linked, name: "b1", data: Buffer.from("B") },
-      { ...linked, name: "b2" },
-      { ...linked, name: "c1", data: Buffer.from("C") },
-    ]),
-  );
-  if (!parsed.ok) throw parsed.error;
-  const contents = new Map(
-    parsed.value.map((member) => [member.name, member.contents]),
-  );
+  const contents = cpioMemberContents([
+    { ...linked, name: "a1", data: Buffer.from("A") },
+    { ...linked, name: "a2" },
+    { ...linked, name: "._a1", data: metadata },
+    { ...linked, name: "b1", data: Buffer.from("B") },
+    { ...linked, name: "b2" },
+    { ...linked, name: "c1", data: Buffer.from("C") },
+  ]);
   expect(contents.get("a2")?.toString()).toBe("A");
   expect(contents.get("b2")?.toString()).toBe("B");
   expect(contents.get("._a1")?.equals(metadata)).toBe(true);
@@ -296,19 +289,13 @@ it("consumes a trailing AppleDouble sidecar so the next hard-link group resolves
 it("preserves a completed group before an ambiguous empty ._ file on a reused inode", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
   const metadata = appleDoubleResourceFork();
-  const parsed = parseCpioOdc(
-    buildCpioOdc([
-      { ...linked, name: "a1", data: Buffer.from("A") },
-      { ...linked, name: "a2" },
-      { ...linked, name: "._a1", data: metadata },
-      { ...linked, name: "._a2" },
-      { ...linked, name: "b1", data: Buffer.from("B") },
-    ]),
-  );
-  if (!parsed.ok) throw parsed.error;
-  const contents = new Map(
-    parsed.value.map((member) => [member.name, member.contents]),
-  );
+  const contents = cpioMemberContents([
+    { ...linked, name: "a1", data: Buffer.from("A") },
+    { ...linked, name: "a2" },
+    { ...linked, name: "._a1", data: metadata },
+    { ...linked, name: "._a2" },
+    { ...linked, name: "b1", data: Buffer.from("B") },
+  ]);
   expect(contents.get("a2")?.toString()).toBe("A");
   expect(contents.get("._a1")?.equals(metadata)).toBe(true);
   // This empty name could also be a sidecar of a2, leaving b1 alone.
@@ -748,11 +735,8 @@ it("keeps members read before a damaged cpio tail next to the refusal", async ()
 it("rejects a cpio trailer that declares a member body", () => {
   const archive = buildCpioOdc([]);
   archive.write("00000000001", 65, "ascii");
-  expect(parseCpioOdc(archive)).toMatchObject({
-    ok: false,
-    error: {
-      message: expect.stringContaining("trailer declares a non-zero size"),
-    },
+  expect(parseCpioOdcPrefix(archive).failure).toMatchObject({
+    message: expect.stringContaining("trailer declares a non-zero size"),
   });
 });
 
@@ -1499,6 +1483,240 @@ it("keeps directory and link-only symlink TOC records without heap bodies", asyn
   }
 });
 
+const xarTocRecord = (
+  id: number,
+  name: string,
+  type: string,
+  data?: { offset: number; length: number; size: number },
+  extra = "",
+  typeLink?: string,
+): string =>
+  `<file id="${String(id)}"><name>${name}</name><type${
+    typeLink === undefined ? "" : ` link="${typeLink}"`
+  }>${type}</type>${extra}${
+    data === undefined
+      ? ""
+      : `<data><offset>${String(data.offset)}</offset><size>${String(data.size)}</size><length>${String(data.length)}</length><encoding style="application/octet-stream"/></data>`
+  }</file>`;
+
+it("reports a directory record's heap extent as unexposed instead of complete", async () => {
+  const limitation =
+    "XAR directory record HiddenDir declares heap data at heap offset 20 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "HiddenDir", "directory", {
+        offset: 20,
+        length: 4,
+        size: 4,
+      }) + xarTocRecord(2, "a.txt", "file", { offset: 24, length: 4, size: 4 }),
+      Buffer.from("hideaaaa"),
+    ),
+  );
+  try {
+    const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+    expect(byPath.get("HiddenDir")).toMatchObject({
+      kind: "directory",
+      declaredSize: null,
+      compressedSize: 4,
+      limitations: [limitation],
+      formatMetadata: expect.objectContaining({
+        data_offset: 20,
+        archived_length: 4,
+        extracted_size: 4,
+      }),
+    });
+    await expect(reader.open(byPath.get("HiddenDir")!)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+    expect(
+      (await buffer(await reader.open(byPath.get("a.txt")!))).toString(),
+    ).toBe("aaaa");
+    expect(coverage).toEqual([
+      { status: "unknown", limitations: [limitation] },
+    ]);
+  } finally {
+    await reader.close();
+  }
+  const clean = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "HiddenDir", "directory") +
+        xarTocRecord(2, "a.txt", "file", { offset: 20, length: 4, size: 4 }),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(clean.coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(
+      clean.entries.find((entry) => entry.path === "HiddenDir")?.limitations,
+    ).toEqual([]);
+  } finally {
+    await clean.reader.close();
+  }
+});
+
+it("classifies fifo and symlink records with heap data by their declared type", async () => {
+  const fifoLimitation =
+    "XAR fifo record pipe declares heap data at heap offset 20 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const linkLimitation =
+    "XAR symlink record latest declares heap data at heap offset 24 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "pipe", "fifo", { offset: 20, length: 4, size: 4 }) +
+        xarTocRecord(
+          2,
+          "latest",
+          "symlink",
+          { offset: 24, length: 4, size: 4 },
+          '<link type="file">a.txt</link>',
+        ) +
+        xarTocRecord(3, "a.txt", "file", { offset: 28, length: 4, size: 4 }),
+      Buffer.from("fifolinkaaaa"),
+    ),
+  );
+  try {
+    const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+    expect(byPath.get("pipe")).toMatchObject({
+      kind: "metadata",
+      declaredSize: null,
+      limitations: [
+        "XAR fifo record has no file contents and is not materialized.",
+        fifoLimitation,
+      ],
+    });
+    await expect(reader.open(byPath.get("pipe")!)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+    const link = byPath.get("latest");
+    expect(link).toMatchObject({
+      kind: "symlink",
+      declaredSize: "a.txt".length,
+      linkTarget: { text: "a.txt" },
+      limitations: [linkLimitation],
+      formatMetadata: expect.objectContaining({ symlink_target: "a.txt" }),
+    });
+    expect((await buffer(await reader.open(link!))).toString("utf8")).toBe(
+      "a.txt",
+    );
+    expect(coverage).toEqual([
+      { status: "unknown", limitations: [fifoLimitation, linkLimitation] },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("keeps a zero-length heap extent on a directory record complete", async () => {
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "EmptyDir", "directory", {
+        offset: 20,
+        length: 0,
+        size: 0,
+      }) + xarTocRecord(2, "a.txt", "file", { offset: 20, length: 4, size: 4 }),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    expect(entries.find((entry) => entry.path === "EmptyDir")).toMatchObject({
+      kind: "directory",
+      compressedSize: 0,
+      limitations: [],
+    });
+  } finally {
+    await reader.close();
+  }
+  const claimed = await entriesOf(
+    assembleXar(
+      xarTocRecord(1, "EmptyDir", "directory", {
+        offset: 20,
+        length: 0,
+        size: 3,
+      }) + xarTocRecord(2, "a.txt", "file", { offset: 20, length: 4, size: 4 }),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(claimed.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "XAR directory record EmptyDir declares heap data at heap offset 20 (archived length 0, extracted size 3, encoding application/octet-stream) that is not exposed as file contents.",
+        ],
+      },
+    ]);
+  } finally {
+    await claimed.reader.close();
+  }
+});
+
+it("exposes an original hard link's heap body and flags data on a reference", async () => {
+  const limitation =
+    "XAR hardlink record alias declares heap data at heap offset 24 (archived length 4, extracted size 4, encoding application/octet-stream) that is not exposed as file contents.";
+  const { reader, entries, coverage } = await entriesOf(
+    assembleXar(
+      xarTocRecord(
+        1,
+        "original.txt",
+        "hardlink",
+        { offset: 20, length: 4, size: 4 },
+        "",
+        "original",
+      ) +
+        xarTocRecord(
+          2,
+          "alias",
+          "hardlink",
+          { offset: 24, length: 4, size: 4 },
+          "",
+          "1",
+        ),
+      Buffer.from("aaaahide"),
+    ),
+  );
+  try {
+    const byPath = new Map(entries.map((entry) => [entry.path, entry]));
+    expect(byPath.get("original.txt")).toMatchObject({
+      kind: "file",
+      declaredSize: 4,
+      limitations: [],
+    });
+    expect(
+      (await buffer(await reader.open(byPath.get("original.txt")!))).toString(),
+    ).toBe("aaaa");
+    expect(byPath.get("alias")).toMatchObject({
+      kind: "metadata",
+      limitations: [
+        "XAR hardlink record has no file contents and is not materialized.",
+        limitation,
+      ],
+    });
+    expect(coverage).toEqual([
+      { status: "unknown", limitations: [limitation] },
+    ]);
+  } finally {
+    await reader.close();
+  }
+  const clean = await entriesOf(
+    assembleXar(
+      xarTocRecord(
+        1,
+        "original.txt",
+        "hardlink",
+        { offset: 20, length: 4, size: 4 },
+        "",
+        "original",
+      ) + xarTocRecord(2, "alias", "hardlink", undefined, "", "1"),
+      Buffer.from("aaaa"),
+    ),
+  );
+  try {
+    expect(clean.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  } finally {
+    await clean.reader.close();
+  }
+});
+
 const expectPausedMemberCancellation = async (
   stream: Readable,
   controller: AbortController,
@@ -1956,14 +2174,12 @@ it("refuses non-UTF-8 cpio member names strictly without lossy replacement colli
     { name: "", nameBytes: nameFf, mode: 0o100644, data: Buffer.from("1") },
     { name: "", nameBytes: nameFe, mode: 0o100644, data: Buffer.from("2") },
   ]);
-  const direct = parseCpioOdc(rawCpio);
-  expect(direct.ok).toBe(false);
-  if (!direct.ok) {
-    expect(direct.error).toMatchObject({
-      kind: "malformed",
-      failure: { field: "name" },
-    });
-  }
+  const direct = parseCpioOdcPrefix(rawCpio);
+  expect(direct.failure).toMatchObject({
+    kind: "malformed",
+    failure: { field: "name" },
+  });
+  expect(direct.members.map((member) => member.name)).toEqual(["good.txt"]);
 
   const { reader, entries, coverage } = await entriesOf(
     buildXar({

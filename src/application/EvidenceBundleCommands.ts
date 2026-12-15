@@ -4,6 +4,7 @@ import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import {
   EvidenceFileError,
   type PublishedEvidenceFile,
+  type EvidencePublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
@@ -88,6 +89,7 @@ export const exportEvidenceBundleCommand = async (
         overwrite,
         signal,
         "export_evidence_bundle",
+        { operation: "export_evidence_bundle" },
       ),
     {
       providerId: "rea",
@@ -187,6 +189,7 @@ const persistEvidenceBundleCommand = async (
   overwrite: boolean,
   signal?: AbortSignal,
   operation?: string,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<Result<PublishedEvidenceFile, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
   const written = await writeEvidenceBundle(
@@ -196,6 +199,7 @@ const persistEvidenceBundleCommand = async (
     resources,
     signal,
     operation,
+    recovery,
   );
   if (written.ok) return written;
 
@@ -281,22 +285,18 @@ const withBundleReadResources = async <Value extends JsonValue>(
   signal?: AbortSignal,
 ): Promise<Result<Value, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
-  let readFailed = false;
   return finalizeBundleWork(() => read(resources), {
     providerId: "rea",
     operation,
     signal,
-    inspectPrimary: (primary) => {
-      readFailed = !primary.ok;
-    },
-    close: async () => {
+    close: async (primary) => {
       try {
         await resources.close();
       } catch (cause: unknown) {
         // A failed read already owns its retained leases and observes their
         // resolution in place; a retry must not replace that failure. Only
         // a completed read leaves a close failure without another owner.
-        if (!readFailed) throw cause;
+        if (primary.ok) throw cause;
       } finally {
         await dispatchQueuedInterrupts();
       }

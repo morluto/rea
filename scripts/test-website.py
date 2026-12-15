@@ -585,7 +585,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             diagnostics = "\n".join(VERIFY.check_site(site)[3])
             for _, message in cases:
                 with self.subTest(message=message):
-                    self.assertIn(f"{page.relative_to(site)}: {message}", diagnostics)
+                    self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
     def test_repository_fragments_use_rendered_headings_and_html_ids(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -611,6 +611,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
                 ## ![Caf&eacute; *crème*](badge.svg)
 
+                ## Build
+                ## Build
+                ## Build 1
+                ## Build
+
+                ## Test-1
+                ## Test
+                ## Test
+
                 <p id="block-id">A block anchor.</p>
 
                 An <span id="inline-id">inline anchor</span>.
@@ -626,6 +635,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Leading rule](../docs/rule.md#ordinary-heading)
                 [Formatted](../docs/guide.md#read-the-guide-with-rea)
                 [Image alt text](../docs/guide.md#caf%C3%A9-cr%C3%A8me)
+                [Numbered build](../docs/guide.md#build-1-1)
+                [Third build](../docs/guide.md#build-2)
+                [Second test](../docs/guide.md#test-2)
                 [Block ID](../docs/guide.md#block-id)
                 [Inline ID](../docs/guide.md#inline-id)
                 [Metadata title](../docs/guide.md#title-guide)
@@ -633,7 +645,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Fenced ID](../docs/guide.md#example-id)
             """), encoding="utf-8")
 
-            source = page.relative_to(root)
+            source = "website/README.md"
             self.assertEqual(VERIFY.check_repository_links(root), [
                 f"{source}: missing Markdown fragment: ../docs/guide.md#title-guide",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-heading",
@@ -697,6 +709,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             site = Path(directory)
             (site / "guide").mkdir()
             (site / "guide/index.html").write_text("<h1>Guide</h1>")
+            (site / "index.html").write_text("<h1>Home</h1>")
             (site / "asset.css").write_text("body { color: black; }")
             comment = b"\xff\x80\r\n"
             archive = bytes.fromhex("504b0506" + "00" * 16) + len(comment).to_bytes(2, "little") + comment
@@ -719,6 +732,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                         with contextlib.closing(error.exception) as response:
                             self.assertEqual(response.code, 404)
                         if prefix != "/":
+                            with urlopen(base + prefix.rstrip("/") + "?test=1") as response:
+                                self.assertEqual(response.url, base + prefix + "?test=1")
+                                self.assertEqual(response.read(), b"<h1>Home</h1>")
                             with self.assertRaises(HTTPError) as error:
                                 urlopen(base + "/guide/")
                             with contextlib.closing(error.exception) as response:

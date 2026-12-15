@@ -359,6 +359,15 @@ export const walkTar = async (
             headerOffset,
             `Tar end-of-archive marker at offset ${String(headerOffset)} has a non-zero second block.`,
           );
+        } else if (
+          local !== undefined ||
+          longName !== undefined ||
+          longLink !== undefined
+        ) {
+          stopMalformedMember(
+            headerOffset,
+            "per-file extension has no following member",
+          );
         } else {
           stop("end-marker", headerOffset);
         }
