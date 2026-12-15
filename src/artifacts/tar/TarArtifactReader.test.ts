@@ -1446,7 +1446,7 @@ it.each([
         : new PlainTarStream(handle, carrier.length);
     const reason = new Error("caller cancelled");
     try {
-      expect(await stream.read(1)).toEqual(Buffer.from("a"));
+      expect((await stream.read(1)).equals(Buffer.from("a"))).toBe(true);
       await expect(
         stream[operation](1, AbortSignal.abort(reason)),
       ).rejects.toMatchObject({
@@ -1454,7 +1454,7 @@ it.each([
         cause: reason,
       });
       expect(stream.position).toBe(1);
-      expect(await stream.read(1)).toEqual(Buffer.from("b"));
+      expect((await stream.read(1)).equals(Buffer.from("b"))).toBe(true);
     } finally {
       stream.close();
       await handle.close();
