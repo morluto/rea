@@ -137,7 +137,7 @@ it("gates portable tests on the selected results after uploading diagnostics", a
     [false, true],
   ] as const) {
     expect(
-      conditionValue(gate.if, {
+      stepConditionValue(gate.if, {
         success: () => success,
         cancelled: () => cancelled,
         always: () => true,
@@ -222,17 +222,50 @@ async function expectShardResults(
 function conditionValue(
   condition: string | undefined,
   context: Record<string, unknown>,
+  kind: "value" | "step" = "value",
 ) {
   if (!condition) throw new Error("Missing report collection condition");
   const expression = condition.startsWith("${{")
     ? condition.slice(3, -2)
     : condition;
+  // GitHub applies success() to step conditions that have no status function.
+  // Ignore quoted function spellings; environment values use raw expressions.
+  const unquoted = expression.replace(/'(?:''|[^'])*'/gu, "");
+  const guarded =
+    kind === "step" &&
+    !/(?<![\w.])(?:success|failure|cancelled|always)\s*\(/iu.test(unquoted)
+      ? `success() && (${expression})`
+      : expression;
   return runInNewContext(
-    expression.replaceAll("needs.test-source", 'needs["test-source"]'),
+    guarded.replaceAll("needs.test-source", 'needs["test-source"]'),
     context,
     { timeout: 1_000 },
   );
 }
+
+function stepConditionValue(
+  condition: string | undefined,
+  context: Record<string, unknown>,
+) {
+  return conditionValue(condition, { success: () => true, ...context }, "step");
+}
+
+it("applies default success to step conditions without changing environment values", () => {
+  const failed = {
+    success: () => false,
+    cancelled: () => false,
+    failure: () => true,
+    always: () => true,
+  };
+  expect(conditionValue("true", failed)).toBe(true);
+  expect(stepConditionValue("true", failed)).toBe(false);
+  expect(stepConditionValue("${{ true }}", failed)).toBe(false);
+  expect(stepConditionValue("'success()' == 'success()'", failed)).toBe(false);
+  expect(stepConditionValue("!cancelled()", failed)).toBe(true);
+  expect(stepConditionValue("failure()", failed)).toBe(true);
+  expect(stepConditionValue("always()", failed)).toBe(true);
+  expect(stepConditionValue("true", { success: () => true })).toBe(true);
+});
 
 it("collects either fast test group while keeping full reports tied to full shards", async () => {
   const steps = (await workflow()).test.steps;
@@ -284,13 +317,18 @@ it("collects either fast test group while keeping full reports tied to full shar
           expect(hasReports).toBe(code === "true" && available);
           const reportContext = {
             ...context,
+            success: () => hasReports,
             steps: { inputs: { outcome: hasReports ? "success" : "failure" } },
           };
-          expect(conditionValue(download?.if, reportContext)).toBe(
+          expect(stepConditionValue(download?.if, reportContext)).toBe(
             expected.download,
           );
-          expect(conditionValue(fast?.if, reportContext)).toBe(expected.fast);
-          expect(conditionValue(full?.if, reportContext)).toBe(expected.full);
+          expect(stepConditionValue(fast?.if, reportContext)).toBe(
+            expected.fast,
+          );
+          expect(stepConditionValue(full?.if, reportContext)).toBe(
+            expected.full,
+          );
         }
       }
     }
@@ -324,7 +362,8 @@ it("requires portable report validation even when the timing report is missing",
     for (const timingReportExists of [false, true]) {
       for (const canceled of [false, true]) {
         expect(
-          conditionValue(summary?.if, {
+          stepConditionValue(summary?.if, {
+            success: () => outcome === "success",
             steps: { inputs: { outcome } },
             cancelled: () => canceled,
             hashFiles: () => (timingReportExists ? "timing-report" : ""),
@@ -335,31 +374,112 @@ it("requires portable report validation even when the timing report is missing",
   }
 });
 
-it("keeps diagnosis available after merge failure and publishes only complete successful history", async () => {
-  const steps = (await workflow()).test!.steps;
+it("keeps diagnostics available after a failed merge when results exist", async () => {
+  const { steps } = (await workflow()).test;
   const diagnosis = steps.find((step) => step.with?.name === "test-results");
   expect(diagnosis?.with?.overwrite).toBe(true);
-  expect(diagnosis?.if).toContain("!cancelled()");
-  expect(diagnosis?.if).not.toContain("success()");
-  const history = steps.find(
-    (step) => step.name === "Publish successful timing history",
+  for (const [outcome, code, hasResults, expected] of [
+    ["success", "true", true, true],
+    ["failure", "true", true, true],
+    ["cancelled", "true", true, false],
+    ["success", "false", true, false],
+    ["failure", "true", false, false],
+    ["success", "true", false, false],
+  ] as const) {
+    expect(
+      stepConditionValue(diagnosis?.if, {
+        needs: { changes: { outputs: { code } } },
+        success: () => outcome === "success",
+        failure: () => outcome === "failure",
+        cancelled: () => outcome === "cancelled",
+        hashFiles: (path: string) =>
+          hasResults && path === "test-results.json" ? "hash" : "",
+      }),
+      `${outcome}, code=${code}, hasResults=${hasResults}`,
+    ).toBe(expected);
+  }
+});
+
+it("publishes timing history only for complete runs on the default branch", async () => {
+  const { test, build } = await workflow();
+  const uploads = test.steps.filter(
+    (step) =>
+      step.with?.name === "test-timings-${{ needs.changes.outputs.tier }}",
   );
-  expect(history?.if).toContain("success()");
-  expect(history?.if).toContain("env.SHARD_RESULT == 'success'");
-  expect(history?.if).toContain("needs.changes.outputs.tier == 'full'");
-  expect(history?.if).toContain(
-    "needs.changes.outputs.tier == 'fast' && needs.test-source.result == 'success'",
+  expect(uploads).toHaveLength(1);
+  const history = uploads[0]!;
+  expect(history.uses).toMatch(/^actions\/upload-artifact@/u);
+  expect(history.with).toMatchObject({
+    overwrite: true,
+    path: ".cache/ci-test-history/test-results.json",
+    "include-hidden-files": true,
+    "if-no-files-found": "error",
+  });
+  const report = test.steps.findIndex((step) =>
+    step.run?.includes("scripts/ci/test-report.mjs"),
   );
-  expect(history?.if).toContain("github.event_name == 'push'");
-  expect(history?.if).toContain(
-    "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
-  );
-  expect(history?.with?.name).toBe(
-    "test-timings-${{ needs.changes.outputs.tier }}",
-  );
-  expect(history?.with?.overwrite).toBe(true);
-  expect(history?.with?.path).toBe(".cache/ci-test-history/test-results.json");
-  const buildSteps = (await workflow()).build!.steps;
+  expect(report).toBeGreaterThanOrEqual(0);
+  expect(test.steps.indexOf(history)).toBeGreaterThan(report);
+
+  for (const [event_name, default_branch, ref, trusted] of [
+    ["push", "main", "refs/heads/main", true],
+    ["schedule", "stable", "refs/heads/stable", true],
+    ["workflow_dispatch", "stable", "refs/heads/stable", true],
+    ["workflow_dispatch", "stable", "refs/heads/feature", false],
+    ["push", "stable", "refs/heads/main", false],
+    ["push", "stable", "refs/tags/stable", false],
+    // Isolate event restrictions even when the ref matches.
+    ["pull_request", "main", "refs/heads/main", false],
+    ["pull_request_target", "main", "refs/heads/main", false],
+    ["workflow_call", "main", "refs/heads/main", false],
+  ] as const) {
+    const github = {
+      event_name,
+      ref,
+      event: { repository: { default_branch } },
+    };
+    const publishes = (
+      tier: string,
+      {
+        source = tier === "fast" ? "success" : "skipped",
+        shard = "success",
+        code = "true",
+        success = true,
+      } = {},
+    ) =>
+      stepConditionValue(history.if, {
+        github,
+        success: () => success,
+        needs: {
+          changes: { outputs: { tier, code } },
+          "test-source": { result: source },
+        },
+        env: { SHARD_RESULT: shard, ...history.env },
+        format: (pattern: string, value: string) =>
+          pattern.replace("{0}", value),
+      });
+    const scenario = `${event_name} ${ref} (default ${default_branch})`;
+    for (const tier of ["fast", "full"]) {
+      expect(publishes(tier), `${scenario} ${tier}`).toBe(trusted);
+      for (const change of [
+        { success: false },
+        { code: "false" },
+        { shard: "failure" },
+        { shard: "skipped" },
+      ]) {
+        expect(
+          publishes(tier, change),
+          `${scenario} ${tier} ${JSON.stringify(change)}`,
+        ).toBe(false);
+      }
+    }
+    for (const source of ["failure", "skipped"])
+      expect(publishes("fast", { source }), scenario).toBe(false);
+    for (const tier of ["warm", "reused"])
+      expect(publishes(tier), scenario).toBe(false);
+  }
+
+  const buildSteps = build.steps;
   const lookup = buildSteps.find((step) =>
     step.run?.includes("test-history.mjs"),
   );

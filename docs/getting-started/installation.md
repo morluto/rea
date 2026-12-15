@@ -3,7 +3,8 @@
 Run REA, connect your selected agents, and check the tools needed for your task.
 Setup previews configuration changes and asks for approval before applying them.
 New to REA? The [step-by-step guide on rea.tools](https://rea.tools/get-started/)
-walks through setup for your computer and agent; this page is the full reference.
+walks through setup for your computer and agent. Check [host compatibility](../reference/supported-targets.md#host-compatibility)
+for Node.js versions on older Macs, Windows on ARM, WSL2 and provider requirements.
 
 | Task                                  | Section                                                                                                             |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -156,10 +157,12 @@ into the file it updates.
 
 After setup, REA reports which agents can use it and which analysis tools are
 ready, then names the next step: restart the agents it changed, open an agent
-that was already connected, or run setup again to choose an agent. When no tool
-for compiled programs is ready, it adds one line naming the tool to add for
-your operating system (Ghidra on Windows; Hopper or Ghidra elsewhere) and its
-guide section; `--json` carries the same line as `nextStep.addAnalysisTool`.
+that was already connected, or run setup again to choose an agent. If no tool
+for compiled programs is ready, setup suggests Ghidra when the computer
+passes the host check and REA confirms that Ghidra is missing. Setup
+also suggests Hopper where its installer is available.
+The same advice appears in `--json` as `nextStep.addAnalysisTool`.
+An unsupported or unknown host can still finish connecting an agent.
 Failed steps and diagnostics remain in terminal history.
 
 Select exact clients in scripts with repeatable `--client` flags. Each explicit
@@ -2481,6 +2484,10 @@ With Bun, `bunx rea-agents setup` (or `bunx rea-agents@latest setup`) is the
 equivalent acquisition entry point. Managed registrations use the selected Bun
 executable and REA entry script directly. Windows registrations likewise use
 absolute runtime and script paths, without a package-runner command shim.
+
+On macOS 12 through 13.4, choose Node.js 22.x (>=22.23.4).
+[Official Node.js 24 and 26 builds](../reference/supported-targets.md#host-compatibility)
+require macOS 13.5 or newer.
 
 REA supports Node.js 22.x (>=22.23.4), 24.x (>=24.22.1), and 26.12.1+. Node.js 23, 25, earlier 26.x releases, and prereleases are unsupported. It uses the npm already paired with that runtime and never upgrades Node.js, npm, or Homebrew.
 

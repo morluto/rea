@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { createConnection, type Socket } from "node:net";
 import { err, ok, type Result } from "../domain/result.js";
 
@@ -23,7 +24,7 @@ export const connectLocalSocketOnce = (
         const detach = (): void => {
           socket.off("connect", onConnect);
           socket.off("error", onError);
-          signal.removeEventListener("abort", onAbort);
+          listener[Symbol.dispose]();
         };
         const onConnect = (): void => {
           detach();
@@ -41,6 +42,6 @@ export const connectLocalSocketOnce = (
         };
         socket.once("connect", onConnect);
         socket.once("error", onError);
-        signal.addEventListener("abort", onAbort, { once: true });
+        const listener = addAbortListener(signal, onAbort);
         if (signal.aborted) onAbort();
       });

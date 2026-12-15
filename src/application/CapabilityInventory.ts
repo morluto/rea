@@ -91,6 +91,7 @@ export type AvailabilityPolicy = {
   /** Fresh owner observation of the selected required EVM limiter. */
   readonly evmLimiterAvailability?: ProviderAvailability;
   readonly processCaptureEnabled: boolean;
+  readonly processCaptureHostRemediation?: string;
   readonly optionalProviderLoadFailures?: OptionalProviderLoadFailures;
   readonly commandProviderFailures?: CommandProviderLaunchFailures;
   readonly binaryLayoutEnabled?: boolean;
@@ -651,7 +652,9 @@ const workflowAvailabilityFor = (
   if (name === "capture_process_scenario" && !policy.processCaptureEnabled)
     return {
       reason: "unsupported_host",
-      remediation: "Run process capture on a supported Linux or macOS host.",
+      remediation:
+        policy.processCaptureHostRemediation ??
+        "Run process capture on a supported Linux or macOS host.",
     };
   if (kind === "application") return { reason: "available", remediation: null };
   if (kind === "pcap-provider" || kind === "flutter-provider")
