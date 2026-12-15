@@ -172,6 +172,7 @@
 * **android:** advertise portable DEX descriptor patterns ([#15392](https://github.com/morluto/rea/issues/15392)) ([1c00958](https://github.com/morluto/rea/commit/1c00958431c4b3d691e2607890473acabe12cbb3))
 * **android:** declare Android mapping and JNI fixed allowances ([#15183](https://github.com/morluto/rea/issues/15183)) ([31cec30](https://github.com/morluto/rea/commit/31cec30f51fb59b28a1849a67d09ab79b1c40094))
 * **android:** disable JVM perf data for JADX Java launches ([#3772](https://github.com/morluto/rea/issues/3772)) ([ad44193](https://github.com/morluto/rea/commit/ad441936092ed05e3e8e8290e74f96ddccbc6d20))
+* **android:** preserve omitted class search limits in MCP evidence ([#19553](https://github.com/morluto/rea/issues/19553)) ([8e12b34](https://github.com/morluto/rea/commit/8e12b34d05305822c4ccd3efaf132bb7ef0b7631))
 * **android:** request complete reference evidence in the real verifier ([#19547](https://github.com/morluto/rea/issues/19547)) ([efa748c](https://github.com/morluto/rea/commit/efa748c33595470601ba723f5ad71c83b2a0380e))
 * **api-contract:** report structured retained-facts allowance ([#15256](https://github.com/morluto/rea/issues/15256)) ([3f62602](https://github.com/morluto/rea/commit/3f6260249cdba6e665264308e48bc9d5daaeb049))
 * **apk:** skip cancelled signature scans during queue handoff ([#19461](https://github.com/morluto/rea/issues/19461)) ([eaab0df](https://github.com/morluto/rea/commit/eaab0dfe3e9b67adb57d60d47eb79bd9da6695ba))
