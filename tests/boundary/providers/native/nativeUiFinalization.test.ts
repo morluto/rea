@@ -1,12 +1,9 @@
-import { AnalysisCleanupLease } from "../../../../src/artifacts/AnalysisCleanupLease.js";
+import { AnalysisCleanupLease } from "../../../../src/resources/AnalysisCleanupLease.js";
 import { expect, it, vi, onTestFinished } from "vitest";
 import * as runtimes from "../../../../src/native/NativeUiHelperRuntime.js";
 import { observeNativeUi } from "../../../../src/native/NativeUiObservation.js";
-import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
-import {
-  NativeFixtureRunner,
-  nativeMachoTarget,
-} from "../../../fixtures/nativeCommands.js";
+import { NativeUiProvider } from "../../../../src/native/NativeUiProvider.js";
+import { nativeMachoTarget } from "../../../fixtures/nativeCommands.js";
 import { ExecFileOutputCancelledError } from "../../../../src/process/ExecFileOutput.js";
 import { resolvedAnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 
@@ -39,6 +36,7 @@ const controlledRuntime = (
   return {
     cleanupLease,
     signal,
+    deadlineMs: 180_000,
     invoke: vi.fn(async () => ({ ok: true, result: snapshot })),
     close: vi.fn(() => cleanupLease.release()),
     resources: () => (cleanupLease.released ? [] : ["controlled-ui-runtime"]),
@@ -55,7 +53,6 @@ it("preserves the exact native UI admission cancellation reason", async () => {
     signal: controller.signal,
     invoke,
   });
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected cancellation");
   expect(result.error._tag).toBe("AnalysisCancelledError");
   expect(result.error.cause).toBe(reason);
@@ -70,7 +67,6 @@ it("uses the command owner's cancellation fact without guessing from ambient sig
       throw new ExecFileOutputCancelledError(reason);
     },
   });
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected command cancellation");
   expect(result.error._tag).toBe("AnalysisCancelledError");
   expect(result.error.cause).toBe(reason);
@@ -86,7 +82,6 @@ it("preserves malformed helper output when a later abort is already visible", as
       return { ok: true, result: {} };
     },
   });
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected invalid output");
   expect(result.error._tag).toBe("ProviderAdapterError");
   expect(result.error.cause).toMatchObject({ name: "ZodError" });
@@ -101,11 +96,7 @@ it("retains native UI facts and caller reason when cancellation arrives during f
   const factory = vi
     .spyOn(runtimes, "createNativeUiHelperRuntime")
     .mockReturnValue(runtime);
-  const client = new NativeMacOSProvider(
-    {},
-    new NativeFixtureRunner(),
-    "darwin",
-  ).createClient(target);
+  const client = new NativeUiProvider({}, "darwin").createClient(target);
   onTestFinished(async () => {
     factory.mockRestore();
     await client.close();
@@ -113,7 +104,6 @@ it("retains native UI facts and caller reason when cancellation arrives during f
   const result = await client.execute("observe_native_ui", input, {
     signal: controller.signal,
   });
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected finalization cancellation");
   expect(result.error._tag).toBe("AnalysisCancelledError");
   expect(result.error.cause).toBe(reason);
@@ -133,25 +123,19 @@ it("resolves every native UI cleanup error only after its exact runtime releases
   const factory = vi
     .spyOn(runtimes, "createNativeUiHelperRuntime")
     .mockReturnValue(runtime);
-  const client = new NativeMacOSProvider(
-    {},
-    new NativeFixtureRunner(),
-    "darwin",
-  ).createClient(target);
+  const client = new NativeUiProvider({}, "darwin").createClient(target);
   onTestFinished(async () => {
     allowClose = true;
     await client.close();
     factory.mockRestore();
   });
   const observed = await client.execute("observe_native_ui", input);
-  expect(observed.ok).toBe(false);
   if (observed.ok) throw new Error("Expected cleanup failure");
   expect(observed.error.cleanupIncomplete).toBe(true);
   expect(observed.error.partialObservation).toMatchObject({
     initial: snapshot,
   });
   const blocked = await client.execute("observe_native_ui", input);
-  expect(blocked.ok).toBe(false);
   if (blocked.ok) throw new Error("Expected retained admission blocker");
   expect(runtime.invoke).toHaveBeenCalledTimes(1);
   const retry = await client.close();
@@ -217,11 +201,7 @@ it("preserves a physical helper failure and all cleanup facts across a late abor
   const factory = vi
     .spyOn(runtimes, "createNativeUiHelperRuntime")
     .mockReturnValue(runtime);
-  const client = new NativeMacOSProvider(
-    {},
-    new NativeFixtureRunner(),
-    "darwin",
-  ).createClient(target);
+  const client = new NativeUiProvider({}, "darwin").createClient(target);
   onTestFinished(async () => {
     allowClose = true;
     await client.close();
@@ -230,7 +210,6 @@ it("preserves a physical helper failure and all cleanup facts across a late abor
   const result = await client.execute("observe_native_ui", input, {
     signal: controller.signal,
   });
-  expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected helper and cleanup failures");
   expect(result.error.cleanupIncomplete).toBe(true);
   expect(result.error.cleanupPrimary?._tag).toBe("ProviderAdapterError");
@@ -254,18 +233,13 @@ it.each([false, true])(
     const factory = vi
       .spyOn(runtimes, "createNativeUiHelperRuntime")
       .mockReturnValue(runtime);
-    const client = new NativeMacOSProvider(
-      {},
-      new NativeFixtureRunner(),
-      "darwin",
-    ).createClient(target);
+    const client = new NativeUiProvider({}, "darwin").createClient(target);
     onTestFinished(async () => {
       allowClose = true;
       await client.close();
       factory.mockRestore();
     });
     const result = await client.execute("observe_native_ui", input);
-    expect(result.ok).toBe(false);
     if (result.ok) throw new Error("Expected owned deadline timeout");
     const primary = resolvedAnalysisError(
       result.error.cleanupPrimary ?? result.error,
@@ -311,7 +285,6 @@ it.each(["physical", "cancelled"] as const)(
         },
       },
     );
-    expect(result.ok).toBe(false);
     if (result.ok) throw new Error("Expected typed scenario failure");
     expect(result.error._tag).toBe(
       outcome === "cancelled"

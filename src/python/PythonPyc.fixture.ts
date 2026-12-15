@@ -1,14 +1,13 @@
+import { concatBytes as concat } from "../../tests/fixtures/bufferConcat.js";
+import {
+  uint32LE as u32,
+  int32LE as i32,
+} from "../native/BinaryInteger.fixture.js";
 import type { PythonPycCodeLayout } from "../domain/python/pythonPyc.js";
 
 const FLAG_REF = 0x80;
 
 const u8 = (value: number): Buffer => Buffer.from([value]);
-const u32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(4);
-  bytes.writeUInt32LE(value);
-  return bytes;
-};
-const concat = (...parts: Buffer[]): Buffer => Buffer.concat(parts);
 
 /** 16-byte CPython 3.7+ pyc header. Hash-based pycs store an 8-byte source hash. */
 export const pythonPycHeader = (
@@ -38,6 +37,19 @@ export const pythonPycHeader = (
   return header;
 };
 
+export const signedInt64Constants = (): Buffer[] =>
+  [42n, -1n, -(1n << 63n), (1n << 63n) - 1n].map((value) => {
+    const payload = Buffer.alloc(8);
+    payload.writeBigInt64LE(value);
+    return Buffer.concat([Buffer.from([0x49]), payload]);
+  });
+
+export const marshalInt32 = (value: number): Buffer =>
+  concat(u8(0x69), i32(value));
+
+export const marshalUnicode = (bytes: Buffer): Buffer =>
+  concat(u8(0x75), u32(bytes.length), bytes);
+
 const marshalNone = (): Buffer => u8(0x4e);
 const marshalBytes = (value: Buffer, flagged = false): Buffer =>
   concat(u8(0x73 | (flagged ? FLAG_REF : 0)), u32(value.length), value);
@@ -47,7 +59,7 @@ const marshalShortAscii = (value: string, interned = false): Buffer =>
     u8(Buffer.byteLength(value, "utf8")),
     Buffer.from(value, "utf8"),
   );
-const marshalSmallTuple = (items: Buffer[]): Buffer =>
+export const marshalSmallTuple = (items: readonly Buffer[]): Buffer =>
   concat(u8(0x29), u8(items.length), ...items);
 
 export type FixtureCodeFields = {
@@ -136,7 +148,7 @@ export const marshalCode = (
         marshalShortAscii(fields.qualname ?? fields.name ?? "<module>"),
     );
   parts.push(
-    u32(fields.firstlineno ?? 1),
+    i32(fields.firstlineno ?? 1),
     marshalBytes(fields.linetable ?? Buffer.alloc(0)),
   );
   if (layout === "py311")
@@ -146,6 +158,13 @@ export const marshalCode = (
     );
   return concat(...parts);
 };
+
+/** A timestamp-header pyc with independently selected magic and code layout. */
+export const pythonPycWithCode = (
+  magic: number,
+  layout: PythonPycCodeLayout,
+  fields: FixtureCodeFields = {},
+): Buffer => concat(pythonPycHeader(magic), marshalCode(layout, fields));
 
 /** Complete pyc with a module code object and optional nested function. */
 export const pythonPycFixture = (

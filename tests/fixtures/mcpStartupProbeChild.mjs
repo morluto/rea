@@ -1,5 +1,6 @@
-import { createInterface } from "node:readline";
+import { writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { createInterface } from "node:readline";
 
 const mode = process.env.REA_MCP_PROBE_MODE ?? "serve";
 
@@ -14,7 +15,9 @@ const respond = (id, result) => {
       ? {
           error: {
             code: -32601,
-            message: "unrelated fixture method refusal",
+            message:
+              process.env.REA_MCP_PROBE_ERROR_MESSAGE ??
+              "unrelated fixture method refusal",
           },
         }
       : { result };
@@ -32,15 +35,23 @@ input.on("line", (line) => {
     return;
   }
   if (request.id === undefined) return;
-  if (mode === "hang") return;
-  if (mode === "initialize-then-hang" && request.method !== "initialize")
+  if (
+    mode === "hang" ||
+    (mode === "initialize-then-hang" && request.method !== "initialize")
+  ) {
+    const readyPath = process.env.REA_MCP_PROBE_READY_PATH;
+    if (readyPath !== undefined) writeFileSync(readyPath, request.method);
     return;
+  }
   if (mode === "hang-on-call" && request.method === "tools/call") {
     const readyPath = process.env.REA_MCP_PROBE_READY_PATH;
     if (readyPath !== undefined) void writeFile(readyPath, "ready");
     return;
   }
-  if (mode === "refuse-call" && request.method === "tools/call") {
+  if (
+    (mode === "refuse-call" && request.method === "tools/call") ||
+    (mode === "refuse-list" && request.method === "tools/list")
+  ) {
     respond(request.id, undefined);
     return;
   }

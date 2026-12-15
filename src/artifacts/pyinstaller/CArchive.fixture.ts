@@ -1,6 +1,14 @@
 import { deflateSync } from "node:zlib";
+import { pe } from "../../domain/binaryTarget.fixture.js";
+import {
+  marshalInt32 as int32,
+  marshalSmallTuple as smallTuple,
+  pythonPycFixture,
+  pythonPycHeader,
+} from "../../python/PythonPyc.fixture.js";
 
-import { PYINSTALLER_COOKIE_MAGIC } from "./CArchiveLayout.js";
+// PyInstaller CArchiveWriter's on-disk cookie signature, independent of REA's reader.
+export const CARCHIVE_COOKIE_MAGIC = Buffer.from("4d45490c0b0a0b0e", "hex");
 
 /** Final CPython 3.9 bytecode magic, little-endian with the CR LF trailer. */
 export const PYTHON_39_MAGIC = Buffer.from("610d0d0a", "hex");
@@ -28,8 +36,10 @@ export interface CArchiveFixtureMember {
   readonly declaredUncompressedSize?: number;
 }
 
-/** Build a tiny ELF with an appended CArchive, optionally followed by a trailer. */
+/** Build a tiny native carrier with an appended CArchive and optional trailer. */
 export const cArchiveExecutable = (input: {
+  readonly carrier?: "elf" | "pe";
+  readonly peHeaderOffset?: number;
   readonly layout: "2.0" | "2.1";
   readonly pythonVersion: number;
   readonly pythonLibrary?: string;
@@ -70,7 +80,9 @@ export const cArchiveExecutable = (input: {
     tocLength: toc.length,
   });
   return Buffer.concat([
-    ELF_PREFIX,
+    input.carrier === "pe"
+      ? pe(0x8664, input.peHeaderOffset ?? 64)
+      : ELF_PREFIX,
     ...payloads,
     toc,
     cookie,
@@ -78,10 +90,87 @@ export const cArchiveExecutable = (input: {
   ]);
 };
 
+/** Inert code fixtures model the legacy full-pyc and modern marshal-only writers. */
+export const cArchiveBytecodeExecutable = () => {
+  const timestampPyc = pythonPycFixture("py38", {
+    magic: 3439,
+    header: { mtime: 123, sourceSize: 456 },
+  });
+  const hashPyc = pythonPycFixture("py38", {
+    magic: 3439,
+    header: { flags: 3, sourceHash: Buffer.from("0102030405060708", "hex") },
+  });
+  const modern = pythonPycFixture("py38", { magic: 3439, flaggedCode: true });
+  const modules = [
+    {
+      name: "legacy-stored",
+      typeCode: "m",
+      payload: timestampPyc,
+      compress: false,
+      bytes: timestampPyc,
+      derived: false,
+    },
+    {
+      name: "legacy-compressed",
+      typeCode: "m",
+      payload: hashPyc,
+      compress: true,
+      bytes: hashPyc,
+      derived: false,
+    },
+    {
+      name: "legacy-package",
+      typeCode: "M",
+      payload: timestampPyc,
+      compress: true,
+      bytes: timestampPyc,
+      derived: false,
+    },
+    {
+      name: "modern-module",
+      typeCode: "m",
+      payload: modern.subarray(16),
+      compress: true,
+      bytes: modern,
+      derived: true,
+    },
+    {
+      name: "modern-package",
+      typeCode: "M",
+      payload: timestampPyc.subarray(16),
+      compress: false,
+      bytes: Buffer.concat([pythonPycHeader(3439), timestampPyc.subarray(16)]),
+      derived: true,
+    },
+    {
+      name: "script",
+      typeCode: "s",
+      payload: modern.subarray(16),
+      compress: true,
+      bytes: modern,
+      derived: true,
+    },
+  ];
+  return {
+    modules,
+    archive: cArchiveExecutable({
+      layout: "2.1",
+      pythonVersion: 310,
+      members: [
+        ...modules,
+        storedPyzMember({
+          magic: timestampPyc.subarray(0, 4),
+          modules: [],
+        }),
+      ],
+    }),
+  };
+};
+
 /** Cookie whose package range starts before the file. */
 export const cookieRangeOutsideFile = (): Buffer => {
   const cookie = Buffer.alloc(88);
-  PYINSTALLER_COOKIE_MAGIC.copy(cookie, 0);
+  CARCHIVE_COOKIE_MAGIC.copy(cookie, 0);
   cookie.writeUInt32BE(200, 8);
   cookie.writeUInt32BE(80, 12);
   cookie.writeUInt32BE(32, 16);
@@ -106,9 +195,7 @@ export const pyzArchive = (input: {
             deflateSync(module.body),
             module.compressedSuffix ?? Buffer.alloc(0),
           ]);
-    entries.push(
-      marshalPair(module.name, module.typeCode, offset, compressed.length),
-    );
+    entries.push(marshalPair(module, offset, compressed.length));
     if (compressed.length > 0) {
       blobs.push(compressed);
       offset += compressed.length;
@@ -125,11 +212,22 @@ export const pyzArchive = (input: {
   return Buffer.concat([header, ...blobs, toc]);
 };
 
+/** A PYZ archive stored directly in the CArchive without outer compression. */
+export const storedPyzMember = (
+  input: Parameters<typeof pyzArchive>[0],
+): CArchiveFixtureMember => ({
+  name: "PYZ.pyz",
+  typeCode: "z",
+  payload: pyzArchive(input),
+  compress: false,
+});
+
 /** Type 3 normally stores no body; older producers can write a namespace payload. */
 export interface PyzFixtureModule {
+  readonly internedName?: boolean;
   readonly legacyNamespacePayload?: boolean;
   readonly compressedSuffix?: Buffer;
-  readonly name: string;
+  readonly name: string | Buffer;
   readonly typeCode: number;
   readonly body: Buffer;
 }
@@ -164,7 +262,7 @@ const cookieBytes = (input: {
 }): Buffer => {
   const size = input.layout === "2.1" ? 88 : 24;
   const bytes = Buffer.alloc(size);
-  PYINSTALLER_COOKIE_MAGIC.copy(bytes, 0);
+  CARCHIVE_COOKIE_MAGIC.copy(bytes, 0);
   bytes.writeUInt32BE(input.tocOffset + input.tocLength + size, 8);
   bytes.writeUInt32BE(input.tocOffset, 12);
   bytes.writeUInt32BE(input.tocLength, 16);
@@ -181,31 +279,20 @@ const marshalList = (items: readonly Buffer[]): Buffer => {
 };
 
 const marshalPair = (
-  name: string,
-  typeCode: number,
+  module: PyzFixtureModule,
   offset: number,
   length: number,
 ): Buffer =>
   smallTuple([
-    marshalString(name),
-    smallTuple([int32(typeCode), int32(offset), int32(length)]),
+    marshalString(module.name, module.internedName === true),
+    smallTuple([int32(module.typeCode), int32(offset), int32(length)]),
   ]);
 
-const smallTuple = (items: readonly Buffer[]): Buffer =>
-  Buffer.concat([Buffer.from([0x29, items.length]), ...items]);
-
-const marshalString = (text: string): Buffer => {
-  const body = Buffer.from(text, "utf8");
-  if (body.length <= 255 && body.every((byte) => byte < 0x80))
+const marshalString = (text: string | Buffer, interned: boolean): Buffer => {
+  const body = Buffer.isBuffer(text) ? text : Buffer.from(text, "utf8");
+  if (!interned && body.length <= 255 && body.every((byte) => byte < 0x80))
     return Buffer.concat([Buffer.from([0x7a, body.length]), body]);
   const length = Buffer.alloc(4);
   length.writeUInt32LE(body.length);
-  return Buffer.concat([Buffer.from([0x75]), length, body]);
-};
-
-const int32 = (value: number): Buffer => {
-  const bytes = Buffer.alloc(5);
-  bytes[0] = 0x69;
-  bytes.writeInt32LE(value, 1);
-  return bytes;
+  return Buffer.concat([Buffer.from([interned ? 0xf4 : 0x75]), length, body]);
 };

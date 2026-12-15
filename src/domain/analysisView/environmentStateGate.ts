@@ -1,24 +1,29 @@
-import { canonicalJson } from "../comparisonSemantics.js";
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
+import { identifierWords } from "./environmentStateWords.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import {
+  ownMember,
   at,
   collectionPathOf,
   isObject,
   lastSegmentValue,
   listItems,
+  markedDeleted,
   renderStateEntity,
   renderStateList,
-  replaceAt,
   same,
   scalarText,
   type JsonObject,
+  type ListedIds,
   type RecordedViewReason,
+  type ReplayKey,
   type StateEntity,
-  type StateRecordFacts,
+  type StateItemView,
   type StateToolFacts,
   type StateView,
 } from "./environmentStateRules.js";
+import { counterPath } from "./environmentStateCounters.js";
 import {
   evaluateQuery,
   learnQuery,
@@ -29,8 +34,30 @@ import {
   type QueryLine,
 } from "./environmentStateListQuery.js";
 import { singleQueryValues } from "../recordedTransportUrl.js";
-import { startsAtBeginning } from "./environmentStatePaging.js";
+import { ClockSpellings } from "./environmentStateViewSpellings.js";
+import {
+  declaredMembers,
+  mintedEnvelope,
+  mintedFor,
+  type MintedMembers,
+} from "./environmentStateResponseMembers.js";
+import { itemTotals, listFacts } from "./environmentStateListFacts.js";
+import {
+  isPostgrestTablePath,
+  postgrestObservedType,
+  type PostgrestObservedType,
+  parsePostgrestFilter,
+  parsePostgrestOrder,
+} from "./postgrestQuery.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
+
+/** A successful item read first recorded after the initial reads, with the members its object carries. */
+export interface LateLine {
+  readonly record: StateRecordFacts;
+  readonly members: ReadonlySet<string>;
+  /** Whether it asks for some fields (`fields`, `select`, …). */
+  readonly projecting: boolean;
+}
 
 /** A read tool whose recordings locate entities of one type at one pointer. */
 export interface StatePlan {
@@ -42,7 +69,30 @@ export interface StatePlan {
   readonly recordings: readonly StateRecordFacts[];
   /** The latest of them per request line, in timeline order. */
   readonly latest: readonly StateRecordFacts[];
+  /** Reads left to replay: item reads that asked for some fields only, and representation variants. */
+  readonly projected?: readonly number[];
+  /** Item lines first recorded after the initial reads whose identity they show, decided against the lines left once variants are dropped. */
+  readonly late?: readonly LateLine[];
+  /** The members later plain item reads show of the entity they name. */
+  readonly laterFields?: readonly string[];
+  /** The member the tool's reads set `true` on an entity the application soft-deleted. */
+  readonly deletedFlag?: StateItemView["deleted_flag"];
+  /** The query keys that pick calls of the replayed reads out. */
+  readonly projectedKeys?: readonly ReplayKey[];
 }
+
+/** A view's replayed reads and their keys, when it has any. */
+const replayedReads = (
+  plan: StatePlan,
+): Pick<StateItemView, "projected_record_ordinals" | "projected_query_keys"> =>
+  plan.projected === undefined || plan.projected.length === 0
+    ? {}
+    : {
+        projected_record_ordinals: [...plan.projected],
+        ...(plan.projectedKeys === undefined || plan.projectedKeys.length === 0
+          ? {}
+          : { projected_query_keys: [...plan.projectedKeys] }),
+      };
 
 /** What the gate reads from an extraction; `withBody` drops each body's temporary work after `use`. */
 export interface StateGateContext {
@@ -57,8 +107,14 @@ export interface StateGateContext {
     id: string,
   ) => StateEntity | undefined;
   readonly inCollection: (type: string, collection: string) => StateEntity[];
+  /** Every field an initial entity of the type holds, from any view. */
+  readonly heldFields?: (type: string) => ReadonlySet<string>;
   readonly volatileOf: (type: string) => ReadonlySet<string>;
   readonly idField: (type: string) => string;
+  /** Query string for a successful tool recording, used to register PostgREST filters seen on later usable reads. */
+  readonly queryOf?: (ordinal: number) => string | undefined;
+  /** By path, the top-level members each response there mints; views of other paths keep them. */
+  readonly minted: MintedMembers;
 }
 
 /** Ordered key union and always-present keys, grown one object at a time. */
@@ -69,16 +125,19 @@ class FieldUnion {
   #required: Set<string> | undefined;
 
   add(object: JsonObject): void {
-    for (const key of Object.keys(object))
-      if (!this.#seen.has(key)) {
-        this.#seen.add(key);
-        this.fields.push(key);
-      }
+    for (const key of Object.keys(object)) this.note(key);
     const keys = new Set(Object.keys(object));
     this.#required =
       this.#required === undefined
         ? keys
         : new Set([...this.#required].filter((key) => keys.has(key)));
+  }
+
+  /** Add a field some object showed without changing which fields every object carries. */
+  note(key: string): void {
+    if (this.#seen.has(key)) return;
+    this.#seen.add(key);
+    this.fields.push(key);
   }
 
   get required(): string[] {
@@ -106,7 +165,9 @@ const itemMismatch = (
   plan: StatePlan,
   check: {
     readonly view: { readonly tool: string; readonly fields: string[] };
-    readonly envelope: { skeleton?: string };
+    readonly envelope: { skeleton?: string; members?: string[] };
+    readonly spellings: ClockSpellings;
+    readonly minted: ReadonlySet<string>;
   },
   record: StateRecordFacts,
 ): RecordedViewReason | undefined => {
@@ -120,15 +181,18 @@ const itemMismatch = (
     const object = body === undefined ? undefined : at(body, plan.pointer);
     if (entity === undefined || body === undefined || !isObject(object))
       return "fields-differ";
-    const skeleton = canonicalJson(
-      replaceAt(body, plan.pointer, null),
-      "Environment state",
+    const { skeleton, members } = mintedEnvelope(
+      body,
+      plan.pointer,
+      check.minted,
     );
     if (envelope.skeleton === undefined) {
       context.retain(textBytes(skeleton.length));
       envelope.skeleton = skeleton;
+      envelope.members = members;
     }
     if (skeleton !== envelope.skeleton) return "envelope-varies";
+    check.spellings.note(entity.fields, object);
     const shown = renderStateEntity(
       entity,
       view,
@@ -150,11 +214,23 @@ export const checkItemPlan = (
       const object = body === undefined ? undefined : at(body, plan.pointer);
       if (isObject(object)) union.add(object);
     });
+  // A field only later reads show, which no initial entity holds, is the view's too.
+  const held = context.heldFields?.(plan.type);
+  if (held !== undefined)
+    for (const member of plan.laterFields ?? [])
+      if (!held.has(member)) union.note(member);
   context.retain(union.bytes);
   const view = { tool: plan.tool.name, fields: union.fields };
-  const envelope: { skeleton?: string } = {};
+  const envelope: { skeleton?: string; members?: string[] } = {};
+  const spellings = new ClockSpellings(context.retain);
+  const minted = mintedFor(context.minted, plan.latest);
   for (const record of plan.latest) {
-    const reason = itemMismatch(context, plan, { view, envelope }, record);
+    const reason = itemMismatch(
+      context,
+      plan,
+      { view, envelope, spellings, minted },
+      record,
+    );
     if (reason !== undefined) return recorded(plan, reason);
   }
   return {
@@ -165,109 +241,93 @@ export const checkItemPlan = (
     fields: union.fields,
     required_fields: union.required,
     envelope_ordinal: plan.latest[0]!.ordinal,
+    ...(plan.deletedFlag === undefined
+      ? {}
+      : { deleted_flag: plan.deletedFlag }),
+    ...declaredMembers(envelope.members, context.retain),
     checked_record_ordinals: plan.latest.map((record) => record.ordinal),
+    ...replayedReads(plan),
+    ...spellings.view,
   };
 };
 
-/** The latest recordings that list their whole collection in state order, and the counters that equal the item count on each of them, or on every line when none does. */
-const listFacts = (
+/** Supplement a PostgREST table view's query model with column filters/sort observed on later calls of the same tool; write simulation still verifies every later read against live state. */
+const postgrestLaterParameters = (
   context: StateGateContext,
   plan: StatePlan,
-  union: FieldUnion,
-): { readonly whole: ReadonlySet<number>; readonly counters: string[] } => {
-  const field = context.idField(plan.type);
-  const whole = new Set<number>();
-  const counting = new Map<number, string[]>();
-  for (const record of plan.latest)
-    context.withBody(record.ordinal, (body) => {
-      const items =
-        body === undefined ? undefined : listItems(body, plan.pointer);
-      if (body === undefined || items === undefined) return;
-      items.forEach((item) => union.add(item));
-      const parent = plan.pointer === "" || !isObject(body) ? {} : body;
-      const counted = Object.keys(parent).filter(
-        (name) => isItemTotal(name) && countOf(parent[name]) !== undefined,
-      );
-      counting.set(
-        record.ordinal,
-        counted.filter((name) => parent[name] === items.length),
-      );
-      // Only a line that pages at most can hold its whole collection; a total that differs from
-      // the number listed, or a next page, shows it is partial.
-      if (
-        !startsAtBeginning(record.query) ||
-        counted.some((name) => countOf(parent[name]) !== items.length) ||
-        Object.keys(parent).some((name) => continues(name, parent[name]))
+  fields: readonly string[],
+  existing: Readonly<Record<string, ListQuery["parameters"][string]>>,
+): Record<string, ListQuery["parameters"][string]> => {
+  if (!isPostgrestTablePath(plan.type) || context.queryOf === undefined)
+    return {};
+  const fieldSet = new Set(fields);
+  const added: Record<string, ListQuery["parameters"][string]> = {};
+  for (const ordinal of plan.tool.record_ordinals) {
+    if (
+      !context.withBody(
+        ordinal,
+        (body) =>
+          body !== undefined && listItems(body, plan.pointer) !== undefined,
       )
-        return;
-      const ids = items.map((item) => scalarText(item[field]) ?? "");
-      const expected = context
-        .inCollection(plan.type, collectionPathOf(record, false))
-        .map((entity) => entity.id);
-      if (same(ids, expected)) whole.add(record.ordinal);
-    });
-  // Counter presence is per envelope. Keep every observed page counter;
-  // renderStateList updates only one the selected base actually counted.
-  const counters = [...new Set([...counting.values()].flat())].sort(compare);
-  return { whole, counters };
+    )
+      continue;
+    const values = singleQueryValues(context.queryOf(ordinal));
+    if (values === undefined) continue;
+    for (const [name, value] of values) {
+      if (Object.hasOwn(existing, name) || Object.hasOwn(added, name)) continue;
+      if (name === "select" && value === "*") {
+        added[name] = { role: "inert", values: ["*"] };
+      } else if (name === "order" && parsePostgrestOrder(value) !== undefined) {
+        added[name] = { role: "sort", syntax: "postgrest" };
+      } else if (
+        fieldSet.has(name) &&
+        parsePostgrestFilter(value) !== undefined
+      ) {
+        added[name] = { role: "filter", field: name, syntax: "postgrest" };
+      }
+    }
+  }
+  return added;
 };
 
-const nameTokens = (name: string): string[] =>
-  name
-    .split(/[_\-\s]|(?<=[a-z0-9])(?=[A-Z])/u)
-    .map((token) => token.toLowerCase());
-
-const LISTED_NOUNS = new Set(["elements", "entries", "items", "results"]);
-
-/** Item totals, including compact `totalcount`/`itemcount` and `numberOfElements`; page counts and account IDs are excluded. */
-const isItemTotal = (name: string): boolean => {
-  const tokens = nameTokens(name);
-  return (
-    (tokens.some(
-      (token) =>
-        token === "total" ||
-        token === "count" ||
-        token === "totalcount" ||
-        token === "itemcount",
-    ) ||
-      (tokens.includes("number") &&
-        tokens.some((token) => LISTED_NOUNS.has(token)))) &&
-    !tokens.some(
-      (token) => token === "page" || token === "pages" || token === "per",
-    )
+/** Keep initial type evidence with a query, independent of mutable row membership. */
+const retainPostgrestTypes = (
+  context: StateGateContext,
+  plan: StatePlan,
+  parameters: ListQuery["parameters"],
+): ListQuery["parameters"] => {
+  const fields = new Map<string, Set<PostgrestObservedType>>();
+  for (const parameter of Object.values(parameters)) {
+    if (parameter.role === "filter" && parameter.syntax === "postgrest")
+      fields.set(parameter.field, new Set());
+  }
+  if (fields.size === 0) return parameters;
+  const collections = new Set(
+    plan.latest.map((record) => collectionPathOf(record, false)),
+  );
+  for (const collection of collections)
+    for (const entity of context.inCollection(plan.type, collection))
+      for (const [field, types] of fields) {
+        const type = postgrestObservedType(ownMember(entity.fields, field));
+        if (type !== undefined) types.add(type);
+      }
+  return Object.fromEntries(
+    Object.entries(parameters).map(([name, parameter]) => {
+      if (parameter.role !== "filter" || parameter.syntax !== "postgrest")
+        return [name, parameter];
+      const types = [...fields.get(parameter.field)!].sort(compare);
+      context.retain(ENTRY_BYTES * (types.length + 1));
+      return [name, { ...parameter, observed_types: types }];
+    }),
   );
 };
-
-/** A count recorded as a number or as a string of digits. */
-const countOf = (value: JsonValue | undefined): number | undefined =>
-  typeof value === "number"
-    ? value
-    : typeof value === "string" && /^\d+$/u.test(value)
-      ? Number(value)
-      : undefined;
-
-const CONTINUATION_NAMES = new Set([
-  "hasmore",
-  "next",
-  "nextcursor",
-  "nextpage",
-  "nextpagetoken",
-  "nexttoken",
-]);
-
-/** A top-level `has_more`, `next` or next-page token member that says more items follow. */
-const continues = (name: string, value: JsonValue | undefined): boolean =>
-  CONTINUATION_NAMES.has(nameTokens(name).join("")) &&
-  value !== undefined &&
-  value !== null &&
-  value !== false &&
-  value !== "";
 
 /** The query that lines which are not whole follow, with the item totals that count its matches before paging. */
 const listQuery = (
   context: StateGateContext,
   plan: StatePlan,
   whole: ReadonlySet<number>,
+  fields: readonly string[],
 ): ListQuery | undefined => {
   const field = context.idField(plan.type);
   const lines: QueryLine[] = [];
@@ -281,13 +341,17 @@ const listQuery = (
       const items =
         body === undefined ? undefined : listItems(body, plan.pointer);
       if (body === undefined || items === undefined) return;
-      const choices = lineChoices(values, items);
+      const choices = lineChoices(
+        values,
+        items,
+        isPostgrestTablePath(plan.type),
+      );
       context.retain(ENTRY_BYTES * (items.length + choices.length * 4 + 2));
       lines.push({
         ordinal: record.ordinal,
         values,
         choices,
-        listed: items.map((item) => scalarText(item[field]) ?? ""),
+        listed: items.map((item) => scalarText(ownMember(item, field)) ?? ""),
         entities: context.inCollection(
           plan.type,
           collectionPathOf(record, false),
@@ -296,17 +360,30 @@ const listQuery = (
       const parent = plan.pointer === "" || !isObject(body) ? {} : body;
       counts.set(
         record.ordinal,
-        Object.keys(parent).flatMap((name): [string, number][] => {
-          const count = isItemTotal(name)
-            ? queryTotalCount(parent[name])
-            : undefined;
-          return count === undefined ? [] : [[name, count]];
-        }),
+        itemTotals(parent, plan.pointer).flatMap(
+          ([name, value]): [string, number][] => {
+            const count = queryTotalCount(value);
+            return count === undefined ? [] : [[name, count]];
+          },
+        ),
       );
     });
   }
   const learned = learnQuery(lines);
-  if (learned === undefined) return undefined;
+  const postgrestExtras = postgrestLaterParameters(
+    context,
+    plan,
+    fields,
+    learned?.parameters ?? {},
+  );
+  if (learned === undefined) {
+    if (Object.keys(postgrestExtras).length === 0) return undefined;
+    return {
+      parameters: retainPostgrestTypes(context, plan, postgrestExtras),
+      record_ordinals: [],
+      totals: [],
+    };
+  }
   // Totals count every match on each line the query answers; a `number`-of-items member counts the page.
   const totals = new Set<string>();
   const contradicted = new Set<string>();
@@ -321,13 +398,18 @@ const listQuery = (
     // Absence says nothing about another envelope's counter. Only a present
     // count that disagrees invalidates the shared total interpretation.
     for (const [name, count] of counts.get(line.ordinal) ?? []) {
-      if (nameTokens(name).includes("number")) continue;
+      if (identifierWords(counterPath(name).at(-1)!).includes("number"))
+        continue;
       if (count === total) totals.add(name);
       else contradicted.add(name);
     }
   }
   return {
-    ...learned,
+    parameters: retainPostgrestTypes(context, plan, {
+      ...postgrestExtras,
+      ...learned.parameters,
+    }),
+    record_ordinals: learned.record_ordinals,
     totals: [...totals].filter((name) => !contradicted.has(name)).sort(compare),
   };
 };
@@ -336,16 +418,22 @@ const listQuery = (
 const listReproduces = (
   context: StateGateContext,
   plan: StatePlan,
-  view: {
-    readonly tool: string;
-    readonly fields: string[];
-    readonly pointer: string;
-    readonly counters: string[];
-    readonly whole: ReadonlySet<number>;
-    readonly query: ListQuery | undefined;
+  check: {
+    readonly view: {
+      readonly tool: string;
+      readonly fields: string[];
+      readonly pointer: string;
+      readonly counters: string[];
+      readonly listed_ids: ListedIds[];
+      readonly whole: ReadonlySet<number>;
+      readonly query: ListQuery | undefined;
+    };
+    readonly queried: ReadonlySet<number>;
+    readonly spellings?: ClockSpellings;
   },
   record: StateRecordFacts,
 ): boolean => {
+  const { view, queried, spellings } = check;
   const field = context.idField(plan.type);
   const collection = collectionPathOf(record, false);
   return context.withBody(record.ordinal, (body) => {
@@ -353,15 +441,16 @@ const listReproduces = (
       body === undefined ? undefined : listItems(body, plan.pointer);
     if (body === undefined || items === undefined) return false;
     const observed = new Map(
-      items.map((item) => [scalarText(item[field]) ?? "", item]),
+      items.map((item) => [scalarText(ownMember(item, field)) ?? "", item]),
     );
-    const computed = view.query?.record_ordinals.includes(record.ordinal)
-      ? evaluateQuery(
-          view.query.parameters,
-          singleQueryValues(record.query) ?? new Map(),
-          context.inCollection(plan.type, collection),
-        )
-      : undefined;
+    const computed =
+      view.query !== undefined && queried.has(record.ordinal)
+        ? evaluateQuery(
+            view.query.parameters,
+            singleQueryValues(record.query) ?? new Map(),
+            context.inCollection(plan.type, collection),
+          )
+        : undefined;
     const members = view.whole.has(record.ordinal)
       ? context.inCollection(plan.type, collection)
       : (computed?.page ??
@@ -369,18 +458,22 @@ const listReproduces = (
           const entity = context.entity(
             plan.type,
             collection,
-            scalarText(item[field]) ?? "",
+            scalarText(ownMember(item, field)) ?? "",
           );
-          return entity === undefined ? [] : [entity];
+          return entity === undefined || markedDeleted(entity.fields)
+            ? []
+            : [entity];
         }));
-    const rendered = members.map((entity) =>
-      renderStateEntity(
+    const rendered = members.map((entity) => {
+      const item = observed.get(entity.id);
+      if (item !== undefined) spellings?.note(entity.fields, item);
+      return renderStateEntity(
         entity,
         view,
         context.volatileOf(plan.type),
-        observed.get(entity.id),
-      ),
-    );
+        item,
+      );
+    });
     const answer =
       view.query === undefined ||
       (computed === undefined && !view.whole.has(record.ordinal))
@@ -401,32 +494,42 @@ export const checkListPlan = (
   plan: StatePlan,
 ): StateView => {
   const union = new FieldUnion();
-  const { whole, counters } = listFacts(context, plan, union);
+  const { whole, counters, minted, listedIds } = listFacts(
+    context,
+    plan,
+    union,
+  );
   context.retain(union.bytes);
   const base = {
     tool: plan.tool.name,
     fields: union.fields,
     pointer: plan.pointer,
     counters,
+    listed_ids: listedIds,
     whole,
   };
-  let query = listQuery(context, plan, whole);
+  let query = listQuery(context, plan, whole, union.fields);
+  const queried = new Set(query?.record_ordinals);
   // A line the query explains but whose envelope or fields the state does not reproduce keeps its recorded members.
-  if (query !== undefined) {
-    const failing = plan.latest.filter(
-      (record) =>
-        query!.record_ordinals.includes(record.ordinal) &&
-        !listReproduces(context, plan, { ...base, query }, record),
-    );
-    const kept = query.record_ordinals.filter(
-      (ordinal) => !failing.some((record) => record.ordinal === ordinal),
-    );
-    query = kept.length === 0 ? undefined : { ...query, record_ordinals: kept };
+  if (query !== undefined && queried.size > 0) {
+    const check = { view: { ...base, query }, queried };
+    for (const record of plan.latest)
+      if (
+        queried.has(record.ordinal) &&
+        !listReproduces(context, plan, check, record)
+      )
+        queried.delete(record.ordinal);
+    query =
+      queried.size === 0
+        ? undefined
+        : { ...query, record_ordinals: [...queried] };
   }
   const view = { ...base, query };
   const all = plan.latest.every((record) => whole.has(record.ordinal));
+  const spellings = new ClockSpellings(context.retain);
+  const check = { view, queried, spellings };
   if (
-    !plan.latest.every((record) => listReproduces(context, plan, view, record))
+    !plan.latest.every((record) => listReproduces(context, plan, check, record))
   )
     return recorded(plan, "list-differs");
   return {
@@ -445,7 +548,11 @@ export const checkListPlan = (
             .filter((ordinal) => whole.has(ordinal)),
         }),
     counters,
+    ...(listedIds.length === 0 ? {} : { listed_ids: listedIds }),
     ...(query === undefined ? {} : { query }),
+    ...declaredMembers(minted, context.retain),
     checked_record_ordinals: plan.latest.map((record) => record.ordinal),
+    ...replayedReads(plan),
+    ...spellings.view,
   };
 };

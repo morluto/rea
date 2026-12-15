@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { StateRecordChronology } from "../environment/StateRecordChronology.js";
+import { OmittedFields } from "./environmentStateWriteOmitted.js";
+import { checkedLines, servedLine } from "./environmentStateCheckedLines.js";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   timedCaptureEvidence,
@@ -15,29 +18,153 @@ import {
   environmentStateViewOf,
   renamedBook,
   type Book,
+  planOf as gated,
 } from "../../../tests/fixtures/environmentStateWrites.js";
 import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
-import { itemTarget, SimulatedState } from "./environmentStateWriteChecks.js";
+import {
+  checkItemRead,
+  itemTarget,
+  SimulatedState,
+} from "./environmentStateWriteChecks.js";
+import { UnseenEntities } from "./environmentStateWriteAdoption.js";
+import type { StateItemView } from "./environmentStateRules.js";
 import {
   laterObservation,
   type ObservationSearch,
 } from "./environmentStateWriteObserve.js";
 import { updatedFields } from "./environmentStateWriteApply.js";
-import {
-  retainFixed,
-  type EffectContext,
-} from "./environmentStateWriteEffects.js";
-
-/** The plan the gate gives `tool` over a capture of `rows`. */
-const gated = (rows: readonly TimedCaptureRow[], tool: string) => {
-  const { writes } = environmentStateViewOf(timedCaptureEvidence(rows));
-  const plan = writes.find((candidate) => candidate.tool === tool);
-  if (plan === undefined) throw new Error(`The gate planned no ${tool}`);
-  return plan;
-};
 
 const RENAMED = renamedBook(FIRST_BOOK, "Renamed Book", 3);
+
+it.each([
+  ["read", "1", null],
+  ["read", "2", { ordinal: 4, pointer: "" }],
+  ["source", "1", null],
+  ["source", "2", { ordinal: 5, pointer: "" }],
+] as const)(
+  "does not borrow an entity read across an overlapping %s write to book %s",
+  (phase, target, expected) => {
+    const rows: TimedCaptureRow[] = [
+      [
+        "GET",
+        "/api/books",
+        [
+          { id: 1, name: "A" },
+          { id: 2, name: "B" },
+        ],
+        200,
+        undefined,
+        5,
+        0,
+      ],
+      ["GET", "/api/books/1", { id: 1, name: "A" }, 200, undefined, 5, 1],
+      ["GET", "/api/books/2", { id: 2, name: "B" }, 200, undefined, 5, 2],
+      ...(phase === "source"
+        ? [
+            [
+              "POST",
+              `/api/books/${target}/archive`,
+              null,
+              204,
+              {},
+              10_000,
+              3,
+            ] as const,
+          ]
+        : []),
+      [
+        "PATCH",
+        "/api/books/1",
+        null,
+        204,
+        { name: "Z" },
+        5,
+        phase === "source" ? 4 : 3,
+      ],
+      [
+        "GET",
+        "/api/books/1",
+        { id: 1, name: "Z" },
+        200,
+        undefined,
+        phase === "source" ? 5 : 1_500,
+        phase === "source" ? 5 : 4,
+      ],
+      ...(phase === "read"
+        ? [
+            [
+              "POST",
+              `/api/books/${target}/archive`,
+              null,
+              204,
+              {},
+              5,
+              5,
+            ] as const,
+          ]
+        : []),
+      [
+        "GET",
+        "/api/books/1",
+        { id: 1, name: "Z" },
+        200,
+        undefined,
+        5,
+        phase === "source" ? 14 : 6,
+      ],
+    ];
+    const plan = gated(rows, "patch_books_by_id");
+    expect(plan.observation).toEqual(expected);
+    if (target === "1") expect(plan.served).toBe(false);
+  },
+);
+
+/** A book whose constant names organisation 1, created at exchange `seconds`. */
+const tiedToOrgOne = (id: number, name: string, seconds: number): Book => ({
+  ...book(id, name, bookClock(seconds)),
+  org: "/orgs/1",
+});
+
+/**
+ * Two organisations, a create tied to the first by a constant that names it, then the same constant
+ * recorded under the second. `confirmOwn` also reads the created book back from the first.
+ */
+const tiedCreateRows = (confirmOwn: boolean): TimedCaptureRow[] => {
+  const alpha = { ...book(1, "Alpha", "2026-10-01T09:00:00Z"), org: "/orgs/1" };
+  const beta = { ...book(10, "Beta", "2026-10-01T10:00:00Z"), org: "/orgs/2" };
+  const made = tiedToOrgOne(2, "Made", 4);
+  const other = tiedToOrgOne(11, "Other", confirmOwn ? 6 : 5);
+  const rows: TimedCaptureRow[] = [
+    ["GET", "/api/orgs/1/books", [alpha]],
+    ["GET", "/api/orgs/2/books", [beta]],
+    ["GET", "/api/orgs/1/books/1", alpha],
+    ["GET", "/api/orgs/2/books/10", beta],
+    ["POST", "/api/orgs/1/books", made, 201, { name: "Made" }],
+  ];
+  if (confirmOwn) rows.push(["GET", "/api/orgs/1/books/2", made]);
+  rows.push(
+    ["POST", "/api/orgs/2/books", other, 201, { name: "Other" }],
+    ["GET", "/api/orgs/2/books/11", other],
+  );
+  return rows;
+};
+
+/** A book whose constant names organisation `acme1`, created at exchange `seconds`. */
+const tiedToAcme = (id: number, name: string, seconds: number): Book => ({
+  ...book(id, name, bookClock(seconds)),
+  team: "/orgs/uid/acme1",
+});
+
+/** The create plan the gate gives a capture of `rows` when the segment after `uid` is a parameter. */
+const acmeCreate = (rows: readonly TimedCaptureRow[]) => {
+  const { writes } = environmentStateViewOf(timedCaptureEvidence(rows), [
+    "after-uid-literal",
+  ]);
+  const plan = writes.find((candidate) => candidate.effect === "create");
+  if (plan === undefined) throw new Error("The gate planned no create");
+  return plan;
+};
 
 describe("reads compared as the served environment answers them", () => {
   /** Item reads in a `{data, revision}` envelope, a rename, then a read recorded at `revision`. */
@@ -278,14 +405,15 @@ describe("slug rules learned from a later call", () => {
 });
 
 describe("clock rules learned across calls", () => {
+  const oldFirst = "2026-10-01T09:00:00Z";
+  const oldSecond = "2026-10-01T10:00:00Z";
+  const described = (
+    entry: Book,
+    description: string,
+    publishedAt: string,
+  ): Book => ({ ...entry, description, published_at: publishedAt });
+
   it("serves a clock only when every recorded call changed that field", () => {
-    const oldFirst = "2026-10-01T09:00:00Z";
-    const oldSecond = "2026-10-01T10:00:00Z";
-    const described = (
-      entry: Book,
-      description: string,
-      publishedAt: string,
-    ): Book => ({ ...entry, description, published_at: publishedAt });
     const first = described(FIRST_BOOK, "original", oldFirst);
     const second = described(SECOND_BOOK, "other", oldSecond);
     const published = described(
@@ -333,13 +461,6 @@ describe("clock rules learned across calls", () => {
   });
 
   it("leaves a clock unserved when an earlier call kept the field a later call stamped", () => {
-    const oldFirst = "2026-10-01T09:00:00Z";
-    const oldSecond = "2026-10-01T10:00:00Z";
-    const described = (
-      entry: Book,
-      description: string,
-      publishedAt: string,
-    ): Book => ({ ...entry, description, published_at: publishedAt });
     const first = described(FIRST_BOOK, "original", oldFirst);
     const second = described(SECOND_BOOK, "other", oldSecond);
     const edited = described(
@@ -592,16 +713,23 @@ describe("reads the served answer no longer matches", () => {
     });
   });
 
-  it("confirms no create whose entity lacks a field every recording of its item view carried", () => {
+  it("confirms a create that lacks a field every item recording carried only when its own read leaves the field out too", () => {
     const detailed = (entry: Book): Book => ({ ...entry, detail: "x" });
-    const rows: TimedCaptureRow[] = [
+    const rows = (readBack: Book): TimedCaptureRow[] => [
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK]],
       ["GET", "/api/books/1", detailed(FIRST_BOOK)],
       ["GET", "/api/books/2", detailed(SECOND_BOOK)],
       ["POST", "/api/books", THIRD_BOOK, 201, { name: "Third Book" }],
-      ["GET", "/api/books/3", THIRD_BOOK],
+      ["GET", "/api/books/3", readBack],
     ];
-    expect(gated(rows, "post_books")).toMatchObject({ served: false });
+    // The application omits the field for this book, so serving need not invent it.
+    expect(gated(rows(THIRD_BOOK), "post_books")).toMatchObject({
+      served: true,
+    });
+    // The read shows the field the create's own answer left out: the state cannot render it.
+    expect(gated(rows(detailed(THIRD_BOOK)), "post_books")).toMatchObject({
+      served: false,
+    });
   });
 });
 
@@ -874,42 +1002,6 @@ describe("reads as serving answers them", () => {
 });
 
 describe("what a read shows of a write", () => {
-  it("confirms no update by a read that shows none of the fields it changed", () => {
-    const rows: TimedCaptureRow[] = [
-      [
-        "GET",
-        "/api/books",
-        [
-          { id: 1, name: "A" },
-          { id: 2, name: "B" },
-        ],
-      ],
-      ["GET", "/api/books/1", { id: 1, name: "A", description: "x" }],
-      ["GET", "/api/books/2", { id: 2, name: "B", description: "y" }],
-      [
-        "PATCH",
-        "/api/books/1",
-        { id: 1, name: "A", description: "new" },
-        200,
-        { description: "new" },
-      ],
-      // The list passes, but it shows no description.
-      [
-        "GET",
-        "/api/books",
-        [
-          { id: 1, name: "A" },
-          { id: 2, name: "B" },
-        ],
-      ],
-    ];
-    expect(gated(rows, "patch_books_by_id")).toMatchObject({
-      served: false,
-      reason: "unconfirmed",
-      checked_record_ordinals: [],
-    });
-  });
-
   it("lets a read a create was observed through still contradict another write", () => {
     const rows: TimedCaptureRow[] = [
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK]],
@@ -927,95 +1019,123 @@ describe("what a read shows of a write", () => {
     });
   });
 
-  it("confirms no document write a later replacement overwrote", () => {
+  it("confirms a document write whose path encodes a parent the plain read holds", () => {
     const rows: TimedCaptureRow[] = [
-      ["GET", "/api/settings", { theme: "light", lang: "en" }],
+      ["GET", "/api/orgs/uid/acme1/settings", { theme: "light", lang: "en" }],
       [
         "PATCH",
-        "/api/settings",
+        "/api/orgs/uid/%61cme1/settings",
         { theme: "dark", lang: "en" },
         200,
         { theme: "dark" },
       ],
-      [
-        "PUT",
-        "/api/settings",
-        { theme: "blue", lang: "fr" },
-        200,
-        { theme: "blue", lang: "fr" },
-      ],
-      ["GET", "/api/settings", { theme: "blue", lang: "fr" }],
+      ["GET", "/api/orgs/uid/acme1/settings", { theme: "dark", lang: "en" }],
     ];
-    expect(gated(rows, "patch_settings")).toMatchObject({
-      served: false,
-      checked_record_ordinals: [],
-    });
-    expect(gated(rows, "put_settings")).toMatchObject({
+    const { writes } = environmentStateViewOf(timedCaptureEvidence(rows), [
+      "after-uid-literal",
+    ]);
+    expect(writes.find((plan) => plan.effect === "document")).toMatchObject({
       served: true,
-      checked_record_ordinals: [3],
+      checked_record_ordinals: [2],
     });
   });
 });
 
-describe("document writes later writes overwrite", () => {
-  it("confirms no document replacement a later merge overwrote", () => {
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/settings", { theme: "light", lang: "en" }],
-      [
-        "PUT",
-        "/api/settings",
-        { theme: "dark", lang: "fr" },
-        200,
-        { theme: "dark", lang: "fr" },
-      ],
-      [
-        "PATCH",
-        "/api/settings",
-        { theme: "blue", lang: "de" },
-        200,
-        { theme: "blue", lang: "de" },
-      ],
-      ["GET", "/api/settings", { theme: "blue", lang: "de" }],
-    ];
-    expect(gated(rows, "put_settings")).toMatchObject({
-      served: false,
-      checked_record_ordinals: [],
-    });
-    expect(gated(rows, "patch_settings")).toMatchObject({
-      served: true,
-      checked_record_ordinals: [3],
-    });
-  });
+describe("document write confirmation after an overwrite", () => {
+  const path = "/api/settings";
+  const read = (state: JsonValue): TimedCaptureRow => ["GET", path, state];
 
-  it("confirms no document merge a later replacement of its object overwrote", () => {
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/settings", { prefs: { lang: "en" }, theme: "light" }],
-      [
-        "PATCH",
-        "/api/settings",
-        { prefs: { lang: "fr" }, theme: "light" },
-        200,
-        { prefs: { lang: "fr" } },
+  type DocumentWrite = readonly [
+    method: "PATCH" | "PUT",
+    sent: JsonValue,
+    result: JsonValue,
+  ];
+  it.each<{
+    name: string;
+    initial: JsonValue;
+    writes: readonly [DocumentWrite, DocumentWrite];
+    confirmed: readonly string[];
+  }>([
+    {
+      name: "a root replacement erases an earlier root merge",
+      initial: { theme: "light", lang: "en" },
+      writes: [
+        ["PATCH", { theme: "dark" }, { theme: "dark", lang: "en" }],
+        ["PUT", { lang: "fr" }, { lang: "fr" }],
       ],
-      // The replacement holds `lang`, so it replaces all of `prefs`, which the merge wrote.
-      [
-        "PUT",
-        "/api/settings",
-        { prefs: { lang: "de" }, theme: "light" },
-        200,
-        { lang: "de" },
+      confirmed: ["put_settings"],
+    },
+    {
+      name: "a root merge overwrites every field of an earlier replacement",
+      initial: { theme: "light", lang: "en" },
+      writes: [
+        ["PUT", { theme: "dark", lang: "fr" }, { theme: "dark", lang: "fr" }],
+        ["PATCH", { theme: "blue", lang: "de" }, { theme: "blue", lang: "de" }],
       ],
-      ["GET", "/api/settings", { prefs: { lang: "de" }, theme: "light" }],
-    ];
-    expect(gated(rows, "patch_settings")).toMatchObject({
-      served: false,
-      checked_record_ordinals: [],
-    });
-    expect(gated(rows, "put_settings")).toMatchObject({
-      served: true,
-      checked_record_ordinals: [3],
-    });
-  });
+      confirmed: ["patch_settings"],
+    },
+    {
+      name: "a nested replacement overwrites an earlier merge of that nested object",
+      initial: { prefs: { lang: "en" }, theme: "light" },
+      writes: [
+        [
+          "PATCH",
+          { prefs: { lang: "fr" } },
+          { prefs: { lang: "fr" }, theme: "light" },
+        ],
+        ["PUT", { lang: "de" }, { prefs: { lang: "de" }, theme: "light" }],
+      ],
+      confirmed: ["put_settings"],
+    },
+    {
+      name: "a nested replacement preserves an earlier merge of a sibling",
+      initial: { prefsLabel: "basic", prefs: { lang: "en" } },
+      writes: [
+        [
+          "PATCH",
+          { prefsLabel: "advanced" },
+          { prefsLabel: "advanced", prefs: { lang: "en" } },
+        ],
+        [
+          "PUT",
+          { lang: "fr" },
+          { prefsLabel: "advanced", prefs: { lang: "fr" } },
+        ],
+      ],
+      confirmed: ["patch_settings", "put_settings"],
+    },
+  ])(
+    "confirms only surviving writes when $name",
+    ({ initial, writes, confirmed }) => {
+      const capturedWrites = writes.map(
+        ([method, sent, result]): TimedCaptureRow => [
+          method,
+          path,
+          result,
+          200,
+          sent,
+        ],
+      );
+      const { writes: plans } = environmentStateViewOf(
+        timedCaptureEvidence([
+          read(initial),
+          ...capturedWrites,
+          read(writes[1][2]),
+        ]),
+      );
+      expect(plans.map((plan) => plan.tool).sort()).toEqual([
+        "patch_settings",
+        "put_settings",
+      ]);
+      for (const plan of plans) {
+        const survives = confirmed.includes(plan.tool);
+        expect(plan, plan.tool).toMatchObject({
+          served: survives,
+          checked_record_ordinals: survives ? [3] : [],
+        });
+      }
+    },
+  );
 });
 
 describe("reads named as serving names them", () => {
@@ -1163,6 +1283,111 @@ describe("reads named as serving names them", () => {
   });
 });
 
+describe("encoded parent spellings", () => {
+  const type = "/api/orgs/uid/{uid}/books";
+  const collection = "/api/orgs/uid/acme1/books";
+  /** A state holding one book under its parent's plain spelling. */
+  const plainlyHeld = () =>
+    new SimulatedState(
+      [
+        {
+          type,
+          collection,
+          id: "1",
+          fields: { id: 1, name: "Alpha" },
+          view_fields: [],
+          record_ordinals: [],
+        },
+      ],
+      [],
+    );
+
+  it("lists the type's entities only when the path's own collection holds no such id", () => {
+    const state = plainlyHeld();
+    const listed = vi.spyOn(state, "ofType");
+    expect(
+      itemTarget(state, type, { path: "/api/orgs/uid/acme1/books/1" }),
+    ).toEqual({ collection, id: "1" });
+    expect(listed).not.toHaveBeenCalled();
+    expect(
+      itemTarget(state, type, { path: "/api/orgs/uid/%61cme1/books/1" }),
+    ).toEqual({ collection, id: "1" });
+    expect(listed).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers an encoded read from the plain checked line", () => {
+    const tool = {
+      name: "get_orgs_books_by_uid",
+      method: "GET",
+      path_template: "/api/orgs/uid/{uid}/books",
+      record_ordinals: [0],
+    };
+    const record = {
+      ordinal: 0,
+      method: "GET",
+      path: "/api/orgs/uid/acme1/books",
+      query: undefined,
+      status: 200,
+      timing: { start: undefined, end: undefined, endMs: undefined },
+    };
+    const lines = checkedLines({
+      tools: [tool],
+      records: [record],
+      views: new Map([
+        [
+          tool.name,
+          {
+            tool: tool.name,
+            type: "/api/orgs/uid/{uid}/books",
+            shape: "list",
+            pointer: "",
+            fields: ["id"],
+            required_fields: ["id"],
+            checked_record_ordinals: [0],
+            membership: "all",
+            counters: [],
+          },
+        ],
+      ]),
+    });
+    expect(
+      servedLine(lines.get(tool.name), {
+        ...record,
+        ordinal: 1,
+        path: "/api/orgs/uid/%61cme1/books",
+      }),
+    ).toEqual({
+      ordinal: 0,
+      collection: "/api/orgs/uid/acme1/books",
+      named: true,
+    });
+  });
+
+  it("confirms an update whose path encodes a parent the plain reads hold", () => {
+    const alpha = { id: 1, org: "acme1", name: "Alpha" };
+    const renamed = { id: 1, org: "acme1", name: "Renamed" };
+    const rows: TimedCaptureRow[] = [
+      ["GET", "/api/orgs/uid/acme1/books", [alpha]],
+      ["GET", "/api/orgs/uid/acme1/books/1", alpha],
+      [
+        "PATCH",
+        "/api/orgs/uid/%61cme1/books/1",
+        renamed,
+        200,
+        { name: "Renamed" },
+      ],
+      ["GET", "/api/orgs/uid/acme1/books/1", renamed],
+    ];
+    const { writes } = environmentStateViewOf(timedCaptureEvidence(rows), [
+      "after-uid-literal",
+    ]);
+    expect(writes.find((plan) => plan.effect === "update")).toMatchObject({
+      served: true,
+      checked_record_ordinals: [3],
+    });
+  });
+});
+
 describe("writes named as serving names them", () => {
   const orgBook = (
     id: number,
@@ -1306,8 +1531,7 @@ describe("resolved encoded item observations", () => {
       path: "/api/orgs/acme1/books/%61",
       query: undefined,
       status: 204,
-      start: 0,
-      end: 0,
+      timing: { start: undefined, end: undefined, endMs: undefined },
     };
     const target = itemTarget(state, "/api/orgs/{org_id}/books", write);
     const itemView = {
@@ -1320,22 +1544,25 @@ describe("resolved encoded item observations", () => {
       checked_record_ordinals: [1],
       envelope_ordinal: 1,
     };
+    const records = [
+      write,
+      {
+        ordinal: 1,
+        method: "GET",
+        path: "/api/orgs/acme1/books/%61",
+        query: undefined,
+        status: 200,
+        timing: { start: undefined, end: undefined, endMs: undefined },
+      },
+    ];
     const search: ObservationSearch = {
-      records: [
-        write,
-        {
-          ordinal: 1,
-          method: "GET",
-          path: "/api/orgs/acme1/books/%61",
-          query: undefined,
-          status: 200,
-          start: 1,
-          end: 1,
-        },
-      ],
+      records,
+      chronology: new StateRecordChronology(records, "record-order"),
+      overlapsWrite: () => false,
       from: 0,
       viewOf: () => itemView,
       withBody: (_ordinal, use) => use({ id: "%61", name: "After" }),
+      queryOf: () => undefined,
     };
 
     expect(target).toEqual({ collection, id: "%61" });
@@ -1407,18 +1634,6 @@ describe("what a write's own answer pins down", () => {
   });
 });
 
-it("counts the sent values a plan keeps for fixed members against the view's allowance", () => {
-  let retained = 0;
-  const context = {
-    io: { retain: (bytes: number) => (retained += bytes) },
-  } as unknown as EffectContext;
-  retainFixed(context, [{ sent: "x".repeat(10_000) }]);
-  expect(retained).toBeGreaterThan(20_000);
-  retained = 0;
-  retainFixed(context, []);
-  expect(retained).toBe(0);
-});
-
 describe("what a check leaves pending", () => {
   const summary = (books: readonly Book[]): JsonValue =>
     books.map(({ id, name }) => ({ id: id ?? null, name: name ?? null }));
@@ -1428,27 +1643,32 @@ describe("what a check leaves pending", () => {
     description,
   });
 
-  it("keeps an update a passing read showed nothing of for a later read to confirm", () => {
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/books", summary([FIRST_BOOK, SECOND_BOOK])],
-      ["GET", "/api/books/1", described(1, "First Book", "x")],
-      ["GET", "/api/books/2", described(2, "Second Book", "y")],
-      [
-        "PATCH",
-        "/api/books/1",
-        described(1, "First Book", "new"),
-        200,
-        { description: "new" },
-      ],
-      // The list passes but shows no description; the item read does.
-      ["GET", "/api/books", summary([FIRST_BOOK, SECOND_BOOK])],
-      ["GET", "/api/books/1", described(1, "First Book", "new")],
-    ];
-    expect(gated(rows, "patch_books_by_id")).toMatchObject({
-      served: true,
-      checked_record_ordinals: [5],
-    });
-  });
+  it.for([false, true])(
+    "a hidden description stays pending for a later item read (present: %s)",
+    (laterRead) => {
+      const rows: TimedCaptureRow[] = [
+        ["GET", "/api/books", summary([FIRST_BOOK, SECOND_BOOK])],
+        ["GET", "/api/books/1", described(1, "First Book", "x")],
+        ["GET", "/api/books/2", described(2, "Second Book", "y")],
+        [
+          "PATCH",
+          "/api/books/1",
+          described(1, "First Book", "new"),
+          200,
+          { description: "new" },
+        ],
+        // The list passes but shows no description; the item read does.
+        ["GET", "/api/books", summary([FIRST_BOOK, SECOND_BOOK])],
+      ];
+      if (laterRead)
+        rows.push(["GET", "/api/books/1", described(1, "First Book", "new")]);
+      expect(gated(rows, "patch_books_by_id")).toMatchObject({
+        served: laterRead,
+        reason: laterRead ? null : "unconfirmed",
+        checked_record_ordinals: laterRead ? [5] : [],
+      });
+    },
+  );
 
   it("checks only a partial update's fields that remain after a later overwrite", () => {
     const patched = described(1, "Patched", "survives");
@@ -1622,36 +1842,6 @@ describe("what a later call must follow", () => {
     });
   });
 
-  it("keeps a document write a later replacement of another member left in place", () => {
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/settings", { theme: "light", prefs: { lang: "en" } }],
-      [
-        "PATCH",
-        "/api/settings",
-        { theme: "dark", prefs: { lang: "en" } },
-        200,
-        { theme: "dark" },
-      ],
-      // The replacement holds `lang`, so it replaces `prefs` alone.
-      [
-        "PUT",
-        "/api/settings",
-        { theme: "dark", prefs: { lang: "fr" } },
-        200,
-        { lang: "fr" },
-      ],
-      ["GET", "/api/settings", { theme: "dark", prefs: { lang: "fr" } }],
-    ];
-    expect(gated(rows, "patch_settings")).toMatchObject({
-      served: true,
-      checked_record_ordinals: [3],
-    });
-    expect(gated(rows, "put_settings")).toMatchObject({
-      served: true,
-      checked_record_ordinals: [3],
-    });
-  });
-
   it("applies a later document replacement at the plan's pointer, though it shares no member with the document", () => {
     const rows: TimedCaptureRow[] = [
       ["GET", "/api/settings", { theme: "light", lang: "en" }],
@@ -1770,6 +1960,13 @@ describe("what a write's effect keeps", () => {
 });
 
 describe("what an unmodelled write explains", () => {
+  const startExport: TimedCaptureRow = [
+    "POST",
+    "/api/exports",
+    { queued: true },
+    202,
+    { format: "csv" },
+  ];
   it("weighs an unmodelled write against a tool's call on the entity a read checks, not its latest call elsewhere", () => {
     const tagged = (id: number, name: string, tag: string) => ({
       id,
@@ -1780,16 +1977,17 @@ describe("what an unmodelled write explains", () => {
       ["GET", "/api/books", [tagged(1, "A", "x"), tagged(2, "B", "x")]],
       ["GET", "/api/books/1", tagged(1, "A", "x")],
       ["GET", "/api/books/2", tagged(2, "B", "x")],
+      startExport,
       ["PATCH", "/api/books/1", tagged(1, "A2", "x"), 200, { name: "A2" }],
-      ["POST", "/api/exports", { queued: true }, 202, { format: "csv" }],
+      startExport,
       ["PATCH", "/api/books/2", tagged(2, "B2", "x"), 200, { name: "B2" }],
-      // The export came after book 1's rename, so it may explain the changed tag; the rename itself shows.
+      // The second export came after book 1's rename, so it may explain the changed tag; the rename itself shows.
       ["GET", "/api/books/1", tagged(1, "A2", "y")],
     ];
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
       served: true,
       contradicted_by: null,
-      checked_record_ordinals: [6],
+      checked_record_ordinals: [7],
     });
   });
 
@@ -1800,7 +1998,7 @@ describe("what an unmodelled write explains", () => {
       ["GET", "/api/books/1", FIRST_BOOK],
       ["GET", "/api/books/2", SECOND_BOOK],
       ["POST", "/api/books", THIRD_BOOK, 201, { name: "Third Book" }],
-      ["POST", "/api/exports", { queued: true }, 202, { format: "csv" }],
+      startExport,
       ["POST", "/api/books", fourth, 201, { name: "Fourth Book" }],
       ["GET", "/api/books/4", fourth],
       // The export came after the third book was made, so it may explain the third book's other name.
@@ -1816,87 +2014,46 @@ describe("what an unmodelled write explains", () => {
     });
   });
 
-  it("weighs no unmodelled write against a call whose effect a later write overwrote", () => {
-    const named = (id: number, name: string) => ({
-      ...book(id, name, bookClock(0)),
-      id,
-    });
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/books", [named(1, "A"), named(2, "B")]],
-      ["GET", "/api/books/1", named(1, "A")],
-      ["GET", "/api/books/2", named(2, "B")],
-      ["PATCH", "/api/books/1", named(1, "A2"), 200, { name: "A2" }],
-      ["POST", "/api/exports", { queued: true }, 202, { format: "csv" }],
-      // The PUT overwrites the patch's only change on book 1.
-      ["PUT", "/api/books/1", named(1, "A3"), 200, { name: "A3" }],
-      ["PATCH", "/api/books/2", named(2, "B2"), 200, { name: "B2" }],
-      ["GET", "/api/books/2", named(2, "B2")],
-      // The export came before book 2's patch, which the list shows undone.
-      ["GET", "/api/books", [named(1, "A3"), named(2, "B")]],
-    ];
-    expect(gated(rows, "patch_books_by_id")).toMatchObject({
-      served: false,
-      contradicted_by: 8,
-    });
-  });
-
-  it("contradicts by a failed item read the writes no unmodelled write came after, checking only the others' members", () => {
-    const enveloped = (data: Record<string, JsonValue>, revision: string) => ({
-      data,
-      revision,
-    });
-    const full = (name: string, description: string) => ({
-      id: 1,
-      name,
-      description,
-    });
-    const summary = [
-      { id: 1, name: "A" },
-      { id: 2, name: "B" },
-    ];
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/books", summary],
-      ["GET", "/api/books/1", enveloped(full("A", "x"), "r1")],
-      [
-        "GET",
-        "/api/books/2",
-        enveloped({ id: 2, name: "B", description: "y" }, "r1"),
-      ],
-      ["PATCH", "/api/books/1", full("A", "new"), 200, { description: "new" }],
-      ["GET", "/api/books", summary],
-      ["POST", "/api/exports", { queued: true }, 202, { format: "csv" }],
-      // The rename sends the name alone, so the earlier description patch stays pending.
-      ["PUT", "/api/books/1", full("Z", "new"), 200, { name: "Z" }],
-      // The rename shows, but the envelope serving would answer with does not.
-      ["GET", "/api/books/1", enveloped(full("Z", "new"), "r2")],
-    ];
-    expect(gated(rows, "put_books_by_id")).toMatchObject({
-      served: false,
-      contradicted_by: 7,
-    });
-  });
-
-  it("contradicts by a list a write made after an unmodelled one, though the tool's earlier change elsewhere came before it", () => {
-    const named = (id: number, name: string) => ({
-      ...book(id, name, bookClock(0)),
-      id,
-    });
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/books", [named(1, "A"), named(2, "B")]],
-      ["GET", "/api/books/1", named(1, "A")],
-      ["GET", "/api/books/2", named(2, "B")],
-      ["PATCH", "/api/books/1", named(1, "A2"), 200, { name: "A2" }],
-      ["POST", "/api/exports", { queued: true }, 202, { format: "csv" }],
-      ["PATCH", "/api/books/2", named(2, "B2"), 200, { name: "B2" }],
-      ["GET", "/api/books/2", named(2, "B2")],
-      // Only book 2 differs, and its patch came after the export.
-      ["GET", "/api/books", [named(1, "A2"), named(2, "B")]],
-    ];
-    expect(gated(rows, "patch_books_by_id")).toMatchObject({
-      served: false,
-      contradicted_by: 7,
-    });
-  });
+  it.each([
+    ["a later patch of book 2 differs", false, "A2", "B", 7],
+    [
+      "only book 1 differs and its earlier patch survives",
+      false,
+      "Retitled",
+      "B2",
+      null,
+    ],
+    [
+      "only book 1 differs and a PUT erased its earlier patch",
+      true,
+      "Retitled",
+      "B2",
+      8,
+    ],
+  ] as const)(
+    "attributes a captured list after an export when %s",
+    (_, overwritten, first, second, contradictedBy) => {
+      const named = (id: number, name: string) => book(id, name, bookClock(0));
+      const rows: TimedCaptureRow[] = [
+        ["GET", "/api/books", [named(1, "A"), named(2, "B")]],
+        ["GET", "/api/books/1", named(1, "A")],
+        ["GET", "/api/books/2", named(2, "B")],
+        ["PATCH", "/api/books/1", named(1, "A2"), 200, { name: "A2" }],
+      ];
+      if (overwritten)
+        rows.push(["PUT", "/api/books/1", named(1, "A3"), 200, { name: "A3" }]);
+      rows.push(
+        startExport,
+        ["PATCH", "/api/books/2", named(2, "B2"), 200, { name: "B2" }],
+        ["GET", "/api/books/2", named(2, "B2")],
+        ["GET", "/api/books", [named(1, first), named(2, second)]],
+      );
+      expect(gated(rows, "patch_books_by_id")).toMatchObject({
+        served: contradictedBy === null,
+        contradicted_by: contradictedBy,
+      });
+    },
+  );
 
   it("contradicts a write made after an unmodelled one, though an earlier pending write came before it", () => {
     const summary = (name: string) => [
@@ -1914,7 +2071,7 @@ describe("what an unmodelled write explains", () => {
       ["GET", "/api/books/2", { id: 2, name: "B", description: "y" }],
       ["PATCH", "/api/books/1", full("A", "new"), 200, { description: "new" }],
       ["GET", "/api/books", summary("A")],
-      ["POST", "/api/exports", { queued: true }, 202, { format: "csv" }],
+      startExport,
       [
         "PUT",
         "/api/books/1",
@@ -1933,7 +2090,83 @@ describe("what an unmodelled write explains", () => {
   });
 });
 
+it("contradicts by a failed item read the writes no unmodelled write came after, checking only the others' members", () => {
+  const enveloped = (data: Record<string, JsonValue>, revision: string) => ({
+    data,
+    revision,
+  });
+  const full = (name: string, description: string) => ({
+    id: 1,
+    name,
+    description,
+  });
+  const summary = [
+    { id: 1, name: "A" },
+    { id: 2, name: "B" },
+  ];
+  const rows: TimedCaptureRow[] = [
+    ["GET", "/api/books", summary],
+    ["GET", "/api/books/1", enveloped(full("A", "x"), "r1")],
+    [
+      "GET",
+      "/api/books/2",
+      enveloped({ id: 2, name: "B", description: "y" }, "r1"),
+    ],
+    ["PATCH", "/api/books/1", full("A", "new"), 200, { description: "new" }],
+    ["GET", "/api/books", summary],
+    ["POST", "/api/exports", { queued: true }, 202, { format: "csv" }],
+    // The rename sends the name alone, so the earlier description patch stays pending.
+    ["PUT", "/api/books/1", full("Z", "new"), 200, { name: "Z" }],
+    // The rename shows, but the envelope serving would answer with does not.
+    ["GET", "/api/books/1", enveloped(full("Z", "new"), "r2")],
+  ];
+  const { writes } = environmentStateViewOf(timedCaptureEvidence(rows));
+  expect(writes.find(({ tool }) => tool === "put_books_by_id")).toMatchObject({
+    served: false,
+    contradicted_by: 7,
+  });
+  expect(writes.find(({ tool }) => tool === "patch_books_by_id")).toMatchObject(
+    {
+      served: true,
+      checked_record_ordinals: [7],
+      contradicted_by: null,
+    },
+  );
+});
+
 describe("reads and calls on an entity an unmodelled write left unknown", () => {
+  it.each([
+    { duration: 5, target: "1", served: true },
+    { duration: -1, target: "1", served: false },
+    { duration: -1, target: "2", served: true },
+  ])(
+    "requires unmodelled completion before resync and later confirmation: $target duration=$duration",
+    ({ duration, target, served }) => {
+      const rows: TimedCaptureRow[] = [
+        [
+          "GET",
+          "/api/books",
+          [
+            { id: 1, name: "A" },
+            { id: 2, name: "B" },
+          ],
+        ],
+        ["GET", "/api/books/1", { id: 1, name: "A" }],
+        ["GET", "/api/books/2", { id: 2, name: "B" }],
+        ["POST", `/api/books/${target}/archive`, null, 204, {}, duration],
+        // This read may re-establish a baseline only after the related action finished.
+        ["GET", "/api/books/1", { id: 1, name: "A" }],
+        ["PATCH", "/api/books/1", { id: 1, name: "Z" }, 200, { name: "Z" }],
+        ["GET", "/api/books/1", { id: 1, name: "Z" }],
+      ];
+      expect(gated(rows, "patch_books_by_id")).toMatchObject({
+        served,
+        checked_record_ordinals: served ? [6] : [],
+        contradicted_by: null,
+      });
+    },
+  );
+
   const named = (name: string) => ({ id: 1, name });
   const other = { id: 2, name: "B" };
   const ARCHIVE: TimedCaptureRow = [
@@ -1944,23 +2177,54 @@ describe("reads and calls on an entity an unmodelled write left unknown", () => 
     {},
   ];
 
-  it("keeps the entity unknown through a failed read that is no absence, for a later read to check", () => {
-    const rows: TimedCaptureRow[] = [
-      ["GET", "/api/books", [named("A"), other]],
-      ["GET", "/api/books/1", named("A")],
-      ["GET", "/api/books/2", other],
-      ["PATCH", "/api/books/1", named("Z"), 200, { name: "Z" }],
-      ARCHIVE,
-      // The application was briefly unavailable, so this answer shows nothing of the book.
-      ["GET", "/api/books/1", { error: "unavailable" }, 503],
-      ["GET", "/api/books/1", named("Z")],
-    ];
-    expect(gated(rows, "patch_books_by_id")).toMatchObject({
-      served: true,
-      checked_record_ordinals: [6],
-      contradicted_by: null,
-    });
-  });
+  it.each([
+    { label: "scalar", read: '"unavailable"', served: false },
+    { label: "array", read: [], served: false },
+    { label: "object", read: named("A"), served: true },
+  ])(
+    "requires a usable item baseline after an unmodelled write ($label)",
+    ({ read, served }) => {
+      const rows: TimedCaptureRow[] = [
+        ["GET", "/api/books", [named("A"), other]],
+        ["GET", "/api/books/1", named("A")],
+        ["GET", "/api/books/2", other],
+        ARCHIVE,
+        ["GET", "/api/books/1", read],
+        ["PATCH", "/api/books/1", named("Z"), 200, { name: "Z" }],
+        ["GET", "/api/books/1", named("Z")],
+      ];
+      expect(gated(rows, "patch_books_by_id")).toMatchObject({
+        served,
+        checked_record_ordinals: served ? [6] : [],
+      });
+    },
+  );
+
+  it.each([
+    { status: 503, body: { error: "unavailable" } },
+    { status: 200, body: '"unavailable"' },
+    { status: 200, body: "unavailable" },
+    { status: 200, body: [] },
+  ])(
+    "keeps pending effects through an unusable item read ($status, $body)",
+    ({ status, body }) => {
+      const rows: TimedCaptureRow[] = [
+        ["GET", "/api/books", [named("A"), other]],
+        ["GET", "/api/books/1", named("A")],
+        ["GET", "/api/books/2", other],
+        ["PATCH", "/api/books/1", named("Z"), 200, { name: "Z" }],
+        ARCHIVE,
+        // Neither failure nor a successful non-object response shows the book.
+        ["GET", "/api/books/1", body, status],
+        ["GET", "/api/books/1", named("Z")],
+      ];
+      expect(gated(rows, "patch_books_by_id")).toMatchObject({
+        served: true,
+        checked_record_ordinals: [6],
+        contradicted_by: null,
+      });
+    },
+  );
 
   it("confirms no update of a volatile field by a read that shows the entity again, as no other read does", () => {
     const seen = (id: number, count: number) => ({
@@ -2025,6 +2289,129 @@ describe("volatile fields", () => {
       ["GET", "/api/books/1", seen(1, "Z", "t9")],
     ];
     expect(gated(rows, "patch_books_by_id")).toMatchObject({
+      served: false,
+      checked_record_ordinals: [],
+    });
+  });
+});
+
+describe("entities an unmodelled write made", () => {
+  const IMPORT: TimedCaptureRow = [
+    "POST",
+    "/api/imports",
+    { queued: true },
+    202,
+    { source: "csv" },
+  ];
+  const RENAME: TimedCaptureRow = [
+    "PATCH",
+    "/api/books/1",
+    renamedBook(FIRST_BOOK, "Renamed Book", 3),
+    200,
+    { name: "Renamed Book" },
+  ];
+  it.each([
+    ["only a modeled rename", undefined, []],
+    ["an accepted import", 202, [7]],
+    ["a redirected import", 303, [7]],
+    ["an unanswered import", 0, [7]],
+  ] as const)(
+    "checks the new book's deletion after %s",
+    (_, status, confirmed) => {
+      const rows: TimedCaptureRow[] = [...BOOK_INIT_ROWS, RENAME];
+      // The rename ends initial collection discovery before the new book appears.
+      if (status !== undefined)
+        rows.push([
+          "POST",
+          "/api/imports",
+          { queued: true },
+          status,
+          { source: "csv" },
+        ]);
+      rows.push(
+        ["GET", "/api/books/3", THIRD_BOOK],
+        ["DELETE", "/api/books/3", "", 204],
+        ["GET", "/api/books/3", BOOK_NOT_FOUND, 404],
+      );
+      expect(gated(rows, "delete_books_by_id")).toMatchObject({
+        served: confirmed.length > 0,
+        checked_record_ordinals: confirmed,
+      });
+    },
+  );
+
+  it("counts an entity it takes against the view's allowance", () => {
+    let retained = 0;
+    const read = { ...THIRD_BOOK, notes: "x".repeat(10_000) };
+    const unseen = new UnseenEntities([], {
+      state: new SimulatedState([], []),
+      io: {
+        withBody: (_ordinal, use) => use(read),
+        retain: (bytes) => (retained += bytes),
+      },
+      lastCheck: new Map(),
+      idField: () => "id",
+    });
+    unseen.unplanned(0);
+    retained = 0;
+    const view = { shape: "item", type: "/api/books", pointer: "" };
+    const record = {
+      ordinal: 1,
+      method: "GET",
+      path: "/api/books/3",
+      query: undefined,
+      status: 200,
+      timing: { start: undefined, end: undefined, endMs: undefined },
+    };
+    expect(
+      unseen.adopt(view as unknown as StateItemView, { record, index: 1 }),
+    ).toMatchObject({ id: "3", fields: read });
+    expect(retained).toBeGreaterThan(20_000);
+  });
+
+  it("finds no read's target among the held entities until an unplanned write came before the read", () => {
+    const state = new SimulatedState([], []);
+    const targets = vi.spyOn(state, "ofType");
+    const unseen = new UnseenEntities([], {
+      state,
+      io: { withBody: (_ordinal, use) => use(THIRD_BOOK), retain: () => 0 },
+      lastCheck: new Map(),
+      idField: () => "id",
+    });
+    const view = { shape: "item", type: "/api/books", pointer: "" };
+    const read = (index: number) => ({
+      record: {
+        ordinal: index,
+        method: "GET",
+        path: "/api/books/3",
+        query: undefined,
+        status: 200,
+        timing: { start: undefined, end: undefined, endMs: undefined },
+      },
+      index,
+    });
+    const adopt = (index: number) =>
+      unseen.adopt(view as unknown as StateItemView, read(index));
+    expect(adopt(1)).toBeUndefined();
+    // A write after the read cannot have made what it shows either.
+    unseen.unplanned(2);
+    expect(adopt(1)).toBeUndefined();
+    expect(targets).not.toHaveBeenCalled();
+    expect(adopt(3)).toMatchObject({ id: "3" });
+  });
+
+  it("takes back no book a modelled delete removed, so a list showing it again confirms no delete", () => {
+    const rows: TimedCaptureRow[] = [
+      ...BOOK_INIT_ROWS,
+      ["POST", "/api/books", THIRD_BOOK, 201, { name: "Third Book" }],
+      ["GET", "/api/books/3", THIRD_BOOK],
+      ["DELETE", "/api/books/3", "", 204],
+      IMPORT,
+      // The import put the deleted book back; the copy must not take it as one the import made.
+      ["GET", "/api/books/3", THIRD_BOOK],
+      ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK, THIRD_BOOK]],
+    ];
+    expect(gated(rows, "delete_books_by_id")).toMatchObject({
       served: false,
       checked_record_ordinals: [],
     });
@@ -2370,6 +2757,45 @@ describe("what later calls must keep consistent", () => {
     });
   });
 
+  it("does not let a later empty ?page=2 page contradict a create", () => {
+    const alpha = { id: 1, name: "Alpha", org: "1" };
+    const beta = { id: 2, name: "Beta", org: "2" };
+    const rows: TimedCaptureRow[] = [
+      ["GET", "/api/orgs/1/books", [alpha]],
+      ["GET", "/api/orgs/1/books/1", alpha],
+      ["GET", "/api/orgs/2/books?page=2", []],
+      ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
+      ["GET", "/api/orgs/2/books/2", beta],
+      ["GET", "/api/orgs/2/books?page=2", []],
+    ];
+    const { writes } = environmentStateViewOf(timedCaptureEvidence(rows));
+    expect(writes.find((plan) => plan.effect === "create")).toMatchObject({
+      served: true,
+      checked_record_ordinals: [4],
+    });
+  });
+
+  it.each(["offset", "start", "_start"])(
+    "does not let a later empty ?%s=1 page contradict a create",
+    (name) => {
+      const alpha = { id: 1, name: "Alpha", org: "1" };
+      const beta = { id: 2, name: "Beta", org: "2" };
+      const rows: TimedCaptureRow[] = [
+        ["GET", "/api/orgs/1/books", [alpha]],
+        ["GET", "/api/orgs/1/books/1", alpha],
+        ["GET", `/api/orgs/2/books?${name}=1`, []],
+        ["POST", "/api/orgs/2/books", beta, 201, { name: "Beta" }],
+        ["GET", "/api/orgs/2/books/2", beta],
+        ["GET", `/api/orgs/2/books?${name}=1`, []],
+      ];
+      const { writes } = environmentStateViewOf(timedCaptureEvidence(rows));
+      expect(writes.find((plan) => plan.effect === "create")).toMatchObject({
+        served: true,
+        checked_record_ordinals: [4],
+      });
+    },
+  );
+
   it("checks nothing by a whole line recorded empty under a zero limit once a create fills its collection", () => {
     const alpha = { id: 1, name: "Alpha", org: "1" };
     const beta = { id: 2, name: "Beta", org: "2" };
@@ -2386,6 +2812,145 @@ describe("what later calls must keep consistent", () => {
     expect(writes.find((plan) => plan.effect === "create")).toMatchObject({
       served: true,
       checked_record_ordinals: [4],
+    });
+  });
+});
+
+describe("creates tied to one collection", () => {
+  it("does not let a later create in another collection confirm the plan", () => {
+    expect(gated(tiedCreateRows(false), "post_orgs_books_by_id")).toMatchObject(
+      {
+        served: false,
+        reason: "unconfirmed",
+        collection: "/api/orgs/1/books",
+        checked_record_ordinals: [],
+      },
+    );
+  });
+
+  it("still confirms the plan from a read of the collection it is tied to", () => {
+    expect(gated(tiedCreateRows(true), "post_orgs_books_by_id")).toMatchObject({
+      served: true,
+      collection: "/api/orgs/1/books",
+      checked_record_ordinals: [5],
+    });
+  });
+
+  const acmeRows = (
+    laterPath: string,
+    heldEncoded: boolean,
+  ): TimedCaptureRow[] => {
+    const alpha = {
+      ...book(1, "Alpha", "2026-10-01T09:00:00Z"),
+      team: "/orgs/uid/acme1",
+    };
+    const made = tiedToAcme(2, "Made", 2);
+    const other = tiedToAcme(3, "Other", heldEncoded ? 5 : 3);
+    const rows: TimedCaptureRow[] = [
+      ["GET", "/api/orgs/uid/acme1/books", [alpha]],
+      ["GET", "/api/orgs/uid/acme1/books/1", alpha],
+    ];
+    if (heldEncoded) {
+      const encoded = {
+        ...book(10, "Encoded", "2026-10-01T10:00:00Z"),
+        team: "/orgs/uid/acme1",
+      };
+      rows.push(
+        ["GET", "/api/orgs/uid/%61cme1/books", [encoded]],
+        ["GET", "/api/orgs/uid/%61cme1/books/10", encoded],
+      );
+    }
+    rows.push(
+      ["POST", "/api/orgs/uid/acme1/books", made, 201, { name: "Made" }],
+      ["POST", laterPath, other, 201, { name: "Other" }],
+      ["GET", "/api/orgs/uid/acme1/books/3", other],
+    );
+    return rows;
+  };
+
+  it("confirms a tied create whose later call spells the held collection encoded", () => {
+    expect(
+      acmeCreate(acmeRows("/api/orgs/uid/%61cme1/books", false)),
+    ).toMatchObject({
+      served: true,
+      collection: "/api/orgs/uid/acme1/books",
+      checked_record_ordinals: [4],
+    });
+  });
+
+  it("does not treat an encoded spelling as the tied collection when that spelling is held itself", () => {
+    // Serving keeps the verbatim encoded collection, outside the plain tie. The plain read of the
+    // entity that create did not add is related to the exemplar, so the plan is a side effect.
+    expect(
+      acmeCreate(acmeRows("/api/orgs/uid/%61cme1/books", true)),
+    ).toMatchObject({
+      served: false,
+      reason: "side-effect",
+      collection: "/api/orgs/uid/acme1/books",
+      checked_record_ordinals: [],
+    });
+  });
+
+  it("chooses among emptied spellings of a tied collection in the order serving remembers them", () => {
+    const first = "/api/orgs/uid/%61cme1/books";
+    const second = "/api/orgs/uid/a%63me1/books";
+    const alpha = {
+      ...book(1, "Alpha", "2026-10-01T09:00:00Z"),
+      team: "/orgs/uid/acme1",
+    };
+    const beta = {
+      ...book(10, "Beta", "2026-10-01T10:00:00Z"),
+      team: "/orgs/uid/acme1",
+    };
+    const made = tiedToAcme(2, "Made", 4);
+    const other = tiedToAcme(3, "Other", 8);
+    // The second spelling empties before the first, but serving still offers the first spelling first.
+    const rows: TimedCaptureRow[] = [
+      ["GET", first, [alpha]],
+      ["GET", second, [beta]],
+      ["GET", `${first}/1`, alpha],
+      ["GET", `${second}/10`, beta],
+      ["POST", second, made, 201, { name: "Made" }],
+      ["DELETE", `${second}/10`, "", 204],
+      ["DELETE", `${second}/2`, "", 204],
+      ["DELETE", `${first}/1`, "", 204],
+      ["POST", "/api/orgs/uid/acme1/books", other, 201, { name: "Other" }],
+      ["GET", "/api/orgs/uid/acme1/books/3", other],
+    ];
+    expect(acmeCreate(rows)).toMatchObject({
+      collection: second,
+      checked_record_ordinals: [],
+    });
+  });
+
+  it("keeps a tied collection ahead of another spelling once its first entity is gone, as serving orders them", () => {
+    const first = "/api/orgs/uid/%61cme1/books";
+    const second = "/api/orgs/uid/a%63me1/books";
+    const alpha = {
+      ...book(1, "Alpha", "2026-10-01T09:00:00Z"),
+      team: "/orgs/uid/acme1",
+    };
+    const beta = {
+      ...book(10, "Beta", "2026-10-01T10:00:00Z"),
+      team: "/orgs/uid/acme1",
+    };
+    const made = tiedToAcme(2, "Made", 4);
+    const other = tiedToAcme(3, "Other", 6);
+    // Serving places the created book beside its collection, so the first spelling still leads after its first book goes.
+    const rows: TimedCaptureRow[] = [
+      ["GET", first, [alpha]],
+      ["GET", second, [beta]],
+      ["GET", `${first}/1`, alpha],
+      ["GET", `${second}/10`, beta],
+      ["POST", first, made, 201, { name: "Made" }],
+      ["DELETE", `${first}/1`, "", 204],
+      ["POST", "/api/orgs/uid/acme1/books", other, 201, { name: "Other" }],
+      ["GET", "/api/orgs/uid/acme1/books/3", other],
+    ];
+    expect(acmeCreate(rows)).toMatchObject({
+      served: true,
+      collection: first,
+      checked_record_ordinals: [7],
     });
   });
 });
@@ -2428,3 +2993,219 @@ describe("path fields of a create", () => {
     });
   });
 });
+
+describe("path fields of a create tied to its collection", () => {
+  const held = "/api/orgs/uid/%61cme1/books";
+
+  /** A tied create in the held encoded collection, then one spelled double-encoded whose parent the application stored as `org`. */
+  const parentRows = (org: string): TimedCaptureRow[] => {
+    const alpha = {
+      ...book(1, "Alpha", "2026-10-01T09:00:00Z"),
+      team: "/orgs/uid/acme1",
+      org: "acme1",
+    };
+    const made = { ...tiedToAcme(2, "Made", 2), org: "acme1" };
+    const other = { ...tiedToAcme(3, "Other", 3), org };
+    return [
+      ["GET", held, [alpha]],
+      ["GET", `${held}/1`, alpha],
+      ["POST", held, made, 201, { name: "Made" }],
+      ["POST", "/api/orgs/uid/%2561cme1/books", other, 201, { name: "Other" }],
+      ["GET", `${held}/3`, other],
+    ];
+  };
+
+  it("contradicts a later create whose read shows a parent serving would not write", () => {
+    // Serving selects the held collection and decodes the parent from it, not from the call's spelling.
+    expect(acmeCreate(parentRows("%61cme1"))).toMatchObject({
+      served: false,
+      collection: held,
+      rules: expect.arrayContaining([
+        expect.objectContaining({ field: "org", rule: "path" }),
+      ]),
+      checked_record_ordinals: [],
+      contradicted_by: 4,
+    });
+  });
+
+  it("confirms a later create whose read shows the parent decoded from the selected collection", () => {
+    expect(acmeCreate(parentRows("acme1"))).toMatchObject({
+      served: true,
+      collection: held,
+      checked_record_ordinals: [4],
+    });
+  });
+});
+
+it("withholds a create when a sibling read through an encoded collection reveals an extra change", () => {
+  const alpha = { id: 1, name: "Alpha" };
+  const beta = { id: 2, name: "Beta" };
+  const gamma = { id: 3, name: "Gamma" };
+  const delta = { id: 4, name: "Delta" };
+  const rows: TimedCaptureRow[] = [
+    ["GET", "/api/orgs/%61cme1/books", [alpha]],
+    ["GET", "/api/orgs/beta2/books", [beta]],
+    ["GET", "/api/orgs/%61cme1/books/1", alpha],
+    ["GET", "/api/orgs/beta2/books/2", beta],
+    ["POST", "/api/orgs/acme1/books", gamma, 201, { name: "Gamma" }],
+    ["GET", "/api/orgs/acme1/books/3", gamma],
+    ["GET", "/api/orgs/%61cme1/books/1", { ...alpha, name: "Changed" }],
+    ["POST", "/api/orgs/beta2/books", delta, 201, { name: "Delta" }],
+  ];
+  const state = environmentStateViewOf(timedCaptureEvidence(rows), [
+    "sibling-variance",
+  ]);
+  expect(state.writes.find((plan) => plan.effect === "create")).toMatchObject({
+    served: false,
+    reason: "side-effect",
+  });
+});
+
+it("learns omitted fields using the raw ID resolved by the item owner", () => {
+  const state = new SimulatedState(
+    [
+      {
+        type: "/api/books",
+        collection: "/api/books",
+        id: "%63",
+        fields: { id: "%63", name: "Created" },
+        view_fields: [],
+        record_ordinals: [],
+      },
+    ],
+    [],
+  );
+  const view = {
+    tool: "get_books_by_id",
+    type: "/api/books",
+    shape: "item" as const,
+    pointer: "",
+    fields: ["id", "name", "detail"],
+    required_fields: ["id", "name", "detail"],
+    checked_record_ordinals: [0],
+    envelope_ordinal: 0,
+  };
+  const record = {
+    ordinal: 1,
+    method: "GET",
+    path: "/api/books/%63",
+    query: undefined,
+    status: 200,
+    timing: { start: undefined, end: undefined, endMs: undefined },
+  };
+  const target = itemTarget(state, view.type, record);
+  expect(target.id).toBe("%63");
+  const read = {
+    body: { id: "%63", name: "Created" },
+    base: { id: "seed", name: "Seed", detail: "x" },
+    volatile: new Set<string>(),
+    idField: "id",
+    collection: target.collection,
+    itemId: target.id,
+  };
+  const omitted = new OmittedFields(() => {});
+  const outcome = omitted.check(state, view, record, read, (loosened) =>
+    checkItemRead(state, loosened, record, read),
+  );
+  expect(outcome).toMatchObject({ pass: true, omitted: ["detail"] });
+  if (outcome === undefined) throw new Error("Expected a counted read");
+  omitted.keep(view, outcome);
+  expect(omitted.view(view)).toMatchObject({
+    required_fields: ["id", "name"],
+  });
+});
+
+it.each([
+  {
+    label: "point read with simultaneous unknown action",
+    archiveStart: 4,
+    duration: 0,
+    archiveDuration: -1,
+    target: "1",
+    served: false,
+  },
+  {
+    label: "point read with simultaneous point action",
+    archiveStart: 4,
+    duration: 0,
+    archiveDuration: 0,
+    target: "1",
+    served: true,
+  },
+  {
+    label: "point read with unrelated unknown action",
+    archiveStart: 4,
+    duration: 0,
+    archiveDuration: -1,
+    target: "2",
+    served: true,
+  },
+  {
+    label: "same-start later ordinal",
+    archiveStart: 4,
+    duration: 5,
+    target: "1",
+    served: false,
+  },
+  {
+    label: "later start within response interval",
+    archiveStart: 5,
+    duration: 1500,
+    target: "1",
+    served: false,
+  },
+  {
+    label: "unknown response completion",
+    archiveStart: 5,
+    duration: -1,
+    target: "1",
+    served: false,
+  },
+  {
+    label: "known disjoint response interval",
+    archiveStart: 6,
+    duration: 1500,
+    target: "1",
+    served: true,
+  },
+  {
+    label: "unrelated overlapping write",
+    archiveStart: 5,
+    duration: 1500,
+    target: "2",
+    served: true,
+  },
+])(
+  "requires a read free of captured write overlap: $label",
+  ({ archiveStart, duration, target, served, ...options }) => {
+    const rows: TimedCaptureRow[] = [
+      [
+        "GET",
+        "/api/books",
+        [
+          { id: 1, name: "A" },
+          { id: 2, name: "B" },
+        ],
+      ],
+      ["GET", "/api/books/1", { id: 1, name: "A" }],
+      ["GET", "/api/books/2", { id: 2, name: "B" }],
+      ["PATCH", "/api/books/1", { id: 1, name: "Z" }, 200, { name: "Z" }],
+      ["GET", "/api/books/1", { id: 1, name: "Z" }, 200, undefined, duration],
+      [
+        "POST",
+        `/api/books/${target}/archive`,
+        null,
+        204,
+        {},
+        options.archiveDuration ?? 5,
+        archiveStart,
+      ],
+    ];
+    const plan = gated(rows, "patch_books_by_id");
+    expect(plan).toMatchObject({
+      served,
+      checked_record_ordinals: served ? [4] : [],
+      contradicted_by: null,
+    });
+  },
+);

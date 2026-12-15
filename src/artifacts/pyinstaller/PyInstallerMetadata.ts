@@ -1,12 +1,15 @@
 import type {
   PyInstallerMetadata,
   PyInstallerEntryMetadata,
-} from "../../domain/artifactFormatMetadata.js";
-import type { CArchiveEntry, PyInstallerCookie } from "./CArchiveLayout.js";
+} from "../../domain/formatMetadata/packageAndGameMetadata.js";
+import {
+  isCArchivePythonModule,
+  type CArchiveEntry,
+  type PyInstallerCookie,
+} from "./CArchiveLayout.js";
 import type { PyzArchive, PyzEntry } from "./PyzArchive.js";
-import { pythonVersionForMagic } from "./PythonBytecode.js";
 
-const pythonVersion = (value: number) =>
+const cookiePythonVersion = (value: number) =>
   value >= 100
     ? { major: Math.floor(value / 100), minor: value % 100 }
     : value >= 20
@@ -18,7 +21,10 @@ export const cookieMetadata = (
   entries: readonly CArchiveEntry[],
   encryptionMarker: boolean,
 ): PyInstallerMetadata => {
-  const version = pythonVersion(cookie.pythonVersion);
+  const version = cookiePythonVersion(cookie.pythonVersion);
+  const counts = { "runtime-option": 0, dependency: 0 };
+  for (const { role } of entries)
+    if (role === "runtime-option" || role === "dependency") counts[role]++;
   return {
     kind: "pyinstaller",
     layout_version: cookie.layout,
@@ -28,10 +34,8 @@ export const cookieMetadata = (
     toc_offset: cookie.tocOffset,
     toc_size: cookie.tocLength,
     entry_count: entries.length,
-    runtime_option_count: entries.filter((entry) => entry.typeCode === "o")
-      .length,
-    external_dependency_count: entries.filter((entry) => entry.typeCode === "d")
-      .length,
+    runtime_option_count: counts["runtime-option"],
+    external_dependency_count: counts.dependency,
     python_version_raw: cookie.pythonVersion,
     python_major: version?.major ?? null,
     python_minor: version?.minor ?? null,
@@ -45,13 +49,13 @@ export const scriptPythonMagic = (
   cookie: PyInstallerCookie,
   archives: Iterable<PyzArchive>,
 ): Buffer | undefined => {
-  const version = pythonVersion(cookie.pythonVersion);
+  const version = cookiePythonVersion(cookie.pythonVersion);
   if (version === undefined) return undefined;
   let selected: Buffer | undefined;
   for (const archive of archives) {
     const magic = archive.pythonMagic;
     if (
-      pythonVersionForMagic(magic) !==
+      archive.pythonVersion !==
         `${String(version.major)}.${String(version.minor)}` ||
       (selected !== undefined && !selected.equals(magic))
     )
@@ -62,34 +66,38 @@ export const scriptPythonMagic = (
 };
 
 const entryMetadata = (
-  source: Pick<
-    PyInstallerEntryMetadata,
-    | "container"
-    | "container_name"
-    | "index"
-    | "source_name"
-    | "type_code"
-    | "relative_offset"
-    | "compression_flag"
-  >,
+  entry: CArchiveEntry | PyzEntry,
+  containerName: string | null,
   bytecode: boolean,
   header: Buffer | undefined,
+  archive?: PyzArchive,
 ): PyInstallerEntryMetadata => ({
   kind: "pyinstaller-entry",
-  ...source,
+  container: containerName === null ? "carchive" : "pyz",
+  container_name: containerName,
+  index: entry.index,
+  source_name: entry.name,
+  type_code: entry.typeCode,
+  relative_offset: entry.offset,
+  compression_flag: entry.compressionFlag,
   bytecode_header: bytecode
     ? header === undefined
       ? "unknown"
       : "derived"
     : "not-bytecode",
   bytecode_magic: header?.subarray(0, 4).toString("hex") ?? null,
-  pyz_status: "not-pyz",
+  pyz_status:
+    archive?.kind === "entries"
+      ? "decoded"
+      : archive === undefined
+        ? "not-pyz"
+        : "opaque",
   directory_record_offset: null,
   directory_record_size: null,
-  pyz_sha256: null,
-  pyz_python_magic: null,
-  pyz_python_version: null,
-  pyz_entry_count: null,
+  pyz_sha256: archive?.sha256 ?? null,
+  pyz_python_magic: archive?.pythonMagic.toString("hex") ?? null,
+  pyz_python_version: archive?.pythonVersion ?? null,
+  pyz_entry_count: archive?.kind === "entries" ? archive.entries.length : null,
   encryption_source: null,
 });
 
@@ -100,34 +108,15 @@ export const cArchiveEntryMetadata = (
   encryptionMarker = false,
 ): PyInstallerEntryMetadata => ({
   ...entryMetadata(
-    {
-      container: "carchive",
-      container_name: null,
-      index: entry.index,
-      source_name: entry.name,
-      type_code: entry.typeCode,
-      relative_offset: entry.offset,
-      compression_flag: entry.compressionFlag === 1 ? 1 : 0,
-    },
-    ["s", "m", "M"].includes(entry.typeCode),
+    entry,
+    null,
+    entry.role === "script" || isCArchivePythonModule(entry),
     header,
+    archive,
   ),
-  ...(entry.typeCode === "d" ? dependencyMetadata(entry.name) : {}),
-  pyz_status:
-    archive?.kind === "entries"
-      ? "decoded"
-      : archive === undefined
-        ? "not-pyz"
-        : "opaque",
+  ...(entry.role === "dependency" ? dependencyMetadata(entry.name) : {}),
   directory_record_offset: entry.tocRecordOffset,
   directory_record_size: entry.tocRecordLength,
-  pyz_sha256: archive?.sha256 ?? null,
-  pyz_python_magic: archive?.pythonMagic.toString("hex") ?? null,
-  pyz_python_version:
-    archive === undefined
-      ? null
-      : (pythonVersionForMagic(archive.pythonMagic) ?? null),
-  pyz_entry_count: archive?.kind === "entries" ? archive.entries.length : null,
   encryption_source:
     archive !== undefined && encryptionMarker ? "carchive-marker" : null,
 });
@@ -161,16 +150,9 @@ export const pyzEntryMetadata = (
   encryptionMarker: boolean,
 ): PyInstallerEntryMetadata => ({
   ...entryMetadata(
-    {
-      container: "pyz",
-      container_name: container.name,
-      index: entry.index,
-      source_name: entry.name,
-      type_code: entry.typeCode,
-      relative_offset: entry.offset,
-      compression_flag: entry.compressionFlag,
-    },
-    entry.typeCode === 0 || entry.typeCode === 1,
+    entry,
+    container.name,
+    entry.role === "module" || entry.role === "package",
     header,
   ),
   encryption_source: pyzEntryEncrypted(entry, encryptionMarker)

@@ -1,7 +1,9 @@
+import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisViewRequest.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { inspectAnalysisView } from "../../src/application/analysisView/AnalysisViewService.js";
+import { compareEnvironment } from "../../src/application/environment/environmentCompare.js";
+import { inspectAnalysisViewValidated } from "../../src/application/analysisView/AnalysisViewService.js";
 import {
   loadEnvironmentSource,
   type EnvironmentSource,
@@ -17,6 +19,8 @@ import {
   analysisViewCaptureEvidence,
   environmentManifestCaptureFixture,
   environmentStateCaptureFixture,
+  timedCaptureEvidence,
+  type TimedCaptureRow,
 } from "./analysisView.js";
 
 /** Every opt-in rule, so the fixture yields `uid` and `plugin_id` parameters. */
@@ -39,9 +43,12 @@ export const environmentServeFixture = (
   const capture = analysisViewCaptureEvidence(
     environmentManifestCaptureFixture(),
   );
-  const manifest = inspectAnalysisView({
+  const manifest = inspectAnalysisViewValidated({
     source: { kind: "inline", evidence: capture },
-    view: { kind: "environment-manifest", template_rules: [...templateRules] },
+    view: analysisViewRequestSchema.parse({
+      kind: "environment-manifest",
+      template_rules: [...templateRules],
+    }),
   });
   if (!manifest.ok) throw manifest.error;
   return { manifest: manifest.value, capture };
@@ -69,6 +76,21 @@ export interface EnvironmentServeFiles {
   readonly manifestPath: string;
   readonly capturePath: string;
 }
+
+/** Keep the CLI's input paths, optional arguments, and JSON output in order. */
+export const environmentExportArguments = (
+  { manifestPath, capturePath }: EnvironmentServeFiles,
+  directory: string,
+  ...options: string[]
+): string[] => [
+  "environment-export",
+  manifestPath,
+  "--evidence",
+  capturePath,
+  directory,
+  ...options,
+  "--json",
+];
 
 /** Write the fixture pair into a caller-owned temporary directory. */
 export const writeEnvironmentServeFiles = async (
@@ -118,9 +140,12 @@ export const environmentStateServeFixture = (
   ),
 ): EnvironmentStateServeFixture => {
   const project = (kind: "environment-manifest" | "environment-state") => {
-    const projected = inspectAnalysisView({
+    const projected = inspectAnalysisViewValidated({
       source: { kind: "inline", evidence: capture },
-      view: { kind, template_rules: [...ALL_TEMPLATE_RULES] },
+      view: analysisViewRequestSchema.parse({
+        kind,
+        template_rules: [...ALL_TEMPLATE_RULES],
+      }),
     });
     if (!projected.ok) throw projected.error;
     return projected.value;
@@ -140,4 +165,21 @@ export const environmentStateServeInputs = (
   const state = loadEnvironmentState(fixture.state, source);
   if (!state.ok) throw state.error;
   return { source, state: state.value };
+};
+
+/** Compare a single probe against authenticated recorded rows. */
+export const compareRows = (
+  recorded: readonly TimedCaptureRow[],
+  probe: readonly TimedCaptureRow[],
+) => {
+  const capture = timedCaptureEvidence(recorded);
+  const fixture = environmentStateServeFixture(capture);
+  const report = compareEnvironment({
+    source: environmentServeSource(fixture),
+    captureValue: capture,
+    probes: [{ label: "probe", value: timedCaptureEvidence(probe) }],
+    operation: "environment-compare",
+  });
+  if (!report.ok) throw report.error;
+  return report.value.probes[0]!;
 };

@@ -1,23 +1,33 @@
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { createHash } from "node:crypto";
-import { mkdir, type FileHandle } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import type { FileHandle } from "node:fs/promises";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import {
   AnalysisInputError,
   AnalysisAccessDeniedError,
+  AnalysisArtifactChangedError,
 } from "../../domain/analysisErrorCore.js";
-import { AnalysisCleanupLease } from "../../artifacts/AnalysisCleanupLease.js";
-import { ArtifactFileCleanupFailure } from "../../artifacts/ArtifactFileOperation.js";
+import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import type { EnvironmentBundlePublication } from "../../domain/environmentBundleExport.js";
+import {
+  AnalysisCleanupLease,
+  ArtifactFileCleanupFailure,
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+  streamChunkToBuffer,
+  SafeOutputTree,
+  outputDirectoryAdmissionRefusal,
+  SafeOutputTreeCreationFailure,
+} from "../../resources/index.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
 import { readFileHandleChunks } from "../../filesystem/readFileHandleChunks.js";
-import { streamChunkToBuffer } from "../../artifacts/StreamBytes.js";
-import { ArtifactReaderFailure } from "../../artifacts/ArtifactReader.js";
-import { ArtifactResourceScope } from "../../artifacts/ArtifactResourceScope.js";
-import { SafeOutputTree } from "../../artifacts/SafeOutputTree.js";
-import { SafeOutputTreeCreationFailure } from "../../artifacts/SafeOutputTreeCreationFailure.js";
-import { RegularFileChangedError } from "../../filesystem/RegularFile.js";
-import { withRegularFile } from "../RegularFileRead.js";
+import {
+  RegularFileChangedError,
+  RegularFileOperationCancelled,
+} from "../../filesystem/RegularFile.js";
+import { withRegularFile } from "../../process/RegularFileRead.js";
 import {
   ENVIRONMENT_EXPORT_OPERATION,
   type EnvironmentBundlePlan,
@@ -26,6 +36,8 @@ import type {
   EnvironmentExportInput,
   WrittenBundleFile,
 } from "./environmentExport.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /**
  * A host failure on one file the bundle writer was reading or writing.
@@ -68,9 +80,16 @@ const writingBundleFile = async <Result>(
 };
 
 /** Read the admitted tarball, attributing host failures to the source. */
-async function* tarballChunks(source: BundleTarball): AsyncIterable<unknown> {
+async function* tarballChunks(
+  source: BundleTarball,
+  signal?: AbortSignal,
+): AsyncIterable<unknown> {
   try {
-    yield* readFileHandleChunks(source.handle);
+    yield* readFileHandleChunks(source.handle, {
+      signal,
+      cancellationFailure: (reason) =>
+        new RegularFileOperationCancelled(reason),
+    });
   } catch (cause: unknown) {
     if (isHostSystemFailure(cause))
       throw new BundleFileHostFailure(source.path, "reading", cause);
@@ -87,17 +106,50 @@ const writeBytes = async (
   const written = await writingBundleFile(directory, relative, () =>
     tree.write(relative, Readable.from([bytes]), {
       bytes: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
+      sha256: sha256Hex(bytes),
     }),
   );
   return { path: written.relativePath, bytes: written.bytesWritten };
 };
 
-interface BundleTarball {
+/** The package tarball instance admitted once and retained until its owner closes it. */
+export interface BundleTarball {
   readonly path: string;
   readonly handle: FileHandle;
   readonly size: number;
 }
+
+/** Report a changed selected tarball with any already-published bundle. */
+export const changedArtifact = (
+  cause: RegularFileChangedError,
+  publication?: EnvironmentBundlePublication,
+): AnalysisArtifactChangedError =>
+  new AnalysisArtifactChangedError(
+    ENVIRONMENT_EXPORT_OPERATION,
+    cause.path,
+    cause.message,
+    {
+      cause,
+      ...(publication === undefined ? {} : { partialObservation: publication }),
+    },
+  );
+
+/** Read and hash the admitted instance, checking its complete length without retaining its contents. */
+export const bundleTarballDigest = async (
+  source: BundleTarball,
+  signal?: AbortSignal,
+): Promise<string> => {
+  const hash = createHash("sha256");
+  let observed = 0;
+  for await (const chunk of tarballChunks(source, signal)) {
+    const bytes = streamChunkToBuffer(chunk);
+    observed += bytes.length;
+    if (observed > source.size) throw new RegularFileChangedError(source.path);
+    hash.update(bytes);
+  }
+  if (observed !== source.size) throw new RegularFileChangedError(source.path);
+  return hash.digest("hex");
+};
 
 /** Hash and copy only the instance retained before destination admission. */
 const writeTarball = async (
@@ -106,16 +158,7 @@ const writeTarball = async (
   relative: string,
   source: BundleTarball,
 ): Promise<WrittenBundleFile> => {
-  const hash = createHash("sha256");
-  let observed = 0;
-  for await (const chunk of tarballChunks(source)) {
-    const bytes = streamChunkToBuffer(chunk);
-    observed += bytes.length;
-    if (observed > source.size) throw new RegularFileChangedError(source.path);
-    hash.update(bytes);
-  }
-  if (observed !== source.size) throw new RegularFileChangedError(source.path);
-  const sha256 = hash.digest("hex");
+  const sha256 = await bundleTarballDigest(source);
   const written = await writingBundleFile(directory, relative, () =>
     tree.write(relative, Readable.from(tarballChunks(source)), {
       bytes: source.size,
@@ -124,27 +167,6 @@ const writeTarball = async (
   );
   return { path: written.relativePath, bytes: written.bytesWritten };
 };
-
-/**
- * Only destination admission can blame the selected directory. Path failures
- * after admission are host write failures on bundle files, not argument refusals.
- */
-const directoryRefusal = (cause: unknown): unknown =>
-  cause instanceof ArtifactReaderFailure &&
-  cause.reason === "path" &&
-  cause.cleanup === undefined
-    ? new AnalysisInputError(
-        ENVIRONMENT_EXPORT_OPERATION,
-        { cause, userMessage: cause.message },
-        [
-          {
-            path: ["directory"],
-            reason: "invalid_value",
-            message: cause.message,
-          },
-        ],
-      )
-    : cause;
 
 /** The output owner anchors every create and verifies the complete tree before publication. */
 const writeBundleFiles = async (
@@ -155,7 +177,6 @@ const writeBundleFiles = async (
   const resources = new ArtifactResourceScope();
   let tree: SafeOutputTree | undefined;
   let written: WrittenBundleFile[] | undefined;
-  let admitted = false;
   let outcome:
     | {
         readonly kind: "completed";
@@ -163,16 +184,19 @@ const writeBundleFiles = async (
       }
     | { readonly kind: "failed"; readonly cause: unknown };
   try {
-    await mkdir(dirname(input.directory), { recursive: true, mode: 0o700 });
     try {
-      tree = await SafeOutputTree.create(input.directory, process.platform, {
-        acceptExistingEmpty: true,
-      });
+      tree = await SafeOutputTree.create(
+        input.directory,
+        HOST_PLATFORM.platform,
+        {
+          acceptExistingEmpty: input.exclusiveDestination !== true,
+          createParents: input.exclusiveDestination !== true,
+        },
+      );
     } catch (cause: unknown) {
       if (cause instanceof SafeOutputTreeCreationFailure) tree = cause.tree;
       throw cause;
     }
-    admitted = true;
     written = [];
     for (const file of plan.files)
       written.push(
@@ -216,23 +240,56 @@ const writeBundleFiles = async (
       lease: { release: () => owner.closeHandles() },
     });
     if (closed.kind === "failed")
-      throw resources.cleanupFailure(outcome, [closed]);
+      throw resources.cleanupFailure(
+        outcome,
+        [closed],
+        owner.published && written !== undefined
+          ? {
+              kind: "environment-bundle-publication",
+              directory: input.directory,
+              files: written,
+            }
+          : undefined,
+      );
   }
   if (outcome.kind === "failed") {
     if (owner?.published === true && written !== undefined) return written;
-    throw admitted ? outcome.cause : directoryRefusal(outcome.cause);
+    // Only a destination refusal can blame the selected directory.
+    throw outputDirectoryAdmissionRefusal(
+      ENVIRONMENT_EXPORT_OPERATION,
+      "directory",
+      outcome.cause,
+    );
   }
   return outcome.files;
 };
 
-/** Retain one tarball instance across planning output writes and final stability verification. */
-export const writeEnvironmentBundle = async (
-  input: EnvironmentExportInput,
-  plan: EnvironmentBundlePlan,
-): Promise<readonly WrittenBundleFile[]> => {
-  if (plan.packageSource.kind !== "tarball")
-    return writeBundleFiles(input, plan);
-  const path = plan.packageSource.path;
+/** A package tarball path that names no readable regular file. */
+export const packageTarballRefusal = (
+  path: string,
+  cause: unknown,
+): AnalysisInputError =>
+  new AnalysisInputError(
+    ENVIRONMENT_EXPORT_OPERATION,
+    {
+      cause,
+      userMessage: `${path} must name a readable regular package tarball.`,
+    },
+    [
+      {
+        path: ["package_tarball"],
+        reason: "invalid_value",
+        message: "The package tarball must be an existing regular file.",
+      },
+    ],
+  );
+
+/** Admit the package tarball once and retain it through `use`; a close it cannot confirm stays bound to its owner. */
+export const withBundleTarball = async <Value>(
+  path: string,
+  use: (tarball: BundleTarball) => Promise<Value>,
+  signal?: AbortSignal,
+): Promise<Value> => {
   const resources = new ArtifactResourceScope();
   let admitted = false;
   try {
@@ -240,15 +297,12 @@ export const writeEnvironmentBundle = async (
       path,
       async (handle, state) => {
         admitted = true;
-        return writeBundleFiles(input, plan, {
-          path,
-          handle,
-          size: state.size,
-        });
+        return use({ path, handle, size: state.size });
       },
-      { resources },
+      { resources, signal },
     );
   } catch (cause: unknown) {
+    if (signal?.aborted === true && cause === signal.reason) throw cause;
     if (cause instanceof RegularFileCleanupFailure)
       throw new ArtifactFileCleanupFailure(
         cause,
@@ -267,20 +321,49 @@ export const writeEnvironmentBundle = async (
           String(cause.code),
         )
       )
-        throw new AnalysisInputError(
-          ENVIRONMENT_EXPORT_OPERATION,
-          {
-            cause,
-            userMessage: `${path} must name a readable regular package tarball.`,
-          },
-          [
-            {
-              path: ["package_tarball"],
-              reason: "invalid_value",
-              message: "The package tarball must be an existing regular file.",
-            },
-          ],
-        );
+        throw packageTarballRefusal(path, cause);
+    }
+    throw cause;
+  }
+};
+
+/** Retain one tarball instance across planning output writes and final stability verification. */
+export const writeEnvironmentBundle = async (
+  input: EnvironmentExportInput,
+  plan: EnvironmentBundlePlan,
+): Promise<readonly WrittenBundleFile[]> => {
+  if (plan.packageSource.kind !== "tarball")
+    return writeBundleFiles(input, plan);
+  let published: readonly WrittenBundleFile[] | undefined;
+  try {
+    return await withBundleTarball(plan.packageSource.path, async (tarball) => {
+      published = await writeBundleFiles(input, plan, tarball);
+      return published;
+    });
+  } catch (cause: unknown) {
+    if (published !== undefined) {
+      const publication: EnvironmentBundlePublication = {
+        kind: "environment-bundle-publication",
+        directory: input.directory,
+        files: published,
+      };
+      if (cause instanceof ArtifactReaderFailure)
+        cause.retainPartialObservation(publication);
+      if (cause instanceof RegularFileChangedError)
+        throw changedArtifact(cause, publication);
+      if (cause instanceof AnalysisError) {
+        cause.retainPartialObservation(publication);
+        throw cause;
+      }
+      if (!(cause instanceof ArtifactReaderFailure)) {
+        const primary = isHostSystemFailure(cause)
+          ? new BundleFileHostFailure(plan.packageSource.path, "reading", cause)
+          : cause;
+        throw new ArtifactReaderFailure("io", errorMessage(primary), {
+          cause: primary,
+          partialObservation: publication,
+        });
+      }
     }
     throw cause;
   }
