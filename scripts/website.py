@@ -417,13 +417,15 @@ def preview_handler(site, prefix):
     """Serve one static directory at root or a Pages prefix, preserving redirects."""
     class Handler(SimpleHTTPRequestHandler):
         def send_head(self):
-            if not urlsplit(self.path).path.startswith(prefix):
+            route = urlsplit(self.path).path
+            if route != prefix.rstrip("/") and not route.startswith(prefix):
                 self.send_error(404)
                 return None
             return super().send_head()
 
         def translate_path(self, path):
-            return super().translate_path("/" + path[len(prefix):])
+            route = urlsplit(path).path
+            return super().translate_path("/" + route[len(prefix):])
 
     return partial(Handler, directory=str(site))
 
