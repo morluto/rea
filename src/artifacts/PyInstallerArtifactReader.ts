@@ -37,6 +37,7 @@ import { ARTIFACT_CLASSIFICATION_PREFIX_BYTES } from "./ArtifactClassificationPr
 import { PyInstallerPyzStore } from "./pyinstaller/PyInstallerPyzStore.js";
 import { pyInstallerMemberStream } from "./pyinstaller/PyInstallerMemberStream.js";
 import {
+  carchiveMemberGaps,
   observePyInstallerCookie,
   readCArchiveToc,
   type CArchiveEntry,
@@ -420,17 +421,27 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     let opaqueImages = 0;
     for (const image of images.values())
       if (image.archive.kind === "opaque") opaqueImages++;
+    // Member offsets are archive-relative, so the account's offsets are
+    // rebased onto the archive start the entries themselves are reported at.
+    const gaps = carchiveMemberGaps(toc, cookie.tocOffset);
+    const limitations = [
+      ...(opaqueImages === 0
+        ? []
+        : [
+            `${String(opaqueImages)} PYZ archives remain opaque; module traversal is unknown. See opaque PYZ occurrences for source magic and per-archive limitations.`,
+          ]),
+      ...(gaps.firstOffset === null
+        ? []
+        : [
+            `The PyInstaller CArchive table of contents does not account for ${String(gaps.bytes)} byte(s) in ${String(gaps.ranges)} range(s) before it, first at offset ${String(cookie.archiveStart + gaps.firstOffset)}; members it does not list may exist there.`,
+          ]),
+    ];
     return {
       state,
       members,
       traversal: {
-        status: opaqueImages === 0 ? "complete" : "unknown",
-        limitations:
-          opaqueImages === 0
-            ? []
-            : [
-                `${String(opaqueImages)} PYZ archives remain opaque; module traversal is unknown. See opaque PYZ occurrences for source magic and per-archive limitations.`,
-              ],
+        status: limitations.length === 0 ? "complete" : "unknown",
+        limitations,
       },
     };
   }

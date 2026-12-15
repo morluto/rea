@@ -34,6 +34,8 @@ export interface CArchiveFixtureMember {
   readonly compress: boolean;
   readonly compressedSuffix?: Buffer;
   readonly declaredUncompressedSize?: number;
+  /** Filler bytes written before this member's data that no TOC row claims. */
+  readonly gapBefore?: number;
 }
 
 /** Build a tiny native carrier with an appended CArchive and optional trailer. */
@@ -51,6 +53,10 @@ export const cArchiveExecutable = (input: {
   const entries: Buffer[] = [];
   let dataLength = 0;
   for (const member of input.members) {
+    if ((member.gapBefore ?? 0) > 0) {
+      payloads.push(Buffer.alloc(member.gapBefore ?? 0, 0x41));
+      dataLength += member.gapBefore ?? 0;
+    }
     const stored = member.compress
       ? Buffer.concat([
           deflateSync(member.payload),

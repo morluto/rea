@@ -9,6 +9,10 @@ import {
   type PyInstallerFailure,
 } from "./PyInstallerFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import {
+  unaccountedBytes,
+  type UnaccountedBytes,
+} from "../../domain/unaccountedBytes.js";
 
 /** Magic at the start of a CArchive cookie. */
 const PYINSTALLER_COOKIE_MAGIC = Buffer.from("MEI\x0c\x0b\x0a\x0b\x0e");
@@ -380,3 +384,22 @@ const validateCArchiveMembers = (
   }
   return ok(null);
 };
+
+/**
+ * The cookie places every member before its table of contents, so validated
+ * members tile `[0, tocOffset)` only when their stored extents cover all of
+ * it. Overlap and out-of-archive members are rejected above; the remaining
+ * bytes are the gaps the table does not account for.
+ */
+export const carchiveMemberGaps = (
+  entries: readonly CArchiveEntry[],
+  tocOffset: number,
+): UnaccountedBytes =>
+  unaccountedBytes(
+    0,
+    tocOffset,
+    entries.map((entry) => ({
+      offset: entry.offset,
+      size: entry.compressedSize,
+    })),
+  );
