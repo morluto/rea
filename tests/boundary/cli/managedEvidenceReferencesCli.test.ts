@@ -29,12 +29,14 @@ import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { cliCommandFor } from "../../../src/contracts/cliCommandNames.js";
 
-const sessionToolContract = (name: string) => {
-  const contract = SESSION_TOOL_CONTRACTS.find((item) => item.name === name);
-  if (contract === undefined)
-    throw new Error(`Missing session contract ${name}`);
-  return contract;
-};
+const getEvidenceBundleContract = SESSION_TOOL_CONTRACTS.find(
+  (
+    contract,
+  ): contract is Extract<
+    (typeof SESSION_TOOL_CONTRACTS)[number],
+    { readonly name: "get_evidence_bundle" }
+  > => contract.name === "get_evidence_bundle",
+);
 
 import {
   managedEvidenceReferenceCases,
@@ -236,7 +238,7 @@ cliTest(
       });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
       return parseEvidenceBundle(
-        sessionToolContract("get_evidence_bundle").outputSchema.parse(
+        getEvidenceBundleContract!.outputSchema.parse(
           response.structuredContent,
         ).result,
       );
