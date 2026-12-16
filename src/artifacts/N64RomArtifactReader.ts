@@ -11,7 +11,7 @@ import {
   n64RomMemberBytes,
   n64RomSizeFailure,
   parseN64Rom,
-  swapN64Bytes,
+  swapOwnedN64Bytes,
   type N64ByteOrder,
   type N64RomMetadata,
 } from "../domain/n64Rom.js";
@@ -143,7 +143,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
     for (let position = entry.byteOffset; position < end;) {
       const length = Math.min(NORMALIZED_CHUNK_BYTES, end - position);
       onStateChange("pending");
-      let normalized: Uint8Array;
+      let normalized: Buffer;
       try {
         if (signal.aborted) throw cancellationFailure(signal.reason);
         const stored = await readArtifactFileBytes(
@@ -154,7 +154,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
           initial.size,
           signal,
         );
-        normalized = swapN64Bytes(stored, this.#order);
+        normalized = swapOwnedN64Bytes(stored, this.#order);
         onStateChange("idle");
       } catch (cause: unknown) {
         onStateChange("failed");
@@ -166,11 +166,7 @@ export class N64RomArtifactReader extends PositionalArtifactReader<N64RomMetadat
       }
       if (signal.aborted) throw cancellationFailure(signal.reason);
       position += length;
-      yield Buffer.from(
-        normalized.buffer,
-        normalized.byteOffset,
-        normalized.length,
-      );
+      yield normalized;
     }
   }
 }
