@@ -11,7 +11,6 @@ import type {
 import type { ResidualUnknown } from "./residualUnknown.js";
 import { isNormalizedViewDimension } from "./functionComparisonSchemas.js";
 
-/** Select the latest revision of each residual unknown. */
 export const reconstructionUnknownHeads = (
   revisions: readonly ResidualUnknown[],
 ): ReadonlyMap<string, ResidualUnknown> => {
@@ -89,7 +88,6 @@ export const reconstructionClaimUnknowns = (
     );
 };
 
-/** Aggregate deterministic probes for unresolved claims. */
 export const reconstructionProbes = (
   results: readonly ReconstructionClaimResult[],
   heads: ReadonlyMap<string, ResidualUnknown>,

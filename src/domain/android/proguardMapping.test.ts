@@ -57,6 +57,11 @@ const parse = (text: string): ProguardMapping => {
 };
 const mapping = parse(fixture);
 const app = "com.example.app";
+const methodRef = (className: string, name: string, descriptor: string) => ({
+  className,
+  name,
+  descriptor,
+});
 const method = (
   name: string,
   parameter_types: string[] = [],
@@ -164,7 +169,7 @@ it.each([
   "maps method %s.%s%s by its residual prototype",
   (className, name, descriptor, mapped) => {
     expect(
-      resolveProguardMethod(mapping, { className, name, descriptor }),
+      resolveProguardMethod(mapping, methodRef(className, name, descriptor)),
     ).toEqual({ status: "mapped", mapped, verified_by: "descriptor" });
   },
 );
@@ -179,22 +184,14 @@ it("keeps same-range overloads that are not an inline stack", () => {
   );
   const owner = { class: "com.example.Owner", return_type: "void" };
   expect(
-    resolveProguardMethod(overloads, {
-      className: "a.o",
-      name: "a",
-      descriptor: "()V",
-    }),
+    resolveProguardMethod(overloads, methodRef("a.o", "a", "()V")),
   ).toEqual({
     status: "mapped",
     mapped: { ...owner, name: "first", parameter_types: [] },
     verified_by: "descriptor",
   });
   expect(
-    resolveProguardMethod(overloads, {
-      className: "a.o",
-      name: "a",
-      descriptor: "(I)V",
-    }),
+    resolveProguardMethod(overloads, methodRef("a.o", "a", "(I)V")),
   ).toEqual({
     status: "mapped",
     mapped: { ...owner, name: "second", parameter_types: ["int"] },
@@ -203,37 +200,25 @@ it("keeps same-range overloads that are not an inline stack", () => {
 });
 
 it("never maps a lone name-only method candidate", () => {
-  expect(
-    resolveProguardMethod(mapping, {
-      className: "a.a",
-      name: "c",
-      descriptor: "(I)I",
-    }),
-  ).toEqual({
-    status: "ambiguous",
-    reason: "descriptor-mismatch",
-    candidate_count: 1,
-    candidates: [method("retry")],
+  expect(resolveProguardMethod(mapping, methodRef("a.a", "c", "(I)I"))).toEqual(
+    {
+      status: "ambiguous",
+      reason: "descriptor-mismatch",
+      candidate_count: 1,
+      candidates: [method("retry")],
+    },
+  );
+  expect(resolveProguardMethod(mapping, methodRef("a.a", "b", "(I)Z"))).toEqual(
+    {
+      status: "ambiguous",
+      reason: "descriptor-mismatch",
+      candidate_count: 1,
+      candidates: [method("validate", ["java.lang.String"], "boolean")],
+    },
+  );
+  expect(resolveProguardMethod(mapping, methodRef("a.a", "g", "()V"))).toEqual({
+    status: "unmapped",
   });
-  expect(
-    resolveProguardMethod(mapping, {
-      className: "a.a",
-      name: "b",
-      descriptor: "(I)Z",
-    }),
-  ).toEqual({
-    status: "ambiguous",
-    reason: "descriptor-mismatch",
-    candidate_count: 1,
-    candidates: [method("validate", ["java.lang.String"], "boolean")],
-  });
-  expect(
-    resolveProguardMethod(mapping, {
-      className: "a.a",
-      name: "g",
-      descriptor: "()V",
-    }),
-  ).toEqual({ status: "unmapped" });
 });
 
 it("reports members of a class with several records as ambiguous", () => {
@@ -247,11 +232,7 @@ it("reports members of a class with several records as ambiguous", () => {
     ].join("\n"),
   );
   expect(
-    resolveProguardMethod(ambiguous, {
-      className: "a.f",
-      name: "a",
-      descriptor: "()V",
-    }),
+    resolveProguardMethod(ambiguous, methodRef("a.f", "a", "()V")),
   ).toMatchObject({
     status: "ambiguous",
     reason: "ambiguous-class",
@@ -280,11 +261,7 @@ it("disambiguates overloads collapsed to one name and caps reported candidates",
     ].join("\n"),
   );
   expect(
-    resolveProguardMethod(overloads, {
-      className: "a.m",
-      name: "a",
-      descriptor: "([[[I)V",
-    }),
+    resolveProguardMethod(overloads, methodRef("a.m", "a", "([[[I)V")),
   ).toMatchObject({ status: "mapped", mapped: { name: "run3" } });
   const report = projectAndroidMapping(
     {
@@ -391,21 +368,16 @@ it.each([
     }),
   ).toMatchObject({ status: "mapped", mapped: { type } });
   expect(
-    resolveProguardMethod(translated, {
-      className: "a",
-      name: "m",
-      descriptor: `(${descriptor})${descriptor}`,
-    }),
+    resolveProguardMethod(
+      translated,
+      methodRef("a", "m", `(${descriptor})${descriptor}`),
+    ),
   ).toMatchObject({
     status: "mapped",
     mapped: { parameter_types: [type], return_type: type },
   });
   expect(
-    resolveProguardMethod(translated, {
-      className: "a",
-      name: "m",
-      descriptor: `(${descriptor})V`,
-    }),
+    resolveProguardMethod(translated, methodRef("a", "m", `(${descriptor})V`)),
   ).toMatchObject({ status: "ambiguous", reason: "descriptor-mismatch" });
 });
 
@@ -427,21 +399,13 @@ it("preserves alias uncertainty and identical aliases during direct member compa
     resolveProguardField(aliases, { className: "a", name: "f", type: "Lx;" }),
   ).toMatchObject({ status: "ambiguous", reason: "type-mismatch" });
   expect(
-    resolveProguardMethod(aliases, {
-      className: "a",
-      name: "m",
-      descriptor: "([Lx;)V",
-    }),
+    resolveProguardMethod(aliases, methodRef("a", "m", "([Lx;)V")),
   ).toMatchObject({ status: "ambiguous", reason: "descriptor-mismatch" });
   expect(
     resolveProguardField(aliases, { className: "a", name: "g", type: "Ld/e;" }),
   ).toMatchObject({ status: "mapped" });
   expect(
-    resolveProguardMethod(aliases, {
-      className: "a",
-      name: "n",
-      descriptor: "(Ld/e;)[Ld/e;",
-    }),
+    resolveProguardMethod(aliases, methodRef("a", "n", "(Ld/e;)[Ld/e;")),
   ).toMatchObject({ status: "mapped" });
 });
 
@@ -464,11 +428,10 @@ it("resolves many repeated aliases without losing duplicate class evidence", () 
     candidate_count: count,
   });
   expect(
-    resolveProguardMethod(repeated, {
-      className: "a",
-      name: "m",
-      descriptor: `(${"Lt;".repeat(255)})V`,
-    }),
+    resolveProguardMethod(
+      repeated,
+      methodRef("a", "m", `(${"Lt;".repeat(255)})V`),
+    ),
   ).toMatchObject({ status: "ambiguous", candidate_count: 1_000 });
 });
 
@@ -507,19 +470,11 @@ it("indexes many distinct residual signatures without merging away late candidat
   );
   expect(many.records.methods).toBe(count);
   expect(
-    resolveProguardMethod(many, {
-      className: "a",
-      name: "m",
-      descriptor: "()Lr39999;",
-    }),
+    resolveProguardMethod(many, methodRef("a", "m", "()Lr39999;")),
   ).toMatchObject({ status: "mapped", mapped: { name: "run" } });
-  expect(
-    resolveProguardMethod(many, {
-      className: "a",
-      name: "m",
-      descriptor: "()V",
-    }),
-  ).toMatchObject({ status: "ambiguous", candidate_count: count });
+  expect(resolveProguardMethod(many, methodRef("a", "m", "()V"))).toMatchObject(
+    { status: "ambiguous", candidate_count: count },
+  );
 });
 
 it.each([false, true])(
@@ -541,18 +496,10 @@ it.each([false, true])(
     const merged = parse(input.join("\n"));
     for (const descriptor of ["(I)V", "()V"])
       expect(
-        resolveProguardMethod(merged, {
-          className: "a",
-          name: "m",
-          descriptor,
-        }),
+        resolveProguardMethod(merged, methodRef("a", "m", descriptor)),
       ).toMatchObject({ status: "mapped" });
     expect(
-      resolveProguardMethod(merged, {
-        className: "a",
-        name: "m",
-        descriptor: "()J",
-      }),
+      resolveProguardMethod(merged, methodRef("a", "m", "()J")),
     ).toMatchObject({ status: "ambiguous", candidate_count: 2 });
   },
 );
@@ -579,11 +526,7 @@ it("compares explicit residual metadata exactly without falling back to original
     ["(La;)La;", "ambiguous"],
   ] as const)
     expect(
-      resolveProguardMethod(metadata, {
-        className: "a",
-        name: "m",
-        descriptor,
-      }),
+      resolveProguardMethod(metadata, methodRef("a", "m", descriptor)),
     ).toMatchObject({ status });
 });
 
@@ -605,18 +548,14 @@ it("does not expand a 5 MiB alias into a 640 MiB prototype before finding a late
     malformed: 0,
   });
   expect(
-    resolveProguardMethod(
-      expanded,
-      { className: "a", name: "m", descriptor: "(I)V" },
-      { candidates: 1 },
-    ),
+    resolveProguardMethod(expanded, methodRef("a", "m", "(I)V"), {
+      candidates: 1,
+    }),
   ).toMatchObject({ status: "mapped", mapped: { name: "later" } });
   expect(
-    resolveProguardMethod(
-      expanded,
-      { className: "a", name: "m", descriptor: "()V" },
-      { candidates: 1 },
-    ),
+    resolveProguardMethod(expanded, methodRef("a", "m", "()V"), {
+      candidates: 1,
+    }),
   ).toMatchObject({
     status: "ambiguous",
     reason: "descriptor-mismatch",
@@ -627,11 +566,7 @@ it("does not expand a 5 MiB alias into a 640 MiB prototype before finding a late
     resolveProguardField(expanded, { className: "a", name: "f", type: "I" }),
   ).toMatchObject({ status: "ambiguous", reason: "type-mismatch" });
   expect(
-    resolveProguardMethod(expanded, {
-      className: "a",
-      name: "r",
-      descriptor: "()I",
-    }),
+    resolveProguardMethod(expanded, methodRef("a", "r", "()I")),
   ).toMatchObject({ status: "ambiguous", reason: "descriptor-mismatch" });
 });
 
@@ -670,11 +605,7 @@ it("maps fields and methods with tab indentation and type separators", () => {
     resolveProguardField(observed, { className: "a", name: "c", type: "I" }),
   ).toMatchObject({ status: "mapped", mapped: { name: "counter" } });
   expect(
-    resolveProguardMethod(observed, {
-      className: "a",
-      name: "r",
-      descriptor: "()V",
-    }),
+    resolveProguardMethod(observed, methodRef("a", "r", "()V")),
   ).toMatchObject({ status: "mapped", mapped: { name: "run" } });
 });
 
@@ -826,11 +757,10 @@ it("preserves Unicode class, member, qualified owner and parameter values when a
     mapped: { class: "外部.所有者", name: "字段", type: "原名.类型" },
   });
   expect(
-    resolveProguardMethod(retained, {
-      className: "r.所有者$内部",
-      name: "法",
-      descriptor: "([Lr/类型𐐀;J)[[Lr/类型𐐀;",
-    }),
+    resolveProguardMethod(
+      retained,
+      methodRef("r.所有者$内部", "法", "([Lr/类型𐐀;J)[[Lr/类型𐐀;"),
+    ),
   ).toMatchObject({
     status: "mapped",
     mapped: {
@@ -871,18 +801,13 @@ it("preserves header code units and JSON-escaped lone surrogates in admitted met
     }),
   ).toMatchObject({ status: "mapped", mapped: { name: "field" } });
   expect(
-    resolveProguardMethod(retained, {
-      className: "a",
-      name: "m",
-      descriptor: methodSignature,
-    }),
+    resolveProguardMethod(retained, methodRef("a", "m", methodSignature)),
   ).toMatchObject({ status: "mapped", mapped: { name: "method" } });
   expect(
-    resolveProguardMethod(retained, {
-      className: "a",
-      name: "m",
-      descriptor: methodSignature.replaceAll(/\p{Surrogate}/gu, "�"),
-    }),
+    resolveProguardMethod(
+      retained,
+      methodRef("a", "m", methodSignature.replaceAll(/\p{Surrogate}/gu, "�")),
+    ),
   ).toMatchObject({ status: "ambiguous", reason: "descriptor-mismatch" });
 });
 
@@ -911,11 +836,7 @@ it("does not cumulatively charge deduplicated line-range splits", () => {
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
   expect(parsed.value.records.methods).toBe(200);
   expect(
-    resolveProguardMethod(parsed.value, {
-      className: "a",
-      name: "b",
-      descriptor: "()V",
-    }),
+    resolveProguardMethod(parsed.value, methodRef("a", "b", "()V")),
   ).toMatchObject({ status: "mapped", mapped: { name: "run" } });
 });
 
@@ -933,11 +854,7 @@ it("charges only the retained outermost inline frame", () => {
   );
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.error));
   expect(
-    resolveProguardMethod(parsed.value, {
-      className: "a",
-      name: "b",
-      descriptor: "()V",
-    }),
+    resolveProguardMethod(parsed.value, methodRef("a", "b", "()V")),
   ).toMatchObject({
     status: "mapped",
     mapped: { class: "Owner", name: "outer99" },
@@ -957,11 +874,7 @@ it("keeps class-local method keys small while distinguishing qualified foreign o
     "Owner -> a:\n    void run() -> b\n    void foreign.Owner.run() -> b",
   );
   expect(
-    resolveProguardMethod(qualified, {
-      className: "a",
-      name: "b",
-      descriptor: "()V",
-    }),
+    resolveProguardMethod(qualified, methodRef("a", "b", "()V")),
   ).toMatchObject({
     status: "ambiguous",
     candidate_count: 2,
@@ -987,11 +900,9 @@ it("streams total candidate counts with bounded stable samples for classes and m
       ["field0", "field1"],
     ],
     [
-      resolveProguardMethod(
-        many,
-        { className: "a", name: "c", descriptor: "()V" },
-        { candidates: 2 },
-      ),
+      resolveProguardMethod(many, methodRef("a", "c", "()V"), {
+        candidates: 2,
+      }),
       ["method0", "method1"],
     ],
   ] as const;
@@ -1023,15 +934,7 @@ it("keeps bounded verified and mismatch samples from the same member candidates"
     ].join("\n"),
   );
   expect(
-    resolveProguardMethod(
-      many,
-      {
-        className: "a",
-        name: "b",
-        descriptor: "(I)V",
-      },
-      { candidates: 1 },
-    ),
+    resolveProguardMethod(many, methodRef("a", "b", "(I)V"), { candidates: 1 }),
   ).toMatchObject({
     status: "ambiguous",
     reason: "multiple-records",
@@ -1039,11 +942,7 @@ it("keeps bounded verified and mismatch samples from the same member candidates"
     candidates: [{ name: "first" }],
   });
   expect(
-    resolveProguardMethod(
-      many,
-      { className: "a", name: "b", descriptor: "(B)V" },
-      { candidates: 2 },
-    ),
+    resolveProguardMethod(many, methodRef("a", "b", "(B)V"), { candidates: 2 }),
   ).toMatchObject({
     status: "ambiguous",
     reason: "descriptor-mismatch",
@@ -1111,11 +1010,7 @@ it("keeps conflicting repeated residual signatures ambiguous instead of last-win
     });
   for (const descriptor of ["()V", "(I)V"])
     expect(
-      resolveProguardMethod(conflict, {
-        className: "a",
-        name: "c",
-        descriptor,
-      }),
+      resolveProguardMethod(conflict, methodRef("a", "c", descriptor)),
     ).toMatchObject({
       status: "ambiguous",
       reason: "residual-signature-conflict",

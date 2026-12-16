@@ -76,8 +76,6 @@ const classifyAddressRegion = (
     return "other";
   }
   if (architecture === "riscv32" || architecture === "riscv64") {
-    // Narrow RISC-V platform/MCU peripheral apertures (CLINT, PLIC, SiFive/QEMU, GD32VF/CH32V APB/AHB, ESP32-C3/C6/H2 MMIO, QingKe PFIC/SysTick)
-    // excluding ESP32-C3/C6 mapped flash (0x3c00_0000..0x3dff_ffff, 0x4200_0000..0x43ff_ffff) and SRAM (0x4037_c000..0x408f_ffff).
     if (
       (synthesizedAddress >= 0x0200_0000n &&
         synthesizedAddress < 0x0300_0000n) ||
@@ -98,7 +96,6 @@ const classifyAddressRegion = (
     return "other";
   }
   if (architecture === "ppc32be") {
-    // PowerPC Book-E / MPC5xxx / PowerQUICC peripheral bridge windows
     if (
       (synthesizedAddress >= 0xc3e0_0000n &&
         synthesizedAddress <= 0xc3ff_ffffn) ||
@@ -108,10 +105,13 @@ const classifyAddressRegion = (
     }
     return "other";
   }
-  // arm64 bare-metal SoC MMIO windows (0x0800_0000..0x3fff_ffff GIC/UART/peripherals, high peripheral apertures)
+  const imageInHighWindow =
+    options.imageStart < 0x1_0000_0000n && options.imageEnd > 0xf000_0000n;
   if (
     (synthesizedAddress >= 0x0800_0000n && synthesizedAddress < 0x4000_0000n) ||
-    (synthesizedAddress >= 0xf000_0000n && synthesizedAddress < 0x1_0000_0000n)
+    (synthesizedAddress >= 0xf000_0000n &&
+      synthesizedAddress < 0x1_0000_0000n &&
+      !(imageInHighWindow && synthesizedAddress >= options.imageStart))
   ) {
     return "architectural_mmio";
   }
@@ -210,7 +210,6 @@ const validateScanSelection = (
   return ok(baseAddress);
 };
 
-/** Disassemble split-immediate MMIO peripheral accesses and bind optional CMSIS-SVD registers. */
 export const parseFirmwareMmioSynthesis = (
   options: ParseFirmwareMmioSynthesisOptions,
 ): Result<

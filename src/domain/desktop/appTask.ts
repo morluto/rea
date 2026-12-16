@@ -4,6 +4,7 @@ import {
 } from "../portableBundleName.js";
 import { z } from "zod";
 
+import { firstDuplicateIndex } from "../canonicalOrdering.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { jsonPointerSyntaxProblem } from "../jsonPointer.js";
 import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
@@ -11,7 +12,6 @@ import { err, ok, type Result } from "../result.js";
 import { describeValidationFailure } from "../validationFailure.js";
 import { selectorOf } from "./viewSelector.js";
 
-/** The prompt a drafted task carries until its author replaces it. */
 export const DRAFT_PROMPT =
   "REPLACE: what the user asks to have done in the app, in their own words.";
 
@@ -43,11 +43,9 @@ const wholeText = {
     ),
 };
 
-/** Text with each run of XML whitespace (space, tab, CR, LF) made one space and none at either end, as XPath's normalize-space(). */
 export const collapseWhitespace = (text: string): string =>
   text.replace(/[ \t\r\n]+/gu, " ").replace(/^ | $/gu, "");
 
-/** One kind of check: its id, kind and file, then its own fields. */
 const kind = <Kind extends string, Shape extends z.ZodRawShape>(
   name: Kind,
   shape: Shape,
@@ -59,7 +57,6 @@ const kind = <Kind extends string, Shape extends z.ZodRawShape>(
     ...shape,
   });
 
-/** What a reader's argv or stdin names the file by: the path of a private copy of it. */
 export const READER_FILE_PLACEHOLDER = "{file}";
 
 const readerField = {
@@ -120,7 +117,6 @@ const checkSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** How long a reader may run when it does not say, and the most it may ask for. */
 export const READER_TIMEOUT_S = { default: 60, max: 300 } as const;
 
 const readerSchema = z.strictObject({
@@ -171,7 +167,6 @@ const readerSchema = z.strictObject({
     ),
 });
 
-/** A task file as an agent writes it: a portable name, a prompt, declarative checks and the readers some read through. */
 export const desktopTaskSchema = z.strictObject({
   name: z.string().min(1),
   prompt: z.string().trim().min(1),
@@ -186,14 +181,10 @@ export const desktopTaskSchema = z.strictObject({
     ),
 });
 
-/** One check as written, its id optional. */
 export type DesktopTaskCheckInput = z.infer<typeof checkSchema>;
-/** One check with its id settled. */
 export type DesktopTaskCheck = DesktopTaskCheckInput & { readonly id: string };
-/** A command that reads one file with the app's own headless mode, for checks to read its view. */
 export type DesktopTaskReader = z.infer<typeof readerSchema>;
 
-/** A task whose checks are well formed and have unique ids, with the readers its checks read through, if any. */
 export interface DesktopTask {
   readonly name: string;
   readonly prompt: string;
@@ -201,7 +192,6 @@ export interface DesktopTask {
   readonly readers?: readonly DesktopTaskReader[];
 }
 
-/** The check kinds each reader output serves. */
 const READER_KINDS = {
   json: ["value_equals", "value_absent", "member_count"],
   lines: ["lines_present", "lines_absent", "line_count"],
@@ -210,13 +200,11 @@ const READER_KINDS = {
   readonly DesktopTaskCheck["kind"][]
 >;
 
-/** Checks that count lines, rows or the members of an array. */
 export type CountCheck = Extract<
   DesktopTaskCheck,
   { kind: "line_count" | "row_count" | "member_count" }
 >;
 
-/** A count comparison: exactly one of equals, at_least and at_most. */
 export const countComparison = (
   check: CountCheck,
 ):
@@ -229,7 +217,6 @@ export const countComparison = (
   return given.length === 1 ? given[0] : undefined;
 };
 
-/** Checks that read a view at a JSON pointer. */
 export type PointerCheck = Extract<
   DesktopTaskCheck,
   {
@@ -251,7 +238,6 @@ export const isPointerCheck = (
   check.kind === "text_contains" ||
   check.kind === "member_count";
 
-/** A home-relative path in its one spelling: no leading slash, empty, `.` or `..` segment. */
 const isHomePath = (path: string): boolean =>
   path
     .split("/")
@@ -260,7 +246,6 @@ const isHomePath = (path: string): boolean =>
 /** An ISO 8601 date and time. */
 const ISO_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/u;
-/** C's `asctime` and `ctime` form, `Www Mmm dd hh:mm:ss yyyy`, the day padded with a space, as AbiWord stamps a save. */
 const ASCTIME_TIMESTAMP =
   /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ 0-3]?\d \d{2}:\d{2}:\d{2} \d{4}$/u;
 
@@ -271,7 +256,6 @@ export const isTimestamp = (value: JsonValue): boolean => {
   return ISO_TIMESTAMP.test(trimmed) || ASCTIME_TIMESTAMP.test(trimmed);
 };
 
-/** Expected values a check compares, for the timestamp guard. */
 const expectedValues = (check: DesktopTaskCheck): readonly JsonValue[] => {
   switch (check.kind) {
     case "value_equals":
@@ -287,9 +271,7 @@ const expectedValues = (check: DesktopTaskCheck): readonly JsonValue[] => {
   }
 };
 
-/** What is wrong with a pointer check's pointer, or with what a text check searches for, or undefined. */
 const pointerProblem = (check: PointerCheck): string | undefined => {
-  // A count may take a whole file, as a JSON file whose top level is an array.
   if (check.pointer === "")
     return check.kind === "member_count"
       ? undefined
@@ -306,7 +288,6 @@ const pointerProblem = (check: PointerCheck): string | undefined => {
     : undefined;
 };
 
-/** What is wrong with one check beyond its shape, or undefined. */
 const checkProblem = (
   check: Exclude<DesktopTaskCheck, { kind: "screen_judge" }>,
 ): string | undefined => {
@@ -349,7 +330,6 @@ const checkProblem = (
     : `${JSON.stringify(stamped)} looks like a time the app stamps; leave volatile values out of checks`;
 };
 
-/** What is wrong with one reader on its own, or undefined. */
 const readerProblem = (reader: DesktopTaskReader): string | undefined => {
   if (!isHomePath(reader.file))
     return `file ${JSON.stringify(reader.file)} must be a path under the home, such as Documents/poster.xcf, without a leading slash, . or .. segments`;
@@ -360,15 +340,14 @@ const readerProblem = (reader: DesktopTaskReader): string | undefined => {
     : `its argv and stdin name no ${READER_FILE_PLACEHOLDER}, the copy of ${reader.file} it reads`;
 };
 
-/** What is wrong with the readers and the checks that read through them, or undefined. */
 const readersProblem = (
   readers: readonly DesktopTaskReader[],
   checks: readonly DesktopTaskCheck[],
 ): string | undefined => {
   const ids = readers.map((reader) => reader.id);
-  const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
+  const repeated = firstDuplicateIndex(ids);
   if (repeated !== undefined)
-    return `two readers have the id ${JSON.stringify(repeated)}.`;
+    return `two readers have the id ${JSON.stringify(ids[repeated])}.`;
   for (const reader of readers) {
     const problem = readerProblem(reader);
     if (problem !== undefined)
@@ -394,7 +373,6 @@ const readersProblem = (
     : `reader ${JSON.stringify(unread.id)} is read by no check; remove it or name it in a check's reader.`;
 };
 
-/** What is wrong with a task's screen judges beside its other checks and readers, or undefined. */
 const screenProblem = (
   checks: readonly DesktopTaskCheck[],
   readers: readonly DesktopTaskReader[] | undefined,
@@ -407,7 +385,6 @@ const screenProblem = (
     : "a task with screen_judge checks takes no readers.";
 };
 
-/** Parse a task file and settle its check ids, or say what is wrong with it. */
 export const parseDesktopTask = (
   value: unknown,
 ): Result<DesktopTask, string> => {
@@ -427,9 +404,9 @@ export const parseDesktopTask = (
     id: check.id ?? `check-${String(index + 1)}`,
   }));
   const ids = settled.map((check) => check.id);
-  const repeated = ids.find((id, index) => ids.indexOf(id) !== index);
+  const repeated = firstDuplicateIndex(ids);
   if (repeated !== undefined)
-    return err(`two checks have the id ${JSON.stringify(repeated)}.`);
+    return err(`two checks have the id ${JSON.stringify(ids[repeated])}.`);
   for (const check of settled) {
     const problem =
       check.kind === "screen_judge" ? undefined : checkProblem(check);

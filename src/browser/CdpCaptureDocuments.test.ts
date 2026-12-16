@@ -119,12 +119,10 @@ it("publishes exact approved frame URLs and counts malformed and foreign childre
 const mixedDomColumns = [
   [9, 1, -1, -1, []],
   [1, 2, -1, 0, []],
-  // Wrong wire types in name, parent, value, and attribute references.
   [1, "3", -1, 1, []],
   [1, 3, -1, "1", []],
   [1, 3, "0", 1, []],
   [1, 3, -1, 1, [4, "bad", 4, 5]],
-  // Malformed and missing string references, including the value-only -1 sentinel.
   [1, -1, -1, 1, []],
   [1, 20, -1, 1, []],
   [1, 7, -1, 1, []],

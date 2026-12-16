@@ -3,13 +3,8 @@ import type {
   HardwareChannelDirection,
   HardwareTargetBasis,
 } from "./hardwareInstructionChannels.js";
-import type { ClassifiedInstruction } from "./hardwareInstructionRiscv.js";
+import type { ClassifiedInstruction } from "./hardwareInstructionClassification.js";
 
-/**
- * Architectural 8-bit x86 I/O ports reachable through immediate `IN`/`OUT`
- * (`imm8`, `0x00..0xff`). 16-bit ports above `0xff` (such as `0x3f8` UART or
- * `0xcf8`/`0xcfc` PCI configuration space) must be selected through `DX`.
- */
 const X86_KNOWN_IMM8_PORTS: Readonly<Record<number, string>> = {
   0x20: "8259A Master PIC Command",
   0x21: "8259A Master PIC Data / IMR",
@@ -65,6 +60,17 @@ const parseX86PortOperand = (
   }
   return { target: null, description: null, basis: "unresolved_operand" };
 };
+
+const controlWithoutTarget = (
+  category: HardwareChannelCategory,
+  description: string,
+) => ({
+  category,
+  direction: "control" as const,
+  target: null,
+  description,
+  basis: "not_applicable" as const,
+});
 
 const X86_SIMPLE_OPS: Readonly<
   Record<
@@ -141,55 +147,19 @@ const X86_SIMPLE_OPS: Readonly<
     description: "CPU Identification leaf query",
     basis: "architecture_manual",
   },
-  wbinvd: {
-    category: "cache_or_tlb",
-    direction: "control",
-    target: null,
-    description: "Write Back and Invalidate Cache",
-    basis: "not_applicable",
-  },
-  invd: {
-    category: "cache_or_tlb",
-    direction: "control",
-    target: null,
-    description: "Invalidate Internal Caches",
-    basis: "not_applicable",
-  },
-  invlpg: {
-    category: "cache_or_tlb",
-    direction: "control",
-    target: null,
-    description: "Invalidate TLB Entry",
-    basis: "not_applicable",
-  },
-  mfence: {
-    category: "memory_barrier",
-    direction: "control",
-    target: null,
-    description: "Memory Fence",
-    basis: "not_applicable",
-  },
-  lfence: {
-    category: "memory_barrier",
-    direction: "control",
-    target: null,
-    description: "Load Fence",
-    basis: "not_applicable",
-  },
-  sfence: {
-    category: "memory_barrier",
-    direction: "control",
-    target: null,
-    description: "Store Fence",
-    basis: "not_applicable",
-  },
-  hlt: {
-    category: "power_or_wait",
-    direction: "control",
-    target: null,
-    description: "Halt until next external interrupt",
-    basis: "not_applicable",
-  },
+  wbinvd: controlWithoutTarget(
+    "cache_or_tlb",
+    "Write Back and Invalidate Cache",
+  ),
+  invd: controlWithoutTarget("cache_or_tlb", "Invalidate Internal Caches"),
+  invlpg: controlWithoutTarget("cache_or_tlb", "Invalidate TLB Entry"),
+  mfence: controlWithoutTarget("memory_barrier", "Memory Fence"),
+  lfence: controlWithoutTarget("memory_barrier", "Load Fence"),
+  sfence: controlWithoutTarget("memory_barrier", "Store Fence"),
+  hlt: controlWithoutTarget(
+    "power_or_wait",
+    "Halt until next external interrupt",
+  ),
   rsm: {
     category: "privilege_or_trap",
     direction: "control",
@@ -197,48 +167,18 @@ const X86_SIMPLE_OPS: Readonly<
     description: "Resume from System Management Mode",
     basis: "architecture_manual",
   },
-  syscall: {
-    category: "privilege_or_trap",
-    direction: "control",
-    target: null,
-    description: "Fast System Call",
-    basis: "not_applicable",
-  },
-  sysret: {
-    category: "privilege_or_trap",
-    direction: "control",
-    target: null,
-    description: "Return from Fast System Call",
-    basis: "not_applicable",
-  },
-  iret: {
-    category: "privilege_or_trap",
-    direction: "control",
-    target: null,
-    description: "Interrupt Return",
-    basis: "not_applicable",
-  },
-  iretd: {
-    category: "privilege_or_trap",
-    direction: "control",
-    target: null,
-    description: "Interrupt Return (32-bit)",
-    basis: "not_applicable",
-  },
-  iretq: {
-    category: "privilege_or_trap",
-    direction: "control",
-    target: null,
-    description: "Interrupt Return (64-bit)",
-    basis: "not_applicable",
-  },
-  vmcall: {
-    category: "privilege_or_trap",
-    direction: "control",
-    target: null,
-    description: "Call to VM Monitor (Hypercall)",
-    basis: "not_applicable",
-  },
+  syscall: controlWithoutTarget("privilege_or_trap", "Fast System Call"),
+  sysret: controlWithoutTarget(
+    "privilege_or_trap",
+    "Return from Fast System Call",
+  ),
+  iret: controlWithoutTarget("privilege_or_trap", "Interrupt Return"),
+  iretd: controlWithoutTarget("privilege_or_trap", "Interrupt Return (32-bit)"),
+  iretq: controlWithoutTarget("privilege_or_trap", "Interrupt Return (64-bit)"),
+  vmcall: controlWithoutTarget(
+    "privilege_or_trap",
+    "Call to VM Monitor (Hypercall)",
+  ),
 };
 
 const classifyX86ControlRegMove = (

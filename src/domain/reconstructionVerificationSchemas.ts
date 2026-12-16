@@ -79,7 +79,6 @@ export const reconstructionClaimSelector = (
   ]);
 };
 
-/** Finite, typed behavioral, structural, and visual specification. */
 export const reconstructionSpecificationSchema = z
   .object({
     name: z.string().trim().min(1),
@@ -99,7 +98,6 @@ export const reconstructionSpecificationSchema = z
       });
   });
 
-/** Reconstruction-verification input. */
 export const reconstructionVerificationInputSchema = z.strictObject({
   specification: reconstructionSpecificationSchema,
 });
@@ -154,7 +152,6 @@ export const summarizeReconstructionClaims = (
   return summary;
 };
 
-/** Evidence-cited result over every declared claim. */
 export const reconstructionVerificationResultSchema = z
   .object({
     status: verificationStatusSchema,

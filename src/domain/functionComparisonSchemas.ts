@@ -299,7 +299,6 @@ const functionMatchSchema = z.discriminatedUnion("method", [
   }),
 ]);
 
-/** Deterministic dimension-classified function comparison Evidence payload. */
 export const functionComparisonResultSchema = z
   .object({
     status: comparisonStatusSchema,

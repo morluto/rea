@@ -20,6 +20,7 @@ import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.
 import { rizinTestInferiorTty } from "./RizinTestInferiorTty.js";
 import { createInjectedProcess } from "./RizinDebugSessionCoverage.fixtures.js";
 import { waitForTestPidFile } from "../../support/process/pidFile.js";
+import { assertRequiredRizin } from "../../support/requiredRizin.js";
 
 let terminal: ReturnType<typeof spawn> | undefined;
 let manager: RizinDebugSessionManager | undefined;
@@ -28,6 +29,11 @@ let inferiorPid: number | undefined;
 let providerPid: number | undefined;
 let providerWatchdogPid: number | undefined;
 const rizinBinary = findRizinBinary();
+assertRequiredRizin("RizinInferiorTty", rizinBinary);
+if (process.env.REA_REQUIRE_RIZIN === "0.7.4" && process.platform !== "linux")
+  throw new Error(
+    `RizinInferiorTty's Rizin 0.7.4 gate runs only on Linux, not ${process.platform}`,
+  );
 
 afterEach(async () => {
   await manager?.closeAll().catch(() => undefined);
@@ -311,7 +317,6 @@ it.skipIf(process.platform !== "linux")(
     expect(manager!.status(sessionId)?.state).toBe("closed");
     expect(providerPid).toBeDefined();
     await waitForPosixProcessStopped(providerPid!);
-    // The target was never signalled: it keeps running after owned cleanup.
     expect(inferiorPid).toBeDefined();
     await expectProcessRunning(inferiorPid);
     const stat = await readFile(`/proc/${inferiorPid!}/stat`, "utf8");

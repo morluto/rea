@@ -1,3 +1,4 @@
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import type { CallRelationshipDirection } from "../contracts/enhancedInputs.js";
 import {
   CALL_RELATIONSHIP_TRAVERSALS,
@@ -18,7 +19,10 @@ import {
   failedWithPartialResult,
   type EnhancedResult,
 } from "./EnhancedToolTypes.js";
-import { resolveProcedureAddress } from "./ProcedureAddressResolution.js";
+import {
+  remapProcedureAddressError,
+  resolveProcedureAddress,
+} from "./ProcedureAddressResolution.js";
 import {
   combineRelationshipDiscovery,
   withRequiredLimitedDirections,
@@ -84,7 +88,6 @@ interface DiscoveredEdge {
   readonly discoveryDepth: number;
 }
 
-/** Trace direct caller/callee relationships until the graph is exhausted or the goal is reached. */
 export const traceCallPath = async (
   call: AnalysisCall,
   callRelationship: CallRelationshipObserver,
@@ -92,11 +95,19 @@ export const traceCallPath = async (
   signal?: AbortSignal,
 ): EnhancedResult => {
   const start = await resolveProcedureAddress(call, input.start, signal);
-  if (!start.ok) return start;
+  if (!start.ok) {
+    return err(
+      remapProcedureAddressError(start.error, "trace_call_path", "start"),
+    );
+  }
   let goal: string | undefined;
   if (input.goal !== undefined) {
     const resolved = await resolveProcedureAddress(call, input.goal, signal);
-    if (!resolved.ok) return resolved;
+    if (!resolved.ok) {
+      return err(
+        remapProcedureAddressError(resolved.error, "trace_call_path", "goal"),
+      );
+    }
     goal = resolved.value;
   }
   const resolvedInput: CallPathTraceInput = {
@@ -210,7 +221,6 @@ const expandAddress = async (
       relation,
     );
   }
-  // A provider failure delivered with cancellation remains the selected outcome.
   if (
     read.status === "stopped" ||
     (read.status === "unavailable" && isAborted(signal))
@@ -284,7 +294,6 @@ const expandAddress = async (
   return ok(false);
 };
 
-/** Only the selected goal needs a path; each discovered node owns one parent link. */
 const reconstructPath = (goal: TraceNode): string[] => {
   const path: string[] = [];
   for (let node: TraceNode | undefined = goal; node; node = node.parent)
@@ -337,13 +346,13 @@ const projectTrace = (input: CallPathTraceInput, state: TraceState) => {
       .sort(
         (left, right) =>
           left.depth - right.depth ||
-          compareAddress(left.address, right.address),
+          compareUtf16Strings(left.address, right.address),
       ),
     edges: [...state.edges.values()].sort(
       (left, right) =>
         left.discovery_depth - right.discovery_depth ||
-        compareAddress(left.source_address, right.source_address) ||
-        compareAddress(left.target_address, right.target_address),
+        compareUtf16Strings(left.source_address, right.source_address) ||
+        compareUtf16Strings(left.target_address, right.target_address),
     ),
     traversal_path: state.traversalPath,
     failures: state.failures,
@@ -352,7 +361,7 @@ const projectTrace = (input: CallPathTraceInput, state: TraceState) => {
     },
     relationship_coverage: Object.fromEntries(
       [...state.relationshipCoverage.entries()].sort(([left], [right]) =>
-        compareAddress(left, right),
+        compareUtf16Strings(left, right),
       ),
     ),
     truncated: state.residual.size > 0,
@@ -364,8 +373,5 @@ const projectTrace = (input: CallPathTraceInput, state: TraceState) => {
   };
 };
 
-const compareAddress = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 const sortedUniqueAddresses = (addresses: readonly string[]): string[] =>
-  [...new Set(addresses)].sort(compareAddress);
+  [...new Set(addresses)].sort(compareUtf16Strings);

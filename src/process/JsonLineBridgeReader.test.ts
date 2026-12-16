@@ -80,8 +80,6 @@ describe("JSON-line bridge reader", () => {
   });
 
   it("refuses a schema-valid success on the reserved id without delivering it", () => {
-    // Hopper's envelope admits id 0, so the reader's own reserved-id check
-    // is what keeps this success from reaching a request.
     const delivered: unknown[] = [];
     const failures: JsonLineBridgeFailure[] = [];
     let rejected = false;

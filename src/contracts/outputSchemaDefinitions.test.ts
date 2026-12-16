@@ -11,7 +11,6 @@ import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "./analysisViewToolContracts.js";
 import { advertisedOutputJsonSchema } from "./toolSchemaMetadata.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-// An object alternative whose serialized size exceeds the inline bound.
 const largeAlternative = (kind: string, reference: string) => ({
   type: "object",
   properties: {
@@ -128,7 +127,6 @@ describe("shareOutputDefinitions", () => {
         innerB: { type: "integer", minimum: 1 },
         outerA: { type: "array", items: { $ref: "#/$defs/innerA" } },
         outerB: { type: "array", items: { $ref: "#/$defs/innerB" } },
-        // Same keywords as innerA but a different value: kept.
         other: { type: "integer", minimum: 2 },
       },
     });
@@ -210,8 +208,6 @@ describe("shareOutputDefinitions", () => {
   });
 });
 
-// Its results are validated against this schema in analysisDetail.test.ts and
-// BrowserScenarioViews.test.ts.
 it("advertises the analysis view output without large inline alternatives", () => {
   const contract = ANALYSIS_VIEW_TOOL_CONTRACTS.find(
     ({ name }) => name === "inspect_analysis_view",
@@ -253,29 +249,14 @@ describe("shareOutputDefinitions incremental merge & length bounds", () => {
   });
 
   it("hoists alternatives strictly past INLINE_ALTERNATIVE_BYTES including escapes", () => {
-    const exactBase = {
+    const alternative = (description: string) => ({
       type: "object",
-      properties: { p: { type: "string", description: "" } },
-    };
-    const overhead = JSON.stringify(exactBase).length;
-    const exactFit = {
-      ...exactBase,
-      properties: {
-        p: {
-          type: "string",
-          description: "x".repeat(INLINE_ALTERNATIVE_BYTES - overhead),
-        },
-      },
-    };
-    const oneOver = {
-      ...exactBase,
-      properties: {
-        p: {
-          type: "string",
-          description: `${"x".repeat(INLINE_ALTERNATIVE_BYTES - overhead)}\n`,
-        },
-      },
-    };
+      properties: { p: { type: "string", description } },
+    });
+    const overhead = JSON.stringify(alternative("")).length;
+    const padding = "x".repeat(INLINE_ALTERNATIVE_BYTES - overhead);
+    const exactFit = alternative(padding);
+    const oneOver = alternative(`${padding}\n`);
     expect(JSON.stringify(exactFit).length).toBe(INLINE_ALTERNATIVE_BYTES);
     expect(JSON.stringify(oneOver).length).toBe(INLINE_ALTERNATIVE_BYTES + 2);
     const shared = shareOutputDefinitions({

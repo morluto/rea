@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { classifyArtifactContent } from "./inventory/ArtifactGraphConstruction.js";
 import { createArtifactClassificationProbe } from "./ArtifactClassificationProbe.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { pe } from "../domain/binaryTarget.fixture.js";
@@ -46,8 +47,7 @@ const files: readonly Iso9660FixtureFile[] = [
 const listing = async (path: string) => {
   const reader = new Iso9660ArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const contents = new Map<string, Buffer>();
     for (const entry of entries)
       if (entry.kind === "file")
@@ -72,6 +72,83 @@ it("classifies an image by its sector 16 descriptor, not its name, when streamed
   ).toMatchObject({ kind: "container", format: "iso9660" });
 });
 
+it("reports an in-record Rock Ridge alternate name only when System Use is enabled", async () => {
+  const name = "installer-release-notes.txt";
+  const nmField = (text: string | Buffer, flags: number) => {
+    const data = typeof text === "string" ? Buffer.from(text) : text;
+    return Buffer.concat([
+      Buffer.from([0x4e, 0x4d, 5 + data.length, 1, flags]),
+      data,
+    ]);
+  };
+  const continuation = Buffer.alloc(28);
+  Buffer.from([0x43, 0x45, 28, 1]).copy(continuation);
+  const joined = Buffer.concat([
+    nmField("installer-", 1),
+    nmField("release-notes.txt", 0),
+  ]);
+  for (const [enabled, fields, expected] of [
+    [true, nmField(name, 0), name],
+    [true, joined, name],
+    [
+      true,
+      Buffer.concat([
+        nmField("installer-", 1),
+        continuation,
+        nmField("release-notes.txt", 0),
+      ]),
+      name,
+    ],
+    [false, joined, undefined],
+    [true, nmField("installer-", 1), undefined],
+    [true, nmField(name, 2), undefined],
+    [true, Buffer.concat([nmField("installer-", 1), continuation]), undefined],
+    [true, Buffer.concat([nmField(name, 0), continuation]), name],
+    [true, nmField(Buffer.from([0xc3, 0x28]), 0), undefined],
+  ] as const) {
+    const continuationBytes =
+      expected === name
+        ? Buffer.from([0x53, 0x54, 4, 1])
+        : nmField("release-notes.txt", 0);
+    const { bytes, layout } = buildIso9660Image({
+      files: [{ path: "INSTALLE.TXT", bytes: continuationBytes }],
+    });
+    const root = bytes.readUInt32LE(layout.primaryDescriptor + 158) * SECTOR;
+    const selfLength = bytes[root]!;
+    if (enabled) {
+      bytes.copyWithin(
+        root + selfLength + 8,
+        root + selfLength,
+        root + SECTOR - 8,
+      );
+      Buffer.from([0x53, 0x50, 7, 1, 0xbe, 0xef, 0, 0]).copy(
+        bytes,
+        root + selfLength,
+      );
+      bytes[root] = selfLength + 8;
+    }
+    const at = layout.primaryRecords.get("INSTALLE.TXT")! + (enabled ? 8 : 0);
+    const length = bytes[at]!;
+    fields.copy(bytes, at + length);
+    const ce = fields.indexOf(continuation);
+    if (ce >= 0) {
+      const pointer = at + length + ce;
+      const sector = bytes.readUInt32LE(at + 2);
+      bytes.writeUInt32LE(sector, pointer + 4);
+      bytes.writeUInt32BE(sector, pointer + 8);
+      bytes.writeUInt32LE(continuationBytes.length, pointer + 20);
+      bytes.writeUInt32BE(continuationBytes.length, pointer + 24);
+    }
+    bytes[at] = length + fields.length + (fields.length % 2);
+    const { entries } = await listing(await writeCarrier("names.iso", bytes));
+    const file = entries.find((entry) => entry.kind === "file")!;
+    expect(file.formatMetadata).toMatchObject({ identifier: "INSTALLE.TXT;1" });
+    if (expected !== undefined)
+      expect(file.formatMetadata).toHaveProperty("rock_ridge_name", expected);
+    else expect(file.formatMetadata).not.toHaveProperty("rock_ridge_name");
+  }
+});
+
 it("lists the same tree from primary and Joliet names, with Joliet spellings winning", async () => {
   const primary = await listing(
     await writeCarrier("primary.iso", buildIso9660Image({ files }).bytes),
@@ -84,7 +161,6 @@ it("lists the same tree from primary and Joliet names, with Joliet spellings win
   );
   const shape = (rows: typeof primary.entries) =>
     rows.map(({ path, kind, declaredSize }) => ({ path, kind, declaredSize }));
-  // Each directory's members are listed when it is read, depth first.
   expect(shape(joliet.entries)).toEqual([
     { path: "bin", kind: "directory", declaredSize: SECTOR },
     { path: "README.TXT", kind: "file", declaredSize: 17 },
@@ -96,7 +172,6 @@ it("lists the same tree from primary and Joliet names, with Joliet spellings win
       declaredSize: 3 * SECTOR + 17,
     },
   ]);
-  // The primary tree spells the executable in its own d-characters.
   expect(shape(primary.entries)).toEqual(
     shape(joliet.entries).map((row) =>
       row.path === "bin/setup.exe" ? { ...row, path: "bin/SETUP.EXE" } : row,
@@ -155,7 +230,6 @@ it("inventories volume facts and classifies an extracted executable child", asyn
   );
   const snapshot = await scanCanonicalArtifactInventory(path);
   expect(snapshot.manifest.root_format).toBe("iso9660");
-  // Only the Joliet tree is walked; the primary tree may list other files.
   expect(snapshot.coverage.status).toBe("unknown");
   expect(snapshot.limitations.join(" ")).toContain(
     "The primary directory tree (root extent at block",
@@ -236,13 +310,11 @@ it("concatenates contiguous and separated extents and refuses interleaved files"
   );
   const reader = new Iso9660ArtifactReader(path);
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const byPath = new Map(entries.map((entry) => [entry.path, entry]));
     expect(
       (await buffer(await reader.open(byPath.get("big.bin")!))).equals(big),
     ).toBe(true);
-    // Flags are observed in the first record, which continues the file.
     expect(byPath.get("big.bin")?.formatMetadata).toMatchObject({
       extent_count: 2,
       extent_layout: "contiguous",
@@ -283,8 +355,6 @@ it("concatenates contiguous and separated extents and refuses interleaved files"
           limitation: entry.limitations[0],
         });
     }
-    // A changed carrier is reported as changed, for an unreadable layout as
-    // for its readable sibling, not refused from the cached layout.
     await appendFile(path, Buffer.alloc(SECTOR));
     for (const name of ["big.bin", "split.bin", "units.bin"])
       await expect(reader.open(byPath.get(name)!), name).rejects.toMatchObject({
@@ -325,8 +395,7 @@ it("serves the first section's own carrier range when a later section is interle
     await writeCarrier("mixed.iso", bytes),
   );
   try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await collectEntries(reader);
     const entry = entries.find(({ path }) => path === "mixed.bin")!;
     expect(entry).toMatchObject({
       byteOffset: layout.fileOffsets.get("mixed.bin"),
@@ -382,8 +451,6 @@ it("cancels an unconsumed separated member and can read it again", async () => {
 });
 
 it("charges repeated separated ranges to the plaintext budget", async () => {
-  // 800 one-block sections, each rewritten to declare the whole 800-block
-  // run: about 1.3 GB declared by a separated file in a ~1.7 MB image.
   const sections = 800;
   const { bytes, layout } = buildIso9660Image({
     files: [
@@ -480,8 +547,6 @@ it("lists a primary identifier with bytes above 0x7F with an undeclared-charset 
 });
 
 it("keeps the ISO tree when a file inside the first MiB is a UEFI firmware volume", async () => {
-  // File extents are sector-aligned, so a whole aligned FFS2 volume sits in
-  // the first MiB where the whole-file UEFI probe would otherwise admit it.
   const firmware = buildImage({
     volumes: [
       buildFv({
@@ -514,8 +579,6 @@ it("keeps the ISO tree when a file inside the first MiB is a UEFI firmware volum
   const child = snapshot.occurrences.find(
     (row) => row.logical_path === "firmware/bios.fd",
   );
-  // Nested bytes are not whole-file firmware probed; the volume stays a
-  // member whose exact bytes can be extracted and inspected as a root.
   expect(child).toMatchObject({ entry_kind: "file", hash_status: "verified" });
   expect(
     snapshot.nodes.find((node) => node.artifact_id === child?.artifact_id)

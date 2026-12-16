@@ -1,4 +1,4 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { decode } from "@msgpack/msgpack";
 import {
   BinaryReader,
@@ -29,18 +29,7 @@ const metadataValueLimit = (maxValues: number) =>
     "entries",
   );
 
-/** Validate allocation and nesting costs before the standard decoder allocates containers. */
-const utf8 = strictUtf8Decoder("preserve");
-/**
- * HSA metadata maps use string keys. PAL `.registers` maps are keyed by
- * unsigned 32-bit register offsets, which normalize to their decimal spelling.
- */
 export type AmdMetadataKeys = "string" | "string-or-unsigned";
-/**
- * Decoded values one code object's notes may hold in total. Every retained or
- * projected fact derives from a decoded value, so sharing this allowance
- * across notes also bounds what consumers expand from them.
- */
 export class AmdMetadataValueBudget {
   used = 0;
 }
@@ -65,8 +54,6 @@ const preflight = (
     at += size;
     return start;
   };
-  // Strings return their text and non-negative integers their value, so map
-  // keys keep type identity until normalization.
   const value = (depth: number): string | bigint | undefined => {
     if (depth > AMD_METADATA_DEPTH)
       throw new BinaryResourceFailure(
@@ -143,8 +130,6 @@ const preflight = (
             );
       return signed >= 0n ? signed : undefined;
     }
-    // Every declared child requires at least one encoded byte, regardless of
-    // its type. Impossible extents are malformed independently of limits.
     if (count > bytes.length - at)
       rejectGpu("Truncated AMDGPU MessagePack metadata container");
     if ((map ? count / 2 : count) > limits.maxContainerEntries)
@@ -168,7 +153,10 @@ const preflight = (
     if (string) {
       strings.add(`${bytes.byteOffset + start}:${payload}`);
       try {
-        return utf8.decode(bytes.subarray(start, start + payload));
+        return decodeStrictUtf8(
+          bytes.subarray(start, start + payload),
+          "preserve",
+        );
       } catch {
         return rejectGpu("AMDGPU metadata contains invalid UTF-8");
       }
@@ -231,14 +219,11 @@ export const readAmdMetadata = (
       "bytes",
     );
   const strings = preflight(bytes, keys, budget, limits);
-  // rawStrings avoids the standard decoder's native UTF-8 path stripping a
-  // leading BOM. The preflight retains original type tags, so binary values
-  // cannot accidentally become strings during this bounded in-place walk.
   const normalize = (value: unknown): unknown => {
     if (value instanceof Uint8Array)
       return value.buffer === bytes.buffer &&
         strings.has(`${value.byteOffset}:${value.byteLength}`)
-        ? utf8.decode(value)
+        ? decodeStrictUtf8(value, "preserve")
         : value;
     if (Array.isArray(value)) {
       for (let index = 0; index < value.length; index++)
@@ -257,11 +242,13 @@ export const readAmdMetadata = (
         keyDecoder: {
           canBeCached: () => true,
           decode: (source, offset, length) =>
-            utf8.decode(source.subarray(offset, offset + length)),
+            decodeStrictUtf8(
+              source.subarray(offset, offset + length),
+              "preserve",
+            ),
         },
         mapKeyConverter: (key) => {
           if (typeof key === "string") return key;
-          // The preflight admitted only non-negative integer keys for this schema.
           if (
             keys === "string-or-unsigned" &&
             (typeof key === "number" || typeof key === "bigint")
@@ -281,7 +268,6 @@ export const readAmdMetadata = (
     return rejectGpu("Malformed AMDGPU MessagePack metadata");
   }
 };
-/** A MessagePack map; binary values decode to `Uint8Array` and are not maps. */
 export const amdRecord = (value: unknown): Record<string, unknown> | null =>
   isRecord(value) && !(value instanceof Uint8Array)
     ? (value as Record<string, unknown>)
@@ -295,5 +281,3 @@ export const amdCount = (value: unknown): number | null => {
     ? value
     : null;
 };
-export const amdString = (value: unknown): string | null =>
-  typeof value === "string" ? value : null;

@@ -186,7 +186,6 @@ it("does not reuse a stale cleanup lease across replacement clients after extern
   if (!first.ok) expect(first.error.cleanupIncomplete).toBe(true);
   expect(clientAClosed).toBe(1);
 
-  // External owner resolves innerCleanup/clientACleanup even though clientLease.released is still false.
   releaseOwnedCleanup(innerCleanup);
 
   const second = await creation.acquire("op2");

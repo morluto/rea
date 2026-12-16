@@ -9,7 +9,6 @@ import type {
 } from "../../domain/model/modelArtifact.js";
 import type { Result } from "../../domain/result.js";
 
-/** Read-only, local model declarations; no model runtime, target execution or downloads. */
 export interface ModelArtifactPort {
   readonly identity: ProviderIdentity;
   inspect(

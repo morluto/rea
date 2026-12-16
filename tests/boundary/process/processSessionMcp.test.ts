@@ -15,24 +15,15 @@ import {
 } from "../../fixtures/binarySession.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
-import type { ProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { processCaptureResult } from "../../support/process/processCaptureResult.js";
 
 const processFixture = fileURLToPath(
   new URL("../../fixtures/processFidelity.mjs", import.meta.url),
 );
 const resources: Array<{ close(): Promise<unknown> }> = [];
-
-const captureOutput = (value: unknown): ProcessCapture => {
-  const normalized = toolContract(
-    "capture_process_scenario",
-  ).outputSchema.parse(value).normalized_result;
-  if ("status" in normalized && normalized.status === "planned")
-    throw new Error("expected process capture output");
-  return normalized as ProcessCapture;
-};
 
 afterEach(async () => {
   await Promise.all(resources.splice(0).map((resource) => resource.close()));
@@ -177,7 +168,7 @@ itWithCaptureCapability(
         },
       });
       expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-      return captureOutput(result.structuredContent);
+      return processCaptureResult(result.structuredContent);
     };
 
     const expanded = await capture("x".repeat(500));
@@ -186,8 +177,6 @@ itWithCaptureCapability(
     const retainedRaw = expanded.frames
       .map(({ raw_data, data }) => raw_data ?? data)
       .join("");
-    // PTY read boundaries need not match the child's write. A small chunk can
-    // fit even after another chunk was omitted for exceeding the budget.
     expect(retainedNormalized).toBe(
       retainedRaw.replaceAll("a", "x".repeat(500)),
     );
@@ -220,8 +209,6 @@ itWithCaptureCapability(
     });
 
     const equalSize = await capture("b");
-    // This short-lived target can exit before process sampling finishes.
-    // Assert the terminal coverage that this normalization control exercises.
     expect(equalSize.truncation_details.raw_terminal).toMatchObject({
       observed_bytes: Buffer.byteLength(`${"a".repeat(100)}\r\n`),
       retained_bytes: Buffer.byteLength(`${"a".repeat(100)}\r\n`),
@@ -358,7 +345,7 @@ itWithCaptureCapability(
       },
     });
     expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
-    const capture = captureOutput(result.structuredContent);
+    const capture = processCaptureResult(result.structuredContent);
     expect(capture.frames.map(({ data }) => data).join("")).toContain(
       "injected-value|scenario-value",
     );

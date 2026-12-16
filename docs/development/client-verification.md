@@ -180,6 +180,12 @@ The checks exercised HTTP and stdio, not browser interaction with the Web UI.
 
 ## End-to-end, integration and golden evidence
 
+When `REA_VERIFY_RUNTIME_ROOT` selects an installed package, the Claude, Command
+Code, Copilot, DeepSeek, Gemini, Grok, native-agent, OMP and Qwen lanes check the
+client's catalog, input schemas and Evidence against the contracts in that
+package's `dist/`, not this checkout's. Each lane keeps its own compatibility
+checks.
+
 The optional `verify:qwen-client`, `verify:pi-client`, and `verify:hermes-client`
 lanes require an installed native client. Select its executable with
 `REA_VERIFY_QWEN_COMMAND`, `REA_VERIFY_PI_COMMAND`, or `REA_VERIFY_HERMES_COMMAND`.

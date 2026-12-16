@@ -1,3 +1,4 @@
+import { javascriptDirectoryCliArguments } from "../../support/cli/javascriptApplication.js";
 import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -163,13 +164,7 @@ cliTest(
   async ({ cli }) => {
     const root = await createCallbackFixture();
     const analyzed = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
+      arguments: javascriptDirectoryCliArguments(root),
     });
     expect(analyzed.exitCode, analyzed.stderr).toBe(0);
     const contract = toolContract("analyze_javascript_application");
@@ -189,7 +184,6 @@ cliTest(
     expect(retainedResponse.structuredContent).toMatchObject({
       normalized_result: { parent_evidence_id: evidence.evidence_id },
     });
-    // Summary replies keep the complete Evidence available for subsequent queries.
     const retainedId = evidence.evidence_id;
     const selected = calls("choose")[0]!;
     const query = {

@@ -1,9 +1,7 @@
 import type { InspectSignalDecodersInput } from "../domain/signals/signalDecoders.js";
 import { literalSubstringPredicate } from "../domain/analysisSearch.js";
 import { SIGNAL_DECODER_PAGE_RECORDS } from "../domain/signals/signalDecoders.js";
-
-const copyText = (value: string): string =>
-  Buffer.from(value, "utf16le").toString("utf16le");
+import { detachText } from "../kernel/detachText.js";
 
 function* discoveryLines(text: string): Generator<string, void> {
   let start = 0;
@@ -19,7 +17,6 @@ function* discoveryLines(text: string): Generator<string, void> {
   }
 }
 
-/** Parse only the 0.7.2 catalog grammar; help remains literal producer text. */
 export const parseDecoderDiscovery = (
   text: string,
   input: InspectSignalDecodersInput,
@@ -30,9 +27,6 @@ export const parseDecoderDiscovery = (
   let examined = 0;
   let matching = 0;
   let recordBudgetReached = false;
-  // Copy selected strings so a page does not retain the complete producer
-  // output. A page ends early at the record budget, so a short line cannot
-  // expand into an unbounded number of records; it stays contiguous.
   const select = (): boolean => {
     const index = matching++ - input.offset;
     if (index < 0 || (input.limit !== null && index >= input.limit))
@@ -59,7 +53,7 @@ export const parseDecoderDiscovery = (
       seen.add(id);
       examined += 1;
       if ((matches(id) || matches(name)) && select())
-        decoders.push({ id: copyText(id), name: copyText(name) });
+        decoders.push({ id: detachText(id), name: detachText(name) });
     }
     if (examined === 0)
       throw new Error("sigrok returned an empty decoder catalog");
@@ -74,7 +68,7 @@ export const parseDecoderDiscovery = (
     ) {
       examined += 1;
       if (matches(next.value) && select())
-        help.push({ line_number: examined, text: copyText(next.value) });
+        help.push({ line_number: examined, text: detachText(next.value) });
     }
   }
   const returned = decoders.length + help.length;

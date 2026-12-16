@@ -3,7 +3,11 @@ import { join } from "node:path";
 import { writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { analyzeJavaScriptSemantics } from "../../../src/domain/javascript/javascriptSemanticAnalysis.js";
+import {
+  analyzeJavaScriptSemantics,
+  analyzeParsedJavaScriptSemantics,
+} from "../../../src/domain/javascript/javascriptSemanticAnalysis.js";
+import { parseJavaScriptSource } from "../../../src/domain/javascript/javascriptSourceParser.js";
 import { projectJavaScriptModuleSemantics } from "../../../src/domain/javascript/javascriptModuleSemanticIr.js";
 import type { JavaScriptArtifactFile } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
 import { completeJavaScriptAnalysisSteps } from "../../../src/application/javascript/JavaScriptAnalysisControl.js";
@@ -172,8 +176,6 @@ it("authenticates physical transfer bytes and refuses malformed UTF-8 without re
       .limitations,
   ).toEqual([limitation]);
   const malformed = Buffer.from(valid);
-  // This incomplete four-byte sequence becomes one three-byte replacement
-  // under permissive decoding, so a decoded-text digest can conceal the change.
   Buffer.from([0xf0, 0x90, 0x80]).copy(
     malformed,
     malformed.indexOf(Buffer.from("�")),
@@ -190,4 +192,46 @@ it("authenticates physical transfer bytes and refuses malformed UTF-8 without re
       ).then(() => "accepted"),
     ).rejects.toMatchObject({ code: "ERR_ENCODING_INVALID_ENCODED_DATA" });
   }
+});
+
+it("retains namespace scope kinds and export owners across transfer records", async () => {
+  const root = await createTestTempDirectory("rea-js-transfer-namespace-");
+  const text = `import electron = require("electron");
+namespace A.B { export const ipc = electron.ipcMain; }
+namespace A.B { ipc.handle("ping", () => "pong"); }`;
+  const parsed = parseJavaScriptSource(text, "namespaces.ts");
+  if (parsed === null) throw new Error("Expected parsed TypeScript source");
+  const ir = analyzeParsedJavaScriptSemantics(parsed);
+  const namespaceScopes = ir.scopes.filter(({ kind }) => kind === "namespace");
+  expect(namespaceScopes.length).toBeGreaterThan(0);
+  expect(
+    namespaceScopes.some(
+      ({ namespaceExportScopeId }) => namespaceExportScopeId !== undefined,
+    ),
+  ).toBe(true);
+  const file: JavaScriptArtifactFile = {
+    path: "namespaces.ts",
+    sha256: createHash("sha256").update(text).digest("hex"),
+    container_sha256: "b".repeat(64),
+    bytes: Buffer.byteLength(text),
+    inventory_artifact_id: "fixture-source",
+    kind: "javascript",
+    unpacked: false,
+    text: { included: true, value: text },
+  };
+  const module = {
+    ...projectJavaScriptModuleSemantics(ir),
+    scopes: ir.scopes,
+  };
+  const projection = await completeJavaScriptAnalysisSteps(
+    projectJavaScriptSemanticFileSteps(file, ir, { nodes: 100, unknowns: 100 }),
+  );
+  const descriptor = await writeJavaScriptAnalysisTransfer(
+    join(root, "wire"),
+    module,
+    projection,
+  );
+  expect(
+    await readJavaScriptAnalysisTransfer(join(root, "wire"), descriptor, file),
+  ).toEqual({ module, projection });
 });

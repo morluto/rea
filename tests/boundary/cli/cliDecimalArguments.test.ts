@@ -1,5 +1,6 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
@@ -8,9 +9,6 @@ import { cliCommands } from "../../../src/cli/commandRegistry.js";
 import { commandInputJsonSchema } from "../../../src/cli/commandManifests.js";
 
 const NON_DECIMAL = ["0x10", "1e3"] as const;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const numericBranches = (schema: unknown): boolean => {
   if (!isRecord(schema)) return false;
@@ -30,6 +28,16 @@ const bounds = (
     Array.isArray(schema[key]) ? schema[key].flatMap(bounds) : [],
   );
   if (schema.type !== "integer" && schema.type !== "number") return nested;
+  if (Array.isArray(schema.enum)) {
+    const members = schema.enum.filter(Number.isSafeInteger) as number[];
+    const preferred =
+      typeof schema.default === "number" && members.includes(schema.default)
+        ? schema.default
+        : members[0];
+    return preferred === undefined
+      ? nested
+      : [...nested, { min: preferred, max: preferred, candidate: preferred }];
+  }
   const min =
     typeof schema.exclusiveMinimum === "number"
       ? schema.exclusiveMinimum + 1
@@ -56,7 +64,6 @@ const bounds = (
 const flagName = (name: string): string =>
   `--${name.replace(/[A-Z]/gu, (character) => `-${character.toLowerCase()}`)}`;
 
-/** Fields whose decimal admission this catalog must actually exercise. */
 const REQUIRED_NUMERIC_FIELDS = [
   "read-bytes options.length",
   "search-bytes options.limit",
@@ -72,6 +79,7 @@ const REQUIRED_NUMERIC_FIELDS = [
   "inspect-web-page options.observationMs",
   "observe-web-execution options.observationMs",
   "extract-firmware options.maxDepth",
+  "execute-rizin-command options.asmBits",
   "trace-web-source-location args.line",
   "cutter-command args.expectedGeneration",
   "observe-native-ui options.maxNodes",
@@ -79,7 +87,43 @@ const REQUIRED_NUMERIC_FIELDS = [
   "environment-serve options.port",
 ] as const;
 
-/** Decimal argv tokens the parser admits as numbers, for fields advertised as strings. */
+const nonMember = (schema: unknown): number | undefined => {
+  if (!isRecord(schema)) return undefined;
+  for (const key of ["anyOf", "oneOf", "allOf"]) {
+    const branches = schema[key];
+    if (!Array.isArray(branches)) continue;
+    for (const branch of branches) {
+      const found = nonMember(branch);
+      if (found !== undefined) return found;
+    }
+  }
+  if (!Array.isArray(schema.enum)) return undefined;
+  const members = new Set(schema.enum);
+  let value = 0;
+  while (members.has(value)) value += 1;
+  return value;
+};
+
+const nonMemberFailures = (
+  label: string,
+  property: unknown,
+  validate: (value: unknown) => boolean,
+  read: (token: string) => unknown,
+): readonly string[] => {
+  const outside = nonMember(property);
+  if (outside === undefined) return [];
+  const failures: string[] = [];
+  if (validate(String(outside)) || validate(outside))
+    failures.push(`${label}: advertised schema accepts non-member ${outside}`);
+  try {
+    read(String(outside));
+    failures.push(`${label}: Parser.parse accepts non-member ${outside}`);
+  } catch {
+    // Only the declared members parse.
+  }
+  return failures;
+};
+
 const PROBE_TOKENS = ["0", "1"] as const;
 
 describe("decimal integer CLI admission", () => {
@@ -103,7 +147,6 @@ describe("decimal integer CLI admission", () => {
             continue;
           }
           const label = `${path} ${group}.${name}`;
-          // A repeated option parses each argv token as one array item.
           const repeated = isRecord(property) && property.type === "array";
           const item = repeated ? property.items : property;
           const isolated = z.object({ [name]: field });
@@ -125,7 +168,6 @@ describe("decimal integer CLI admission", () => {
               return false;
             }
           };
-          // String-advertised token grammars (for example --port) still count.
           const probed = PROBE_TOKENS.find(readsNumber);
           if (!numericBranches(item) && probed === undefined) continue;
           let validate: ((value: unknown) => boolean) | undefined;
@@ -190,11 +232,11 @@ describe("decimal integer CLI admission", () => {
                 `${label}: leading-zero decimal was rejected (${error instanceof Error ? error.message : String(error)})`,
               );
           }
-          // Argv supplies text, so the advertisement must admit the token itself.
           if (!validate(decimal))
             failures.push(
               `${label}: advertised schema rejects in-range token "${decimal}"`,
             );
+          failures.push(...nonMemberFailures(label, item, validate, read));
           checked.push(label);
         }
       }

@@ -5,7 +5,7 @@ import {
 } from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { nodeSha2Hash } from "../dist/kernel/nodeSha2Hash.js";
 import { constants } from "node:fs";
 import {
   access,
@@ -111,17 +111,6 @@ const run = async (tool, args) =>
     maxBuffer: 64 * 1024 * 1024,
   });
 
-const nodeHash = (algorithm) => {
-  const hash = createHash(algorithm);
-  return {
-    update: (data) => {
-      hash.update(data);
-    },
-    digest: () => new Uint8Array(hash.digest()),
-  };
-};
-
-/** Change one entry byte and replace every declared content digest in the block. */
 const forgeDeclaredDigests = async (original) => {
   const bytes = Buffer.from(original);
   const source = {
@@ -142,7 +131,7 @@ const forgeDeclaredDigests = async (original) => {
         computeApkContentDigest(
           bytes,
           { tail, blockStart, algorithm },
-          nodeHash,
+          nodeSha2Hash,
         ),
       ),
     );
@@ -163,7 +152,6 @@ const forgeDeclaredDigests = async (original) => {
   return bytes;
 };
 
-/** The SDK's own verdict, parsed from `apksigner verify -v --print-certs`. */
 const oracleVerify = async (apk) => {
   try {
     const { stdout } = await run(apksigner, [
@@ -188,7 +176,6 @@ const oracleVerify = async (apk) => {
     return { verifies: false };
   }
 };
-/** The JDK's view of the v1 (JAR) signer certificates, leaf first per signer. */
 const oracleJarSigners = async (apk) => {
   const { stdout } = await run(keytool, ["-printcert", "-jarfile", apk]);
   return [...stdout.matchAll(/SHA256: ([0-9A-F:]{95})/g)].map((m) =>
@@ -245,7 +232,6 @@ const transport = new StdioClientTransport({
   env: environment,
   stderr: "pipe",
 });
-// The MCP server child reads files under the workspace until it has exited.
 fixture.releaseAfter(() => client.close());
 fixture.releaseAfter(() => transport.close());
 let cases = 0;
@@ -264,7 +250,6 @@ try {
     "output schema invalid",
   );
 
-  /** CLI and MCP share schema-valid Evidence, with CLI-only caller spelling. */
   const inspectBoth = async (path) => {
     const cliValue = await inspectCli(path);
     assert.equal(
@@ -291,7 +276,6 @@ try {
     return mcp.normalized_result;
   };
 
-  // A real minimal APK (binary manifest via aapt2) so apksigner can verify it.
   await writeFile(
     join(workspace, "AndroidManifest.xml"),
     `<?xml version="1.0" encoding="utf-8"?>
@@ -349,7 +333,6 @@ try {
     "pass:pass123",
   ];
 
-  // 1) Default v2+v3 signing: schemes, signer fingerprint and self-consistency.
   const full = join(workspace, "full.apk");
   await run(apksigner, ["sign", ...ks("k1"), "--out", full, base]);
   const fullOracle = await oracleVerify(full);
@@ -370,11 +353,6 @@ try {
   );
   assert.equal(fullReport.posture.v1_only, false);
 
-  // 2) v1-only signing (X-Android-APK-Signed is not read, so this cannot be
-  //    told apart from a v2/v3 block that was removed). Android requires v2+
-  //    for targetSdk >= 30, so this case uses a legacy-target base APK. REA's
-  //    v1.present is structural; apksigner's "verified using v1" is platform
-  //    applicability and is false for minSdk >= 24 even when CERT.SF exists.
   await writeFile(
     join(workspace, "LegacyManifest.xml"),
     `<?xml version="1.0" encoding="utf-8"?>
@@ -415,7 +393,6 @@ try {
   assert.equal(v1Report.schemes.v2.present, false);
   assert.equal(v1Report.posture.v1_only, true);
   assert.equal(v1Report.posture.strongest_scheme, "v1");
-  /** REA's declared v1 signer must be the certificate apksigner and keytool name. */
   const assertV1Signer = async (apk, report, expected) => {
     const [signer, ...rest] = report.schemes.v1.signers;
     assert.equal(rest.length, 0, "one v1 signer");
@@ -432,7 +409,6 @@ try {
   await assertV1Signer(v1only, v1Report, v1Oracle.signerSha256);
   assert.equal(v1Report.posture.v1_signers_match_block_signers, null);
 
-  // 2b) v1 with an EC key: the block is CERT.EC (or the alias-named .EC).
   const v1ec = join(workspace, "v1ec.apk");
   await run(apksigner, [
     "sign",
@@ -450,8 +426,6 @@ try {
   assert.ok(v1ecReport.schemes.v1.signers[0].block_file.endsWith(".EC"));
   await assertV1Signer(v1ec, v1ecReport, v1ecOracle.signerSha256);
 
-  // 2c) Default signing of a legacy-target APK carries v1, v2 and v3 with one
-  //     key: the v1 signer equals the block signers.
   const legacyFull = join(workspace, "legacy-full.apk");
   await run(apksigner, ["sign", ...ks("k1"), "--out", legacyFull, legacyBase]);
   const legacyOracle = await oracleVerify(legacyFull);
@@ -460,7 +434,6 @@ try {
   await assertV1Signer(legacyFull, legacyReport, legacyOracle.signerSha256);
   assert.equal(legacyReport.posture.v1_signers_match_block_signers, true);
 
-  // 3) Key rotation: lineage certificates and a signer change the APK declares.
   const lineage = join(workspace, "lineage.bin");
   await run(apksigner, [
     "rotate",
@@ -495,8 +468,6 @@ try {
     lineageOracle,
     "REA lineage must equal apksigner lineage (order + digests)",
   );
-  // Observed: v2 (old key) and v3 (new key) differ. Declared: the lineage
-  // covers both. The two facts stay separate.
   assert.equal(rotatedReport.posture.schemes_agree_on_signer, false);
   assert.equal(rotatedReport.posture.signer_change_declared_by_rotation, true);
   assert.deepEqual(
@@ -506,9 +477,6 @@ try {
     [true, true],
   );
 
-  // 3a) Rotation on a legacy-target APK: v1 and v2 keep the old key, v3 the
-  //     new one. v1 is compared with v2 (the lowest block scheme), so the
-  //     rotation does not read as a JAR-signer mismatch.
   const rotatedLegacy = join(workspace, "rotated-legacy.apk");
   await run(apksigner, [
     "sign",
@@ -535,9 +503,6 @@ try {
     true,
   );
 
-  // 3a') The same rotation without v2: v1 keeps the original key and v3 signs
-  //      with the new one. apksig requires the v1 signer to be the lineage's
-  //      first node, so v1 is compared with that node, not the v3 signer.
   const rotatedNoV2 = join(workspace, "rotated-legacy-no-v2.apk");
   await run(apksigner, [
     "sign",
@@ -573,7 +538,6 @@ try {
     "a v1 signer equal to the lineage origin is the expected rotation layout",
   );
 
-  // 3b) Rotation targeting SDK 33 is carried by v3.1; v3 keeps the original signer.
   const rotated31 = join(workspace, "rotated31.apk");
   await run(apksigner, [
     "sign",
@@ -611,7 +575,6 @@ try {
     true,
   );
 
-  // 3c) Source stamp (apksigner requires an RSA stamp key).
   const stamped = join(workspace, "stamped.apk");
   await run(apksigner, [
     "sign",
@@ -633,8 +596,6 @@ try {
     "REA must read the declared stamp certificate (k1)",
   );
 
-  // 4) One changed entry byte with the declared digest left alone: apksigner
-  //    rejects it and the declared digest no longer matches the bytes.
   const tampered = join(workspace, "tampered.apk");
   await copyFile(full, tampered);
   const handle = await open(tampered, "r+");
@@ -655,10 +616,6 @@ try {
     "REA must report the tampered APK as not self-consistent",
   );
 
-  // 4b) The same byte change with the declared digests recomputed and written
-  //     back: apksigner still rejects it (the signature no longer verifies),
-  //     while the declared digests match the bytes. self_consistent is a
-  //     digest comparison, not a signature verification.
   const forged = join(workspace, "forged-digest.apk");
   await writeFile(forged, await forgeDeclaredDigests(await readFile(full)));
   assert.equal(
@@ -673,7 +630,6 @@ try {
     "a recomputed declared digest matches the bytes without a valid signature",
   );
 
-  // 5) Error surface: a non-ZIP file is an unsupported target, not a crash.
   const notZip = join(workspace, "not-a-zip.apk");
   await writeFile(notZip, "definitely not a zip archive");
   const refused = await inspectCli(notZip);

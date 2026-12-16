@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, urljoin, urlsplit
 from urllib.request import build_opener, ProxyHandler, urlopen
 import xml.etree.ElementTree as ET
 
@@ -41,12 +41,19 @@ WEBSITE = load_script("website")
 AUDIT = load_script("audit-website-links")
 
 
+@contextlib.contextmanager
+def website_project(*directories):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name in directories:
+            shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        yield root
+
+
 class WebsiteLinkAuditChecks(unittest.TestCase):
     """Check GitHub transport and URL classification without live network access."""
 
     def test_github_json_is_decoded_as_utf8_under_a_legacy_locale(self):
-        # Exercise real subprocess pipe decoding with UTF-8 mode disabled. Only
-        # the external gh executable and the default locale are substituted.
         program = dedent('''\
             import importlib.util
             import json
@@ -380,7 +387,6 @@ class WebsiteSearchChecks(unittest.TestCase):
                     self.assertIn(f"{name}: {message}", diagnostics)
             self.assertIn("Social preview PNG is missing", diagnostics)
 
-            # Changing the indexable set would also invalidate the sitemap.
             example = site / "examples/notes-electron/index.html"
             source = example.read_text()
             self.assertIn('content="noindex"', source)
@@ -409,10 +415,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         self.assertEqual(displayed, (public / "examples/notes-electron/renderer.js").read_text(encoding="utf-8"))
 
     def test_contributors_render_from_snapshot_and_reject_drift_without_rewriting(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             page = root / "website/public/contributors/index.html"
             snapshot = root / "website/public/contributors/people.json"
             data = json.loads(snapshot.read_text())
@@ -433,6 +436,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertEqual([node.attrs["data-contributor"] for node in cards], ["Amber", "beta", "Zulu"])
             links = [node.attrs["href"] for node in doc.nodes if node.attrs.get("class") == "contributor-card"]
             self.assertCountEqual(links, [person["html_url"] for person in people])
+            avatars = [node.attrs["src"] for node in doc.nodes if node.tag == "img"]
+            self.assertTrue(avatars)
+            self.assertTrue(all(dict(parse_qsl(urlsplit(src).query)).get("s") == "112" for src in avatars))
             self.assertEqual(WEBSITE.sync_pages(root), [])
             translated_units = [unit[1] for unit in prose_units(source, "contributors/index.html")]
             for person in people:
@@ -498,10 +504,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     WEBSITE.checked_contributors(data)
 
     def test_shared_edits_preserve_body_and_catch_drift_before_rewriting(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             page = root / "website/public/blog/touhou-reconstruction/index.html"
             original = page.read_text()
             body = original.split('<main id="main"', 1)[1].split("</main>", 1)[0]
@@ -520,10 +523,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 WEBSITE.sync_pages(root)
 
     def test_new_page_escapes_metadata_stays_a_draft_and_joins_sitemap_when_ready(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates") as root:
             site = root / "website/public"
             WEBSITE.sync_pages(root)
             shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
@@ -582,7 +582,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             diagnostics = "\n".join(VERIFY.check_site(site)[3])
             for _, message in cases:
                 with self.subTest(message=message):
-                    self.assertIn(f"{page.relative_to(site)}: {message}", diagnostics)
+                    self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
     def test_repository_fragments_use_rendered_headings_and_html_ids(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -608,6 +608,15 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
 
                 ## ![Caf&eacute; *crème*](badge.svg)
 
+                ## Build
+                ## Build
+                ## Build 1
+                ## Build
+
+                ## Test-1
+                ## Test
+                ## Test
+
                 <p id="block-id">A block anchor.</p>
 
                 An <span id="inline-id">inline anchor</span>.
@@ -623,6 +632,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Leading rule](../docs/rule.md#ordinary-heading)
                 [Formatted](../docs/guide.md#read-the-guide-with-rea)
                 [Image alt text](../docs/guide.md#caf%C3%A9-cr%C3%A8me)
+                [Numbered build](../docs/guide.md#build-1-1)
+                [Third build](../docs/guide.md#build-2)
+                [Second test](../docs/guide.md#test-2)
                 [Block ID](../docs/guide.md#block-id)
                 [Inline ID](../docs/guide.md#inline-id)
                 [Metadata title](../docs/guide.md#title-guide)
@@ -630,11 +642,30 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Fenced ID](../docs/guide.md#example-id)
             """), encoding="utf-8")
 
-            source = page.relative_to(root)
+            source = "website/README.md"
             self.assertEqual(VERIFY.check_repository_links(root), [
                 f"{source}: missing Markdown fragment: ../docs/guide.md#title-guide",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-heading",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-id",
+            ])
+
+    def test_repository_links_keep_combining_marks_in_markdown_fragments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "website/public").mkdir(parents=True)
+            (root / "docs").mkdir()
+            (root / "docs/guide.md").write_text(
+                "# शुरू करें!\n\n## शुरू करें\n", encoding="utf-8"
+            )
+            (root / "website/README.md").write_text(
+                "[Start](../docs/guide.md#शुरू-करें)\n"
+                "[Repeated heading](https://github.com/morluto/rea/blob/main/docs/guide.md"
+                f"#{quote('शुरू-करें-1')})\n"
+                "[Missing vowel marks](../docs/guide.md#शर-कर)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                "website/README.md: missing Markdown fragment: ../docs/guide.md#शर-कर",
             ])
 
     def test_repository_links_preserve_targets_and_containment_through_aliased_roots(self):
@@ -677,7 +708,6 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             (site / "robots.txt").write_text("User-agent: *\nAllow: /\nSitemap: https://rea.tools/sitemap.xml\n")
             alias = Path(directory) / "site-alias"
             alias.symlink_to(site, target_is_directory=True)
-            # The tiny link fixture intentionally omits the social preview.
             expected = ["Social preview PNG is missing: assets/rea-social-card.png; run scripts/prepare-website.py"]
             self.assertEqual(VERIFY.check_site(site)[3], expected)
             self.assertEqual(VERIFY.check_site(alias)[3], expected)
@@ -694,6 +724,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             site = Path(directory)
             (site / "guide").mkdir()
             (site / "guide/index.html").write_text("<h1>Guide</h1>")
+            (site / "index.html").write_text("<h1>Home</h1>")
             (site / "asset.css").write_text("body { color: black; }")
             comment = b"\xff\x80\r\n"
             archive = bytes.fromhex("504b0506" + "00" * 16) + len(comment).to_bytes(2, "little") + comment
@@ -716,6 +747,9 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                         with contextlib.closing(error.exception) as response:
                             self.assertEqual(response.code, 404)
                         if prefix != "/":
+                            with urlopen(base + prefix.rstrip("/") + "?test=1") as response:
+                                self.assertEqual(response.url, base + prefix + "?test=1")
+                                self.assertEqual(response.read(), b"<h1>Home</h1>")
                             with self.assertRaises(HTTPError) as error:
                                 urlopen(base + "/guide/")
                             with contextlib.closing(error.exception) as response:
@@ -794,8 +828,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
         links = {node.attrs["data-language"]: node.attrs for node in Document(selector).nodes if "data-language" in node.attrs}
         self.assertEqual(links["pt-BR"]["data-offer"], 'Ver "esta" página')
         self.assertEqual(links["pt-BR"]["data-dismiss"], "Fechar")
-        self.assertNotIn("data-offer", links["bg"])  # English fallback edition
-        self.assertNotIn("data-offer", links["de"])  # no label supplied
+        self.assertNotIn("data-offer", links["bg"])
+        self.assertNotIn("data-offer", links["de"])
 
     def test_language_inventory_preserves_script_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -818,7 +852,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
 
     def test_completed_script_tag_pages_pass_search_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
-            # check_site canonicalizes its root before collecting page keys.
             site = Path(directory).resolve()
             (site / "assets").mkdir()
             shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
@@ -866,10 +899,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
 
     @contextlib.contextmanager
     def translated_project(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for name in ("public", "templates", "locales"):
-                shutil.copytree(ROOT / "website" / name, root / "website" / name)
+        with website_project("public", "templates", "locales") as root:
             inventory = [item for item in languages(ROOT) if item["code"] in {"en", "zh-CN", "ar"}]
             (root / "website/locales/languages.json").write_text(json.dumps(inventory))
             for item in inventory:
@@ -1057,7 +1087,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         doc = Document(path.read_text())
                         colors = [node for node in doc.nodes if node.tag == "meta" and node.attrs.get("name") == "theme-color"]
                         self.assertEqual(len(colors), 1)
-                        self.assertEqual(colors[0].attrs.get("content"), "#ffffff")
+                        self.assertEqual(colors[0].attrs.get("content"), "#0b0e11")
                         self.assertNotIn("media", colors[0].attrs)
                         scripts = [node for node in doc.nodes if node.tag == "script"]
                         for node in scripts:
@@ -1068,7 +1098,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                         toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
                         self.assertEqual(len(toggle), 1)
                         self.assertEqual(toggle[0].tag, "button")
-                        self.assertIn("hidden", toggle[0].attrs)
+                        self.assertNotIn("hidden", toggle[0].attrs)
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { expect, it } from "vitest";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { analyzeJavaScriptSemantics } from "../../domain/javascript/javascriptSemanticAnalysis.js";
@@ -35,9 +36,7 @@ it("retains Electron boundary evidence until the node budget cuts the path", () 
       projection.remainingFileCapacity(),
       facts.electron.call_paths,
     );
-    let result = steps.next();
-    while (!result.done) result = steps.next();
-    projection.adoptFileProjection(result.value);
+    projection.adoptFileProjection(completeSteps(steps));
     const graph = projection.finish(file.container_sha256, {
       graph_id: `jag_${"c".repeat(64)}`,
       nodes: [],

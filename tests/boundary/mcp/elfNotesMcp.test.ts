@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
@@ -12,7 +13,10 @@ import {
   elfNoteWithUnreadableSectionNameFixture,
 } from "../../../src/native/elf/ElfNotes.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
 
 const inspectElfNotesContract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
   (
@@ -28,13 +32,7 @@ if (inspectElfNotesContract === undefined)
 fileInspectionTest(
   "advertises inspect_elf_notes and reads a GNU build-id",
   async ({ client }) => {
-    const advertised = (await client.listTools()).tools.find(
-      (tool) => tool.name === "inspect_elf_notes",
-    );
-    expect(advertised?.annotations).toMatchObject({
-      readOnlyHint: false,
-      idempotentHint: true,
-    });
+    await expectInspectionHints(client, "inspect_elf_notes");
     const root = await createTestTempDirectory("rea-elf-notes-mcp-");
     const path = join(root, "program");
     await writeFile(path, elfNoteFixture({ bits: 32, ownership: "section" }));
@@ -107,7 +105,7 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
-  "reports valid extended numbering as unsupported without mutation",
+  "reads notes from valid extended numbering without mutation",
   async ({ client }) => {
     const root = await createTestTempDirectory("rea-elf-notes-extended-mcp-");
     const path = join(root, "extended-count.elf");
@@ -117,10 +115,19 @@ fileInspectionTest(
       name: "inspect_elf_notes",
       arguments: { path },
     });
-    expect(response.isError).toBe(true);
-    expect(parseMcpToolError(response).error).toMatchObject({
-      code: "unsupported_target",
-      message: expect.stringMatching(/extended.*number/iu),
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = inspectElfNotesContract.outputSchema.parse(
+      response.structuredContent,
+    );
+    expect(evidence.normalized_result).toMatchObject({
+      artifact: {
+        path,
+        bytes: before.length,
+        sha256: createHash("sha256").update(before).digest("hex"),
+      },
+      tables: [{ kind: "section", name: ".note.gnu.build-id" }],
+      entries: [{ gnu: { build_id_hex: "12345678" } }],
+      coverage: { status: "complete" },
     });
     expect((await readFile(path)).equals(before)).toBe(true);
   },

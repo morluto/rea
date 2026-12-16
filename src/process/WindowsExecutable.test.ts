@@ -77,3 +77,22 @@ it.each([true, false])(
     );
   },
 );
+
+it("skips non-runnable PATHEXT scripts when allowBatch is true", async () => {
+  lookup.stat.mockImplementation(async (path: string) => ({
+    isFile: () => ["C:\\scripts\\tool.JS", "D:\\bin\\tool.CMD"].includes(path),
+  }));
+  expect(
+    await findWindowsExecutable(
+      "tool",
+      {
+        PATH: "C:\\scripts;D:\\bin",
+        PATHEXT: ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.MSC",
+      },
+      { ...options(), allowBatch: true },
+    ),
+  ).toEqual({ ok: true, value: "D:\\bin\\tool.CMD" });
+  expect(lookup.stat.mock.calls.map(([candidate]) => candidate)).not.toContain(
+    "C:\\scripts\\tool.JS",
+  );
+});

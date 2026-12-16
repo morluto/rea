@@ -14,10 +14,8 @@ import {
 } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { dartAotInspectionInputSchema } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import { createFlutterBuildAnalysisProvider } from "../../../src/composition/flutter.js";
-import {
-  analysisViewResultSchema,
-  dartAotSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { dartAotSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/dartAotSummarySchema.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { flutterResultSchemas } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
@@ -34,7 +32,6 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 const dynamicSegmentOffset = (image: Buffer): number =>
   Number(image.readBigUInt64LE(64 + 56 + 8));
 
-/** Two exact ABI sources shared by full/retained and selected-summary workflows. */
 const aotViewFixture = async () => {
   const path = await createFlutterApk("views.apk", [
     { path: "lib/arm64-v8a/libapp.so", bytes: aotFixtureImage() },

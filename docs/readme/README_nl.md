@@ -44,6 +44,8 @@ en de resultaten bevatten het bewijs en de beperkingen achter elke conclusie.
 Die neemt je stap voor stap mee voor jouw computer en agent, en geeft je een
 prompt die je kunt plakken zodat je agent REA voor je installeert.
 
+Nog nooit een AI-agent gebruikt? Begin met de [beginnersgids](https://rea.tools/nl/guides/new-to-ai-agents/). Is de term nieuw voor je? Lees [wat reverse engineering is](https://rea.tools/nl/guides/what-is-reverse-engineering/).
+
 Heb je [Node.js](https://rea.tools/nl/get-started/#install-node) geïnstalleerd,
 voer dit dan uit vanuit een vertrouwde map buiten het project dat je wilt
 analyseren:
@@ -121,6 +123,8 @@ Ontdek hoe de PC-98-game een ring van kogels verdeelt en op de speler richt.
 [Lees de casestudy](https://rea.tools/nl/showcase/th04/) ·
 [Repository van de reconstructie](https://github.com/N0zoM1z0/th04)
 
+[Bekijk alle casestudy's](https://rea.tools/nl/showcase/)
+
 Heb je REA voor iets interessants gebruikt? Deel het in een
 [issue](https://github.com/morluto/rea/issues) of een
 [pull request](https://github.com/morluto/rea/pulls), met het doel, je vraag
@@ -150,7 +154,7 @@ en de [handleidingen](https://rea.tools/nl/guides/).
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Kies voor native decompilatie een analysetool die het formaat van je doel en je
-besturingssysteem ondersteunt. Zie [een analysetool voor diepgaande analyse kiezen](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+besturingssysteem ondersteunt. Zie [een analysetool voor diepgaande analyse kiezen](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Gebruik je al Ghidra of IDA? Zie [Ghidra of IDA gebruiken met een AI-agent](https://rea.tools/nl/guides/ghidra-ida-ai-agent/).
 
 ## Ook inbegrepen
 

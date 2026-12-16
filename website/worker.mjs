@@ -1,4 +1,3 @@
-// Negotiate prebuilt Markdown while keeping the static asset service's routing.
 function prefersMarkdown(accept) {
   const ranges = (accept ?? "")
     .toLowerCase()
@@ -21,7 +20,6 @@ function prefersMarkdown(accept) {
     }
     return 0;
   };
-  // Wildcards alone never opt a browser into Markdown; HTML wins ties.
   const markdown = quality(["text/markdown"]);
   return markdown > 0 && markdown > quality(["text/html", "text/*", "*/*"]);
 }
@@ -43,13 +41,6 @@ function advertiseMarkdown(response, path) {
   return response;
 }
 
-/**
- * Answer without Markdown: the route is absent or the response is not
- * negotiable HTML.
- *
- * Reevaluate HTML only when probing removed conditional or range headers.
- * Otherwise the existing response already answers the caller's request.
- */
 const htmlFallback = async (original, request, probeChanged, env) => {
   if (!probeChanged) return original;
   await original.body?.cancel();
@@ -58,14 +49,9 @@ const htmlFallback = async (original, request, probeChanged, env) => {
 
 export default {
   async fetch(request, env) {
-    // Markdown exists only as a GET/HEAD representation. A probe request takes
-    // ownership of a body, so any other method must reach the asset service
-    // on the caller's own request, validators included.
     if (!["GET", "HEAD"].includes(request.method))
       return env.ASSETS.fetch(request);
     const useMarkdown = prefersMarkdown(request.headers.get("Accept"));
-    // HTML validators describe a different representation. Probe the route first,
-    // then let the asset service evaluate validators/ranges against the Markdown.
     const probe = new Request(request);
     let probeChanged = false;
     if (useMarkdown) {
@@ -82,12 +68,13 @@ export default {
       }
     }
     const original = await env.ASSETS.fetch(probe);
-    // Every answer that does not negotiate Markdown must honor the caller's
-    // own validators and ranges, which the probe may have removed.
     const url = new URL(request.url);
+    const isHtml =
+      original.headers.get("Content-Type")?.startsWith("text/html") ??
+      original.status === 304;
     if (
       ![200, 206, 304].includes(original.status) ||
-      !original.headers.get("Content-Type")?.startsWith("text/html") ||
+      !isHtml ||
       (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html"))
     )
       return htmlFallback(original, request, probeChanged, env);

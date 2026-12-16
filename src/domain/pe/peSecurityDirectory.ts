@@ -1,7 +1,8 @@
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
+
 export const WIN_CERTIFICATE_HEADER_BYTES = 8;
 export const WIN_CERTIFICATE_ALIGNMENT = 8;
 
-/** Why IMAGE_DIRECTORY_ENTRY_SECURITY cannot name a certificate table. */
 export const PE_SECURITY_DIRECTORY_DEFECTS = {
   "empty-or-in-headers":
     "PE certificate table offset overlaps headers or has zero size.",
@@ -13,7 +14,6 @@ export const PE_SECURITY_DIRECTORY_DEFECTS = {
 export type PeSecurityDirectoryDefect =
   keyof typeof PE_SECURITY_DIRECTORY_DEFECTS;
 
-/** IMAGE_DIRECTORY_ENTRY_SECURITY as declared: a file offset and size. */
 export interface PeSecurityDirectoryEntry {
   readonly address: number;
   readonly size: number;
@@ -29,10 +29,6 @@ export type PeSecurityDirectoryAdmission =
       readonly size: number;
     };
 
-/**
- * Directory-level checks every certificate table consumer shares. A missing
- * entry, or both fields zero, is absent. Entry contents are not decoded.
- */
 export const admitPeSecurityDirectory = (
   directory: PeSecurityDirectoryEntry | undefined,
   headerSize: number,
@@ -55,13 +51,7 @@ export const admitPeSecurityDirectory = (
   if (size === 0 || offset < headerSize)
     return malformed("empty-or-in-headers");
   if (offset % WIN_CERTIFICATE_ALIGNMENT !== 0) return malformed("unaligned");
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(size) ||
-    offset < 0 ||
-    size < 0 ||
-    offset > fileSize - size
-  )
+  if (!isSafeByteRange(offset, size) || offset > fileSize - size)
     return malformed("outside-artifact");
   if (
     size < WIN_CERTIFICATE_HEADER_BYTES ||

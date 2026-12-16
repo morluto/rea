@@ -368,7 +368,6 @@ describe("function comparison MCP integration", () => {
       },
       evidence_id: expect.stringMatching(/^ev_[a-f0-9]{64}$/u),
     });
-    // Every compared dimension links both input dossiers.
     expect(result.structuredContent).toMatchObject({
       normalized_result: {
         dimensions: Array.from({ length: 8 }, () =>
@@ -407,7 +406,6 @@ describe("function comparison MCP integration", () => {
 });
 
 describe("function comparison input-kind diagnostics", () => {
-  // Each mismatch is checked once; alternating sides covers both labels.
   it.each([
     { side: "left", mismatch: "operation" },
     { side: "right", mismatch: "predicate" },

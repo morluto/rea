@@ -15,7 +15,6 @@ const unavailableBoundary = (): NativeApiBoundary => ({
   ],
 });
 
-/** Project one analyzed-function dossier into inspectable native API substeps. */
 export const projectNativeApiInspection = (
   dossier: FunctionDossier,
 ): NativeApiInspectionResult => {
@@ -98,6 +97,13 @@ const availableResidualUnknowns = (
         `Which source-level case values correspond to every target dispatched at ${table.dispatch_address}?`,
       );
   }
+  const list = boundary.parameter_list;
+  if (list?.variadic === true)
+    unknowns.push(
+      list.basis === "signature"
+        ? `Which arguments do callers pass after the ${String(boundary.parameters.length)} fixed parameter(s), and where are they stored?`
+        : "How many fixed parameters precede the variable arguments, which arguments do callers pass, and where are they stored?",
+    );
   for (const value of [boundary.return_type, ...boundary.parameters]) {
     if (value.confidence === "low")
       unknowns.push(

@@ -25,8 +25,6 @@ ATTRIBUTES = {"alt", "aria-label", "aria-description", "title", "placeholder"}
 PLACEHOLDER = re.compile(r"\{([a-zA-Z][a-zA-Z0-9_]*)\}")
 LITERALS = {"REA", "Reverse Engineer Anything", "REA · Reverse Engineer Anything", "GitHub", "Discord", "FAQ", "MCP", "CLI", "CSV", "JSON", "HTML", "CSS", "JavaScript", "Electron", "Hopper", "Ghidra", "IDA", "Windows", "Linux", "macOS", "Notion", "DX-Ball", "TH04", "TH08", "TH095", "Aegis", "SHA-1", "HMAC", "Node.js", "Windows PowerShell", "macOS · Homebrew", "npm", "npx", "DOS", "PC-98"}
 FALLBACK_NOTICE = "Translation is being updated. Read this page in English for now."
-# The browser-language suggestion speaks the offered language, so each catalog
-# names itself. These labels decorate the selector and never gate a page.
 SUGGESTION_OFFER = "View this page in English"
 SUGGESTION_DISMISS = "Dismiss"
 SUGGESTION_NOTES = {
@@ -83,7 +81,7 @@ def languages(root):
             raise ValueError(f"Duplicate README edition: {item['readme']}")
         codes.add(item["code"])
         filenames.add(item["readme"])
-    if editions and ({item["readme"] for item in data} != editions):
+    if editions and filenames != editions:
         raise ValueError("Website languages must match the README language editions")
     return data
 
@@ -272,7 +270,6 @@ def prose_units(source, path):
                 if translatable(text):
                     units.append((context(child[0]), text, {}, child[0], child[1], source.count("\n", 0, child[0]) + 1))
     visit(document.root)
-    # The title is prose even though it lives in the head.
     for node in document.nodes:
         if node.tag == "title" and not skipped(node):
             text, slots = unit_text(document, node)
@@ -309,7 +306,7 @@ def runtime_units(root):
         yield "suggestion", text, "scripts/website_i18n.py", ""
     site = root / "website/public"
     for path in sorted((site / "assets").glob("*.js")):
-        if path.name == "i18n.js":  # Owns t itself, rather than reader-facing calls.
+        if path.name == "i18n.js":
             continue
         source = path.read_text(encoding="utf-8")
         calls = list(re.finditer(r'\bt\(\s*("(?:[^"\\]|\\.)*")', source))
@@ -333,6 +330,16 @@ def read_runtime(root, page=None):
             if reference is not None:
                 scripts.add((page.parent / unquote(reference.path)).resolve().relative_to(site.resolve()).as_posix())
     return list(dict.fromkeys(text for script, text, _, _ in units if script in scripts))
+
+
+def figure_units(source, name):
+    """Yield gettext keys and source nodes for translatable SVG labels."""
+    context = "figure:" + name
+    for node in Document(source).nodes:
+        if node.tag in {"text", "title", "desc"} and not any(isinstance(child, Node) for child in node.children):
+            text = unescape(source[node.open_end:node.end_start]).strip()
+            if translatable(text):
+                yield (context, text), node
 
 
 def source_catalog(root):
@@ -366,11 +373,8 @@ def source_catalog(root):
         entries[("runtime", text)].comment = note
     for path in sorted((site / "assets/figures").glob("*.svg")):
         source = path.read_text(encoding="utf-8")
-        for node in Document(source).nodes:
-            if node.tag in {"text", "title", "desc"} and not any(isinstance(child, Node) for child in node.children):
-                text = unescape(source[node.open_end:node.end_start]).strip()
-                if translatable(text):
-                    add("figure:" + path.name, text, {}, "website/public/assets/figures/" + path.name, node.line)
+        for (context, text), node in figure_units(source, path.name):
+            add(context, text, {}, "website/public/assets/figures/" + path.name, node.line)
     return catalog
 
 
@@ -482,7 +486,6 @@ def render_prose(source, relative, messages):
         rendered = escape(translated, quote=False)
         for key, value in slots.items():
             rendered = rendered.replace("{" + key + "}", value)
-        # Check translator-reordered markup before accepting it into the document.
         try:
             Document("<div>" + rendered + "</div>")
         except ValueError as error:
@@ -535,7 +538,7 @@ def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, 
     replacements = []
     for node in Document(source).nodes:
         if "data-language" in node.attrs:
-            continue  # The shared language markup is rebuilt for the output route.
+            continue
         raw = source[node.start:node.open_end]
         if metadata is not None:
             if node.tag == "html":
@@ -577,7 +580,6 @@ def render_page(root, source_path, language, messages, available, figures, page_
     source = source_path.read_text(encoding="utf-8")
     source = render_prose(source, relative, messages)
     metadata = PageMetadata()
-    # Translate attributes separately; units inside inline markup keep their source tags.
     replacements = {}
     for context, text, _, node, attribute in attribute_units(source, relative):
         raw = replacements.get(node.start, source[node.start:node.open_end])
@@ -588,8 +590,6 @@ def render_page(root, source_path, language, messages, available, figures, page_
     source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
     runtime = {text: messages[("runtime", text)] for text in read_runtime(root, source_path)}
     payload = json.dumps(runtime, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
-    # Only Korean editions request the font stylesheet; English fallbacks keep
-    # their system fonts. The variable face also supplies the site's 650 weight.
     font_stylesheet = ""
     if code == "ko":
         href = "https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@100..900&amp;display=swap"
@@ -628,7 +628,6 @@ def render_fallback(root, path, language, page_languages, messages, suggestions=
     source = replace_language_markup(source, root, relative, code, page_languages, suggestions)
     notice = messages.get(("runtime", FALLBACK_NOTICE), FALLBACK_NOTICE)
     translated = ("runtime", FALLBACK_NOTICE) in messages
-    # An untranslated notice is English text and keeps English direction.
     notice_lang, notice_dir = (code, language["dir"]) if translated else ("en", "ltr")
     main = next(node for node in Document(source).nodes if node.tag == "main")
     source = source[:main.open_end] + f'<aside class="container translation-notice" lang="{notice_lang}" dir="{notice_dir}">{escape(notice)}</aside>' + source[main.open_end:]
@@ -651,7 +650,6 @@ def build_translations(root, destination, finalize=None):
         offer, dismiss = (messages.get(("runtime", text)) for text in (SUGGESTION_OFFER, SUGGESTION_DISMISS))
         if offer and dismiss:
             suggestions[code] = offer, dismiss
-    # Finish rendering before replacing the previous preview/publish artifact.
     with TemporaryDirectory(prefix=".i18n-", dir=root / "website") as directory:
         staging = Path(directory) / "site"
         shutil.copytree(site, staging, ignore=shutil.ignore_patterns("__pycache__"))
@@ -665,13 +663,11 @@ def build_translations(root, destination, finalize=None):
             figures = set()
             for path in sorted((site / "assets/figures").glob("*.svg")):
                 source = path.read_text(encoding="utf-8")
-                edits = []
-                for node in Document(source).nodes:
-                    if node.tag in {"text", "title", "desc"} and not any(isinstance(child, Node) for child in node.children):
-                        text = unescape(source[node.open_end:node.end_start]).strip()
-                        if translatable(text) and ("figure:" + path.name, text) in messages:
-                            translated = messages[("figure:" + path.name, text)]
-                            edits.append((node.open_end, node.end_start, escape(translated, quote=False)))
+                edits = [
+                    (node.open_end, node.end_start, escape(messages[key], quote=False))
+                    for key, node in figure_units(source, path.name)
+                    if key in messages
+                ]
                 translated = apply_edits(source, edits)
                 output = staging / "assets/localized" / language["code"] / path.relative_to(site / "assets")
                 output.parent.mkdir(parents=True, exist_ok=True)

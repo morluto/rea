@@ -17,10 +17,8 @@ import {
   analyzeJavaScriptDirectory,
   parseApplicationResult,
 } from "../../support/cli/javascriptApplication.js";
-import {
-  analysisViewResultSchema,
-  javascriptApplicationSummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { javascriptApplicationSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/javascriptApplicationSummarySchema.js";
 
 const sourcePositionSchema = z.object({ line: z.number(), column: z.number() });
 const silentCliEnv = { REA_LOG_LEVEL: "silent" } as const;
@@ -184,8 +182,6 @@ cliTest(
       "desktop.quoted -> app:quoted",
       "desktop.template -> app:template",
     ]);
-    // Every invocation of the wrapper supplies an exact channel, so neither
-    // renderer invoke competes with the wrapper's own unresolved site.
     expect(application.summary.ipc).toMatchObject({
       paired_renderer_transmissions: 2,
       ambiguous_renderer_transmissions: 0,
@@ -306,97 +302,80 @@ cliTest(
   },
 );
 
+const partialFallthrough = (name: string, body: string, condition: string) =>
+  ({ name, body, conditions: [condition], coverage: "partial" }) as const;
+
+const completeFallthrough = (name: string, body: string) =>
+  ({ name, body, conditions: [], coverage: "complete" }) as const;
+
 const fallthroughCases = [
-  {
-    name: "conditional early return",
-    body: 'if(x)return;e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
-    conditions: ["!(x)"],
-    coverage: "partial",
-  },
-  {
-    name: "equivalent nested branch",
-    body: 'if(!x){e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
-    conditions: ["!x"],
-    coverage: "partial",
-  },
-  {
-    name: "conditional break to enclosing label",
-    body: 'guard:{if(!x)break guard;e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
-    conditions: ["!(!x)"],
-    coverage: "partial",
-  },
-  {
-    name: "nested label breaking enclosing label",
-    body: 'guard:{if(!x)inner:{break guard;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
-    conditions: ["!(!x)"],
-    coverage: "partial",
-  },
-  {
-    name: "nested label breaking itself",
-    body: 'guard:{if(!x)inner:{break inner;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
-    conditions: [],
-    coverage: "complete",
-  },
-  {
-    name: "inner break skips unreachable throw",
-    body: 'guard:{if(x)inner:{break inner;throw 0;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
-    conditions: [],
-    coverage: "complete",
-  },
-  {
-    name: "loop may break inner label before throw",
-    body: 'guard:{if(x)inner:{while(true){break inner;}throw 0;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
-    conditions: [],
-    coverage: "complete",
-  },
-  {
-    name: "try may break inner label before throw",
-    body: 'guard:{if(x)inner:{try{break inner;}finally{}throw 0;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
-    conditions: [],
-    coverage: "complete",
-  },
-  {
-    name: "ordinary loop before return retains guard",
-    body: 'if(x){while(false){}return;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
-    conditions: ["!(x)"],
-    coverage: "partial",
-  },
-  {
-    name: "true guard and ordinary loop before return",
-    body: 'if(true){while(false){}return;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
-    conditions: [],
-    coverage: "complete",
-  },
-  {
-    name: "ordinary loop before throw retains guard",
-    body: 'if(x){for(const item of [])cleanup(item);throw 0;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
-    conditions: ["!(x)"],
-    coverage: "partial",
-  },
-  {
-    name: "loop local label cannot skip return",
-    body: 'if(x){while(false){local:{break local;}}return;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
-    conditions: ["!(x)"],
-    coverage: "partial",
-  },
-  {
-    name: "break to inner label does not guard outer continuation",
-    body: 'outer:{inner:{if(x)break inner;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
-    conditions: [],
-    coverage: "complete",
-  },
-  {
-    name: "definite early return",
-    body: 'return;e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
-    conditions: [],
-    coverage: "complete",
-  },
-  {
-    name: "unguarded exposure",
-    body: 'e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
-    conditions: [],
-    coverage: "complete",
-  },
+  partialFallthrough(
+    "conditional early return",
+    'if(x)return;e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
+    "!(x)",
+  ),
+  partialFallthrough(
+    "equivalent nested branch",
+    'if(!x){e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
+    "!x",
+  ),
+  partialFallthrough(
+    "conditional break to enclosing label",
+    'guard:{if(!x)break guard;e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
+    "!(!x)",
+  ),
+  partialFallthrough(
+    "nested label breaking enclosing label",
+    'guard:{if(!x)inner:{break guard;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
+    "!(!x)",
+  ),
+  completeFallthrough(
+    "nested label breaking itself",
+    'guard:{if(!x)inner:{break inner;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
+  ),
+  completeFallthrough(
+    "inner break skips unreachable throw",
+    'guard:{if(x)inner:{break inner;throw 0;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
+  ),
+  completeFallthrough(
+    "loop may break inner label before throw",
+    'guard:{if(x)inner:{while(true){break inner;}throw 0;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
+  ),
+  completeFallthrough(
+    "try may break inner label before throw",
+    'guard:{if(x)inner:{try{break inner;}finally{}throw 0;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
+  ),
+  partialFallthrough(
+    "ordinary loop before return retains guard",
+    'if(x){while(false){}return;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
+    "!(x)",
+  ),
+  completeFallthrough(
+    "true guard and ordinary loop before return",
+    'if(true){while(false){}return;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
+  ),
+  partialFallthrough(
+    "ordinary loop before throw retains guard",
+    'if(x){for(const item of [])cleanup(item);throw 0;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
+    "!(x)",
+  ),
+  partialFallthrough(
+    "loop local label cannot skip return",
+    'if(x){while(false){local:{break local;}}return;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
+    "!(x)",
+  ),
+  completeFallthrough(
+    "break to inner label does not guard outer continuation",
+    'outer:{inner:{if(x)break inner;}e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});}',
+  ),
+  completeFallthrough(
+    "definite early return",
+    'return;e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
+  ),
+  completeFallthrough(
+    "unguarded exposure",
+    'e.contextBridge.exposeInMainWorld("api",{copy:()=>e.ipcRenderer.send("x")});',
+  ),
 ] as const;
 
 cliTest(
@@ -810,8 +789,6 @@ for (const surface of ["CLI", "stdio MCP"] as const) {
             unknown_members: 0,
             resolution_basis: "direct-syntax",
           },
-          // The traced invocation with an unresolved key stays unknown rather
-          // than lending its members to a resolved key.
           {
             api_key: null,
             api_key_expression: "key",
@@ -1037,7 +1014,6 @@ cliTest(
     });
     expect(candidateJoin?.evidence.limitations?.length).toBeGreaterThan(0);
 
-    // A known second handler is not merely a hidden-coverage uncertainty.
     await writeFile(
       join(root, "main.cjs"),
       'const e=require("electron"); e.ipcMain.on("shared:run", () => {}); e.ipcMain.on("shared:run", () => {});',
@@ -1310,8 +1286,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         load(9);
         ${name === "outer-patch-after" ? "Object.defineProperty=()=>{};" : ""}
       })();`;
-        // Node executes only this test-owned fixture with a recording Electron
-        // substitute: an independent descriptor-semantics oracle, not provider proof.
         const channels: string[] = [];
         const run = () =>
           runInNewContext(
@@ -1370,8 +1344,6 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       terminals.map(({ properties }) => properties.channel).sort(),
     ).toEqual(
       descriptorCases
-        // A factory with a later global patch can run repeatedly: its native
-        // intrinsic is unknown even though this test invokes it only once.
         .filter(([, , sends, , admitted = sends]) => admitted)
         .map(([name]) => `${name}:copy`)
         .sort(),

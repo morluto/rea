@@ -40,7 +40,6 @@ const writeSource = async (
   });
 };
 
-/** The parent always sends its accepted allowance with an analysis request. */
 const DEFAULT_ALLOWANCE = { alias_states: 524_288, source: "default" } as const;
 
 const startServer = async (
@@ -225,8 +224,6 @@ const framingServer = async () => {
   return { root, ...server };
 };
 
-// Pipe writes do not fix read boundaries: BoundedControlLines.test.ts owns every
-// split-chunk case deterministically. These worker tests prove the server wiring.
 it("serves a split LF request followed by an exact-limit CRLF request", async () => {
   const server = await framingServer();
   const input = sourceDescriptor(makeScript("fetch('/framed');"));
@@ -397,8 +394,6 @@ it("bounds and binds per-script worker jobs, then reuses one worker for the next
       script_key: nextScript.script_key,
     });
 
-    // The legacy result fits, but the additional route facet does not. Actual
-    // worker admission must retain the legacy facts and a partial route prefix.
     const routesScript = makeScript(
       "createBrowserRouter([{path:'/reports',children:[{path:'settings'},{path:'history'}]}]);",
     );

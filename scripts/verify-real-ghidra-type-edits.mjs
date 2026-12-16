@@ -1,63 +1,38 @@
 #!/usr/bin/env node
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
-import { createVerifierMcpOwner } from "./lib/verifier-mcp-owner.mjs";
 
 import assert from "node:assert/strict";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import {
-  requireMcpOperationResult,
-  requireMcpToolError,
-} from "./lib/mcp-verifier-results.mjs";
+import { requireMcpToolError } from "./lib/mcp-verifier-results.mjs";
 import {
   createVerifierRun,
-  completeVerifierRun,
-  assertVerifierCleanupComplete,
+  createVerifierPhaseRecorder,
 } from "./lib/verifier-run.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import {
+  finishGhidraRetainedWorkspace,
+  openGhidraRetainedWorkspaceMcp,
+} from "./lib/ghidra-retained-workspace.mjs";
+import { ghidraCheckpointEnvironment } from "./lib/ghidra-checkpoint-environment.mjs";
 
 if (process.platform === "win32")
   throw new Error("Ghidra database edits currently support Linux/macOS only.");
 const run = createVerifierRun();
-// Ghidra children use the root as HOME and TMPDIR; a plain root admits them on every host.
 const workspace = await VerifierFixture.open({
   prefix: "rea-ghidra-type-edits-",
   private: false,
 });
 const root = workspace.path;
-const runtime = join(root, "runtime"),
-  checkpointDirectory = join(root, "checkpoints");
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const sourcePath = join(root, "fixture.c"),
   target = join(root, "type-edit-fixture");
 const opaqueSourcePath = join(root, "opaque.c"),
   opaqueTarget = join(root, "opaque-fixture");
-const env = {
-  ...process.env,
-  HOME: root,
-  XDG_CONFIG_HOME: join(root, "config"),
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_DATA_HOME: join(root, "data"),
-  TMPDIR: runtime,
-  JDK_JAVA_OPTIONS: `-Duser.home=${root}`,
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_GHIDRA_CHECKPOINT_DIR: checkpointDirectory,
-};
-for (const name of [
-  "REA_GHIDRA_PROJECT_PATH",
-  "REA_GHIDRA_PROGRAM_NAME",
-  "REA_GHIDRA_SEED_FILE",
-  "REA_GHIDRA_NATIVEAOT_JAR",
-  "REA_GHIDRA_LANGUAGE_ID",
-  "REA_GHIDRA_COMPILER_SPEC_ID",
-  "REA_GHIDRA_DISABLED_ANALYZERS",
-])
-  delete env[name];
+const env = ghidraCheckpointEnvironment(process.env, root);
+const { TMPDIR: runtime } = env;
 const commands = await createVerifierCommands();
 const report = {
   verifier: "ghidra-signature-and-type-edits",
@@ -65,46 +40,18 @@ const report = {
   target: null,
 };
 
-async function phase(name, operation) {
-  const start = performance.now();
-  try {
-    const facts = await operation();
-    report.phases.push({
-      name,
-      status: "verified",
-      elapsed_ms: Math.round(performance.now() - start),
-      ...facts,
-    });
-  } catch (cause) {
-    report.phases.push({
-      name,
-      status: "failed",
-      elapsed_ms: Math.round(performance.now() - start),
-    });
-    throw cause;
-  }
-}
+const phase = createVerifierPhaseRecorder(report.phases);
 async function connect(environment = {}) {
-  const owner = createVerifierMcpOwner();
-  const client = completeEvidenceClient(
-    new Client({ name: "rea-ghidra-type-edit-verifier", version: "1" }),
-  );
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const { raw, call, close } = await openGhidraRetainedWorkspaceMcp({
+    commands,
+    entrypoint,
     env: { ...env, ...environment },
-    stderr: "pipe",
+    name: "rea-ghidra-type-edit-verifier",
+    label: "type edit MCP connection",
   });
-  transport.stderr?.on("data", () => {});
-  commands.adopt(owner, "type edit MCP connection");
-  await owner.open(client, transport);
-  const raw = (name, args = {}) =>
-    client.callTool({ name, arguments: args }, { timeout: 240000 });
   return {
     raw,
-    call: async (name, args = {}) =>
-      requireMcpOperationResult(await raw(name, args), name),
-    /** The refusal's single input issue and its recovery. */
+    call,
     refused: async (name, args, field) => {
       const error = requireMcpToolError(await raw(name, args));
       assert.equal(error.code, "invalid_request");
@@ -117,7 +64,6 @@ async function connect(environment = {}) {
         action: error.remediation.action,
       };
     },
-    /** The refusal bound to the per-call length control of Ghidra's C parser. */
     overLimit: async (name, args, limit) => {
       const error = requireMcpToolError(await raw(name, args));
       assert.equal(error.code, "resource_constraint");
@@ -131,7 +77,6 @@ async function connect(environment = {}) {
       assert.ok(error.message.includes(limit.parameter));
       assert.match(error.message, /Nothing in this call was applied/u);
     },
-    /** The refusal of nesting over parenthesis_max_depth, measured over the whole text. */
     overNesting: async (name, args, required) => {
       const error = requireMcpToolError(await raw(name, args));
       assert.equal(error.code, "resource_constraint");
@@ -152,12 +97,9 @@ async function connect(environment = {}) {
         new RegExp(`nests parentheses ${String(required)} levels deep`, "u"),
       );
     },
-    close: () => owner.close(),
+    close,
   };
 }
-
-// Without debug information a Mach-O symbol keeps its leading underscore,
-// and the function's primary name may be another label at the entry.
 const procedure =
   process.platform === "darwin" ? "_rea_session_total" : "rea_session_total";
 const sessionType = "/rea_caller_defined/session";
@@ -200,10 +142,6 @@ int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_
     ],
     { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
   );
-  // With DWARF, Ghidra imports the forward-declared struct as an empty
-  // composite in the program's own archive: the type its parser fills in place.
-  // An ELF object embeds its DWARF and needs no link step; Mach-O keeps it in a
-  // separate dSYM, so macOS cross-compiles the object.
   await writeFile(
     opaqueSourcePath,
     "struct rea_opaque;\n__attribute__((noinline)) void *rea_keep(struct rea_opaque *o) { return o; }\n",
@@ -263,7 +201,6 @@ int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_
           "signature",
         );
         assert.match(syntax.message, /line 1, column/u);
-        // The prototype's own parentheses are one level, so this reaches nine.
         await first.overNesting(
           "annotate_native_function",
           {
@@ -272,7 +209,6 @@ int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_
           },
           9,
         );
-        // The required depth is the text's deepest, not the first over the bound.
         await first.overNesting(
           "annotate_native_function",
           {
@@ -294,7 +230,6 @@ int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_
             required_value: long.length,
           },
         );
-        // Parentheses inside comments are not nesting, and comments cannot hide it.
         await first.overNesting(
           "annotate_native_function",
           {
@@ -303,10 +238,8 @@ int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_
           },
           9,
         );
-        // Each is accepted by Ghidra's parser and applied differently or not at all.
         for (const [refusedSignature, reason] of [
           ["double total(int a, int a)", /repeats parameter name a/u],
-          // A K&R identifier list: Ghidra types each name undefined.
           [
             "double total(s, mask)",
             /signature names parameter s without a type/u,
@@ -350,7 +283,6 @@ int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_
             /second declaration at line 1, column 22/u,
           ],
           ['double total(int a) __asm__("g")', /__asm__ at line 1, column 21/u],
-          // Ghidra stores a native-width pointer for these and ignores the rest.
           [
             "double total(int * __ptr64 a)",
             /pointer-width qualifier __ptr64 \(Ghidra stores a native-width pointer\) at line 1, column 20/u,
@@ -379,7 +311,6 @@ int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_
         assert.equal(info.name, baseline.name);
         assert.equal(info.signature, baseline.signature);
         assert.equal(info.symbol.source, baseline.symbol.source);
-        // The parser's invented placeholder for the undefined tag was not stored.
         assert.equal(await typeStatus(first, sessionType), "unavailable");
         assert.equal(await typeStatus(first, "/session"), "unavailable");
         return {};
@@ -431,7 +362,6 @@ int main(void) { struct session one = { 1, "one", 16, 1.5, 0 }; return (int)rea_
           repeated.types.map(({ status }) => status),
           ["unchanged"],
         );
-        // Constructs the parser applies are proven by the stored layout.
         const applied = await first.call("define_native_data_types", {
           declarations: `/* comments are skipped */
 #pragma pack(push, 1) // wire layout
@@ -461,7 +391,6 @@ typedef struct { volatile int k; } rea_unnamed_t;`,
             ["rea_unnamed_t", "struct", 4],
           ],
         );
-        // Both qualifiers' lines and columns in the declarations text above.
         assert.deepEqual(applied.dropped_qualifiers, [
           { qualifier: "const", line: 8, column: 50 },
           { qualifier: "volatile", line: 10, column: 18 },
@@ -472,8 +401,6 @@ typedef struct { volatile int k; } rea_unnamed_t;`,
           });
         const packed = await inspect("rea_packed");
         assert.equal(packed.alignment_bytes, 1);
-        // Ghidra's generic pointer has no pointed-to type; the dependency and
-        // depth walks must skip that absent child rather than fail.
         const generic = await first.call("define_native_data_types", {
           declarations: "struct rea_generic { pointer p; int x; };",
         });
@@ -491,7 +418,6 @@ typedef struct { volatile int k; } rea_unnamed_t;`,
             ["x", "/int"],
           ],
         );
-        // Pure qualifiers are reported; a labelled pack push and pop applies.
         const qualified = `struct rea_quals { int __w64 a; int __unaligned *b; int * __restrict c; };
 #pragma pack(push, rea, 1)
 struct rea_labeled { char c; int i; };
@@ -552,7 +478,6 @@ struct rea_after { char c; int i; };`;
             ["high", 5, 3],
           ],
         );
-        // Values implicit numbering cannot produce, each from one literal.
         assert.deepEqual((await inspect("rea_flags")).members, [
           { name: "REA_EIGHT", value: "8" },
           { name: "REA_MASK", value: "53" },
@@ -564,7 +489,6 @@ struct rea_after { char c; int i; };`;
           (await inspect("rea_node_ptr")).referenced_type,
           "/rea_caller_defined/rea_node *",
         );
-        // A // comment may end the text; Ghidra's lexer still needs a line break.
         const noted = await first.call("define_native_data_types", {
           declarations: "struct rea_noted { int x; }; // noted",
         });
@@ -590,8 +514,6 @@ struct rea_after { char c; int i; };`;
     await phase(
       "a conflicting or unsupported definition stores nothing",
       async () => {
-        // A tag and a typedef share a Ghidra name only when they are one type.
-        // A sibling in the same text must stay unstored with them.
         for (const declarations of [
           "struct rea_tag_alias { int x; }; typedef int rea_tag_alias; struct rea_tag_sibling { int y; };",
           "enum rea_enum_alias { REA_A = 1 }; typedef int rea_enum_alias; struct rea_enum_sibling { int y; };",
@@ -641,7 +563,6 @@ struct rea_after { char c; int i; };`;
           await typeStatus(first, "/rea_caller_defined/rea_sibling"),
           "unavailable",
         );
-        // A different layout under an existing caller-defined name stores nothing.
         const redefined = requireMcpToolError(
           await first.raw("define_native_data_types", {
             declarations: "struct session { long changed; };",
@@ -666,7 +587,6 @@ struct rea_after { char c; int i; };`;
         assert.equal(kept.size_bytes, 56);
         assert.equal(kept.fields[0].name, "id");
         assert.equal(kept.fields[0].offset_bytes, 0);
-        // Integer.parseInt rejects this operand and Ghidra would keep the previous packing.
         const overflow = requireMcpToolError(
           await first.raw("define_native_data_types", {
             declarations:
@@ -696,8 +616,6 @@ struct rea_after { char c; int i; };`;
           "declarations",
         );
         assert.match(builtin.message, /uint \(existing \/uint\)/u);
-        // Each is accepted by Ghidra's parser and dropped or stored differently.
-        // A definition admits a parenthesis only as a function pointer, ret (*name)(parameters).
         const parenthesized = await first.refused(
           "define_native_data_types",
           {
@@ -714,7 +632,6 @@ struct rea_after { char c; int i; };`;
             "struct rea_user { struct rea_missing *p; };",
             /rea_missing without members/u,
           ],
-          // Function-pointer forms Ghidra 12.2 stores differently from the text.
           [
             "struct rea_callbacks { int (*fn)(); };",
             /an empty parameter list \(Ghidra stores \(\) as \(void\).*at line 1, column 34/u,
@@ -811,7 +728,6 @@ struct rea_after { char c; int i; };`;
           ],
           ["enum { REA_A, REA_B };", /unnamed enum/u],
           ["typedef enum { REA_A } rea_enum_t;", /unnamed enum/u],
-          // The audit of C.jj tokens Ghidra consumes without applying.
           [
             "struct rea_kept { int * __ptr32 p; };",
             /pointer-width qualifier __ptr32/u,
@@ -854,7 +770,6 @@ struct rea_after { char c; int i; };`;
             "# pragma pack(1)\nstruct rea_kept { char c; int i; };",
             /# separated from its directive name/u,
           ],
-          // Enum values, array sizes and bit-field widths are one plain literal.
           [
             "enum rea_bad { FIRST = 1, MASK = FIRST << 4 };",
             /the constant expression token FIRST .*write the computed value.* at line 1, column 34/u,
@@ -883,7 +798,6 @@ struct rea_after { char c; int i; };`;
             "enum rea_bad { A = 2147483647, B };",
             /enumerator B, whose implicit value leaves int/u,
           ],
-          // Ghidra ignores a bare push, so pop would restore nothing.
           ...[
             "#pragma pack(push)\n#pragma pack(1)\nstruct rea_kept { char c; int i; };\n#pragma pack(pop)",
             "#pragma pack(pop)\nstruct rea_kept { char c; int i; };",
@@ -895,7 +809,6 @@ struct rea_after { char c; int i; };`;
             "#pragma pack(push, rea, 1)\n#pragma pack(pop)\nstruct rea_kept { char c; int i; };",
             /#pragma pack with operands .* at line 2, column 1/u,
           ],
-          // Ghidra invents an empty enum for an undefined tag.
           [
             "struct rea_user2 { enum rea_missing_e m; };",
             /enum rea_missing_e without members/u,
@@ -981,17 +894,13 @@ struct rea_after { char c; int i; };`;
           name: baseline.name,
           comment: "caller-authored prototype",
           inline_comment: null,
-          // The prototype's own name, total, is not applied.
           signature: `double ${baseline.name}(session * s, uint mask)`,
           signature_source: "user_defined",
           calling_convention: updated.annotations.calling_convention,
         });
-        // Ghidra has no const; the edit is applied and the qualifier reported.
         assert.deepEqual(updated.dropped_qualifiers, [
           { qualifier: "const", line: 1, column: 14, parameter_index: 0 },
         ]);
-        // The function had no calling convention. The locked storage is the
-        // default convention's, and that convention is recorded with it.
         const api = updated.dossier.native_api;
         assert.equal(api.signature_source, "user_defined");
         assert.notEqual(updated.annotations.calling_convention, "unknown");
@@ -1020,15 +929,12 @@ struct rea_after { char c; int i; };`;
           assert.ok(after.includes(field), `pseudocode must use ${field}`);
         assert.doesNotMatch(after, /Unknown calling convention/u);
         assert.match(updated.dossier.pseudocode, /s->flags/u);
-        // Readback is a valid signature edit and changes nothing.
         const replayed = await first.call("annotate_native_function", {
           procedure,
           signature: updated.annotations.signature,
         });
         assert.deepEqual(replayed.annotations, updated.annotations);
         assert.equal(replayed.dropped_qualifiers, undefined);
-        // CR, CRLF and LF each end a line, and an unterminated prototype ending
-        // in a line comment is terminated after that comment.
         const reflowed = await first.call("annotate_native_function", {
           procedure,
           signature:
@@ -1038,7 +944,6 @@ struct rea_after { char c; int i; };`;
         assert.deepEqual(reflowed.dropped_qualifiers, [
           { qualifier: "const", line: 2, column: 3, parameter_index: 0 },
         ]);
-        // A terminated prototype may end in a // comment with no newline after it.
         const commented = await first.call("annotate_native_function", {
           procedure,
           signature: `${updated.annotations.signature}; // noted`,
@@ -1126,8 +1031,6 @@ struct rea_after { char c; int i; };`;
           await typeStatus(bounded, "/rea_caller_defined/rea_bounded"),
           "unavailable",
         );
-        // A prototype of exactly the admitted length, without the semicolon
-        // the parser needs, is applied.
         const exact = "double total(struct session *s, unsigned mask)".replace(
           ")",
           `${" ".repeat(64 - 46)})`,
@@ -1140,7 +1043,6 @@ struct rea_after { char c; int i; };`;
         });
         assert.equal(fitted.annotations.signature_source, "user_defined");
         assert.equal(fitted.dropped_qualifiers, undefined);
-        // Text within the lowered bound is still applied.
         const within = await bounded.call("define_native_data_types", {
           declarations: "struct rea_small { int a[2]; };",
           declarations_max_utf16: 48,
@@ -1181,7 +1083,6 @@ struct rea_after { char c; int i; };`;
             ["/rea_caller_defined/rea_ops", "struct", "defined"],
           ],
         );
-        // Parameter qualifiers are reported as dropped, as elsewhere.
         assert.deepEqual(
           defined.dropped_qualifiers.map((item) => item.qualifier),
           ["const", "const"],
@@ -1189,7 +1090,6 @@ struct rea_after { char c; int i; };`;
         const inspect = (type) =>
           callbacks.call("inspect_native_data_type", { type });
         const ops = await inspect("/rea_caller_defined/rea_ops");
-        // The fixture is built for the 64-bit host, so pointers are 8 bytes.
         assert.deepEqual(
           ops.fields.map((field) => [
             field.name,
@@ -1282,8 +1182,6 @@ struct rea_after { char c; int i; };`;
           varargs: false,
           calling_convention: "unknown",
         });
-        // The function types are named by declarator, so a repeat is idempotent
-        // and a differing one is refused without changing anything.
         const repeated = await callbacks.call("define_native_data_types", {
           declarations,
         });
@@ -1304,8 +1202,6 @@ struct rea_after { char c; int i; };`;
           (await prototype("/rea_caller_defined/rea_ops.open")).return_type,
           "/int",
         );
-        // Comma-separated function-pointer declarators share the return type
-        // and a calling convention written before the first one.
         const separated = await callbacks.call("define_native_data_types", {
           declarations:
             "struct rea_pair { int __cdecl (*open)(int), (*close)(long fd), count; };\n" +
@@ -1403,7 +1299,6 @@ struct rea_after { char c; int i; };`;
           [
             "define_native_data_types",
             {
-              // Each typedef adds a pointer level and a typedef level.
               declarations: Array.from(
                 { length: 300 },
                 (_, index) =>
@@ -1440,12 +1335,10 @@ struct rea_after { char c; int i; };`;
         const outcomes = [];
         const errors = [];
         for (const [name, args] of floods) {
-          // Each is refused with a typed result, never a lost connection.
           const error = requireMcpToolError(await flood.raw(name, args));
           outcomes.push(error.code);
           errors.push(error);
         }
-        // The whole chain is measured: the struct, max - 40 pointers, then int.
         assert.match(
           errors[3].message,
           new RegExp(
@@ -1458,8 +1351,6 @@ struct rea_after { char c; int i; };`;
           errors[3].remediation.action,
           /only fewer nested pointer, array, typedef or member levels does/u,
         );
-        // Pointer, array and typedef chains are the depth ceiling. Ghidra's parser
-        // walks them; storage does not.
         assert.deepEqual(outcomes, [
           "invalid_request",
           "invalid_request",
@@ -1478,9 +1369,6 @@ struct rea_after { char c; int i; };`;
           ).status,
           "available",
         );
-        // A typedef of an anonymous composite is stored as the composite
-        // itself, so 254 pointers behind its int member chain 256 levels and
-        // define; one more pointer chains 257 and is refused.
         const anonymous = await flood.call("define_native_data_types", {
           declarations: `typedef struct { int ${"*".repeat(254)} x; } rea_anon;`,
           declarations_max_utf16: max,
@@ -1495,7 +1383,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // A grouped signature name carries the same pointer chain.
         assert.equal(
           requireMcpToolError(
             await flood.raw("annotate_native_function", {
@@ -1506,8 +1393,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // A calling convention inside the function-pointer parenthesis does
-        // not hide the pointer chain behind it.
         assert.equal(
           requireMcpToolError(
             await flood.raw("annotate_native_function", {
@@ -1518,7 +1403,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // Array suffixes on a grouped signature name count toward its chain.
         assert.equal(
           requireMcpToolError(
             await flood.raw("annotate_native_function", {
@@ -1529,7 +1413,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // The same chain with no declarator name is still part of the parsed type.
         assert.equal(
           requireMcpToolError(
             await flood.raw("annotate_native_function", {
@@ -1540,8 +1423,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // Suffix arrays after an inner grouped close count too, so nested
-        // grouping cannot hide the chain behind the first closing paren.
         assert.equal(
           requireMcpToolError(
             await flood.raw("annotate_native_function", {
@@ -1552,8 +1433,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // A grouped declarator nested inside a pointer group is part of the
-        // parsed chain.
         assert.equal(
           requireMcpToolError(
             await flood.raw("annotate_native_function", {
@@ -1564,7 +1443,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // A trailing comma-separated declarator is part of the parsed chain.
         assert.equal(
           requireMcpToolError(
             await flood.raw("annotate_native_function", {
@@ -1575,7 +1453,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // A function suffix inside a grouped declarator is part of the parsed chain.
         assert.equal(
           requireMcpToolError(
             await flood.raw("annotate_native_function", {
@@ -1586,8 +1463,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // A missing closing parenthesis is a parser rejection once the
-        // declarator fits the parse stack, and stores nothing.
         const incomplete = requireMcpToolError(
           await flood.raw("annotate_native_function", {
             procedure,
@@ -1600,9 +1475,6 @@ struct rea_after { char c; int i; };`;
           incomplete.details?.diagnostics?.remote_code,
           "invalid_function_signature",
         );
-        // A tag and an unrelated typedef share a Ghidra name only when they
-        // are one type, so this text conflicts and stores nothing; the
-        // chained case below still measures the tag chain on its own.
         const shared = requireMcpToolError(
           await flood.raw("define_native_data_types", {
             declarations:
@@ -1629,8 +1501,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // Measuring a tag body does not make a same-named typedef recursive:
-        // its recorded depth still chains through the member.
         assert.equal(
           requireMcpToolError(
             await flood.raw("define_native_data_types", {
@@ -1640,8 +1510,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // A redundant forward declaration after a definition does not erase
-        // the completed tag depth the next definition chains through.
         assert.equal(
           requireMcpToolError(
             await flood.raw("define_native_data_types", {
@@ -1656,7 +1524,6 @@ struct rea_after { char c; int i; };`;
           ).code,
           "resource_constraint",
         );
-        // A held database lock would fail this close's checkpoint save.
         await flood.call("close_binary");
         return { flood_outcomes: outcomes };
       } finally {
@@ -1682,8 +1549,6 @@ struct rea_after { char c; int i; };`;
           return type.fields.length;
         };
         assert.equal(await fields(), 0);
-        // Ghidra's parser fills this empty composite in place. The call refuses
-        // that replacement, and the placeholder stays empty.
         const conflict = requireMcpToolError(
           await opaque.raw("define_native_data_types", {
             declarations: "struct rea_opaque { int x; };",
@@ -1703,7 +1568,6 @@ struct rea_after { char c; int i; };`;
           [{ path: ["declarations"], reason: "invalid_value" }],
         );
         assert.equal(await fields(), 0);
-        // A parser diagnostic is refused, and the edit's rollback covers parsing.
         const diagnostic = await opaque.refused(
           "define_native_data_types",
           {
@@ -1732,27 +1596,5 @@ struct rea_after { char c; int i; };`;
   report.error = cause instanceof Error ? cause.stack : String(cause);
   process.exitCode = 1;
 } finally {
-  let cleanupVerified = false;
-  try {
-    await workspace.closeEarly([() => commands.close()]);
-    report.run = await completeVerifierRun(run);
-    assertVerifierCleanupComplete(report.run.process_lineage);
-    cleanupVerified = true;
-  } catch (cause) {
-    report.cleanup_error = String(cause);
-    report.retained_workspace = root;
-    process.exitCode = 1;
-  }
-  if (cleanupVerified && report.status === "verified") {
-    try {
-      await workspace.release();
-    } catch (cause) {
-      report.cleanup_error = String(cause);
-      report.retained_workspace = root;
-      process.exitCode = 1;
-    }
-  } else if (report.retained_workspace === undefined) {
-    report.retained_workspace = root;
-  }
-  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  await finishGhidraRetainedWorkspace({ workspace, commands, run, report });
 }

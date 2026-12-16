@@ -15,7 +15,7 @@ import type {
   CliEvidenceDeliveryChoice,
   CliOnlyOption,
   CliOptionShape,
-  CliSessionTarget,
+  CliContractProjection,
   CliViewDelivery,
   ContractCliSessionTarget,
   ContractField,
@@ -32,100 +32,45 @@ import {
   viewOptionHelp,
 } from "./contractCliSchemaProjection.js";
 
-/**
- * The CLI spelling of a contract whose whole input is one JSON document:
- * inline JSON, a JSON file path, or `-` for standard input.
- */
 export interface CliDocumentProjection<
   Field extends string,
   CliOptions extends CliOptionShape = CliOptionShape,
+> extends Pick<
+  CliContractProjection<Field, CliOptions>,
+  | "command"
+  | "description"
+  | "omit"
+  | "cliOptions"
+  | "sessionTarget"
+  | "evidenceDelivery"
+  | "viewDelivery"
 > {
-  /** Omitted for the contract's own command; see `CliContractProjection`. */
-  readonly command?: string;
-  readonly description: string;
-  /** Help for the document argument. */
   readonly document: string;
-  /**
-   * Property paths of caller paths inside the document. Each nonblank string
-   * there that is not a URL is resolved against the working directory.
-   */
   readonly callerPaths?: readonly (readonly string[])[];
-  /**
-   * Optional top-level fields this one-shot command does not admit, each with
-   * the reason; `--schema` leaves them out of the document.
-   */
-  readonly omit?: { readonly [Key in Field]?: string };
-  /** Options no contract field owns, keyed by their CLI key. */
-  readonly cliOptions?: CliOptions;
-  /**
-   * The operation runs on the target an MCP session holds open. The CLI takes
-   * it as the `path` positional before the document.
-   */
-  readonly sessionTarget?: CliSessionTarget;
-  /**
-   * The contract's optional `detail` field is taken as `--detail` beside the
-   * document, with `--evidence_output`: the command delivers complete
-   * Evidence or a summary saved beside a bundle. The document refuses
-   * `detail`.
-   */
-  readonly evidenceDelivery?: true;
-  /**
-   * With `evidenceDelivery`, the contract's optional `view` field is taken as
-   * `--view` JSON text beside the document and admitted by the contract
-   * field's schema before the handler runs. The document refuses `view`.
-   */
-  readonly viewDelivery?: CliViewDelivery;
 }
 
-/** A complete, framework-neutral CLI command whose input is one JSON document. */
 export interface ContractCliDocumentDescription {
   readonly command: string;
   readonly description: string;
   readonly contract: DocumentContract;
-  /** The argument key, which no option shares. */
   readonly key: string;
-  /** Help for the document argument. */
   readonly documentDescription: string;
-  /**
-   * What the document admits as `--schema` advertises it: the contract input
-   * without omitted fields, with each Evidence carrier left to its owner.
-   */
   readonly content: z.ZodType;
-  /** Property paths of caller paths inside the document. */
   readonly callerPaths: readonly (readonly string[])[];
-  /** Contract fields the command does not admit, with the reason. */
   readonly omitted: Readonly<Record<string, string>>;
-  /** Contract fields taken as options beside the document, keyed by field. */
   readonly flagged: Readonly<Record<string, string>>;
-  /**
-   * The refusal of each top-level document field the command does not take
-   * in the document: omitted fields and fields taken as options.
-   */
   readonly documentRefusals: Readonly<Record<string, string>>;
-  /** The session target positional, taken before the document, if any. */
   readonly sessionTarget: ContractCliSessionTarget | undefined;
-  /** Options that select Evidence delivery, for `evidenceDelivery`. */
   readonly deliveryOptions: readonly CliOnlyOption[];
-  /**
-   * The delivery the parsed options select, admitted before the handler
-   * runs; undefined without `evidenceDelivery`.
-   */
   readonly admitDelivery: (
     values: Readonly<Record<string, unknown>>,
   ) => Result<CliEvidenceDeliveryChoice | undefined, AnalysisInputError>;
   readonly cliOnlyOptions: readonly CliOnlyOption[];
-  /** The parsed values of the projection's CLI-only options. */
   readonly cliOptionValues: (
     values: Readonly<Record<string, unknown>>,
   ) => Readonly<Record<string, unknown>>;
 }
 
-/**
- * The document field at `path` as the CLI admits it: a caller path the
- * command resolves against the working directory, so a relative spelling is
- * admitted where the contract requires an absolute one. Unions and wrappers
- * keep their other branches; clones keep the source's registry metadata.
- */
 const admitDocumentCallerPath = (
   schema: z.ZodType,
   path: readonly string[],
@@ -186,14 +131,8 @@ const admitDocumentCallerPath = (
   return schema;
 };
 
-/** The CLI key of a JSON input document. */
 const DOCUMENT_KEY = "inputJson";
 
-/**
- * The delivery `--detail`, `--evidence_output` and `--view` select beside a
- * JSON document. The view is admitted by the contract's own `view` field; a
- * page is selected from a retained summary, so it needs summary delivery.
- */
 const admitDocumentDelivery = (
   contract: Pick<ProjectedContract, "name" | "effects">,
   viewDelivery: (CliViewDelivery & { readonly schema: z.ZodType }) | undefined,
@@ -243,11 +182,6 @@ const admitDocumentDelivery = (
   return refused === undefined ? ok(delivery) : err(refused);
 };
 
-/**
- * Describe a contract command that takes its whole input as one JSON
- * document. The handler admits the decoded document with the contract's
- * owner, which borrows Evidence carriers rather than parsing them here.
- */
 export const describeContractDocumentCommand = <
   Contract extends DocumentContract,
   CliOptions extends CliOptionShape = CliOptionShape,
@@ -264,7 +198,6 @@ export const describeContractDocumentCommand = <
   const { viewDelivery } = projection;
   if (viewDelivery !== undefined && !evidenceDelivery)
     throw new Error(`${contract.name} view delivery requires evidenceDelivery`);
-  // Delivery fields keep their contract names as CLI keys.
   const flagged: Readonly<Record<string, string>> = Object.fromEntries(
     (evidenceDelivery
       ? viewDelivery === undefined
@@ -325,20 +258,16 @@ export const describeContractDocumentCommand = <
   ];
   if (new Set(keys).size !== keys.length)
     throw new Error(`${contract.name} projects two fields to one CLI key`);
-  const documentRefusals: Readonly<Record<string, string>> = {
-    ...Object.fromEntries(
-      Object.entries(omitted).map(([field, reason]) => [
-        field,
-        `${field} is not accepted by this command: ${reason}`,
-      ]),
-    ),
-    ...Object.fromEntries(
-      Object.entries(flagged).map(([field, key]) => [
-        field,
-        `${field} is not accepted in the document: pass --${key} beside it`,
-      ]),
-    ),
-  };
+  const documentRefusals = Object.fromEntries([
+    ...Object.entries(omitted).map(([field, reason]) => [
+      field,
+      `${field} is not accepted by this command: ${reason}`,
+    ]),
+    ...Object.entries(flagged).map(([field, key]) => [
+      field,
+      `${field} is not accepted in the document: pass --${key} beside it`,
+    ]),
+  ]);
   return {
     command: projectedCommand(contract, projection.command),
     description: projection.description,

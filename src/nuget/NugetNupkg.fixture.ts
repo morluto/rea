@@ -7,7 +7,6 @@ import {
 import { crc32 } from "node:zlib";
 import { addText } from "../domain/zip/zipTextMember.fixture.js";
 
-/** Real ZIP filename carriers and their independent, format-defined readings. */
 const nupkgNameEncodingCases = [
   {
     encoding: "legacy",
@@ -35,7 +34,6 @@ const nupkgNameEncodingCases = [
   },
 ] as const;
 
-/** Inert ZIP members use independently selected names, EFS flags and Unicode Path extras. */
 export const nugetNupkgNameEncodingFixture = async (): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter(), {
     encodeText: (text, type) =>
@@ -114,21 +112,25 @@ export const ungroupedNuspec = `<?xml version="1.0" encoding="utf-8"?>
     <authors>Casey</authors>
     <description>Ungrouped dependencies.</description>
     <dependencies>
-      <dependency id="Foo" version="1.0.0" include="Compile" developmentDependency="true" />
+      <dependency id="Foo" version="1.0.0" include="Compile" />
     </dependencies>
   </metadata>
 </package>
 `;
 
-/** Inert ZIP with OPC relationships, a .nuspec, and conventional folders. */
+const addDemoDll = (writer: ZipWriter<Uint8Array>) =>
+  writer.add(
+    "lib/net8.0/Demo.dll",
+    new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
+    { level: 0 },
+  );
+
 export const nugetNupkgFixture = async (
   options: {
     readonly nuspec?: string;
-    /** Exact .nuspec bytes, for encodings other than UTF-8. */
     readonly nuspecBytes?: Uint8Array;
     readonly nuspecName?: string;
     readonly relsTarget?: string;
-    /** Exact OPC relationships document. Overrides `relsTarget`. */
     readonly relationships?: string;
     readonly extraMembers?: Readonly<Record<string, string>>;
     readonly includeRels?: boolean;
@@ -151,11 +153,7 @@ export const nugetNupkgFixture = async (
     await writer.add(nuspecName, new Uint8ArrayReader(options.nuspecBytes), {
       level: 0,
     });
-  await writer.add(
-    "lib/net8.0/Demo.dll",
-    new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
-    { level: 0 },
-  );
+  await addDemoDll(writer);
   await writer.add(
     "runtimes/win-x64/native/demo.dll",
     new Uint8ArrayReader(Uint8Array.from([0x00])),
@@ -166,33 +164,22 @@ export const nugetNupkgFixture = async (
   return writer.close();
 };
 
-/** ZIP that is a valid archive but has no .nuspec. */
 export const nugetNupkgMissingNuspecFixture = async (): Promise<Uint8Array> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
   await addText(writer, "[Content_Types].xml", CONTENT_TYPES);
-  await writer.add(
-    "lib/net8.0/Demo.dll",
-    new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
-    { level: 0 },
-  );
+  await addDemoDll(writer);
   return writer.close();
 };
 
-/** ZIP with two root .nuspec members and no OPC manifest relationship. */
 export const nugetNupkgAmbiguousNuspecFixture =
   async (): Promise<Uint8Array> => {
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await addText(writer, "First.nuspec", defaultNuspec);
     await addText(writer, "Second.nuspec", ungroupedNuspec);
-    await writer.add(
-      "lib/net8.0/Demo.dll",
-      new Uint8ArrayReader(Uint8Array.from([0x4d, 0x5a])),
-      { level: 0 },
-    );
+    await addDemoDll(writer);
     return writer.close();
   };
 
-/** ZIP whose only .nuspec is not well-formed XML. */
 export const nugetNupkgMalformedNuspecFixture = async (): Promise<Uint8Array> =>
   nugetNupkgFixture({
     nuspec: "<package><metadata><id>Broken</id>",

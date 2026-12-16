@@ -46,6 +46,8 @@ tools നിങ്ങളുടെ terminal-ൽ നിന്നും ഉപയ�
 നിങ്ങളുടെ computer-നും agent-നും വേണ്ട ഓരോ ഘട്ടവും അത് വിശദീകരിക്കുന്നു; നിങ്ങളുടെ
 agent തന്നെ REA സജ്ജമാക്കാൻ paste ചെയ്യാവുന്ന ഒരു prompt-ഉം അത് നൽകുന്നു.
 
+മുമ്പ് AI ഏജന്റ് ഉപയോഗിച്ചിട്ടില്ലേ? [തുടക്കക്കാർക്കുള്ള ഗൈഡിൽ](https://rea.tools/ml/guides/new-to-ai-agents/) നിന്ന് തുടങ്ങൂ. ഈ വാക്ക് പുതിയതാണോ? [എന്താണ് റിവേഴ്സ് എഞ്ചിനീയറിംഗ്](https://rea.tools/ml/guides/what-is-reverse-engineering/) എന്ന് വായിക്കൂ.
+
 [Node.js](https://rea.tools/ml/get-started/#install-node) ഇൻസ്റ്റാൾ ചെയ്ത ശേഷം,
 നിങ്ങൾ പരിശോധിക്കാൻ ഉദ്ദേശിക്കുന്ന project-ന് പുറത്തുള്ള വിശ്വസനീയമായ ഒരു folder-ൽ
 നിന്ന് ഇത് പ്രവർത്തിപ്പിക്കുക:
@@ -128,6 +130,8 @@ player-നെ എങ്ങനെ ലക്ഷ്യമാക്കുന്ന�
 [Case study വായിക്കുക](https://rea.tools/ml/showcase/th04/) ·
 [പുനർനിർമ്മാണ repository](https://github.com/N0zoM1z0/th04)
 
+[എല്ലാ കേസ് സ്റ്റഡികളും കാണുക](https://rea.tools/ml/showcase/)
+
 രസകരമായ എന്തിലെങ്കിലും REA ഉപയോഗിച്ചോ? Target, നിങ്ങളുടെ ചോദ്യം, നിങ്ങൾ
 കണ്ടെത്തിയത് എന്നിവ സഹിതം ഒരു [issue](https://github.com/morluto/rea/issues)
 അല്ലെങ്കിൽ [pull request](https://github.com/morluto/rea/pulls) വഴി പങ്കിടൂ.
@@ -161,7 +165,7 @@ apps, firmware, റെക്കോർഡ് ചെയ്ത runtime, network പ
 Native decompilation-നായി, നിങ്ങളുടെ target format-ഉം host OS-ഉം പിന്തുണയ്ക്കുന്ന
 ഒരു provider തിരഞ്ഞെടുക്കുക.
 [ആഴത്തിലുള്ള analysis provider തിരഞ്ഞെടുക്കൽ](../reference/supported-targets.md#choosing-a-deep-analysis-provider)
-കാണുക.
+കാണുക. ഇതിനകം Ghidra അല്ലെങ്കിൽ IDA ഉപയോഗിക്കുന്നുണ്ടോ? [AI ഏജന്റിനൊപ്പം Ghidra അല്ലെങ്കിൽ IDA ഉപയോഗിക്കുക](https://rea.tools/ml/guides/ghidra-ida-ai-agent/) കാണുക.
 
 ## ഇതോടൊപ്പം ലഭിക്കുന്നവ
 

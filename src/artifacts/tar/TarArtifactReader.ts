@@ -58,13 +58,6 @@ interface PreparedTar {
   readonly metadata: TarMetadata;
 }
 
-/**
- * POSIX ustar, pax and GNU tar, stored or gzip-compressed. Preparation walks
- * every header once. Stored members are carrier ranges. Gzip members are
- * read by decompressing forward from the start; an idle decompression is
- * kept so members opened in archive order cost one pass. Every decompressed
- * byte and every stored member read is charged to the plaintext-work allowance.
- */
 export class TarArtifactReader implements ArtifactReader {
   readonly format = "tar" as const;
   readonly #scope = new ArtifactResourceScope();
@@ -74,13 +67,14 @@ export class TarArtifactReader implements ArtifactReader {
     CHUNK_BYTES,
   );
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   readonly #expandedBytes: number | undefined;
   #prepared: PreparedTar | undefined;
   #compression: TarMetadata["compression"] = "none";
-  /** Plaintext bytes allowed across gzip decompression and stored member reads. */
   #inflation = new Budget(0);
-  /** An idle gzip decompression positioned after the last member it served. */
   #idle: GzipTarStream | undefined;
   #closing = false;
 
@@ -118,11 +112,7 @@ export class TarArtifactReader implements ArtifactReader {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
       if (this.#prepared !== undefined) await this.#source.read(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
     });
     this.#assertOpen(signal);
     const prepared = this.#prepared!;
@@ -186,7 +176,6 @@ export class TarArtifactReader implements ArtifactReader {
       throw new ArtifactReaderFailure("unavailable", "tar reader is closed");
   }
 
-  /** Charge plaintext bytes to the archive expansion allowance. */
   #charge = (bytes: number): void => {
     const budget = this.#inflation;
     budget.charge(bytes, () =>
@@ -243,7 +232,6 @@ export class TarArtifactReader implements ArtifactReader {
           compressedSize: null,
           executable: member.kind === "file" && (member.mode & 0o111) !== 0,
           encrypted: false,
-          // Gzip member offsets are decompressed-stream positions, not file bytes.
           byteOffset:
             compression === "none" && member.kind === "file"
               ? member.dataOffset

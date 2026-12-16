@@ -16,6 +16,8 @@ import {
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION,
   DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES,
   MAXIMUM_GHIDRA_VALUE_FLOW_RECORDS,
+  DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+  MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
   MAXIMUM_GHIDRA_DECOMPILE_PAYLOAD_MIB,
   DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS,
   DEFAULT_HOPPER_STARTUP_TIMEOUT_MS,
@@ -85,7 +87,7 @@ import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
   MAXIMUM_ARTIFACT_READER_COUNT,
 } from "./artifactReaderLimits.js";
-import { AGENT_BUDGET_OPERATIONS } from "./agentBudgetOperations.js";
+import { AGENT_BUDGET_OPERATIONS } from "./analysisView/retainedViewOperations.js";
 interface SettingDefinition {
   readonly environment?: string;
   readonly defaultValue: number | null;
@@ -98,6 +100,7 @@ interface SettingDefinition {
   readonly relatedProviders?: readonly string[];
   readonly operations: readonly string[];
   readonly parameter?: string;
+  readonly budgetRecoveryContext?: string;
 }
 const timer = {
   minimum: 1,
@@ -122,7 +125,6 @@ const asarOperations = [
   "observe_javascript_runtime",
 ] as const;
 
-/** Operations that invoke Ghidra's decompiler directly or through a workflow. */
 const ghidraDecompileOperations = [
   "procedure_pseudo_code",
   "analyze_function",
@@ -131,9 +133,6 @@ const ghidraDecompileOperations = [
   "trace_native_values",
 ] as const;
 
-// These operations can use the shared owned-file baseline on Windows, depending
-// on their input and provider. Other workflows may also use it; this is not a
-// complete reader inventory.
 const windowsChangeTimeOperations = [
   "open_binary",
   "export_web_scripts",
@@ -154,7 +153,6 @@ const windowsChangeTimeOperations = [
   "inspect_recorded_crash",
 ] as const;
 
-/** Every Hopper and Ghidra bridge operation; their replies share one line reader. */
 const hopperAndGhidraBridgeOperations = [
   "open_binary",
   "address_name",
@@ -196,6 +194,7 @@ const hopperAndGhidraBridgeOperations = [
   "binary_overview",
   "inspect_native_load_image",
   "search_bytes",
+  "search_instructions",
   "annotate_native_function",
   "define_native_data_types",
   "inspect_native_data_type",
@@ -203,7 +202,6 @@ const hopperAndGhidraBridgeOperations = [
   "resolve_native_call_targets",
 ] as const;
 
-/** Metadata aggregates existing owner definitions; no environment mutation or engine discovery. */
 export const ANALYSIS_SETTINGS = {
   "ghidra.decompile_max_payload_mib": {
     updateMode: "runtime",
@@ -298,6 +296,17 @@ export const ANALYSIS_SETTINGS = {
       "inspect_native_api",
       "trace_native_values",
     ],
+  },
+  "ghidra.instruction_search_max_instructions": {
+    updateMode: "runtime",
+    environment: "REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS",
+    defaultValue: DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+    minimum: 1,
+    maximum: MAXIMUM_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "ghidra",
+    operations: ["search_instructions"],
   },
   "asar.max_header_bytes": {
     updateMode: "runtime",
@@ -520,6 +529,8 @@ export const ANALYSIS_SETTINGS = {
     appliesAt: "next_operation",
     provider: "rea-function-comparison",
     operations: ["match_native_functions"],
+    budgetRecoveryContext:
+      "This allowance bounds retained representation. Splitting inventories changes global name and body uniqueness and can change the match results.",
   },
   "bridge.max_request_bytes": {
     updateMode: "runtime",
@@ -531,9 +542,6 @@ export const ANALYSIS_SETTINGS = {
     appliesAt: "next_operation",
     provider: "hopper",
     relatedProviders: ["ghidra", "cutter"],
-    // Every Hopper bridge operation, every Ghidra bridge operation, and the
-    // Cutter bridge calls. bridgeMaxRequestBytes.test.ts fails when a registry
-    // gains an operation that is missing here.
     operations: [
       ...hopperAndGhidraBridgeOperations,
       "list_cutter_sessions",
@@ -551,6 +559,8 @@ export const ANALYSIS_SETTINGS = {
     provider: "hopper",
     relatedProviders: ["ghidra"],
     operations: hopperAndGhidraBridgeOperations,
+    budgetRecoveryContext:
+      "Request a smaller page or narrower selection. The oversized reply ended the bridge connection. Start a new provider session before retrying.",
   },
   "debugger.command_deadline_ms": {
     updateMode: "runtime",
@@ -652,9 +662,6 @@ export const ANALYSIS_SETTINGS = {
     operations: ["inspect_binary_layout", "inspect_recorded_crash"],
     parameter: "producer_limits.input_bytes",
   },
-  // Session default for omitted producer_limits.output_bytes. Producers whose
-  // own default or maximum differs keep that default until this setting is
-  // set, then clamp an explicit value to their maximum.
   "producer.output_bytes": {
     updateMode: "runtime",
     environment: "REA_PRODUCER_OUTPUT_BYTES",
@@ -770,8 +777,6 @@ export const ANALYSIS_SETTINGS = {
     provider: "rea-delivery",
     operations: AGENT_BUDGET_OPERATIONS,
   },
-  // One-shot CLI invocations read only the launch seed; MCP retains
-  // over-budget Evidence in its session instead.
   "delivery.cli_retained_evidence_bytes": {
     updateMode: "runtime",
     environment: "REA_CLI_RETAINED_EVIDENCE_BYTES",
@@ -789,7 +794,6 @@ export const analysisSettingIds = Object.keys(
 ) as AnalysisSettingId[];
 export const analysisSettingIdSchema = z.enum(analysisSettingIds);
 
-/** Limit facts a result carries when it records a refusal as a value. */
 export const analysisSettingLimitSchema = z.strictObject({
   setting: analysisSettingIdSchema,
   effective_value: z.number().nullable(),
@@ -806,11 +810,6 @@ export const analysisSettingLimitSchema = z.strictObject({
   parameter: z.string().exactOptional(),
 }) satisfies z.ZodType<AnalysisSettingLimit>;
 
-/**
- * A per-call request parameter that bounded a result, named by its contract
- * field. Adapters render their own spelling of it (a CLI flag) outside the
- * record.
- */
 export const analysisParameterLimitSchema = z.strictObject({
   control_kind: z.literal("parameter"),
   parameter: z.string(),
@@ -823,7 +822,6 @@ export const analysisParameterLimitSchema = z.strictObject({
   required_value: z.number().exactOptional(),
 }) satisfies z.ZodType<AnalysisParameterLimit>;
 
-/** The control a result records for a refusal: a setting or a request parameter. */
 export const analysisResultLimitSchema = z.union([
   analysisSettingLimitSchema,
   analysisParameterLimitSchema,
@@ -860,10 +858,6 @@ export const analysisSettingValueSchema = (id: AnalysisSettingId) => {
     ? number.nullable()
     : number;
 };
-/**
- * Caller argument, then the accepted runtime override, then the built-in
- * default. The third value is that default, not a launch-environment seed.
- */
 export const selectedAnalysisSetting = (
   request: number | undefined,
   override: number | undefined,
@@ -877,7 +871,6 @@ export const selectedAnalysisSetting = (
   return { value: fallback, source: "default" };
 };
 
-/** Project one owner's accepted budget, including the explicit per-call precedence. */
 export const analysisSettingLimit = (
   setting: AnalysisSettingId,
   effective_value: number | null,
@@ -902,12 +895,10 @@ export const analysisSettingLimit = (
   };
 };
 
-/** Re-scope an enforced limit for a caller whose runtime ended with this invocation. */
 export const invocationLimit = (
   limit: AnalysisLimit,
 ): AnalysisInvocationSettingLimit | AnalysisControlLimit => {
   if (!("control_kind" in limit)) return invocationSettingLimit(limit);
-  // A new invocation reads its environment without restarting a running REA.
   return limit.control_kind === "environment"
     ? { ...limit, applies_at: "next_invocation" }
     : { ...limit };

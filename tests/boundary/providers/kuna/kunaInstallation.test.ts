@@ -53,7 +53,6 @@ it("identifies a caller-selected kuna by version and digest", async () => {
         .digest("hex"),
     },
   });
-  // The probe runs inside REA's cache home with no inherited PATH.
   expect(await fakeKunaCalls(kuna)).toEqual([
     {
       pid: expect.any(Number),
@@ -185,14 +184,14 @@ it("distinguishes an unset command from an invalid one", async () => {
   });
 });
 
-it("declares Windows hosts unsupported before touching the command", async () => {
-  expect(
-    await inspectKunaInstallation(
-      { REA_KUNA_COMMAND: "/opt/kuna/kuna" },
-      { platform: "win32" },
-    ),
-  ).toMatchObject({ ok: false, error: { code: "unsupported_host" } });
-});
+it.each([{ REA_KUNA_COMMAND: "/opt/kuna/kuna" }, {}])(
+  "declares Windows hosts unsupported before touching the command (%o)",
+  async (environment) => {
+    expect(
+      await inspectKunaInstallation(environment, { platform: "win32" }),
+    ).toMatchObject({ ok: false, error: { code: "unsupported_host" } });
+  },
+);
 
 it("parses cache, timeout and job settings at the configuration boundary", () => {
   const environment = {
@@ -206,7 +205,6 @@ it("parses cache, timeout and job settings at the configuration boundary", () =>
       cacheMaxBytes: 4 * 1024 ** 3,
       projectTimeoutMs: 1_800_000,
       functionTimeoutMs: 120_000,
-      // Kuna's reference answer is a serial export; more jobs change results.
       jobs: 1,
     },
   });
@@ -299,7 +297,6 @@ it("stops a version probe that ignores SIGTERM instead of waiting on it", async 
 
   const result = await inspectKunaInstallation(
     { REA_KUNA_COMMAND: kuna },
-    // Allow owned-process identity preparation, then exercise the stopped child.
     { probeTimeoutMs: 4_000 },
   );
 
@@ -314,8 +311,6 @@ it("stops a version probe that ignores SIGTERM instead of waiting on it", async 
       },
     },
   });
-  // The stop escalated past the ignored SIGTERM; waiting on the probe instead
-  // would hang until the test deadline names it.
   const pid = (await fakeKunaCalls(kuna))[0]?.pid;
   expect(pid).toBeTypeOf("number");
   expect(await processHasStopped(pid!)).toBe(true);

@@ -18,7 +18,6 @@ export interface FunctionComparisonExecution extends EvidenceWorkflowExecution {
   readonly unknown: RecordUnknownInput | undefined;
 }
 
-/** Resolve selected records once, then compare their producer-owned typed facts. */
 export const compareFunctionEvidence = (
   input: unknown,
   lookup?: EvidenceLookup,

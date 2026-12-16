@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { collectArtifactTraversal as collect } from "../../tests/fixtures/artifactEntries.js";
 import type {
   ArtifactReader,
   ArtifactReaderTraversal,
@@ -20,12 +21,6 @@ const reader = (
     if (coverage !== undefined) options.onCoverage(coverage);
   },
 });
-
-const collect = async (source: AsyncIterable<string>): Promise<string[]> => {
-  const paths: string[] = [];
-  for await (const path of source) paths.push(path);
-  return paths;
-};
 
 const complete = { status: "complete", limitations: [] } as const;
 

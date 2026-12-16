@@ -44,6 +44,8 @@ JavaScript и Electron приложения, .NET асемблита и уебс
 То ви превежда през всяка стъпка за вашия компютър и агент и ви дава текст,
 който можете да поставите, за да настрои агентът REA вместо вас.
 
+Никога не сте използвали ИИ агент? Започнете с [ръководството за начинаещи](https://rea.tools/bg/guides/new-to-ai-agents/). Терминът е нов за вас? Прочетете [какво е обратно инженерство](https://rea.tools/bg/guides/what-is-reverse-engineering/).
+
 След като инсталирате [Node.js](https://rea.tools/bg/get-started/#install-node),
 изпълнете тази команда от надеждна папка извън проекта, който ще анализирате:
 
@@ -120,6 +122,8 @@ HTML, с кода на всяка стъпка. [Прочетете казуса
 играча. [Прочетете казуса](https://rea.tools/bg/showcase/th04/) ·
 [Хранилище с реконструкцията](https://github.com/N0zoM1z0/th04)
 
+[Вижте всички казуси](https://rea.tools/bg/showcase/)
+
 Използвали сте REA за нещо интересно? Споделете го в
 [issue](https://github.com/morluto/rea/issues) или в
 [pull request](https://github.com/morluto/rea/pulls), като посочите целта,
@@ -152,7 +156,7 @@ REA обхваща нативни бинарни файлове, JavaScript и E
 
 За нативна декомпилация изберете доставчик, който поддържа формата на целта и
 операционната система на компютъра ви. Вижте
-[избор на доставчик за задълбочен анализ](../reference/supported-targets.md#choosing-a-deep-analysis-provider).
+[избор на доставчик за задълбочен анализ](../reference/supported-targets.md#choosing-a-deep-analysis-provider). Вече използвате Ghidra или IDA? Вижте [Ghidra или IDA с ИИ агент](https://rea.tools/bg/guides/ghidra-ida-ai-agent/).
 
 ## Още в комплекта
 

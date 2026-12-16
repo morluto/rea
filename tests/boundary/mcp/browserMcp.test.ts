@@ -3,7 +3,7 @@ import {
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { pngChunk } from "../../fixtures/pngChunk.js";
+import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
 import { crc32, deflateSync } from "node:zlib";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { err, ok as resultOk } from "../../../src/domain/result.js";
@@ -13,6 +13,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { rawHttpRequest } from "../../support/http/rawRequest.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
@@ -311,6 +312,7 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
   const browser = await startFakeCdpBrowser();
   retainBrowser(browser);
   const browserClose = vi.spyOn(browser, "close");
+  const endpoint = new URL("/json/version", browser.endpoint);
   const sdkFailure = new Error("controlled SDK close failure");
   const sessionFailure = new ProviderCleanupError(
     "fixture",
@@ -326,6 +328,9 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
     .spyOn(session, "close")
     .mockResolvedValueOnce(err(sessionFailure));
   try {
+    await expect(rawHttpRequest(endpoint)).resolves.toMatchObject({
+      status: 200,
+    });
     const failure: unknown = await resources
       .retryCleanup()
       .catch((cause: unknown) => cause);
@@ -334,10 +339,8 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
         errors: expect.arrayContaining([sdkFailure, sessionFailure]),
       }),
     });
-    await expect(
-      fetch(`${browser.endpoint}/json/version`),
-    ).rejects.toMatchObject({
-      cause: { code: "ECONNREFUSED" },
+    await expect(rawHttpRequest(endpoint)).rejects.toMatchObject({
+      code: "ECONNREFUSED",
     });
     expect(clientClose).toHaveBeenCalledTimes(1);
     expect(sessionClose).toHaveBeenCalledTimes(1);
@@ -463,8 +466,6 @@ it("exposes CLI-equivalent Evidence results and session tools", async () => {
       observations: { source_maps: { status: "not_requested" } },
     },
   });
-  // A page observation names the page URL the inspection reported; a target
-  // list names no single document.
   const page = {
     kind: "url",
     url: webPageInspectionSchema.parse(
@@ -671,20 +672,10 @@ const verifyScreenshotTools = async (
   await assertScreenshotPngFailures(client);
 };
 
-const singlePixelScreenshot = (rgb: readonly [number, number, number]) => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(1, 0);
-  header.writeUInt32BE(1, 4);
-  header.set([8, 2, 0, 0, 0], 8);
-  return createWebScreenshotArtifact(
-    Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      pngChunk("IHDR", header),
-      pngChunk("IDAT", deflateSync(Buffer.from([0, ...rgb]))),
-      pngChunk("IEND", Buffer.alloc(0)),
-    ]),
+const singlePixelScreenshot = (rgb: readonly [number, number, number]) =>
+  createWebScreenshotArtifact(
+    pngFromIdat(1, 1, 2, deflateSync(Buffer.from([0, ...rgb]))),
   );
-};
 
 const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
   const header = Buffer.alloc(13);
@@ -716,17 +707,9 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
     },
   });
 
-  const grayscaleHeader = Buffer.alloc(13);
-  grayscaleHeader.writeUInt32BE(1, 0);
-  grayscaleHeader.writeUInt32BE(1, 4);
-  grayscaleHeader.set([8, 0, 0, 0, 0], 8);
-  const unsupportedPng = Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    pngChunk("IHDR", grayscaleHeader),
-    pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-  const unsupported = createWebScreenshotArtifact(unsupportedPng);
+  const unsupported = createWebScreenshotArtifact(
+    pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30]))),
+  );
   const rejectedFormat = await client.callTool({
     name: "compare_web_screenshots",
     arguments: { before: unsupported, after: unsupported },
@@ -986,7 +969,7 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
         resource: "memory",
         reported_limits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "25769803911",
+          estimated_working_memory_bytes: "25769803902",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },

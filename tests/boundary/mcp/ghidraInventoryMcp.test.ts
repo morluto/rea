@@ -359,7 +359,6 @@ it("retains missing PDB coverage in empty PE name-search Evidence and snapshot r
   const root = await createTestTempDirectory("rea-pdb-evidence-");
   const targetPath = join(root, "fixture.exe");
   await writeFile(targetPath, nativeAotPeFixture());
-  // Synthetic post-analysis facts at the real provider boundary; no engine is simulated as verified.
   const pdb = {
     file: "C:\\build\\fixture.pdb",
     guid: "01234567-89AB-CDEF-0123-456789ABCDEF",
@@ -672,7 +671,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
     return sessionEvidence(harness.session, reply.structuredContent);
   };
   try {
-    // The bridge owns exact and regex matching over its entry symbols.
     const exact = await search({
       pattern: "source_item_primary",
       case_sensitive: true,
@@ -683,8 +681,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
       producer: ghidraProducerIdentity(),
     });
 
-    // Node owns Unicode folding: the bridge's non-ASCII candidates are kept
-    // only when they match, for secondary names as for primary names.
     output = jsonValueSchema.parse([
       row("0x1012a0", "source_item_alias", [
         "source_item_primary",
@@ -713,8 +709,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
       }),
     ]);
 
-    // The bridge folds ASCII exactly, so its candidates are usually the
-    // matches; an unnarrowed reply is not retained a second time as raw_result.
     output = jsonValueSchema.parse([
       row("0x1012a0", "SOURCE_ITEM_alias", ["source_item_primary"]),
       row("0x101380", "ſource_item_plain"),
@@ -726,8 +720,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
       GHIDRA_LITERAL_CANDIDATES_LIMITATION,
     );
 
-    // Narrowing a secondary name alone keeps every procedure but still makes
-    // the reply differ from the matches, so the candidates are retained.
     output = jsonValueSchema.parse([
       row("0x1012a0", "source_item_alias", [
         "source_item_primary",
@@ -785,8 +777,6 @@ it("returns a procedure once with the exact-entry names its search matched", asy
 });
 
 it("keeps a namespaced entry name that matched by its leaf spelling", async () => {
-  // procedure_address accepts a symbol's leaf or qualified spelling, so the
-  // bridge matches both and reports the qualified one.
   const output = jsonValueSchema.parse([
     {
       address: "0x101400",
@@ -814,8 +804,6 @@ it("keeps a namespaced entry name that matched by its leaf spelling", async () =
         },
         output,
       ],
-      // The host folding pass checks reported qualified spellings, which end
-      // with the leaf the bridge matched.
       [{ pattern: "AUDIT_ALIAS" }, [aliasRow]],
       [{ pattern: "SAME" }, [primaryRow]],
     ] as const) {
@@ -836,8 +824,6 @@ it("keeps a namespaced entry name that matched by its leaf spelling", async () =
 });
 
 it("refuses a read_bytes length over the per-call ceiling and delivers a full read at it", async () => {
-  // (10 MiB minimum MCP response - 64 KiB envelope reserve) / 4: two hex
-  // characters per byte, in both structuredContent and the text block.
   const ceiling = 2_605_056;
   const reads: unknown[] = [];
   const harness = await connectGhidraMcp(
@@ -876,16 +862,144 @@ it("refuses a read_bytes length over the per-call ceiling and delivers a full re
       "read a longer range as consecutive calls",
     );
     expect(reads).toEqual([]);
-    // A complete read at the ceiling reaches the provider and is delivered.
     const atCeiling = await harness.mcp.callTool({
       name: "read_bytes",
-      arguments: { address: "0x401000", length: ceiling },
+      arguments: {
+        address: "0x401000",
+        length: ceiling,
+        detail: "complete",
+      },
     });
     expect(
       atCeiling.isError,
       JSON.stringify(atCeiling).slice(0, 2000),
     ).not.toBe(true);
     expect(reads).toHaveLength(1);
+  } finally {
+    await harness.close();
+  }
+});
+
+it("pages instruction-search matches, retains budget truncation and refuses malformed queries before the bridge", async () => {
+  const match = (address: string) => ({
+    address,
+    procedure: { address: "0x401000", name: "main" },
+    mnemonic: "MOV",
+    operands: ["EAX", "0x5a827999"],
+    bytes: "b899798250",
+    matched_operand: 1,
+    matched_scalar: {
+      unsigned: "0x5a827999",
+      signed: "1518500249",
+      bit_width: 32,
+    },
+  });
+  const page = (matches: ReturnType<typeof match>[], next: string | null) => ({
+    matches,
+    searched: {
+      scope: "program",
+      ranges: [{ start: "0x401000", end: "0x401fff" }],
+      skipped: [{ segment: ".bss", reason: "uninitialized" }],
+      instructions: 4,
+      first: "0x401000",
+      last: "0x401010",
+    },
+    budget: {
+      setting: "ghidra.instruction_search_max_instructions",
+      max_instructions: 4,
+    },
+    truncated: next !== null,
+    complete: next === null,
+    next_cursor: next,
+  });
+  const inputs: unknown[] = [];
+  let output = jsonValueSchema.parse(
+    page([match("0x401004")], "binding:0x401014"),
+  );
+  const harness = await connectGhidraMcp(
+    "instruction-search-projection",
+    (_operation, input) => {
+      inputs.push(input);
+      return Promise.resolve(ok(output));
+    },
+  );
+  try {
+    const first = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { scalar: "0x5a827999" },
+    });
+    expect(first.isError).not.toBe(true);
+    const evidence = sessionEvidence(harness.session, first.structuredContent);
+    expect(evidence.normalized_result).toEqual(output);
+    expect(evidence.normalized_result).toMatchObject({
+      truncated: true,
+      budget: { setting: "ghidra.instruction_search_max_instructions" },
+    });
+    output = jsonValueSchema.parse(page([match("0x401020")], null));
+    const last = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { scalar: "0x5a827999", cursor: "binding:0x401014" },
+    });
+    expect(last.isError).not.toBe(true);
+    expect(inputs).toEqual([
+      {
+        scalar: "0x5a827999",
+        mode: "literal",
+        case_sensitive: false,
+        document: null,
+        limit: 100,
+        max_instructions: 1_000_000,
+      },
+      {
+        scalar: "0x5a827999",
+        mode: "literal",
+        case_sensitive: false,
+        document: null,
+        limit: 100,
+        cursor: "binding:0x401014",
+        max_instructions: 1_000_000,
+      },
+    ]);
+
+    const empty = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { procedure: "main" },
+    });
+    expect(parseMcpToolError(empty)).toMatchObject({
+      error: { code: "invalid_request" },
+    });
+    const misnamed = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { immediate: "0x2a" },
+    });
+    expect(parseMcpToolError(misnamed)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        recovery: {
+          kind: "inspect_input_contract",
+          operation: "search_instructions",
+        },
+        details: {
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              path: ["immediate"],
+              reason: "unknown_argument",
+              expected: "scalar",
+            }),
+          ]),
+        },
+      },
+    });
+    expect(inputs).toHaveLength(2);
+
+    output = jsonValueSchema.parse({ ...page([], null), truncated: true });
+    const malformed = await harness.mcp.callTool({
+      name: "search_instructions",
+      arguments: { mnemonic: "^cpuid$", mode: "regex" },
+    });
+    expect(parseMcpToolError(malformed)).toMatchObject({
+      error: { code: "unreadable_output" },
+    });
   } finally {
     await harness.close();
   }

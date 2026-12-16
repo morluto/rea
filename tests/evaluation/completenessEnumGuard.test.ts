@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { localCompletenessEnumCount } from "../../scripts/verify/completeness-enum-guard.mjs";
+import { blankComments } from "../../scripts/verify/source-tokens.mjs";
 
 it("counts inline and chained local completeness enums", () => {
   expect(localCompletenessEnumCount('z.enum(["complete", "partial"])')).toBe(1);
@@ -30,7 +31,12 @@ it("does not count a detail level", () => {
 });
 
 const marked = (source: string) =>
-  localCompletenessEnumCount(source, { source });
+  localCompletenessEnumCount(blankComments(source), { source });
+
+it("finds a split enum after blanking comments and ignores commented-out enums", () => {
+  expect(marked('z /* schema */ .enum(["complete", "partial"])')).toBe(1);
+  expect(marked('// z.enum(["complete", "partial"])')).toBe(0);
+});
 
 it("exempts an enum marked with a reason for each non-coverage meaning", () => {
   for (const name of ["detail-level", "lifecycle-state", "domain-vocabulary"])
@@ -64,8 +70,6 @@ it("still counts an unmarked, unreasoned or other-guard enum", () => {
       '/* domain-vocabulary: block comment. */\nstate: z.enum(["complete", "x"]),',
     ),
   ).toBe(1);
-  // A marker on a summary-level enum leaves the uncounted enum uncounted and
-  // does not reach the next one.
   expect(
     marked(
       '// detail-level: request.\ndetail: z.enum(["complete", "summary"]),\nstatus: z.enum(["complete", "partial"]),',

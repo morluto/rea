@@ -11,11 +11,9 @@ export interface UbiFixtureGeometry {
   readonly imageSeq?: number;
 }
 
-/** One volume table record; an omitted slot stays empty. */
 export interface UbiFixtureVolumeRecord {
   readonly id: number;
   readonly name: string;
-  /** Stored name bytes in place of `name` as UTF-8. */
   readonly nameBytes?: Uint8Array;
   readonly type: "dynamic" | "static";
   readonly reservedPebs: number;
@@ -25,7 +23,6 @@ export interface UbiFixtureVolumeRecord {
   readonly flags?: number;
 }
 
-/** One physical eraseblock of a synthesized image. */
 export type UbiFixturePeb =
   | {
       readonly kind: "leb";
@@ -35,20 +32,12 @@ export type UbiFixturePeb =
       readonly sqnum: bigint;
       readonly volType?: "dynamic" | "static";
       readonly usedEbs?: number;
-      /** Static VID data_size; defaults to the data length for static LEBs. */
       readonly dataSize?: number;
       readonly dataPad?: number;
-      /**
-       * Mark a wear-leveling copy: data_size defaults to the data length and
-       * data_crc to its CRC, as `ubi_eba_copy_leb` writes them.
-       */
       readonly copyFlag?: boolean;
-      /** Replace the computed VID data CRC. */
       readonly dataCrc?: number;
       readonly eraseCounter?: bigint;
-      /** Replace the computed VID header CRC. */
       readonly vidCrc?: number;
-      /** Replace the computed erase-counter header CRC. */
       readonly ecCrc?: number;
     }
   | { readonly kind: "free"; readonly eraseCounter?: bigint }
@@ -88,7 +77,6 @@ const ecHeader = (
   return header;
 };
 
-/** The bytes of a volume table with `slots` records. */
 export const ubiVolumeTable = (
   records: readonly UbiFixtureVolumeRecord[],
   slots: number,
@@ -113,13 +101,11 @@ export const ubiVolumeTable = (
   return table;
 };
 
-/** Volume table slots for a geometry, as the kernel computes them. */
 export const ubiVolumeTableSlots = (geometry: UbiFixtureGeometry = {}) => {
   const { pebSize, dataOffset } = geometryOf(geometry);
   return Math.min(128, Math.floor((pebSize - dataOffset) / 172));
 };
 
-/** Both layout volume copies holding the same table. */
 export const ubiLayoutPebs = (
   records: readonly UbiFixtureVolumeRecord[],
   geometry: UbiFixtureGeometry = {},
@@ -136,7 +122,6 @@ export const ubiLayoutPebs = (
   }));
 };
 
-/** Synthesize a UBI image, one PEB per entry, with correct header CRCs. */
 export const ubiImage = (
   pebs: readonly UbiFixturePeb[],
   options: UbiFixtureGeometry = {},
@@ -184,7 +169,6 @@ export const ubiImage = (
   );
 };
 
-/** One full logical eraseblock of `fill` for the default geometry. */
 export const ubiLebData = (fill: number, text = ""): Buffer => {
   const data = Buffer.alloc(
     DEFAULT_GEOMETRY.pebSize - DEFAULT_GEOMETRY.dataOffset,
@@ -199,11 +183,6 @@ export const UBI_FIXTURE_KERNEL = Buffer.concat([
   Buffer.from("TAIL-OF-KERNEL", "latin1"),
 ]);
 
-/**
- * A static "kernel" volume of two LEBs (the second holding 14 bytes) and a
- * dynamic "rootfs" volume of two LEBs whose LEB 0 has a stale copy, plus a
- * free and an erased PEB.
- */
 export const twoVolumeUbiImage = (): Buffer => {
   const records: UbiFixtureVolumeRecord[] = [
     { id: 0, name: "kernel", type: "static", reservedPebs: 2 },
@@ -216,55 +195,38 @@ export const twoVolumeUbiImage = (): Buffer => {
     },
   ];
   const lebSize = DEFAULT_GEOMETRY.pebSize - DEFAULT_GEOMETRY.dataOffset;
-  const kernel = (lnum: number) =>
-    UBI_FIXTURE_KERNEL.subarray(lnum * lebSize, (lnum + 1) * lebSize);
+  const kernelLeb = (lnum: number, sqnum: bigint): UbiFixturePeb => ({
+    kind: "leb",
+    volId: 0,
+    lnum,
+    data: UBI_FIXTURE_KERNEL.subarray(lnum * lebSize, (lnum + 1) * lebSize),
+    sqnum,
+    volType: "static",
+    usedEbs: 2,
+  });
+  const rootfsLeb = (
+    lnum: number,
+    data: Buffer,
+    sqnum: bigint,
+  ): UbiFixturePeb => ({
+    kind: "leb",
+    volId: 1,
+    lnum,
+    data,
+    sqnum,
+  });
   return ubiImage([
     ...ubiLayoutPebs(records),
-    {
-      kind: "leb",
-      volId: 1,
-      lnum: 0,
-      data: ubiLebData(0x00, "STALE"),
-      sqnum: 3n,
-    },
-    {
-      kind: "leb",
-      volId: 0,
-      lnum: 0,
-      data: kernel(0),
-      sqnum: 4n,
-      volType: "static",
-      usedEbs: 2,
-    },
-    {
-      kind: "leb",
-      volId: 0,
-      lnum: 1,
-      data: kernel(1),
-      sqnum: 5n,
-      volType: "static",
-      usedEbs: 2,
-    },
-    {
-      kind: "leb",
-      volId: 1,
-      lnum: 1,
-      data: ubiLebData(0x52, "ROOTFS-1"),
-      sqnum: 6n,
-    },
+    rootfsLeb(0, ubiLebData(0x00, "STALE"), 3n),
+    kernelLeb(0, 4n),
+    kernelLeb(1, 5n),
+    rootfsLeb(1, ubiLebData(0x52, "ROOTFS-1"), 6n),
     { kind: "free", eraseCounter: 9n },
-    {
-      kind: "leb",
-      volId: 1,
-      lnum: 0,
-      data: ubiLebData(0x72, "ROOTFS-0"),
-      sqnum: 7n,
-    },
+    rootfsLeb(0, ubiLebData(0x72, "ROOTFS-0"), 7n),
     { kind: "erased" },
   ]);
 };
 
-/** Three 32 KiB PEBs with a matching EC/VID pair at offset 36864. */
 export const ubiImageWithEmbeddedPebHeaders = (): Buffer => {
   const geometry = { pebSize: 32_768, dataOffset: 4_096 };
   const [layout0, layout1] = ubiLayoutPebs(
@@ -285,7 +247,6 @@ export const ubiImageWithEmbeddedPebHeaders = (): Buffer => {
   );
 };
 
-/** A full static LEB establishes the outer geometry of a nested EC header. */
 export const ubiImageWithStaticGeometryEvidence = (
   imageSeq: number = DEFAULT_GEOMETRY.imageSeq,
 ) => {
@@ -321,7 +282,6 @@ export const ubiImageWithStaticGeometryEvidence = (
   return { bytes, wide, rootfsData, kernelData };
 };
 
-/** Three 128 KiB PEBs with caller-selected volume table alignment and padding. */
 export const ubiImageWithLayoutPadding = (
   alignment: number,
   dataPad: number,

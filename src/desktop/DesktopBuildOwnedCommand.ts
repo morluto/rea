@@ -24,7 +24,6 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Run a setup command with ownership of its entire process family and partial output. */
 export const runDesktopBuildOwnedCommand = async (input: {
   readonly command: string;
   readonly arguments: readonly string[];
@@ -176,8 +175,6 @@ export const runDesktopBuildOwnedCommand = async (input: {
     } else if (inspectionCancellation !== undefined) {
       primary = inspectionCancellation;
     }
-    // Executed command cleanup is already retained with its partial outputs
-    // by retainCleanup above. Only preparation owners transfer here.
     primary =
       command === undefined || command.preparationFailure !== undefined
         ? retainProcessInspectionCleanup(
@@ -192,8 +189,6 @@ export const runDesktopBuildOwnedCommand = async (input: {
               primary,
               cancelledBy("setup", carriedReason(command.cancellation.reason)),
             );
-    // This finalization checkpoint records a later caller cancellation without
-    // reclassifying the established physical command or cleanup outcome.
     if (input.signal?.aborted)
       primary = analysisErrorWithCancellation(
         primary,
@@ -203,7 +198,6 @@ export const runDesktopBuildOwnedCommand = async (input: {
   }
 };
 
-/** Keep the bounded command's stderr with its failure reason. */
 export const desktopBuildOwnedCommandReason = (cause: unknown): string => {
   const command = cause instanceof OwnedCommandFailure ? cause : undefined;
   const preparation = command?.preparationFailure ?? cause;

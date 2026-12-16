@@ -123,7 +123,6 @@ it("reports a missing Linux ps as one candidate's unavailability and keeps the o
   const gamma = candidate("gamma").provider;
   const refused: AnalysisProviderCandidate = {
     ...base,
-    // Mirrors a provider adapter re-attributing the refusal to its own operation.
     inspectReadinessSnapshot: () => {
       throw new AnalysisCapabilityUnavailableError(
         "process-ownership",
@@ -563,7 +562,6 @@ describe("analysis provider registry: rejection diagnostics", () => {
                 providerId: "alpha",
                 origin: "availability",
                 code: "version_unresolved",
-                // doctor cannot check this provider, so it is not offered.
                 remediation: expect.not.stringContaining(
                   "rea doctor",
                 ) as unknown,
@@ -689,14 +687,26 @@ describe("analysis provider registry: rejection origins", () => {
     const registry = new AnalysisProviderRegistry([
       candidate("alpha", { available: false, unconfigured: true }).provider,
       candidate("gamma", { available: false, unconfigured: true }).provider,
+      candidate("delta", { available: false, unsupportedHost: true }).provider,
     ]);
     const selection = await registry.select(DATABASE_TARGET);
     if (!selection.ok) throw selection.error;
     const projected = projectAnalysisError(
       registry.unboundOperationError("binary_overview", selection.value),
     );
-    expect(projected.message).toContain(
-      "Provider selection failed local readiness checks. No target-support refusal was reported.",
+    expect(projected.message).toBe(
+      "No analysis tool that can open this file is set up on this computer yet.",
+    );
+    const action = projected.remediation.action ?? "";
+    expect(action).toContain(
+      "Providers that can run on this host: alpha: Repair the fixture provider. gamma: Repair the fixture provider.",
+    );
+    expect(action).not.toContain("delta");
+    expect(action).toContain(
+      "Ask the person which one, if any, they want set up. If they agree,",
+    );
+    expect(action).toContain(
+      "Without a provider, open_binary and inspect_artifact still identify the file",
     );
     expect(projected.details).toMatchObject({
       rejections: [
@@ -704,6 +714,11 @@ describe("analysis provider registry: rejection origins", () => {
           provider_id: "alpha",
           origin: "availability",
           code: "not_configured",
+        },
+        {
+          provider_id: "delta",
+          origin: "availability",
+          code: "unsupported_host",
         },
         {
           provider_id: "gamma",
@@ -774,9 +789,19 @@ describe("analysis provider registry: rejection origins", () => {
         diagnostics: { target_kind: "archive" },
       }),
     };
+    const unconfiguredAndRefusing: AnalysisProviderCandidate = {
+      ...candidate("gamma", { available: false, unconfigured: true }).provider,
+      inspectTargetSupport: () => ({
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason: "gamma refuses archives",
+        diagnostics: { target_kind: "archive" },
+      }),
+    };
     const mixed = new AnalysisProviderRegistry([
       unconfiguredButAdmitting,
       refusingTarget,
+      unconfiguredAndRefusing,
     ]);
     const mixedSelection = await mixed.select(ARTIFACT_TARGET);
     expect(mixedSelection.ok).toBe(true);
@@ -792,10 +817,21 @@ describe("analysis provider registry: rejection origins", () => {
         origin: string;
         code: string;
       }[];
-      expect(rejections).toMatchObject([
-        { origin: "availability", code: "not_configured" },
-        { origin: "target", code: "target_format_unsupported" },
-      ]);
+      const action = projected.remediation.action ?? "";
+      expect(action).toContain("Providers that can run on this host: alpha:");
+      expect(action).not.toContain("gamma:");
+      expect(rejections).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            origin: "availability",
+            code: "not_configured",
+          }),
+          expect.objectContaining({
+            origin: "target",
+            code: "target_format_unsupported",
+          }),
+        ]),
+      );
     }
   });
 });
@@ -914,6 +950,7 @@ const candidate = (
   options: {
     readonly available?: boolean;
     readonly unconfigured?: boolean;
+    readonly unsupportedHost?: boolean;
     readonly profile?: "resolved" | "missing" | "error";
   } = {},
 ): CandidateFixture => {
@@ -937,9 +974,15 @@ const candidate = (
           }
         : {
             status: "unavailable",
-            code: options.unconfigured ? "not_configured" : "runtime_missing",
+            code: options.unsupportedHost
+              ? "unsupported_host"
+              : options.unconfigured
+                ? "not_configured"
+                : "runtime_missing",
             reason: `${id} runtime is unavailable`,
-            remediation: "Repair the fixture provider.",
+            remediation: options.unsupportedHost
+              ? "Use another host."
+              : "Repair the fixture provider.",
             diagnostics: { executable_path: `/opt/${id}/bin/analyze` },
           },
     inspectTargetSupport: (target): ProviderTargetSupport =>
@@ -1049,8 +1092,6 @@ describe("analysis provider registry: explicit profile refusals", () => {
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "capability_unavailable",
       message: refusal.message,
-      // The refusal's recovery comes from the target-failure table and names
-      // the operation the refusing provider points to.
       remediation: {
         action: expect.stringContaining("Use open_binary for this target."),
       },

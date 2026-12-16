@@ -355,7 +355,7 @@ it("finds an older successful timing artifact beyond five unsuccessful runs", as
     {
       tier: "full",
       successfulRuns: [
-        run(999), // A successful run without this timing artifact.
+        run(999),
         run(102, { head_repository: { full_name: "fork/rea" } }),
         run(100),
         run(101),
@@ -450,4 +450,18 @@ it.each([
   expect(fallback.output).toBe("run-id=50\nartifact-name=test-timings-full\n");
   expect(JSON.parse(empty.result.stdout)).toEqual(noHistorySelection);
   expect(empty.output).toBe("run-id=\nartifact-name=\n");
+});
+
+it("reuses a same-repository timing artifact after a case-only name change", async () => {
+  const { result } = await invoke(
+    [artifact(11)],
+    {
+      11: run(11, { head_repository: { full_name: "Example/REA" } }),
+    },
+    { tier: "full" },
+  );
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_id: "11",
+    artifact_name: "test-timings-full",
+  });
 });

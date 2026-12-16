@@ -6,6 +6,7 @@ import {
 } from "../parameterBudget.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { fixedTupleSchema } from "../fixedTupleSchema.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -20,16 +21,11 @@ const guidSchema = z
   .regex(/^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/u);
 const macSchema = z.string().regex(/^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/u);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_WINDOWS_SHORTCUT_FILE_BYTES = 16 * 1024 * 1024;
-/** Hard ceiling on LinkTargetIDList items examined in one report. */
 export const MAX_INSPECT_WINDOWS_SHORTCUT_ID_LIST_ITEMS = 4096;
-/** Hard ceiling on ExtraData blocks examined in one report. */
 export const MAX_INSPECT_WINDOWS_SHORTCUT_EXTRA_DATA_BLOCKS = 1024;
-/** Hard ceiling on retained string payload bytes across StringData, LinkInfo, and ExtraData. */
 export const MAX_INSPECT_WINDOWS_SHORTCUT_STRING_BYTES = 1024 * 1024;
 
-/** The per-call budgets of `inspect_windows_shortcut`. */
 export const WINDOWS_SHORTCUT_BUDGETS = {
   max_file_bytes: {
     minimum: 76,
@@ -58,12 +54,10 @@ export const WINDOWS_SHORTCUT_BUDGETS = {
 } as const satisfies Record<string, ParameterBudget>;
 export type WindowsShortcutBudget = keyof typeof WINDOWS_SHORTCUT_BUDGETS;
 
-/** The per-call budget that stopped a shortcut inspection. */
 export const windowsShortcutBudgetLimit = parameterBudgetLimitFor(
   WINDOWS_SHORTCUT_BUDGETS,
 );
 
-/** Complete bounded inspection of one Windows Shell Link (.lnk) file. */
 export const inspectWindowsShortcutInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a Windows Shell Link (.lnk) file",
@@ -322,13 +316,8 @@ const coverageSchema = z.strictObject({
   failing_offset: uint.nullable(),
 });
 
-/** Static Shell Link inventory of one .lnk file, read without resolving the target. */
 export const windowsShortcutSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   header: z.strictObject({
     location: range,
     header_size: uint,

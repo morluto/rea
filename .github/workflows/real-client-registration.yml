@@ -20,6 +20,12 @@ on:
       - "src/contracts/**"
       - "src/server/**"
       - "!src/**/*.test.ts"
+
+concurrency:
+  # Superseded PR revisions should release native-client and Windows runners.
+  group: native-mcp-registration-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 env:
@@ -56,11 +62,20 @@ jobs:
           CLIENT_PACKAGE: ${{ matrix.package }}
           CLIENT_VERSION: ${{ github.event_name == 'schedule' && 'latest' || matrix.version }}
         run: |
+          image="node:$(cat .nvmrc)-bookworm"
+          if ! docker image inspect "$image" >/dev/null 2>&1; then
+            for attempt in 1 2 3; do
+              if docker pull "$image"; then break; fi
+              if [ "$attempt" = 3 ]; then exit 1; fi
+              sleep "$((attempt * 5))"
+            done
+          fi
+
           # Only tracked source and these three inputs enter the container.
-          git archive HEAD | docker run -i --name native-client --user node \
+          git archive HEAD | docker run --pull=never -i --name native-client --user node \
             -e CLIENT -e CLIENT_PACKAGE -e CLIENT_VERSION \
             -e REA_VERIFY_CODEX_FAILURE_PATH=/tmp/codex-registration-failure.json \
-            "node:$(cat .nvmrc)-bookworm" bash -eu -o pipefail -c '
+            "$image" bash -eu -o pipefail -c '
               cd "$(mktemp -d)"
               tar -xf -
               npm ci
@@ -90,7 +105,7 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
@@ -114,7 +129,7 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
