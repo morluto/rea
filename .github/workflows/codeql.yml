@@ -87,7 +87,7 @@ jobs:
     needs: scope
     if: vars.REA_CODEQL_ADVANCED == 'true' && needs.scope.outputs.run == 'true'
     name: Analyze production (${{ matrix.language }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read
