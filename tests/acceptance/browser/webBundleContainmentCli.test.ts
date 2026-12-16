@@ -1,5 +1,5 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect } from "vitest";
 import { z } from "zod";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
