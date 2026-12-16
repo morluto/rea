@@ -836,6 +836,7 @@
 * **web:** bound retained execution request and source pages by bytes ([d7afd30](https://github.com/morluto/rea/commit/d7afd3056d39cdc8a281f6d3178957bf73169baa))
 * **web:** exclude shadowed browser calls from endpoint candidates ([#19871](https://github.com/morluto/rea/issues/19871)) ([0bc632e](https://github.com/morluto/rea/commit/0bc632eb4062fe5bba0b6973b94d84ee9518b37d))
 * **web:** keep oversized bundle observation rows readable ([09e93ac](https://github.com/morluto/rea/commit/09e93acac651cebb67c954970a9b4b14df04dc14))
+* **web:** keep receiverless beacon endpoint candidates ([#19905](https://github.com/morluto/rea/issues/19905)) ([278cfc6](https://github.com/morluto/rea/commit/278cfc6e095de002286175695cb51908751f0189))
 * **website:** format the homepage intro ([#17166](https://github.com/morluto/rea/issues/17166)) ([e119ebc](https://github.com/morluto/rea/commit/e119ebcfebdbaa0ae19cb9e5748bd14bea0f24d1))
 * **website:** load list thumbnails with the page ([#18848](https://github.com/morluto/rea/issues/18848)) ([3ba4be4](https://github.com/morluto/rea/commit/3ba4be43b0ee6eaed271c9f96aa6d3bf0a10adb4))
 * **website:** preserve combining marks in Markdown heading anchors ([#19687](https://github.com/morluto/rea/issues/19687)) ([905e7c8](https://github.com/morluto/rea/commit/905e7c894304c079ec4963b093bf86cd27827418))
