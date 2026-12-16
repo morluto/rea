@@ -66,6 +66,11 @@ const UNKNOWN_FIELDS: readonly (readonly [offset: number, width: 2 | 4])[] = [
   ),
 ];
 
+const EX4_UNKNOWN_FIELDS: typeof UNKNOWN_FIELDS = [
+  ...UNKNOWN_FIELDS,
+  [0xa0, 4],
+];
+
 export const mqlProgramContainer = (
   prefix: Uint8Array,
 ): Container | undefined =>
@@ -150,7 +155,8 @@ export const parseMqlProgramHeader = (
       },
     );
   const data = reader(bytes);
-  const unknownFields = UNKNOWN_FIELDS.flatMap(([offset, width]) => {
+  const fields = container === "ex4" ? EX4_UNKNOWN_FIELDS : UNKNOWN_FIELDS;
+  const unknownFields = fields.flatMap(([offset, width]) => {
     const value = width === 2 ? data.u16(offset) : data.u32(offset);
     return value === 0 ? [] : [{ offset, width, value }];
   });

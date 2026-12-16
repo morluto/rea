@@ -35,7 +35,14 @@ Root `format_metadata` has kind `mql-program`:
 | `body`                  | `offset` and `length` of the opaque span from 0x2E8 to the resource table, or to the end of the file        |
 | `resource_count`        | Declared resource records                                                                                   |
 | `resource_section`      | `offset` and `length` of the resource table and payloads, or null without resources                         |
-| `unknown_header_fields` | Nonzero header values of unknown meaning, with their `offset`, `width` and `value`; omitted fields are zero |
+| `unknown_header_fields` | Nonzero header values of unknown meaning, with their `offset`, `width` and `value`; zero values are omitted |
+
+For EX4, `unknown_header_fields` includes the unsigned little-endian word at
+`0xA0` when its value is nonzero. Its width is four bytes. In two compilations
+of the same source with build value 2425, the value fell within the compilation
+window when interpreted as Unix seconds. Its meaning across builds is unverified.
+The stored body lengths also differed between those compilations, so a change
+in body size alone does not establish a source change.
 
 Type codes 1, 2 and 4 are `script`, `expert` and `indicator` in both
 containers. Code 3 is `library` in EX4; no EX5 library was examined, so code 3
