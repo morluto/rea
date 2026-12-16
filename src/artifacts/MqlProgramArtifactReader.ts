@@ -26,7 +26,6 @@ import {
 /** Stored bytes of the body or a resource, whose encoding REA does not decode. */
 const OPAQUE_ENTRY =
   "Stored bytes as found in the file. REA does not decode, decompress or decrypt them, and their encoding is unknown.";
-
 const GAP_SCAN_CHUNK_BYTES = 64 * 1024;
 
 /**
