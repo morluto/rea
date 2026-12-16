@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-15)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-16)
 
 
 ### ⚠ BREAKING CHANGES
@@ -3486,6 +3486,7 @@
 * **js:** share ambient global escape fixtures ([#17485](https://github.com/morluto/rea/issues/17485)) ([a86c17b](https://github.com/morluto/rea/commit/a86c17b3cb2350c5a9cd68bd9c95a6bb96ef8c5b))
 * **js:** share path autodetection fixture ([#16172](https://github.com/morluto/rea/issues/16172)) ([31a7159](https://github.com/morluto/rea/commit/31a71597adbcb22d26e862398333bbe3c0b3090f))
 * **js:** share returned require assertions ([#17473](https://github.com/morluto/rea/issues/17473)) ([9899cc5](https://github.com/morluto/rea/commit/9899cc5493f5096b7966e5cdfdca80f54a566b00))
+* keep deliberate fixture signals out of systemd-coredump ([#6886](https://github.com/morluto/rea/issues/6886)) ([b9e9851](https://github.com/morluto/rea/commit/b9e98515739e620916820dcd69cc755de0328bae))
 * **keyed-archive:** share XML and bundle fixtures ([#15475](https://github.com/morluto/rea/issues/15475)) ([9bce30b](https://github.com/morluto/rea/commit/9bce30bd202a1c4d36c212977cf501e304af901f))
 * **kilo:** share config home fixtures ([#17348](https://github.com/morluto/rea/issues/17348)) ([18e9f6d](https://github.com/morluto/rea/commit/18e9f6d367c3f641e2658ceb83f1c6276a46d99d))
 * **kimi:** share client configuration fixtures ([#17349](https://github.com/morluto/rea/issues/17349)) ([8b2ca55](https://github.com/morluto/rea/commit/8b2ca551c9e34eec8b940d0c50114222250a008d))
