@@ -39,11 +39,27 @@ it("DesktopContentStore leaves an occupied partial filename unowned", async () =
   const bytes = Buffer.from("new content");
   const partial = join(content.directory, `${sha256("new content")}.partial`);
   await writeFile(partial, "foreign content");
-  await expect(content.retainBytes(bytes)).rejects.toMatchObject({
-    code: "EEXIST",
+  const [first, second] = await Promise.allSettled([
+    content.retainBytes(bytes),
+    content.retainBytes(bytes),
+  ]);
+  expect(first).toMatchObject({
+    status: "rejected",
+    reason: { code: "EEXIST" },
   });
+  if (first.status !== "rejected" || second.status !== "rejected")
+    throw new Error("both callers must observe the publication failure");
+  expect(second.reason).toBe(first.reason);
   await expect(content.discard()).rejects.toMatchObject({ code: "ENOTEMPTY" });
   expect(await readFile(partial, "utf8")).toBe("foreign content");
+
+  await rm(partial);
+  await expect(content.retainBytes(bytes)).resolves.toEqual({
+    kind: "retained",
+    sha256: sha256("new content"),
+    size: bytes.byteLength,
+  });
+  await content.discard();
 });
 
 it("shares a failed publication and refunds its reservation once", async () => {
