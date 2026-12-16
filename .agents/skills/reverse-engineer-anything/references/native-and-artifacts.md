@@ -464,6 +464,27 @@ exports retain every arity and original atom index. CLI summary delivery require
 `--evidence_output`. Null table counts remain distinct from decoded empty tables. See
 [Erlang BEAM files](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md).
 
+## Python wheels
+
+Use `inspect_python_wheel` for an explicit local `.whl` when the question
+concerns what a wheel declares (name, version, requirements, compatibility
+tags, entry points), which modules and native extensions it ships, or whether
+its members match its own `RECORD`. No `open_binary`, installation, import,
+index access, or target execution is required. The CLI equivalent is
+`inspect-python-wheel PATH`. Preserve the artifact SHA-256 and each member's
+`record` state: only `verified` means the bytes were hashed and matched;
+`hash-mismatch`, `size-mismatch` and `not-listed` are findings to report,
+`not-verified` means nothing was compared, and `record-signature` marks a
+`RECORD.jws` or `RECORD.p7s` file, which `RECORD` leaves out by design and REA
+does not verify. Entries in `rows_without_member`
+are files `RECORD` lists that the archive lacks. `verified` shows agreement
+with the wheel's own `RECORD`, not with a publisher or index; compare the
+artifact SHA-256 with the index's digest for that. Raise `max_verified_bytes`
+when coverage is `partial`. Continue into a shipped native extension with
+`extract_artifact` and the native tools, or into bytecode with
+`inspect_python_pyc`. See
+[Python wheel inspection](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/python-wheel.md).
+
 ## NuGet packages
 
 Use `inspect_nuget_nupkg` for an explicit local `.nupkg` when the question

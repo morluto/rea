@@ -940,6 +940,18 @@ The workflow reports the pinned CPython version for the magic, PEP 552 hash or
 mtime/size fields, nested function names, and bytecode SHA-256. Bytecode is
 not decompiled. See [CPython pyc inspection](../python-pyc.md).
 
+Inspect a Python wheel (`.whl`) without installing it, importing it or
+contacting a package index:
+
+```bash
+rea inspect-python-wheel /absolute/path/to/demo_pkg-1.2.3-py3-none-any.whl --json
+```
+
+The workflow reports the file name's tags, `METADATA` and `WHEEL` fields,
+declared entry points, and a ZIP contents inventory in which each member is
+compared with its `RECORD` digest. A member that does not match is reported in
+the result, not as a failure. See [Python wheel inspection](../guides/artifacts/python-wheel.md).
+
 Inspect a local Debian `.deb` without installing it or running maintainer
 scripts:
 

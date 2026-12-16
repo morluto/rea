@@ -5,14 +5,13 @@ import {
   malformedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
-import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
+import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
 import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
-  malformedArtifact,
-  malformedArtifactFor,
+  RandomAccessZipReader,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
@@ -437,40 +436,6 @@ const findNuspec = (
   limitations.push(NUPKG_LIMITATIONS.noNuspec);
   return undefined;
 };
-
-class RandomAccessZipReader extends Reader<undefined> {
-  readonly #source: PrefixedByteSource;
-  readonly #path: string;
-
-  constructor(source: PrefixedByteSource, path: string) {
-    super(undefined);
-    this.#source = source;
-    this.#path = path;
-    this.size = source.size;
-  }
-
-  override async readUint8Array(
-    index: number,
-    length: number,
-  ): Promise<Uint8Array> {
-    const readBytes = Math.min(length, this.size - index);
-    if (readBytes < 0)
-      throw malformedArtifactFor(
-        "zip",
-        "ZIP archive",
-      )(
-        `read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
-      );
-    const bytes = await this.#source.readRange(index, readBytes);
-    if (bytes.length !== readBytes)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        `ZIP source ended before its admitted extent: ${this.#path}`,
-        { integrityCheck: "read-coverage" },
-      );
-    return bytes;
-  }
-}
 
 /** Decode one bounded NuGet .nupkg without restore, execution, or network. */
 export const parseNugetNupkg = async (
