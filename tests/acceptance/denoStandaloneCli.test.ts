@@ -12,6 +12,7 @@ import {
 } from "../../src/artifacts/deno/DenoStandalone.fixture.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
+import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { peResourceFixture } from "../../src/domain/pe/peResources.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -128,6 +129,29 @@ cliTest(
       code: "unsupported_target",
       category: "unsupported_target",
       details: { path, failure_kind: "malformed" },
+    });
+  },
+);
+
+cliTest(
+  "exposes Deno compile metadata through the existing MCP artifact tool",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-deno-mcp-");
+    const path = join(root, "app");
+    await writeFile(path, denoElf());
+    const call = await cli.sharedMcpCall!();
+    const opened = await call("open_binary", { path });
+    expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
+    const reply = await call("inspect_artifact", { detail: "summary" });
+    expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
+    const summary = artifactInventorySummaryViewResultSchema.parse(
+      parseEvidence(reply.structuredContent).normalized_result,
+    );
+    expect(summary.summary.root_format_metadata).toMatchObject({
+      kind: "deno-standalone",
+      carrier: "elf",
+      embedding: "elf-note",
+      entrypoint_key: "main.ts",
     });
   },
 );
