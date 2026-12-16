@@ -39,16 +39,20 @@ it("finds each fixed-ceiling declaration by the allowance it names", () => {
 it("counts refusals whose only recovery is authored prose", () => {
   const authored = [
     'new AnalysisResourceConstraintError(op, "memory", m, {}, { retryable: false, remediationAction: "Raise max_entries." });',
+    // A transport refusal without listener facts remains subject to the budget guard.
+    'new AnalysisResourceConstraintError(op, "transport", m, {}, { remediationAction: "Retry the request." });',
     'parseLimitConstraint(op, "capacity", cause, { remediationAction: "Raise max_depth." });',
     // A conditional chooses between option objects; each branch counts.
     'parseLimitConstraint(op, "capacity", cause, entries ? { remediationAction: "Raise max_entries." } : fixedAllowanceOptions("x", "parser"));',
   ].join("\n");
-  expect(fixedCeilingFacts(authored, PATH).authoredOnlyRefusals).toBe(3);
+  expect(fixedCeilingFacts(authored, PATH).authoredOnlyRefusals).toBe(4);
   const owned = [
     'new AnalysisResourceConstraintError(op, "memory", m, {}, { limit, remediationAction: "Raise it." });',
     'parseLimitConstraint(op, "memory", cause, { ...fixedAllowanceOptions("x", "parser") });',
     'new AnalysisResourceConstraintError(op, "capacity", m, {}, { measuredExhaustion: true, remediationAction: "Wait." });',
     'new AnalysisResourceConstraintError(op, "memory", m, {}, { hostCapacity, retryable: false });',
+    // Environment listener failures carry typed transport diagnostics, not a budget control.
+    'new AnalysisResourceConstraintError(op, "transport", m, { host, port }, { diagnostics: { listener_failure: { kind: "port_in_use" } }, remediationAction: "Choose another port." });',
     // Options built elsewhere are trusted, as the typed-refusal lint rule trusts them.
     'parseLimitConstraint(op, "memory", cause, recovery(input));',
   ].join("\n");
