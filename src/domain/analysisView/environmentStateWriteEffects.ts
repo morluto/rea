@@ -815,7 +815,8 @@ const fitUpdateClocks = (
   readonly explained: ReturnType<typeof explainUpdate>;
   readonly rules: FieldRule[];
 } => {
-  if (!built(draft)) return { explained, rules: draft.plan.rules };
+  if (!built(draft) || !draft.plan.rules.some(({ rule }) => rule === "clock"))
+    return { explained, rules: draft.plan.rules };
   const byField = new Map<string, FieldRule>();
   for (const rule of explained.rules)
     if (!byField.has(rule.field)) byField.set(rule.field, rule);
