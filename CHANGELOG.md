@@ -396,6 +396,8 @@
 
 - Page retained Playwright trace events during projection while preserving cached selectors, complete oversized events and continuation. [#18610](https://github.com/morluto/rea/pull/18610). Thanks @ShuaixinHuang01.
 
+- Preserve ELF library lookup order when a desktop application has a large RPATH list. [#19783](https://github.com/morluto/rea/pull/19783). Thanks @ShuaixinHuang.
+
 - Verify that desktop seed archive entries can be scanned before exporting a bundle with declared secrets. [#15242](https://github.com/morluto/rea/pull/15242). Thanks @Adolanium.
 
 - Keep oversized decoded Android strings available through retained pages, including the final selected string, with accurate byte-limit and continuation facts. [#18609](https://github.com/morluto/rea/pull/18609). Thanks @ShuaixinHuang01.
