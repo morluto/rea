@@ -428,7 +428,12 @@ const keyLabel = (key: PickleNode): string | null =>
 const children = (node: PickleNode): [PickleNode, string | null][] => {
   switch (node.kind) {
     case "dict":
-      return node.entries.map(([key, value]) => [value, keyLabel(key)]);
+      return node.entries.flatMap(
+        ([key, value]): [PickleNode, string | null][] => [
+          [value, keyLabel(key)],
+          [key, null],
+        ],
+      );
     case "list":
     case "tuple":
       return node.items.map((item, index) => [item, String(index)]);
@@ -439,10 +444,12 @@ const children = (node: PickleNode): [PickleNode, string | null][] => {
       return [
         ...(keyed ? [] : [[node.args, null] as [PickleNode, null]]),
         ...node.items.map((item): [PickleNode, null] => [item, null]),
-        ...node.entries.map(([key, value]): [PickleNode, string | null] => [
-          value,
-          keyed ? keyLabel(key) : null,
-        ]),
+        ...node.entries.flatMap(
+          ([key, value]): [PickleNode, string | null][] => [
+            [value, keyed ? keyLabel(key) : null],
+            [key, null],
+          ],
+        ),
         ...node.states.map((state): [PickleNode, null] => [state, null]),
       ];
     }
