@@ -36,6 +36,7 @@ import {
 const sessionLimitationsFor = (operation: string): readonly string[] => [
   ...ghidraSessionCommonLimitations(
     "fresh-import",
+    "unix-socket",
     DEFAULT_GHIDRA_CANCEL_GRACE,
   ),
   ...ghidraOperationLimitations(operation),

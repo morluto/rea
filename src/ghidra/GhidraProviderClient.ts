@@ -10,7 +10,10 @@ import {
   filterGhidraLiteralCandidates,
   GHIDRA_LITERAL_CANDIDATES_LIMITATION,
 } from "./GhidraLiteralSearch.js";
-import { ghidraCheckpointSelectionSchema } from "./GhidraCheckpoint.js";
+import {
+  ghidraCheckpointSelectionSchema,
+  ghidraCheckpointTransportConflict,
+} from "./GhidraCheckpoint.js";
 import { DEFAULT_GHIDRA_CANCEL_GRACE } from "../config/ghidraCancelGrace.js";
 import { ghidraProjectHistoryEvidence } from "./GhidraProjectHistory.js";
 import type { Evidence, EvidenceLocation } from "../domain/evidence.js";
@@ -91,7 +94,6 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { Logger } from "pino";
 import { GhidraClient } from "./GhidraClient.js";
-import { defaultGhidraTransport } from "./GhidraTransport.js";
 import type { GhidraClientOptions } from "./GhidraClientTypes.js";
 import {
   isGhidraFunctionOperation,
@@ -142,6 +144,8 @@ import { parseContainingProcedureResolution } from "../domain/native/nativeObser
 import { GhidraNativeAotSnapshotOwner } from "./GhidraNativeAotSnapshotOwner.js";
 import {
   ghidraHealthLimitations,
+  loopbackTransportLimitations,
+  LOOPBACK_TRANSPORT_EXTENSION_REASON,
   type GhidraSessionSource,
   ghidraEmptyXrefsLimitation,
   ghidraEmptyIncomingReferencesLimitation,
@@ -170,6 +174,10 @@ import {
   GhidraSessionError,
   isGhidraInputFailureCode,
 } from "./GhidraSessionError.js";
+import {
+  resolveGhidraTransport,
+  transportAdmitsAnalysisExtensions,
+} from "./GhidraTransport.js";
 import {
   ghidraFileOffsetOutcome,
   ghidraFileOffsetUnavailable,
@@ -389,6 +397,12 @@ export const createGhidraProviderClient = (input: {
 }): Result<AnalysisClient, AnalysisError> => {
   const { config, logger, clientFactory, context, installation } = input;
   const { target, profile } = input.admission;
+  // Windows P0 has only the loopback transport; POSIX keeps the Unix socket
+  // unless the environment selects loopback for hosts that refuse AF_UNIX.
+  const transport = resolveGhidraTransport(
+    installation.platform,
+    config.ghidraBridgeTransport,
+  );
   const prerequisites = ghidraClientPrerequisites(profile, installation);
   if (!prerequisites.ok) return prerequisites;
   const committedProfile = prerequisites.value.profile;
@@ -504,7 +518,8 @@ export const createGhidraProviderClient = (input: {
   if (
     !extensionProfile.success ||
     (config.ghidraNativeAotJar !== undefined &&
-      extensionProfile.data.length === 0)
+      extensionProfile.data.length === 0 &&
+      transportAdmitsAnalysisExtensions(transport))
   )
     return err(
       ghidraProfileConflict(
@@ -660,6 +675,7 @@ export const createGhidraProviderClient = (input: {
     config,
     target,
     installation.platform,
+    transport,
   );
   if (invalidProfile !== null)
     return err(ghidraProfileConflict("open_binary", invalidProfile));
@@ -768,14 +784,25 @@ export const createGhidraProviderClient = (input: {
       ? []
       : ghidraXtensaExistingProjectLimitations(target)),
   ];
-  const providerLimitations =
-    installation.platform === "win32"
+  const providerLimitations = [
+    ...(installation.platform === "win32"
       ? windowsP0Limitations
       : installation.platform === "darwin"
         ? [
             "macOS sessions require a matching executable Ghidra native decompiler; REA checks for it but does not build native components or change Gatekeeper quarantine state.",
           ]
-        : [];
+        : []),
+    ...(installation.platform !== "win32" &&
+    transport === "authenticated-loopback-tcp"
+      ? loopbackTransportLimitations
+      : []),
+    // A configured extension the loopback transport cannot load is withheld at
+    // profile resolution; name that here so the omission is explicit.
+    ...(config.ghidraNativeAotJar !== undefined &&
+    !transportAdmitsAnalysisExtensions(transport)
+      ? [LOOPBACK_TRANSPORT_EXTENSION_REASON]
+      : []),
+  ];
   if (input.signal.aborted)
     return err(
       cancelledBy("create_analysis_client", input.signal, {
@@ -915,7 +942,7 @@ export const createGhidraProviderClient = (input: {
       : { universalSlice, universalContainerImport }),
     companionDsymSha256:
       typeof companionDsymSha256 === "string" ? companionDsymSha256 : null,
-    transport: defaultGhidraTransport(installation.platform),
+    transport,
     providerVersion: prerequisites.value.providerVersion,
     profileDigest: committedProfile.digest,
     ...(["dos-mz", "dos-com"].includes(target.format)
@@ -1276,6 +1303,7 @@ export const createGhidraProviderClient = (input: {
       : undefined;
   const commonLimitations = ghidraSessionCommonLimitations(
     projection.source,
+    transport,
     cancelGrace,
   );
   const projectExecution = (
@@ -1434,7 +1462,11 @@ export const createGhidraProviderClient = (input: {
           createAnalysisExecution(started.value, committedProfile.provider, {
             analysisProfile: committedProfile,
             ...sessionScopedLimitations(
-              ghidraHealthLimitations(projection.source, cancelGrace),
+              ghidraHealthLimitations(
+                projection.source,
+                transport,
+                cancelGrace,
+              ),
               [],
               sessionLimitations(operation),
             ),
@@ -1706,6 +1738,7 @@ export const admitGhidraClient = (
   target: BinaryTarget,
   profile: AnalysisProfileCommitment | undefined,
   platform: NodeJS.Platform,
+  config: AppConfig,
 ): Result<GhidraClientAdmission, AnalysisError> => {
   if (target.kind !== "executable")
     return err(
@@ -1715,6 +1748,22 @@ export const admitGhidraClient = (
         `Ghidra cannot import ${target.kind} targets through this adapter.`,
       ),
     );
+  // Node path-based IPC cannot reach a Java AF_UNIX listener on Windows, so the
+  // selection is refused before any installation or native readiness check.
+  if (platform === "win32" && config.ghidraBridgeTransport === "unix-socket")
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        diagnostics: {
+          reason:
+            "Windows Ghidra P0 serves only the authenticated-loopback-tcp bridge transport; unset REA_GHIDRA_BRIDGE_TRANSPORT or select authenticated-loopback-tcp.",
+        },
+      }),
+    );
+  const checkpointConflict = ghidraCheckpointTransportConflict(
+    config.ghidraCheckpointDirectory,
+    resolveGhidraTransport(platform, config.ghidraBridgeTransport),
+  );
+  if (checkpointConflict !== null) return err(checkpointConflict);
   if (platform === "win32") {
     const readiness = inspectWindowsNativeReadiness(platform);
     if (!readiness.available)

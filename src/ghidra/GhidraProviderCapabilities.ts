@@ -13,6 +13,7 @@ import {
   type GhidraCancelGrace,
 } from "../config/ghidraCancelGrace.js";
 import { ghidraLoadImageVerificationNote } from "./GhidraVerifiedLoadImageFormats.js";
+import type { GhidraTransportKind } from "./GhidraTransport.js";
 import {
   EXISTING_PROJECT_WINDOWS_REMEDIATION,
   EXISTING_PROJECT_WINDOWS_UNAVAILABLE,
@@ -33,6 +34,12 @@ const providerOperations = Object.freeze([
   ...GHIDRA_FUNCTION_OPERATIONS,
 ]);
 
+/** Health limitations shared by every Ghidra-backed capability. */
+const checkpointDisabledLimitation =
+  "Ghidra Program checkpoint mode is disabled: closing discards metadata edits; original executable bytes are unchanged. For stock ELF/PE/Mach-O on Linux/macOS, set REA_GHIDRA_CHECKPOINT_DIR to a private absolute directory before starting REA (restart MCP after changing its startup environment).";
+const loopbackCheckpointLimitation =
+  "Ghidra checkpoints require the Unix socket bridge and cannot be used with authenticated loopback.";
+
 /**
  * The grace one session applies; without a session, the control and its
  * default, since a launch value is only read when a session is created.
@@ -47,7 +54,7 @@ const healthLimitations = (
   cancelGrace: GhidraCancelGrace | undefined,
 ): readonly string[] => [
   "The session serves operations only after Ghidra reports default auto-analysis complete; incomplete analysis does not expose partial results.",
-  "Ghidra Program checkpoint mode is disabled: closing discards metadata edits; original executable bytes are unchanged. For stock ELF/PE/Mach-O on Linux/macOS, set REA_GHIDRA_CHECKPOINT_DIR to a private absolute directory before starting REA (restart MCP after changing its startup environment).",
+  checkpointDisabledLimitation,
   `Cancelling an active Ghidra read request stops only that request when Ghidra answers it ${cancelGraceClause(cancelGrace)}. Cancelling an active edit (${[...GHIDRA_MUTATING_OPERATIONS].join(", ")}), or a read Ghidra does not answer in time, terminates the ephemeral database and discards session annotations; the selected target remains open and the next provider query imports the original artifact again.`,
 ];
 
@@ -70,6 +77,7 @@ export type GhidraSessionSource =
  */
 export const ghidraHealthLimitations = (
   source: GhidraSessionSource = "fresh-import",
+  transport: GhidraTransportKind = "unix-socket",
   cancelGrace?: GhidraCancelGrace,
 ): readonly string[] =>
   source === "existing-project"
@@ -84,7 +92,27 @@ export const ghidraHealthLimitations = (
           "REA saves initial completed analysis and metadata changes on normal close (close_binary in MCP). A failed save retains the live session for close retry. Sessions can share a target; a save is refused when another session saved first, and its edits must be reapplied after reopening. Cancellation or process failure can lose changes after the last successful save; unfinished initial auto-analysis is not resumable.",
           "The live project is a temporary working copy. Checkpoints persist in REA_GHIDRA_CHECKPOINT_DIR; source executables and caller-selected source projects are not modified.",
         ]
-      : healthLimitations(cancelGrace);
+      : transport === "authenticated-loopback-tcp"
+        ? healthLimitations(cancelGrace).map((limitation) =>
+            limitation === checkpointDisabledLimitation
+              ? loopbackCheckpointLimitation
+              : limitation,
+          )
+        : healthLimitations(cancelGrace);
+
+/** Reason mutation stays unavailable when a POSIX host opts into loopback. */
+export const LOOPBACK_TRANSPORT_MUTATION_REASON =
+  "The authenticated loopback bridge transport does not admit database mutation; unset REA_GHIDRA_BRIDGE_TRANSPORT to use the Unix socket transport.";
+
+/** Reason a configured analysis extension stays unloaded under loopback. */
+export const LOOPBACK_TRANSPORT_EXTENSION_REASON =
+  "A configured analysis extension (for example NativeAOT metadata recovery) loads executable code into the Ghidra process and is not served over the authenticated loopback bridge transport; it is withheld while every other operation keeps its session. Unset REA_GHIDRA_BRIDGE_TRANSPORT to use the Unix socket transport.";
+
+/** Additional limitations applied when REA_GHIDRA_BRIDGE_TRANSPORT selects loopback on a POSIX host. */
+export const loopbackTransportLimitations = Object.freeze([
+  "REA_GHIDRA_BRIDGE_TRANSPORT selects authenticated IPv4 loopback instead of the current-user Unix socket. Any local process can reach the listener but cannot authenticate without the per-session token; the endpoint file contains no bearer token.",
+  `Database mutation (${[...GHIDRA_MUTATING_OPERATIONS].join(", ")}) is unavailable over the loopback transport; every other operation keeps its Unix socket contract.`,
+]);
 
 const stringInventoryLimitation =
   "Only Ghidra-defined string Data is observed; packed or undefined string bytes may be absent. Completeness applies to that inventory, and an empty search does not establish that text is absent from the artifact. If an address is known, use read_bytes and xrefs to inspect bytes and references.";
@@ -159,9 +187,10 @@ export const ghidraNotInListingLimitation = (
  */
 export const ghidraSessionCommonLimitations = (
   source: GhidraSessionSource = "fresh-import",
+  transport: GhidraTransportKind = "unix-socket",
   cancelGrace?: GhidraCancelGrace,
 ): readonly string[] => [
-  ...ghidraHealthLimitations(source, cancelGrace),
+  ...ghidraHealthLimitations(source, transport, cancelGrace),
   "Default-space addresses use lowercase 0x-prefixed hexadecimal; other address spaces use <percent-encoded-space>:0x<hex>.",
 ];
 
@@ -169,8 +198,9 @@ export const ghidraSessionCommonLimitations = (
 export const limitationsFor = (
   operation: string,
   source: GhidraSessionSource = "fresh-import",
+  transport: GhidraTransportKind = "unix-socket",
 ): readonly string[] => [
-  ...ghidraSessionCommonLimitations(source),
+  ...ghidraSessionCommonLimitations(source, transport),
   ...ghidraOperationLimitations(operation, source),
 ];
 
@@ -387,6 +417,51 @@ export const existingProjectCapabilities = (
       };
     return { ...capability, limitations };
   });
+
+/**
+ * The loopback transport opens a TCP listener Node connects to on `127.0.0.1`,
+ * so the session accesses the network even though the Unix socket default does
+ * not. Session status reports the effect from the descriptor.
+ */
+export const declareLoopbackNetworkEffect = (
+  descriptor: CapabilityDescriptor,
+): CapabilityDescriptor =>
+  Object.freeze({
+    ...descriptor,
+    effects: Object.freeze({ ...descriptor.effects, mayAccessNetwork: true }),
+  });
+
+/** Capabilities advertised when a POSIX host selects the loopback transport. */
+export const loopbackTransportCapabilities =
+  (): readonly CapabilityDescriptor[] =>
+    Object.freeze(
+      CAPABILITIES.map((capability): CapabilityDescriptor => {
+        const limitations = Object.freeze([
+          ...limitationsFor(
+            capability.operation,
+            "fresh-import",
+            "authenticated-loopback-tcp",
+          ),
+          ...loopbackTransportLimitations,
+        ]);
+        if (!capability.effects.mutatesArtifact)
+          return declareLoopbackNetworkEffect(
+            Object.freeze({ ...capability, limitations }),
+          );
+        // The selected transport, not the host, withholds mutation; no provider
+        // rejection code describes that, so only the reason is published.
+        const { availabilityCode: _hostCode, ...descriptor } = capability;
+        return declareLoopbackNetworkEffect(
+          Object.freeze({
+            ...descriptor,
+            available: false,
+            reason: LOOPBACK_TRANSPORT_MUTATION_REASON,
+            limitations,
+          }),
+        );
+      }),
+    );
+
 /** Capabilities advertised for the experimental Windows x64 P0 boundary. */
 export const windowsP0Capabilities = (
   readiness: WindowsNativeReadiness = inspectWindowsNativeReadiness("win32"),
@@ -394,7 +469,11 @@ export const windowsP0Capabilities = (
   return Object.freeze(
     CAPABILITIES.map((capability): CapabilityDescriptor => {
       const limitations = Object.freeze([
-        ...capability.limitations,
+        ...limitationsFor(
+          capability.operation,
+          "fresh-import",
+          "authenticated-loopback-tcp",
+        ),
         ...windowsP0Limitations,
       ]);
       if (capability.effects.mutatesArtifact)

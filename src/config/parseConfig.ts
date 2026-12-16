@@ -212,6 +212,9 @@ export const parseConfig = (
     ...(env.REA_GHIDRA_DISABLED_ANALYZERS === undefined
       ? {}
       : { ghidraDisabledAnalyzers: env.REA_GHIDRA_DISABLED_ANALYZERS }),
+    ...(env.REA_GHIDRA_BRIDGE_TRANSPORT === undefined
+      ? {}
+      : { ghidraBridgeTransport: env.REA_GHIDRA_BRIDGE_TRANSPORT }),
     ...(env.REA_GHIDRA_ANALYZER_OPTIONS === undefined
       ? {}
       : { ghidraAnalyzerOptions: env.REA_GHIDRA_ANALYZER_OPTIONS }),

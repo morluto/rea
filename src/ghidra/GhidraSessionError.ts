@@ -288,21 +288,26 @@ export const isGhidraInputFailureCode = (code: string | undefined): boolean =>
  * outcome. Every consumer of a raw cause recognizes carriers here, so one
  * carrier type cannot be read by one consumer and missed by another.
  */
-const GHIDRA_CLEANUP_CARRIERS = [
-  DarwinProcessOwnershipInspectionError,
-  GhidraLaunchError,
-  GhidraCheckpointSupersededError,
-  GhidraCheckpointBusyError,
-] as const;
+// GhidraSessionError and GhidraCheckpoint sit in an import cycle, so a
+// module-init array can capture a carrier class before its binding initializes
+// (leaving `undefined` for `instanceof`). Building the list at call time, after
+// every module has loaded, resolves each binding.
+const ghidraCleanupCarriers = () =>
+  [
+    DarwinProcessOwnershipInspectionError,
+    GhidraLaunchError,
+    GhidraCheckpointSupersededError,
+    GhidraCheckpointBusyError,
+  ] as const;
 
 export type GhidraCleanupCarrier = InstanceType<
-  (typeof GHIDRA_CLEANUP_CARRIERS)[number]
+  ReturnType<typeof ghidraCleanupCarriers>[number]
 >;
 
 export const isGhidraCleanupCarrier = (
   cause: unknown,
 ): cause is GhidraCleanupCarrier =>
-  GHIDRA_CLEANUP_CARRIERS.some((carrier) => cause instanceof carrier);
+  ghidraCleanupCarriers().some((carrier) => cause instanceof carrier);
 
 export const bindGhidraSessionFailure =
   (
