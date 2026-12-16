@@ -141,10 +141,15 @@ const changedTestMayGateDarwin = (repository, head, files) => {
   );
   if (changedTests.length === 0) return undefined;
   const present = new Set(repository.listFiles(head, []));
-  const sources = repository.readFiles(
+  return firstDarwinCandidate(
+    repository,
     head,
     changedTests.filter((file) => present.has(file)),
   );
+};
+
+const firstDarwinCandidate = (repository, revision, files) => {
+  const sources = repository.readFiles(revision, files);
   for (const [file, source] of sources)
     if (mayGateTestToDarwin(source)) return file;
   return undefined;
@@ -537,22 +542,14 @@ export function planChanges(request, repository) {
       read: (paths) => repository.readFiles("HEAD", paths),
     },
   });
-  // Linux may skip every module of a selection that may all be gated to
-  // macOS; the macOS lane runs each gated module, so the plan selects it.
-  if (
-    !selected.apple &&
-    testSelection.mode === "selected" &&
-    testSelection.files.length > 0
-  ) {
-    const sources = repository.readFiles("HEAD", testSelection.files);
-    if (
-      testSelection.files.every((file) =>
-        mayGateTestToDarwin(sources.get(file) ?? ""),
-      )
-    ) {
+  // A portable sibling can pass on Linux while a selected macOS test never
+  // runs. Let the build confirm any candidate in the selected snapshot.
+  if (!selected.apple && testSelection.mode === "selected") {
+    const gated = firstDarwinCandidate(repository, "HEAD", testSelection.files);
+    if (gated !== undefined) {
       selected.apple = true;
       appleFromTestGates = true;
-      reasons.push("Every selected test may be gated to macOS");
+      reasons.push(`Selected test may be gated to macOS: ${gated}`);
     }
   }
   const typedLintFiles =

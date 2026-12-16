@@ -494,26 +494,33 @@ it.for([
   },
 );
 
-// Linux may skip every module of such a selection; the macOS lane runs them.
+const portableTest = 'it("runs everywhere", () => {});';
+const macOSTest = 'it.skipIf(process.platform !== "darwin")("runs", () => {});';
+
 it.for([
-  [`it.skipIf(process.platform !== "darwin")("runs", () => {});\n`, true],
-  [`it("runs everywhere", () => {});\n`, false],
+  [[macOSTest], true],
+  [[portableTest], false],
+  [[portableTest, macOSTest], true],
 ] as const)(
-  "selects the macOS lane when every affected test may be gated to it: %j",
-  async ([gate, apple]) => {
+  "checks for macOS coverage when a source change selects %j",
+  async ([tests, apple]) => {
     const { directory } = await fixture();
     const source = "src/example/Probe.ts";
-    const test = "tests/boundary/filesystem/probe.test.ts";
-    await change(
-      directory,
-      [test],
-      `import { value } from "../../../src/example/Probe.js";\nvoid value;\n${gate}`,
+    const files = tests.map(
+      (_, index) => `tests/boundary/filesystem/probe${index}.test.ts`,
     );
+    for (const [index, file] of files.entries())
+      await change(
+        directory,
+        [file],
+        `import "../../../src/example/Probe.js";\n${tests[index]}\n`,
+      );
     const base = await change(directory, [source]);
     const head = await change(directory, [source], "changed\n");
     expect(await classify(directory, base, head)).toMatchObject({
       apple,
-      testSelection: { mode: "selected", files: [test] },
+      confirmAppleTests: apple,
+      testSelection: { mode: "selected", files },
     });
   },
 );
