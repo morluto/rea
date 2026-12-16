@@ -1430,7 +1430,9 @@ not bound runner queue waiting. Timeouts still fail the required gate.
 
 The separate `CI timings` workflow also diagnoses missing, startup-failed,
 queued/running, approval-required, canceled, and failed PR CI through bounded,
-read-only API scans. Incomplete pagination or changing identity stays unknown.
+read-only API scans. When the open-PR scan reaches its page budget, the workflow
+can match an observed run through a complete lookup for that exact head ref.
+Unverified or changing identities stay unknown.
 It never closes/reopens PRs, reruns workflows, posts comments, or changes gates.
 The timing manifest retains each run's event and head branch, including explicit
 unknowns, so PR runs cannot consume the eligible-main comparison budget.
