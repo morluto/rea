@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 
+import { bufferView } from "../../domain/binaryContainer.js";
 import { Budget } from "../../domain/budget.js";
 import { malformedInput } from "../../domain/parseFailure.js";
 import { isStrictUtf8 } from "../../domain/strictUtf8.js";
@@ -77,11 +78,12 @@ const decodeName = (
   field: string,
   limitations: string[],
 ): string => {
-  if (isStrictUtf8(bytes)) return Buffer.from(bytes).toString("utf8");
+  const view = bufferView(bytes);
+  if (isStrictUtf8(view)) return view.toString("utf8");
   limitations.push(
-    `tar ${field} is not UTF-8; decoded as Latin-1; raw hex: ${Buffer.from(bytes).toString("hex")}.`,
+    `tar ${field} is not UTF-8; decoded as Latin-1; raw hex: ${view.toString("hex")}.`,
   );
-  return Buffer.from(bytes).toString("latin1");
+  return view.toString("latin1");
 };
 
 const safeNumber = (value: bigint): number | null =>
