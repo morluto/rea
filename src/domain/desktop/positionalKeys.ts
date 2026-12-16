@@ -134,10 +134,12 @@ export const numberedAttributes = (
   tag: string,
 ): ReadonlySet<string> => {
   const attributes = attributesByTag(members).get(tag) ?? [];
-  const keys = new Set(attributes.flatMap((member) => Object.keys(member)));
+  const keys = Object.keys(attributes[0] ?? {});
   return new Set(
-    [...keys].filter((key) =>
-      numbersInOrder(attributes.map((member) => trailingNumber(member[key]))),
+    keys.filter(
+      (key) =>
+        attributes.every((member) => Object.hasOwn(member, key)) &&
+        numbersInOrder(attributes.map((member) => trailingNumber(member[key]))),
     ),
   );
 };

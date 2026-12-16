@@ -8,7 +8,7 @@ import {
   xml,
   xmlDraft,
 } from "./appTaskDraft.fixture.js";
-import { draftGuards } from "./appTaskDraftGuards.js";
+import { draftGuards, MAX_SIBLINGS_READ } from "./appTaskDraftGuards.js";
 import { lineGuards } from "./appTaskDraftLineGuards.js";
 
 const FILE = "Documents/doc.xml";
@@ -280,7 +280,10 @@ describe("draftTaskFiles guards of siblings named by the field they check", () =
     ]);
   });
 
-  it("inspects numbering once per sibling attribute list rather than once per sibling attribute", () => {
+  it.each([
+    { kind: "shared", sparse: false },
+    { kind: "sparse", sparse: true },
+  ])("checks numbering once with $kind sibling attributes", ({ sparse }) => {
     const members = 60;
     const attributes = 12;
     const sheet = (changed: boolean) =>
@@ -289,8 +292,17 @@ describe("draftTaskFiles guards of siblings named by the field they check", () =
         (_, index) =>
           `<row seq="S${String(index)}" ${Array.from(
             { length: attributes },
-            (__, field) =>
-              `a${String(field)}="${index === 0 && field === 0 && changed ? "New" : `v${String(field)}-${String(index)}`}"`,
+            (__, field) => {
+              const key =
+                sparse && index > MAX_SIBLINGS_READ
+                  ? `custom${String(index)}_${String(field)}`
+                  : `a${String(field)}`;
+              const value =
+                index === 0 && field === 0 && changed
+                  ? "New"
+                  : `v${String(field)}-${String(index)}`;
+              return `${key}="${value}"`;
+            },
           ).join(" ")}/>`,
       ).join("")}</sheet>`;
     const baseline = xml(sheet(false));
@@ -331,8 +343,16 @@ describe("draftTaskFiles guards of siblings named by the field they check", () =
     } finally {
       spy.mockRestore();
     }
-    expect(guards).toEqual([]);
-    expect(inspected).toBe(members * (attributes + 1));
+    const expected = sparse
+      ? [1, 2].map((index) => ({
+          kind: "value_equals",
+          file: FILE,
+          pointer: `/root/children/[name=row][@seq=S${String(index)}]/attributes/a0`,
+          value: `v0-${String(index)}`,
+        }))
+      : [];
+    expect(guards).toEqual(expected);
+    expect(inspected).toBe(members * (sparse ? 1 : attributes + 1));
   });
 
   it("guards another field of a sibling no other attribute names alone", () => {
