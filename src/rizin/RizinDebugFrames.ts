@@ -172,11 +172,11 @@ export const waitForCommandFrames = async (
       outputTruncated = true;
     session.frameChunks = [];
     session.bufferedFrameBytes = 0;
-    return { capture: snapshot(), markerSeen };
+    return snapshot();
   };
   for (;;) {
     if (session.protocolError !== undefined) {
-      const { capture } = interrupted();
+      const capture = interrupted();
       // Capacity failures already have a bounded partial-result contract.
       // Truncation still forces debugger cleanup before that result is returned.
       if (session.commandOutputDropped) return ok(capture);
@@ -191,7 +191,7 @@ export const waitForCommandFrames = async (
       return err({
         kind: "timeout",
         cause: new RizinFrameTimeoutError(),
-        capture: interrupted().capture,
+        capture: interrupted(),
       });
     let received: RizinFrame;
     try {
@@ -199,21 +199,14 @@ export const waitForCommandFrames = async (
     } catch (cause) {
       let drained = true;
       if (cause instanceof RizinProcessExitError) {
-        await session.supervisor.waitForOutputClose(
+        // `exit` observes the leader, not its pipe lifetime. Keep the bounded
+        // receiver active until the supervisor observes output closure, using
+        // the same settlement interval as owned-debugger cleanup.
+        drained = await session.supervisor.waitForOutputClose(
           CLEANUP_COMMAND_TIMEOUT_MS,
-          signal,
         );
-        drained = session.supervisor.observedOutputClose();
       }
-      const { capture, markerSeen } = interrupted();
-      // A complete queued frame establishes the marker even during exit drain.
-      if (
-        cause instanceof RizinProcessExitError &&
-        markerSeen &&
-        !capture.outputTruncated &&
-        session.protocolError === undefined
-      )
-        return ok(capture);
+      const captured = interrupted();
       return err({
         kind:
           cause instanceof AnalysisCancelledError
@@ -225,8 +218,8 @@ export const waitForCommandFrames = async (
                 : "failed",
         cause,
         capture: {
-          ...capture,
-          outputTruncated: capture.outputTruncated || !drained,
+          ...captured,
+          outputTruncated: captured.outputTruncated || !drained,
         },
       });
     }
