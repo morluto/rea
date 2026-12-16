@@ -85,6 +85,7 @@ export const cursorPluginBundleIssues = ({
   logoExists,
   skillNames,
   skillFrontmatter: frontmatter,
+  skillContent,
 }) => {
   const issues = [];
   const add = (field) => issues.push({ field });
@@ -119,13 +120,38 @@ export const cursorPluginBundleIssues = ({
     add("skills.entries");
   if (frontmatter?.name !== CURSOR_PLUGIN_SKILL) add("skill.name");
   if (!isNonemptyString(frontmatter?.description)) add("skill.description");
+  if (
+    typeof skillContent === "string" &&
+    pinnedSkillText(skillContent, "rea-agents", packageVersion) !== skillContent
+  )
+    add("skill.specifier");
   return issues;
+};
+
+// Only an actual setup invocation follows the update channel; a target or
+// surrounding prose named "setup" does not change an analysis command's pin.
+const SETUP_ARGUMENT = /^[ \t]+setup(?=[ \t\r\n`"';&|()]|$)/u;
+const PACKAGE_NAME_CHARACTER = /[A-Za-z0-9_@./-]/u;
+const pinnedSkillText = (content, packageName, packageVersion) => {
+  const latest = packageName + "@latest";
+  const pinned = packageName + "@" + packageVersion;
+  return content.replaceAll(latest, (specifier, offset, source) => {
+    if (
+      (offset > 0 && PACKAGE_NAME_CHARACTER.test(source[offset - 1])) ||
+      SETUP_ARGUMENT.test(source.slice(offset + specifier.length))
+    )
+      return specifier;
+    return pinned;
+  });
 };
 
 /** Copy the authored skill into the Marketplace plugin tree, or fail when it drifted. */
 export const syncCursorPluginSkill = async ({ root, check }) => {
   const sourceRoot = join(root, AUTHORED_SKILL_DIRECTORY);
   const outputRoot = join(root, CURSOR_PLUGIN_SKILLS, CURSOR_PLUGIN_SKILL);
+  const packageJson = JSON.parse(
+    await readFile(join(root, "package.json"), "utf8"),
+  );
   const sourcePaths = await cursorPluginSkillPaths(sourceRoot);
   if (sourcePaths === null)
     throw failure(
@@ -134,7 +160,12 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     );
   if (!check) await rm(outputRoot, { recursive: true, force: true });
   for (const relativePath of sourcePaths) {
-    const source = await readNormalizedText(join(sourceRoot, relativePath));
+    const authored = await readNormalizedText(join(sourceRoot, relativePath));
+    // The shipped SKILL.md must name the version this plugin launches.
+    const source =
+      relativePath === "SKILL.md"
+        ? pinnedSkillText(authored, packageJson.name, packageJson.version)
+        : authored;
     if (!check)
       await mkdir(dirname(join(outputRoot, relativePath)), { recursive: true });
     try {
@@ -191,6 +222,7 @@ export const inspectCursorPluginBundle = async (root) => {
       logoExists,
       skillNames,
       skillFrontmatter: skillFrontmatter(skillContent),
+      skillContent,
     }),
   };
 };

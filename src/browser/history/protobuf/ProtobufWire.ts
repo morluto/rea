@@ -7,7 +7,6 @@ import { setImmediate } from "node:timers/promises";
 import type { ProtobufField } from "../../../domain/protobufWire.js";
 import { CaptureFormatError } from "../CaptureFormatError.js";
 
-/** One charge covers all selected records, including temporary interpretation strings. */
 export class ProtobufBudget {
   readonly #bytes = new Budget(captureBudgets().outputBytes);
   #work = 0;
@@ -31,7 +30,6 @@ export class ProtobufBudget {
   }
 }
 
-/** Reject overflowing uint64s before conversion; never wrap malformed bytes. */
 export const readProtobufVarint = (
   bytes: Uint8Array,
   start: number,
@@ -57,7 +55,6 @@ interface WireField {
   readonly value?: bigint;
 }
 
-/** One wire-field grammar shared by occurrence decoding and candidate discovery. */
 const readWireField = (
   bytes: Uint8Array,
   at: number,
@@ -99,7 +96,6 @@ const readWireField = (
   });
 };
 
-/** Bounded syntax walk, without allocating occurrence facts or guessing payload types. */
 const messageCandidate = async (
   bytes: Uint8Array,
   start: number,
@@ -145,7 +141,6 @@ export interface WireSchema {
   nested(field: ProtobufField): boolean;
 }
 
-/** Decode one message into flat occurrence facts with offsets in the decoded body. */
 export const decodeProtobufWire = async (
   bytes: Uint8Array,
   start: number,
@@ -225,7 +220,6 @@ export const decodeProtobufWire = async (
       };
       fields.push(field);
       if (type === 2) {
-        // Account for UTF-16 allocation and JSON escaping before decoding any string.
         budget.charge(field.payload_bytes * 8);
         const text = textOf(bytes.subarray(payloadOffset, next));
         const candidate = await messageCandidate(

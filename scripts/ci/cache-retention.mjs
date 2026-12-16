@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-import { validateRepository } from "./github-api.mjs";
+import { validateRepository, parseGitHubTimestamp } from "./github-api.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 8 * 1024 * 1024;
@@ -24,8 +24,8 @@ const PREFIX_PATTERNS = [
   /^knip-meta-v1-[A-Za-z0-9]+-$/u,
 ];
 
-/** Reject prefixes that could match npm downloads or another platform. */
-function assertRetentionPrefix(prefix) {
+/** Validate one family's selection scope before examining cache entries. */
+function validateRetentionFamily({ prefix, keepKey }, keepGenerations) {
   if (
     typeof prefix !== "string" ||
     !PREFIX_PATTERNS.some((pattern) => pattern.test(prefix))
@@ -33,23 +33,16 @@ function assertRetentionPrefix(prefix) {
     throw new Error(
       "Cache retention prefix must be one Turbo family for one OS and architecture, or one Knip metadata family for one OS",
     );
-}
-
-const CACHE_TIMESTAMP =
-  /^(?<date>\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/u;
-
-/** Accept timestamp strings only and rule out native Date rollover. */
-function parseCacheTimestamp(value) {
-  if (typeof value !== "string") return NaN;
-  const date = CACHE_TIMESTAMP.exec(value)?.groups?.date;
-  if (date === undefined) return NaN;
-  const midnight = new Date(`${date}T00:00:00Z`);
+  if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
+    throw new Error("Cache retention must keep at least one generation");
   if (
-    !Number.isFinite(midnight.getTime()) ||
-    midnight.toISOString().slice(0, 10) !== date
+    keepKey !== undefined &&
+    (typeof keepKey !== "string" ||
+      !keepKey.startsWith(prefix) ||
+      keepKey === prefix)
   )
-    return NaN;
-  return Date.parse(value);
+    throw new Error("Cache retention keep key must extend its prefix");
+  return { prefix, keepKey, keepGenerations };
 }
 
 function normalizeCache(cache, index) {
@@ -60,8 +53,8 @@ function normalizeCache(cache, index) {
     throw new Error(`Cache entry ${String(index + 1)} has an invalid id`);
   if (typeof key !== "string" || key.length === 0 || /[\r\n]/u.test(key))
     throw new Error(`Cache entry ${String(index + 1)} has an invalid key`);
-  const createdAt = parseCacheTimestamp(cache.created_at);
-  const accessedAt = parseCacheTimestamp(
+  const createdAt = parseGitHubTimestamp(cache.created_at);
+  const accessedAt = parseGitHubTimestamp(
     cache.last_accessed_at ?? cache.created_at,
   );
   if (!Number.isFinite(createdAt) || !Number.isFinite(accessedAt))
@@ -122,20 +115,16 @@ function byNewest(left, right) {
  */
 export function selectPrefixDeletions(
   caches,
-  { prefix, keepKey } = {},
+  family = {},
   keepGenerations = RETAINED_CACHE_GENERATIONS,
 ) {
-  assertRetentionPrefix(prefix);
-  if (!Number.isSafeInteger(keepGenerations) || keepGenerations < 1)
-    throw new Error("Cache retention must keep at least one generation");
-  if (keepKey !== undefined) {
-    if (
-      typeof keepKey !== "string" ||
-      !keepKey.startsWith(prefix) ||
-      keepKey === prefix
-    )
-      throw new Error("Cache retention keep key must extend its prefix");
-  }
+  return selectFamilyDeletions(
+    caches,
+    validateRetentionFamily(family, keepGenerations),
+  );
+}
+
+function selectFamilyDeletions(caches, { prefix, keepKey, keepGenerations }) {
   const entries = uniqueById(caches.map(normalizeCache));
   for (const entry of entries)
     if (!entry.key.startsWith(prefix))
@@ -195,6 +184,7 @@ export function selectNpmDownloadDuplicateDeletions(caches) {
 
 export async function listAllCaches(request, repository, prefix) {
   const caches = [];
+  let expected;
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const body = await request(
       "GET",
@@ -207,8 +197,19 @@ export async function listAllCaches(request, repository, prefix) {
       !Array.isArray(body.actions_caches)
     )
       throw new Error("GitHub cache list is malformed");
+    const count = body.total_count;
+    if (!Number.isSafeInteger(count) || count < 0)
+      throw new Error("GitHub cache list has a missing or invalid total_count");
+    expected ??= count;
+    // GitHub may report zero on a page beyond the last matching cache.
+    if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
+      throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
-    if (body.actions_caches.length < PAGE_SIZE) return caches;
+    if (body.actions_caches.length < PAGE_SIZE) {
+      if (new Set(caches.map((cache) => cache?.id)).size !== expected)
+        throw new Error("GitHub cache list is incomplete");
+      return caches;
+    }
   }
   throw new Error(
     `Cache list for ${prefix} exceeded ${String(MAX_PAGES)} pages; deleted nothing`,
@@ -228,22 +229,22 @@ export async function retainCaches({
   dryRun = false,
 }) {
   validateRepository(repository);
+  const validatedFamilies = new Map();
   for (const family of families) {
-    assertRetentionPrefix(family.prefix);
-    if (
-      family.keepKey !== undefined &&
-      (typeof family.keepKey !== "string" ||
-        !family.keepKey.startsWith(family.prefix) ||
-        family.keepKey === family.prefix)
-    )
-      throw new Error("Cache retention keep key must extend its prefix");
+    const selection = validateRetentionFamily(
+      family,
+      RETAINED_CACHE_GENERATIONS,
+    );
+    if (validatedFamilies.has(selection.prefix))
+      throw new Error(`Duplicate cache retention prefix ${selection.prefix}`);
+    validatedFamilies.set(selection.prefix, selection);
   }
   const plan = [];
-  for (const family of families) {
+  for (const family of validatedFamilies.values()) {
     const caches = await listAllCaches(request, repository, family.prefix);
     plan.push({
       prefix: family.prefix,
-      deletions: selectPrefixDeletions(caches, family),
+      deletions: selectFamilyDeletions(caches, family),
     });
   }
   const npmDeletions = dedupeNpmDownloads

@@ -7,7 +7,6 @@ import {
 import type { UniffiLibraryPort } from "../../ports/binaryDiagnostics/UniffiLibraryPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { UNIFFI_LIBRARY_PROVIDER } from "../../domain/investigationProviders.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
   UNIFFI_LIBRARY_FORMAT,
@@ -23,7 +22,6 @@ import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFa
 
 const OPERATION = "inspect_uniffi_library";
 
-/** The export reader's and decoder's limit names, by the budget that sets each. */
 const BUDGET_OF_LIMIT: Readonly<Record<string, UniffiLibraryBudget>> = {
   rows: "max_entries",
   retained_text: "max_text_bytes",
@@ -55,9 +53,12 @@ const failureFor = (
       path: input.path,
       description: "UniFFI library",
       recognise: (failure) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, input.path);
-        // The export reader and the decoder both name limits this call sets.
+        const structure = nativeStructureConstraint(
+          OPERATION,
+          failure,
+          input.path,
+        );
+        if (structure !== undefined) return structure;
         if (
           !(failure instanceof ParseFailureError) ||
           failure.failure.kind !== "limit"
@@ -83,7 +84,6 @@ const failureFor = (
   );
 };
 
-/** Portable UniFFI reader over one bounded, identity-checked regular file. */
 export class UniffiLibraryProvider implements UniffiLibraryPort {
   readonly identity = UNIFFI_LIBRARY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

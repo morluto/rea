@@ -73,7 +73,6 @@ const childEdges = (result: Analysis, oracle: Oracle) =>
       from === viewId(result, oracle.rootUID) && relation === "contains",
   );
 
-/** Native producer and independent plist oracle precede every consumer assertion. */
 export const createInterfaceBuilderUidFixture = async (
   selectedCase: UidCase,
 ) => {
@@ -101,7 +100,6 @@ export const createInterfaceBuilderUidFixture = async (
   ]);
   const makeApp = async (name: string, variant: UidCase) => {
     const app = join(directory, `${name}.app`);
-    // This known Mach-O selects the artifact provider; target execution is not tested.
     const resources = await writeInterfaceBuilderBundle(
       app,
       "App",
@@ -123,7 +121,6 @@ export const createInterfaceBuilderUidFixture = async (
   return { ...(await makeApp("Selected", selectedCase)), oracle };
 };
 
-/** Preserve surviving observed links and original byte provenance, and report lost links truthfully. */
 export const expectInterfaceBuilderUidCase = (
   result: Analysis,
   selectedCase: UidCase,
@@ -181,7 +178,6 @@ export const expectInterfaceBuilderUidCase = (
     expect(result.graph.truncated).toBe(false);
     return;
   }
-  // A valid root and sibling do not make a silently discarded positive UID complete.
   expect(result.documents[0]?.hierarchy_complete).toBe(false);
   expect(coverage?.status).toBe("partial");
   expect(coverage?.reason).toEqual(expect.any(String));

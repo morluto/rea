@@ -16,18 +16,7 @@ import { inspectFirmwareVectorTableInputSchema } from "../../domain/firmware/fir
 import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { FirmwareVectorTableProvider } from "./FirmwareVectorTableProvider.js";
-import {
-  analysisRefusalRemediation,
-  type AdjustableBudget,
-} from "../../domain/analysisRefusal.js";
-
-/** The delivered recovery is the shared refusal formatter applied to the reported limit. */
-const formattedRecovery = (projected: { readonly details?: unknown }): string =>
-  analysisRefusalRemediation({
-    kind: "adjustable_budget",
-    operation: "inspect_firmware_vector_table",
-    budget: (projected.details as { readonly limit: AdjustableBudget }).limit,
-  });
+import { expectAdjustableBudgetRefusal } from "../../../tests/support/expectAdjustableBudgetRefusal.js";
 
 describe("FirmwareVectorTableProvider", () => {
   it("streams whole-file SHA-256 and reads only the bounded vector-table slice at non-zero offsets", async () => {
@@ -115,16 +104,13 @@ describe("FirmwareVectorTableProvider", () => {
         max_file_bytes: 32,
       }),
     );
-    if (
-      tooSmall.ok ||
-      !(tooSmall.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected file-size refusal");
-    expect(tooSmall.error.remediationAction).toBeUndefined();
-    const projectedTooSmall = projectAnalysisError(tooSmall.error);
-    expect(projectedTooSmall.remediation.action).toBe(
-      formattedRecovery(projectedTooSmall),
-    );
+    const { error: sizeError, projected: projectedTooSmall } =
+      expectAdjustableBudgetRefusal(
+        tooSmall,
+        "inspect_firmware_vector_table",
+        "file-size",
+      );
+    expect(sizeError.remediationAction).toBeUndefined();
     expect(projectedTooSmall.details).toMatchObject({
       limit: {
         control_kind: "parameter",
@@ -154,16 +140,13 @@ describe("FirmwareVectorTableProvider", () => {
         max_svd_xml_nodes: 3,
       }),
     );
-    if (
-      tooManyNodes.ok ||
-      !(tooManyNodes.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected max_svd_xml_nodes refusal");
-    expect(tooManyNodes.error.remediationAction).toBeUndefined();
-    const projectedNodes = projectAnalysisError(tooManyNodes.error);
-    expect(projectedNodes.remediation.action).toBe(
-      formattedRecovery(projectedNodes),
-    );
+    const { error: nodeError, projected: projectedNodes } =
+      expectAdjustableBudgetRefusal(
+        tooManyNodes,
+        "inspect_firmware_vector_table",
+        "max_svd_xml_nodes",
+      );
+    expect(nodeError.remediationAction).toBeUndefined();
     expect(projectedNodes.details).toMatchObject({
       limit: {
         control_kind: "parameter",
@@ -195,16 +178,13 @@ describe("FirmwareVectorTableProvider", () => {
           max_svd_expanded_chars: 64,
         }),
       );
-      if (
-        expandedRefusal.ok ||
-        !(expandedRefusal.error instanceof AnalysisResourceConstraintError)
-      )
-        throw new Error("Expected max_svd_expanded_chars refusal");
-      expect(expandedRefusal.error.remediationAction).toBeUndefined();
-      const projectedExpanded = projectAnalysisError(expandedRefusal.error);
-      expect(projectedExpanded.remediation.action).toBe(
-        formattedRecovery(projectedExpanded),
-      );
+      const { error: expansionError, projected: projectedExpanded } =
+        expectAdjustableBudgetRefusal(
+          expandedRefusal,
+          "inspect_firmware_vector_table",
+          "max_svd_expanded_chars",
+        );
+      expect(expansionError.remediationAction).toBeUndefined();
       expect(projectedExpanded.details).toMatchObject({
         limit: {
           control_kind: "parameter",

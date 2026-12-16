@@ -161,7 +161,7 @@ describe("locateWiresharkTool", () => {
 });
 
 describe("parseWiresharkVersion", () => {
-  it("admits Wireshark 4.x banners for either tool and rejects other majors", () => {
+  it("admits Wireshark 4.x and 5.x banners for either tool and rejects other majors", () => {
     expect(
       parseWiresharkVersion(
         "\nTShark (Wireshark) 4.6.9 (Git v4.6.9 packaged as 4.6.9-1)\n",
@@ -172,9 +172,25 @@ describe("parseWiresharkVersion", () => {
       parseWiresharkVersion("Capinfos (Wireshark) 4.0.17\n", "capinfos"),
     ).toBe("Capinfos (Wireshark) 4.0.17");
     expect(parseWiresharkVersion("tcpdump 4.99.4\n", "tshark")).toBeNull();
-    expect(() =>
-      parseWiresharkVersion("TShark (Wireshark) 3.6.2\n", "tshark"),
-    ).toThrow(/requires Wireshark 4\.x/u);
+    expect(
+      parseWiresharkVersion(
+        "TShark (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).\n",
+        "tshark",
+      ),
+    ).toBe("TShark (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).");
+    expect(
+      parseWiresharkVersion(
+        "Capinfos (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).\n",
+        "capinfos",
+      ),
+    ).toBe("Capinfos (Wireshark) 5.0.0 (Git commit ee5c496dbbd8).");
+    for (const banner of [
+      "TShark (Wireshark) 3.6.2\n",
+      "TShark (Wireshark) 6.0.0\n",
+    ])
+      expect(() => parseWiresharkVersion(banner, "tshark")).toThrow(
+        /requires Wireshark 4\.x or 5\.x/u,
+      );
   });
 });
 

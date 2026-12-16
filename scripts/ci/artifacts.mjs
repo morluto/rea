@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { sameGitHubRepository } from "./github-api.mjs";
 
 import { parseStaticTaskContext } from "./static-task-context.mjs";
 
@@ -66,14 +67,23 @@ export function classifyFailure({
   for (const [reason, failed] of Object.entries(gates))
     if (failed()) return outcome("unknown", reason);
   const keys = diagnostics.map(diagnosticKey);
-  const mainKeys = new Set(mainDiagnostics.map(diagnosticKey).filter(Boolean));
+  const remaining = new Map();
+  for (const item of mainDiagnostics) {
+    const key = diagnosticKey(item);
+    if (key !== null) remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
   if (keys.some((key) => key === null))
     return outcome("unknown", "diagnostic_shape_not_supported");
-  if (!keys.every((key) => mainKeys.has(key)))
-    return outcome(
-      "unknown",
-      "main_run_does_not_contain_the_same_structured_diagnostic",
-    );
+  // Repeated messages can represent different source locations in the same file.
+  for (const key of keys) {
+    const count = remaining.get(key) ?? 0;
+    if (count === 0)
+      return outcome(
+        "unknown",
+        "main_run_does_not_contain_the_same_structured_diagnostic",
+      );
+    remaining.set(key, count - 1);
+  }
   const blobStatus = blobIdentityStatus(diagnostics, blobs);
   if (blobStatus !== "identical")
     return outcome(
@@ -101,7 +111,7 @@ export function isFailedConclusion(value) {
 export function isEligibleMainRun(run, defaultBranch, repository) {
   return (
     isEligibleStaticRun(run) &&
-    run.repository.full_name === repository &&
+    sameGitHubRepository(run.repository.full_name, repository) &&
     run.head_branch === defaultBranch &&
     ["push", "schedule", "workflow_dispatch"].includes(run.event)
   );
@@ -109,13 +119,14 @@ export function isEligibleMainRun(run, defaultBranch, repository) {
 export function pullRequestBaseSha(run, repository) {
   if (
     run?.event !== "pull_request" ||
-    run.repository?.full_name !== repository ||
+    !sameGitHubRepository(run.repository?.full_name, repository) ||
     !Array.isArray(run.pull_requests) ||
     run.pull_requests.length !== 1
   )
     return null;
   const base = run.pull_requests[0].base;
-  return base?.repo?.full_name === repository && SHA.test(base?.sha ?? "")
+  return sameGitHubRepository(base?.repo?.full_name, repository) &&
+    SHA.test(base?.sha ?? "")
     ? base.sha
     : null;
 }

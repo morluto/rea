@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { isGitAncestor } from "./git-ancestry.mjs";
 import { normalizeWorkflowRun } from "./workflow-run.mjs";
+import { sameGitHubRepository } from "./github-api.mjs";
 
 const repository = process.env.CI_REPOSITORY;
 const branch = process.env.CI_DEFAULT_BRANCH;
@@ -56,7 +57,7 @@ function findBaseline() {
         normalizeWorkflowRun(run).workflowPath?.file ===
           ".github/workflows/ci.yml" &&
         run?.head_branch === branch &&
-        run?.head_repository?.full_name === repository &&
+        sameGitHubRepository(run?.head_repository?.full_name, repository) &&
         typeof run?.head_sha === "string" &&
         shaPattern.test(run.head_sha) &&
         run.head_sha.toLowerCase() !== head.toLowerCase() &&

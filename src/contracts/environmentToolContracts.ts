@@ -5,7 +5,6 @@ import {
 import type { ToolContract } from "./toolContractTypes.js";
 import { toolContractMetadata, toolEffects } from "./toolEffects.js";
 
-/** Agent environment bundle contracts shared with the environment-build CLI command. */
 export const ENVIRONMENT_TOOL_CONTRACTS = [
   {
     name: "export_environment_bundle",

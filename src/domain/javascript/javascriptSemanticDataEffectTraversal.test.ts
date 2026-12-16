@@ -61,14 +61,12 @@ it("shows merged visitors exactly what separate traversals show", () => {
   );
 
   expect(separateFirst.length).toBeGreaterThan(40);
-  // Each visitor's own sequence is unchanged, including both stacks.
   expect(merged.filter((event) => event.startsWith("first|"))).toEqual(
     separateFirst,
   );
   expect(merged.filter((event) => event.startsWith("second|"))).toEqual(
     separateSecond,
   );
-  // Visitors run in the order given at every node.
   expect(merged).toEqual(
     separateFirst.flatMap((event, index) => [event, separateSecond[index]]),
   );
@@ -90,7 +88,6 @@ it("classifies every Babel node type as its type guards do", () => {
   };
   const callableTypes: string[] = [];
   for (const type of t.TYPES) {
-    // Only the type is read; no other field of a real node is needed.
     const node = { type, start: 3, end: 9 } as t.Node;
     const kind = expectedKind(node);
     if (kind !== null) callableTypes.push(type);

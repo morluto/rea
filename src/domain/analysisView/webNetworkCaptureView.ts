@@ -1,7 +1,7 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   itemsPageOwner,
-  selectByteBoundedViewRows,
+  selectByteBoundedViewRowsWithSingleRowFallback,
 } from "./byteBoundedViewRows.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { slashPrefixes } from "../../kernel/slashPrefixes.js";
@@ -570,7 +570,7 @@ export const projectWebNetworkCaptureView = (
         : []),
     ],
   };
-  const selected = selectByteBoundedViewRows(
+  const selected = selectByteBoundedViewRowsWithSingleRowFallback(
     report.records,
     view,
     {
@@ -580,8 +580,7 @@ export const projectWebNetworkCaptureView = (
     },
     itemsPageOwner(parent.evidenceId, "capture record", envelope),
   );
-  if (!selected.ok) return selected;
-  const { rows, total } = selected.value;
+  const { rows, total } = selected;
   return ok({
     ...envelope,
     items: captureViewItemsSchema.parse(rows),

@@ -209,6 +209,34 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
   ]);
 });
 
+it("reports partial coverage when non-zero bytes follow the data tar end marker", async () => {
+  const visible = tarMember({ name: "./usr/bin/visible", content: "x" });
+  const hidden = tarMember({ name: "./usr/bin/hidden", content: "y" });
+  const report = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024), hidden, Buffer.alloc(1024)]),
+  );
+  expect(report.data_entries.map((entry) => entry.path)).toEqual([
+    "usr/bin/visible",
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  const trailing = [...hidden].filter((byte) => byte !== 0).length;
+  expect(report.limitations).toContain(
+    `${String(trailing)} non-zero byte(s) follow the tar end-of-archive marker in data.tar.gz; they were not inventoried.`,
+  );
+
+  const secondBlock = Buffer.alloc(512);
+  secondBlock[0] = 1;
+  const nonzeroSecond = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(512), secondBlock]),
+  );
+  expect(nonzeroSecond.coverage.status).toBe("partial");
+
+  const padded = await parseDataTar(
+    Buffer.concat([visible, Buffer.alloc(1024 + 5120)]),
+  );
+  expect(padded.coverage.status).toBe("complete");
+});
+
 it.each(["gzip", "zstd", "xz", "none"] as const)(
   "decodes %s control and data members",
   async (compression) => {
@@ -301,7 +329,6 @@ it("refuses xz members when the native decoder cannot load", async () => {
 });
 
 it("reports a Zstandard frame above the decoder window as an allowance, not damage", async () => {
-  // Window descriptor 0x90 declares 256 MiB; the single raw block is valid.
   const { compressed } = zstandardWindowFrameFixture(0x90);
   const error = await expectFailure(
     () =>
@@ -412,7 +439,6 @@ it("refuses a truncated first member without inventing ar facts", async () => {
   expect(error.partial?.ar.members).toEqual([]);
 });
 
-/** A fixture whose final data.tar.gz member has an odd stored size. */
 const oddFinalMemberFixture = async (bsdNames: boolean): Promise<Buffer> => {
   for (let extra = 0; extra < 64; extra++) {
     const bytes = debPackageFixture({
@@ -444,8 +470,6 @@ it.for([false, true])(
 );
 
 it("aligns BSD extended-name members by their stored size", async () => {
-  // debian-binary (13 bytes) plus "2.0\n" stores 17 bytes, so the padding
-  // byte follows the stored extent even though the payload is even.
   const report = await parse(debPackageFixture({ bsdNames: true }));
   expect(report.ar.members.map((member) => member.name)).toEqual([
     "debian-binary",
@@ -456,15 +480,30 @@ it("aligns BSD extended-name members by their stored size", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
-it("keeps parsed control when the data tar checksum fails", async () => {
+it("keeps the control report and its trailing-byte limitation when the data tar checksum fails", async () => {
+  const controlTar = tarArchive([
+    { name: "./control", content: DEFAULT_CONTROL_TEXT },
+  ]);
   const error = await expectFailure(
-    () => parse(debPackageFixture({ corruptDataChecksum: true })),
+    () =>
+      parse(
+        debPackageFixture({
+          controlMemberBytes: gzipSync(
+            Buffer.concat([controlTar, Buffer.from([1, 0, 2])]),
+          ),
+          corruptDataChecksum: true,
+        }),
+      ),
     DebPackageFormatFailure,
   );
   expect(error.kind).toBe("malformed");
   expect(error.message).toMatch(/checksum/u);
   expect(error.partial?.control?.package).toBe("hello");
   expect(error.partial?.data_entries).toEqual([]);
+  expect(error.partial?.coverage.status).toBe("partial");
+  expect(error.partial?.limitations).toContain(
+    "2 non-zero byte(s) follow the tar end-of-archive marker in control.tar.gz; they were not inventoried.",
+  );
 });
 
 it("keeps inventoried data entries when the selected count is exceeded", async () => {
@@ -730,8 +769,6 @@ it.each(["1:", "1:-1", "1.0-"])(
 );
 
 it("reads an Installed-Size with a long NUL run and continuation in linear time", async () => {
-  // A NUL run followed by a continuation line makes a NUL-to-end regex retry
-  // from every NUL; 128 KiB of this took over ten seconds before the fix.
   const value = `1${"\0".repeat(128 * 1024)}\n x`;
   const started = performance.now();
   const report = await parse(
@@ -976,7 +1013,6 @@ it("applies PAX owner records over the fixed header fields", async () => {
   });
 });
 
-/** The fixture writes `/0/`; GNU ar writes a string-table reference as `/0`. */
 const gnuLongNameReferences = (bytes: Buffer): Buffer => {
   const copy = Buffer.from(bytes);
   for (
@@ -1040,7 +1076,6 @@ it.for([
         { name: reference, data: Buffer.alloc(0) },
       ],
     });
-    // The fixture writes `/40/`; GNU ar writes the reference as `/40`.
     const bytes = Buffer.from(fixture);
     bytes[bytes.indexOf(`${reference}/ `) + reference.length] = 0x20;
     const error = await expectFailure(
@@ -1089,6 +1124,29 @@ it.for([
   expect(error.kind).toBe("truncated");
 });
 
+it.each(["x", "L", "K"])(
+  "preserves prior data when a %s header has no following member",
+  async (type) => {
+    const bytes = tarArchive([
+      { name: "prior", content: "ok" },
+      {
+        name: "extension",
+        type,
+        content: type === "x" ? paxRecord("comment", "value") : "missing\0",
+      },
+    ]);
+    const error = await expectFailure(
+      () => parseDataTar(bytes),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("malformed");
+    expect(error.partial?.control?.package).toBe("hello");
+    expect(error.partial?.data_entries.map(({ path }) => path)).toEqual([
+      "prior",
+    ]);
+  },
+);
+
 it("reads an entry whose PAX size record overrides its header size", async () => {
   const control = Buffer.from(DEFAULT_CONTROL_TEXT, "utf8");
   const block = Buffer.alloc(Math.ceil(control.length / 512) * 512);
@@ -1099,7 +1157,6 @@ it("reads an entry whose PAX size record overrides its header size", async () =>
       type: "x",
       content: paxRecord("size", String(control.length)),
     }),
-    // The ustar header says 0 bytes; the PAX record carries the real size.
     tarMember({ name: "./control" }),
     block,
     Buffer.alloc(1024),
@@ -1111,7 +1168,6 @@ it("reads an entry whose PAX size record overrides its header size", async () =>
 });
 
 it("ignores the prefix region of GNU tar headers", async () => {
-  // GNU headers use "ustar  \0" and store atime at 345, not a path prefix.
   const gnu = (member: Buffer): Buffer => {
     const header = member.subarray(0, 512);
     header.write("ustar  \0", 257, "latin1");
@@ -1287,21 +1343,16 @@ const withHeaderField = (
 };
 
 it("reads GNU base-256 uid magnitude and sign bits without dropping the first byte", async () => {
-  // First byte 0x81 has base-256 bit 0x80 plus nonzero magnitude bit 0x01
-  // (2^56 + 7 > MAX_SAFE_INTEGER); dropping byte 0 would mis-read this as 7.
   const unsafeUid = withHeaderField(
     tarMember({ name: "./usr/bin/unsafe-uid", content: "" }),
     108,
     [0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07],
   );
-  // First byte 0xff is negative two's complement (-1); dropping byte 0 would
-  // mis-read it as a positive number.
   const negativeUid = withHeaderField(
     tarMember({ name: "./usr/bin/negative-uid", content: "" }),
     108,
     [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
   );
-  // Valid safe-integer base-256 uid (3_000_000 = 0x2dc6c0).
   const safeUid = withHeaderField(
     tarMember({ name: "./usr/bin/safe-uid", content: "" }),
     108,
@@ -1322,8 +1373,6 @@ it("reads GNU base-256 uid magnitude and sign bits without dropping the first by
 });
 
 it("refuses a GNU base-256 size whose first byte carries nonzero magnitude bits", async () => {
-  // First byte 0x81 encodes 2^88 (> MAX_SAFE_INTEGER); dropping byte 0 would
-  // mis-read this as size 0 and accept the entry.
   const hugeSize = withHeaderField(
     tarMember({ name: "./control", content: "" }),
     124,
@@ -1342,7 +1391,6 @@ it("reports an XZ member above the LZMA2 dictionary allowance as an allowance, n
   const base = Buffer.from(compressXz(Buffer.from("small payload")));
   const blockStart = 12;
   const headerSize = (base[blockStart]! + 1) * 4;
-  // Property byte 32 declares a 256 MiB LZMA2 dictionary (above 128 MiB).
   base[blockStart + 4] = 32;
   base.writeUInt32LE(
     crc32(base.subarray(blockStart, blockStart + headerSize - 4)) >>> 0,
@@ -1368,7 +1416,7 @@ it("reports an XZ member above the LZMA2 dictionary allowance as an allowance, n
   );
 });
 
-it("resolves inherited global PAX size before member framing while preserving local overrides", async () => {
+it("resolves inherited, overridden and locally cleared PAX sizes before member framing", async () => {
   const globalPayload = Buffer.from("global-body!");
   const globalBlock = Buffer.alloc(512);
   globalBlock.set(globalPayload);
@@ -1377,12 +1425,9 @@ it("resolves inherited global PAX size before member framing while preserving lo
   localBlock.set(localPayload);
 
   const dataTar = Buffer.concat([
-    // Global PAX sets size = globalPayload.length for subsequent members.
     tarMember(globalPaxHeader(paxRecord("size", String(globalPayload.length)))),
-    // First member declares 0 in ustar header; must frame using global PAX size.
     tarMember({ name: "./usr/share/inherited" }),
     globalBlock,
-    // Second member overrides size locally via `x` header; must frame using local PAX size.
     tarMember({
       name: "./PaxHeaders/local",
       type: "x",
@@ -1390,7 +1435,14 @@ it("resolves inherited global PAX size before member framing while preserving lo
     }),
     tarMember({ name: "./usr/share/local-override" }),
     localBlock,
-    // Clear global PAX size so the third member uses its own ustar header size.
+    tarMember({
+      name: "./PaxHeaders/local-deletion",
+      type: "x",
+      content: paxRecord("size", ""),
+    }),
+    tarMember({ name: "./usr/share/local-deletion", content: "abcde" }),
+    tarMember({ name: "./usr/share/inherited-again" }),
+    globalBlock,
     tarMember(globalPaxHeader(paxRecord("size", ""))),
     tarMember({ name: "./usr/share/header-sized", content: "abc" }),
     Buffer.alloc(1024),
@@ -1400,6 +1452,8 @@ it("resolves inherited global PAX size before member framing while preserving lo
   expect(report.data_entries.map((entry) => [entry.path, entry.size])).toEqual([
     ["usr/share/inherited", globalPayload.length],
     ["usr/share/local-override", localPayload.length],
+    ["usr/share/local-deletion", 5],
+    ["usr/share/inherited-again", globalPayload.length],
     ["usr/share/header-sized", 3],
   ]);
 });
@@ -1476,9 +1530,6 @@ it.for([
 );
 
 it("does not skip following files when a directory or header-only tar entry declares a nonzero size", async () => {
-  // Directory header declaring 1024 bytes (octal 00000002000\0) with no body,
-  // followed immediately by a regular file and a symlink declaring 4096 bytes
-  // right before the end-of-archive blocks.
   const dirWithSize = withHeaderField(
     tarMember({ name: "./usr/", type: "5", mode: 0o755, content: "" }),
     124,

@@ -1,6 +1,5 @@
 import type { FileHandle } from "node:fs/promises";
 
-/** Compare descriptor bytes without taking ownership or validating pathname identity. */
 export const fileHandleMatchesBytes = async (
   handle: Pick<FileHandle, "stat" | "read">,
   expected: Buffer,

@@ -1,4 +1,3 @@
-// Keep the theme in sync with user choices after the initial paint.
 (() => {
   const root = document.documentElement;
   const storageKey = "rea-theme";
@@ -14,7 +13,6 @@
   }
 
   const applyTheme = () => {
-    // Dark unless the visitor picked light with the switch.
     const theme = choice ?? "dark";
     root.dataset.theme = theme;
     document.querySelector('meta[name="theme-color"]').content =
@@ -30,7 +28,6 @@
       (event.key === storageKey || event.key === null)
     ) {
       try {
-        // Another tab may have written a newer choice while this event waited.
         choice = parseChoice(storage.getItem(storageKey));
       } catch {
         return;
@@ -65,7 +62,6 @@
     const button = document.querySelector("[data-theme-toggle]");
     if (button === null) return;
     initializeToggle(button).catch((cause) => {
-      // Without its label and handler the switch would do nothing.
       button.hidden = true;
       console.error("Theme toggle initialization failed", cause);
     });

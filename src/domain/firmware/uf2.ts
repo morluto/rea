@@ -1,6 +1,10 @@
 import { hexWord as hex32 } from "../../kernel/hexWord.js";
 import { readUint32At } from "../binaryContainer.js";
-import { boundedList, describeBoundedList } from "../boundedList.js";
+import {
+  boundedList,
+  describeBoundedList,
+  type BoundedList,
+} from "../boundedList.js";
 import type { Uf2Metadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -77,6 +81,8 @@ interface BlockRun extends ArenaRun {
 interface NumberingGroup {
   readonly familyId: number | null;
   readonly declared: number;
+  /** Every block matches picotool's standalone RP2350-E10 workaround. */
+  onlyRp2350Workarounds: boolean;
   /** The first applicable address for each observed number, or null for a comment alone. */
   readonly first: Map<number, number | null>;
   /** How many observed numbers have at least one applicable address. */
@@ -89,8 +95,8 @@ interface NumberingGroup {
 /** What block numbering establishes about completeness. */
 interface NumberingFacts {
   readonly missing: number;
-  readonly absent: readonly string[];
-  readonly ambiguous: readonly string[];
+  readonly absent: BoundedList<string>;
+  readonly ambiguous: BoundedList<string>;
 }
 
 const magicFault = (block: Uint8Array): string | undefined =>
@@ -101,6 +107,25 @@ const magicFault = (block: Uint8Array): string | undefined =>
       ? "end magic number does not match"
       : undefined;
 
+/** picotool check_abs_block: one RP2350-E10 prefix deliberately declares 0/2. */
+const isRp2350Workaround = (block: Uint8Array): boolean => {
+  // The caller has already validated all three UF2 magic words and the extent.
+  const flags = readUint32At(block, 8, true);
+  if (
+    (flags & ~UF2_FLAG_EXTENSION_TAGS) !== UF2_FLAG_FAMILY_ID ||
+    readUint32At(block, 28, true) !== 0xe48b_ff57 ||
+    readUint32At(block, 16, true) !== 256 ||
+    readUint32At(block, 20, true) !== 0 ||
+    readUint32At(block, 24, true) !== 2 ||
+    ((flags & UF2_FLAG_EXTENSION_TAGS) !== 0 &&
+      readUint32At(block, UF2_DATA_OFFSET + 256, true) !== 0x9957_e304)
+  )
+    return false;
+  return block
+    .subarray(UF2_DATA_OFFSET, UF2_DATA_OFFSET + 256)
+    .every((byte) => byte === 0xef);
+};
+
 const familyText = (familyId: number | null): string => {
   if (familyId === null) return "no familyID";
   const name = uf2FamilyName(familyId);
@@ -109,9 +134,8 @@ const familyText = (familyId: number | null): string => {
     : `family ${hex32(familyId)} (${name})`;
 };
 
-/** At most NAMED_GROUPS descriptions, then a count of the rest. */
-const named = (items: readonly string[]): string =>
-  describeBoundedList(boundedList(items, NAMED_GROUPS), "; ");
+const groupText = (group: NumberingGroup): string =>
+  `${familyText(group.familyId)} with ${String(group.declared)} numbered blocks`;
 
 /** Recognize a file only by a complete first block with all three magic numbers. */
 export const hasUf2Block = (prefix: Uint8Array): boolean =>
@@ -129,12 +153,15 @@ const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
   let missing = 0;
   const absent: string[] = [];
   const ambiguous: string[] = [];
+  let absentOmitted = 0;
+  let ambiguousOmitted = 0;
   for (const group of groups) {
     const seen = group.first.size;
-    const name = `${familyText(group.familyId)} with ${String(group.declared)} numbered blocks`;
     if (seen < group.declared) {
       missing += group.declared - seen;
-      absent.push(`${name} has ${String(seen)} of them`);
+      if (absent.length < NAMED_GROUPS)
+        absent.push(`${groupText(group)} has ${String(seen)} of them`);
+      else absentOmitted += 1;
     }
     if (group.further.size === 0) continue;
     // Compare only numbers with an address. Comment values cannot distinguish copies.
@@ -145,12 +172,19 @@ const numberingFacts = (groups: Iterable<NumberingGroup>): NumberingFacts => {
       most = Math.max(most, further.size + 1);
       fewest = Math.min(fewest, further.size + 1);
     }
-    if (most !== fewest)
-      ambiguous.push(
-        `${name} has some numbers at ${String(fewest)} address(es) and others at ${String(most)}`,
-      );
+    if (most !== fewest) {
+      if (ambiguous.length < NAMED_GROUPS)
+        ambiguous.push(
+          `${groupText(group)} has some numbers at ${String(fewest)} address(es) and others at ${String(most)}`,
+        );
+      else ambiguousOmitted += 1;
+    }
   }
-  return { missing, absent, ambiguous };
+  return {
+    missing,
+    absent: boundedList(absent, NAMED_GROUPS, absentOmitted),
+    ambiguous: boundedList(ambiguous, NAMED_GROUPS, ambiguousOmitted),
+  };
 };
 
 class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
@@ -229,7 +263,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
         boundary: "capacity",
         message: `payloads form ${String(regions.length)} address-discontiguous regions, more than the ${String(UF2_MAX_REGIONS)} retained as entries`,
       });
-    const numbering = numberingFacts(this.#groups.values());
+    const numbering = numberingFacts(this.#ordinaryNumberingGroups());
     const limitations = this.#limitations(numbering);
     return ok({
       metadata: this.#metadata(regions, duplicateBytes, numbering),
@@ -237,6 +271,12 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       complete: limitations.unknown.length === 0,
       limitations: [...limitations.unknown, ...limitations.known],
     });
+  }
+
+  /** Keep raw declarations; the standalone workaround is not an ordinary sequence. */
+  *#ordinaryNumberingGroups(): IterableIterator<NumberingGroup> {
+    for (const group of this.#groups.values())
+      if (!group.onlyRp2350Workarounds) yield group;
   }
 
   #decodeBlock(block: Uint8Array): Result<void, RegionDecodeFailure> {
@@ -272,6 +312,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       readUint32At(block, 24, true),
       readUint32At(block, 20, true),
       address,
+      isRp2350Workaround(block),
     );
     // The file-container flag overrides not-main-flash: such blocks hold files.
     if (fileContainer) {
@@ -299,6 +340,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
     declared: number,
     blockNo: number,
     address: number | null,
+    rp2350Workaround: boolean,
   ): void {
     if (declared === 0 || blockNo >= declared) {
       this.#outOfRange += 1;
@@ -310,6 +352,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       group = {
         familyId,
         declared,
+        onlyRp2350Workarounds: true,
         first: new Map(),
         addressedNumbers: 0,
         further: new Map(),
@@ -317,6 +360,7 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       };
       this.#groups.set(key, group);
     }
+    group.onlyRp2350Workarounds &&= rp2350Workaround;
     const first = group.first.get(blockNo);
     if (first !== undefined) this.#repeated += 1;
     if (first === undefined || (first === null && address !== null)) {
@@ -378,6 +422,13 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
   } {
     const unknown: string[] = [];
     const known: string[] = [];
+    for (const group of this.#groups.values())
+      if (group.onlyRp2350Workarounds) {
+        known.push(
+          "RP2350-E10 workaround blocks deliberately declare block 0 of 2 but are complete on their own; raw blocks and their payload regions are retained.",
+        );
+        break;
+      }
     if (this.#blockLength > 0)
       unknown.push(
         `UF2 file ends with ${String(this.#blockLength)} bytes after its last complete 512-byte block; the file may be truncated.`,
@@ -388,11 +439,11 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       );
     if (numbering.missing > 0)
       unknown.push(
-        `UF2 numbering declares ${String(numbering.missing)} block(s) that are absent: ${named(numbering.absent)}.`,
+        `UF2 numbering declares ${String(numbering.missing)} block(s) that are absent: ${describeBoundedList(numbering.absent, "; ")}.`,
       );
-    if (numbering.ambiguous.length > 0)
+    if (numbering.ambiguous.items.length + numbering.ambiguous.omitted > 0)
       unknown.push(
-        `UF2 numbering cannot show that every copy of a block sequence is complete: ${named(numbering.ambiguous)}.`,
+        `UF2 numbering cannot show that every copy of a block sequence is complete: ${describeBoundedList(numbering.ambiguous, "; ")}.`,
       );
     if (this.#outOfRange > 0)
       unknown.push(
@@ -432,7 +483,8 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       family_name_registry: UF2_FAMILY_REGISTRY,
       numbering_group_count: this.#groups.size,
       missing_block_count: numbering.missing,
-      ambiguous_numbering_group_count: numbering.ambiguous.length,
+      ambiguous_numbering_group_count:
+        numbering.ambiguous.items.length + numbering.ambiguous.omitted,
       repeated_block_count: this.#repeated,
       out_of_order_block_count: this.#outOfOrder,
       block_number_out_of_range_count: this.#outOfRange,

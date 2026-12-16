@@ -192,7 +192,6 @@ const propertyValues = (
     property.name === name ? [property.value] : [],
   );
 
-/** Unknowns that carry this recorded value, without freezing their sentence. */
 const unknownsNaming = (unknowns: readonly string[], ...facts: string[]) =>
   unknowns.filter((message) => facts.every((fact) => message.includes(fact)));
 
@@ -664,7 +663,6 @@ it("refuses many small components before building any of them", () => {
 });
 
 it("never refuses early for a document inside the allowance", () => {
-  // The name and four Package URL copies land just under the allowance.
   const view = projectRust(
     rustMetadata([cratesIoPackage("n".repeat(208_000))], [], [], null),
   );
@@ -682,7 +680,6 @@ it("never refuses early for a document inside the allowance", () => {
 });
 
 it("refuses a dense Rust graph before expanding its edges", () => {
-  // Components fit the allowance, so only the edge check can refuse this.
   const count = 400;
   const indices = Array.from({ length: count }, (_, index) => index);
   const name = "n".repeat(200);

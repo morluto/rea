@@ -25,16 +25,7 @@ interface ElfFixtureSection {
   link?: number;
   entrySize?: number;
 }
-/** Names up to this length are found through an index of entry suffixes. */
 const INDEXED_SECTION_NAME_LENGTH = 256;
-/**
- * Find each sh_name: the first offset where `${name}\0` occurs, which may be a
- * suffix of an earlier name (".strtab" inside ".shstrtab"). Searching the
- * table per section is quadratic for an extended section count, and indexing
- * every suffix is quadratic for a long name. Index each entry's suffixes up to
- * a bounded length once, and search the table directly for the few longer
- * names; both give the same first occurrence.
- */
 const sectionNameOffsets = (names: Buffer): ((name: string) => number) => {
   const offsets = new Map<string, number>();
   let start = 0;
@@ -53,7 +44,6 @@ const sectionNameOffsets = (names: Buffer): ((name: string) => number) => {
       : offsets.get(key)!;
   };
 };
-/** Format boundary fixtures, including numeric records checked against nvcc 12.9 cuobjdump. */
 export const elfFixture = (
   machine: number,
   sections: ElfFixtureSection[],
@@ -120,7 +110,6 @@ export const cubinFixture = (
     extraSharedSections?: readonly { suffix: string; size: number }[];
     textRegisters?: number;
     globalRegisters?: number;
-    /** Explicit records. An empty list omits the global .nv.info section. */
     globalRegisterValues?: readonly number[];
     name?: string;
     globalRecords?: number;
@@ -260,11 +249,9 @@ export const cubinFixture = (
   }
   return result;
 };
-/** Wrap stored metadata in an AMDGPU ELF note. */
 export const amdDescriptorNoteFixture = (metadata: Buffer): Buffer =>
   elfNote("AMDGPU", 32, metadata);
 
-/** One producer-shaped AMDGPU MessagePack note, composable with later notes. */
 export const amdNoteFixture = (
   hidden = false,
   target: string | number | null = "amdgcn-amd-amdhsa--gfx900",
@@ -312,10 +299,6 @@ export const amdFixture = (
     },
   ]);
 };
-/**
- * MessagePack with `Map` keys kept as written: PAL `.registers` maps use
- * unsigned register-offset keys, which plain objects cannot express.
- */
 export const msgpackWithIntegerKeys = (value: unknown): Buffer => {
   const header = (fix: number, wide: number, count: number) => {
     if (count < 16) return Buffer.from([fix | count]);
@@ -341,7 +324,6 @@ export const msgpackWithIntegerKeys = (value: unknown): Buffer => {
     return msgpackWithIntegerKeys(new Map(Object.entries(value)));
   return Buffer.from(encode(value, { useBigInt64: true }));
 };
-/** Producer-shaped `amdpal.pipelines` metadata (LLVM AMDGPUUsage, AMDPAL). */
 export const amdPalMetadataFixture = (): Buffer =>
   msgpackWithIntegerKeys({
     "amdpal.version": [3, 0],
@@ -377,7 +359,6 @@ export const amdPalMetadataFixture = (): Buffer =>
             ".lds_size": 256,
           },
         },
-        // SPI_SHADER_PGM_RSRC1_PS and _VS register offsets with raw values.
         ".registers": new Map([
           [0x2c0a, 0x002c0041],
           [0x2c4a, 0x002c0083],
@@ -385,10 +366,6 @@ export const amdPalMetadataFixture = (): Buffer =>
       },
     ],
   });
-/**
- * A minimal AMDGPU ELF64 code object for gfx1030 (EF_AMDGPU_MACH 0x36) with
- * the given EI_OSABI and an optional NT_AMDGPU_METADATA note.
- */
 export const amdAbiFixture = (
   osAbi: number,
   metadata: Buffer | null,
@@ -420,8 +397,6 @@ export const cudaFixture = (
             : compression === "lz4"
               ? lz4LiteralBlock(bytes)
               : bytes,
-      // CUDA tags each supported profile with its own flag bit; 0x2000 alone is
-      // the LZ4 profile and 0x1000 alone stays an unsupported declaration.
       compressionFlag =
         compression === "zstd"
           ? 0x8000n
@@ -486,7 +461,6 @@ export const hipFixture = (
     ...entries.map(({ bytes }) => bytes),
   ]);
 };
-/** Representation recognition only; these bytes do not establish valid LLVM IR. */
 export const llvmBitcodeFixture = (wrapped = false): Buffer => {
   const raw = Buffer.from([0x42, 0x43, 0xc0, 0xde, 0, 0, 0, 0]);
   if (!wrapped) return raw;

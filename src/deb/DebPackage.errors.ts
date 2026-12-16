@@ -4,7 +4,6 @@ import type {
   DebPackage,
 } from "../domain/deb/debPackage.js";
 
-/** Distinguish corrupt ar/tar bytes from layouts this reader does not decode. */
 export class DebPackageFormatFailure extends ParseFailureError<
   "malformed" | "unsupported" | "truncated"
 > {
@@ -24,7 +23,6 @@ export class DebPackageFormatFailure extends ParseFailureError<
   }
 }
 
-/** Resource boundary exceeded while inventorying members or expanding a tar. */
 export class DebPackageCapacityFailure extends ParseFailureError<"limit"> {
   constructor(
     readonly resource: keyof typeof DEB_PACKAGE_LIMIT_MAXIMA,
@@ -46,10 +44,6 @@ export class DebPackageCapacityFailure extends ParseFailureError<"limit"> {
   }
 }
 
-/**
- * Fixed allowances the reader applies to report-amplifying structures. They
- * are not request budgets: no inspect_deb_package option raises them.
- */
 export const DEB_PACKAGE_FIXED_ALLOWANCES = {
   ar_member_name_bytes: "The ar member name allowance",
   tar_extension_headers: "The tar extension header allowance",
@@ -58,7 +52,6 @@ export const DEB_PACKAGE_FIXED_ALLOWANCES = {
   xz_dictionary_bytes: "The XZ LZMA2 dictionary allowance",
 } as const;
 
-/** A fixed reader allowance stopped inspection; the input is not shown to be invalid. */
 export class DebPackageAllowanceFailure extends ParseFailureError<"limit"> {
   constructor(
     readonly allowance: keyof typeof DEB_PACKAGE_FIXED_ALLOWANCES,

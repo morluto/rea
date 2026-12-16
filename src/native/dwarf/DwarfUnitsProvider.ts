@@ -24,7 +24,6 @@ import { err, ok } from "../../domain/result.js";
 import {
   binaryResourceCeiling,
   BinaryResourceFailure,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import { requireSelectedNativeImageFromReader } from "../../domain/apple/machoSliceSelection.js";
@@ -47,11 +46,6 @@ const NO_DEBUG_INFO =
 const NO_FILE_BACKED_DEBUG_INFO =
   "This file has no file-backed .debug_info section. That does not establish that a separate debug file is absent.";
 
-/** Portable parser over one bounded, identity-checked regular file. */
-/**
- * Satisfies the application's DwarfUnitsPort structurally; composition
- * checks the fit, so this provider does not import the application layer.
- */
 export class DwarfUnitsProvider {
   readonly identity = DWARF_UNITS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -64,8 +58,6 @@ export class DwarfUnitsProvider {
     input: InspectDwarfUnitsInput,
     options?: { readonly signal?: AbortSignal },
   ) {
-    // Kept outside the read so a later decoding failure still reports the
-    // file identity the read established.
     let snapshot:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
@@ -189,10 +181,6 @@ const buildReport = (
   };
 };
 
-/**
- * Why this file holds no file-backed .debug_info, or null when it declares
- * one. A declared section whose bytes went undecoded is unknown, never absent.
- */
 const debugInfoAbsence = (availability: DebugInfoAvailability): string | null =>
   availability.state === "no_contents"
     ? NO_FILE_BACKED_DEBUG_INFO
@@ -200,7 +188,6 @@ const debugInfoAbsence = (availability: DebugInfoAvailability): string | null =>
       ? NO_DEBUG_INFO
       : null;
 
-/** Examining a file without .debug_info is complete; an unreadable one is not. */
 const missingInfoCoverage = (
   availability: DebugInfoAvailability,
 ): DwarfUnitsReport["coverage"] =>
@@ -267,13 +254,12 @@ const dwarfUnitsFailure = (
         if (failure instanceof ZstandardFrameAllowanceError)
           return projectZstandardFrameAllowance(OPERATION, failure);
         if (failure instanceof DwarfSectionAllowanceFailure)
-          // Sections decompress in turn, so the need is known only so far.
           return parseLimitConstraint(OPERATION, "memory", failure, {
             retryable: false,
             limit: dwarfDecompressedLimit(failure.failure.limit.maximum),
           });
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure);
+        const structure = nativeStructureConstraint(OPERATION, failure);
+        if (structure !== undefined) return structure;
         if (
           failure instanceof BinaryResourceFailure &&
           failure.failure.limit.name === DWARF_RETAINED_SECTIONS_LIMIT

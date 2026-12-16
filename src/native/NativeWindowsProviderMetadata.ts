@@ -12,7 +12,6 @@ const WINDOWS_PROCESS_TARGET_APPLICABILITY: TargetApplicability = Object.freeze(
   },
 );
 
-/** Declare Windows-only read-only runtime sampling coverage without loading native controls. */
 export const nativeWindowsCapabilities = (
   platform: NodeJS.Platform,
 ): readonly CapabilityDescriptor[] => {

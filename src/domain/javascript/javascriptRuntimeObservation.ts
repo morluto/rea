@@ -1,12 +1,12 @@
 import { z } from "zod";
 
-import { browserEndpointSchema } from "../browserObservation.js";
+import { inspectorEndpointSchema } from "../browserObservation.js";
 import { prefixedDigestSchema } from "../digests.js";
 
 const observationTextSchema = z.string().min(1);
 
 const runtimeEndpoint = {
-  inspector_endpoint: browserEndpointSchema,
+  inspector_endpoint: inspectorEndpointSchema,
 };
 
 /** Input for listing targets exposed by an explicit Node/Electron Inspector endpoint. */

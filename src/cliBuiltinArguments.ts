@@ -1,6 +1,5 @@
 import { err, ok, type Result } from "./domain/result.js";
 
-/** Global output flags that take a value. */
 export const VALUED_OUTPUT_FLAGS: ReadonlySet<string> = new Set([
   "--format",
   "--filter-output",
@@ -19,11 +18,9 @@ export const OUTPUT_SWITCHES: ReadonlySet<string> = new Set([
   "--full-output",
   "--token-count",
   "--timings",
-  // Keeps an over-budget result out of the private retained-Evidence cache.
   "--no-retain",
 ]);
 
-/** Valueless global flags taken out of every position before command parsing. */
 export const CLI_BUILTIN_FLAGS: ReadonlySet<string> = new Set([
   "--full-output",
   "--llms",
@@ -32,7 +29,6 @@ export const CLI_BUILTIN_FLAGS: ReadonlySet<string> = new Set([
   "--help",
   "-h",
   "--update",
-  // The detached update check's own flag.
   "--incur-update-check",
   "--schema",
   "--json",
@@ -41,7 +37,6 @@ export const CLI_BUILTIN_FLAGS: ReadonlySet<string> = new Set([
   "--no-retain",
 ]);
 
-/** The timing global's spellings: `--timings`, `--no-timings`, `--timings=<text>`. */
 const cliTimingFlagValue = (token: string): boolean | undefined =>
   token === "--timings"
     ? true
@@ -51,37 +46,19 @@ const cliTimingFlagValue = (token: string): boolean | undefined =>
         ? token.slice("--timings=".length) === "true"
         : undefined;
 
-/**
- * One invocation's global arguments, read once from the caller's argv.
- * Consumers read these facts instead of scanning argv again.
- */
 export interface CliGlobalArguments {
-  /**
-   * The caller's arguments with valued output flags in spaced form and a root
-   * `--update` routed to `update`. The positions below index into this list.
-   */
   readonly arguments: readonly string[];
-  /** Tokens left for command resolution and command option parsing. */
   readonly command: readonly string[];
-  /** Argument position of each `command` token. */
   readonly commandIndices: readonly number[];
-  /** Valueless global flags and timing spellings taken out before command parsing. */
   readonly flags: ReadonlySet<string>;
-  /** Positions of explicit values consumed by valued output flags, including empty values. */
   readonly outputValues: readonly {
     readonly flag: string;
     readonly index: number;
   }[];
-  /** Positions of the timing spellings in `flags`. */
   readonly timingIndices: readonly number[];
-  /** The timing global's value; the last spelling wins. */
   readonly timings: boolean;
 }
 
-/**
- * Route the root update alias and split `--flag=value` output forms. Command
- * options accept both forms; the global split below reads the spaced one.
- */
 const normalizeCliArguments = (arguments_: readonly string[]): string[] => {
   const normalized: string[] = [];
   const updates = new Set<number>();
@@ -90,8 +67,6 @@ const normalizeCliArguments = (arguments_: readonly string[]): string[] => {
     const argument = arguments_[index]!;
     const outputValue = spacedOutputValue(argument, arguments_[index + 1]);
     if (outputValue !== undefined) {
-      // A spaced value is consumed before looking for more flags.
-      // Its contents belong to that option, even when they look like a flag.
       normalized.push(argument, outputValue);
       index += 1;
       continue;
@@ -110,20 +85,11 @@ const normalizeCliArguments = (arguments_: readonly string[]): string[] => {
       normalized.push(argument);
     }
   }
-  // Output option values were consumed above; flag-shaped data is never an alias.
-  // Help/check/command/unknown tokens keep their own parsing and precedence.
   return rootUpdate && updates.size > 0
     ? ["update", ...normalized.filter((_, index) => !updates.has(index))]
     : normalized;
 };
 
-/**
- * Read one invocation's global arguments. Builtin switches are taken from any
- * position, including after `--`; a valued output flag consumes the next
- * token as data even when it is empty. The timing global is then read from the remaining
- * tokens until `--`. The output argument reader reports malformed output
- * values from these same positions.
- */
 export const parseCliGlobalArguments = (
   arguments_: readonly string[],
 ): CliGlobalArguments => {
@@ -137,7 +103,6 @@ export const parseCliGlobalArguments = (
     const next = normalized[index + 1];
     if (
       (CLI_BUILTIN_FLAGS.has(argument) && argument !== "--timings") ||
-      // A following value belongs to a command-local `--version` option.
       (argument === "--version" && (next === undefined || next.startsWith("-")))
     ) {
       flags.add(argument);
@@ -151,8 +116,6 @@ export const parseCliGlobalArguments = (
     command.push(argument);
     commandIndices.push(index);
   }
-  // A timing-shaped output value is data; a command option's value is still
-  // read by this global pass before the command parser sees it.
   let globalsEnded = false;
   let timings = false;
   const remaining: string[] = [];
@@ -189,11 +152,6 @@ type McpAddArgumentError =
     }
   | { readonly kind: "unexpected_argument"; readonly token: string };
 
-/**
- * Own token consumption for the REA registration operation. Agent selection
- * remains observable even for invalid input so the launcher's scope refusal
- * and dispatch cannot interpret a command value as an agent selector.
- */
 export const readMcpAddArguments = (
   command: CliGlobalArguments["command"],
 ): {
@@ -213,8 +171,6 @@ export const readMcpAddArguments = (
     if (flag === "--agent" || flag === "--command" || flag === "-c") {
       const equals = token.indexOf("=");
       const value = equals < 0 ? command[++index] : token.slice(equals + 1);
-      // Spaced flags cannot satisfy another option's missing value. Equals
-      // values remain caller-selected data, including a leading dash.
       if (
         value === undefined ||
         value === "" ||
@@ -239,14 +195,6 @@ export const readMcpAddArguments = (
   };
 };
 
-/**
- * How `mcp add` answers a request instead of registering it. Single owner
- * for the discovery flags: the Amp-scope guard and the `mcp add` routing in
- * `cli.ts` both consume this classification, so a new discovery switch
- * cannot diverge between the guard and the routing. Precedence matches the
- * routing: bypass flags skip the `mcp add` special-casing entirely, and
- * version beats schema inside it.
- */
 export type McpAddDiscoveryHandling = "bypass" | "version" | "schema";
 
 export const classifyMcpAddDiscovery = (
@@ -267,7 +215,6 @@ export const classifyMcpAddDiscovery = (
   return undefined;
 };
 
-/** The lightweight launcher and full dispatcher share the same parsed scope fact. */
 export const isProjectScopedAmpRegistration = ({
   command,
   flags,
@@ -275,15 +222,12 @@ export const isProjectScopedAmpRegistration = ({
   if (command[0] !== "mcp" || command[1] !== "add") return false;
   if (classifyMcpAddDiscovery(flags) !== undefined) return false;
   const rest = command.slice(2);
-  const { agents, global } = readMcpAddArguments(rest);
-  return !global && (agents.length === 0 || agents.includes("amp"));
+  const { agents, global, validation } = readMcpAddArguments(rest);
+  return (
+    validation.ok && !global && (agents.length === 0 || agents.includes("amp"))
+  );
 };
 
-/**
- * The arguments production `mcp doctor` parses itself: the caller's, without
- * the `mcp doctor` words and the timing global the launcher measures. Returns
- * undefined for any other command.
- */
 const productionMcpDoctorArguments = (
   arguments_: readonly string[],
 ):
@@ -307,20 +251,8 @@ const productionMcpDoctorArguments = (
   };
 };
 
-/**
- * The command parser accepts only `--sensitive-value`. The schema key spelling
- * is still read as a declaration, so the value it names stays redacted from the
- * parser's refusal and from any other text that echoes the invocation.
- */
 const FLAGS = ["--sensitive-value", "--sensitiveValue"] as const;
 
-/**
- * Read declarations from the tokens left for command parsing. The command
- * parser rejects a malformed token before it reaches later declarations, so
- * this scan is independent of parse success. A token following a declaration
- * flag counts as declared even where the command parser would bind it to
- * another option.
- */
 export const declaredSensitiveValues = (
   command: CliGlobalArguments["command"],
 ): readonly string[] => {
@@ -340,7 +272,6 @@ export const declaredSensitiveValues = (
   values.delete("");
   return [...values];
 };
-/** Shell completion is a transport protocol; its words are not CLI invocations. */
 export const CLI_COMPLETION_SHELLS = [
   "bash",
   "zsh",
@@ -391,7 +322,6 @@ const readMcpHttpOption = (argument: string, next: string | undefined) => {
       };
 };
 
-/** Read the transport syntax once, retaining the first help or refusal while looking for the mode. */
 const readMcpHttpCommand = (
   arguments_: readonly string[],
 ): McpHttpCommand | undefined => {
@@ -425,8 +355,6 @@ const readMcpHttpCommand = (
     problem ??= invalidMcpHttpCommand(
       `Unknown mcp --http argument: ${argument}`,
     );
-    // A subcommand or an option delimiter ends mode selection. Global
-    // output values belong to the one-shot CLI even if they spell --http.
     if (!argument.startsWith("-") || argument === "--") break;
     if (!inline && spacedOutputValue(flag, next) !== undefined) index += 1;
   }
@@ -451,7 +379,6 @@ type CliEntrypoint =
       readonly timings: boolean;
     };
 
-/** Select the process entry before loading its runtime, including completion requests. */
 export const classifyCliEntrypoint = (
   arguments_: readonly string[],
   environment: Readonly<NodeJS.ProcessEnv>,

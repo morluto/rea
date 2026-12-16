@@ -87,30 +87,20 @@ import type { OverflowRecovery } from "./ToolResultDelivery.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
 import { overwriteExceptOpenTarget } from "../application/binary/openTargetOverwrite.js";
 
-/**
- * The session that admits and records derived Evidence, and the artifact
- * resource scope its comparisons of caller-named files read under.
- */
 export interface SessionDerivedToolOptions {
   readonly session: BinarySessionPort;
   readonly resources: ArtifactResourceScope;
-  /** Inventories a comparison's path sources; absent, they are refused. */
   readonly createArtifactPathInspection?:
     | (() => Promise<ArtifactPathInspectionDependencies>)
     | undefined;
 }
 
-/** The artifact resource scope application workflows read caller-named files under. */
 export interface ApplicationWorkflowToolOptions {
   readonly resources: ArtifactResourceScope;
   readonly environment?: Readonly<Record<string, string | undefined>>;
   readonly settings?: AnalysisSettingsReader;
 }
 
-/**
- * A committed residual unknown, with the receipt naming its revision and
- * mutation Evidence for a response too large to deliver.
- */
 const committedUnknown = (
   result: Result<ResidualUnknown, AnalysisError>,
 ): Result<DeclaredValue, AnalysisError> =>
@@ -140,10 +130,6 @@ const committedUnknown = (
       )
     : result;
 
-/**
- * An overflowing `list_unknowns` page: a smaller limit splits a page of more
- * than one row; one row that cannot fit needs the session export.
- */
 const unknownPageOverflow = (rows: number): OverflowRecovery => ({
   kind: "retained",
   next:
@@ -160,7 +146,6 @@ const unknownPageOverflow = (rows: number): OverflowRecovery => ({
         },
 });
 
-/** An overflowing `get_evidence_bundle` projection names its own smaller read. */
 const evidenceBundleOverflow = (projection: unknown): OverflowRecovery => ({
   kind: "retained",
   next: {
@@ -176,7 +161,6 @@ const evidenceBundleOverflow = (projection: unknown): OverflowRecovery => ({
   },
 });
 
-/** A requested view, or the summary view a `detail: "summary"` request selects. */
 const requestedView = (input: {
   readonly detail?: "complete" | "summary";
   readonly view?: AnalysisViewRequest | undefined;
@@ -187,7 +171,6 @@ const exportEnvironmentBundleContract = toolContract(
   "export_environment_bundle",
 );
 
-/** A completed workflow that leaves no residual unknown. */
 const settledResult = (
   result: Result<EvidenceWorkflowExecution, AnalysisError>,
 ): Result<InvestigationWorkflowExecution, AnalysisError> =>
@@ -210,7 +193,6 @@ export const bindSessionDerivedTools = ({
     derive: (input, evidenceForAnalysis, signal) =>
       compareProcessEvidence(input, evidenceForAnalysis, { signal }),
   },
-  // Investigation workflows validate their own raw request.
   find_changed_behavior: {
     admission: "application",
     session,
@@ -229,14 +211,11 @@ export const bindSessionDerivedTools = ({
     derive: (input, evidenceForAnalysis, signal) =>
       correlateStaticAndRuntimeEvidence(input, { evidenceForAnalysis }, signal),
   },
-  // Verification reads the session's immutable bundle as a whole.
   verify_reconstruction: {
     admission: "sdk",
     session,
     derive: (input) => verifyReconstructionEvidence(input, session),
   },
-  // Comparisons of caller-named files read them under the server's
-  // artifact resource scope before deriving.
   cluster_artifacts: {
     admission: "application",
     view: (input) =>
@@ -430,7 +409,6 @@ export const bindApplicationWorkflowTools = (
           signal,
         }),
     },
-    // The ledger refuses Evidence formats through the format owner.
     build_reconstruction_obligation_ledger: {
       admission: "application",
       workflow: async (input) => reconstructionObligationLedgerExecution(input),
@@ -456,13 +434,11 @@ export const bindApplicationWorkflowTools = (
           projectHarmonyApplicationEvidence(input, evidenceById, { signal }),
         ),
     },
-    // Plain results under the same admission as the workflows above.
     evaluate_reconstruction_coverage: {
       admission: "application",
       admitted: true,
       value: async (input) => evaluateReconstructionCoverage(input),
     },
-    // The export validates its own request so refusals name the field.
     export_environment_bundle: {
       admission: "application",
       admitted: true,
@@ -667,6 +643,8 @@ export const bindSessionRecordTools = ({
         overwriteExceptOpenTarget(input.overwrite, session.activeTarget()),
         resources,
         signal,
+        "export_evidence_bundle",
+        { operation: "export_evidence_bundle" },
       );
       return evidenceBundleExportResult(bundle, written);
     },

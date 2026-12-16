@@ -1,3 +1,4 @@
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import {
@@ -436,7 +437,7 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
   #resourceScopeLease: AnalysisCleanupLease | undefined;
   #tail: Promise<void> = Promise.resolve();
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   #pendingCleanup: PendingEvmCleanup | undefined;
 
   #artifactScopeLease(): AnalysisCleanupLease {
@@ -1091,8 +1092,8 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
 
   async close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#tail
-      .then(async () => {
+    return this.#closeAttempt.run(() =>
+      this.#tail.then(async () => {
         const [retirement, artifacts] = await Promise.allSettled([
           this.#retire(),
           this.#artifactScopeLease().release(),
@@ -1130,12 +1131,8 @@ export class EvmoleInterfaceProvider implements EvmInterfacePort {
           failure.bindCleanupDependencies(failures);
           throw failure;
         }
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+      }),
+    );
   }
 
   #closedError(): AnalysisCapabilityUnavailableError {

@@ -22,7 +22,6 @@ const MUTATING_OPERATIONS = new Set<string>([
   "unset_bookmark",
 ]);
 
-/** Source-owned capabilities without acquiring or probing a Hopper session. */
 export const hopperCapabilities = (
   deadline: RegexMatchingDeadline = DEFAULT_REGEX_MATCHING_DEADLINE,
   heapRequest: RegexWorkerHeapRequest = DEFAULT_REGEX_WORKER_HEAP_REQUEST,
@@ -32,7 +31,6 @@ export const hopperCapabilities = (
       Object.freeze({
         provider: HOPPER_PROVIDER_IDENTITY,
         operation,
-        // Hopper's GUI can change the document without a revision token.
         cachePolicy: "live" as const,
         ...(operation === "search_bytes"
           ? {

@@ -234,3 +234,19 @@ describe("RISC-V Tag_RISCV_arch", () => {
     expect(declaration.reason).toContain(reason);
   });
 });
+
+it("preserves vendor extension order and detects a late versioned duplicate", () => {
+  const names = Array.from(
+    { length: 4096 },
+    (_, i) => "xvendor" + String(i) + "a",
+  );
+  const arch = "rv64i_" + names.join("_");
+  expect(riscvIsaDeclaration(arch)).toMatchObject({
+    status: "declared",
+    extensions: names,
+  });
+  expect(riscvIsaDeclaration(arch + "_xvendor0a2p1")).toMatchObject({
+    status: "unavailable",
+    reason: "Tag_RISCV_arch declares extension xvendor0a twice",
+  });
+});

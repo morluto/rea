@@ -9,10 +9,8 @@ import {
   modelArtifactSchema,
   type ModelArtifact,
 } from "../../src/domain/model/modelArtifact.js";
-import {
-  modelArtifactSummaryViewResultSchema,
-  analysisViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { modelArtifactSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/modelArtifactSummarySchemas.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
@@ -34,7 +32,6 @@ import {
 } from "../fixtures/model/pytorch.js";
 import { cliTest, createSharedMcpSession } from "../support/cli/cliFixture.js";
 
-/** A malformed model header is a target refusal on both adapters. */
 const MALFORMED_MODEL = {
   code: "unsupported_target",
   category: "unsupported_target",
@@ -44,8 +41,6 @@ const MALFORMED_MODEL = {
   },
 } as const;
 
-// Model queries are target-free; share immutable registration and schema setup.
-// Portable export keeps its separate post-CLI connection below.
 const modelMcp = createSharedMcpSession(async (registerCleanup) => {
   const { call } = await connectLocalToolsMcp({}, registerCleanup);
   return call;
@@ -116,7 +111,6 @@ cliTest(
       code: "unsupported_target",
       details: {
         operation: "inspect_model_artifact",
-        // Bytes of another format are unrecognized, not a damaged model.
         failure_kind: "unrecognized",
         reason: "File does not contain a GGUF or safetensors header",
       },
@@ -185,8 +179,6 @@ cliTest(
     for (const blockBytes of [36, 40]) {
       const path = join(root, `blocks-${String(blockBytes)}.gguf`);
       const base = ggufFixture();
-      // Released layouts share GGUF v3/type 9/quantization version 2.
-      // Trailing alignment space is not a storage-layout declaration.
       const fixture = ggufFixture({
         metadata: [
           { key: "general.quantization_version", type: 4, value: base.u32(2) },
@@ -386,8 +378,6 @@ cliTest(
     for (const layout of ["legacy", "modern"] as const) {
       const path = join(root, `${layout}.gguf`);
       const base = ggufFixture();
-      // Authored bodies follow released source sizes; historical producers are
-      // not executed. Both files carry the same version and global file type.
       const declarations = [
         { name: "control", type: 0, shape: [4n], bytes: 16, label: "F32" },
         {
@@ -572,9 +562,6 @@ cliTest(
     const offsetFailure = parseMcpToolError(
       await call("inspect_model_artifact", { path }),
     );
-    // The raw extent is outside this empty file, and that check runs before
-    // the offset is converted to a host number.
-    // The bytes, not the arguments, are at fault, so this is a target refusal.
     expect(offsetFailure.error).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",

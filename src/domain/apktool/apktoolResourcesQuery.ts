@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { nameFilter } from "../analysisView/analysisViewPageFields.js";
 
-/** One page of the decoded string rows, across the decoded tables. */
 export const apktoolStringsViewRequestSchema = z.strictObject({
   kind: z.literal("android-resources"),
   facet: z.literal("strings"),
@@ -19,7 +18,6 @@ export const apktoolStringsViewRequestSchema = z.strictObject({
   name_prefixes: nameFilter("String resource name prefixes, matched exactly"),
 });
 
-/** Exact decoded AndroidManifest.xml text; positions count UTF-16 code units. */
 export const apktoolManifestViewRequestSchema = z.strictObject({
   kind: z.literal("android-resources"),
   facet: z.literal("manifest"),

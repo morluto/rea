@@ -520,7 +520,6 @@ describe("members accepted only as recorded", () => {
       created(post, { title: "New", status: "draft" }, others),
     );
     expect(pinned.body.fixed).toEqual([{ member: "status", sent: "draft" }]);
-    // A value each entity holds its own of names it, not a state.
     const slugged = explainCreate(
       created(
         { id: 9, slug: "new-post", published_at: null },

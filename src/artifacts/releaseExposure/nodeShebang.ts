@@ -2,8 +2,8 @@ import { basename } from "node:path";
 
 /**
  * Whether a script prefix begins with a shebang invoking `node` / `nodejs`.
- * When `env -S` expands a `${NAME}` inside the resolved program name, the
- * interpreter is unresolved so it returns `undefined` rather than `false`.
+ * Returns `undefined` when an `env -S` expansion leaves the interpreter
+ * unresolved.
  */
 export const nodeShebang = (prefix: Buffer): boolean | undefined => {
   if (prefix.toString("latin1", 0, 2) !== "#!") return false;
@@ -14,7 +14,7 @@ export const nodeShebang = (prefix: Buffer): boolean | undefined => {
     basename(interpreter) === "env"
       ? envProgram(operands)
       : { text: interpreter, expands: false };
-  if (program === undefined) return false;
+  if (!program) return program;
   const name = basename(program.text);
   if (/^node(?:js)?$/u.test(name)) return true;
   return program.expands && name.includes("${") ? undefined : false;
@@ -43,11 +43,11 @@ const ENV_OPTION_WITH_ARGUMENT = new Set([
  * rest of the line as one string and splits it as `env` does, so quoted
  * spaces stay inside their field.
  */
-const envProgram = (operands: string): EnvField | undefined => {
+const envProgram = (operands: string): EnvField | false | undefined => {
   const fields: EnvField[] = [];
   let rest = operands;
   const next = (): EnvField | undefined => {
-    if (fields.length > 0) return fields.shift();
+    if (fields.length > 0) return fields.pop();
     const [, field, after = ""] = /^[ \t]*([^ \t]+)(.*)$/su.exec(rest) ?? [];
     rest = after;
     return field === undefined ? undefined : { text: field, expands: false };
@@ -72,19 +72,24 @@ const envProgram = (operands: string): EnvField | undefined => {
       if ((shortArgument?.[1] ?? "") === "") next();
       continue;
     }
-    const attached =
-      /^-[0iv]*S(.*)$/su.exec(field)?.[1] ??
-      (field.startsWith("--split-string=")
-        ? field.slice("--split-string=".length)
-        : undefined);
-    if (attached !== undefined) {
-      // The kernel passes the whole line as one operand, so an `-S` read from
-      // the line itself owns everything after it, separators included.
-      const fromLine = fields.length === 0;
-      const words = splitEnvString(fromLine ? attached + rest : attached);
-      if (words === undefined) return undefined;
-      if (fromLine) rest = "";
-      fields.unshift(...words);
+    const nested = fields.length > 0;
+    const shortSplit = /^-[0iv]*S(.*)$/su.exec(field)?.[1];
+    const attached = shortSplit ?? /^--split-string=(.*)$/su.exec(field)?.[1];
+    // A nested bare split option consumes one already-tokenized operand.
+    // An explicit --split-string= owns its empty value.
+    const separate =
+      nested && (shortSplit === "" || field === "--split-string");
+    if (attached !== undefined || separate) {
+      const operand = separate
+        ? next()
+        : { text: (attached ?? "") + rest, expands: entry.expands };
+      if (operand === undefined) return false;
+      // An expansion in an outer split can change the fields of this split.
+      if (operand.expands) return undefined;
+      const words = splitEnvString(operand.text);
+      if (words === undefined) return false;
+      if (!nested) rest = "";
+      for (const word of words.reverse()) fields.push(word);
       continue;
     }
     if (field.startsWith("-")) continue;
@@ -94,7 +99,7 @@ const envProgram = (operands: string): EnvField | undefined => {
     }
     return entry;
   }
-  return undefined;
+  return false;
 };
 
 /** Escapes `env -S` accepts outside single quotes, as GNU coreutils reads them. */

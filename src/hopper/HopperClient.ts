@@ -21,6 +21,7 @@ import { analysisClientFailureContext } from "../providers/AnalysisClientFailure
 import {
   AnalysisCapabilityUnavailableError,
   OwnerCancellation,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   hopperReplySchemas,
@@ -71,11 +72,9 @@ import {
 import { redactExplicitOutput } from "../domain/explicitSensitiveValues.js";
 import { ProviderRunLineage } from "../process/ProviderRunLineage.js";
 import {
-  AbortedWait,
-  waitForAbortable,
-  waitForRetainedResult,
-} from "../process/AbortablePromise.js";
-import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
+  BridgeStartupCoordinator,
+  type StartupCloseHandoff,
+} from "../providers/BridgeStartupCoordinator.js";
 import {
   type ProviderProcessDiagnostic,
   ProviderProcessSupervisor,
@@ -164,7 +163,6 @@ interface HopperSessionLimits {
 }
 
 type HopperStartupResult = Result<HopperServerInfo, AnalysisError>;
-type HopperStartupAttempt = SharedStartupAttempt<HopperStartupResult>;
 type HopperStartupOutcome =
   | { readonly kind: "interrupted" }
   | {
@@ -223,7 +221,31 @@ export class HopperClient<
   #operationFailure: OperationFailureRecord | undefined;
   #startupFailureResult: AnalysisError | undefined;
   #runId: string | undefined;
-  #startupAttempt: HopperStartupAttempt | undefined;
+  readonly #startup = new BridgeStartupCoordinator<
+    HopperServerInfo,
+    AnalysisError,
+    Result<null, AnalysisError>
+  >({
+    runStartup: (signal) => this.#start(signal),
+    cancelWait: (signal, aborted) =>
+      aborted === undefined
+        ? hopperCancelledBySignal(signal)
+        : new HopperCancelledError(aborted.carried),
+    blocksRestart: (failure) => failure.cleanupIncomplete,
+    retainBlockedAttempt: false,
+    onStartupFailure: (failure) => {
+      this.#rememberStartupFailure(failure);
+    },
+    onStartupRejection: (cause) => {
+      this.#logger.debug(
+        { error: errorMessage(cause) },
+        "Hopper startup promise rejected during bookkeeping",
+      );
+    },
+    activeClose: () => this.#closePromise,
+    afterClose: (closed) =>
+      closed.ok ? { kind: "retry" } : { kind: "return", result: closed },
+  });
   #closePromise: Promise<Result<null, AnalysisError>> | undefined;
   /**
    * Confirm the failures a close of this client reported, one release per
@@ -372,8 +394,8 @@ export class HopperClient<
     if (
       this.#closing ||
       this.#closePromise !== undefined ||
-      (!this.#startupSucceeded() &&
-        this.#startupAttempt !== undefined &&
+      (!this.#startup.startupSucceeded &&
+        this.#startup.hasStartupAttempt &&
         this.#operationFailure === undefined)
     ) {
       return {
@@ -435,16 +457,10 @@ export class HopperClient<
     };
   }
 
-  /** Read completion from the current attempt; no independent readiness flag. */
-  #startupSucceeded(): boolean {
-    const startup = this.#startupAttempt?.settlement;
-    return startup?.status === "completed" && startup.value.ok;
-  }
-
   /** True only after the authenticated health handshake has completed. */
   isReady(): boolean {
     return (
-      this.#startupSucceeded() &&
+      this.#startup.startupSucceeded &&
       this.#socket !== undefined &&
       !this.#socket.destroyed &&
       !this.#closing &&
@@ -454,62 +470,7 @@ export class HopperClient<
 
   /** Launch the bridge once while each caller retains its own cancellation. */
   start(signal?: AbortSignal): Promise<HopperStartupResult> {
-    if (isAborted(signal))
-      return Promise.resolve(err(hopperCancelledBySignal(signal)));
-    if (this.#closePromise !== undefined)
-      return waitForAbortable(this.#closePromise, signal).then((closed) =>
-        closed instanceof AbortedWait
-          ? err(hopperCancelledBySignal(signal))
-          : closed.ok
-            ? this.start(signal)
-            : closed,
-      );
-    const current = this.#startupAttempt;
-    if (current !== undefined)
-      return current.signal.aborted
-        ? this.#retryAfterAbortedStartup(current, signal)
-        : this.#waitForStartup(current, signal);
-    const attempt = new SharedStartupAttempt((signal) => this.#start(signal));
-    this.#startupAttempt = attempt;
-    void attempt.promise.then(
-      (result) => {
-        if (!result.ok) {
-          this.#rememberStartupFailure(result.error);
-          if (this.#startupAttempt === attempt)
-            this.#startupAttempt = undefined;
-        }
-      },
-      (cause: unknown) => {
-        this.#logger.debug(
-          { error: errorMessage(cause) },
-          "Hopper startup promise rejected during bookkeeping",
-        );
-        if (this.#startupAttempt === attempt) this.#startupAttempt = undefined;
-      },
-    );
-    return this.#waitForStartup(attempt, signal);
-  }
-
-  async #waitForStartup(
-    attempt: HopperStartupAttempt,
-    signal?: AbortSignal,
-  ): Promise<HopperStartupResult> {
-    const waited = await attempt.wait(signal);
-    if (waited.status === "completed") return waited.value;
-    if (waited.status === "stopped" && !waited.value.ok) return waited.value;
-    return err(hopperCancelledBySignal(signal));
-  }
-
-  /** Cleanup belongs to the abandoned attempt, never to a prospective retry. */
-  async #retryAfterAbortedStartup(
-    attempt: HopperStartupAttempt,
-    signal?: AbortSignal,
-  ): Promise<HopperStartupResult> {
-    const waited = await waitForRetainedResult(attempt.promise, signal);
-    if (waited instanceof AbortedWait)
-      return err(new HopperCancelledError(waited.carried));
-    if (waited.ok || waited.error.cleanupIncomplete) return waited;
-    return this.start(signal);
+    return this.#startup.start(signal);
   }
 
   async #start(
@@ -853,8 +814,7 @@ export class HopperClient<
   close(
     options: HopperClientCloseOptions = {},
   ): Promise<Result<null, AnalysisError>> {
-    const starting = this.#startupAttempt;
-    starting?.close();
+    const starting = this.#startup.abortForClose();
     this.#closePromise ??= Promise.resolve().then(() =>
       this.#close(starting, options),
     );
@@ -862,13 +822,13 @@ export class HopperClient<
   }
 
   async #close(
-    starting: HopperStartupAttempt | undefined,
+    starting: StartupCloseHandoff,
     options: HopperClientCloseOptions,
   ): Promise<Result<null, AnalysisError>> {
     try {
       // best-effort cleanup: a rejected startup must not mask close/cleanup;
       // #cleanup reports the authoritative close result.
-      await starting?.promise.catch(() => undefined);
+      await starting.settle();
       await confirmExternalApplicationExit(this.#resources, this.#socket, () =>
         this.#releaseTransport(),
       );
@@ -877,7 +837,7 @@ export class HopperClient<
       if (closed.ok) this.#startupFailureResult = undefined;
       return closed;
     } finally {
-      if (this.#startupAttempt === starting) this.#startupAttempt = undefined;
+      starting.release();
       this.#closePromise = undefined;
     }
   }
@@ -921,13 +881,11 @@ export class HopperClient<
       );
       while (!connected.ok) {
         const cause = connected.error.cause;
-        if (
-          !(
-            cause instanceof Error &&
-            "code" in cause &&
-            (cause.code === "ENOENT" || cause.code === "ECONNREFUSED")
-          )
-        )
+        if (!(
+          cause instanceof Error &&
+          "code" in cause &&
+          (cause.code === "ENOENT" || cause.code === "ECONNREFUSED")
+        ))
           return;
         if ((await waitForAbortableDelay(50, controller.signal)) === "aborted")
           return;
@@ -1597,5 +1555,3 @@ const mergeFailedRequests = (
     (left, right) => left.requestId - right.requestId,
   );
 };
-
-const isAborted = (signal?: AbortSignal): boolean => signal?.aborted === true;

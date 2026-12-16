@@ -27,7 +27,6 @@ it.each(["compact"] as const)(
       parent.normalized_result,
     );
     expect(full.summary).toMatchObject({ split: 1, unknown: 2 });
-    // Static source-to-bundle mappings are inferences; no view may strengthen them.
     expect(parent.confidence).toBe("inferred");
     const fileParent = await call("compare_source_to_bundle", {
       ...inputs,
@@ -346,7 +345,6 @@ const assertCandidateBoundaryPages = async (
   });
 };
 
-/** Each refused reference names its own field or file fact. */
 const expectReferenceRefusals = async ({
   client,
   inputs,
@@ -370,8 +368,6 @@ const expectReferenceRefusals = async ({
       reference: { kind: "file", path },
     }),
   ).toMatchObject({
-    // A well-formed graph whose entries disagree with its root commitment is
-    // an integrity failure of the selected file, not a request error.
     code: "evidence_integrity_mismatch",
     category: "integrity_mismatch",
     retry_class: "never",

@@ -550,3 +550,14 @@ it("parses recorded DNS, mDNS and LLMNR trees with protocol-specific class seman
     expect(incomplete.incomplete_reasons?.length).toBeGreaterThan(0);
   }
 });
+
+it("retains large repeated address fields when raw DNS bytes are unavailable", () => {
+  const addresses = Array<string>(150_000).fill("192.0.2.1");
+  addresses[0] = "192.0.2.2";
+  addresses[addresses.length - 1] = "192.0.2.3";
+  const result = parseDnsMessageRaw(undefined, { "dns.a": addresses });
+  expect(result.incomplete).toBe(true);
+  expect(result.unattributed).toHaveLength(addresses.length);
+  expect(result.unattributed[0]).toBe("192.0.2.2");
+  expect(result.unattributed.at(-1)).toBe("192.0.2.3");
+});

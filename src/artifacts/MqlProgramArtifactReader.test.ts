@@ -98,8 +98,6 @@ it("refuses a truncated header with the format and extent", async () => {
 });
 
 it("charges every resource record that shares one payload against expanded_bytes", async () => {
-  // Three records name the first 16-byte payload; with the 17-byte body the
-  // entries declare 65 readable bytes although the file stores fewer.
   const bytes = mqlProgram({
     resources: ["a", "b", "c"].map((name) => ({
       name,

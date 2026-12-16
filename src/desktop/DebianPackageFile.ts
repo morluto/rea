@@ -37,7 +37,6 @@ type PackageFileFacts = Pick<
   "package_file" | "package_file_reason"
 >;
 
-/** The installed packages that provide the file's dependencies the host has no package of, as dpkg-query lists them, or why they are unknown. */
 const dependencyProviders = async (
   fields: PackageFileFields,
   runQuery: QueryRunner,
@@ -72,12 +71,6 @@ const dependencyProviders = async (
     : { dependency_providers: providers };
 };
 
-/**
- * The file's SHA-256, size and identity, streamed through one admitted
- * descriptor that must hold still while it is read, or why it could not be
- * read. A close that fails is thrown with the handle's cleanup owner, which
- * fails the capture, even when the capture was also cancelled.
- */
 const hashPackageFile = async (
   path: string,
   signal: AbortSignal | undefined,
@@ -109,12 +102,6 @@ const hashPackageFile = async (
   }
 };
 
-/**
- * The `.deb` file the caller says installed the application: its control
- * fields from `dpkg-deb --field`, then its SHA-256 and size, recorded only
- * when it holds the installed package's name, version and architecture;
- * otherwise why not. The file itself is never copied.
- */
 export const inspectPackageFile = async (
   path: string,
   installed: DesktopPackage,
@@ -138,7 +125,6 @@ export const inspectPackageFile = async (
       `${path} could not be checked, so it was not read as a file`,
     );
   if (!regularFile) return refused(`${path} is not a regular file`);
-  // dpkg-deb and the hash read the file apart; its identity must hold across both.
   const before = await stat(path).catch(() => undefined);
   if (before === undefined) return refused(`${path} could not be read`);
   const outcome = await queryUtf8Text(

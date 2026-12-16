@@ -13,7 +13,6 @@ const offsetSchema = z
   .max(Number.MAX_SAFE_INTEGER);
 const entropySchema = z.number().min(0).max(8);
 
-/** `block_size` bounds; every admitted value is a power of two. */
 export const BYTE_ENTROPY_BLOCK_SIZE = {
   minimum: 256,
   maximum: 65536,
@@ -21,22 +20,14 @@ export const BYTE_ENTROPY_BLOCK_SIZE = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
-/** Blocks one inspection retains in its Evidence. */
 export const MAX_BYTE_ENTROPY_BLOCKS = 32_768;
 
-/** The smallest admitted power-of-two block size that keeps `length` within the block cap. */
 const smallestAdmittingBlockSize = (length: number): number => {
   let size: number = BYTE_ENTROPY_BLOCK_SIZE.minimum;
   while (Math.ceil(length / size) > MAX_BYTE_ENTROPY_BLOCKS) size *= 2;
   return size;
 };
 
-/**
- * The control a too-large window should change: `block_size` while a larger
- * block admits the window, else `length`, whose largest admitted value at the
- * selected `block_size` is that many blocks. Omitting `length` selects
- * `omittedLength`.
- */
 export const byteEntropyWindowLimit = (
   blockSize: number,
   length: number,
@@ -62,7 +53,6 @@ export const byteEntropyWindowLimit = (
         length,
       );
 
-/** Select blocks relative to an explicit byte window; identity remains file-wide. */
 export const inspectByteEntropyInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to the file",
@@ -110,10 +100,6 @@ export const byteEntropySchema = z.strictObject({
 });
 export type ByteEntropy = z.infer<typeof byteEntropySchema>;
 
-/**
- * Shannon entropy in bits per byte, rounded once at the reporting boundary.
- * When counting a selected block, also add its bins to the whole-file census.
- */
 export const entropyFromCounts = (
   counts: ArrayLike<number>,
   length: number,
@@ -132,26 +118,8 @@ export const entropyFromCounts = (
   return Math.round(entropy * 10000) / 10000;
 };
 
-/**
- * Counter for a whole-file byte census.
- *
- * A file may be larger than 4 GiB and one byte value may occur at least 2^32 times,
- * so the bin has to hold counts a `Uint32Array` would wrap. Indexed reads into a
- * `Float64Array` measure the same as into an integer bin, so exactness is free here.
- */
 export const wholeFileByteCounts = (): Float64Array => new Float64Array(256);
 
-/**
- * Add a run of bytes to a census.
- *
- * The counter is a `Float64Array` because one value can occur more than 2^32 times in a
- * whole-file census, and an integer bin would wrap. Indexed reads into a float counter measure the
- * same as into an integer one, so the exactness costs nothing; the gain over `for...of` comes from
- * the indexed reads, not from the bin.
- *
- * Both the per-block entropy and the service's whole-file census call this, so the loop exists
- * once and a caller cannot pick a narrower counter without the signature rejecting it.
- */
 export const countByteValues = (
   bytes: Uint8Array,
   counts: Float64Array,
@@ -163,7 +131,6 @@ export const countByteValues = (
   }
 };
 
-/** Reuse one block histogram and accumulate its counts into the file census. */
 export const createBlockEntropyCalculator = (fileCounts: Float64Array) => {
   const counts = wholeFileByteCounts();
   return (bytes: Uint8Array): number => {
@@ -173,14 +140,12 @@ export const createBlockEntropyCalculator = (fileCounts: Float64Array) => {
   };
 };
 
-/** Entropy of one standalone sample, without a whole-file census. */
 export const computeBlockEntropy = (bytes: Uint8Array): number => {
   const counts = wholeFileByteCounts();
   countByteValues(bytes, counts);
   return entropyFromCounts(counts, bytes.length);
 };
 
-/** Merge only adjacent classified blocks, using the reported rounded entropy. */
 export const mergeEntropyRuns = (
   blocks: readonly ByteEntropy["blocks"][number][],
   thresholds: ByteEntropy["thresholds"],

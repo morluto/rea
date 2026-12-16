@@ -4,7 +4,6 @@ import { bundleResourceBoundResultSchema } from "./bundleResourceRoot.js";
 
 import { jsonObjectSchema } from "../jsonValue.js";
 import { AnalysisOutputError } from "../analysisErrorCore.js";
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
   artifactInventoryCoverageSchema,
   type ArtifactInventoryCoverage,
@@ -23,7 +22,6 @@ const RESOURCE_KEY_FIELDS = new Set([
   "NSResourceName",
 ]);
 
-/** Recognized direct scalar resource fields; nested dictionaries are not inferred. */
 export const appleResourceKeyFields = (
   attributes: Readonly<Record<string, unknown>>,
 ): [string, string][] =>
@@ -34,30 +32,9 @@ export const appleResourceKeyFields = (
       entry[1].length > 0,
   );
 
-/** Retained assetutil JSON when producer_limits.output_bytes is omitted. */
 export const DEFAULT_ASSETUTIL_OUTPUT_BYTES = 64 * 1024 * 1024;
-/**
- * The largest accepted producer_limits.output_bytes. assetutil JSON is
- * decoded in REA's own process and every catalog's records are retained, so
- * this bounds that decode; raising it needs a streaming decoder.
- */
 export const MAX_ASSETUTIL_OUTPUT_BYTES = 128 * 1024 * 1024;
 
-/** The assetutil output control, as the per-call parameter that raises it. */
-export const assetUtilOutputLimit = (
-  effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter: "producer_limits.output_bytes",
-  effective_value: effectiveValue,
-  unit: "bytes",
-  minimum: 1,
-  maximum: MAX_ASSETUTIL_OUTPUT_BYTES,
-  default_value: DEFAULT_ASSETUTIL_OUTPUT_BYTES,
-  applies_at: "next_call",
-});
-
-/** Caller-controlled page bounds and producer budget for compiled Apple asset metadata. */
 export const appleAssetCatalogInputSchema = z.strictObject({
   offset: z.int().min(0).default(0),
   limit: z.int().min(1).max(10_000).default(1_000),
@@ -114,7 +91,6 @@ const analysisCoverageSchema = z.strictObject({
 });
 export type AppleAssetAnalysisCoverage = z.infer<typeof analysisCoverageSchema>;
 
-/** Normalized result returned by asset catalog inspection. */
 export const appleAssetCatalogResultSchema = bundleResourceBoundResultSchema(
   z.string().regex(/^[a-f0-9]{64}$/u),
   {
@@ -144,7 +120,6 @@ type AssetRenditionMatch = z.infer<
   typeof resourceKeyMatchSchema.shape.renditions.element
 >;
 
-/** Parse assetutil JSON records without discarding format-specific metadata. */
 export const parseAppleAssetCatalogRecords = (
   value: unknown,
 ): readonly Readonly<z.output<typeof jsonObjectSchema>>[] => {
@@ -168,7 +143,6 @@ export const parseAppleAssetCatalogRecords = (
 const readRenditionName = (metadata: Readonly<Record<string, unknown>>) =>
   typeof metadata.RenditionName === "string" ? metadata.RenditionName : null;
 
-/** Project catalog records and apply stable global pagination. */
 export const projectAppleAssetCatalogPage = (input: {
   readonly inventoryCoverage?: ArtifactInventoryCoverage;
   readonly catalogCoverage?: AppleAssetAnalysisCoverage;
@@ -221,7 +195,6 @@ export const projectAppleAssetCatalogPage = (input: {
     }
     totalRecords += catalog.records.length;
 
-    // Joins still examine off-page renditions, but only retain requested keys.
     if (matchesByKey.size === 0) continue;
     for (const [index, metadata] of catalog.records.entries()) {
       if (typeof metadata.Name !== "string") continue;

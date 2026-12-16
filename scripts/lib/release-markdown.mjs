@@ -35,7 +35,14 @@ function inlineFacts(tokens) {
       else if (token.type === "image")
         wording.push({
           kind: "image",
-          content: JSON.stringify([token.attrGet("src"), token.content]),
+          content: JSON.stringify([
+            token.attrGet("src"),
+            parser.renderer.renderInlineAsText(
+              token.children ?? [],
+              parser.options,
+              {},
+            ),
+          ]),
         });
       else if (text) wording.push(text);
     }

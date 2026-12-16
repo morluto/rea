@@ -102,7 +102,6 @@ it.each([
 );
 
 it("uses the first base in the tree when the parser prepares each script", () => {
-  // Table foster parenting puts the later base before the table in the DOM.
   const html =
     '<table><tr><td><base href="a/"><script src="one.js"></script></td></tr>' +
     '<base href="b/"></table><script src="two.js"></script>';
@@ -154,11 +153,9 @@ it.each([
   ['<script language="javascript">run();</script>', ["classic"]],
   ['<script language="">run();</script>', ["classic"]],
   ['<script type="MODULE">import "./x.js";</script>', ["module"]],
-  // Only the JavaScript MIME check strips whitespace; `module` must match.
   ['<script type=" module ">import "./x.js";</script>', []],
   ['<script language=" javascript ">run();</script>', []],
   ["<script nomodule>run();</script>", ["classic"]],
-  // A src attribute, even an empty one, means the browser ignores the body.
   ['<script src="actual.js">run();</script>', []],
   ['<script src="">run();</script>', []],
   ["<script>  \n\t </script>", []],

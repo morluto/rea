@@ -18,9 +18,6 @@ import { ESP8266_REFUSAL } from "../../../src/domain/firmware/espImage.js";
 import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 
-// The compiled stdio fixture checks advertised schemas against their dialect and
-// validates actual tool responses, avoiding a second source server module graph.
-// Full-profile retained-view schema work needs the compiled MCP boundary budget.
 it.each(["compact"] as const)(
   "exposes ESP image facts and segment extraction through MCP (%s)",
   async (profile) => {
@@ -93,7 +90,6 @@ it.each(["compact"] as const)(
       expect(JSON.stringify(parseMcpToolError(refused))).toContain(
         ESP8266_REFUSAL,
       );
-      // Naming the chip reads the same bytes.
       const named = await call("open_binary", {
         path,
         format: "esp8266-image",
