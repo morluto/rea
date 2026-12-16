@@ -545,8 +545,8 @@ export const classifyArtifactContent = (
       );
     if (asarHeader.state === "matched")
       role = { kind: "container", format: "asar" };
-    else role = artifactRoleForFormat(path, contentFormat);
-  } else role = artifactRoleForFormat(path, contentFormat);
+    else role = artifactRoleForFormat(path, contentFormat, byPath);
+  } else role = artifactRoleForFormat(path, contentFormat, byPath);
   return {
     ...role,
     contentFormat,
@@ -558,8 +558,8 @@ export const classifyArtifactContent = (
 const artifactRoleForFormat = (
   path: string,
   format: ArtifactOccurrence["artifact_format"],
+  byPath = classifyArtifactPath(path),
 ): ReturnType<typeof classifyArtifactPath> => {
-  const byPath = classifyArtifactPath(path);
   if (format === "file" || format === byPath.format) return byPath;
   if (format === "unknown") return { kind: "unknown", format };
   if (format === "zip")
@@ -603,6 +603,8 @@ export const classifyArtifactHeader = (
     format,
     architecture: null,
   });
+  if (fileSize === 0 && prefix.length === 0 && suffix?.length === 0)
+    return only("file");
   // A refused or incomplete claim stays a file instead of another container.
   // The scan holds a bounded prefix, the trailer and the ISO 9660 descriptor
   // signature, so it cannot locate an ESP flash partition table, and a flash
