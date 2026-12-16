@@ -885,3 +885,43 @@ it("refuses a semantic no-op when the admitted file was replaced with identical 
   expect(replaced).toBe(true);
   expect(await readFile(path, "utf8")).toBe(original);
 });
+
+it("canonicalizes an existing Muse legacy selector through MCP registration", async () => {
+  const home = await createTestTempDirectory("rea-muse-legacy-registration-");
+  const path = join(home, "settings.json");
+  const original = {
+    schema_version: 1,
+    mcpServers: {
+      peer: { command: "peer" },
+      rea: {
+        command: "old",
+        transport: "stdio",
+        env: { KEEP: "1" },
+        cwd: "/fixture",
+        required: false,
+      },
+    },
+  };
+  await writeFile(path, JSON.stringify(original));
+  const result = await registerMcpClientOnHost(
+    globalClient(path, "muse", "muse-code"),
+    { command: "rea", args: ["mcp"] },
+    undefined,
+    resources,
+  );
+  expect(result.ok).toBe(true);
+  expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+    ...original,
+    mcpServers: {
+      ...original.mcpServers,
+      rea: {
+        command: "rea",
+        args: ["mcp"],
+        type: "stdio",
+        env: { KEEP: "1" },
+        cwd: "/fixture",
+        required: false,
+      },
+    },
+  });
+});
