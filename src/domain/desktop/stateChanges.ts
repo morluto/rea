@@ -281,8 +281,17 @@ export const sqliteRowKey = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
 ) => {
-  const indexes = key.map((column) => columns.indexOf(column));
-  if (indexes.length === 0 || indexes.includes(-1)) return () => undefined;
+  if (key.length === 0) return () => undefined;
+  // Keep indexOf's first occurrence, including for repeated column labels.
+  const first = new Map<JsonValue, number>();
+  if (key.length > 1)
+    columns.forEach((column, index) => {
+      if (!Number.isNaN(column) && !first.has(column)) first.set(column, index);
+    });
+  const indexes = key.map((column) =>
+    key.length === 1 ? columns.indexOf(column) : (first.get(column) ?? -1),
+  );
+  if (indexes.includes(-1)) return () => undefined;
   return (row: readonly JsonValue[]): string | undefined =>
     indexes.every((index) => row[index] !== null && row[index] !== undefined)
       ? JSON.stringify(indexes.map((index) => row[index]))
