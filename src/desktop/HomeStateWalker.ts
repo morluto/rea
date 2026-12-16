@@ -43,6 +43,7 @@ const statPath = async (
 };
 
 interface WalkProgress {
+  readonly signal: AbortSignal | undefined;
   readonly entries: Map<string, DesktopPathState>;
   readonly pending: PendingDirectory[];
   readonly mountPoints: string[];
@@ -63,11 +64,13 @@ const listDirectory = async (
     .filter((path) => !isWithinAny(path, excluded));
   let complete = true;
   for (let offset = 0; offset < paths.length; offset += LSTAT_CONCURRENCY) {
+    assertArtifactReadActive(progress.signal);
     const batch = paths.slice(offset, offset + LSTAT_CONCURRENCY);
     const stats = await Promise.all(batch.map(statPath));
     for (const [index, stat] of stats.entries()) {
       const path = batch[index];
-      if (path === undefined || stat === null) continue;
+      if (path === undefined || stat === null || progress.entries.has(path))
+        continue;
       if (stat === undefined) {
         progress.unreadablePaths += 1;
         complete = false;
@@ -101,6 +104,7 @@ export const walkHomeState = async (
   signal?: AbortSignal,
 ): Promise<HomeStateWalk> => {
   const progress: WalkProgress = {
+    signal,
     entries: new Map(),
     pending: [],
     mountPoints: [],
@@ -111,9 +115,11 @@ export const walkHomeState = async (
   const listed = new Set<string>();
   const checkedRoots = new Set<string>();
   let unreadableDirectories = 0;
-  for (const root of roots) {
+  assertArtifactReadActive(signal);
+  for (const root of new Set(roots)) {
     if (isWithinAny(root, excluded)) continue;
     const stats = await statPath(root);
+    assertArtifactReadActive(signal);
     if (stats === undefined) {
       progress.unreadablePaths += 1;
       continue;
@@ -144,6 +150,7 @@ export const walkHomeState = async (
     if (await listDirectory(directory, names, excluded, progress))
       listed.add(directory.path);
   }
+  assertArtifactReadActive(signal);
   return {
     entries: progress.entries,
     listed,
