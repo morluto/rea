@@ -147,7 +147,8 @@ ANSI strings record no code page, so an ANSI string outside ASCII has a null
 `event_handlers` lists the properties whose ident value names a published
 method of the form's class or one of its resolved ancestors, with the
 method's RVA. They are bound only when exactly one validated class has the
-form's root class name (`root_class_vmt_rva`).
+form's root class name (`root_class_vmt_rva`) and `max_classes` did not stop
+the scan, since a class it did not reach could share that name.
 
 ## Delivery and limits
 

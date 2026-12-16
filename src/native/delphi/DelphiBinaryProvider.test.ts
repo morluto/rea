@@ -72,7 +72,10 @@ const form = (name: string, handler: string, className = "TForm1") =>
     ],
   });
 
-const application = (plus = false) =>
+const application = (
+  plus = false,
+  later: Parameters<typeof delphiPeFixture>[0]["classes"] = [],
+) =>
   delphiPeFixture({
     plus,
     classes: [
@@ -84,6 +87,7 @@ const application = (plus = false) =>
         unit: "Unit1",
         methods: ["Button1Click"],
       },
+      ...(later ?? []),
     ],
     resources: [
       { name: "DVCLAL", payload: Buffer.alloc(16, 0xa5) },
@@ -178,6 +182,36 @@ describe("Delphi binary provider", () => {
     expect(result.value.forms.items[0]).toMatchObject({
       status: "stopped",
       stop_reason: "max_form_objects",
+      event_handlers: [],
+    });
+  });
+
+  it("leaves form classes and handlers unresolved when the class scan stops", async () => {
+    const { bytes } = application(false, [
+      { name: "TForm2", parent: "TObject", unit: "Unit2" },
+    ]);
+    const second = bytes.indexOf("\x06TForm2", 0, "latin1");
+    expect(second).toBeGreaterThan(0);
+    bytes.write("\x06TForm1", second, "latin1");
+    const complete = await inspect(bytes);
+    if (!complete.ok) throw new Error(JSON.stringify(complete.error));
+    expect(complete.value.vmt.classes.map(({ name }) => name)).toEqual([
+      "TObject",
+      "TCustomForm",
+      "TForm1",
+      "TForm1",
+    ]);
+    expect(complete.value.forms.items[0]).toMatchObject({
+      root_class_vmt_rva: null,
+      event_handlers: [],
+    });
+    const stopped = await inspect(bytes, { max_classes: 3 });
+    if (!stopped.ok) throw new Error(JSON.stringify(stopped.error));
+    expect(stopped.value.vmt.coverage.stop_reason).toBe("max_classes");
+    expect(stopped.value.forms.items[0]).toMatchObject({
+      status: "decoded",
+      root_class: "TForm1",
+      root_class_vmt_rva: null,
       event_handlers: [],
     });
   });

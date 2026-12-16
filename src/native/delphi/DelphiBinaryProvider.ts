@@ -363,7 +363,9 @@ const inspectSource = async (
   );
   scan = { ...classes, sections: segments.map((segment) => segment.name) };
 
-  const index = new DelphiClassIndex(classes.classes);
+  const index = new DelphiClassIndex(
+    classes.stopReason === "max_classes" ? [] : classes.classes,
+  );
   bindHandlers = () => {
     const queries = unbound.map(({ at, root }) => ({
       root,
