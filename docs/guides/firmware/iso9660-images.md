@@ -153,11 +153,13 @@ Rock Ridge symlinks, permissions, and directory relocation (`CL`, `PL`, and
 boot images, path tables, and extended attribute records are not decoded.
 Hybrid MBR or GPT data in the system area is not interpreted.
 
-ECMA-119 allows eight directory levels, the root included, so a Rock Ridge
-writer such as bsdtar moves a deeper directory into `rr_moved` and leaves an
-empty file record in its place. When REA walks the primary tree, it lists both
-as stored there: the record as an empty file, and the directory and its
-contents under `RR_MOVED`, the ISO 9660 identifier of `rr_moved`.
+The primary directory hierarchy is limited to eight levels, including the
+root. [ECMA-119, §7.8.2.2](https://ecma-international.org/wp-content/uploads/ECMA-119_6th_edition_december_2025.pdf#page=22)
+
+When bsdtar relocates a Rock Ridge directory, it places the directory under
+`rr_moved` and leaves an empty file record at its original path. REA's
+primary-tree inventory reports the empty file and the directory with its
+contents under `RR_MOVED`, the stored ISO 9660 identifier.
 
 ## Verification scope
 
