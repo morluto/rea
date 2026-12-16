@@ -3,7 +3,7 @@
   "repository": "morluto/rea",
   "version": "7.2.0",
   "base": "57fb885602b99388366fd3a55d2c0dbf3ac12ac3",
-  "target": "9a3d53b7fe15d0c6362336573b3e62cce0499f43",
+  "target": "1fa146afd21ca7d17432089f706dc11e0a41cd0a",
   "commits": [
     {
       "sha": "b687fa56ec21b4cf011f1143cecddb3ce1b02f79",
@@ -32201,6 +32201,27 @@
         }
       ],
       "pullRequests": []
+    },
+    {
+      "sha": "1fa146afd21ca7d17432089f706dc11e0a41cd0a",
+      "subject": "fix(release): recognize generated Cursor skill version pins (#20024)",
+      "body": "fix(release): recognize generated Cursor skill version pins (#20024)\n\nUse the authored skill generator to verify both release snapshots without admitting instruction or command changes. Unblocks publication for https://github.com/morluto/rea/pull/20008.",
+      "parents": [
+        "9a3d53b7fe15d0c6362336573b3e62cce0499f43"
+      ],
+      "authors": [
+        {
+          "name": "Vincent Koc",
+          "email": "vincentkoc@ieee.org",
+          "user": {
+            "login": "vincentkoc",
+            "__typename": "User"
+          }
+        }
+      ],
+      "pullRequests": [
+        20024
+      ]
     }
   ],
   "pullRequests": [
@@ -50048,6 +50069,19 @@
       },
       "mergeCommit": {
         "oid": "2a0d6e7e2fec8fc18cba0626c96ff4ff6c6e331c"
+      },
+      "issues": []
+    },
+    {
+      "number": 20024,
+      "title": "fix(release): recognize generated Cursor skill version pins",
+      "url": "https://github.com/morluto/rea/pull/20024",
+      "author": {
+        "login": "vincentkoc",
+        "__typename": "User"
+      },
+      "mergeCommit": {
+        "oid": "1fa146afd21ca7d17432089f706dc11e0a41cd0a"
       },
       "issues": []
     }

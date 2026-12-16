@@ -705,6 +705,7 @@
 ### Fixes
 
 - Clear guide search and invalidate pending results immediately when Escape is pressed. [9a3d53b](https://github.com/morluto/rea/commit/9a3d53b7fe15d0c6362336573b3e62cce0499f43) Thanks @vincentkoc.
+- Accept generated Cursor skill version pins during release validation while still rejecting instruction or command changes. [#20024](https://github.com/morluto/rea/pull/20024). Thanks @vincentkoc.
 - Find Claude Desktop's Claude-Data configuration, including Microsoft Store installations. Refreshing Pi registration preserves whether its REA server is enabled, and large OpenCode policy files retain their access decisions and recovery guidance. [#19245](https://github.com/morluto/rea/pull/19245), [#19237](https://github.com/morluto/rea/pull/19237), [#19693](https://github.com/morluto/rea/pull/19693), [#19788](https://github.com/morluto/rea/pull/19788). Related [morluto/rea#19692](https://github.com/morluto/rea/issues/19692), [morluto/rea#8968](https://github.com/morluto/rea/issues/8968). Thanks @gensokyo-dev, @gougeoncat, @hwangsihu, @N0zoM1z0, @ShuaixinHuang01, @vincentkoc.
 - Allow Windows setup to follow configuration symlinks owned by the current user. Installation prints a correctly quoted manual setup command when no terminal is available and identifies the new executable when PATH still selects an older one. [#19502](https://github.com/morluto/rea/pull/19502), [#19579](https://github.com/morluto/rea/pull/19579), [#19684](https://github.com/morluto/rea/pull/19684), [#7473](https://github.com/morluto/rea/pull/7473). Related [morluto/rea#19466](https://github.com/morluto/rea/issues/19466), [morluto/rea#19578](https://github.com/morluto/rea/issues/19578), [morluto/rea#19683](https://github.com/morluto/rea/issues/19683). Thanks @DeryFerd, @twotnguyen, @vincentkoc, @Zarl-prog.
 - Import the selected universal Mach-O slice into Ghidra while preserving original-container offsets and matching dSYM symbols. [#6392](https://github.com/morluto/rea/pull/6392), [#10768](https://github.com/morluto/rea/pull/10768). Thanks @cainiao1992, @cpruijsen, @vincentkoc.
@@ -739,7 +740,7 @@
 - JavaScript application analysis includes React Native `.jsbundle` files and recognizes Hermes bytecode as application logic. Hermes bytes are inventoried but not decompiled, and their unexamined logic keeps coverage partial. Add `hermes-bytecode` to fixed artifact-format lists and refresh cached tool schemas. [#15135](https://github.com/morluto/rea/pull/15135). Thanks @lennartorlando, @vincentkoc.
 - NuGet removes `dependency_groups[].dependencies[].development_dependency`. Read the package-level `identity.development_dependency` field instead. [#19155](https://github.com/morluto/rea/pull/19155). Related [morluto/rea#19154](https://github.com/morluto/rea/issues/19154). Thanks @Miftahul87.
 
-Full contribution record: [1326 commits and 1299 merged PRs](https://github.com/morluto/rea/blob/rea-agents-7.2.0/docs/releases/7.2.0.contributions.json).
+Full contribution record: [1327 commits and 1300 merged PRs](https://github.com/morluto/rea/blob/rea-agents-7.2.0/docs/releases/7.2.0.contributions.json).
 
 ## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-09)
 
