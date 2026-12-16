@@ -100,11 +100,17 @@ export const projectedCliOutcome = (value: unknown): CliOutcome => {
 /** Keep the producer's verdict even when a successful document looks like an error. */
 export const cliOutcomeFromResult = (
   result: Result<unknown, unknown>,
+  errorLabel?: string,
 ): CliOutcome => {
   if (result.ok) return new CliOutcome(result.value);
   if (result.error instanceof AnalysisError) {
     const projection = projectAnalysisError(result.error);
-    return new CliOutcome(projection, canonicalFailure(projection));
+    return new CliOutcome(
+      errorLabel === undefined
+        ? projection
+        : { error: errorLabel, ...projection },
+      canonicalFailure(projection),
+    );
   }
   const projection = cliOperationFailurePayload(result.error);
   return new CliOutcome(
@@ -135,6 +141,17 @@ export const logCliCommand = <Value>(
         : undefined,
     );
   });
+
+/** Add the command's legacy label only to typed analysis errors. JSON input failures already carry their own envelope. */
+export const logCliResult = (
+  logger: Logger,
+  command: string,
+  errorLabel: string,
+  execute: () => Promise<Result<unknown, unknown>>,
+): Promise<CliOutcome> =>
+  logOutcome(logger, command, async () =>
+    cliOutcomeFromResult(await execute(), errorLabel),
+  );
 
 /** Adapt mixed success and projected error documents before logging. */
 export const logProjected = (
