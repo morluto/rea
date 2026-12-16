@@ -854,8 +854,8 @@ the rule for each documented OS range, exception domains with their
 documented defaults and global-key exemption, and pinned domains with their
 CA and leaf `SPKI-SHA256-BASE64` values and match-each-category rule. The
 section's limitations state that these are declarations rather than observed
-handlers, permissions or network behavior, that ATS can be disabled by a
-deployment target older than iOS 9.0 or macOS 10.11, and that localized
+handlers, permissions or network behavior, that ATS is disabled for apps
+linked against an SDK older than iOS 9.0 or macOS 10.11, and that localized
 `InfoPlist.strings` overrides are not merged. Any other file name or plist
 root reports why interpretation was not applied; its `value` is still
 returned unchanged. The same `interpretation` shape is returned by CLI
@@ -868,11 +868,12 @@ node of the decoder's DOM at a measured upper bound, so a plist made of many
 small elements reaches it at a few MiB of source. JSON decode memory has not
 been measured and has no equivalent decode estimate. A refused input reports non-retryable `resource_constraint` with
 `reported_limits.maximum_input_bytes` for the input ceiling or `reported_limits: { boundary: "plist-decode-bytes", maximum: 67108864 }` for the decode budget (with `details.refusal.unit: "bytes"`).
-Ordinary direct-source decoding has a ceiling of 997 source nesting levels,
+Ordinary direct-source decoding has a ceiling of 992 source nesting levels,
 derived from the existing 1000-level JSON result capacity. Three levels are
-reserved for typed scalar fields, the report value and its Evidence envelope.
+reserved for typed scalar fields, the report value and its Evidence envelope,
+and five more for the deepest Info.plist interpretation embedding.
 Deeper input reports `resource_constraint` with
-`reported_limits: { boundary: "plist-nesting-depth", maximum: 997 }` and `details.refusal` naming the fixed nesting allowance and its `unit` (`"levels"`).
+`reported_limits: { boundary: "plist-nesting-depth", maximum: 992 }` and `details.refusal` naming the fixed nesting allowance and its `unit` (`"levels"`).
 XML admission also requires native validation, which
 can refuse input below this decoding ceiling. Compatibility conversions can
 likewise encounter an earlier native utility refusal; both retain native

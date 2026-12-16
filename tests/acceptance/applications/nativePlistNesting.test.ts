@@ -36,12 +36,12 @@ describe.skipIf(process.platform !== "darwin")(
           { format: "binary", depth: 200, data: false },
           { format: "xml", depth: 200, data: false },
           { format: "json", depth: 200, data: false },
-          { format: "binary", depth: 997, data: true },
-          { format: "binary", depth: 998, data: true },
-          { format: "xml", depth: 997, data: true },
-          { format: "xml", depth: 998, data: true },
-          { format: "json", depth: 997, data: false },
-          { format: "json", depth: 998, data: false },
+          { format: "binary", depth: 992, data: true },
+          { format: "binary", depth: 993, data: true },
+          { format: "xml", depth: 992, data: true },
+          { format: "xml", depth: 993, data: true },
+          { format: "json", depth: 992, data: false },
+          { format: "json", depth: 993, data: false },
         ] as const) {
           const { format, depth, data } = fixture;
           const path = join(root, `${format}-${depth}.plist`);
@@ -61,7 +61,7 @@ describe.skipIf(process.platform !== "darwin")(
           // Compare its upper-edge admission with the actual utility, while
           // requiring the historical depth-129/200 controls to succeed below.
           const native =
-            format === "xml" && depth === 997
+            format === "xml" && depth === 992
               ? await processes.run("/usr/bin/plutil", ["-lint", "--", path], {
                   timeoutMs: 10_000,
                 })
@@ -72,7 +72,7 @@ describe.skipIf(process.platform !== "darwin")(
           });
           const response = await call("inspect_plist", { path });
           expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
-          if (depth === 998) {
+          if (depth === 993) {
             expect(output.exitCode, output.stderr).toBe(1);
             const expectedFailure = {
               code: "resource_constraint",
@@ -82,7 +82,7 @@ describe.skipIf(process.platform !== "darwin")(
                 resource: "memory",
                 reported_limits: {
                   boundary: "plist-nesting-depth",
-                  maximum: 997,
+                  maximum: 992,
                 },
               },
               remediation: {

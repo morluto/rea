@@ -14,14 +14,19 @@ import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
   binaryDatePrecisionOverlapLimitation,
+  MAX_NATIVE_PLIST_NESTING_DEPTH,
   negativeZeroReal,
   negativeZeroRealLimitation,
+  PlistNestingLimitError,
   projectPlistValue,
   projectedScalarLimitations,
-  MAX_NATIVE_PLIST_NESTING_DEPTH,
   type ProjectedPlistValue,
-  PlistNestingLimitError,
 } from "../../domain/apple/plistValue.js";
+import {
+  createPlistWrappedScalars,
+  markPlistWrappedScalar,
+  type PlistWrappedScalars,
+} from "../../domain/apple/plistSourceKind.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
 import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import {
@@ -82,6 +87,8 @@ export interface ParsedPlist {
   readonly value: unknown;
   readonly bundle: PlistBundleMetadata;
   readonly limitations: readonly string[];
+  /** Producer-identity marks for projected scalar wrappers in `value`. */
+  readonly wrappedScalars: PlistWrappedScalars;
 }
 
 /** Digits of a JSON number literal that has no fraction or exponent. */
@@ -221,16 +228,21 @@ const projectPlistJsonAttempt = (
 ): Result<ParsedPlist, PlistParseError> => {
   let numbers: ReturnType<typeof nativePlistNumbers>;
   let negativeZeroRealCount = 0;
+  const wrappedScalars = createPlistWrappedScalars();
   const project = (item: unknown, depth: number): unknown => {
     if (depth > MAX_NATIVE_PLIST_NESTING_DEPTH)
       throw new PlistNestingLimitError(MAX_NATIVE_PLIST_NESTING_DEPTH);
     // A plist integer has no signed zero, so -0 can only come from a real.
     if (typeof item === "number" && Object.is(item, -0)) {
       negativeZeroRealCount += 1;
-      return negativeZeroReal();
+      return markPlistWrappedScalar(wrappedScalars, negativeZeroReal());
     }
-    if (item instanceof PlistJsonIntegerLiteral)
-      return numbers.project(item.value, item.digits);
+    if (item instanceof PlistJsonIntegerLiteral) {
+      const projected = numbers.project(item.value, item.digits);
+      return typeof projected === "object" && projected !== null
+        ? markPlistWrappedScalar(wrappedScalars, projected)
+        : projected;
+    }
     if (Array.isArray(item))
       return item.map((child) => project(child, depth + 1));
     if (item !== null && typeof item === "object")
@@ -250,6 +262,7 @@ const projectPlistJsonAttempt = (
         ? undefined
         : parseXmlPropertyList(xmlConversion, MAX_NATIVE_PLIST_NESTING_DEPTH)
             .numberLiterals,
+      wrappedScalars,
     );
     if (!attempt.ok) return err(plistOutputError(attempt.error));
     value = project(attempt.value, 0);
@@ -263,6 +276,7 @@ const projectPlistJsonAttempt = (
       ...negativeZeroLimitations(negativeZeroRealCount),
       ...numbers.limitations(),
     ],
+    wrappedScalars,
   });
 };
 
@@ -314,6 +328,7 @@ const projectPlistXml = (
   let projected: ProjectedPlistValue;
   let literals: PlistNumberLiterals;
   let duplicateKeys: PlistDuplicateKeys;
+  const wrappedScalars = createPlistWrappedScalars();
   try {
     const decoded = parseXmlPropertyList(
       output,
@@ -323,7 +338,9 @@ const projectPlistXml = (
     duplicateKeys = decoded.duplicateKeys;
     projected = projectPlistValue(
       decoded.value,
-      undefined,
+      (wrapped) => {
+        markPlistWrappedScalar(wrappedScalars, wrapped);
+      },
       MAX_NATIVE_PLIST_NESTING_DEPTH,
     );
   } catch (cause: unknown) {
@@ -331,9 +348,11 @@ const projectPlistXml = (
   }
   // The XML decoder turns <integer> and <real> into numbers before REA sees
   // them, rounding integers beyond the exact range.
-  const numbers = nativePlistNumbers(literals);
-  const value = mapJsonNumbers(projected.value, (item) =>
-    literals.integers.has(item) ? numbers.project(item) : item,
+  const numbers = nativePlistNumbers(literals, wrappedScalars);
+  const value = mapJsonNumbers(
+    projected.value,
+    (item) => (literals.integers.has(item) ? numbers.project(item) : item),
+    wrappedScalars,
   );
   return ok({
     value,
@@ -343,6 +362,7 @@ const projectPlistXml = (
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(duplicateKeys),
     ],
+    wrappedScalars,
   });
 };
 
@@ -375,9 +395,11 @@ export const parsePlistBinary = (
       exactIntegers: true,
     });
     const decodedIntegers: string[] = [];
+    const wrappedScalars = createPlistWrappedScalars();
     const projected = projectPlistValue(
       decoded.value,
       (wrapped) => {
+        markPlistWrappedScalar(wrappedScalars, wrapped);
         if (
           wrapped.$plist_type === "integer" &&
           typeof wrapped.decimal === "string"
@@ -388,6 +410,7 @@ export const parsePlistBinary = (
     );
     const numbers = createPlistNumberProjection(
       withoutDecodedPlistIntegers(decoded.numberLiterals, decodedIntegers),
+      wrappedScalars,
     );
     const value = numbers.project(projected.value);
     return ok({
@@ -405,6 +428,7 @@ export const parsePlistBinary = (
         ...numbers.limitations(decodedIntegers.length),
         ...plistDuplicateKeyLimitations(decoded.duplicateKeys),
       ],
+      wrappedScalars,
     });
   } catch (cause: unknown) {
     if (cause instanceof UnsupportedBinaryPlistUidError) return err(cause);
@@ -417,7 +441,10 @@ export const parsePlistBinary = (
 const negativeZeroLimitations = (count: number): string[] =>
   count === 0 ? [] : [negativeZeroRealLimitation(count)];
 
-const nativePlistNumbers = (literals: PlistNumberLiterals | undefined) => {
+const nativePlistNumbers = (
+  literals: PlistNumberLiterals | undefined,
+  wrappedScalars?: PlistWrappedScalars,
+) => {
   let exactIntegerCount = 0;
   let ambiguousNumberCount = 0;
   return {
@@ -425,7 +452,13 @@ const nativePlistNumbers = (literals: PlistNumberLiterals | undefined) => {
       const source = resolvePlistNumberSource(value, literals, digits);
       if (source.kind === "integer") {
         exactIntegerCount++;
-        return { $plist_type: "integer", decimal: source.decimal };
+        const wrapper: JsonValue = {
+          $plist_type: "integer",
+          decimal: source.decimal,
+        };
+        if (wrappedScalars === undefined) return wrapper;
+        if (typeof wrapper !== "object" || wrapper === null) return wrapper;
+        return markPlistWrappedScalar(wrappedScalars, wrapper);
       }
       if (source.kind === "unknown") ambiguousNumberCount++;
       return value;
@@ -449,17 +482,20 @@ const nativePlistNumbers = (literals: PlistNumberLiterals | undefined) => {
 const mapJsonNumbers = (
   value: JsonValue,
   map: (item: number) => JsonValue,
+  wrappedScalars?: PlistWrappedScalars,
 ): JsonValue => {
   if (typeof value === "number") return map(value);
   if (Array.isArray(value))
-    return value.map((item) => mapJsonNumbers(item, map));
-  if (value !== null && typeof value === "object")
+    return value.map((item) => mapJsonNumbers(item, map, wrappedScalars));
+  if (value !== null && typeof value === "object") {
+    if (wrappedScalars?.has(value) === true) return value;
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
         key,
-        mapJsonNumbers(item, map),
+        mapJsonNumbers(item, map, wrappedScalars),
       ]),
     );
+  }
   return value;
 };
 

@@ -1,4 +1,8 @@
 import { copyPlistUidIdentity, plistUidValue } from "./plistUid.js";
+import {
+  markPlistWrappedScalar,
+  type PlistWrappedScalars,
+} from "./plistSourceKind.js";
 import type { JsonValue } from "../jsonValue.js";
 
 /** Source element types needed to distinguish large integers from integral reals. */
@@ -98,7 +102,10 @@ export const resolvePlistNumberSource = (
 };
 
 /** Preserve unambiguous exact integers; disclose rounded or unclassified numbers. */
-export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
+export const createPlistNumberProjection = (
+  literals: PlistNumberLiterals,
+  wrappedScalars?: PlistWrappedScalars,
+) => {
   let exactIntegerCount = 0;
   let ambiguousNumberCount = 0;
   const mapNumber = (item: number): JsonValue => {
@@ -109,12 +116,19 @@ export const createPlistNumberProjection = (literals: PlistNumberLiterals) => {
       return item;
     }
     exactIntegerCount += 1;
-    return { $plist_type: "integer", decimal: source.decimal };
+    const wrapper: JsonValue = {
+      $plist_type: "integer",
+      decimal: source.decimal,
+    };
+    if (wrappedScalars === undefined) return wrapper;
+    if (typeof wrapper !== "object" || wrapper === null) return wrapper;
+    return markPlistWrappedScalar(wrappedScalars, wrapper);
   };
   const map = (item: JsonValue): JsonValue => {
     if (typeof item === "number") return mapNumber(item);
     if (Array.isArray(item)) return item.map(map);
     if (item !== null && typeof item === "object") {
+      if (wrappedScalars?.has(item) === true) return item;
       const marker = plistUidValue(item);
       const reference = marker !== undefined;
       if (reference) {

@@ -14,6 +14,12 @@ import {
   ParseFailureError,
 } from "../parseFailure.js";
 import { projectPlistValue } from "./plistValue.js";
+import {
+  createPlistWrappedScalars,
+  markPlistWrappedScalar,
+  plistDictionary,
+  type PlistWrappedScalars,
+} from "./plistSourceKind.js";
 
 /**
  * The selected file is intact but is another kind of file, so another tool
@@ -104,17 +110,6 @@ export const keyedArchiveResultSchema = bundleResourceBoundResultSchema(
   },
 );
 
-const record = (
-  value: JsonValue | undefined,
-  wrappedScalars: WeakSet<object>,
-): Record<string, JsonValue> | undefined =>
-  value !== null &&
-  typeof value === "object" &&
-  !Array.isArray(value) &&
-  !wrappedScalars.has(value)
-    ? value
-    : undefined;
-
 /**
  * The declared archiver of a keyed archive, or undefined for another plist.
  * Foundation decodes a keyed archive whatever its $archiver names; SceneKit
@@ -123,7 +118,7 @@ const record = (
  */
 const keyedArchiver = (
   archive: Record<string, JsonValue> | undefined,
-  wrappedScalars: WeakSet<object>,
+  wrappedScalars: PlistWrappedScalars,
 ): string | undefined => {
   const archiver = archive?.$archiver;
   if (typeof archiver !== "string") return undefined;
@@ -131,7 +126,7 @@ const keyedArchiver = (
   const top = archive?.$top;
   return archiver === "NSKeyedArchiver" ||
     (Array.isArray(archive?.$objects) &&
-      record(top, wrappedScalars) !== undefined &&
+      plistDictionary(top, wrappedScalars) !== undefined &&
       plistUidValue(top) === undefined)
     ? archiver
     : undefined;
@@ -160,11 +155,11 @@ export const projectKeyedArchive = (
 ) => {
   // Classify generated scalar wrappers by their producer identity, never by
   // a caller-controlled $plist_type field in an ordinary dictionary.
-  const wrappedScalars = new WeakSet<object>();
-  const projected = projectPlistValue(value, (scalar) =>
-    wrappedScalars.add(scalar),
-  );
-  const archive = record(projected.value, wrappedScalars);
+  const wrappedScalars = createPlistWrappedScalars();
+  const projected = projectPlistValue(value, (scalar) => {
+    markPlistWrappedScalar(wrappedScalars, scalar);
+  });
+  const archive = plistDictionary(projected.value, wrappedScalars);
   const archiver = keyedArchiver(archive, wrappedScalars);
   if (archive === undefined || archiver === undefined)
     throw new KeyedArchiveKindError(
@@ -187,7 +182,7 @@ export const projectKeyedArchive = (
         maximum: MAX_OBJECT_TABLE_ENTRIES,
       },
     );
-  const top = record(archive.$top, wrappedScalars);
+  const top = plistDictionary(archive.$top, wrappedScalars);
   if (top === undefined || Object.keys(top).length === 0)
     throw malformedInput(
       KEYED_ARCHIVE_FORMAT,
@@ -241,7 +236,7 @@ export const projectKeyedArchive = (
           },
         );
 
-      const fields = record(item.value, wrappedScalars);
+      const fields = plistDictionary(item.value, wrappedScalars);
       const target = plistUidValue(fields);
       if (target !== undefined) {
         const index =
@@ -287,14 +282,18 @@ export const projectKeyedArchive = (
   scan(null, enqueueFields(roots, []));
   const objects = table.map((value, id) => {
     scan(id, [{ value, path: [] }]);
-    const fields = record(value, wrappedScalars);
-    const classUid = plistUidValue(record(fields?.$class, wrappedScalars));
+    const fields = plistDictionary(value, wrappedScalars);
+    const classUid = plistUidValue(
+      plistDictionary(fields?.$class, wrappedScalars),
+    );
     const classId =
       classUid !== undefined && Number.isSafeInteger(classUid) && classUid >= 0
         ? classUid
         : null;
     const descriptor =
-      classId === null ? undefined : record(table[classId], wrappedScalars);
+      classId === null
+        ? undefined
+        : plistDictionary(table[classId], wrappedScalars);
     const className =
       typeof descriptor?.$classname === "string" ? descriptor.$classname : null;
     const isNil = id === 0 && value === "$null";

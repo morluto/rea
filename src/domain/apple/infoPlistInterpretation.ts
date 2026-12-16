@@ -1,6 +1,9 @@
 import { z } from "zod";
-import { isRecord } from "../../kernel/isRecord.js";
 import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
+import {
+  plistDictionary,
+  type PlistWrappedScalars,
+} from "./plistSourceKind.js";
 
 const PLATFORMS = [
   "freebsd",
@@ -37,6 +40,7 @@ const ROLE_VALUES = new Set([
   "None",
 ]);
 const HANDLER_RANK_VALUES = new Set(["Owner", "Default", "Alternate", "None"]);
+const TLS_VERSIONS = new Set(["TLSv1.0", "TLSv1.1", "TLSv1.2", "TLSv1.3"]);
 const BACKGROUND_MODES = new Set([
   "audio",
   "bluetooth-central",
@@ -198,7 +202,7 @@ const statusSchema = z.enum([
 
 const factSchema = z.strictObject({
   value: jsonValueSchema,
-  source_key: z.string().min(1),
+  source_key: z.string(),
   source_path: z.string().min(1),
   apple_key: z.string().min(1),
   meaning: z.string().min(1),
@@ -207,7 +211,7 @@ const factSchema = z.strictObject({
 });
 
 const malformedSchema = z.strictObject({
-  source_key: z.string().min(1),
+  source_key: z.string(),
   source_path: z.string().min(1),
   apple_key: z.string().min(1),
   meaning: z.string().min(1),
@@ -217,7 +221,7 @@ const malformedSchema = z.strictObject({
 type Malformed = z.infer<typeof malformedSchema>;
 
 const undocumentedSchema = z.strictObject({
-  key: z.string().min(1),
+  key: z.string(),
   value: jsonValueSchema,
   source_path: z.string().min(1),
 });
@@ -276,7 +280,7 @@ const typeDeclarationItemSchema = z.strictObject({
   tags: z
     .array(
       z.strictObject({
-        tag_class: z.string().min(1),
+        tag_class: z.string(),
         source_path: z.string().min(1),
         values: z.array(factSchema),
       }),
@@ -308,20 +312,20 @@ const extensionItemSchema = z.strictObject({
 });
 
 const atsGlobalsSchema = z.strictObject({
-  arbitrary_loads: factSchema,
-  arbitrary_loads_for_media: factSchema,
-  arbitrary_loads_in_web_content: factSchema,
-  local_networking: factSchema,
+  arbitrary_loads: factSchema.nullable(),
+  arbitrary_loads_for_media: factSchema.nullable(),
+  arbitrary_loads_in_web_content: factSchema.nullable(),
+  local_networking: factSchema.nullable(),
 });
 const atsRuleSchema = z.strictObject({
   platform_range: z.string().min(1),
-  effective_arbitrary_loads: z.enum(["YES", "NO"]),
+  effective_arbitrary_loads: z.enum(["YES", "NO", "unknown"]),
   rule: z.string().min(1),
   governing_keys: z.array(z.string().min(1)),
   ignored_keys: z.array(z.string().min(1)),
 });
 const exceptionDomainSchema = z.strictObject({
-  domain: z.string().min(1),
+  domain: z.string(),
   source_path: z.string().min(1),
   meaning: z.string().min(1),
   status: z.enum(["declared", "malformed"]),
@@ -343,7 +347,7 @@ const pinnedIdentitySchema = z.strictObject({
   spki_sha256_base64: factSchema,
 });
 const pinnedDomainSchema = z.strictObject({
-  domain: z.string().min(1),
+  domain: z.string(),
   source_path: z.string().min(1),
   meaning: z.string().min(1),
   status: z.enum(["declared", "malformed"]),
@@ -453,6 +457,33 @@ export const infoPlistInterpretationSchema = z.union([
 export type InfoPlistInterpretation = z.infer<
   typeof infoPlistInterpretationSchema
 >;
+
+type EntryPoints = z.infer<typeof entryPointsSchema>;
+type Capabilities = z.infer<typeof capabilitiesSchema>;
+type AppliedResult = z.infer<typeof appliedSchema>;
+type FamilyFor<T> = {
+  [K in keyof EntryPoints["url_types"]]: K extends "variants"
+    ? Array<
+        Omit<EntryPoints["url_types"]["variants"][number], "declarations"> & {
+          declarations: T[];
+        }
+      >
+    : EntryPoints["url_types"][K];
+};
+type UrlTypeItem = z.infer<typeof urlTypeItemSchema>;
+type DocumentTypeItem = z.infer<typeof documentTypeItemSchema>;
+type TypeDeclarationItem = z.infer<typeof typeDeclarationItemSchema>;
+type ServiceItem = z.infer<typeof serviceItemSchema>;
+type ExtensionItem = z.infer<typeof extensionItemSchema>;
+type AtsItem = z.infer<typeof atsItemSchema>;
+type AtsRule = z.infer<typeof atsRuleSchema>;
+type ExceptionDomain = z.infer<typeof exceptionDomainSchema>;
+type PinnedDomain = z.infer<typeof pinnedDomainSchema>;
+type PinnedIdentity = z.infer<typeof pinnedIdentitySchema>;
+type UsageDescriptions = z.infer<typeof usageDescriptionsSchema>;
+type UsageEntry = z.infer<typeof usageEntrySchema>;
+type FoldedKey = z.infer<typeof foldedKeySchema>;
+type UnrecognizedQualifier = z.infer<typeof unrecognizedQualifierSchema>;
 
 type JsonRecord = Readonly<Record<string, JsonValue>>;
 type Platform = (typeof PLATFORMS)[number];
@@ -591,6 +622,30 @@ const ATS_DOCUMENTED_KEYS = documentedKeys(
   "NSExceptionDomains",
   "NSPinnedDomains",
 );
+const EXTENSION_KEYS = documentedKeys(
+  "NSExtensionPointIdentifier",
+  "NSExtensionPrincipalClass",
+  "NSExtensionAttributes",
+  "NSExtensionMainStoryboard",
+  "NSExtensionOverridesHostUIAppearance",
+  "NSExtensionActionWantsFullScreenPresentation",
+  "NSExtensionActivationRule",
+  "NSExtensionActivationDictionaryVersion",
+  "NSExtensionActivationUsesStrictMatching",
+  "NSExtensionJavaScriptPreprocessingFile",
+  "NSExtensionServiceAllowsToolbarItem",
+  "NSExtensionServiceRoleType",
+  "NSExtensionServiceToolbarIconFile",
+  "NSExtensionServiceToolbarPaletteLabel",
+  "NSExtensionFileProviderDocumentGroup",
+  "NSExtensionFileProviderActions",
+  "NSExtensionFileProviderSupportsEnumeration",
+  "SFSafariContentScript",
+  "SFSafariContextMenu",
+  "SFSafariStyleSheet",
+  "SFSafariToolbarItem",
+  "SFSafariWebsiteAccess",
+);
 
 interface FoldedEntry {
   readonly sourceKey: string;
@@ -598,18 +653,11 @@ interface FoldedEntry {
   readonly qualifiers: Qualifiers;
   readonly value: JsonValue;
 }
-interface UnrecognizedQualifier {
-  readonly sourceKey: string;
-  readonly baseKey: string;
-  readonly platform: string | null;
-  readonly device: string | null;
-  readonly value: JsonValue;
-  readonly reason: string;
-}
 interface RootKey {
   readonly record: JsonRecord;
   readonly foldedByBase: ReadonlyMap<string, readonly FoldedEntry[]>;
   readonly invalidSuffixKeys: ReadonlySet<string>;
+  readonly wrappedScalars?: PlistWrappedScalars;
 }
 
 const parseSuffixedKey = (
@@ -647,7 +695,10 @@ const isPlatform = (value: string): value is Platform =>
 const isDevice = (value: string): value is Device =>
   (DEVICES as readonly string[]).includes(value);
 
-const collectRootKeys = (record: JsonRecord): RootKey => {
+const collectRootKeys = (
+  record: JsonRecord,
+  wrappedScalars?: PlistWrappedScalars,
+): RootKey => {
   const foldedByBase = new Map<string, FoldedEntry[]>();
   const invalidSuffixKeys = new Set<string>();
   for (const key of Object.keys(record)) {
@@ -675,7 +726,12 @@ const collectRootKeys = (record: JsonRecord): RootKey => {
     list.push(entry);
     foldedByBase.set(suffix.baseKey, list);
   }
-  return { record, foldedByBase, invalidSuffixKeys };
+  return {
+    record,
+    foldedByBase,
+    invalidSuffixKeys,
+    ...(wrappedScalars === undefined ? {} : { wrappedScalars }),
+  };
 };
 
 const isInterpretedBaseKey = (key: string): boolean =>
@@ -930,13 +986,54 @@ interface ItemContext {
   readonly sourceAppleKey: string;
   readonly meaning: string;
   readonly sink: IssueSink;
+  readonly wrappedScalars?: PlistWrappedScalars;
 }
+
+const readStringDictionaryFact = (
+  record: JsonRecord,
+  key: string,
+  itemPath: string,
+  meaning: string,
+  sink: IssueSink,
+  wrappedScalars?: PlistWrappedScalars,
+): Fact | undefined => {
+  if (!hasKey(record, key)) return undefined;
+  const value = ownValue(record, key);
+  const path = childPath(itemPath, key);
+  const dictionary = plistDictionary(value, wrappedScalars);
+  if (dictionary === undefined) {
+    addMalformed(
+      sink,
+      key,
+      path,
+      key,
+      meaning,
+      value ?? null,
+      `Expected a dictionary for ${key}`,
+    );
+    return undefined;
+  }
+  if (Object.values(dictionary).some((entry) => typeof entry !== "string")) {
+    addMalformed(
+      sink,
+      key,
+      path,
+      key,
+      meaning,
+      value ?? null,
+      `Expected string values in ${key}`,
+    );
+    return undefined;
+  }
+  return makeFact(value ?? null, key, path, key, meaning);
+};
 
 const interpretUrlTypeItem = (
   value: JsonValue,
   context: ItemContext,
-): unknown | null => {
-  if (!isRecord(value)) {
+): UrlTypeItem | null => {
+  const dictionary = plistDictionary(value, context.wrappedScalars);
+  if (dictionary === undefined) {
     addMalformed(
       context.sink,
       context.sourceKey,
@@ -948,23 +1045,23 @@ const interpretUrlTypeItem = (
     );
     return null;
   }
-  addUndocumented(value, context.sourcePath, URL_TYPE_KEYS, context.sink);
+  addUndocumented(dictionary, context.sourcePath, URL_TYPE_KEYS, context.sink);
   const name = readStringFact(
-    value,
+    dictionary,
     "CFBundleURLName",
     context.sourcePath,
     "Display name of this URL type.",
     context.sink,
   );
   const schemes = readStringArrayFacts(
-    value,
+    dictionary,
     "CFBundleURLSchemes",
     context.sourcePath,
     "URL scheme handled by this URL type.",
     context.sink,
   );
   const role = readClosedStringFact(
-    value,
+    dictionary,
     "CFBundleTypeRole",
     context.sourcePath,
     "Role this URL type plays when opened.",
@@ -987,8 +1084,9 @@ const interpretUrlTypeItem = (
 const interpretDocumentTypeItem = (
   value: JsonValue,
   context: ItemContext,
-): unknown | null => {
-  if (!isRecord(value)) {
+): DocumentTypeItem | null => {
+  const dictionary = plistDictionary(value, context.wrappedScalars);
+  if (dictionary === undefined) {
     addMalformed(
       context.sink,
       context.sourceKey,
@@ -1000,23 +1098,28 @@ const interpretDocumentTypeItem = (
     );
     return null;
   }
-  addUndocumented(value, context.sourcePath, DOCUMENT_TYPE_KEYS, context.sink);
+  addUndocumented(
+    dictionary,
+    context.sourcePath,
+    DOCUMENT_TYPE_KEYS,
+    context.sink,
+  );
   const name = readStringFact(
-    value,
+    dictionary,
     "CFBundleTypeName",
     context.sourcePath,
     "Display name of this document type.",
     context.sink,
   );
   const contentTypes = readStringArrayFacts(
-    value,
+    dictionary,
     "LSItemContentTypes",
     context.sourcePath,
     "Uniform Type Identifiers of documents this type covers.",
     context.sink,
   );
   const role = readClosedStringFact(
-    value,
+    dictionary,
     "CFBundleTypeRole",
     context.sourcePath,
     "Role the app plays for this document type.",
@@ -1026,14 +1129,14 @@ const interpretDocumentTypeItem = (
     context.sink,
   );
   const documentClass = readStringFact(
-    value,
+    dictionary,
     "NSDocumentClass",
     context.sourcePath,
     "Implementation class that handles this document type.",
     context.sink,
   );
   const handlerRank = readClosedStringFact(
-    value,
+    dictionary,
     "LSHandlerRank",
     context.sourcePath,
     "How the app ranks as a handler for this document type.",
@@ -1058,8 +1161,9 @@ const interpretDocumentTypeItem = (
 const interpretTypeDeclarationItem = (
   value: JsonValue,
   context: ItemContext,
-): unknown | null => {
-  if (!isRecord(value)) {
+): TypeDeclarationItem | null => {
+  const dictionary = plistDictionary(value, context.wrappedScalars);
+  if (dictionary === undefined) {
     addMalformed(
       context.sink,
       context.sourceKey,
@@ -1072,20 +1176,20 @@ const interpretTypeDeclarationItem = (
     return null;
   }
   addUndocumented(
-    value,
+    dictionary,
     context.sourcePath,
     TYPE_DECLARATION_KEYS,
     context.sink,
   );
   const identifier = readStringFact(
-    value,
+    dictionary,
     "UTTypeIdentifier",
     context.sourcePath,
     "Uniform Type Identifier declared by this entry.",
     context.sink,
   );
   const conformances = readStringArrayFacts(
-    value,
+    dictionary,
     "UTTypeConformsTo",
     context.sourcePath,
     "Uniform Type Identifiers this type conforms to.",
@@ -1098,10 +1202,11 @@ const interpretTypeDeclarationItem = (
         values: Fact[];
       }[]
     | undefined;
-  if (hasKey(value, "UTTypeTagSpecification")) {
-    const rawTags = ownValue(value, "UTTypeTagSpecification");
+  if (hasKey(dictionary, "UTTypeTagSpecification")) {
+    const rawTags = ownValue(dictionary, "UTTypeTagSpecification");
     const tagsPath = childPath(context.sourcePath, "UTTypeTagSpecification");
-    if (!isRecord(rawTags)) {
+    const tagDictionary = plistDictionary(rawTags, context.wrappedScalars);
+    if (tagDictionary === undefined) {
       addMalformed(
         context.sink,
         "UTTypeTagSpecification",
@@ -1113,8 +1218,8 @@ const interpretTypeDeclarationItem = (
       );
     } else {
       tags = [];
-      for (const tagClass of Object.keys(rawTags)) {
-        const rawValue = ownValue(rawTags, tagClass);
+      for (const tagClass of Object.keys(tagDictionary)) {
+        const rawValue = ownValue(tagDictionary, tagClass);
         const tagPath = childPath(tagsPath, tagClass);
         const rawList = Array.isArray(rawValue) ? rawValue : [rawValue ?? null];
         const values: Fact[] = [];
@@ -1166,8 +1271,9 @@ const interpretTypeDeclarationItem = (
 const interpretServiceItem = (
   value: JsonValue,
   context: ItemContext,
-): unknown | null => {
-  if (!isRecord(value)) {
+): ServiceItem | null => {
+  const dictionary = plistDictionary(value, context.wrappedScalars);
+  if (dictionary === undefined) {
     addMalformed(
       context.sink,
       context.sourceKey,
@@ -1179,51 +1285,53 @@ const interpretServiceItem = (
     );
     return null;
   }
-  addUndocumented(value, context.sourcePath, SERVICE_KEYS, context.sink);
-  const menuItem = readJsonFieldFact(
-    value,
+  addUndocumented(dictionary, context.sourcePath, SERVICE_KEYS, context.sink);
+  const menuItem = readStringDictionaryFact(
+    dictionary,
     "NSMenuItem",
     context.sourcePath,
     "Menu item title for this service.",
     context.sink,
+    context.wrappedScalars,
   );
   const message = readStringFact(
-    value,
+    dictionary,
     "NSMessage",
     context.sourcePath,
     "Objective-C selector the service invokes.",
     context.sink,
   );
   const portName = readStringFact(
-    value,
+    dictionary,
     "NSPortName",
     context.sourcePath,
     "Port or registered object name that receives the message.",
     context.sink,
   );
   const sendTypes = readStringArrayFacts(
-    value,
+    dictionary,
     "NSSendTypes",
     context.sourcePath,
     "Pasteboard types the service accepts.",
     context.sink,
   );
   const returnTypes = readStringArrayFacts(
-    value,
+    dictionary,
     "NSReturnTypes",
     context.sourcePath,
     "Pasteboard types the service returns.",
     context.sink,
   );
-  const keyEquivalent = readJsonFieldFact(
-    value,
+  const keyEquivalent = readStringDictionaryFact(
+    dictionary,
     "NSKeyEquivalent",
     context.sourcePath,
     "Keyboard shortcut for the service.",
     context.sink,
+    context.wrappedScalars,
   );
   const timeout = readJsonFieldFact(
-    value,
+    dictionary,
     "NSTimeout",
     context.sourcePath,
     "Service timeout in milliseconds.",
@@ -1231,7 +1339,7 @@ const interpretServiceItem = (
     "number",
   );
   const userData = readStringFact(
-    value,
+    dictionary,
     "NSUserData",
     context.sourcePath,
     "Opaque string passed with the service request.",
@@ -1253,23 +1361,23 @@ const interpretServiceItem = (
   };
 };
 
-type ArrayItemInterpreter = (
+type ArrayItemInterpreter<T> = (
   value: JsonValue,
   context: ItemContext,
-) => unknown | null;
+) => T | null;
 
-const interpretArrayFamily = (
+const interpretArrayFamily = <T>(
   root: RootKey,
   baseKey: string,
   meaning: string,
-  interpretItem: ArrayItemInterpreter,
-): unknown => {
+  interpretItem: ArrayItemInterpreter<T>,
+): FamilyFor<T> => {
   const variants = variantSources(root, baseKey).map((source) => {
     if (!source.exists) return notDeclaredVariant(source);
     if (!Array.isArray(source.value))
       return malformedVariant(source, `Expected an array for ${baseKey}`);
     const sink: IssueSink = { malformed: [], undocumented: [] };
-    const declarations: unknown[] = [];
+    const declarations: T[] = [];
     source.value.forEach((item, index) => {
       const itemPath = `${source.sourceKey}[${index}]`;
       const declaration = interpretItem(item, {
@@ -1278,6 +1386,9 @@ const interpretArrayFamily = (
         sourceAppleKey: baseKey,
         meaning: itemMeaning(baseKey),
         sink,
+        ...(root.wrappedScalars === undefined
+          ? {}
+          : { wrappedScalars: root.wrappedScalars }),
       });
       if (declaration !== null) declarations.push(declaration);
     });
@@ -1285,7 +1396,7 @@ const interpretArrayFamily = (
       source_key: source.sourceKey,
       source_path: source.sourceKey,
       qualifiers: source.qualifiers,
-      status: "declared",
+      status: "declared" as const,
       declarations,
       malformed: sink.malformed,
       undocumented: sink.undocumented,
@@ -1317,7 +1428,7 @@ const itemMeaning = (baseKey: string): string =>
 const interpretSimpleStringArrayItem = (
   value: JsonValue,
   context: ItemContext,
-): unknown | null => {
+): Fact | null => {
   if (typeof value !== "string") {
     addMalformed(
       context.sink,
@@ -1342,7 +1453,7 @@ const interpretSimpleStringArrayItem = (
 const interpretBackgroundModeItem = (
   value: JsonValue,
   context: ItemContext,
-): unknown | null => {
+): Fact | null => {
   if (typeof value !== "string") {
     addMalformed(
       context.sink,
@@ -1369,20 +1480,22 @@ const interpretBackgroundModeItem = (
   );
 };
 
-const interpretExtensionPoint = (root: RootKey): unknown => {
+const interpretExtensionPoint = (root: RootKey): FamilyFor<ExtensionItem> => {
   const baseKey = "NSExtension";
   const meaning =
     "App extension declaration and the extension point declared by NSExtensionPointIdentifier.";
   const variants = variantSources(root, baseKey).map((source) => {
     if (!source.exists) return notDeclaredVariant(source);
-    if (!isRecord(source.value))
+    const dictionary = plistDictionary(source.value, root.wrappedScalars);
+    if (dictionary === undefined)
       return malformedVariant(source, "Expected a dictionary for NSExtension");
     const sink: IssueSink = { malformed: [], undocumented: [] };
+    addUndocumented(dictionary, source.sourceKey, EXTENSION_KEYS, sink);
     const identifierMeaning =
       "Extension point identifier the extension plugs into.";
     let identifier: Fact | undefined;
-    if (hasKey(source.value, "NSExtensionPointIdentifier")) {
-      const raw = ownValue(source.value, "NSExtensionPointIdentifier");
+    if (hasKey(dictionary, "NSExtensionPointIdentifier")) {
+      const raw = ownValue(dictionary, "NSExtensionPointIdentifier");
       const path = childPath(source.sourceKey, "NSExtensionPointIdentifier");
       if (typeof raw !== "string") {
         addMalformed(
@@ -1413,7 +1526,7 @@ const interpretExtensionPoint = (root: RootKey): unknown => {
       source_key: source.sourceKey,
       source_path: source.sourceKey,
       qualifiers: source.qualifiers,
-      status: "declared",
+      status: "declared" as const,
       declarations: [
         {
           source_key: source.sourceKey,
@@ -1437,8 +1550,8 @@ const interpretExtensionPoint = (root: RootKey): unknown => {
   };
 };
 
-const interpretUsageDescriptions = (root: RootKey): unknown => {
-  const entries: unknown[] = [];
+const interpretUsageDescriptions = (root: RootKey): UsageDescriptions => {
+  const entries: UsageEntry[] = [];
   for (const key of Object.keys(root.record)) {
     const suffix = parseSuffixedKey(key);
     let baseKey = key;
@@ -1508,19 +1621,15 @@ const atsGlobalFact = (
   key: (typeof ATS_GLOBAL_KEYS)[number],
   meaning: string,
   sink: IssueSink,
-): Fact => {
-  const fact = readBooleanFact(ats, key, atsPath, meaning, key, false, sink);
-  if (fact !== undefined) return fact;
-  return makeFact(false, key, childPath(atsPath, key), key, meaning, {
-    defaulted: true,
-  });
-};
+): Fact | null =>
+  readBooleanFact(ats, key, atsPath, meaning, key, false, sink) ?? null;
 
 const interpretAtsItem = (
   value: JsonRecord,
   source: VariantSource,
   sink: IssueSink,
-): unknown => {
+  wrappedScalars?: PlistWrappedScalars,
+): AtsItem => {
   const atsPath = source.sourceKey;
   for (const key of Object.keys(value))
     if (!ATS_DOCUMENTED_KEYS.has(key)) {
@@ -1567,21 +1676,44 @@ const interpretAtsItem = (
   const presentOverrideKeys = ATS_OVERRIDE_GLOBAL_KEYS.filter((key) =>
     hasKey(value, key),
   );
+  const overrideGlobals: Readonly<
+    Record<(typeof ATS_OVERRIDE_GLOBAL_KEYS)[number], Fact | null>
+  > = {
+    NSAllowsArbitraryLoadsForMedia: globals.arbitrary_loads_for_media,
+    NSAllowsArbitraryLoadsInWebContent: globals.arbitrary_loads_in_web_content,
+    NSAllowsLocalNetworking: globals.local_networking,
+  };
+  const malformedOverrideKeys = presentOverrideKeys.filter(
+    (key) => overrideGlobals[key] === null,
+  );
   const arbitraryLoadsEnabled =
+    globals.arbitrary_loads !== null &&
     globals.arbitrary_loads.value === true &&
     globals.arbitrary_loads.defaulted === false;
-  const earlyEffective = arbitraryLoadsEnabled ? "YES" : "NO";
-  const lateEffective =
-    presentOverrideKeys.length > 0
-      ? "NO"
+  const earlyEffective: AtsRule["effective_arbitrary_loads"] =
+    globals.arbitrary_loads === null
+      ? "unknown"
       : arbitraryLoadsEnabled
         ? "YES"
         : "NO";
-  const arbitraryLoadRules = [
+  const lateEffective: AtsRule["effective_arbitrary_loads"] =
+    presentOverrideKeys.length > 0
+      ? malformedOverrideKeys.length > 0
+        ? "unknown"
+        : "NO"
+      : globals.arbitrary_loads === null
+        ? "unknown"
+        : arbitraryLoadsEnabled
+          ? "YES"
+          : "NO";
+  const arbitraryLoadRules: AtsRule[] = [
     {
       platform_range: "iOS 9.0 and macOS 10.11",
       effective_arbitrary_loads: earlyEffective,
-      rule: "NSAllowsArbitraryLoads applies on iOS 9.0 and macOS 10.11; the other global exception keys are ignored on those systems.",
+      rule:
+        globals.arbitrary_loads === null
+          ? "NSAllowsArbitraryLoads has a malformed value; the effective arbitrary-loads setting on iOS 9.0 and macOS 10.11 is unknown, and the other global exception keys are ignored on those systems."
+          : "NSAllowsArbitraryLoads applies on iOS 9.0 and macOS 10.11; the other global exception keys are ignored on those systems.",
       governing_keys: ["NSAllowsArbitraryLoads"],
       ignored_keys: [...ATS_OVERRIDE_GLOBAL_KEYS],
     },
@@ -1590,22 +1722,27 @@ const interpretAtsItem = (
       effective_arbitrary_loads: lateEffective,
       rule:
         presentOverrideKeys.length > 0
-          ? `${presentOverrideKeys.join(", ")} present; NSAllowsArbitraryLoads is ignored (effective NO) on iOS 10 or later and macOS 10.12 or later.`
-          : "NSAllowsArbitraryLoads applies on iOS 10 or later and macOS 10.12 or later when no other global exception key is present.",
+          ? malformedOverrideKeys.length > 0
+            ? `${presentOverrideKeys.join(", ")} present; ${malformedOverrideKeys.join(", ")} has a malformed value, so the effective arbitrary-loads setting on iOS 10 or later and macOS 10.12 or later is unknown.`
+            : `${presentOverrideKeys.join(", ")} present; NSAllowsArbitraryLoads is ignored (effective NO) on iOS 10 or later and macOS 10.12 or later.`
+          : globals.arbitrary_loads === null
+            ? "NSAllowsArbitraryLoads has a malformed value; the effective arbitrary-loads setting on iOS 10 or later and macOS 10.12 or later is unknown."
+            : "NSAllowsArbitraryLoads applies on iOS 10 or later and macOS 10.12 or later when no other global exception key is present.",
       governing_keys:
         presentOverrideKeys.length > 0
-          ? presentOverrideKeys
+          ? [...presentOverrideKeys]
           : ["NSAllowsArbitraryLoads"],
       ignored_keys:
         presentOverrideKeys.length > 0 ? ["NSAllowsArbitraryLoads"] : [],
     },
   ];
 
-  const exceptionDomains: unknown[] = [];
+  const exceptionDomains: ExceptionDomain[] = [];
   if (hasKey(value, "NSExceptionDomains")) {
     const rawDomains = ownValue(value, "NSExceptionDomains");
     const domainsPath = childPath(atsPath, "NSExceptionDomains");
-    if (!isRecord(rawDomains)) {
+    const domainDictionary = plistDictionary(rawDomains, wrappedScalars);
+    if (domainDictionary === undefined) {
       addMalformed(
         sink,
         "NSExceptionDomains",
@@ -1616,12 +1753,16 @@ const interpretAtsItem = (
         "Expected a dictionary for NSExceptionDomains",
       );
     } else {
-      for (const domain of Object.keys(rawDomains)) {
-        const rawDomain = ownValue(rawDomains, domain);
+      for (const domain of Object.keys(domainDictionary)) {
+        const rawDomain = ownValue(domainDictionary, domain);
         const domainPath = childPath(domainsPath, domain);
         const statement =
           "NSExceptionDomains declares ATS exceptions for this domain; the global ATS exception keys do not apply to this domain even when NSExceptionDomains is empty. NSIncludesSubdomains controls whether subdomains are included.";
-        if (!isRecord(rawDomain)) {
+        const domainDictionaryEntry = plistDictionary(
+          rawDomain,
+          wrappedScalars,
+        );
+        if (domainDictionaryEntry === undefined) {
           exceptionDomains.push({
             domain,
             source_path: domainPath,
@@ -1635,9 +1776,14 @@ const interpretAtsItem = (
           });
           continue;
         }
-        addUndocumented(rawDomain, domainPath, EXCEPTION_DOMAIN_KEYS, sink);
+        addUndocumented(
+          domainDictionaryEntry,
+          domainPath,
+          EXCEPTION_DOMAIN_KEYS,
+          sink,
+        );
         const includesSubdomains = readBooleanFact(
-          rawDomain,
+          domainDictionaryEntry,
           "NSIncludesSubdomains",
           domainPath,
           "Whether this exception domain also includes its subdomains.",
@@ -1646,7 +1792,7 @@ const interpretAtsItem = (
           sink,
         );
         const allowsInsecure = readBooleanFact(
-          rawDomain,
+          domainDictionaryEntry,
           "NSExceptionAllowsInsecureHTTPLoads",
           domainPath,
           "Whether insecure HTTP loads are allowed for this domain.",
@@ -1654,35 +1800,18 @@ const interpretAtsItem = (
           false,
           sink,
         );
-        const minimumTls = (() => {
-          const key = "NSExceptionMinimumTLSVersion";
-          const meaning = "Minimum TLS version this domain requires.";
-          if (!hasKey(rawDomain, key))
-            return makeFact(
-              "TLSv1.2",
-              key,
-              childPath(domainPath, key),
-              key,
-              meaning,
-              { defaulted: true },
-            );
-          const raw = ownValue(rawDomain, key);
-          if (typeof raw !== "string") {
-            addMalformed(
-              sink,
-              key,
-              childPath(domainPath, key),
-              key,
-              meaning,
-              raw ?? null,
-              `Expected a string for ${key}`,
-            );
-            return undefined;
-          }
-          return makeFact(raw, key, childPath(domainPath, key), key, meaning);
-        })();
+        const minimumTls = readClosedStringFact(
+          domainDictionaryEntry,
+          "NSExceptionMinimumTLSVersion",
+          domainPath,
+          "Minimum TLS version this domain requires.",
+          "NSExceptionMinimumTLSVersion",
+          TLS_VERSIONS,
+          "TLSv1.2",
+          sink,
+        );
         const forwardSecrecy = readBooleanFact(
-          rawDomain,
+          domainDictionaryEntry,
           "NSExceptionRequiresForwardSecrecy",
           domainPath,
           "Whether this domain requires perfect forward secrecy.",
@@ -1691,7 +1820,7 @@ const interpretAtsItem = (
           sink,
         );
         const certificateTransparency = readBooleanFact(
-          rawDomain,
+          domainDictionaryEntry,
           "NSRequiresCertificateTransparency",
           domainPath,
           "Whether this domain requires Certificate Transparency.",
@@ -1729,11 +1858,12 @@ const interpretAtsItem = (
     }
   }
 
-  const pinnedDomains: unknown[] = [];
+  const pinnedDomains: PinnedDomain[] = [];
   if (hasKey(value, "NSPinnedDomains")) {
     const rawDomains = ownValue(value, "NSPinnedDomains");
     const domainsPath = childPath(atsPath, "NSPinnedDomains");
-    if (!isRecord(rawDomains)) {
+    const domainDictionary = plistDictionary(rawDomains, wrappedScalars);
+    if (domainDictionary === undefined) {
       addMalformed(
         sink,
         "NSPinnedDomains",
@@ -1744,12 +1874,13 @@ const interpretAtsItem = (
         "Expected a dictionary for NSPinnedDomains",
       );
     } else {
-      for (const domain of Object.keys(rawDomains)) {
-        const rawDomain = ownValue(rawDomains, domain);
+      for (const domain of Object.keys(domainDictionary)) {
+        const rawDomain = ownValue(domainDictionary, domain);
         const domainPath = childPath(domainsPath, domain);
         const meaning =
           "One NSPinnedDomains entry with its included subdomains and CA or leaf SPKI pins.";
-        if (!isRecord(rawDomain)) {
+        const pinnedDomainEntry = plistDictionary(rawDomain, wrappedScalars);
+        if (pinnedDomainEntry === undefined) {
           pinnedDomains.push({
             domain,
             source_path: domainPath,
@@ -1762,9 +1893,14 @@ const interpretAtsItem = (
           });
           continue;
         }
-        addUndocumented(rawDomain, domainPath, PINNED_DOMAIN_KEYS, sink);
+        addUndocumented(
+          pinnedDomainEntry,
+          domainPath,
+          PINNED_DOMAIN_KEYS,
+          sink,
+        );
         const includesSubdomains = readBooleanFact(
-          rawDomain,
+          pinnedDomainEntry,
           "NSIncludesSubdomains",
           domainPath,
           "Whether this pinned domain also includes its subdomains.",
@@ -1775,9 +1911,9 @@ const interpretAtsItem = (
         const readIdentities = (
           categoryKey: "NSPinnedCAIdentities" | "NSPinnedLeafIdentities",
           categoryMeaning: string,
-        ): unknown[] => {
-          if (!hasKey(rawDomain, categoryKey)) return [];
-          const rawList = ownValue(rawDomain, categoryKey);
+        ): PinnedIdentity[] => {
+          if (!hasKey(pinnedDomainEntry, categoryKey)) return [];
+          const rawList = ownValue(pinnedDomainEntry, categoryKey);
           const listPath = childPath(domainPath, categoryKey);
           if (!Array.isArray(rawList)) {
             addMalformed(
@@ -1791,10 +1927,14 @@ const interpretAtsItem = (
             );
             return [];
           }
-          const identities: unknown[] = [];
+          const identities: PinnedIdentity[] = [];
           rawList.forEach((rawIdentity, index) => {
             const identityPath = `${listPath}[${index}]`;
-            if (!isRecord(rawIdentity)) {
+            const identityDictionary = plistDictionary(
+              rawIdentity,
+              wrappedScalars,
+            );
+            if (identityDictionary === undefined) {
               addMalformed(
                 sink,
                 categoryKey,
@@ -1807,7 +1947,7 @@ const interpretAtsItem = (
               return;
             }
             addUndocumented(
-              rawIdentity,
+              identityDictionary,
               identityPath,
               PINNED_IDENTITY_KEYS,
               sink,
@@ -1815,7 +1955,7 @@ const interpretAtsItem = (
             const fixtureKey = "SPKI-SHA256-BASE64";
             const fixtureMeaning =
               "Base64-encoded SHA-256 digest of the certificate public key.";
-            if (!hasKey(rawIdentity, fixtureKey)) {
+            if (!hasKey(identityDictionary, fixtureKey)) {
               addMalformed(
                 sink,
                 fixtureKey,
@@ -1827,7 +1967,7 @@ const interpretAtsItem = (
               );
               return;
             }
-            const rawPin = ownValue(rawIdentity, fixtureKey);
+            const rawPin = ownValue(identityDictionary, fixtureKey);
             if (typeof rawPin !== "string") {
               addMalformed(
                 sink,
@@ -1900,24 +2040,30 @@ const interpretAtsItem = (
   };
 };
 
-const interpretAppTransportSecurity = (root: RootKey): unknown => {
+const interpretAppTransportSecurity = (root: RootKey): FamilyFor<AtsItem> => {
   const baseKey = "NSAppTransportSecurity";
   const meaning =
     "App Transport Security global exceptions, per-domain exceptions and certificate pinning declarations.";
   const variants = variantSources(root, baseKey).map((source) => {
     if (!source.exists) return notDeclaredVariant(source);
-    if (!isRecord(source.value))
+    const dictionary = plistDictionary(source.value, root.wrappedScalars);
+    if (dictionary === undefined)
       return malformedVariant(
         source,
         "Expected a dictionary for NSAppTransportSecurity",
       );
     const sink: IssueSink = { malformed: [], undocumented: [] };
-    const declaration = interpretAtsItem(source.value, source, sink);
+    const declaration = interpretAtsItem(
+      dictionary,
+      source,
+      sink,
+      root.wrappedScalars,
+    );
     return {
       source_key: source.sourceKey,
       source_path: source.sourceKey,
       qualifiers: source.qualifiers,
-      status: "declared",
+      status: "declared" as const,
       declarations: [declaration],
       malformed: sink.malformed,
       undocumented: sink.undocumented,
@@ -1931,7 +2077,15 @@ const interpretAppTransportSecurity = (root: RootKey): unknown => {
   };
 };
 
-const interpretApplied = (root: RootKey): InfoPlistInterpretation => {
+const qualifiersOverlap = (left: Qualifiers, right: Qualifiers): boolean =>
+  (left.platform === null ||
+    right.platform === null ||
+    left.platform === right.platform) &&
+  (left.device === null ||
+    right.device === null ||
+    left.device === right.device);
+
+const interpretApplied = (root: RootKey): AppliedResult => {
   const urlTypes = interpretArrayFamily(
     root,
     "CFBundleURLTypes",
@@ -1990,35 +2144,48 @@ const interpretApplied = (root: RootKey): InfoPlistInterpretation => {
   const usageDescriptions = interpretUsageDescriptions(root);
   const ats = interpretAppTransportSecurity(root);
 
-  const exportedIdentifiers = new Set<string>();
-  const collectIdentifiers = (family: unknown): void => {
-    const variants = (family as { variants: { declarations: unknown[] }[] })
-      .variants;
-    for (const variant of variants)
-      for (const declaration of variant.declarations) {
-        const identifier = (declaration as { identifier?: { value?: unknown } })
-          .identifier?.value;
-        if (typeof identifier === "string") exportedIdentifiers.add(identifier);
-      }
-  };
-  collectIdentifiers(exportedTypes);
-  const importedNotes: string[] = [];
-  for (const variant of (
-    importedTypes as { variants: { declarations: unknown[] }[] }
-  ).variants)
+  const exportedIdentifiers = new Map<
+    string,
+    { readonly sourceKey: string; readonly qualifiers: Qualifiers }[]
+  >();
+  for (const variant of exportedTypes.variants)
     for (const declaration of variant.declarations) {
-      const identifier = (declaration as { identifier?: { value?: unknown } })
-        .identifier?.value;
-      if (typeof identifier === "string" && exportedIdentifiers.has(identifier))
-        importedNotes.push(
-          `Identifier ${identifier} is also declared in UTExportedTypeDeclarations; the exported declaration takes precedence.`,
-        );
+      const identifier = declaration.identifier?.value;
+      if (typeof identifier !== "string") continue;
+      const matches = exportedIdentifiers.get(identifier) ?? [];
+      matches.push({
+        sourceKey: variant.source_key,
+        qualifiers: variant.qualifiers,
+      });
+      exportedIdentifiers.set(identifier, matches);
     }
-  if (importedNotes.length > 0)
-    (importedTypes as { precedence_notes: string[] }).precedence_notes =
-      importedNotes;
+  const importedNotes: string[] = [];
+  for (const variant of importedTypes.variants)
+    for (const declaration of variant.declarations) {
+      const identifier = declaration.identifier?.value;
+      if (typeof identifier !== "string") continue;
+      const matches = (exportedIdentifiers.get(identifier) ?? []).filter(
+        (exported) =>
+          qualifiersOverlap(exported.qualifiers, variant.qualifiers),
+      );
+      if (matches.length === 0) continue;
+      const qualified =
+        variant.source_key !== "UTImportedTypeDeclarations" ||
+        matches.some(
+          (exported) => exported.sourceKey !== "UTExportedTypeDeclarations",
+        );
+      importedNotes.push(
+        qualified
+          ? `Identifier ${identifier} is also declared in UTExportedTypeDeclarations for overlapping qualifiers (${matches.map((exported) => exported.sourceKey).join(", ")} and ${variant.source_key}); the exported declaration takes precedence.`
+          : `Identifier ${identifier} is also declared in UTExportedTypeDeclarations; the exported declaration takes precedence.`,
+      );
+    }
+  const importedTypesResult: FamilyFor<TypeDeclarationItem> =
+    importedNotes.length === 0
+      ? importedTypes
+      : { ...importedTypes, precedence_notes: importedNotes };
 
-  const foldedKeys = [];
+  const foldedKeys: FoldedKey[] = [];
   for (const key of Object.keys(root.record)) {
     const suffix = parseSuffixedKey(key);
     if (suffix === null || root.invalidSuffixKeys.has(key)) continue;
@@ -2037,7 +2204,7 @@ const interpretApplied = (root: RootKey): InfoPlistInterpretation => {
     });
   }
 
-  const unrecognizedQualifiers = [];
+  const unrecognizedQualifiers: UnrecognizedQualifier[] = [];
   for (const key of Object.keys(root.record)) {
     if (!root.invalidSuffixKeys.has(key)) continue;
     const suffix = parseSuffixedKey(key);
@@ -2064,7 +2231,7 @@ const interpretApplied = (root: RootKey): InfoPlistInterpretation => {
       queried_schemes: queriedSchemes,
       document_types: documentTypes,
       exported_type_declarations: exportedTypes,
-      imported_type_declarations: importedTypes,
+      imported_type_declarations: importedTypesResult,
       user_activity_types: userActivityTypes,
       services,
       extension_point: extensionPoint,
@@ -2078,7 +2245,7 @@ const interpretApplied = (root: RootKey): InfoPlistInterpretation => {
     folded_keys: foldedKeys,
     unrecognized_qualifiers: unrecognizedQualifiers,
     limitations: [...LIMITATIONS],
-  } as InfoPlistInterpretation;
+  };
 };
 
 const fileBasename = (sourcePath: string): string => {
@@ -2089,6 +2256,7 @@ const fileBasename = (sourcePath: string): string => {
 export const interpretInfoPlist = (
   sourcePath: string,
   value: JsonValue,
+  wrappedScalars?: PlistWrappedScalars,
 ): InfoPlistInterpretation => {
   const name = fileBasename(sourcePath);
   if (name !== "Info.plist")
@@ -2098,7 +2266,8 @@ export const interpretInfoPlist = (
       covered_key_families: [...COVERED_KEY_FAMILIES],
       limitations: [...LIMITATIONS],
     };
-  if (!isRecord(value))
+  const dictionary = plistDictionary(value, wrappedScalars);
+  if (dictionary === undefined)
     return {
       applied: false,
       reason:
@@ -2106,5 +2275,5 @@ export const interpretInfoPlist = (
       covered_key_families: [...COVERED_KEY_FAMILIES],
       limitations: [...LIMITATIONS],
     };
-  return interpretApplied(collectRootKeys(value));
+  return interpretApplied(collectRootKeys(dictionary, wrappedScalars));
 };
