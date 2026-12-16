@@ -12,6 +12,8 @@
 
 - Preserve unknown kernel export-CRC layouts as raw section evidence and honor cancellation during long symbol-name scans. [#14394](https://github.com/morluto/rea/pull/14394). Thanks @saariuslystoned. Bound section and long-name digest work between cancellation checks.
 
+- Inspect native build provenance from ELF, PE and Mach-O with paged findings, caller-selected limits, explicit coverage and bounded string scans. Preserve exact source offsets, measured file-limit recovery, unknown CPU profiles, validated Rich headers and SQLite-specific attribution while counting shared metadata once. [#15061](https://github.com/morluto/rea/pull/15061). Thanks @EmirhanSyl. Use the shared bounded ULEB128 decoder for Arm attributes while preserving exact safe-integer values.
+
 - Identify Fortran toolchains from corroborating GNU, Intel and LLVM Flang markers, preserving unknown versions and ambiguous language evidence. [#16822](https://github.com/morluto/rea/pull/16822). Thanks @thehobbit85.
 
 - Accept Wireshark 5 alongside Wireshark 4 for recorded packet analysis, retaining the existing capability and version checks. [#16699](https://github.com/morluto/rea/pull/16699). Thanks @anant8140.

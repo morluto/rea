@@ -316,6 +316,31 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_native_build_provenance"),
+    {
+      description:
+        "Inspect compilers, target attributes, and library versions in an ELF, PE, or thin Mach-O image",
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: {
+        path: { description: "Local ELF, PE, or thin Mach-O image" },
+        max_findings: {
+          description:
+            "Maximum distinct findings retained before paging (default 16384)",
+        },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/nativeBuildProvenance.js")
+        ).createNativeBuildProvenanceService(),
+      "rea-native-build-provenance",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_byte_entropy"),
     {
       description:

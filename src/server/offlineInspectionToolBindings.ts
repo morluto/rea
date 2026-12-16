@@ -3,6 +3,7 @@ import type { ApkSignatureService } from "../application/apkSignature/ApkSignatu
 import type { DesktopApplicationService } from "../application/artifacts/DesktopApplicationService.js";
 import type { AppleIpsService } from "../application/binaryDiagnostics/AppleIpsService.js";
 import type { BinaryHardeningService } from "../application/binaryDiagnostics/BinaryHardeningService.js";
+import type { NativeBuildProvenanceService } from "../application/binaryDiagnostics/NativeBuildProvenanceService.js";
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
 import type { FileStringsService } from "../application/binaryDiagnostics/FileStringsService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
@@ -185,6 +186,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<BinaryHardeningService>,
+  nativeBuildProvenance: ((service) => ({
+    inspect_native_build_provenance: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<NativeBuildProvenanceService>,
   peCertificates: ((service) => ({
     inspect_pe_certificates: {
       admission: "sdk",

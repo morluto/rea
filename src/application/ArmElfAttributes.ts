@@ -13,6 +13,10 @@ import {
 } from "../domain/elfSectionHeader.js";
 import { readLeb128, ULEB64 } from "../domain/leb128.js";
 import { readElfDeclarations } from "./ElfDeclarationReader.js";
+import {
+  visitArmAttributeSubsections,
+  visitAeabiScopes,
+} from "../domain/armAttributeFraming.js";
 
 /** Observed AEABI declarations and coverage of their source tables. */
 export interface ArmElfAttributesInspection {
@@ -159,21 +163,6 @@ const scanAeabiScope = (
   };
 };
 
-/** Skip a scope's NUL-terminated ULEB128 index list; the tags follow it. */
-const skipAeabiIndices = (
-  section: Buffer,
-  start: number,
-  end: number,
-): number | null => {
-  let cursor = start;
-  for (;;) {
-    const index = readUleb128(section, cursor, end);
-    if (index === null) return null;
-    if (index.value === 0) return index.next;
-    cursor = index.next;
-  }
-};
-
 /**
  * Walk one aeabi subsection's length-delimited scope blocks. File scopes carry
  * the primary declaration and must agree when repeated; Section and Symbol
@@ -185,7 +174,6 @@ const aeabiDeclarations = (
   start: number,
   end: number,
 ): AeabiDeclarations | null => {
-  let cursor = start;
   let declarations: Pick<AeabiDeclarations, "cpuArch" | "cpuArchProfile"> =
     NO_AEABI_DECLARATIONS;
   let allDeclarations: Pick<AeabiDeclarations, "cpuArch" | "cpuArchProfile"> =
@@ -201,37 +189,31 @@ const aeabiDeclarations = (
     (scanned.cpuArchProfile !== null &&
       allDeclarations.cpuArchProfile !== null &&
       scanned.cpuArchProfile !== allDeclarations.cpuArchProfile);
-  while (cursor < end) {
-    const scope = readUleb128(section, cursor, end);
-    if (scope === null || scope.value < 1 || scope.value > 3) return null;
-    if (scope.next + 4 > end) return null;
-    const blockEnd =
-      cursor +
-      new BinaryReader(section, true, "ARM attributes").u32(scope.next);
-    if (blockEnd < scope.next + 4 || blockEnd > end) return null;
-    // Section and Symbol scopes open with a NUL-terminated ULEB128
-    // index list naming the regions or symbols their tags apply to.
-    const tagsStart =
-      scope.value === 1
-        ? scope.next + 4
-        : skipAeabiIndices(section, scope.next + 4, blockEnd);
-    if (tagsStart === null) return null;
-    const scanned = scanAeabiScope(section, tagsStart, blockEnd);
-    if (scanned === null) return null;
-    if (scanned.repeatedDeclarationConflicts || disagrees(scanned))
-      conflict = true;
-    extensions.push(...scanned.extensions);
-    allDeclarations = {
-      cpuArch: scanned.cpuArch ?? allDeclarations.cpuArch,
-      cpuArchProfile: scanned.cpuArchProfile ?? allDeclarations.cpuArchProfile,
-    };
-    if (scope.value === 1)
-      declarations = {
-        cpuArch: scanned.cpuArch ?? declarations.cpuArch,
-        cpuArchProfile: scanned.cpuArchProfile ?? declarations.cpuArchProfile,
+  const reader = new BinaryReader(section, true, "ARM attributes");
+  const framed = visitAeabiScopes(
+    start,
+    end,
+    { u32: (at) => reader.u32(at), uleb: readUleb128.bind(null, section) },
+    ({ scope, start: attributesStart, end: scopeEnd }) => {
+      const scanned = scanAeabiScope(section, attributesStart, scopeEnd);
+      if (scanned === null) return err("Malformed AEABI attributes");
+      if (scanned.repeatedDeclarationConflicts || disagrees(scanned))
+        conflict = true;
+      extensions.push(...scanned.extensions);
+      allDeclarations = {
+        cpuArch: scanned.cpuArch ?? allDeclarations.cpuArch,
+        cpuArchProfile:
+          scanned.cpuArchProfile ?? allDeclarations.cpuArchProfile,
       };
-    cursor = blockEnd;
-  }
+      if (scope === 1)
+        declarations = {
+          cpuArch: scanned.cpuArch ?? declarations.cpuArch,
+          cpuArchProfile: scanned.cpuArchProfile ?? declarations.cpuArchProfile,
+        };
+      return ok(undefined);
+    },
+  );
+  if (!framed.ok) return null;
   return {
     ...declarations,
     extensions,
@@ -248,61 +230,53 @@ const aeabiDeclarations = (
  * declaration.
  */
 const armAttributesDeclarations = (section: Buffer): AeabiDeclarations => {
-  if (section.length < 2 || section[0] !== 0x41) return NO_AEABI_DECLARATIONS;
-  let cursor = 1;
+  const reader = new BinaryReader(section, true, "ARM attributes");
   let merged: AeabiDeclarations | null = null;
-  while (cursor + 4 <= section.length) {
-    const subsectionEnd =
-      cursor + new BinaryReader(section, true, "ARM attributes").u32(cursor);
-    if (
-      subsectionEnd <= cursor + 4 ||
-      subsectionEnd > section.length ||
-      subsectionEnd > cursor + ARM_ATTRIBUTES_MAX_BYTES
-    )
-      return NO_AEABI_DECLARATIONS;
-    const ownerEnd = skipAttributesString(section, cursor + 4, subsectionEnd);
-    if (ownerEnd === null) return NO_AEABI_DECLARATIONS;
-    const owner = section.toString("binary", cursor + 4, ownerEnd - 1);
-    if (owner === "aeabi") {
-      // Every public subsection must agree; a later declaration is a
-      // conflict, not an overwrite of the first.
-      const declarations = aeabiDeclarations(section, ownerEnd, subsectionEnd);
-      if (declarations === null || declarations.declarationConflict)
-        return NO_AEABI_DECLARATIONS;
-      if (
-        merged !== null &&
-        ((merged.observed.cpuArch !== null &&
-          declarations.observed.cpuArch !== null &&
-          merged.observed.cpuArch !== declarations.observed.cpuArch) ||
-          (merged.observed.cpuArchProfile !== null &&
-            declarations.observed.cpuArchProfile !== null &&
-            merged.observed.cpuArchProfile !==
-              declarations.observed.cpuArchProfile))
-      )
-        return NO_AEABI_DECLARATIONS;
-      merged =
-        merged === null
-          ? declarations
-          : {
-              cpuArch: declarations.cpuArch ?? merged.cpuArch,
-              cpuArchProfile:
-                declarations.cpuArchProfile ?? merged.cpuArchProfile,
-              extensions: [...merged.extensions, ...declarations.extensions],
-              observed: {
-                cpuArch:
-                  declarations.observed.cpuArch ?? merged.observed.cpuArch,
+  const framed = visitArmAttributeSubsections(
+    section,
+    0,
+    section.length,
+    (at) => reader.u32(at),
+    ({ vendor, start, end }) => {
+      if (vendor === "aeabi") {
+        // Every public subsection must agree; a later declaration is a
+        // conflict, not an overwrite of the first.
+        const declarations = aeabiDeclarations(section, start, end);
+        if (declarations === null || declarations.declarationConflict)
+          return err("Malformed or conflicting AEABI declaration");
+        if (
+          merged !== null &&
+          ((merged.observed.cpuArch !== null &&
+            declarations.observed.cpuArch !== null &&
+            merged.observed.cpuArch !== declarations.observed.cpuArch) ||
+            (merged.observed.cpuArchProfile !== null &&
+              declarations.observed.cpuArchProfile !== null &&
+              merged.observed.cpuArchProfile !==
+                declarations.observed.cpuArchProfile))
+        )
+          return err("Malformed or conflicting AEABI declaration");
+        merged =
+          merged === null
+            ? declarations
+            : {
+                cpuArch: declarations.cpuArch ?? merged.cpuArch,
                 cpuArchProfile:
-                  declarations.observed.cpuArchProfile ??
-                  merged.observed.cpuArchProfile,
-              },
-              declarationConflict: false,
-            };
-    }
-    cursor = subsectionEnd;
-  }
-  return cursor === section.length
-    ? (merged ?? NO_AEABI_DECLARATIONS)
-    : NO_AEABI_DECLARATIONS;
+                  declarations.cpuArchProfile ?? merged.cpuArchProfile,
+                extensions: [...merged.extensions, ...declarations.extensions],
+                observed: {
+                  cpuArch:
+                    declarations.observed.cpuArch ?? merged.observed.cpuArch,
+                  cpuArchProfile:
+                    declarations.observed.cpuArchProfile ??
+                    merged.observed.cpuArchProfile,
+                },
+                declarationConflict: false,
+              };
+      }
+      return ok(undefined);
+    },
+  );
+  return framed.ok ? (merged ?? NO_AEABI_DECLARATIONS) : NO_AEABI_DECLARATIONS;
 };
 
 /**

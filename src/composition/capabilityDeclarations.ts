@@ -31,6 +31,7 @@ import {
   APPLE_IPS_PROVIDER,
   ARTIFACT_GRAPH_PROVIDER,
   BINARY_HARDENING_PROVIDER,
+  NATIVE_BUILD_PROVENANCE_PROVIDER,
   BYTE_ENTROPY_PROVIDER,
   FILE_STRINGS_PROVIDER,
   DEVICETREE_PROVIDER,
@@ -504,6 +505,10 @@ export const CAPABILITY_DECLARATIONS = {
   binaryHardening: singleOperation(
     BINARY_HARDENING_PROVIDER,
     "inspect_binary_hardening",
+  ),
+  nativeBuildProvenance: singleOperation(
+    NATIVE_BUILD_PROVENANCE_PROVIDER,
+    "inspect_native_build_provenance",
   ),
   peResources: singleOperation(PE_RESOURCES_PROVIDER, "inspect_pe_resources"),
   uniffiLibrary: singleOperation(
