@@ -36,6 +36,7 @@ export class PrivateRuntimeRoot {
   #closePromise: Promise<void> | undefined;
   #keepFilesPromise: Promise<void> | undefined;
   #keptFiles = false;
+  #keepRequested = false;
 
   private constructor(
     readonly path: string,
@@ -66,7 +67,7 @@ export class PrivateRuntimeRoot {
   }
 
   close(): Promise<void> {
-    if (this.#keepFilesPromise !== undefined) return this.#keepFilesPromise;
+    if (this.#keepRequested) return this.keepFiles();
     this.#closePromise ??= (
       this.windowsRuntime === undefined
         ? rm(this.path, { recursive: true, force: true })
@@ -83,7 +84,9 @@ export class PrivateRuntimeRoot {
    * A later close is a no-op so retained files are not deleted.
    */
   keepFiles(): Promise<void> {
-    if (this.#closePromise !== undefined) return this.#closePromise;
+    if (!this.#keepRequested && this.#closePromise !== undefined)
+      return this.#closePromise;
+    this.#keepRequested = true;
     if (this.#keptFiles && this.#keepFilesPromise !== undefined)
       return this.#keepFilesPromise;
     this.#keepFilesPromise ??= (

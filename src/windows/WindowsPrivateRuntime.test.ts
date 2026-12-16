@@ -734,6 +734,42 @@ describe("Windows private runtime keep-files release", () => {
       "runtime_keep_files",
       expect.anything(),
     );
+    await expect(runtime.close()).rejects.toBeInstanceOf(
+      WindowsRuntimeKeepFilesUnavailableError,
+    );
+    expect(nativeCall).not.toHaveBeenCalledWith(
+      "runtime_close",
+      expect.anything(),
+    );
+    expect(windowsPrivateRuntime(observation.path)).toBe(runtime);
+  });
+
+  it("retries a failed keep on the next close without deleting the directory", async () => {
+    nativeInspection.runtimeKeepFiles = true;
+    const operations: string[] = [];
+    let keepAttempts = 0;
+    nativeCall.mockImplementation((operation: string) => {
+      operations.push(operation);
+      if (operation === "runtime_create") return observation;
+      if (operation === "runtime_keep_files" && keepAttempts++ === 0)
+        throw nativeFailure(32);
+      return null;
+    });
+    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+
+    await expect(runtime.keepFiles()).rejects.toThrow("native close failed");
+    expect(windowsPrivateRuntime(observation.path)).toBe(runtime);
+
     await runtime.close();
+
+    expect(operations).toEqual([
+      "runtime_create",
+      "runtime_keep_files",
+      "runtime_keep_files",
+    ]);
+    expect(operations).not.toContain("runtime_close");
+    expect(() => windowsPrivateRuntime(observation.path)).toThrow(
+      /No native private runtime/u,
+    );
   });
 });

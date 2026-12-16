@@ -107,6 +107,7 @@ export class WindowsPrivateRuntime {
   readonly #closeAttempt = new RetryableClose();
   #activeClose: Promise<void> | undefined;
   #keepFilesPromise: Promise<void> | undefined;
+  #keepRequested = false;
   #unreleasedFiles: AnalysisCleanupLease[] = [];
   private constructor(
     readonly observation: z.infer<typeof runtimeSchema>,
@@ -267,7 +268,7 @@ export class WindowsPrivateRuntime {
   }
 
   close(): Promise<void> {
-    if (this.#keepFilesPromise !== undefined) return this.#keepFilesPromise;
+    if (this.#keepRequested) return this.keepFiles();
     this.#closing = true;
     const attempt = this.#closeAttempt.run(() => this.#remove());
     this.#activeClose = attempt;
@@ -282,7 +283,9 @@ export class WindowsPrivateRuntime {
    * deleting the directory. A later close is a no-op.
    */
   keepFiles(): Promise<void> {
-    if (this.#activeClose !== undefined) return this.#activeClose;
+    if (!this.#keepRequested && this.#activeClose !== undefined)
+      return this.#activeClose;
+    this.#keepRequested = true;
     this.#closing = true;
     this.#keepFilesPromise ??= this.#keepFiles().catch((cause: unknown) => {
       this.#keepFilesPromise = undefined;
