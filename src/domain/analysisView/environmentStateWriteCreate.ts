@@ -83,7 +83,7 @@ import {
 import {
   fittedClockFormat,
   noteFixedWidths,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 import {
   mergedCreatePlan,
   noteAmpersands,
@@ -98,7 +98,7 @@ import {
   startedSequence,
   sequenceNumber,
   spelledLike,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 
 /** The id a response names alone: a scalar body, or an object's id field or single scalar member. */
 const respondedId = (

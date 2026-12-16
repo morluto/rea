@@ -8,6 +8,7 @@ import {
   type ArtifactFilePrimaryFacts,
   ArtifactResourceScope,
   ArtifactReaderFailure,
+  MachoTargetSourceVerificationFailure,
 } from "../resources/index.js";
 import { InternalInvariantError } from "../domain/internalInvariant.js";
 import { translateNativeCommandFailure } from "./NativeCommandAnalysisError.js";
@@ -33,7 +34,10 @@ import {
   isMachOFormat,
   type BinaryTarget,
 } from "../domain/binaryTargetTypes.js";
-import type { EvidenceLocation } from "../domain/evidence.js";
+import type {
+  EvidenceLocation,
+  EvidenceSubjectTarget,
+} from "../domain/evidence.js";
 import {
   AnalysisOutputError,
   AnalysisTargetFailureError,
@@ -72,13 +76,16 @@ import { ParseFailureError } from "../domain/parseFailure.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { NativeMachoSourceVerificationFailure } from "./NativeMachoSource.js";
 import {
   isParseLimit,
   parseFailureAnalysisError,
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
 import type { ResolvedAppBundleResourceRoot } from "../domain/apple/bundleResourceRoot.js";
+import {
+  projectCarPlayEntitlements,
+  type CarPlayEntitlements,
+} from "../domain/apple/carPlay.js";
 
 export const nativeCommandCleanupFailure = (
   failures: readonly NativeCommandCleanupFailure[],
@@ -170,11 +177,11 @@ const nativeMachoSourcePrimary = (
   const formatFailure = parseFailureAnalysisError(operation, path, cause);
   if (formatFailure !== undefined) return formatFailure;
   const completed =
-    cause instanceof NativeMachoSourceVerificationFailure
+    cause instanceof MachoTargetSourceVerificationFailure
       ? cause.completed
       : undefined;
   const failed =
-    cause instanceof NativeMachoSourceVerificationFailure &&
+    cause instanceof MachoTargetSourceVerificationFailure &&
     cause.outcome.kind === "failed"
       ? nativeMachoSourcePrimary(
           artifactFilePrimaryFacts(cause.outcome.cause),
@@ -303,7 +310,7 @@ const nativeMachoProducerFailure = (
   cause: unknown,
 ): AnalysisError | undefined => {
   if (cause instanceof AnalysisError) return cause;
-  if (!(cause instanceof NativeMachoSourceVerificationFailure))
+  if (!(cause instanceof MachoTargetSourceVerificationFailure))
     return undefined;
   return cause.outcome.kind === "failed"
     ? nativeMachoProducerFailure(cause.outcome.cause)
@@ -407,6 +414,8 @@ export interface NativeObservation {
   readonly result: JsonValue;
   readonly limitations: readonly string[];
   readonly locations: readonly EvidenceLocation[];
+  /** The observed file when it is not the session target. */
+  readonly subject?: EvidenceSubjectTarget;
 }
 
 export const isNativeOperation = (
@@ -562,6 +571,7 @@ export const nativePlistObservation = (input: {
     format,
     value: parsed.value,
     bundle: parsed.bundle,
+    carplay: parsed.carplay,
     source_path: path,
     source_sha256: sourceSha256,
     ...(resourceRoot === undefined
@@ -582,6 +592,8 @@ export const nativePlistObservation = (input: {
     result: ownedJsonValueSchema.parse(result),
     limitations: parsed.limitations,
     locations: [{ kind: "artifact-path", path }],
+    // The plist is the observed file, whatever target the session opened.
+    subject: { path, sha256: sourceSha256, format: "plist" },
   };
 };
 
@@ -589,19 +601,30 @@ export const parseEntitlements = (
   output: string,
 ): {
   readonly value: JsonValue;
+  readonly carplay: CarPlayEntitlements;
   readonly limitations: readonly string[];
 } => {
   const start = output.indexOf("<?xml");
   const end = output.lastIndexOf("</plist>");
-  if (start < 0 || end < start) return { value: null, limitations: [] };
+  if (start < 0 || end < start)
+    return {
+      value: null,
+      carplay: projectCarPlayEntitlements(null),
+      limitations: [],
+    };
   const decoded = parseXmlPropertyList(
     output.slice(start, end + "</plist>".length),
   );
-  const projected = projectPlistValue(decoded.value);
+  const wrappedScalars = new WeakSet<object>();
+  const projected = projectPlistValue(decoded.value, (scalar) =>
+    wrappedScalars.add(scalar),
+  );
+  const carplay = projectCarPlayEntitlements(projected.value, wrappedScalars);
   const numbers = createPlistNumberProjection(decoded.numberLiterals);
   const value = numbers.project(projected.value);
   return {
     value,
+    carplay,
     limitations: [
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(decoded.duplicateKeys),

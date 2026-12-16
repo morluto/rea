@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { pipeline, Readable, Transform } from "node:stream";
 
 import {
@@ -91,8 +92,8 @@ export const decodedArtifactMemberSource = (
     if (readState === "idle" && !source.destroyed)
       source.destroy(cancellationFailure(signal.reason));
   };
-  signal.addEventListener("abort", onAbort, { once: true });
-  source.once("close", () => signal.removeEventListener("abort", onAbort));
+  const listener = addAbortListener(signal, onAbort);
+  source.once("close", () => listener[Symbol.dispose]());
   if (signal.aborted) onAbort();
   return source;
 };
@@ -190,7 +191,7 @@ export const ownArtifactStream = (
     output.once("close", () => {
       streams?.delete(output);
       if (decode !== undefined) streams?.delete(decode);
-      signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
       upstream.removeListener("end", onUpstreamEnd);
       resolve();
     });
@@ -200,7 +201,8 @@ export const ownArtifactStream = (
       sourceRetired = true;
       cancelRetiredSourceDecode();
     });
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const listener =
+    signal === undefined ? undefined : addAbortListener(signal, onAbort);
   upstream.once("end", onUpstreamEnd);
   if (signal?.aborted) onAbort();
   output.once("finish", () => {

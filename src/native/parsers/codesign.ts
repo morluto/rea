@@ -2,6 +2,7 @@ import {
   inspectSignatureSchema,
   type InspectSignature,
 } from "../../domain/native/nativeInspection.js";
+import { projectCarPlayEntitlements } from "../../domain/apple/carPlay.js";
 
 /**
  * Parse bounded `codesign -d --verbose=4` diagnostics, which Apple emits on
@@ -45,6 +46,7 @@ export const parseCodeSignature = (
       authorities,
       designated_requirement: values.get("designated") ?? null,
       entitlements: null,
+      carplay: projectCarPlayEntitlements(null),
       timestamp: values.get("Timestamp") ?? null,
       hardened_runtime: parseRuntime(values.get("CodeDirectory")),
       limitations: unsigned ? ["Artifact is not signed."] : [],

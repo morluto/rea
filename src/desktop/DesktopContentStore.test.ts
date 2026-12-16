@@ -39,25 +39,58 @@ it("DesktopContentStore leaves an occupied partial filename unowned", async () =
   const bytes = Buffer.from("new content");
   const partial = join(content.directory, `${sha256("new content")}.partial`);
   await writeFile(partial, "foreign content");
-  await expect(content.retainBytes(bytes)).rejects.toMatchObject({
-    code: "EEXIST",
+  const [first, second] = await Promise.allSettled([
+    content.retainBytes(bytes),
+    content.retainBytes(bytes),
+  ]);
+  expect(first).toMatchObject({
+    status: "rejected",
+    reason: { code: "EEXIST" },
   });
+  if (first.status !== "rejected" || second.status !== "rejected")
+    throw new Error("both callers must observe the publication failure");
+  expect(second.reason).toBe(first.reason);
   await expect(content.discard()).rejects.toMatchObject({ code: "ENOTEMPTY" });
   expect(await readFile(partial, "utf8")).toBe("foreign content");
+
+  await rm(partial);
+  await expect(content.retainBytes(bytes)).resolves.toEqual({
+    kind: "retained",
+    sha256: sha256("new content"),
+    size: bytes.byteLength,
+  });
+  await content.discard();
 });
 
-it("DesktopContentStore charges nothing for a write that fails", async () => {
+it("shares a failed publication and refunds its reservation once", async () => {
   const root = await createTestTempDirectory("desktop-content-failed-charge-");
-  const content = await store(root, 1024, 8);
+  const content = await store(root, 1024, 12);
+  expect(await content.retainBytes(Buffer.from("kept"))).toMatchObject({
+    kind: "retained",
+    size: 4,
+  });
   await mkdir(join(content.directory, sha256("12345678")));
-  await expect(
+  const [first, second] = await Promise.allSettled([
     content.retainBytes(Buffer.from("12345678")),
-  ).rejects.toMatchObject({ code: "EISDIR" });
-  // The whole budget is still available to the next content.
+    content.retainBytes(Buffer.from("12345678")),
+  ]);
+  expect(first).toMatchObject({
+    status: "rejected",
+    reason: { code: "EISDIR" },
+  });
+  if (first.status !== "rejected" || second.status !== "rejected")
+    throw new Error("both callers must observe the publication failure");
+  expect(second.reason).toBe(first.reason);
+  expect(content.bytes).toBe(4);
+  // The failed publication's eight bytes are available again.
   await expect(content.retainBytes(Buffer.from("abcdefgh"))).resolves.toEqual({
     kind: "retained",
     sha256: sha256("abcdefgh"),
     size: 8,
+  });
+  await expect(content.retainBytes(Buffer.from("x"))).resolves.toEqual({
+    kind: "omitted",
+    reason: "budget_exhausted",
   });
 });
 
@@ -258,6 +291,59 @@ it.each([false, true])(
       expect(await readFile(join(root, "state.ini"), "utf8")).toBe("state");
     } finally {
       closing.mockRestore();
+      await content.close();
+      await content.discard();
+    }
+  },
+);
+
+it("reads a possible duplicate while a publication holds the full budget", async () => {
+  const root = await createTestTempDirectory("desktop-pending-read-");
+  const files = join(root, "files");
+  await mkdir(files);
+  await writeFile(join(files, "same"), "data");
+  await writeFile(join(files, "different"), "else");
+  const state = await walked(files);
+  const content = await store(root, 4, 4);
+  try {
+    const [writer, same, different] = await Promise.all([
+      content.retainBytes(Buffer.from("data")),
+      content.retain(join(files, "same"), state("same")),
+      content.retain(join(files, "different"), state("different")),
+    ]);
+    expect(writer).toEqual({
+      kind: "retained",
+      sha256: sha256("data"),
+      size: 4,
+    });
+    expect(same).toEqual(writer);
+    expect(different).toEqual({ kind: "omitted", reason: "budget_exhausted" });
+    expect(content.bytes).toBe(4);
+    expect(await readdir(content.directory)).toEqual([sha256("data")]);
+  } finally {
+    await content.close();
+    await content.discard();
+  }
+});
+
+it.each([4, 8])(
+  "shares identical concurrent content within a %i byte budget",
+  async (budget) => {
+    const root = await createTestTempDirectory("desktop-publish-");
+    const content = await store(root, 4, budget);
+    try {
+      const writes = await Promise.allSettled([
+        content.retainBytes(Buffer.from("data")),
+        content.retainBytes(Buffer.from("data")),
+      ]);
+      for (const write of writes)
+        expect(write).toMatchObject({
+          status: "fulfilled",
+          value: { kind: "retained", sha256: sha256("data"), size: 4 },
+        });
+      expect(content.bytes).toBe(4);
+      expect(await readdir(content.directory)).toEqual([sha256("data")]);
+    } finally {
       await content.close();
       await content.discard();
     }

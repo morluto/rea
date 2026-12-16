@@ -1,3 +1,5 @@
+import { nativeByteReadSummaryViewResultSchema } from "./summarySchemas/nativeByteReadSummarySchema.js";
+import { fileStringsSummaryViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
 import { z } from "zod";
 import {
   NATIVE_INVENTORY_OPERATIONS,
@@ -63,6 +65,7 @@ import { nativeObservationSummaryViewResultSchemas } from "./summarySchemas/nati
 import { nativeProcedureReferencesSummaryViewResultSchema } from "./summarySchemas/nativeProcedureReferencesSummarySchema.js";
 import { nativeValueTraceSummaryViewResultSchema } from "./summarySchemas/nativeValueTraceSummarySchema.js";
 import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
+import { pythonWheelSummaryViewResultSchema } from "./summarySchemas/pythonWheelSummarySchema.js";
 import { objdumpSummaryViewResultSchema } from "./summarySchemas/objdumpSummarySchema.js";
 import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImageLayoutSummarySchema.js";
 import { pcapCaptureSummaryViewResultSchema } from "./summarySchemas/pcapCaptureSummarySchema.js";
@@ -182,6 +185,7 @@ const retainedSummaryViewResultSchemas = {
   trace_android_references: androidReferencesSummaryViewResultSchema,
   extract_artifact: artifactExtractionSummaryViewResultSchema,
   inspect_nuget_nupkg: nugetNupkgSummaryViewResultSchema,
+  inspect_python_wheel: pythonWheelSummaryViewResultSchema,
   inspect_vsix_package: vsixPackageSummaryViewResultSchema,
   inspect_baml: bamlDocumentSummaryViewResultSchema,
   inspect_uniffi_library: uniffiLibrarySummaryViewResultSchema,
@@ -190,6 +194,8 @@ const retainedSummaryViewResultSchemas = {
   inspect_oci_image_layout: ociImageLayoutSummaryViewResultSchema,
   // Instruction references are paged only; the parent has no summary view.
   inspect_native_instruction: null,
+  read_bytes: nativeByteReadSummaryViewResultSchema,
+  inspect_file_strings: fileStringsSummaryViewResultSchema,
 } as const satisfies {
   readonly [Operation in RetainedViewOperationName]: z.ZodType | null;
 };

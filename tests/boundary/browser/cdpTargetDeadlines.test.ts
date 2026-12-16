@@ -563,10 +563,7 @@ it("reports a stalled browser-socket handshake on the discovery deadline", async
       server.url("/devtools/browser/stalled"),
     ),
     "list_browser_targets",
-    controller.signal,
-    discoveryTimeoutMs,
-    undefined,
-    commandTimeoutMs,
+    { signal: controller.signal, discoveryTimeoutMs, commandTimeoutMs },
   ).catch((cause: unknown) => cause);
   try {
     await waitFor(() => expect(server.sockets.size).toBe(1));
@@ -820,8 +817,7 @@ it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32
         server.url("/devtools/browser/max-deadline"),
       ),
       "list_browser_targets",
-      undefined,
-      MAX_NODE_TIMER_DELAY_MS,
+      { discoveryTimeoutMs: MAX_NODE_TIMER_DELAY_MS },
     ).catch((cause: unknown) => cause);
     await waitFor(() => expect(server.sockets.size).toBe(1));
     expireEveryTimer(MAX_NODE_TIMER_DELAY_MS);
@@ -832,9 +828,11 @@ it("clamps browser-socket handshake timers at MAX_NODE_TIMER_DELAY_MS without 32
     expect(failure.userMessage).toContain(
       `CDP browser-socket discovery exceeded its ${String(MAX_NODE_TIMER_DELAY_MS)} ms discovery_timeout_ms deadline`,
     );
-    expect(failure.remediationAction).toContain(
-      `discovery_timeout_ms is already at the maximum ${String(MAX_NODE_TIMER_DELAY_MS)} ms`,
+    const projected = projectAnalysisError(failure);
+    expect(projected.remediation?.action).toContain(
+      "discovery_timeout_ms is already at its maximum",
     );
+    expect(projected.remediation?.action).not.toContain("Pass a larger");
   } finally {
     await server.close();
   }

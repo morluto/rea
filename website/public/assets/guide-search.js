@@ -1,0 +1,88 @@
+import { t } from "./i18n.js";
+
+function initializeGuideSearch() {
+  const index = document.querySelector('meta[name="guide-search"]');
+  const breadcrumb = document.querySelector(".page-heading .breadcrumb");
+  if (!index || !breadcrumb) return;
+
+  const url = new URL(index.content, document.baseURI);
+  const search = document.createElement("search");
+  search.className = "guide-search";
+  const input = document.createElement("input");
+  input.type = "search";
+  input.placeholder = t("Search guides");
+  input.setAttribute("aria-label", input.placeholder);
+  const status = document.createElement("span");
+  status.setAttribute("role", "status");
+  const results = document.createElement("ul");
+  search.append(input, status, results);
+  breadcrumb.after(search);
+
+  const normalize = (text) =>
+    text.normalize("NFC").toLocaleLowerCase(document.documentElement.lang);
+  let revision = 0;
+  let request;
+  async function loadGuides() {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(response.statusText);
+    return response.json();
+  }
+
+  async function update() {
+    const current = ++revision;
+    const query = input.value.trim();
+    results.replaceChildren();
+    status.className = "";
+    status.textContent = "";
+    if (!query) return;
+
+    try {
+      request ??= loadGuides();
+      const guides = await request;
+      if (current !== revision) return;
+      const terms = normalize(query).split(/\s+/);
+      const matches = (text) =>
+        terms.every((term) => normalize(text).includes(term));
+      for (const guide of guides) {
+        const add = (label, fragment = "") => {
+          const link = document.createElement("a");
+          link.href = new URL(guide.path + fragment, url);
+          link.textContent = label;
+          const item = document.createElement("li");
+          item.append(link);
+          results.append(item);
+        };
+        if (matches(guide.title)) add(guide.title);
+        for (const [heading, id] of guide.sections) {
+          const label = heading + " · " + guide.title;
+          if (matches(label) && (!matches(guide.title) || matches(heading)))
+            add(label, "#" + id);
+        }
+      }
+      const count = results.childElementCount;
+      if (count) {
+        status.className = "sr-only";
+        status.textContent = t("Results ({count})", {
+          count: count.toLocaleString(document.documentElement.lang),
+        });
+      } else {
+        status.textContent = t("No matching guides");
+      }
+    } catch {
+      request = undefined;
+      if (current === revision)
+        status.textContent = t("Guide search unavailable");
+    }
+  }
+
+  input.addEventListener("input", update);
+  search.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    input.value = "";
+    update();
+    input.focus();
+  });
+}
+
+initializeGuideSearch();

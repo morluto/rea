@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -88,16 +89,38 @@ it.each([false, true])(
   },
 );
 
+it("interrupts an idle stream despite stopped abort propagation", async () => {
+  const owner = new AbortController();
+  owner.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const read = vi.fn() as unknown as FileHandle["read"];
+  const stream = readFileHandleChunks({ read }, { signal: owner.signal });
+  const closed = new Promise<void>((resolve) => stream.once("close", resolve));
+  stream.on("error", () => {});
+  try {
+    owner.abort("idle cancellation");
+    expect(stream.destroyed).toBe(true);
+    expect(stream.errored).toMatchObject({ reason: "idle cancellation" });
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    stream.destroy();
+    await closed;
+  }
+});
+
 it("removes cancellation observation after normal stream completion", async () => {
   const controller = new AbortController();
-  const remove = vi.spyOn(controller.signal, "removeEventListener");
+
   const read = vi.fn(async () => ({
     bytesRead: 0,
     buffer: Buffer.alloc(0),
   })) as unknown as FileHandle["read"];
   const source = readFileHandleChunks({ read }, { signal: controller.signal });
   expect(Buffer.compare(await buffer(source), Buffer.alloc(0))).toBe(0);
-  expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
+  expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   controller.abort(null);
   expect(source.errored).toBeNull();
 });
@@ -180,5 +203,53 @@ it.each(["range", "eof"])(
     });
     expect(Object.isFrozen(coverage)).toBe(true);
     expect(calls).toBe(boundary === "range" ? 1 : 2);
+  },
+);
+
+it("releases unused descriptor storage on short reads", async () => {
+  let remaining = 2;
+  const read = (async (target: Buffer) => {
+    target[0] = remaining;
+    return { bytesRead: remaining-- > 0 ? 1 : 0, buffer: target };
+  }) as unknown as FileHandle["read"];
+  const source = readFileHandleChunks({ read });
+  const chunks: Buffer[] = [];
+  source.on("data", (chunk: Buffer) => chunks.push(chunk));
+  await new Promise<void>((resolve, reject) => {
+    source.once("end", resolve);
+    source.once("error", reject);
+  });
+  expect(Buffer.concat(chunks).equals(Buffer.from([2, 1]))).toBe(true);
+  expect(chunks.map((chunk) => chunk.buffer.byteLength)).toEqual([1, 1]);
+  expect(source.readCoverage()).toEqual({
+    kind: "complete",
+    bytes: 2n,
+    boundary: "eof",
+  });
+});
+
+it.each([32_768, 32_769])(
+  "copies at most half a descriptor buffer for a %i-byte read",
+  async (size) => {
+    let storage: ArrayBufferLike | undefined;
+    const read = (async (target: Buffer) => {
+      if (storage !== undefined) return { bytesRead: 0, buffer: target };
+      storage = target.buffer;
+      target.fill(0x61, 0, size);
+      return { bytesRead: size, buffer: target };
+    }) as unknown as FileHandle["read"];
+    const source = readFileHandleChunks({ read });
+    const chunks: Buffer[] = [];
+    source.on("data", (chunk: Buffer) => chunks.push(chunk));
+    await new Promise<void>((resolve, reject) => {
+      source.once("end", resolve);
+      source.once("error", reject);
+    });
+    expect(chunks).toHaveLength(1);
+    const chunk = chunks[0]!;
+    expect(chunk.equals(Buffer.alloc(size, 0x61))).toBe(true);
+    expect(storage?.byteLength).toBe(65_536);
+    if (size === 32_768) expect(chunk.buffer.byteLength).toBe(size);
+    else expect(chunk.buffer).toBe(storage);
   },
 );

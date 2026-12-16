@@ -1,4 +1,4 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import { StateRecordChronology } from "../environment/StateRecordChronology.js";
 import { OmittedFields } from "./environmentStateWriteOmitted.js";
 import { checkedLines, servedLine } from "./environmentStateCheckedLines.js";
 import { describe, expect, it, vi } from "vitest";
@@ -3209,3 +3209,24 @@ it.each([
     });
   },
 );
+
+it("keeps interleaved evidence order before inserting into a seeded collection", () => {
+  const entity = (id: string, collection: string) => ({
+    id,
+    type: "books",
+    collection,
+    fields: { id },
+    view_fields: [],
+    record_ordinals: [],
+  });
+  const first = entity("1", "a"),
+    second = entity("2", "b"),
+    third = entity("3", "a");
+  const state = new SimulatedState([first, second, third], []);
+  expect(state.ofType("books")).toEqual([first, second, third]);
+  const inserted = entity("4", "a");
+  state.put(inserted, 1);
+  expect(state.members("books", "a")).toEqual([first, inserted, third]);
+  expect(state.ofType("books")).toEqual([first, second, inserted, third]);
+  expect(state.knownCollections("books")).toEqual(["a", "b"]);
+});

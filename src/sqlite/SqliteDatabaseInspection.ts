@@ -19,6 +19,7 @@ import {
   SqliteColumnEvaluationFailure,
   SqliteColumnLimitFailure,
   SqliteInspectionFailure,
+  SqliteNotADatabaseFailure,
   sqlitePrimaryResultCode,
 } from "./SqliteDatabaseLimits.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -1112,8 +1113,7 @@ export const inspectSqliteDatabaseSnapshot = (
 ): Inspection => {
   // SQLite's Unix VFS reports a one-byte file as size zero, so the engine would
   // open it as an empty database and never reach its own header check.
-  if (statSync(snapshotPath).size === 1)
-    throw new SqliteInspectionFailure("malformed", "file is not a database");
+  if (statSync(snapshotPath).size === 1) throw new SqliteNotADatabaseFailure();
   const db = new DatabaseSync(snapshotPath, {
     readOnly: true,
     allowExtension: false,

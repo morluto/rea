@@ -19,6 +19,7 @@ export const SQLITE_WORKER_HEAP_BYTES =
  */
 export const SQLITE_INSPECTION_REASONS = [
   "malformed",
+  "unrecognized",
   "selection",
   "column-selection",
   "row-offset",
@@ -43,6 +44,12 @@ export class SqliteInspectionFailure extends Error {
     message: string,
   ) {
     super(message);
+  }
+}
+/** The Unix VFS can mistake a one-byte file for an empty SQLite database. */
+export class SqliteNotADatabaseFailure extends SqliteInspectionFailure {
+  constructor() {
+    super("malformed", "file is not a database");
   }
 }
 /** Selected generated cells the private connection cannot compute; the database stays readable. */
