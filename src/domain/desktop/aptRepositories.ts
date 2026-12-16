@@ -68,12 +68,16 @@ const optionValues = (value: string | undefined): readonly string[] =>
 /** Resolve an explicit list. Modifier-only entries depend on APT's host defaults. */
 const sourceArchitectures = (
   options: ReadonlyMap<string, string>,
+  commaSeparates: boolean,
 ): string[] => {
-  const base = optionValues(options.get("arch"));
+  // APT splits one-line `arch=` options on commas, but deb822 fields are
+  // whitespace-separated lists (sources.list(5)); an embedded comma there is
+  // part of one architecture name, not a separator.
+  const values = commaSeparates ? optionValues : fieldValues;
+  const base = values(options.get("arch"));
   if (base.length === 0) return [];
-  const selected = new Set([...base, ...optionValues(options.get("arch+"))]);
-  for (const removed of optionValues(options.get("arch-")))
-    selected.delete(removed);
+  const selected = new Set([...base, ...values(options.get("arch+"))]);
+  for (const removed of values(options.get("arch-"))) selected.delete(removed);
   // APT still selects architecture-independent packages when all named targets were removed.
   return selected.size === 0 ? ["all"] : [...selected];
 };
@@ -341,13 +345,16 @@ const stanza = (
     }),
     suites: fields.suites,
     components: fields.components,
-    architectures: sourceArchitectures(fields.options),
+    architectures: sourceArchitectures(
+      fields.options,
+      fields.oneLine !== undefined,
+    ),
     signedBy: inlineKey === null ? optionValues(signedBy) : [],
     inlineKey,
   };
 };
 
-const ONE_LINE_PREFIX = /^[ \t\r]*deb[ \t\v][ \t\v\f\r]*/u;
+const ONE_LINE_PREFIX = /^[ \t\v\f\r]*deb[ \t\v\f\r][ \t\v\f\r]*/u;
 
 /** APT cuts a one-line comment only outside unmatched square brackets. */
 const withoutOneLineComment = (line: string): string => {
@@ -517,6 +524,15 @@ export const deb822Paragraphs = (
   if (limit <= 0) return [];
   const found: Map<string, string>[] = [];
   let current = new Map<string, string>();
+  // APT's tag reader keeps every physical field entry and `Find` scans from
+  // the section start, so a repeated field resolves to its FIRST value.
+  // Continuations attach to the physically preceding entry; a repeated
+  // field's value and its continuations are therefore tracked aside and
+  // dropped from the read view.
+  let overflow = new Map<string, string>();
+  // Which map holds the key's physically latest value.
+  const holding = (key: string): Map<string, string> =>
+    overflow.has(key) ? overflow : current;
   let last: string | undefined;
   let readable = true;
   const finish = () => {
@@ -531,6 +547,7 @@ export const deb822Paragraphs = (
       found.push(current);
     }
     current = new Map();
+    overflow = new Map();
     last = undefined;
     readable = true;
   };
@@ -547,9 +564,10 @@ export const deb822Paragraphs = (
     } else if (line.startsWith("#")) continue;
     else if (/^[ \t\v\f]/u.test(afterLeadingCr) && last !== undefined) {
       const content = trimDeb822Line(line);
-      const previous = current.get(last) ?? "";
+      const target = holding(last);
+      const previous = target.get(last) ?? "";
       // APT skips an initial newline only before a space-led continuation.
-      current.set(
+      target.set(
         last,
         previous === "" && line.startsWith(" ")
           ? content
@@ -559,7 +577,10 @@ export const deb822Paragraphs = (
       const colon = line.indexOf(":");
       if (colon <= 0) continue;
       last = trimDeb822Line(line.slice(0, colon)).toLowerCase();
-      current.set(last, trimDeb822Line(line.slice(colon + 1)));
+      // A repeated field's value goes to the overflow map; the first
+      // occurrence stays in the read view.
+      const target = current.has(last) ? overflow : current;
+      target.set(last, trimDeb822Line(line.slice(colon + 1)));
     }
   }
   finish();

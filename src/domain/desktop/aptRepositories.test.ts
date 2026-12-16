@@ -1249,3 +1249,70 @@ it("trims a field with a long interior whitespace run in linear time", () => {
   expect(performance.now() - started).toBeLessThan(2_000);
   expect(fields?.get("description")).toBe(`1${run}x\ntail`);
 });
+
+describe("apt source grammar details", () => {
+  it("resolves a repeated deb822 field to its first value, as apt's tag reader does", () => {
+    const stanzas = parseDeb822Sources(
+      [
+        "Types: deb",
+        "URIs: http://a",
+        "Suites: t",
+        "Components: first",
+        "X-Repolib-Name: Foo",
+        "Components: second",
+      ].join("\n"),
+      "duplicate.sources",
+    );
+    expect(stanzas).toHaveLength(1);
+    expect(stanzas[0]?.components).toEqual(["first"]);
+  });
+
+  it("keeps a continuation attached to its own entry when a field repeats", () => {
+    const fields = deb822Paragraphs(
+      [
+        "Types: deb",
+        "Components: first",
+        "X-Repolib-Name: Foo",
+        "Components: second",
+        " second-continuation",
+      ].join("\n"),
+    );
+    expect(fields).toHaveLength(1);
+    expect(fields[0]?.get("components")).toBe("first");
+  });
+
+  it("keeps a deb822 comma-bearing architecture as one authored name", () => {
+    const stanzas = parseDeb822Sources(
+      [
+        "Types: deb",
+        "URIs: http://a",
+        "Suites: t",
+        "Components: main",
+        "Architectures: amd64,i386",
+      ].join("\n"),
+      "commas.sources",
+    );
+    expect(stanzas[0]?.architectures).toEqual(["amd64,i386"]);
+  });
+
+  it("still splits one-line arch options on commas", () => {
+    const stanzas = parseOneLineSources(
+      "deb [arch=amd64,i386] http://a noble main\n",
+      "options.list",
+    );
+    expect(stanzas[0]?.architectures).toEqual(["amd64", "i386"]);
+  });
+
+  it("parses a one-line entry whose first separator is a form feed", () => {
+    const stanzas = parseOneLineSources(
+      "deb\fhttp://x/y noble main\n",
+      "formfeed.list",
+    );
+    expect(stanzas).toHaveLength(1);
+    expect(stanzas[0]).toMatchObject({
+      uris: [{ uri: "http://x/y", credentials: false }],
+      suites: ["noble"],
+      components: ["main"],
+    });
+  });
+});
