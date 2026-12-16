@@ -32,15 +32,11 @@ const stderrEnding = (stderr: string): string => {
   let end = text.length;
   const kept: string[] = [];
   let size = 0;
-  while (end > 0) {
+  while (end > 0 && kept.length < STDERR_QUOTE.lines) {
     const start = text.lastIndexOf("\n", end - 1) + 1;
     const line = text.slice(start, end);
     const grown = size + line.length + 1;
-    if (
-      kept.length === STDERR_QUOTE.lines ||
-      (kept.length > 0 && grown > STDERR_QUOTE.characters)
-    )
-      break;
+    if (kept.length > 0 && grown > STDERR_QUOTE.characters) break;
     kept.unshift(line);
     end = start - 1;
     size = grown;
