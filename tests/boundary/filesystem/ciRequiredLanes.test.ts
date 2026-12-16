@@ -6,6 +6,12 @@ import { expect, it } from "vitest";
 import { minVersion, subset } from "semver";
 import { parse } from "yaml";
 import { z } from "zod";
+import {
+  linuxX64TestShards,
+  planFastBuiltShard,
+  testShards,
+  type TestSelectionPlan,
+} from "../../../scripts/ci/test-selection.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
@@ -1344,18 +1350,64 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     });
 });
 
-it("selects ARM64 for fast portable shards and x64 for full qualification", async () => {
+it("routes fast portable shards while preserving Linux x64 test coverage", async () => {
   const { jobs } = await workflow();
+  const full: TestSelectionPlan = {
+    version: 3,
+    mode: "full",
+    reason: "full inventory",
+  };
+  const portable: TestSelectionPlan = {
+    version: 3,
+    mode: "selected",
+    reason: "affected files",
+    files: ["tests/boundary/filesystem/ciRequiredLanes.test.ts"],
+    shards: 1,
+  };
+  const x64: TestSelectionPlan = {
+    ...portable,
+    files: [
+      ...portable.files,
+      "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
+    ],
+    shards: 2,
+  };
+  const broadShards = testShards("fast", full);
+  expect(linuxX64TestShards("fast", full)).toEqual(broadShards.slice(-1));
+  expect(broadShards.map(planFastBuiltShard)).toEqual([
+    ...broadShards.slice(0, -1).map((_, index) => ({
+      architecture: "arm64",
+      shard: `${index + 1}/${broadShards.length - 1}`,
+    })),
+    { architecture: "x64" },
+  ]);
+  expect(linuxX64TestShards("fast", portable)).toEqual([]);
+  expect(linuxX64TestShards("fast", x64)).toEqual(testShards("fast", x64));
   for (const job of ["test-shard", "test-shard-broad"]) {
     const runner = z.string().parse(jobs[job]?.["runs-on"]);
-    const context = (tier: string) => ({
-      needs: { changes: { outputs: { tier } } },
+    const context = (tier: string, shard: string, x64Shards: string) => ({
+      needs: { changes: { outputs: { tier, test_x64_shards: x64Shards } } },
+      matrix: { shard },
+      fromJSON: JSON.parse,
+      contains: (shards: string[], expected: string) =>
+        shards.includes(expected),
     });
-    expect(conditionValue(runner, context("fast")), job).toBe(
-      "ubuntu-24.04-arm",
+    const host = (tier: string, plan: TestSelectionPlan, shard: string) =>
+      conditionValue(
+        runner,
+        context(tier, shard, JSON.stringify(linuxX64TestShards(tier, plan))),
+      );
+    for (const [index, shard] of broadShards.entries())
+      expect(host("fast", full, shard), job).toBe(
+        index === broadShards.length - 1 ? "ubuntu-latest" : "ubuntu-24.04-arm",
+      );
+    expect(host("fast", portable, "1/1"), job).toBe("ubuntu-24.04-arm");
+    expect(host("fast", x64, "1/2"), job).toBe("ubuntu-latest");
+    expect(host("fast", x64, "2/2"), job).toBe("ubuntu-latest");
+    expect(host("full", full, "1/12"), job).toBe("ubuntu-latest");
+    expect(conditionValue(runner, context("fast", "1/12", "")), job).toBe(
+      "ubuntu-latest",
     );
-    expect(conditionValue(runner, context("full")), job).toBe("ubuntu-latest");
-    expect(conditionValue(runner, context("")), job).toBe("ubuntu-latest");
   }
 });
 
