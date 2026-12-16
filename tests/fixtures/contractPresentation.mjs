@@ -10,7 +10,6 @@ import { TOOL_CONTRACTS } from "../../dist/contracts/toolContracts.js";
 import { parseConfig } from "../../dist/config/parseConfig.js";
 import { createBinarySession } from "../../dist/composition/binary.js";
 
-// Mutate only this child's presentation arrays, before importing registration.
 if (process.argv[2] === "reversed") {
   for (const contracts of [
     BROWSER_TOOL_CONTRACTS,

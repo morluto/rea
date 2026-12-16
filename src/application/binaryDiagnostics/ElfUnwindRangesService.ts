@@ -1,8 +1,10 @@
-import { insideArtifact } from "./artifactRange.js";
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfUnwindRangesPort } from "../../ports/binaryDiagnostics/ElfUnwindRangesPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   elfEhPointerEncodingName,
@@ -11,24 +13,21 @@ import {
   MAX_INSPECT_ELF_UNWIND_RANGES,
   type ElfUnwindLimitationCode,
   type ElfUnwindRanges,
+  type InspectElfUnwindRangesInput,
 } from "../../domain/native/elfUnwindRanges.js";
 import { elfArchitecture } from "../../domain/elfFixedHeader.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import {
+  executeArtifactInspection,
+  reportAtPath,
+} from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_elf_unwind_ranges";
 
 type Range = { readonly offset: number; readonly bytes: number };
 type Encoding = { readonly raw: number; readonly name: string };
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class ElfUnwindRangesService {
-  constructor(readonly provider: ElfUnwindRangesPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class ElfUnwindRangesService extends BinaryDiagnosticService<ElfUnwindRangesPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -42,41 +41,18 @@ export class ElfUnwindRangesService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "ELF unwind provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(
-            report,
-            parameters.max_ranges,
-            parameters.max_file_bytes,
-            parameters.offset,
-            parameters.limit,
-          ),
+        validateReport: reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           const architecture = elfArchitecture(value.machine);
-          const locations = [
-            { kind: "artifact-path" as const, path: value.artifact.path },
-            ...rangesOf(value).map((range) => ({
-              kind: "file-offset-range" as const,
-              start: range.offset,
-              end: range.offset + range.bytes,
-            })),
-          ];
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              format: "elf",
-              sha256: value.artifact.sha256,
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+          return observedFileEvidence(
+            value,
             identity,
+            OPERATION,
+            parameters,
+            rangesOf(value).map(artifactRangeLocation),
             {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations,
+              format: "elf",
+              ...(architecture === undefined ? {} : { architecture }),
             },
           );
         },
@@ -137,7 +113,6 @@ const headerOk = (report: ElfUnwindRanges, maxRanges: number): boolean => {
     header.fde_count_encoding,
     header.table_encoding,
   ];
-  // A declared fde_count may exceed the budget, but decoded rows never may.
   if (!encodings.every(encodingOk) || header.table_entries > maxRanges)
     return false;
   if (header.status === "absent" || header.status === "unknown") {
@@ -170,14 +145,12 @@ const headerOk = (report: ElfUnwindRanges, maxRanges: number): boolean => {
     encodings.some((encoding) => encoding === null)
   )
     return false;
-  // A header whose count encoding is DW_EH_PE_omit carries no search table.
   if (header.fde_count_encoding?.raw === 0xff)
     return (
       header.fde_count === null &&
       header.table_entries === 0 &&
       report.coverage.eh_frame_hdr_agreement === "unavailable"
     );
-  // A header may declare a count but omit its search table.
   if (header.table_encoding?.raw === 0xff)
     return (
       header.fde_count !== null &&
@@ -216,8 +189,6 @@ const debugOk = (report: ElfUnwindRanges): boolean => {
   );
 };
 
-// The page returns exactly the CIEs its ranges name, in ascending index order,
-// so CIE output is bounded by the page size rather than by max_ranges.
 const cieOk = (report: ElfUnwindRanges): boolean => {
   const named = new Set(report.ranges.map((range) => range.cie_index));
   if (report.cies.length !== named.size) return false;
@@ -242,10 +213,6 @@ const cieEncodingsOk = (cie: ElfUnwindRanges["cies"][number]): boolean =>
     (encodingOk(cie.personality.encoding) &&
       personalityIndirectOk(cie.personality)));
 
-/**
- * Only an indirect encoding yields an indirect personality, but a raw zero is
- * a null pointer the decoder never dereferences, so it stays direct.
- */
 const personalityIndirectOk = (
   personality: NonNullable<ElfUnwindRanges["cies"][number]["personality"]>,
 ): boolean => {
@@ -255,7 +222,6 @@ const personalityIndirectOk = (
     : !indirectEncoding || personality.address === "0x0";
 };
 
-/** `end` is `start + size` wrapped at the ELF address width, as libgcc computes it. */
 const addressSpan = (
   bits: 32 | 64,
   start: string,
@@ -299,7 +265,6 @@ const lsdaOk = (
   cie: ElfUnwindRanges["cies"][number],
   range: ElfUnwindRanges["ranges"][number],
 ): boolean => {
-  // A CIE with an LSDA encoding still admits a zero (null) LSDA per FDE.
   const encoding = cie.lsda_encoding;
   return range.lsda === null || (encoding !== null && encoding.raw !== 0xff);
 };
@@ -351,17 +316,14 @@ const indirectVisible = (report: ElfUnwindRanges): boolean =>
 
 const validReport = (
   report: ElfUnwindRanges,
-  maxRanges: number,
-  maxBytes: number,
-  offset: number,
-  limit: number,
+  parameters: InspectElfUnwindRangesInput,
 ): boolean => {
-  if (maxRanges > MAX_INSPECT_ELF_UNWIND_RANGES) return false;
+  if (parameters.max_ranges > MAX_INSPECT_ELF_UNWIND_RANGES) return false;
   if (
-    report.artifact.bytes > maxBytes ||
+    report.artifact.bytes > parameters.max_file_bytes ||
     report.type_name !== elfObjectTypeName(report.type) ||
-    report.page.offset !== offset ||
-    report.page.limit !== limit ||
+    report.page.offset !== parameters.offset ||
+    report.page.limit !== parameters.limit ||
     !rangesOf(report).every(insideArtifact(report.artifact.bytes)) ||
     report.limitations.length === 0 ||
     !hasCode(report, "cfa_not_evaluated") ||
@@ -372,11 +334,11 @@ const validReport = (
     return false;
   return (
     frameOk(report) &&
-    headerOk(report, maxRanges) &&
+    headerOk(report, parameters.max_ranges) &&
     debugOk(report) &&
     cieOk(report) &&
     rangeOk(report) &&
     pageOk(report) &&
-    coverageOk(report, maxRanges)
+    coverageOk(report, parameters.max_ranges)
   );
 };

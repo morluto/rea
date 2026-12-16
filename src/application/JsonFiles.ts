@@ -8,6 +8,7 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { childFailureDiagnostics } from "../domain/analysisErrorProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -35,8 +36,6 @@ import {
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-// The JSON read owner records the exact leases it binds; consumers never
-// infer cleanup ownership from matching resource labels.
 const jsonReadLeases = new WeakMap<
   EvidenceFileError,
   readonly AnalysisCleanupLease[]
@@ -52,33 +51,23 @@ const rememberJsonReadCleanup = (
   if (leases !== undefined) jsonReadLeases.set(error, leases);
 };
 
-/** Read JSON data without changing the caller's existing data-only contract. */
 export const readJsonFile = async (
   path: string,
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
   operation = "read_evidence_file",
-): Promise<
-  Result<
-    unknown,
-    EvidenceFileError | AnalysisResourceConstraintError | AnalysisCancelledError
-  >
-> => {
+): Promise<Result<unknown, JsonFileReadFailure>> => {
   const read = await readJsonFileWithSource(path, signal, resources, operation);
   return read.ok ? ok(read.value.data) : read;
 };
 
-/** Read data and the absolute selected path at the same owning regular-file boundary. */
 export const readJsonFileWithSource = (
   path: string,
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
   operation = "read_evidence_file",
 ): Promise<
-  Result<
-    { readonly data: unknown; readonly path: string },
-    EvidenceFileError | AnalysisResourceConstraintError | AnalysisCancelledError
-  >
+  Result<{ readonly data: unknown; readonly path: string }, JsonFileReadFailure>
 > =>
   readJsonFileInput(
     path,
@@ -95,19 +84,13 @@ export const readJsonFileWithSource = (
     operation,
   );
 
-/** Read selected JSON members through the same regular-file error boundary. */
 export const readJsonObjectMembersFile = (
   path: string,
   scans: readonly ReadonlyMap<string, JsonObjectMemberReader>[],
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
   operation = "read_evidence_file",
-): Promise<
-  Result<
-    void,
-    EvidenceFileError | AnalysisResourceConstraintError | AnalysisCancelledError
-  >
-> =>
+): Promise<Result<void, JsonFileReadFailure>> =>
   readJsonFileInput(
     path,
     (selected) =>
@@ -135,7 +118,6 @@ const readJsonFileInput = async <Value>(
   try {
     return decodedJsonFileResult(await read(requestedPath), requestedPath);
   } catch (cause: unknown) {
-    // Caller reasons are opaque, including instances of lifecycle failure types.
     if (signal?.aborted === true && cause === signal.reason)
       return err(cancelledBy(operation, carriedReason(cause)));
     if (cause instanceof RegularFileCleanupFailure)
@@ -178,7 +160,6 @@ const readJsonFileInput = async <Value>(
   }
 };
 
-/** Parsing owns its typed refusal even when final descriptor cleanup fails. */
 const decodedJsonFileResult = <Value>(
   decoded: DecodedJsonInput<Value>,
   path: string,
@@ -226,7 +207,6 @@ const jsonFileReadFailure = (
   );
 };
 
-/** Translate the physical outcome once, binding the resulting Result to its owner. */
 const jsonFileCleanupError = <Value>(
   failure: RegularFileCleanupFailure<DecodedJsonInput<Value>>,
   path: string,
@@ -257,17 +237,23 @@ const jsonFileCleanupError = <Value>(
       primary = cancelledBy(operation, carriedReason(cancellation.reason));
   }
   if (primary === undefined) return cleanup;
-  const combined = new EvidenceFileError("read", "io", {
-    path,
-    cause: new AggregateError(
-      [primary, cleanup],
-      "JSON read and cleanup failures",
-      { cause: primary },
-    ),
-    cleanupPrimary: primary,
-    cleanup: cleanup.cleanup,
-    ...childFailureDiagnostics({ primary_error: { error: primary } }),
-  }).bindCleanupDependencies([primary, cleanup]);
+  const combined = analysisErrorWithCleanupDependencies(
+    primary,
+    cleanup,
+    operation,
+    (readFailure, closeFailure) =>
+      new EvidenceFileError("read", "io", {
+        path,
+        cause: new AggregateError(
+          [readFailure, closeFailure],
+          "JSON read and cleanup failures",
+          { cause: readFailure },
+        ),
+        cleanupPrimary: readFailure,
+        cleanup: closeFailure.cleanup,
+        ...childFailureDiagnostics({ primary_error: { error: readFailure } }),
+      }),
+  );
   if (!primary.cleanupIncomplete) rememberJsonReadCleanup(combined, failure);
   return combined;
 };

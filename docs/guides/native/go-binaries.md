@@ -55,7 +55,11 @@ when collected with `include_string_literals: true`, `string_literals` (exact
 selection, and pagination. Filters intersect; empty filter arrays select no rows
 and `fields: []` returns only row identity. Each row keeps its original `index`,
 scoped to the parent Evidence and collection; duplicate module paths and setting
-keys keep distinct indices. Page offsets count matching records. Exhausting
+keys keep distinct indices. Page offsets count matching records. Pages may
+return fewer rows than `limit` to fit the analysis-view byte budget. Follow
+`coverage.next_offset` with the same filters and limit to continue; a single row
+that exceeds the view budget by itself is returned alone if it fits the
+adapter's response limit. Exhausting
 retained rows does not establish complete runtime dependencies or string
 coverage. Original bytes, unknown lines and all complete metadata remain in the
 parent and can be exported as an Evidence bundle.

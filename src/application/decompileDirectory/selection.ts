@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { exportBodyMetadataSchema } from "../../domain/native/nativeOperationFacts.js";
 import type { DecompileDirectoryInput } from "../../contracts/decompileDirectory.js";
 import {
   addressCoordinate,
@@ -12,6 +14,9 @@ import { decompileInputError } from "./inputError.js";
 export interface SelectedProcedure {
   readonly address: string;
   readonly name: string | null;
+  readonly exportBodyMetadata?: z.infer<typeof exportBodyMetadataSchema> & {
+    readonly external: boolean;
+  };
 }
 
 interface AddressBound {
@@ -24,7 +29,6 @@ export interface DecompileBounds {
   readonly end: AddressBound | null;
 }
 
-/** Reject address bounds that cannot be compared inside one address space. */
 export const validateDecompileBounds = (
   input: DecompileDirectoryInput,
 ): Result<DecompileBounds, AnalysisError> => {
@@ -63,7 +67,6 @@ export interface ProcedureSelection {
   readonly collapsedDuplicates: boolean;
 }
 
-/** Filter and stably order unique inventory rows. Duplicate addresses collapse. */
 export const selectProcedures = (
   rows: readonly SelectedProcedure[],
   input: DecompileDirectoryInput,
@@ -75,8 +78,6 @@ export const selectProcedures = (
   for (const row of rows) {
     if (seen.has(row.address)) collapsedDuplicates = true;
     seen.add(row.address);
-    // Every observed label participates in caller filtering before one output
-    // is chosen for the address. An earlier non-match cannot hide an alias.
     if (!selected.has(row.address) && matches(row, input, bounds))
       selected.set(row.address, row);
   }
@@ -154,7 +155,6 @@ const compareProcedureTie = (
     : byName;
 };
 
-/** Precompute address coordinates once before sorting, falling back on unparsed strings. */
 export const sortByProcedureAddress = <T extends { readonly address: string }>(
   items: readonly T[],
   tieBreak?: (left: T, right: T) => number,

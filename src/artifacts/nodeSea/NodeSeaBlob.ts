@@ -14,9 +14,8 @@ import {
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import type { NodeSeaMainCodeFormat } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import { hostRangeErrorKind } from "../../domain/parseFailure.js";
-import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
+import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
-/** Node `SeaBlob::kMagic` from `src/node_sea.h` (v24). */
 const NODE_SEA_MAGIC = 0x143da20;
 const SIZE_BYTES = 8;
 const MIN_ASSET_ROW_BYTES = 2 * SIZE_BYTES;
@@ -72,7 +71,6 @@ export interface NodeSeaAsset {
 
 export type NodeSeaExecArgvExtension = "none" | "env" | "cli";
 
-/** Decoded SEA blob. Ranges are relative to the start of the blob. */
 export interface DecodedNodeSeaBlob {
   readonly magic: typeof NODE_SEA_MAGIC;
   readonly flags: number;
@@ -106,12 +104,6 @@ const formatFailure = (
 const truncatedFailure = (message: string): ArtifactReaderFailure =>
   truncatedArtifact("node-sea", message);
 
-/**
- * Decode either SEA layout with an exec-argv extension byte.
- * Lengths are 64-bit little-endian `size_t` values. Trailing zero padding is
- * admitted; any other trailing byte fails closed. 32-bit `size_t` producers
- * are outside this reader.
- */
 export const decodeNodeSeaBlob = async (
   bytes: Buffer,
   signal?: AbortSignal,
@@ -180,7 +172,6 @@ export const decodeNodeSeaBlob = async (
   };
 };
 
-/** Classify every observed `NODE_SEA_FUSE_<32 lowercase hex>:[01]` sentinel. */
 export const observeNodeSeaFuseMatches = (
   matches: readonly string[],
 ): NodeSeaFuseObservation => {
@@ -225,7 +216,6 @@ const extensionName = (value: number): NodeSeaExecArgvExtension => {
   throw formatFailure(NODE_SEA_UNKNOWN_EXTENSION);
 };
 
-/** Sequential little-endian reader over one owned blob buffer. */
 class BlobCursor {
   #offset = 0;
   readonly #reader: BinaryReader;
@@ -249,10 +239,6 @@ class BlobCursor {
     return this.bytes[this.#takeOffset(1)]!;
   }
 
-  /** The byte after the legacy size field is either the first path byte or the
-   * high byte of the newer size field. A producer cannot open a path that
-   * starts with NUL, and a readable blob cannot fit a size of 2^56 or more.
-   */
   mainCodeFormat(): NodeSeaMainCodeFormat | undefined {
     if (this.bytes[this.#offset + SIZE_BYTES] !== 0) return undefined;
 
@@ -262,7 +248,6 @@ class BlobCursor {
     throw formatFailure("Node SEA main code format is unknown");
   }
 
-  /** `charge` sees the raw byte length before decoding allocates a string. */
   text(
     allowEmpty: boolean,
     emptyMessage: string,
@@ -275,7 +260,7 @@ class BlobCursor {
     const raw = this.bytes.subarray(offset, offset + length);
     let text: string;
     try {
-      text = strictUtf8Decoder("preserve").decode(raw);
+      text = decodeStrictUtf8(raw, "preserve");
     } catch (cause: unknown) {
       if (hostRangeErrorKind(cause) === "host-capacity")
         throw new ArtifactReaderFailure(
@@ -294,6 +279,25 @@ class BlobCursor {
     return { offset: this.#takeOffset(length), length };
   }
 
+  #budgetedTextReader(
+    field: "asset_name_bytes" | "argument_bytes",
+  ): (minimumTailBytes: number) => string {
+    let totalBytes = 0;
+    const charge = (bytes: number): void => {
+      totalBytes += bytes;
+      if (totalBytes > this.limits[field])
+        throw artifactReaderLimitFailure(
+          `artifact_limits.node_sea.${field}`,
+          this.limits[field],
+          "bytes",
+          totalBytes,
+          "memory",
+        );
+    };
+    return (minimumTailBytes) =>
+      this.text(true, NODE_SEA_INVALID_UTF8, minimumTailBytes, charge);
+  }
+
   async assets(
     minimumTailBytes: number,
     signal?: AbortSignal,
@@ -305,30 +309,14 @@ class BlobCursor {
     );
     const seen = new Set<string>();
     const assets: NodeSeaAsset[] = [];
-    let nameBytes = 0;
-    const charge = (bytes: number): void => {
-      nameBytes += bytes;
-      if (nameBytes > this.limits.asset_name_bytes)
-        throw artifactReaderLimitFailure(
-          "artifact_limits.node_sea.asset_name_bytes",
-          this.limits.asset_name_bytes,
-          "bytes",
-          nameBytes,
-          "memory",
-        );
-    };
+    const readName = this.#budgetedTextReader("asset_name_bytes");
     for (let index = 0; index < count; index += 1) {
       if (index % 256 === 0) {
         await setImmediate();
         assertArtifactReadActive(signal);
       }
       const tail = (count - index - 1) * MIN_ASSET_ROW_BYTES + minimumTailBytes;
-      const name = this.text(
-        true,
-        NODE_SEA_INVALID_UTF8,
-        SIZE_BYTES + tail,
-        charge,
-      );
+      const name = readName(SIZE_BYTES + tail);
       if (seen.has(name))
         throw formatFailure(`Node SEA asset name collides: ${name}`);
       seen.add(name);
@@ -340,25 +328,14 @@ class BlobCursor {
   async execArgv(signal?: AbortSignal): Promise<string[]> {
     const count = this.#count("argument_count", SIZE_BYTES, 0);
     const values: string[] = [];
-    let textBytes = 0;
-    const charge = (bytes: number): void => {
-      textBytes += bytes;
-      if (textBytes > this.limits.argument_bytes)
-        throw artifactReaderLimitFailure(
-          "artifact_limits.node_sea.argument_bytes",
-          this.limits.argument_bytes,
-          "bytes",
-          textBytes,
-          "memory",
-        );
-    };
+    const readArgument = this.#budgetedTextReader("argument_bytes");
     for (let index = 0; index < count; index += 1) {
       if (index % 256 === 0) {
         await setImmediate();
         assertArtifactReadActive(signal);
       }
       const tail = (count - index - 1) * SIZE_BYTES;
-      values.push(this.text(true, NODE_SEA_INVALID_UTF8, tail, charge));
+      values.push(readArgument(tail));
     }
     return values;
   }

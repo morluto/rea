@@ -1,7 +1,16 @@
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import { absoluteCallerSelection } from "../filesystem/callerPath.js";
 
-const SELECTED_REGISTRATION_SETTINGS = [
+const KUNA_SPEC_REGISTRATION_SETTINGS = ["KUNA_SPECS", "SLEIGHHOME"] as const;
+
+/** A saved spec root must not depend on the client's later working directory. */
+const registeredSettingValue = (key: string, value: string): string =>
+  KUNA_SPEC_REGISTRATION_SETTINGS.some((spec) => spec === key)
+    ? absoluteCallerSelection(value)
+    : value;
+
+export const SELECTED_REGISTRATION_SETTINGS = [
   "GHIDRA_INSTALL_DIR",
   "GHIDRA_HEADLESS_MAXMEM",
   "GHIDRA_MAXMEM",
@@ -54,12 +63,15 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_KUNA_PROJECT_TIMEOUT_MS",
   "REA_KUNA_TIMEOUT_MS",
   "REA_KUNA_JOBS",
+  "KUNA_SPECS",
+  "SLEIGHHOME",
   "REA_ANALYSIS_PROVIDER",
   "REA_ASAR_MAX_HEADER_BYTES",
   "REA_ASAR_MAX_LISTING_BYTES",
   "REA_GHIDRA_VALUE_FLOW_MAX_OPERATIONS",
   "REA_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION",
   "REA_GHIDRA_VALUE_FLOW_MAX_EDGES",
+  "REA_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS",
   "REA_GHIDRA_DECOMPILE_MAX_PAYLOAD_MIB",
   "REA_BRIDGE_MAX_REQUEST_BYTES",
   "REA_BRIDGE_MAX_REPLY_BYTES",
@@ -71,6 +83,7 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_GHIDRA_LANGUAGE_ID",
   "REA_GHIDRA_COMPILER_SPEC_ID",
   "REA_GHIDRA_DISABLED_ANALYZERS",
+  "REA_GHIDRA_ANALYZER_OPTIONS",
   "REA_GHIDRA_SEED_FILE",
   "REA_GHIDRA_PROJECT_PATH",
   "REA_GHIDRA_CHECKPOINT_DIR",
@@ -101,29 +114,21 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_MCP_DOCTOR_DEADLINE_MS",
 ] as const;
 
-/**
- * Settings setup can add to a registration from provider discovery when the
- * caller did not select them: Hopper's launcher (doctor's Hopper search) and
- * Ghidra's installation and Java (Ghidra's inspection). Other providers'
- * registration settings echo explicit selections. Update maintenance does not
- * run that discovery, so it cannot tell what setup would write for these.
- */
 export const DISCOVERED_REGISTRATION_SETTINGS = [
   "HOPPER_LAUNCHER_PATH",
   "GHIDRA_INSTALL_DIR",
   "JAVA_HOME",
 ] as const;
 
-/** Explicit selections override discovered defaults even when a provider is unavailable.
- * This is a registration policy, not a prefix match against the ambient environment.
- */
 export const explicitSetupRegistrationEnvironment = (
   environment: Readonly<Record<string, string | undefined>>,
 ): Readonly<Record<string, string>> =>
   Object.fromEntries(
     SELECTED_REGISTRATION_SETTINGS.flatMap((key) => {
       const value = environment[key];
-      return value === undefined ? [] : [[key, value]];
+      return value === undefined
+        ? []
+        : [[key, registeredSettingValue(key, value)]];
     }),
   );
 
@@ -136,7 +141,6 @@ export const copyableProviderRegistrationSettings = ({
     ([key]) => providerSettings?.[key]?.source !== "config",
   );
 
-/** Discovered provider defaults; explicit selections are applied separately. */
 export const providerRegistrationEnvironment = (
   inspections: readonly DoctorProviderInspection[],
 ): Readonly<Record<string, string>> =>
@@ -146,7 +150,6 @@ export const providerRegistrationEnvironment = (
       .sort(([left], [right]) => compareUnicodeCodePoints(left, right)),
   );
 
-/** Spell selected settings as setup records them: an explicit selection wins. */
 export const registrationSpelledSettings = (
   settings: Readonly<Record<string, string>>,
   environment: Readonly<Record<string, string | undefined>>,

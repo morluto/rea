@@ -2,6 +2,8 @@ import { requireOutputSchema } from "./toolOutputSchemaPrimitives.js";
 import { matchNativeFunctionsInputSchema } from "./native/functionMatchingContracts.js";
 import { z } from "zod";
 
+import { artifactFamilyClusteringInputSchema } from "./artifactFamilyClusteringContracts.js";
+import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import {
   callPathRequestSchema,
@@ -46,10 +48,10 @@ import {
   toolEffects,
 } from "./toolEffects.js";
 
-/** The contracts below that the CLI exposes as commands. */
 const SESSION_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "compare_process_captures",
   "compare_artifacts",
+  "cluster_artifacts",
   "match_native_functions",
 ]);
 
@@ -73,7 +75,6 @@ const session = <
     examples: examplesFor(name, inputSchema),
   }) satisfies ToolContract<Name, Schema>;
 
-/** Session-owned Evidence bundle export options. */
 export const exportEvidenceBundleInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute local filesystem path for the exported evidence bundle; relative paths are rejected.",
@@ -83,7 +84,6 @@ export const exportEvidenceBundleInputSchema = z.strictObject({
 
 export { OPEN_BINARY_TOOL_CONTRACT };
 
-/** Target lifecycle tools available only on the long-lived MCP adapter. */
 export const SESSION_TOOL_CONTRACTS = [
   OPEN_BINARY_TOOL_CONTRACT,
   session(
@@ -168,6 +168,12 @@ export const SESSION_TOOL_CONTRACTS = [
     artifactComparisonInputSchema,
   ),
   session(
+    "cluster_artifacts",
+    evidenceEffects,
+    'Cluster two or more labelled artifact inventories by exact root bytes and shared byte-identified content. Each member supplies inline inventory/inspection Evidence or {kind:"retained-evidence",evidence_id}; summaries resolve to their complete retained parent. Incomplete, contradictory or incompatible-scope inventories remain unplaced; singleton content is unresolved unless every inventory establishes absence. Adjustable max_members, max_index_nodes and max_working_bytes bound processing. Retains complete Evidence and sources; detail selects summary/complete delivery, and offset/limit page families only.',
+    artifactFamilyClusteringInputSchema,
+  ),
+  session(
     "match_native_functions",
     evidenceEffects,
     "Pair two retained list_procedures inventories by unique exact symbols, then unique identical observed bytes. Optional same-context name/body/byte/dossier Evidence adds static facts; compatible CFG/call/string fingerprints propose unresolved groups only. Duplicate candidates stay unresolved, and only_left/right means unpaired within inputs, not proven addition/removal. Default summary retains the full matching for function-matches pages; complete returns every group. byte-sources identifies selected read_bytes Evidence: intersect IDs with function evidence_links. Dossier pairs supply retained-reference compare_functions inputs.",
@@ -246,7 +252,7 @@ export const SESSION_TOOL_CONTRACTS = [
       "Return the selected document, current address, and containing/current procedure in one provider-neutral result. The result reflects sequential provider observations, not an atomic cursor snapshot; a cursor outside any procedure returns procedure: null.",
       navigationContextInputSchema,
     ),
-    requiresActiveTarget: true,
+    availability: "active-target",
   },
   {
     ...session(
@@ -258,6 +264,6 @@ export const SESSION_TOOL_CONTRACTS = [
       "Inspect one explicit reproducible address for its analyzed name, containing procedure, regular and inline comments, and matching bookmarks. Each unsupported facet returns a typed unavailable outcome. A facet rejected for invalid input, source Evidence integrity, or a resource constraint retains its canonical error and recovery alongside successful facets. Use xrefs, assembly, or pseudocode for those deeper views.",
       addressContextInputSchema,
     ),
-    requiresActiveTarget: true,
+    availability: "active-target",
   },
 ] as const satisfies readonly ToolContract[];

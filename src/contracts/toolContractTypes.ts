@@ -1,16 +1,15 @@
+import type { ToolFamilyId } from "./toolFamilyIds.js";
 import type { z } from "zod";
 
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { ToolAvailabilityDeclaration } from "./toolAvailability.js";
 import type { DerivedToolAnnotations, ToolEffects } from "./toolEffects.js";
 
-/** One validated example request for an MCP tool contract. */
 export interface ToolExample {
   readonly title: string;
   readonly input: Readonly<Record<string, JsonValue>>;
 }
 
-/** Canonical adapter families responsible for public MCP tools. */
 export const TOOL_KINDS = [
   "official-proxy",
   "enhanced",
@@ -31,10 +30,14 @@ export const TOOL_KINDS = [
   "session",
 ] as const;
 
-/** Adapter family responsible for implementing a public MCP tool. */
 export type ToolKind = (typeof TOOL_KINDS)[number];
 
-/** Single source of truth for a public MCP tool. */
+export const REA_MCP_META_KEY = "io.github.morluto/rea";
+
+export type ToolFamilyMeta = {
+  readonly [REA_MCP_META_KEY]: { readonly family: ToolFamilyId };
+};
+
 export interface ToolContract<
   Name extends string = string,
   InputSchema extends z.ZodType<Readonly<Record<string, unknown>>> = z.ZodType<
@@ -48,31 +51,16 @@ export interface ToolContract<
   readonly title: string;
   readonly description: string;
   readonly kind: ToolKind;
-  /** What the tool needs before it can run; see ToolAvailabilityDeclaration. */
   readonly availability?: ToolAvailabilityDeclaration;
-  /**
-   * The CLI exposes this contract as the one-shot command named by its
-   * kebab-case name (`inspect_pe_imports` is `rea inspect-pe-imports`). The
-   * CLI command inventory is derived from this declaration.
-   */
   readonly cli?: true;
-  /** This handler dispatches through the active binary-analysis session. */
-  readonly requiresActiveTarget?: boolean;
-  /** Adapter delivery of a retained summary; detail never reaches analysis. */
   readonly retainedSummary?: {
     readonly evidenceParameters: "omit-detail" | "preserve-detail";
   };
   readonly inputSchema: InputSchema;
   readonly outputSchema: OutputSchema;
-  /** Possible effects across every supported provider profile. */
   readonly effects: ToolEffects;
-  /** Effects the tool owns before composing the selected provider. */
   readonly sessionEffects: ToolEffects;
   readonly annotations: DerivedToolAnnotations;
-  /**
-   * Results, successful or failed, can contain text that originates from the
-   * analysis target. MCP delivery marks such results as untrusted data.
-   */
   readonly returnsTargetContent: boolean;
   readonly examples: readonly ToolExample[];
 }

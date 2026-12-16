@@ -18,6 +18,20 @@ const serializedText = (
   return serialized.value;
 };
 
+const configureRegistration = (original: string, format: "toml" | "grok") => {
+  const parsed = expectResultValue(parseClientConfiguration(original, format));
+  const desired = withClientServers(
+    parsed,
+    {
+      ...parsed.servers,
+      rea: registration,
+    },
+    HOST_PLATFORM.platform,
+  );
+  const configured = serializedText(desired, format, original);
+  return { parsed, desired, configured };
+};
+
 describe("TOML configuration source capacity", () => {
   it.each(["\n", "\r\n"])(
     "retains adjacent assignments and multiline values with %j breaks",
@@ -27,25 +41,16 @@ describe("TOML configuration source capacity", () => {
         (_, index) =>
           `[foreign.entry_${index}]\nvalue = ${index}\nnote = """first\n# [mcp_servers.rea]\nlast"""\nitems = [\n${index},\n]\n`,
       ).join("");
-      // Include a BOM, an empty value, and a final statement without a newline.
       const original =
         "\uFEFF" +
         `${prefix}[mcp_servers.rea]\ncommand = "previous"\n[tail]\nempty = ""\nlast = 7`.replaceAll(
           "\n",
           newline,
         );
-      const parsed = expectResultValue(
-        parseClientConfiguration(original, "toml"),
+      const { parsed, desired, configured } = configureRegistration(
+        original,
+        "toml",
       );
-      const desired = withClientServers(
-        parsed,
-        {
-          ...parsed.servers,
-          rea: registration,
-        },
-        HOST_PLATFORM.platform,
-      );
-      const configured = serializedText(desired, "toml", original);
       expect(
         configured.startsWith("\uFEFF" + prefix.replaceAll("\n", newline)),
       ).toBe(true);
@@ -69,18 +74,10 @@ describe("TOML configuration source capacity", () => {
   it("retains a large multiline foreign value inside an inline server table", () => {
     const note = `first\n${"x\n".repeat(500_000)}last`;
     const original = `mcp_servers = { other = {command="other",env={NOTE="""${note}"""}}}\n`;
-    const parsed = expectResultValue(
-      parseClientConfiguration(original, "toml"),
+    const { parsed, desired, configured } = configureRegistration(
+      original,
+      "toml",
     );
-    const desired = withClientServers(
-      parsed,
-      {
-        ...parsed.servers,
-        rea: registration,
-      },
-      HOST_PLATFORM.platform,
-    );
-    const configured = serializedText(desired, "toml", original);
     expect(configured).toContain(`NOTE="""${note}"""`);
     expect(
       expectResultValue(parseClientConfiguration(configured, "toml")).document,
@@ -97,18 +94,7 @@ describe("TOML configuration source capacity", () => {
     const original =
       `disabled_mcp_servers = [\n"rea",\n${otherNames}]\n` +
       '[mcp_servers.other]\ncommand = "other"\n';
-    const parsed = expectResultValue(
-      parseClientConfiguration(original, "grok"),
-    );
-    const desired = withClientServers(
-      parsed,
-      {
-        ...parsed.servers,
-        rea: registration,
-      },
-      HOST_PLATFORM.platform,
-    );
-    const configured = serializedText(desired, "grok", original);
+    const { configured } = configureRegistration(original, "grok");
     const result = expectResultValue(
       parseClientConfiguration(configured, "grok"),
     );

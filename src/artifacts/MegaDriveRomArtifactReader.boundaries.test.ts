@@ -17,19 +17,6 @@ import {
 } from "../domain/megaDriveRom.js";
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 
-const readRejected = async (bytes: Buffer) => {
-  const reader = new MegaDriveRomArtifactReader(
-    await createTestTempFile("rea-mega-drive-boundary-", "game.bin", bytes),
-  );
-  try {
-    for await (const _entry of reader.entries()) {
-      // A refusal is raised before the first entry.
-    }
-  } finally {
-    await reader.close();
-  }
-};
-
 const sparse = async (logicalSize: number): Promise<string> => {
   const directory = await createTestTempDirectory("rea-mega-drive-sparse-");
   const path = join(directory, "game.bin");
@@ -54,11 +41,14 @@ const readPath = async (path: string) => {
   }
 };
 
+const readRejected = async (bytes: Buffer) =>
+  readPath(
+    await createTestTempFile("rea-mega-drive-boundary-", "game.bin", bytes),
+  );
+
 it("refuses a header cut short", async () => {
   const bytes = megaDriveRom().subarray(0, 0x180);
   await expect(readRejected(bytes)).rejects.toThrow(/truncated/u);
-  // A recognized header that stops short is truncated, with its measured
-  // extent, not malformed.
   await expect(readRejected(bytes)).rejects.toMatchObject({
     reason: "truncated",
     parseFailure: {

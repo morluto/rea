@@ -12,6 +12,9 @@ import {
   assertDenseSwitchDossier,
   assertDossier,
   assertLocalProcedureInfo,
+  assertProcedureInstructionSearchNoMatch,
+  assertProcedureMaskedScalarSearch,
+  assertProcedureScalarSearch,
   assertProviderText,
   assertReferenceMetadata,
   dossierSummary,
@@ -50,6 +53,188 @@ async function inventoryCall(client, operation, parameters) {
   const parsed = parseGhidraInventoryResult(operation, called.value);
   if (!parsed.ok) throw parsed.error;
   return parsed.value.value;
+}
+
+async function instructionSearch(
+  client,
+  parameters,
+  maxInstructions = 1_000_000,
+) {
+  const input = parseGhidraInventoryInput("search_instructions", parameters);
+  if (!input.ok) throw input.error;
+  const called = await client.callTool("search_instructions", {
+    ...input.value,
+    max_instructions: maxInstructions,
+  });
+  if (!called.ok)
+    throw new Error(
+      `Ghidra search_instructions failed for ${JSON.stringify(input.value)}: ${called.error.message}`,
+      { cause: called.error },
+    );
+  const parsed = parseGhidraInventoryResult(
+    "search_instructions",
+    called.value,
+  );
+  if (!parsed.ok) throw parsed.error;
+  return parsed.value.value;
+}
+
+async function instructionSearchPages(client, parameters, maxInstructions) {
+  const matches = [];
+  let cursor;
+  for (let page = 0; page < 10_000; page += 1) {
+    const result = await instructionSearch(
+      client,
+      cursor === undefined ? parameters : { ...parameters, cursor },
+      maxInstructions,
+    );
+    matches.push(...result.matches);
+    if (result.complete) return matches;
+    if (result.next_cursor === cursor)
+      throw new Error("Ghidra instruction search cursor made no progress");
+    cursor = result.next_cursor;
+  }
+  throw new Error("Ghidra instruction search did not complete");
+}
+
+function signedSwitchScalar(architecture) {
+  if (architecture.startsWith("x86:")) return "-1";
+  if (architecture.startsWith("AARCH64:")) return "-4";
+  throw new Error(
+    `Ghidra signed scalar probe has no fixture expectation for ${architecture}`,
+  );
+}
+
+async function verifyScalarInstructionSearch(
+  client,
+  { switchProcedure, architecture },
+) {
+  const procedure = switchProcedure.address;
+  const scalar = await instructionSearch(client, {
+    scalar: "0x55",
+    procedure,
+  });
+  assertProcedureScalarSearch(scalar, {
+    procedureAddress: procedure,
+    expectedUnsigned: "0x55",
+    expectedSigned: "85",
+    label: "positive scalar",
+  });
+  const absent = await instructionSearch(client, {
+    scalar: "0x5a5a5a5a",
+    procedure,
+  });
+  assertProcedureInstructionSearchNoMatch(absent, "absent scalar");
+
+  const expectedSigned = signedSwitchScalar(architecture);
+  const signedMatch = await instructionSearch(client, {
+    scalar: expectedSigned,
+    procedure,
+  });
+  assertProcedureScalarSearch(signedMatch, {
+    procedureAddress: procedure,
+    expectedSigned,
+    requireSignedOnly: true,
+    label: "signed scalar",
+  });
+  const signedMiss = await instructionSearch(client, {
+    scalar: "-0x55",
+    procedure,
+  });
+  assertProcedureInstructionSearchNoMatch(
+    signedMiss,
+    "nonmatching signed scalar",
+  );
+
+  const maskedQuery = { scalar: "0x100000050", procedure };
+  const mask = "0xfffffff0";
+  const maskedMatch = await instructionSearch(client, {
+    ...maskedQuery,
+    scalar_mask: mask,
+  });
+  assertProcedureMaskedScalarSearch(maskedMatch, {
+    procedureAddress: procedure,
+    mask,
+    expectedMasked: maskedQuery.scalar,
+    expectedUnsigned: "0x55",
+    expectedAddress: scalar.matches[0].address,
+  });
+  const unmaskedMiss = await instructionSearch(client, maskedQuery);
+  assertProcedureInstructionSearchNoMatch(
+    unmaskedMiss,
+    "unmasked scalar_mask control",
+  );
+  const maskedMiss = await instructionSearch(client, {
+    ...maskedQuery,
+    scalar_mask: "0x1fffffff0",
+  });
+  assertProcedureInstructionSearchNoMatch(
+    maskedMiss,
+    "nonmatching masked scalar",
+  );
+}
+
+async function verifyInstructionSearch(
+  client,
+  { leaf, switchProcedure, architecture },
+) {
+  await verifyScalarInstructionSearch(client, {
+    switchProcedure,
+    architecture,
+  });
+  const operand = await instructionSearch(client, {
+    operand: "0x55",
+    procedure: switchProcedure.address,
+  });
+  if (
+    operand.matches.length === 0 ||
+    operand.matches.some(
+      (match) => match.procedure?.address !== switchProcedure.address,
+    )
+  )
+    throw new Error("Ghidra operand search left its procedure scope");
+  const returns = await instructionSearch(client, {
+    mnemonic: "^ret[a-z]*$",
+    mode: "regex",
+  });
+  if (
+    !returns.complete ||
+    returns.truncated ||
+    !returns.matches.some((match) => match.procedure?.address === leaf.address)
+  )
+    throw new Error("Ghidra mnemonic regex search missed the leaf return");
+  const key = (match) => match.address;
+  const expected = returns.matches.map(key);
+  const byLimit = await instructionSearchPages(
+    client,
+    { mnemonic: "^ret[a-z]*$", mode: "regex", limit: 1 },
+    1_000_000,
+  );
+  const truncated = await instructionSearch(
+    client,
+    { mnemonic: "^ret[a-z]*$", mode: "regex" },
+    1,
+  );
+  if (
+    returns.searched.instructions > 1 &&
+    (!truncated.truncated || truncated.complete)
+  )
+    throw new Error("Ghidra instruction budget did not truncate the page");
+  if (truncated.budget.setting !== "ghidra.instruction_search_max_instructions")
+    throw new Error("Ghidra instruction budget did not name its setting");
+  const byBudget = await instructionSearchPages(
+    client,
+    { mnemonic: "^ret[a-z]*$", mode: "regex" },
+    Math.max(1, Math.floor(returns.searched.instructions / 7)),
+  );
+  for (const [label, paged] of [
+    ["limit", byLimit],
+    ["budget", byBudget],
+  ])
+    if (JSON.stringify(paged.map(key)) !== JSON.stringify(expected))
+      throw new Error(
+        `Ghidra instruction search ${label} pages did not reproduce the unpaged result`,
+      );
 }
 
 export async function verifyDebugFunctionOperations(
@@ -131,6 +316,11 @@ export async function verifyDebugFunctionOperations(
       "Ghidra read_function_instructions failed its complete fast-path contract",
     );
   assertEntryCallGraph({ branch, indirect, main, callees, callers });
+  await verifyInstructionSearch(client, {
+    leaf,
+    switchProcedure,
+    architecture: instruction.architecture,
+  });
   const { xrefOwners, xrefOwnerFailures } = await resolveXrefOwners(
     client,
     entryXrefs,
@@ -208,10 +398,6 @@ export async function verifyDebugFunctionOperations(
     )
   )
     throw new Error("Ghidra marked an ordinary returning call as terminal");
-  // The debug fixture is compiled -O0, and GCC 16 and later lower dense
-  // switches to compare chains at -O0, so this dossier asserts only its
-  // complete shape; the optimized jump-table variant proves dense jump-table
-  // completeness through assertDenseSwitchDossier.
   assertDossier(denseSwitchDossier, {
     address: denseSwitchProcedure.address,
     requireAssembly: true,
@@ -428,7 +614,6 @@ async function verifyConcurrentRequests(client, entry, leaf) {
   return "two-concurrent-requests-completed";
 }
 
-/** Prove dense jump-table completeness on the optimized jump-table fixture. */
 export async function verifyJumpTableDenseSwitch(client, procedures) {
   const denseSwitchProcedure = requireProcedure(
     procedures,
@@ -650,13 +835,6 @@ export async function verifyNativeTypeLayout(client, typeNames) {
   return { layout, payload, state, bits, base };
 }
 
-/**
- * Oracle for masked-byte-switch.S. The masked table has 256 readable bytes,
- * the full `and #0xff` range. Ghidra 12.2 issue #10154 still leaves that
- * branch unrecovered. The compare-bounded switch in the same object must
- * recover, so a truncated table cannot explain the miss. A recovered masked
- * switch fails the lane so the limitation can be removed with the fix.
- */
 export async function verifyMaskedByteSwitch(client) {
   const names = await inventoryCall(client, "list_names", {
     document: null,
@@ -716,7 +894,6 @@ export async function verifyMaskedByteSwitch(client) {
 }
 
 export async function verifyRelativeSwitch(client, procedures, entrySize) {
-  // Relocatable loaders may choose an assembler-generated alias as the function name.
   const names = await inventoryCall(client, "list_names", {
     document: null,
     address: null,
@@ -765,10 +942,6 @@ export async function verifyRelativeSwitch(client, procedures, entrySize) {
   };
 }
 
-/**
- * Oracle for relative-switch-signed.S: signed halfword byte offsets from a base
- * inside the case bodies, a CBZ route for the zero entry, and a B.CS bound.
- */
 const SIGNED_RELATIVE_SWITCH_CASES = [
   { value: 0, immediate: 200 },
   { value: 1, immediate: 201 },
@@ -828,9 +1001,6 @@ export async function verifyRelativeSignedSwitch(client, selectorBias = 0) {
   }
   for (const { value: tableIndex, immediate } of SIGNED_RELATIVE_SWITCH_CASES) {
     const value = tableIndex + selectorBias;
-    // Without a proven relationship between the machine index and the typed
-    // switch selector, the CBZ-only case must stay unknown rather than being
-    // assigned the normalized index or Ghidra's unreachable base destination.
     if (selectorBias !== 0 && tableIndex === 3) continue;
     const mapping = table.mappings.find((item) => item.case_value === value);
     if (
@@ -882,7 +1052,6 @@ export async function verifyNativeValueTrace(client, procedures, target) {
   return verifyNativeValueE2e(target, entry.address, global.address);
 }
 
-/** Match the source default's -1 assignment in supported native compiler encodings. */
 export async function verifyDenseDefaultReturn(client, targetAddress) {
   const instruction = await functionCall(client, "inspect_native_instruction", {
     address: targetAddress,

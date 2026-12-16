@@ -1,16 +1,14 @@
+import { integerWriter } from "../BinaryInteger.fixture.js";
+
 export const EXTENDED_CTOR_SECTION = 0xfff1;
 
-/** Sparse, valid ELF32/ELF64 ET_REL directory whose actual section number equals SHN_ABS. */
 export const extendedSymbolInitializers = (bits: 32 | 64): Buffer => {
   const wide = bits === 64;
   const word = bits / 8;
   const headerSize = wide ? 64 : 40;
   const count = EXTENDED_CTOR_SECTION + 1;
   const bytes = Buffer.alloc(0x1000 + count * headerSize);
-  const put = (at: number, value: number): void => {
-    if (wide) bytes.writeBigUInt64LE(BigInt(value), at);
-    else bytes.writeUInt32LE(value, at);
-  };
+  const { ptr: put } = integerWriter(bytes, bits, true);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, wide ? 2 : 1, 1, 1]);
   bytes.writeUInt16LE(1, 16);
   bytes.writeUInt16LE(wide ? 62 : 3, 18);
@@ -19,7 +17,7 @@ export const extendedSymbolInitializers = (bits: 32 | 64): Buffer => {
   bytes.writeUInt16LE(wide ? 64 : 52, wide ? 52 : 40);
   bytes.writeUInt16LE(headerSize, wide ? 58 : 46);
   bytes.writeUInt16LE(5, wide ? 62 : 50);
-  bytes[0x100] = 0xc3; // Inert return instruction; never executed.
+  bytes[0x100] = 0xc3;
   bytes[0x110] = 0xc3;
   const symbolSize = wide ? 24 : 16;
   for (let index = 1; index <= 2; index += 1) {
@@ -74,7 +72,6 @@ export const extendedSymbolInitializers = (bits: 32 | 64): Buffer => {
   const offsets = names.map((_, index) =>
     names.slice(0, index).reduce((n, name) => n + name.length + 1, 0),
   );
-  // e_shnum=0 stores the real count in section zero; other unused headers are SHT_NULL.
   section(0, 0, 0, 0, 0, count);
   section(1, offsets[1]!, 14, 3, 0x200, 2 * word, 0, 0, word);
   section(

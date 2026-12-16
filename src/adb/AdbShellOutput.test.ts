@@ -84,8 +84,6 @@ describe("parseDumpsysPackageOutput", () => {
     ).toBe("com.android.vending");
   });
 
-  // Package Manager prints an absent String field as the text "null"; a
-  // missing or empty declaration means the same absence (morluto/rea#3943).
   it.each([
     ["the literal null sentinel", "installerPackageName=null"],
     ["an empty value", "installerPackageName="],
@@ -97,8 +95,6 @@ describe("parseDumpsysPackageOutput", () => {
     });
   });
 
-  // A manifest may declare the literal string "null" as its version name and
-  // dumpsys prints it the same way as an absent one, so the text is kept.
   it("keeps a version name printed as the text null", () => {
     expect(
       parseDumpsysPackageOutput(
@@ -335,55 +331,42 @@ describe("parseDumpsysPackageOutput", () => {
 });
 
 describe("parseWmDensityOutput", () => {
+  const expectedDensity = (
+    physical: number | null,
+    override: number | null,
+  ) => ({
+    physical,
+    override,
+    numericIssues: { sample: [], total: 0 },
+  });
+
   it("reads labeled physical and override densities", () => {
     expect(
       parseWmDensityOutput("Physical density: 420\nOverride density: 480\n"),
-    ).toEqual({
-      physical: 420,
-      override: 480,
-      numericIssues: { sample: [], total: 0 },
-    });
-    expect(parseWmDensityOutput("Physical density: 420\n")).toEqual({
-      physical: 420,
-      override: null,
-      numericIssues: { sample: [], total: 0 },
-    });
+    ).toEqual(expectedDensity(420, 480));
+    expect(parseWmDensityOutput("Physical density: 420\n")).toEqual(
+      expectedDensity(420, null),
+    );
   });
 
   // Older builds print the physical density as a bare number
   // (morluto/rea#3942); it must not be lost as an unread declaration.
   it("reads a bare numeric density as the physical density", () => {
-    expect(parseWmDensityOutput("420\n")).toEqual({
-      physical: 420,
-      override: null,
-      numericIssues: { sample: [], total: 0 },
-    });
-    expect(parseWmDensityOutput("420\r\n")).toEqual({
-      physical: 420,
-      override: null,
-      numericIssues: { sample: [], total: 0 },
-    });
+    expect(parseWmDensityOutput("420\n")).toEqual(expectedDensity(420, null));
+    expect(parseWmDensityOutput("420\r\n")).toEqual(expectedDensity(420, null));
   });
 
   it("prefers a labeled physical density over a bare number", () => {
-    expect(parseWmDensityOutput("560\nPhysical density: 420\n")).toEqual({
-      physical: 420,
-      override: null,
-      numericIssues: { sample: [], total: 0 },
-    });
+    expect(parseWmDensityOutput("560\nPhysical density: 420\n")).toEqual(
+      expectedDensity(420, null),
+    );
   });
 
   it("reports no density for unrecognized output", () => {
-    expect(parseWmDensityOutput("")).toEqual({
-      physical: null,
-      override: null,
-      numericIssues: { sample: [], total: 0 },
-    });
-    expect(parseWmDensityOutput("420dpi\n")).toEqual({
-      physical: null,
-      override: null,
-      numericIssues: { sample: [], total: 0 },
-    });
+    expect(parseWmDensityOutput("")).toEqual(expectedDensity(null, null));
+    expect(parseWmDensityOutput("420dpi\n")).toEqual(
+      expectedDensity(null, null),
+    );
   });
 });
 

@@ -10,14 +10,13 @@ import {
   BUILD_TASK as TASK,
   buildCaptureFakes,
 } from "../../fixtures/buildCaptureFakes.js";
-import { callOk, startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { startBuildComputer } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// A made-up value, never a real credential.
 const VALUE = "e-Plum7-Kite-Throwaway-42";
 
-/** The bytes of each gzip file REA decompressed, in order. */
 const gunzipped = vi.hoisted(() => [] as Uint8Array[]);
 vi.mock(
   "../../../src/domain/desktop/gzipDocument.js",
@@ -37,7 +36,6 @@ vi.mock(
 );
 
 it("decompresses a gzip seed file once to check it for known secrets and its size", async () => {
-  // A secret the folder holds, so the export scans every file for it too.
   const config = await createTestTempDirectory("xdg-config-");
   const folder = join(config, "rea", "build-secrets");
   await mkdir(folder, { recursive: true, mode: 0o700 });
@@ -63,7 +61,6 @@ it("decompresses a gzip seed file once to check it for known secrets and its siz
   });
   const { error } = parseMcpToolError(refused as CallToolResult);
   expect(error.code).toBe("invalid_request");
-  // The known secret is only inside the gzip file.
   expect(error.message).toContain("credential.txt.gz");
   expect(error.message).toContain("master");
   expect(

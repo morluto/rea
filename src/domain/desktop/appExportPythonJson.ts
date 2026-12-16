@@ -1,6 +1,5 @@
 import { PYTHON_EXACT_JSON_NUMBER } from "./pythonExactJsonNumber.js";
 
-/** JSON parsing and bounded retained-view checks for exported desktop environments. */
 export const PYTHON_JSON_READER = String.raw`
 #: A JSON token after any whitespace, by group: an opening, a closing, a comma, a colon, a string's quote, or a number
 #: or literal. Strings are read by json's scanner, since a pattern repeating per escape holds memory for each.

@@ -7,10 +7,6 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 
-/**
- * Bytes of one compressed `.dep-v0` zlib stream. The section is one Buffer,
- * so the maximum is the largest Buffer the runtime can hold.
- */
 export const RUST_COMPRESSED_DEPENDENCY_BUDGET = {
   minimum: 1,
   maximum: bufferConstants.MAX_LENGTH,
@@ -18,10 +14,6 @@ export const RUST_COMPRESSED_DEPENDENCY_BUDGET = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
-/**
- * Absolute inflated dependency JSON. The decoded document is one string, so
- * the maximum is the largest string the runtime can hold.
- */
 export const RUST_INFLATED_DEPENDENCY_BUDGET = {
   minimum: 1,
   maximum: bufferConstants.MAX_STRING_LENGTH,
@@ -29,12 +21,6 @@ export const RUST_INFLATED_DEPENDENCY_BUDGET = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
-/**
- * Inflated length divided by the consumed compressed length. Allocation
- * before that length is known uses the stored extent, including PE alignment
- * padding, so a raise here also raises that earlier cap. The absolute
- * inflated budget still bounds the allocation.
- */
 export const RUST_DEPENDENCY_INFLATE_RATIO_BUDGET = {
   minimum: 1,
   maximum: Number.MAX_SAFE_INTEGER,
@@ -42,7 +28,6 @@ export const RUST_DEPENDENCY_INFLATE_RATIO_BUDGET = {
   unit: "count",
 } as const satisfies ParameterBudget;
 
-/** Per-call dependency-parser budgets, keyed by the contract field that sets them. */
 export const RUST_DEPENDENCY_BUDGETS = {
   max_compressed_dependency_bytes: RUST_COMPRESSED_DEPENDENCY_BUDGET,
   max_inflated_dependency_bytes: RUST_INFLATED_DEPENDENCY_BUDGET,
@@ -63,7 +48,6 @@ const budgetField = (name: RustDependencyBudgetName, description: string) => {
     );
 };
 
-/** Optional `inspect_rust_binary` fields for the dependency-parser ceilings. */
 export const rustDependencyBudgetFields = {
   max_compressed_dependency_bytes: budgetField(
     "max_compressed_dependency_bytes",
@@ -79,14 +63,12 @@ export const rustDependencyBudgetFields = {
   ),
 };
 
-/** The three ceilings one dependency parse enforces. */
 export interface RustDependencyBudgets {
   readonly compressedBytes: number;
   readonly inflatedBytes: number;
   readonly inflateRatio: number;
 }
 
-/** Omitted fields keep the parser defaults. */
 export const resolveRustDependencyBudgets = (
   input: {
     readonly max_compressed_dependency_bytes?: number | undefined;
@@ -105,11 +87,6 @@ export const resolveRustDependencyBudgets = (
     RUST_DEPENDENCY_INFLATE_RATIO_BUDGET.default_value,
 });
 
-/**
- * `min(absolute, bytes * ratio)` without multiplying past the absolute cap.
- * A stored extent can include alignment padding, so this is the allocation
- * bound before the consumed stream length is known.
- */
 export const cappedInflateBytes = (
   bytes: number,
   ratio: number,
@@ -120,7 +97,6 @@ export const cappedInflateBytes = (
   return bytes * ratio;
 };
 
-/** The per-call control a dependency-parser refusal names, when `name` is one. */
 export const rustDependencyParameterLimit = (
   name: string,
   effectiveValue: number,
@@ -128,8 +104,5 @@ export const rustDependencyParameterLimit = (
 ): AnalysisParameterLimit | undefined => {
   if (!Object.hasOwn(RUST_DEPENDENCY_BUDGETS, name)) return undefined;
   const budget = RUST_DEPENDENCY_BUDGETS[name as RustDependencyBudgetName];
-  return {
-    ...parameterBudgetLimit(name, budget, effectiveValue),
-    ...(typeof required === "number" ? { required_value: required } : {}),
-  };
+  return parameterBudgetLimit(name, budget, effectiveValue, required);
 };

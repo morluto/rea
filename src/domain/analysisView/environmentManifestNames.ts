@@ -1,7 +1,4 @@
-import {
-  compareUnicodeCodePoints as compare,
-  compositeKey,
-} from "../unicodeCodePointOrder.js";
+import { compositeKey } from "../unicodeCodePointOrder.js";
 import { VERSION_TOKEN, type RoutePart } from "./environmentManifestRules.js";
 import { ROUTE_RULES } from "./webNetworkRouteTemplates.js";
 
@@ -26,7 +23,6 @@ const singular = (word: string): string => {
 const paramBaseName = (parts: readonly RoutePart[], index: number): string => {
   const part = parts[index];
   if (part?.kind !== "param") return "";
-  // A prefix-variance parameter is named as the parameter it shares a position with.
   switch (part.rule === "prefix-variance" ? part.sharedRule : part.rule) {
     case "numeric":
       return "id";
@@ -48,7 +44,6 @@ const paramBaseName = (parts: readonly RoutePart[], index: number): string => {
       return stem.length > 0 ? `${stem}_id` : "id";
     }
     case "sibling-pair-variance": {
-      // The role was fixed when the pair formed; the plural literal precedes the pair's first half.
       const role = part.pairRole ?? "namespace";
       const plural = parts[role === "name" ? index - 2 : index - 1];
       const stem =
@@ -58,7 +53,6 @@ const paramBaseName = (parts: readonly RoutePart[], index: number): string => {
   }
 };
 
-/** Parameter names in segment order; repeated names get numeric suffixes. */
 export const parameterNames = (parts: readonly RoutePart[]): string[] => {
   const used = new Map<string, number>();
   return parts.flatMap((part, index) => {
@@ -70,7 +64,6 @@ export const parameterNames = (parts: readonly RoutePart[]): string[] => {
   });
 };
 
-/** Format-rule placeholders keep their api-surface spelling; opt-in rules use the parameter name. */
 export const pathTemplate = (
   parts: readonly RoutePart[],
   names: readonly string[],
@@ -86,7 +79,6 @@ export const pathTemplate = (
     .join("/")}`;
 };
 
-/** Names assigned in one manifest and the next suffix to try for each colliding truncated base. */
 export interface ToolNameRegistry {
   readonly used: Set<string>;
   readonly nextSuffix: Map<string, number>;
@@ -95,7 +87,6 @@ export const toolNameRegistry = (): ToolNameRegistry => ({
   used: new Set(),
   nextSuffix: new Map(),
 });
-/** Deterministic tool name from the method and route literals, unique within a manifest. */
 export const toolName = (
   method: string,
   parts: readonly RoutePart[],
@@ -148,10 +139,3 @@ export const toolName = (
   registry.used.add(candidate);
   return candidate;
 };
-
-/** Sort tools by template then method with locale-independent ordering. */
-export const compareTools = (
-  left: { readonly template: string; readonly method: string },
-  right: { readonly template: string; readonly method: string },
-): number =>
-  compare(left.template, right.template) || compare(left.method, right.method);

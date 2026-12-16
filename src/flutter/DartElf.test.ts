@@ -15,6 +15,11 @@ import {
   appendElfRanges,
 } from "./FlutterBuild.fixture.js";
 
+const failedSymbolRead = (reason: unknown) => ({
+  symbols: [],
+  failures: [{ reason }],
+});
+
 const readElfSymbol = async (bytes: Buffer, name: string) => {
   const result = await readElfSymbols(bytes, [name]);
   return result.symbols[0] === undefined
@@ -22,11 +27,6 @@ const readElfSymbol = async (bytes: Buffer, name: string) => {
     : { symbol: result.symbols[0] };
 };
 
-/**
- * Build a synthetic ELF64 little-endian image with one PT_LOAD segment
- * and a dynamic symbol table naming the Dart snapshot sections. This keeps
- * the golden tests self-contained instead of reading the author's disk.
- */
 const GALLERY_HASH = REFERENCE_HASH;
 
 const snapshotSymbols = [
@@ -72,12 +72,9 @@ describe("readElfSymbol", () => {
 
   it("refuses to read snapshot symbols through a reserved direct section count", async () => {
     const image = withElf64DirectSectionCount(imageWithSections(), 0xff00);
-    expect(await readElfSymbols(image, ["_kDartIsolateSnapshotData"])).toEqual({
-      symbols: [],
-      failures: [
-        { reason: "ELF e_shnum uses a reserved direct section count" },
-      ],
-    });
+    expect(await readElfSymbols(image, ["_kDartIsolateSnapshotData"])).toEqual(
+      failedSymbolRead("ELF e_shnum uses a reserved direct section count"),
+    );
   });
 
   it("refuses a non-ELF image instead of guessing", async () => {
@@ -117,17 +114,15 @@ describe("readElfSymbol", () => {
     "keeps representability checks for consumed dynamic tag %s",
     async (tag) => {
       const image = strippedImageWithSections([[tag, 0xffffffffffffffffn]]);
-      expect(await readElfSymbols(image, ["_kDartVmSnapshotData"])).toEqual({
-        symbols: [],
-        failures: [{ reason: "Dynamic entry is not representable" }],
-      });
+      expect(await readElfSymbols(image, ["_kDartVmSnapshotData"])).toEqual(
+        failedSymbolRead("Dynamic entry is not representable"),
+      );
     },
   );
 
   it("refuses a stripped image whose PT_DYNAMIC carries no symbols", async () => {
-    // Drop the PT_DYNAMIC program header by leaving only PT_LOAD.
     const image = strippedImageWithSections();
-    image.writeUInt16LE(1, 0x38); // e_phnum
+    image.writeUInt16LE(1, 0x38);
     const result = await readElfSymbol(image, "_kDartVmSnapshotData");
     expect("failure" in result && result.failure.reason).toBe(
       "symbol _kDartVmSnapshotData has no exported dynamic definition",
@@ -212,21 +207,18 @@ describe("dynamic symbols without a SHT_DYNSYM section", () => {
     const image = appendElfRanges(strippedImageWithSections(), "section", [
       { type: 11, offset: 0, size: 0 },
     ]);
-    expect(await readElfSymbols(image, ["_kDartVmSnapshotData"])).toEqual({
-      symbols: [],
-      failures: [{ reason: "Dynamic symbol table is malformed" }],
-    });
+    expect(await readElfSymbols(image, ["_kDartVmSnapshotData"])).toEqual(
+      failedSymbolRead("Dynamic symbol table is malformed"),
+    );
   });
 
   it("keeps bounded dynamic metadata requirements with a retained directory", async () => {
     const image = appendElfRanges(strippedImageWithSections(), "section", []);
-    // The first entry is DT_SYMTAB, whose address must remain representable.
     const dynamic = Number(image.readBigUInt64LE(64 + 56 + 8));
     image.writeBigUInt64LE(0xffffffffffffffffn, dynamic + 8);
-    expect(await readElfSymbols(image, ["_kDartVmSnapshotData"])).toEqual({
-      symbols: [],
-      failures: [{ reason: "Dynamic entry is not representable" }],
-    });
+    expect(await readElfSymbols(image, ["_kDartVmSnapshotData"])).toEqual(
+      failedSymbolRead("Dynamic entry is not representable"),
+    );
   });
 });
 
@@ -330,7 +322,7 @@ describe("ELF symbol-table ownership", () => {
       const name = "_kDartVmSnapshotData";
       if (stripped) {
         const dynamic = Number(image.readBigUInt64LE(64 + 56 + 8));
-        image.writeBigUInt64LE(BigInt(name.length + 1), dynamic + 2 * 16 + 8); // DT_STRSZ, leading NUL included.
+        image.writeBigUInt64LE(BigInt(name.length + 1), dynamic + 2 * 16 + 8);
       } else {
         const shoff = Number(image.readBigUInt64LE(0x28));
         image.writeBigUInt64LE(BigInt(name.length + 1), shoff + 2 * 64 + 0x20);
@@ -348,7 +340,7 @@ describe("stripped ELF symbol-table ownership", () => {
     image.copy(image, 0x300, symbols, symbols + 48);
     image.writeBigUInt64LE(0x300n, dynamic + 8);
     const hash = Number(image.readBigUInt64LE(dynamic + 4 * 16 + 8));
-    image.writeUInt32LE(1, hash + 4); // Only the VM entry belongs to dynsym.
+    image.writeUInt32LE(1, hash + 4);
     const result = await readElfSymbols(image, [
       "_kDartVmSnapshotData",
       "_kDartIsolateSnapshotData",
@@ -359,7 +351,7 @@ describe("stripped ELF symbol-table ownership", () => {
     expect(result.failures.map(({ missingSymbol }) => missingSymbol)).toContain(
       "_kDartIsolateSnapshotData",
     );
-    image.writeBigUInt64LE(0x60000001n, dynamic + 4 * 16); // No recognized count table.
+    image.writeBigUInt64LE(0x60000001n, dynamic + 4 * 16);
     expect(
       (await readElfSymbols(image, ["_kDartVmSnapshotData"])).failures,
     ).toContainEqual({
@@ -373,11 +365,11 @@ describe("stripped ELF symbol-table ownership", () => {
     const hash = Number(image.readBigUInt64LE(dynamic + 4 * 16 + 8));
     image.writeBigUInt64LE(0x6ffffef5n, dynamic + 4 * 16);
     image.fill(0, hash, hash + 32);
-    image.writeUInt32LE(1, hash); // nbuckets
-    image.writeUInt32LE(1, hash + 4); // symoffset
-    image.writeUInt32LE(1, hash + 8); // bloom words
-    image.writeUInt32LE(1, hash + 24); // bucket: last chain begins at symbol 1
-    image.writeUInt32LE(1, hash + 28); // chain terminator; count is 2
+    image.writeUInt32LE(1, hash);
+    image.writeUInt32LE(1, hash + 4);
+    image.writeUInt32LE(1, hash + 8);
+    image.writeUInt32LE(1, hash + 24);
+    image.writeUInt32LE(1, hash + 28);
     const names = ["_kDartVmSnapshotData", "_kDartIsolateSnapshotData"];
     expect(
       (await readElfSymbols(image, names)).symbols.map((symbol) => symbol.name),
@@ -389,7 +381,6 @@ describe("stripped ELF symbol-table ownership", () => {
   });
 });
 
-/** Section-header field positions for each ELF class. */
 const ELF_CLASSES = {
   elf64: {
     build: buildElf64Image,
@@ -423,7 +414,6 @@ describe.each(Object.entries(ELF_CLASSES))(
   "allocated %s symbol tables",
   (_, layout) => {
     const { word } = layout;
-    /** Snapshot sections, with dynamic tables allocated at their offsets. */
     const allocatedTables = (): {
       image: Buffer;
       headers: number[];
@@ -469,23 +459,20 @@ describe.each(Object.entries(ELF_CLASSES))(
         ]);
         expect(
           await readElfSymbols(conflict, ["_kDartVmSnapshotData"]),
-        ).toEqual({ symbols: [], failures: [{ reason }] });
+        ).toEqual(failedSymbolRead(reason));
       },
     );
 
     it("refuses a table whose section offset disagrees with its mapping", async () => {
       const { image, headers } = allocatedTables();
       word.write(image, 0x300, headers[0]! + layout.address);
-      expect(await readElfSymbols(image, ["_kDartVmSnapshotData"])).toEqual({
-        symbols: [],
-        failures: [
-          {
-            reason: expect.stringMatching(
-              /dynamic symbol table.*section offset.*disagrees.*PT_LOAD/i,
-            ),
-          },
-        ],
-      });
+      expect(await readElfSymbols(image, ["_kDartVmSnapshotData"])).toEqual(
+        failedSymbolRead(
+          expect.stringMatching(
+            /dynamic symbol table.*section offset.*disagrees.*PT_LOAD/i,
+          ),
+        ),
+      );
     });
   },
 );
@@ -611,9 +598,9 @@ it.each([
     const internal = "_kDartIsolateSnapshotInstructions";
     const table = build([
       { name: "unselected", value: 0x380, size: 16, binding: 0 },
-      { name: vm, value: 0x440, size: 52, other: 2 }, // Hidden decoy.
-      { name: vm, value: 0x400, size: 52, binding: 2 }, // Weak definition.
-      { name: isolate, value: 0x480, size: 52, other: 0x83 }, // Protected; upper bits are not visibility.
+      { name: vm, value: 0x440, size: 52, other: 2 },
+      { name: vm, value: 0x400, size: 52, binding: 2 },
+      { name: isolate, value: 0x480, size: 52, other: 0x83 },
       { name: local, value: 0x500, size: 16, binding: 0 },
       { name: internal, value: 0x540, size: 16, other: 1 },
     ]);
@@ -634,19 +621,13 @@ it("keeps section admission ahead of program admission for unrepresentable raw o
   const bytes = buildStrippedElf64Image([]);
   bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x28);
   bytes.writeBigUInt64LE(0xffffffffffffffffn, 0x20);
-  expect(await readElfSymbols(bytes, ["_kDartVmSnapshotData"])).toEqual({
-    symbols: [],
-    failures: [
-      { reason: "ELF section header table is missing or out of bounds" },
-    ],
-  });
+  expect(await readElfSymbols(bytes, ["_kDartVmSnapshotData"])).toEqual(
+    failedSymbolRead("ELF section header table is missing or out of bounds"),
+  );
   bytes.writeBigUInt64LE(0n, 0x28);
-  expect(await readElfSymbols(bytes, ["_kDartVmSnapshotData"])).toEqual({
-    symbols: [],
-    failures: [
-      { reason: "ELF program header table is missing or out of bounds" },
-    ],
-  });
+  expect(await readElfSymbols(bytes, ["_kDartVmSnapshotData"])).toEqual(
+    failedSymbolRead("ELF program header table is missing or out of bounds"),
+  );
 });
 
 it.each([256, 257])(
@@ -690,10 +671,9 @@ it("checks raw symbol precision only after definition and requested-name selecti
     symbols: [{ name: "selected", offset: 64, size: 4 }],
     failures: [],
   });
-  expect(await readElfSymbols(bytes, ["unselected"])).toEqual({
-    symbols: [],
-    failures: [{ reason: "Symbol unselected has unrepresentable bounds" }],
-  });
+  expect(await readElfSymbols(bytes, ["unselected"])).toEqual(
+    failedSymbolRead("Symbol unselected has unrepresentable bounds"),
+  );
   bytes.writeUInt16LE(0, symbols + 6);
   expect(await readElfSymbols(bytes, ["unselected"])).toMatchObject({
     symbols: [],
@@ -710,7 +690,6 @@ it("keeps precision admission limited to consumed ELF program fields and types",
   const width = bytes.readUInt16LE(54);
   for (const relative of [8, 16, 24, 32, 40, 48])
     bytes.writeBigUInt64LE(0xffffffffffffffffn, table + width + relative);
-  // The load mapping does not consume physical address, memory size or alignment.
   for (const relative of [24, 40, 48])
     bytes.writeBigUInt64LE(0xffffffffffffffffn, table + relative);
   expect(await readElfSymbols(bytes, ["selected"])).toEqual({
@@ -718,31 +697,27 @@ it("keeps precision admission limited to consumed ELF program fields and types",
     failures: [],
   });
   bytes.writeBigUInt64LE(0xffffffffffffffffn, table + 32);
-  expect(await readElfSymbols(bytes, ["selected"])).toEqual({
-    symbols: [],
-    failures: [{ reason: "ELF segment 0 is not file-backed" }],
-  });
+  expect(await readElfSymbols(bytes, ["selected"])).toEqual(
+    failedSymbolRead("ELF segment 0 is not file-backed"),
+  );
 });
 
 it("keeps section precision checks on consumed declarations and mapping fields", async () => {
   const bytes = buildElf64Image([{ name: "selected", value: 64, size: 4 }]);
   const table = Number(bytes.readBigUInt64LE(40));
-  // An unrelated null record may carry uninterpreted declaration words.
   for (const relative of [8, 16, 24, 32, 48, 56])
     bytes.writeBigUInt64LE(0xffffffffffffffffn, table + relative);
-  // Alignment is not consumed for this symbol-table mapping.
   bytes.writeBigUInt64LE(0xffffffffffffffffn, table + 64 + 48);
   expect(await readElfSymbols(bytes, ["selected"])).toEqual({
     symbols: [{ name: "selected", offset: 64, size: 4 }],
     failures: [],
   });
   bytes.writeBigUInt64LE(0xffffffffffffffffn, table + 64 + 8);
-  expect(await readElfSymbols(bytes, ["selected"])).toEqual({
-    symbols: [],
-    failures: [
-      { reason: "Dynamic symbol table has an unrepresentable section header" },
-    ],
-  });
+  expect(await readElfSymbols(bytes, ["selected"])).toEqual(
+    failedSymbolRead(
+      "Dynamic symbol table has an unrepresentable section header",
+    ),
+  );
 });
 
 it("keeps ignored DT_NULL payloads separate from unsigned tag precision admission", async () => {
@@ -761,8 +736,7 @@ it("keeps ignored DT_NULL payloads separate from unsigned tag precision admissio
   const bytes = strippedImageWithSections([[16, 0n]]);
   const table = Number(bytes.readBigUInt64LE(64 + 56 + 8));
   bytes.writeBigInt64LE(-1n, table + 5 * 16);
-  expect(await readElfSymbols(bytes, names)).toEqual({
-    symbols: [],
-    failures: [{ reason: "Dynamic entry is not representable" }],
-  });
+  expect(await readElfSymbols(bytes, names)).toEqual(
+    failedSymbolRead("Dynamic entry is not representable"),
+  );
 });

@@ -277,22 +277,39 @@ its defaults unless the call selects them. A Thumb image opened with only
 and `asm_bits` with `base_address`, and for a big-endian image start the command
 with `e cfg.bigendian=true`.
 
-REA checks only the spelling. Arch and CPU names contain letters, digits, `_`,
-`.`, `+` and `-`, and start with a letter or a digit. `asm_bits` is an integer
-from 1 to 64. `base_address` is `0x` followed by 1 to 16 hexadecimal digits.
-Rizin owns the names, and its builds differ: for example, the Homebrew build of
-Rizin 0.9.1 has no `xtensa` or `riscv` plugin, while the official static Linux
-build of Rizin 0.7.4 has both. The commands `e asm.arch=?` and `e asm.cpu=?`
-list what the installed Rizin supports. To use another build, set
-`REA_RIZIN_COMMAND`. When Rizin cannot apply an arch or bits value, it uses
-another value and exits with status 0. Rizin 0.9.1 keeps its default and
-reports the value on stderr. Rizin 0.7.4 reports an unknown arch on stderr, but
-for `arm` it used 16 bits instead of 8 without a message. Both accept any
-`asm.cpu` value, and `e asm.cpu` then echoes it, so compare it with
-`e asm.cpu=?`, which lists the CPUs of the selected arch. Evidence therefore
-states that REA does not confirm the decoder that Rizin used. To check the
-decoder and the map, start the command with
-`e asm.arch; e asm.bits; e asm.cpu; e cfg.bigendian; oml`.
+REA checks the spelling of names and addresses, and the set of widths. Arch and
+CPU names contain letters, digits, `_`, `.`, `+` and `-`, and start with a
+letter or a digit. `asm_bits` is 4, 8, 16, 32 or 64. `base_address` is `0x`
+followed by 1 to 16 hexadecimal digits. Rizin owns the names, and its builds
+differ: for example, the Homebrew build of Rizin 0.9.1 has no `xtensa` or
+`riscv` plugin, while the official static Linux build of Rizin 0.7.4 has both.
+The commands `e asm.arch=?` and `e asm.cpu=?` list what the installed Rizin
+supports, `La` lists each arch plugin with its widths, and `e asm.bits=?` lists
+the widths of the selected arch. To use another build, set `REA_RIZIN_COMMAND`.
+
+In the Homebrew build of Rizin 0.9.1, each of the 63 arch plugins declares its
+widths from 4, 8, 16, 32 and 64. Only `i4004` declares 4, and Rizin selects it
+only with `asm_bits` 4. Rizin applies any `-b` value that shares a bit with a
+declared width. On ARM, Rizin 0.9.1 accepts 17 or 48, `e asm.bits` echoes the
+value, and Thumb code decodes as ARM32, with no message and exit status 0. The
+70 arch plugins of the official static Linux build of Rizin 0.7.4 also declare
+only these widths, and its source has the same check, but the 17 and 48 case
+was not run on 0.7.4. REA therefore accepts only the five widths.
+
+When Rizin cannot apply an arch or bits value, it uses another value and exits
+with status 0. For an arch plugin that it does not have, Rizin 0.9.1 keeps its
+default arch and reports the value on stderr. For one of the five widths that
+the selected plugin does not declare, such as 8 for `arm`, Rizin 0.9.1 keeps
+its default width and reports the value on stderr. In an earlier check, Rizin
+0.7.4 reported an unknown arch on stderr, but for `arm` it used 16 bits instead
+of 8 without a message. Both accept any `asm.cpu` value, and `e asm.cpu` then
+echoes it, so compare it with `e asm.cpu=?`, which lists the CPUs of the
+selected arch. The `e asm.*`
+commands show Rizin's settings, not how it decodes, so Evidence states that REA
+does not confirm the decoder that Rizin used. To check the settings and the
+map, start the command with
+`e asm.arch; e asm.bits; e asm.cpu; e cfg.bigendian; oml`, and to check the
+decoder, disassemble bytes whose decoding you know.
 
 This call reads a Cortex-M flash dump at its address, in Thumb state:
 
@@ -445,7 +462,7 @@ value wins. Cutter reads the environment that starts Cutter and publishes
 started out of band without the setting uses 16777216 bytes. The client
 compares that advertisement with its own ceiling before a discovery status probe and before sending a command. A different ceiling is a mismatch only after the hello proves that descriptor is a live authenticated bridge; a stale descriptor is ignored. That hello does not send a status request. Discovery fails if any such live ceiling differs, even when another live session matches. A hello that
 never sends its authenticated frame does not hold the bridge accept loop.
-At most 8 connection threads run. A further accept is closed, and a failure to start a thread closes that socket without stopping the listener. A status `completed_connection` is the longest prefix of accepted connections that have terminated. It does not treat an earlier connection as finished because a later status reached the command lock first. Scalar values in one Cutter reply are encoded in bounded batches.
+At most 8 connections hold a slot. When all are taken, a new accept evicts the oldest connection that has not yet proved the session token; if every slot holds an authenticated connection, the new accept is closed. An authenticated connection is never evicted. An evicted connection keeps its slot until its thread exits, so at most 8 connection threads run; the new accept waits up to 1 second per evicted peer, trying the next-oldest unauthenticated peer after each wait, for at most 8 seconds in total, and is closed if a slot is still held. A failure to start a thread closes that socket without stopping the listener. A status `completed_connection` is the longest prefix of accepted connections that have terminated. It does not treat an earlier connection as finished because a later status reached the command lock first. Scalar values in one Cutter reply are encoded in bounded batches.
 A command reply that does not fit keeps its completion state and document
 generation, and reports an oversized path as unknown. Cutter response frames use this same ceiling and
 also exclude the terminating LF. A command response the client discards because it exceeds that ceiling stays an unknown execution and sets `output_truncated`, so Evidence records the omitted output. Hopper and Ghidra reply lines are bounded separately by

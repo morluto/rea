@@ -60,6 +60,12 @@ For NSO, `declared_sha256` is the header's SHA-256 of the loaded segment and
 A mismatch is a limitation on that entry and on the inventory. It does not
 drop the segment.
 
+Bytes after the fixed NSO header and the last non-empty stored segment leave
+coverage `unknown`, including NUL bytes. The limitation gives their count and
+starting file offset; segments remain available. [`elf2nso`](https://github.com/switchbrew/switch-tools/blob/16fcc678e27208ec631c9a95e85466a243cc47ae/src/elf2nso.c) writes its header
+and three compressed segments without final padding. Qualifying unexplained
+bytes is REA's coverage policy, not a rule enforced by that producer.
+
 ## Truncated and malformed files
 
 A missing magic or a header shorter than `0x100` bytes (NSO) or `0x80` bytes
@@ -71,7 +77,11 @@ with a `truncated` limitation, and opening it is refused while the rest of the
 inventory is kept. An NRO file shorter than its declared image size adds a
 limitation. Bytes after an NRO image that do not start with `ASET`, and an
 `ASET` header cut short, are reported as uninterpreted; the segments are still
-listed.
+listed. Bytes beyond the end of a valid ASET header and its declared asset
+ranges also leave coverage `unknown`. The inventory reports that suffix's file
+offset and length while retaining the declared assets. A non-empty asset
+whose start falls inside the ASET header is omitted and named in a
+limitation. Other assets and executable segments remain available.
 
 ## CLI
 

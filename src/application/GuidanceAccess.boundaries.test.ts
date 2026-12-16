@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
-import { MANAGED_SKILL_FILES } from "./SetupSkill.js";
+import { MANAGED_SKILL_FILES, SkillFileTooLargeError } from "./SetupSkill.js";
 import {
   readGuidanceSectionWithReader,
   searchGuidanceWithReader,
@@ -96,6 +96,27 @@ it.each([2048, 2049])(
     await resources.close();
   },
 );
+
+it("reports an oversized guide as over its allowance, not as unreadable", async () => {
+  const resources = new ArtifactResourceScope();
+  const result = await searchGuidanceWithReader(
+    { query: "needle" },
+    async (path) => {
+      if (path === MANAGED_SKILL_FILES[0])
+        throw new SkillFileTooLargeError(path, 1_048_577, 1_048_576);
+      return "# Other\n";
+    },
+    resources,
+  );
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      status: "bundle_unavailable",
+      message: expect.stringContaining("1 MiB per-file allowance"),
+    },
+  });
+  await resources.close();
+});
 
 it("preserves retry cleanup errors and their live owner in both operations", async () => {
   const resources = new ArtifactResourceScope();

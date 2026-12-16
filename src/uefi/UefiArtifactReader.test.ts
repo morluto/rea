@@ -23,7 +23,6 @@ import { UefiArtifactReader } from "./UefiArtifactReader.js";
 
 const DRIVER_GUID = "9e21fd93-9c72-4c15-8c4b-e77f9db8d4d2";
 
-/** Erased lead-in, one block-aligned volume, one payload FFS file. */
 const buildReaderImage = (): Buffer => {
   const payloadFile = buildFfsFile({
     guid: DRIVER_GUID,
@@ -238,8 +237,6 @@ it("reports an unreadable extended FFS header after a valid file", async () => {
     typeCode: 0x07,
     payload: Buffer.alloc(3976),
   });
-  // The aligned file ends at 0xfe8. This following LARGE_FILE header has
-  // a complete compact prefix and no room for its eight-byte ExtendedSize.
   const tail = Buffer.alloc(24, 0);
   tail[19] = 0x01;
   const image = buildFv({ files: [file, tail] }).buffer;
@@ -430,7 +427,6 @@ it("charges unusable FFS headers against the same inventory budget as FV block m
   const invalid = Buffer.alloc(32, 0xff);
   invalid[19] = 1;
   invalid[23] = 0x1f;
-  // Leave five records after charging the volume candidates and their maps.
   const lastVolume = buildFv({
     blockMapEntries:
       UEFI_FIRMWARE_LIMITS.scanRecords -
@@ -459,7 +455,6 @@ it("charges unusable FFS headers against the same inventory budget as FV block m
 
 it("retains an aligned volume with a corrupted header checksum and surfaces fv-checksum-mismatch", async () => {
   const image = buildReaderImage();
-  // Corrupt the revision byte inside the volume header at 0x1000 so checksumValid is false.
   image[0x1000 + 55] = 3;
   const { entries, coverage } = await inventory(image);
   expect(entries.map((entry) => [entry.path, entry.kind])).toEqual([

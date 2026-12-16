@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import type { AsarHeaderAdmission } from "../../config/asarHeaderAdmission.js";
 import {
   artifactContainerIntegrityDetails,
@@ -25,6 +26,7 @@ import {
   streamChunkToBuffer,
 } from "../../resources/index.js";
 import {
+  ArtifactTraversalLimitFailure,
   ArtifactTraversalObservation,
   declaredArtifactEntries,
 } from "../ArtifactTraversalObservation.js";
@@ -34,7 +36,10 @@ import {
   InesArtifactReader,
   type InesRegionScan,
 } from "../InesArtifactReader.js";
-import type { ArtifactNode } from "../../domain/artifactGraph.js";
+import type {
+  ArtifactNode,
+  ArtifactOccurrence,
+} from "../../domain/artifactGraph.js";
 import {
   classifyArtifactContent,
   classifyArtifactHeader,
@@ -44,7 +49,6 @@ import {
   indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
   type ArtifactParentResolution,
-  type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import { invariantViolation } from "../../domain/internalInvariant.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
@@ -60,7 +64,7 @@ import {
 } from "../../native/pe/PeUnsignedDigest.js";
 
 export interface PendingIntegrityContradiction {
-  readonly occurrence: MutableOccurrence;
+  readonly occurrence: ArtifactOccurrence;
   readonly integrity: ArtifactIntegrityPair;
   readonly entryKind: "file" | "slice";
   readonly unpacked: boolean;
@@ -69,11 +73,24 @@ export interface PendingIntegrityContradiction {
 
 const emptyScan = (): {
   readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
+  readonly occurrences: ArtifactOccurrence[];
   readonly pendingContradictions: PendingIntegrityContradiction[];
-} => ({ nodes: new Map(), occurrences: [], pendingContradictions: [] });
+  readonly boundEntries: Map<
+    ArtifactOccurrence,
+    { readonly reader: ArtifactReader; readonly entry: ArtifactEntry }
+  >;
+  readonly readerResources: Map<ArtifactReader, string>;
+} => ({
+  nodes: new Map(),
+  occurrences: [],
+  pendingContradictions: [],
+  boundEntries: new Map(),
+  readerResources: new Map(),
+});
 
-interface ScanContext {
+type ScanEntries = ReturnType<typeof emptyScan>;
+
+interface ScanContext extends ScanEntries {
   readonly acquisitionLimits: ArtifactInventoryOptions["acquisitionLimits"];
   entriesExamined: number;
   bytesRead: number;
@@ -81,9 +98,6 @@ interface ScanContext {
   readonly signal: AbortSignal | undefined;
   readonly integrity: ArtifactIntegrityPolicyName;
   readonly asarHeaderAdmission: AsarHeaderAdmission | undefined;
-  readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
-  readonly pendingContradictions: PendingIntegrityContradiction[];
   readonly occurrenceCountByPath: Map<string, number>;
   readonly registry: ArtifactPathRegistry;
   readonly expandedContainerIds: Set<string>;
@@ -96,11 +110,9 @@ interface ScanContext {
       }
     | undefined;
   readonly traversal: ArtifactTraversalObservation;
-  /** The root directory's tree digest, collected from its own walk only. */
   readonly tree: DirectoryTreeDigestBuilder | undefined;
 }
 
-/** Special members the tree records without reading them. */
 const RECORDED_SPECIAL_KINDS: ReadonlySet<string> = new Set([
   "fifo",
   "socket",
@@ -115,25 +127,21 @@ export const scanReader = async (
   integrity: ArtifactIntegrityPolicyName = "fail",
   asarHeaderAdmission?: AsarHeaderAdmission,
   acquisitionLimits?: ArtifactInventoryOptions["acquisitionLimits"],
-): Promise<{
-  readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
-  readonly pendingContradictions: PendingIntegrityContradiction[];
-  readonly caseCollisionLimitation: string | undefined;
-  readonly inesRegionScan: InesRegionScan | undefined;
-  readonly parentResolution: ArtifactParentResolution;
-  readonly traversal: ArtifactReaderTraversal;
-  /** A recorded disagreement between the root's own checksum and its bytes. */
-  readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
-  /** A directory root's tree digest; absent for every other root. */
-  readonly rootDigest: DirectoryRootDigest | undefined;
-}> => {
-  const { nodes, occurrences, pendingContradictions } = emptyScan();
+): Promise<
+  ScanEntries & {
+    readonly caseCollisionLimitation: string | undefined;
+    readonly inesRegionScan: InesRegionScan | undefined;
+    readonly parentResolution: ArtifactParentResolution;
+    readonly traversal: ArtifactReaderTraversal;
+    readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
+    readonly rootDigest: DirectoryRootDigest | undefined;
+    readonly terminalLimit: ArtifactTraversalLimitFailure | undefined;
+  }
+> => {
+  const entries = emptyScan();
   if (reader === undefined)
     return {
-      nodes,
-      occurrences,
-      pendingContradictions,
+      ...entries,
       caseCollisionLimitation: undefined,
       inesRegionScan: undefined,
       parentResolution: {
@@ -143,6 +151,7 @@ export const scanReader = async (
       traversal: { status: "complete", limitations: [] },
       rootContradiction: undefined,
       rootDigest: undefined,
+      terminalLimit: undefined,
     };
   const maximumEntries = acquisitionLimits?.maximumEntries;
   if (
@@ -160,9 +169,7 @@ export const scanReader = async (
     signal,
     integrity,
     asarHeaderAdmission,
-    nodes,
-    occurrences,
-    pendingContradictions,
+    ...entries,
     occurrenceCountByPath: new Map<string, number>(),
     registry: new ArtifactPathRegistry(),
     expandedContainerIds: new Set<string>(),
@@ -177,10 +184,9 @@ export const scanReader = async (
         ? new DirectoryTreeDigestBuilder()
         : undefined,
   };
-  await visitArtifactEntries(context, reader, "");
+  const terminalLimit = await visitArtifactEntries(context, reader, "");
   const rootContradiction = containerContradiction(reader, integrity);
-  // Archive directories may appear after their children. Resolve containment
-  // against the complete index before directory identities are materialized.
+  const { occurrences } = entries;
   const byPath = indexDestinationOccurrencesByPath(occurrences);
   const parentResolution = resolveOccurrenceParents(
     occurrences,
@@ -188,9 +194,7 @@ export const scanReader = async (
     context.expandedContainerIds,
   );
   return {
-    nodes,
-    occurrences,
-    pendingContradictions,
+    ...entries,
     caseCollisionLimitation: annotateEnglishUnicodeCaseCollisions(occurrences),
     inesRegionScan:
       context.reconstruction === undefined
@@ -204,10 +208,10 @@ export const scanReader = async (
     traversal: context.traversal.snapshot(),
     rootContradiction,
     rootDigest: context.tree?.finish(),
+    terminalLimit,
   };
 };
 
-/** Apply the integrity policy to a checksum the root declares over its own bytes. */
 const containerContradiction = (
   reader: ArtifactReader,
   integrity: ArtifactIntegrityPolicyName,
@@ -246,7 +250,6 @@ const inventoryEntries = (
   reader: ArtifactReader,
   prefix: string,
 ): AsyncIterator<ArtifactEntry> => {
-  // Only the root directory's own walk feeds its tree digest.
   const tree = reader === context.reader ? context.tree : undefined;
   return declaredArtifactEntries(reader, context.signal, {
     onCoverage: (coverage) => {
@@ -270,7 +273,6 @@ const inventoryEntries = (
           prefix.length === 0 ? omission.path : `${prefix}/${omission.path}`,
       });
       if (tree === undefined) return;
-      // The tree records each name's exact bytes, never a normalized form.
       const path = omission.path;
       if (RECORDED_SPECIAL_KINDS.has(omission.kind))
         tree.add({
@@ -293,7 +295,7 @@ const visitArtifactEntries = async (
   context: ScanContext,
   currentReader: ArtifactReader,
   prefix: string,
-): Promise<void> => {
+): Promise<ArtifactTraversalLimitFailure | undefined> => {
   const stack: Array<{
     readonly reader: ArtifactReader;
     readonly prefix: string;
@@ -308,6 +310,7 @@ const visitArtifactEntries = async (
     },
   ];
   let failure: { readonly cause: unknown } | undefined;
+  let terminalLimit: ArtifactTraversalLimitFailure | undefined;
   try {
     while (stack.length > 0) {
       const frame = stack.at(-1);
@@ -326,14 +329,12 @@ const visitArtifactEntries = async (
           : `${frame.prefix}/${entry.path}`,
       );
       const expandableAsar = isExpandableAsar(entry, logicalPath);
-      // PyInstaller rows, Bun modules, and Deno virtual files are
-      // source-distinct even when their logical destinations collide.
-      // Inventory retains those observations; the extraction path registry
-      // remains the authority for materialization.
       if (
         frame.reader.format !== "pyinstaller" &&
         frame.reader.format !== "bun-standalone" &&
-        frame.reader.format !== "deno-standalone"
+        frame.reader.format !== "deno-standalone" &&
+        frame.reader.format !== "dotnet-resources" &&
+        frame.reader.format !== "dotnet-assembly"
       )
         context.registry.add(
           logicalPath,
@@ -383,8 +384,6 @@ const visitArtifactEntries = async (
             : { status: "unknown" as const, limitations: [limitation] };
         if (traversal !== undefined) context.traversal.record(traversal);
         occurrence.hash_status = "unavailable";
-        // A reader that refuses content it already listed with a limitation
-        // names the same reason on the entry and on the refusal.
         if (!occurrence.limitations.includes(limitation))
           occurrence.limitations.push(limitation);
       }
@@ -412,6 +411,8 @@ const visitArtifactEntries = async (
           );
       }
       context.occurrences.push(occurrence);
+      if (entry.kind === "file" || entry.kind === "slice")
+        context.boundEntries.set(occurrence, { reader: frame.reader, entry });
       if (frame.reader === context.reader && context.tree !== undefined)
         recordTreeMember(context.tree, entry, entry.path, digested?.node);
       if (
@@ -427,8 +428,8 @@ const visitArtifactEntries = async (
             : { headerAdmission: context.asarHeaderAdmission },
         );
         context.ownedReaders.push(nested);
+        context.readerResources.set(nested, entry.adapterKey);
         await nested.prepareContainer(digested.node.sha256, context.signal);
-        // Only traversed containers can own members, not opaque ASAR-named files.
         context.expandedContainerIds.add(occurrence.occurrence_id);
         stack.push({
           reader: nested,
@@ -445,16 +446,17 @@ const visitArtifactEntries = async (
         limitations: [cause.message],
       });
       context.tree?.incomplete(cause.message);
+    } else if (cause instanceof ArtifactTraversalLimitFailure) {
+      terminalLimit = cause;
     } else failure = { cause };
   } finally {
-    // Readers remain owned by the inventory until its complete observation is built.
     for (const { iterator, prefix, reader } of stack.reverse()) {
       try {
         await iterator.return?.();
       } catch (cause: unknown) {
         failure = {
           cause: ArtifactReaderFailure.withCleanup(
-            failure === undefined ? cause : failure.cause,
+            failure === undefined ? (terminalLimit ?? cause) : failure.cause,
             ArtifactReaderFailure.cleanupObservation(
               cause,
               `artifact traversal for ${prefix || reader.format}`,
@@ -465,9 +467,9 @@ const visitArtifactEntries = async (
     }
   }
   if (failure !== undefined) throw failure.cause;
+  return terminalLimit;
 };
 
-/** Record one root-directory member, or why it leaves the tree digest partial. */
 const recordTreeMember = (
   tree: DirectoryTreeDigestBuilder,
   entry: ArtifactEntry,
@@ -490,7 +492,7 @@ const digestArtifactEntry = async (
   currentReader: ArtifactReader,
   entry: ArtifactEntry,
   logicalPath: string,
-  occurrence: MutableOccurrence,
+  occurrence: ArtifactOccurrence,
 ): Promise<
   | {
       readonly node: ArtifactNode;
@@ -596,7 +598,7 @@ const digestArtifactEntry = async (
           cause,
           `signing explanation for ${logicalPath}`,
         );
-        if (context.signal?.aborted === true)
+        if (isAborted(context.signal))
           throw ArtifactReaderFailure.withCleanup(
             new ArtifactReaderFailure(
               "cancelled",
@@ -607,8 +609,6 @@ const digestArtifactEntry = async (
             cause.partialObservation,
             cause.cleanupLeases,
           );
-        // Keep the first mismatch digest pair when the optional read's cleanup
-        // also fails; completed observations must survive later cleanup.
         throw ArtifactReaderFailure.withCleanup(
           new ArtifactReaderFailure(
             "integrity",

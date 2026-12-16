@@ -8,6 +8,7 @@ import {
   BOTH_BOOKS_RENAMED_ROWS,
   FIRST_BOOK,
   SECOND_BOOK,
+  numberedUuid as uuid,
   renamedBook,
   type Book,
 } from "../../../tests/fixtures/environmentStateWrites.js";
@@ -21,7 +22,6 @@ const BULK_DELETE_ROWS: readonly TimedCaptureRow[] = [
 
 const RENAMED_AT_3 = renamedBook(FIRST_BOOK, "Renamed Book", 3);
 
-/** A bulk rename of the books an id array names, which the list after it confirms. */
 const BULK_RENAME_ROWS: readonly TimedCaptureRow[] = [
   ...BOOK_INIT_ROWS,
   ["PATCH", "/api/books", "", 204, { ids: [1], name: "Renamed Book" }],
@@ -203,7 +203,6 @@ describe("bulk response proof and refusals", () => {
   });
 });
 
-/** A book with an `archived` flag, which an item action sets. */
 const shelved = (entity: Book, archived: boolean) => ({ ...entity, archived });
 
 describe("served bulk writes", () => {
@@ -262,7 +261,6 @@ describe("served bulk write queries and capacity", () => {
   it("refuses a bulk update the state cannot hold, leaving every entity as it was", () => {
     const books = servedFrom(BULK_RENAME_ROWS);
     const before = books.snapshot();
-    // Each renamed book grows by twice the name, slug included; two of them pass the intake limit, one does not.
     const name = "x".repeat(9 * 1024 * 1024);
     expect(
       books.refusal("patch_books", { body: { ids: [1, 2], name } }),
@@ -377,17 +375,12 @@ describe("served bulk writes whose recordings answered every entity", () => {
   });
 });
 
-const uuid = (n: number): string =>
-  `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-
-/** A book holding child rows, which an update gives fresh ids. */
 const withRows = (id: number, name: string, row: number) => ({
   id,
   name,
   rows: [{ id: uuid(row) }],
 });
 
-/** A card whose edit info an update restamps. */
 const card = (id: number, name: string, at: string | null) => ({
   id,
   name,
@@ -399,7 +392,6 @@ const CARDS = [
   card(2, "Two", EDITED_AT),
   card(3, "Three", null),
 ];
-/** The first card as the bulk update recorded at exchange 4 stored it. */
 const EDITED_CARD = card(
   1,
   "Edited",
@@ -450,7 +442,6 @@ describe("served bulk updates of what each entity holds", () => {
         expect.objectContaining({ field: "edit", rule: "nested-clock" }),
       ]),
     });
-    // A loaded state can hold an edit object another editor wrote.
     const loaded = cards.store.snapshot();
     expect(
       cards.store.replace({

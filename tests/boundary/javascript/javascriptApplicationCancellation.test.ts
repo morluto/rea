@@ -40,7 +40,6 @@ it.each(["worker-phase", "final-cleanup", "no-cancellation"] as const)(
         }
         await originalClose.call(this);
       });
-    // Exercise physical finalization even after the one healthy source finishes.
     const reuse = vi
       .spyOn(JavaScriptAnalysisWorker.prototype, "canReuse")
       .mockReturnValue(false);
@@ -452,8 +451,6 @@ it("honors control turns and cancellation while preparing one large source for o
   const reason = { request: "caller cancelled JavaScript analysis" };
   const phases: string[] = [];
   let turns = 0;
-  // Count event-loop turns once the file starts; parsing, analysis and
-  // projection of this one file must leave room for them.
   const tick = (): void => {
     turns += 1;
     if (turns === 3) controller.abort(reason);

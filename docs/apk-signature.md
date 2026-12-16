@@ -61,7 +61,10 @@ APK digest, scheme and source ordinal; child records retain `signer_id` and
 Lineage pages expose `previous_id` when selected. Certificate fingerprints can
 be composed across versions without treating a declaration as verified identity.
 
-Page coverage describes examined declared records. Exhausting a page does not
+Page coverage describes examined declared records. `signers`, `digests`, and
+`lineage` pages fit the analysis-view page byte budget: a page may end before
+`limit` and continue via `coverage.next_offset`, while a single row exceeding
+the budget returns on its own for transport delivery. Exhausting a page does not
 establish certificate authenticity, platform acceptance, v1 entry coverage or a
 verified rotation. Partial decoding and its reason remain visible even when a
 lineage page contains no rows. A weak cache reuses validated immutable report

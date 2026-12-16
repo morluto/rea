@@ -186,8 +186,8 @@ describe("Intel HEX malformed records", () => {
       /line 1.*02.*0x0000.*0x0010/iu,
     ],
     [
-      "offset wrap",
-      ":020000040000FA\n:10FFF800000102030405060708090A0B0C0D0E0F81\n:00000001FF\n",
+      "segmented offset wrap",
+      ":020000020000FC\n:10FFF800000102030405060708090A0B0C0D0E0F81\n:00000001FF\n",
       /line 2.*0xfff8.*16 bytes.*wraps.*0xffff/iu,
     ],
     [
@@ -231,7 +231,6 @@ describe("Intel HEX lines, termination and limits", () => {
       metadata: { line_count: 5, record_count: 2 },
       regions: [{ start: 0x30, firstLine: 2, lastLine: 2 }],
     });
-    // A final record without a line ending still decodes.
     expect(image(":00000001FF").terminated).toBe(true);
   });
 

@@ -1,24 +1,27 @@
-import { buffer } from "node:stream/consumers";
+import {
+  entryRegions,
+  readArtifactEntries,
+} from "../../../tests/fixtures/artifactEntries.js";
+import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { inventoryArtifact } from "../../../tests/fixtures/artifactInventory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../../resources/index.js";
 import {
   GpuAssetArtifactReader,
   type GpuAssetFormat,
 } from "./GpuAssetArtifactReader.js";
 import {
   ddsBc7Fixture,
+  ddsDx10Fixture,
   GLB_IMAGE,
   glbFixture,
+  glbWithJson,
   ktx2Fixture,
   ktxFixture,
+  ktxPalettedFixture,
 } from "./gpuAsset.fixture.js";
 
 const write = (name: string, bytes: Buffer): Promise<string> =>
@@ -29,28 +32,8 @@ const read = async (format: GpuAssetFormat, bytes: Buffer) => {
     await write(`asset.${format}`, bytes),
     format,
   );
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    return { entries, coverage, contents, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  return readArtifactEntries(reader);
 };
-
-const regions = (entries: readonly ArtifactEntry[]) =>
-  entries.map(({ path, byteOffset, declaredSize }) => ({
-    path,
-    byteOffset,
-    declaredSize,
-  }));
 
 describe("GPU asset recognition", () => {
   it.each([
@@ -59,27 +42,168 @@ describe("GPU asset recognition", () => {
     ["ktx", ktxFixture()],
     ["ktx2", ktx2Fixture()],
   ] as const)("recognizes %s from its leading bytes", (format, bytes) => {
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      }),
-    ).toMatchObject({ state: "recognized", format });
+    expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+      state: "recognized",
+      format,
+    });
   });
 
   it("does not claim a DDS magic without a 124-byte header", () => {
     const bytes = ddsBc7Fixture();
     bytes.writeUInt32LE(100, 4);
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      })?.format,
-    ).not.toBe("dds");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "dds",
+    );
   });
 });
 
 describe("DDS headers", () => {
+  it.each([
+    ["BC4S", 8],
+    ["BC5S", 16],
+  ] as const)(
+    "checks the payload extent for legacy %s blocks",
+    async (fourCc, blockBytes) => {
+      const header = ddsBc7Fixture(0).subarray(0, 128);
+      header.write(fourCc, 84, "latin1");
+      header.writeUInt32LE(4, 12);
+      header.writeUInt32LE(4, 16);
+      header.writeUInt32LE(blockBytes, 20);
+      for (const [difference, expectedExtent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const payload = Buffer.alloc(blockBytes + difference, 0x55);
+        const result = await read("dds", Buffer.concat([header, payload]));
+        expect(result.metadata).toMatchObject({
+          four_cc: fourCc,
+          expected_payload_bytes: blockBytes,
+          payload_bytes: payload.length,
+          extent_check: expectedExtent,
+        });
+        expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
+      }
+    },
+  );
+
+  it.each([
+    [1, 16],
+    [4, 16],
+    [5, 12],
+    [8, 12],
+    [9, 8],
+    [22, 8],
+    [23, 4],
+    [47, 4],
+    [67, 4],
+    [87, 4],
+    [93, 4],
+    [48, 2],
+    [59, 2],
+    [85, 2],
+    [86, 2],
+    [115, 2],
+    [60, 1],
+    [65, 1],
+  ] as const)(
+    "checks the payload extent of DXGI format %i at %i bytes per texel",
+    async (dxgiFormat, texelBytes) => {
+      const header = ddsDx10Fixture(dxgiFormat, 0);
+      header.writeUInt32LE(4, 12);
+      header.writeUInt32LE(4, 16);
+      const expected = 16 * texelBytes;
+      for (const [difference, extent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const payload = Buffer.alloc(expected + difference, 0x55);
+        const result = await read("dds", Buffer.concat([header, payload]));
+        expect(result.metadata).toMatchObject({
+          dx10: { dxgi_format: dxgiFormat },
+          expected_payload_bytes: expected,
+          payload_bytes: payload.length,
+          extent_check: extent,
+        });
+      }
+    },
+  );
+
+  it.each([
+    { dxgiFormat: 66, width: 9, pitch: 2, layers: 2, expected: 14 },
+    { dxgiFormat: 68, width: 6, pitch: 12, layers: 1, expected: 44 },
+    { dxgiFormat: 69, width: 6, pitch: 12, layers: 1, expected: 44 },
+  ])(
+    "rounds each mip row of packed DXGI format $dxgiFormat before sizing the payload",
+    async ({ dxgiFormat, width, pitch, layers, expected }) => {
+      for (const [delta, extent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const bytes = ddsDx10Fixture(dxgiFormat, expected + delta, {
+          width,
+          height: 3,
+          pitch,
+          mips: 2,
+          layers,
+        });
+        const result = await read("dds", bytes);
+        expect(result.metadata).toMatchObject({
+          dx10: { dxgi_format: dxgiFormat, array_size: layers },
+          expected_payload_bytes: expected,
+          payload_bytes: expected + delta,
+          extent_check: extent,
+        });
+        expect(
+          result.contents.get("payload.bin")?.equals(bytes.subarray(148)),
+        ).toBe(true);
+      }
+    },
+  );
+
+  it.each(["RGBG", "GRGB"])("sizes legacy packed %s rows", async (fourCc) => {
+    const bytes = ddsDx10Fixture(68, 23, { width: 4, height: 3, pitch: 8 });
+    const header = bytes.subarray(0, 128);
+    header.write(fourCc, 84, "latin1");
+    const payload = bytes.subarray(148);
+    const result = await read("dds", Buffer.concat([header, payload]));
+    expect(result.metadata).toMatchObject({
+      four_cc: fourCc,
+      dx10: null,
+      expected_payload_bytes: 24,
+      payload_bytes: 23,
+      extent_check: "truncated",
+    });
+    expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
+  });
+
+  it("leaves a padded packed DDS pitch unresolved", async () => {
+    const bytes = ddsDx10Fixture(66, 12, { width: 9, height: 3, pitch: 4 });
+    const result = await read("dds", bytes);
+    expect(result.metadata).toMatchObject({
+      expected_payload_bytes: null,
+      payload_bytes: 12,
+      extent_check: "consistent",
+    });
+    expect(result.coverage[0]?.limitations).toContain(
+      "The DDS rows are padded to a declared pitch; the payload size was not derived.",
+    );
+  });
+
+  it.each([100, 114])(
+    "does not derive a payload size for DXGI format %i",
+    async (dxgiFormat) => {
+      const result = await read("dds", ddsDx10Fixture(dxgiFormat, 17));
+      expect(result.metadata).toMatchObject({
+        expected_payload_bytes: null,
+        payload_bytes: 17,
+        extent_check: "consistent",
+      });
+    },
+  );
+
   it("reports DX10 facts and a payload matching the derived size", async () => {
     const result = await read("dds", ddsBc7Fixture());
     expect(result.metadata).toMatchObject({
@@ -99,7 +223,7 @@ describe("DDS headers", () => {
       expected_payload_bytes: 65_536,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "payload.bin", byteOffset: 148, declaredSize: 65_536 },
     ]);
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
@@ -177,7 +301,6 @@ describe("GLB headers", () => {
 });
 
 describe("declared-extent edge cases", () => {
-  /** A legacy uncompressed DDS: 24-bit RGB, 1x2, rows padded to `pitch`. */
   const rgbDds = (pitch: number, mips = 1): Buffer => {
     const bytes = ddsBc7Fixture(0).subarray(0, 128);
     bytes.writeUInt32LE(0x1 | 0x2 | 0x4 | 0x8 | 0x1000, 8);
@@ -267,7 +390,6 @@ describe("declared-extent edge cases", () => {
     "keeps coverage unknown for %s instead of counting it external",
     async (_case, from, to) => {
       const text = glbFixture({ external: true }).toString("latin1");
-      // Pad the replacement so chunk lengths and alignment are unchanged.
       const edited = Buffer.from(
         text.replace(from, to.padEnd(from.length, " ")),
         "latin1",
@@ -298,17 +420,7 @@ describe("declared-extent edge cases", () => {
 
 describe("GLB JSON root and images shape", () => {
   it("reports a non-object GLB JSON root as invalid with unknown coverage", async () => {
-    const json = Buffer.from("[]  ", "utf8");
-    const body = Buffer.concat([
-      Buffer.from([json.length, 0, 0, 0]),
-      Buffer.from("JSON", "latin1"),
-      json,
-    ]);
-    const header = Buffer.alloc(12);
-    header.write("glTF", 0, "latin1");
-    header.writeUInt32LE(2, 4);
-    header.writeUInt32LE(12 + body.length, 8);
-    const result = await read("glb", Buffer.concat([header, body]));
+    const result = await read("glb", glbWithJson("[]", Buffer.alloc(0)));
     expect(result.metadata).toMatchObject({
       kind: "glb",
       json_status: "invalid",
@@ -333,22 +445,8 @@ describe("GLB JSON root and images shape", () => {
       asset: { version: "2.0" },
       images: { invalid: true },
     });
-    const padded = Buffer.from(
-      raw + " ".repeat((4 - (raw.length % 4)) % 4),
-      "utf8",
-    );
-    const chunkHeader = Buffer.alloc(8);
-    chunkHeader.writeUInt32LE(padded.length, 0);
-    chunkHeader.write("JSON", 4, "latin1");
-    const header = Buffer.alloc(12);
-    header.write("glTF", 0, "latin1");
-    header.writeUInt32LE(2, 4);
-    header.writeUInt32LE(12 + chunkHeader.length + padded.length, 8);
     const graph = await inventoryArtifact(
-      await write(
-        "bad-images.glb",
-        Buffer.concat([header, chunkHeader, padded]),
-      ),
+      await write("bad-images.glb", glbWithJson(raw, Buffer.alloc(0))),
     );
     expect(graph.coverage.status).toBe("unknown");
     expect(graph.limitations).toContain(
@@ -366,6 +464,103 @@ describe("GLB JSON root and images shape", () => {
 });
 
 describe("KTX headers", () => {
+  it.each(Array.from({ length: 10 }, (_, index) => 0x8b90 + index))(
+    "reads the shared mip block of OES paletted format %i",
+    async (internalFormat) => {
+      const bytes = ktxPalettedFixture(internalFormat);
+      const payload = bytes.subarray(68, 68 + bytes.readUInt32LE(64));
+      const result = await read("ktx", bytes);
+      expect(result.metadata).toMatchObject({
+        gl_internal_format: internalFormat,
+        mip_levels: 2,
+        levels_read: 1,
+        extent_check: "consistent",
+      });
+      expect(entryRegions(result.entries)).toEqual([
+        { path: "levels/0.bin", byteOffset: 68, declaredSize: payload.length },
+      ]);
+      expect(result.contents.get("levels/0.bin")).toEqual(payload);
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
+  it("reads a big-endian paletted mip block", async () => {
+    const result = await read("ktx", ktxPalettedFixture(0x8b99, false));
+    expect(result.metadata).toMatchObject({
+      endianness: "big",
+      gl_internal_format: 0x8b99,
+      mip_levels: 2,
+      levels_read: 1,
+      extent_check: "consistent",
+    });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it("keeps an incomplete paletted mip block truncated", async () => {
+    const bytes = ktxPalettedFixture();
+    const result = await read("ktx", bytes.subarray(0, bytes.length - 2));
+    expect(result.metadata).toMatchObject({
+      mip_levels: 2,
+      levels_read: 1,
+      extent_check: "truncated",
+    });
+    expect(result.entries).toEqual([]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+  });
+
+  it("reports a paletted header without its imageSize field as truncated", async () => {
+    const result = await read("ktx", ktxPalettedFixture().subarray(0, 64));
+    expect(result.metadata).toMatchObject({
+      mip_levels: 2,
+      levels_read: 0,
+      extent_check: "truncated",
+    });
+    expect(result.entries).toEqual([]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.coverage[0]?.limitations).toHaveLength(1);
+  });
+
+  it("does not interpret bytes after a paletted mip chain as another mip block", async () => {
+    const extra = Buffer.alloc(8, 0x55);
+    extra.writeUInt32LE(4, 0);
+    const result = await read(
+      "ktx",
+      Buffer.concat([ktxPalettedFixture(), extra]),
+    );
+    expect(result.metadata).toMatchObject({
+      mip_levels: 2,
+      levels_read: 1,
+      extent_check: "trailing-bytes",
+    });
+    expect(result.entries.map(({ path }) => path)).toEqual(["levels/0.bin"]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+  });
+
+  it.each([0x8058, 0x8c43])(
+    "reads ordinary two-mip KTX format %i as separate blocks",
+    async (internalFormat) => {
+      const first = ktxFixture();
+      first.writeUInt32LE(internalFormat, 28);
+      first.writeUInt32LE(2, 56);
+      const second = Buffer.alloc(20, 0x55);
+      second.writeUInt32LE(16, 0);
+      const result = await read("ktx", Buffer.concat([first, second]));
+      expect(result.metadata).toMatchObject({
+        gl_internal_format: internalFormat,
+        mip_levels: 2,
+        levels_read: 2,
+        extent_check: "consistent",
+      });
+      expect(result.contents.get("levels/0.bin")).toEqual(first.subarray(76));
+      expect(result.contents.get("levels/1.bin")).toEqual(second.subarray(4));
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
   it("reads KTX 1.1 fields, key/value data and mip levels", async () => {
     const result = await read("ktx", ktxFixture());
     expect(result.metadata).toMatchObject({
@@ -380,7 +575,7 @@ describe("KTX headers", () => {
       levels_read: 1,
       extent_check: "consistent",
     });
-    expect(regions(result.entries)).toEqual([
+    expect(entryRegions(result.entries)).toEqual([
       { path: "key-value-data.bin", byteOffset: 64, declaredSize: 8 },
       { path: "levels/0.bin", byteOffset: 76, declaredSize: 64 },
     ]);
@@ -419,6 +614,7 @@ describe("KTX headers", () => {
       "dfd.bin",
       "levels/0.bin",
     ]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
   it.each([
@@ -440,6 +636,157 @@ describe("KTX headers", () => {
     const result = await read("ktx2", ktx2Fixture().subarray(0, 180));
     expect(result.metadata?.extent_check).toBe("truncated");
     expect(result.entries.map((entry) => entry.path)).toEqual(["dfd.bin"]);
+  });
+
+  it("keeps KTX2 coverage unknown for bytes between declared regions", async () => {
+    const base = ktx2Fixture();
+    const bytes = Buffer.concat([
+      base.subarray(0, 148),
+      Buffer.alloc(4096, 0xaa),
+      base.subarray(148),
+    ]);
+    bytes.writeBigUInt64LE(148n + 4096n, 80);
+    const result = await read("ktx2", bytes);
+    expect(result.metadata?.extent_check).toBe("consistent");
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "4096 byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.",
+        ],
+      },
+    ]);
+  });
+
+  it("keeps KTX2 coverage unknown when a level aliases the header", async () => {
+    const bytes = ktx2Fixture();
+    bytes.writeBigUInt64LE(0n, 80);
+    bytes.writeBigUInt64LE(212n, 88);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "2 declared KTX2 region(s), the first at offset 0, overlap bytes already claimed by the header, level index or another declared region.",
+        ],
+      },
+    ]);
+  });
+
+  it("keeps KTX2 coverage unknown when KVD aliases the DFD", async () => {
+    const bytes = ktx2Fixture();
+    bytes.writeUInt32LE(104, 56);
+    bytes.writeUInt32LE(44, 60);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "kvd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "1 declared KTX2 region(s), the first at offset 104, overlap bytes already claimed by the header, level index or another declared region.",
+        ],
+      },
+    ]);
+  });
+
+  it("accepts zero KTX2 alignment padding before the SGD", async () => {
+    const base = ktx2Fixture();
+    const bytes = Buffer.concat([
+      base.subarray(0, 148),
+      Buffer.alloc(4),
+      Buffer.alloc(8, 0x5a),
+      base.subarray(148),
+    ]);
+    bytes.writeUInt32LE(1, 44);
+    bytes.writeBigUInt64LE(152n, 64);
+    bytes.writeBigUInt64LE(8n, 72);
+    bytes.writeBigUInt64LE(160n, 80);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "dfd.bin",
+      "sgd.bin",
+      "levels/0.bin",
+    ]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it.each([
+    ["BC7", 145, 12],
+    ["R64G64B64", 116, 20],
+  ] as const)(
+    "accepts zero KTX2 mip padding for %s levels",
+    async (_name, vkFormat, padding) => {
+      const base = ktx2Fixture();
+      const bytes = Buffer.concat([
+        base.subarray(0, 148),
+        Buffer.alloc(padding),
+        base.subarray(148),
+      ]);
+      bytes.writeUInt32LE(vkFormat, 12);
+      bytes.writeUInt32LE(0, 44);
+      bytes.writeBigUInt64LE(BigInt(148 + padding), 80);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
+  it.each([
+    ["zero bytes beyond the format alignment", 37, 0, 4, 0],
+    ["nonzero mip padding", 145, 0, 12, 0xaa],
+    ["padding before a supercompressed level", 145, 2, 12, 0],
+  ] as const)(
+    "keeps KTX2 coverage unknown for %s",
+    async (_name, vkFormat, scheme, padding, fill) => {
+      const base = ktx2Fixture();
+      const bytes = Buffer.concat([
+        base.subarray(0, 148),
+        Buffer.alloc(padding, fill),
+        base.subarray(148),
+      ]);
+      bytes.writeUInt32LE(vkFormat, 12);
+      bytes.writeUInt32LE(scheme, 44);
+      bytes.writeBigUInt64LE(BigInt(148 + padding), 80);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `${String(padding)} byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.`,
+          ],
+        },
+      ]);
+    },
+  );
+
+  it("does not let an empty KTX2 level extend the declared extent", async () => {
+    const bytes = ktx2Fixture();
+    bytes.writeBigUInt64LE(216n, 80);
+    bytes.writeBigUInt64LE(0n, 88);
+    const result = await read("ktx2", bytes);
+    expect(result.entries.map((entry) => entry.path)).toEqual(["dfd.bin"]);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "KTX2 level 0 declares bytes 216..216 but the file ends at 212; the file is truncated and the region was not listed.",
+          "64 byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.",
+        ],
+      },
+    ]);
   });
 });
 

@@ -12,16 +12,22 @@ import {
 } from "./GhidraAdmission.js";
 import {
   inspectGhidraInstallation,
-  type GhidraInstallationCheck,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
+import {
+  firstInstallationFailure,
+  type GhidraInstallationCheck,
+} from "./GhidraInstallationChecks.js";
+import {
+  discoverCompatibleGhidraJavaCandidates,
+  type GhidraJavaCandidate,
+} from "./GhidraJavaCandidates.js";
 import {
   GHIDRA_RESTRICTED_TEMP_REMEDIATION,
   probeGhidraTemporaryDirectory,
   type GhidraTemporaryDirectoryProbe,
 } from "./GhidraTemporaryDirectory.js";
 
-/** Client settings consulted by this readiness probe. */
 export const GHIDRA_DOCTOR_SETTINGS = [
   "GHIDRA_INSTALL_DIR",
   "JAVA_HOME",
@@ -29,20 +35,18 @@ export const GHIDRA_DOCTOR_SETTINGS = [
   "REA_GHIDRA_PROJECT_PATH",
 ] as const;
 
-/** Project installation and runtime-authority facts into the doctor contract. */
 export const projectGhidraDoctorInspection = (
   inspection: GhidraInstallationInspection,
   temporaryDirectory?: GhidraTemporaryDirectoryProbe,
   selection: { readonly existingProject: boolean } = { existingProject: false },
+  javaCandidates: readonly GhidraJavaCandidate[] = [],
 ): DoctorProviderInspection => {
   const admission = admitGhidraInstallation(inspection, selection);
   const existingProjectRefused =
     !admission.admitted &&
     admission.refusal.kind === "existing_project_unsupported_host";
-  // Native authority is reported once the installation itself is usable.
   const readiness =
     inspection.status === "available" ? admission.windowsNative : undefined;
-  const windowsAuthorityUnavailable = readiness?.available === false;
   const temporaryDirectoryUnavailable = temporaryDirectory?.ok === false;
   return {
     id: "ghidra",
@@ -58,12 +62,7 @@ export const projectGhidraDoctorInspection = (
         : {},
     checks: [
       ...selectedChecks(inspection).map((check) =>
-        projectCheck(
-          check,
-          inspection.installDir !== null,
-          inspection.javaProbeFailure,
-          inspection.nativeDecompilerHeaderFailure,
-        ),
+        projectCheck(check, inspection, javaCandidates),
       ),
       ...(readiness !== undefined
         ? [
@@ -111,7 +110,6 @@ export const projectGhidraDoctorInspection = (
   };
 };
 
-/** Report the REA-process write probe without claiming child-process access. */
 const temporaryDirectoryCheck = (
   probe: GhidraTemporaryDirectoryProbe,
 ): DoctorProviderCheck =>
@@ -141,12 +139,10 @@ const temporaryDirectoryCheck = (
         },
       };
 
-/** Inspect the process-configured BYO Ghidra installation for `rea doctor`. */
 export const inspectSystemGhidraProvider = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   resourceOwner: RetainedResourceScope,
   signal?: AbortSignal,
-  /** The host whose installation is inspected; defaults to the running host. */
   platform?: NodeJS.Platform,
 ): Promise<DoctorProviderInspection> => {
   try {
@@ -162,17 +158,40 @@ export const inspectSystemGhidraProvider = async (
         ? {}
         : { javaHome: environment.JAVA_HOME }),
     });
-    // The restricted-host denial reported for #7075 is Windows-specific.
     const temporaryDirectory =
       installation.status === "available" && installation.platform === "win32"
         ? await probeGhidraTemporaryDirectory(resourceOwner)
         : undefined;
-    return projectGhidraDoctorInspection(installation, temporaryDirectory, {
-      existingProject: environment.REA_GHIDRA_PROJECT_PATH !== undefined,
-    });
+    const javaCandidates = javaRemediationApplies(installation)
+      ? await discoverCompatibleGhidraJavaCandidates(installation, {
+          environment,
+          resourceOwner,
+          ...(signal === undefined ? {} : { signal }),
+        })
+      : [];
+    return projectGhidraDoctorInspection(
+      installation,
+      temporaryDirectory,
+      {
+        existingProject: environment.REA_GHIDRA_PROJECT_PATH !== undefined,
+      },
+      javaCandidates,
+    );
   } catch (cause: unknown) {
     throw analysisClientFailureForOperation(cause, "ghidra", "doctor");
   }
+};
+
+const javaRemediationApplies = (
+  inspection: GhidraInstallationInspection,
+): boolean => {
+  const status = (name: GhidraInstallationCheck["name"]) =>
+    inspection.checks.find((check) => check.name === name)?.status;
+  return (
+    status("configuration") === "passed" &&
+    status("java") === "failed" &&
+    inspection.javaRequirement.unresolved === null
+  );
 };
 
 const selectedChecks = (
@@ -183,7 +202,11 @@ const selectedChecks = (
   );
   const configuration = byName.get("configuration");
   if (configuration === undefined) return [];
-  if (configuration.status === "failed") return [configuration];
+  if (configuration.status === "failed")
+    return [
+      firstInstallationFailure(inspection.checks, inspection.installDir) ??
+        configuration,
+    ];
   const installation = byName.get("installation");
   return [
     configuration,
@@ -203,18 +226,30 @@ const selectedChecks = (
   );
 };
 
+const formatJavaRemediation = (
+  base: string,
+  candidates: readonly GhidraJavaCandidate[],
+): string =>
+  candidates.length === 0
+    ? base
+    : `Set JAVA_HOME to a compatible installed JDK before starting REA: ${candidates
+        .map((candidate) => `${candidate.home} (JDK ${candidate.version})`)
+        .join(", ")}.`;
+
 const projectCheck = (
   check: GhidraInstallationCheck,
-  configured: boolean,
-  javaFailure: GhidraInstallationInspection["javaProbeFailure"],
-  headerFailure: GhidraInstallationInspection["nativeDecompilerHeaderFailure"],
+  inspection: GhidraInstallationInspection,
+  javaCandidates: readonly GhidraJavaCandidate[],
 ): DoctorProviderCheck =>
   check.status === "failed"
     ? {
-        ...checkFacts(check, javaFailure, headerFailure),
+        ...checkFacts(check, inspection, javaCandidates),
         ok: false,
         code: check.code,
-        remediation: check.remediation,
+        remediation:
+          check.name === "java"
+            ? formatJavaRemediation(check.remediation, javaCandidates)
+            : check.remediation,
         classification:
           check.name === "platform" || check.name === "architecture"
             ? "unsupported_host"
@@ -222,36 +257,52 @@ const projectCheck = (
               ? "missing_dependency"
               : check.name === "java" && check.code === "runtime_unavailable"
                 ? "runtime_failure"
-                : configured
+                : inspection.installDir !== null
                   ? "config_drift"
                   : "missing_analysis_engine",
       }
     : {
-        ...checkFacts(check, javaFailure, headerFailure),
+        ...checkFacts(check, inspection, []),
         ok: true,
         code: null,
         remediation: null,
         classification: "healthy",
       };
 
-/** The observation and diagnostic details a check reports either way. */
 const checkFacts = (
   check: GhidraInstallationCheck,
-  javaFailure: GhidraInstallationInspection["javaProbeFailure"],
-  headerFailure: GhidraInstallationInspection["nativeDecompilerHeaderFailure"],
+  {
+    javaProbeFailure: javaFailure,
+    nativeDecompilerHeaderFailure: headerFailure,
+  }: GhidraInstallationInspection,
+  javaCandidates: readonly GhidraJavaCandidate[],
 ) => ({
   name: check.name,
   detail: check.detail,
-  ...(check.name === "java" && javaFailure?.output !== undefined
+  ...(check.name === "java" &&
+  (javaFailure?.output !== undefined || javaCandidates.length > 0)
     ? {
         details: {
-          output: { ...javaFailure.output },
-          ...(javaFailure.processErrorCode === undefined
+          ...(javaFailure?.output === undefined
             ? {}
-            : { process_error_code: javaFailure.processErrorCode }),
-          ...(javaFailure.properties === undefined
+            : {
+                output: { ...javaFailure.output },
+                ...(javaFailure.processErrorCode === undefined
+                  ? {}
+                  : { process_error_code: javaFailure.processErrorCode }),
+                ...(javaFailure.properties === undefined
+                  ? {}
+                  : { properties: { ...javaFailure.properties } }),
+              }),
+          ...(javaCandidates.length === 0
             ? {}
-            : { properties: { ...javaFailure.properties } }),
+            : {
+                compatible_jdks: javaCandidates.map((candidate) => ({
+                  home: candidate.home,
+                  version: candidate.version,
+                  major: candidate.major,
+                })),
+              }),
         },
       }
     : {}),

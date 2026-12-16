@@ -52,9 +52,20 @@ const environment = () => ({
   ...(process.env._JAVA_OPTIONS === undefined
     ? {}
     : { _JAVA_OPTIONS: process.env._JAVA_OPTIONS }),
+  ...Object.fromEntries(
+    ["LANG", "LC_ALL", "LC_CTYPE"]
+      .filter((name) => process.env[name] !== undefined)
+      .map((name) => [name, process.env[name]]),
+  ),
 });
 
-const verifyGraph = (input, target, procedure, globalAddress) => {
+const verifyGraph = (
+  input,
+  evidenceLinks,
+  target,
+  procedure,
+  globalAddress,
+) => {
   const graph = nativeValueTraceSchema.parse(input);
   assert.equal(graph.target_sha256, target.sha256);
   assert.equal(graph.seed, procedure);
@@ -88,16 +99,48 @@ const verifyGraph = (input, target, procedure, globalAddress) => {
     ),
     "Source-owned global operand is absent from the real dependency graph",
   );
-  for (const node of graph.nodes)
-    assert.match(node.evidence_id, /^ev_[a-f0-9]{64}$/u);
   for (const procedure of graph.procedures) {
     assert.equal(procedure.provider, "ghidra");
     assert.match(procedure.analysis_profile_digest, /^[a-f0-9]{64}$/u);
+    assert.ok(
+      evidenceLinks.includes(procedure.evidence_id),
+      `Trace Evidence does not link procedure Evidence ${procedure.evidence_id}`,
+    );
   }
+  const procedureEvidence = new Set(
+    graph.procedures.map(({ evidence_id }) => evidence_id),
+  );
+  for (const evidenceId of graphEvidenceIds(graph))
+    assert.ok(
+      procedureEvidence.has(evidenceId),
+      `Graph fact cites Evidence ${evidenceId} outside its procedures`,
+    );
   return graph;
 };
 
-/** Verify real Ghidra dependency composition through production CLI and stdio MCP. */
+const graphEvidenceIds = (graph) => {
+  const ids = [];
+  JSON.stringify(graph, (key, value) => {
+    if (key === "evidence_id") ids.push(value);
+    return value;
+  });
+  return ids;
+};
+
+const graphByProcedureEvidence = (graph) => {
+  const procedures = new Map(
+    graph.procedures.map(({ evidence_id, address }) => [
+      evidence_id,
+      `procedure:${address}`,
+    ]),
+  );
+  return JSON.parse(
+    JSON.stringify(graph, (key, value) =>
+      key === "evidence_id" ? procedures.get(value) : value,
+    ),
+  );
+};
+
 export async function verifyNativeValueE2e(
   target,
   procedure,
@@ -118,8 +161,6 @@ export async function verifyNativeValueE2e(
     cleanupConfirmed = true;
   };
   let workspaceRemoved = false;
-  // The parent lease owns both the remaining children and workspace removal.
-  // Retrying an individual child alone cannot retire the parent directory.
   const workspaceLease = new AnalysisCleanupLease(async () => {
     if (independentControlsStarted && !completed)
       throw new Error(
@@ -172,8 +213,6 @@ export async function verifyNativeValueE2e(
       };
     }, [
       async () => {
-        // Before SDK construction there are no native owners, but still require
-        // the scope's positive completion before retiring this workspace.
         if (!resources.hasPending) await workspaceLease.release();
       },
     ]);
@@ -233,6 +272,7 @@ async function verifyNativeValueAdapters(
   assert.equal(upstreamProfile.provider.id, "ghidra");
   const cliGraph = verifyGraph(
     evidence.normalized_result,
+    evidence.evidence_links,
     target,
     procedure,
     globalAddress,
@@ -297,6 +337,7 @@ async function verifyNativeValueAdapters(
   assert.deepEqual(mcpEvidence.analysis_profile, workflowProfile);
   const mcpGraph = verifyGraph(
     mcpEvidence.normalized_result,
+    mcpEvidence.evidence_links,
     target,
     procedure,
     globalAddress,
@@ -310,7 +351,10 @@ async function verifyNativeValueAdapters(
     ),
   );
   assert.deepEqual(mcpEvidence.normalized_result, mcpGraph);
-  assert.deepEqual(mcpGraph, cliGraph);
+  assert.deepEqual(
+    graphByProcedureEvidence(mcpGraph),
+    graphByProcedureEvidence(cliGraph),
+  );
   const warmReply = await client.callTool(
     {
       name: "trace_native_values",
@@ -443,6 +487,7 @@ async function verifyNativeValueAdapters(
     procedure,
     entrypoint,
     env,
+    commands,
   });
   const closed = await client.callTool({
     name: "close_binary",
@@ -535,7 +580,6 @@ async function verifyUnresolvedCallEvidence(client) {
   assert.equal(compared.normalized_result.status, "unknown");
 }
 
-/** Compare an already admitted function record without retransmitting its payload. */
 export async function compareRetainedFunctionEvidence(client, evidence) {
   const reference = {
     kind: "retained-evidence",

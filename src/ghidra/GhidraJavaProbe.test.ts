@@ -47,7 +47,6 @@ const probe = (values: {
 describe("Ghidra Java prerequisite process facts", () => {
   it.each([
     ["ENOENT", "runtime_missing"],
-    // A non-directory path component also leaves nothing runnable to start.
     ["ENOTDIR", "runtime_missing"],
     ["EACCES", "runtime_unavailable"],
     ["ETIMEDOUT", "runtime_unavailable"],
@@ -236,8 +235,6 @@ it.each([
   ).toMatchObject({ ok: true, value: { version, major } });
 });
 
-// This inert JVM stand-in exercises the real probe process boundary and doctor
-// projection. Its scalar format matches OpenJDK LauncherHelper.printPropertyValue.
 it.skipIf(process.platform === "win32").each([
   { suffix: " ", newline: "\n" },
   { suffix: " \t", newline: "\r\n" },
@@ -414,6 +411,7 @@ it("preserves each prerequisite cleanup retry outcome until the same owner relea
   }
   await retained[0]!.close();
   expect(attempt).toBe(4);
+  expect(failures.length).toBeGreaterThan(0);
   expect(failures.every((failure) => !failure.cleanupIncomplete)).toBe(true);
   expect(result.error.cleanupIncomplete).toBe(false);
 });

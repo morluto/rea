@@ -1,18 +1,12 @@
 import { TOOL_CONTRACT_GROUPS, TOOL_CONTRACTS } from "./toolContracts.js";
 import type { ToolFamilyId } from "./toolFamilyIds.js";
 
-/** One selectable family: a stable selection id and its complete contract set. */
 export interface ToolFamilyDefinition {
   readonly id: ToolFamilyId;
   readonly surface: string;
   readonly contracts: readonly (typeof TOOL_CONTRACTS)[number][];
 }
 
-/**
- * Complete ordered tool-family inventory. Every contract in `TOOL_CONTRACTS`
- * belongs to exactly one family; runtime advertising scopes and the product
- * catalog both derive from this single grouping.
- */
 export const TOOL_FAMILY_DEFINITIONS = [
   {
     id: "direct",
@@ -53,7 +47,9 @@ export const TOOL_FAMILY_DEFINITIONS = [
       ...TOOL_CONTRACT_GROUPS.PYTHON_PYC_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.DEB_PACKAGE_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.NUGET_NUPKG_TOOL_CONTRACTS,
+      ...TOOL_CONTRACT_GROUPS.PYTHON_WHEEL_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.VSIX_PACKAGE_TOOL_CONTRACTS,
+      ...TOOL_CONTRACT_GROUPS.BAML_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.OCI_IMAGE_LAYOUT_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.YARA_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.ERLANG_BEAM_TOOL_CONTRACTS,
@@ -71,6 +67,8 @@ export const TOOL_FAMILY_DEFINITIONS = [
     surface: "managed",
     contracts: [
       ...TOOL_CONTRACT_GROUPS.MANAGED_TOOL_CONTRACTS,
+      ...TOOL_CONTRACT_GROUPS.PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS,
+      ...TOOL_CONTRACT_GROUPS.MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.MANAGED_WORKFLOW_TOOL_CONTRACTS,
     ],
   },
@@ -163,14 +161,9 @@ const familyByTool = new Map<string, ToolFamilyId>();
 for (const { id, contracts } of TOOL_FAMILY_DEFINITIONS)
   for (const contract of contracts) familyByTool.set(contract.name, id);
 
-/** The family that owns a public tool name; undefined when none does. */
 export const toolFamilyId = (name: string): ToolFamilyId | undefined =>
   familyByTool.get(name);
 
-/**
- * Contracts in the selected families, in canonical catalog order.
- * An absent selection means the complete catalog, matching unscoped servers.
- */
 export const contractsForToolFamilies = (
   selection: ReadonlySet<string> | undefined,
 ): readonly (typeof TOOL_CONTRACTS)[number][] =>

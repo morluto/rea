@@ -5,13 +5,21 @@ export const FUSE_SENTINEL = Buffer.from(
   "ascii",
 );
 
-/** Obsidian's observed version-1 states: disabled, enabled, then six more with the last enabled. */
 export const OBSIDIAN_FUSE_BYTES = [
   0x30, 0x31, 0x30, 0x30, 0x30, 0x30, 0x30, 0x31,
 ] as const;
 
 export const fuseWire = (version: number, fuses: readonly number[]): Buffer =>
   Buffer.from([version, fuses.length, ...fuses]);
+
+const imageWithFuseWire = (
+  header: Buffer,
+  fuses: readonly number[],
+  version = 1,
+) => ({
+  bytes: Buffer.concat([header, FUSE_SENTINEL, fuseWire(version, fuses)]),
+  sentinelOffset: header.length,
+});
 
 export const thinMacho = (cpuType: number, body: Buffer): Buffer => {
   const header = Buffer.alloc(32);
@@ -89,25 +97,17 @@ export const peFuseImage = (
   const header = Buffer.alloc(0x80);
   header.write("MZ", 0, "ascii");
   header.writeUInt32LE(0x80, 0x3c);
-  const body = Buffer.concat([
-    Buffer.from("PE\0\0", "binary"),
-    FUSE_SENTINEL,
-    fuseWire(1, fuses),
-  ]);
-  return { bytes: Buffer.concat([header, body]), sentinelOffset: 0x84 };
+  return imageWithFuseWire(
+    Buffer.concat([header, Buffer.from("PE\0\0", "binary")]),
+    fuses,
+  );
 };
 
 export const elfFuseImage = (
   fuses: readonly number[],
   version = 1,
-): { readonly bytes: Buffer; readonly sentinelOffset: number } => ({
-  bytes: Buffer.concat([
-    Buffer.from([0x7f, 0x45, 0x4c, 0x46]),
-    FUSE_SENTINEL,
-    fuseWire(version, fuses),
-  ]),
-  sentinelOffset: 4,
-});
+): { readonly bytes: Buffer; readonly sentinelOffset: number } =>
+  imageWithFuseWire(Buffer.from([0x7f, 0x45, 0x4c, 0x46]), fuses, version);
 
 export const truncatedFuseImage = (): Buffer =>
   thinMacho(
@@ -138,7 +138,6 @@ export const twoSentinelElf = (): {
 export const sentinelFreeMacho = (): Buffer =>
   thinMacho(0x0100000c, Buffer.from("no fuse wire in this image"));
 
-/** Fixed ELF header declaring `machine`, followed by one fuse wire. */
 export const elfHeaderFuseImage = (
   machine: number,
   fuses: readonly number[],
@@ -164,13 +163,9 @@ export const elfHeaderFuseImage = (
     header.writeUInt32BE(1, 20);
     header.writeUInt16BE(header.length, layout.bits === 32 ? 40 : 52);
   }
-  return {
-    bytes: Buffer.concat([header, FUSE_SENTINEL, fuseWire(1, fuses)]),
-    sentinelOffset: header.length,
-  };
+  return imageWithFuseWire(header, fuses);
 };
 
-/** PE32/PE32+ application header declaring `machine`, followed by one fuse wire. */
 export const peHeaderFuseImage = (
   machine: number,
   fuses: readonly number[],
@@ -188,8 +183,5 @@ export const peHeaderFuseImage = (
   coff.writeUInt16LE(optional.length, 20);
   coff.writeUInt16LE(0x0022, 22);
   const header = Buffer.concat([dos, coff, optional]);
-  return {
-    bytes: Buffer.concat([header, FUSE_SENTINEL, fuseWire(1, fuses)]),
-    sentinelOffset: header.length,
-  };
+  return imageWithFuseWire(header, fuses);
 };

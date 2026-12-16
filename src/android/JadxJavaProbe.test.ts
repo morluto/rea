@@ -5,12 +5,11 @@ import { expect, it, vi } from "vitest";
 import { inspectJadxJava, type JadxJavaProbeOptions } from "./JadxJavaProbe.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { ProcessOwnershipInspectionCancelled } from "../process/ProcessInspectionCancellation.js";
+import { systemProcessOwnershipHost } from "../process/ProcessOwnershipObservation.js";
 import {
-  prepareProcessOwnershipInspection,
-  systemProcessOwnershipHost,
-} from "../process/ProcessOwnershipObservation.js";
-import type { OwnedProviderProcessSpawnOptions } from "../process/ProviderProcess.js";
-import { expectJavaProbePreparationCleanup } from "../../tests/support/process/javaProbePreparation.js";
+  expectJavaProbePreparationCleanup,
+  javaPreparationLauncher,
+} from "../../tests/support/process/javaProbePreparation.js";
 import { createInspectionResources } from "../../tests/fixtures/inspectionResources.js";
 import { spawnFailure } from "../../tests/support/process/spawnFailure.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -40,10 +39,7 @@ it("preserves the actual inspection cancellation record and opaque caller reason
   const startJava = vi.fn(() => {
     throw new Error("Java must not start");
   });
-  const launcher = async (input: OwnedProviderProcessSpawnOptions) => {
-    await prepareProcessOwnershipInspection(input.signal);
-    return startJava();
-  };
+  const launcher = javaPreparationLauncher(startJava);
   try {
     const result: unknown = await inspectJadxJava(
       "/selected/java",
@@ -183,7 +179,6 @@ it.each([
 
 it.each([
   ["EAGAIN", true, {}],
-  // The probe's arguments are fixed, so only the environment can shrink.
   ["E2BIG", false, { oversized_launch_input: "environment" }],
 ] as const)(
   "reports a host launch constraint %s as a resource constraint, not a Java refusal",
@@ -240,10 +235,7 @@ it("reports EMFILE during macOS ownership helper preparation as a resource const
       {},
       {
         resourceOwner: resources.owner,
-        launcher: async (input) => {
-          await prepareProcessOwnershipInspection(input.signal);
-          throw new Error("Java must not start");
-        },
+        launcher: javaPreparationLauncher(),
       },
     ).catch((cause: unknown) => cause);
     expect(result).toBeInstanceOf(AnalysisError);

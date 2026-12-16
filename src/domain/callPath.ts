@@ -27,7 +27,6 @@ import { appendAll } from "./appendAll.js";
 import { CitedPathParts, snapshotLinks } from "./callPathCitations.js";
 import { sameTargetCoordinates } from "./targetIdentity.js";
 
-/** Minimal directed caller-to-callee adjacency for call-path search. */
 class CallGraph {
   private readonly successors = new Map<string, Set<string>>();
   private readonly predecessors = new Map<string, Set<string>>();
@@ -57,7 +56,6 @@ class CallGraph {
   }
 }
 
-/** Shortest remaining distance for every node that can reach the goal. */
 const distancesToGoal = (
   graph: CallGraph,
   goal: string,
@@ -78,22 +76,8 @@ const distancesToGoal = (
   return depth;
 };
 
-/** First count past the exactly representable range: 2^53. */
 const SHORTEST_PATH_COUNT_CAP = BigInt(Number.MAX_SAFE_INTEGER) + 1n;
 
-/**
- * Count shortest start-to-goal paths without enumerating them.
- *
- * Every path uses only edges that reduce the distance to the goal by one, so the
- * count follows from one pass over those nodes in increasing distance order. The
- * walk is bounded by the graph, which is why the reported total stays cheap even
- * when the number of paths is far past what any inline list could hold.
- *
- * Each stored count is capped as it is computed. A total that reaches the cap is
- * reported together with `capped`, so a caller can tell an exact count from one
- * that only bounds the true value; without that flag the capped number would be
- * indistinguishable from an exact count one below it.
- */
 const countShortestPaths = (
   graph: CallGraph,
   start: string,
@@ -130,11 +114,6 @@ const countShortestPaths = (
 interface SearchState {
   readonly graph: CallGraph;
   readonly snapshots: ReadonlyMap<string, FunctionSnapshot>;
-  /**
-   * Forward-search extent, counted where the search does its work: functions
-   * discovered (including unexpanded terminals), direct-callee edges examined
-   * while expanding non-goal functions, and the greatest discovery depth.
-   */
   readonly explored: CallPathResult["explored"];
   readonly exhaustive: boolean;
   readonly discovery: RelationshipDiscoveryStatus;
@@ -145,7 +124,6 @@ const callPathEnvelopeSchema = callPathInputSchema.extend({
   functions: z.array(z.unknown()).min(1),
 });
 
-/** Reconstruct direct-callee paths from explicit analyze_function Evidence. */
 export const buildCallPath = (input: unknown): CallPathResult => {
   const selected = callPathEnvelopeSchema.safeParse(input);
   if (!selected.success)
@@ -165,9 +143,6 @@ export const buildCallPath = (input: unknown): CallPathResult => {
   });
   const goalDistances = distancesToGoal(graph, parsed.goal.address);
   const shortestDepth = goalDistances.get(parsed.start.address) ?? null;
-  // Counting and enumerating are separate costs. The exact total is derived from
-  // the same distance graph without materializing a path, so a caller always
-  // learns how many paths exist even when only a prefix is returned.
   const shortestPathCount = countShortestPaths(
     graph,
     parsed.start.address,
@@ -184,8 +159,6 @@ export const buildCallPath = (input: unknown): CallPathResult => {
           goalDistances,
           snapshots,
           byteBudget: CALL_PATH_REPRESENTATION_BUDGET_BYTES,
-          // The default belongs to this owner, not to input parsing: admission
-          // must keep omission distinguishable from an explicit `max_paths`.
           maxPaths: parsed.max_paths ?? DEFAULT_CALL_PATH_MAX_PATHS,
         });
   const paths = enumeration.paths;
@@ -368,9 +341,6 @@ const inspectSearch = ({
         for (const diagnostic of coverage.diagnostics ?? [])
           limitations.push(diagnostic);
       }
-      // The requested goal is a terminal for this search. Its outgoing edges
-      // cannot add a path to the goal, so its dossier limits are contextual
-      // but do not make the searched start-to-goal closure incomplete.
       if (node === goal) continue;
       const discoveryFact = coverage?.discovery?.callees;
       if (
@@ -389,13 +359,6 @@ const inspectSearch = ({
         limitations.push(callees.reason);
         incompleteExpandedCoverage = true;
       }
-      // Explicit, Evidence-bound relationship coverage owns completeness;
-      // generic provider/dossier limitations remain contextual. Evidence from
-      // a provider that reports no relationship coverage keeps the
-      // conservative limitation-based rule.
-      // The search only expands callee edges, so coverage that is unknown
-      // solely because callers are unobservable does not make the searched
-      // callee closure incomplete; the caller caveat stays in limitations.
       if (
         coverage === null
           ? snapshot.limitations.length > 0
@@ -415,8 +378,6 @@ const inspectSearch = ({
       continue;
     }
     const neighbors = graph.outNeighbors(node).sort(compareUnicodeCodePoints);
-    // Count only edges this expansion examines; a terminal goal's outgoing
-    // relationships never reach this point and so never count as explored.
     expandedEdges += neighbors.length;
     for (const neighbor of neighbors)
       if (!reached.has(neighbor)) {
@@ -438,14 +399,9 @@ const inspectSearch = ({
   };
 };
 
-interface EnumerationInput {
-  readonly graph: CallGraph;
-  readonly start: string;
-  readonly goal: string;
+interface EnumerationInput extends SearchInput {
   readonly goalDistances: ReadonlyMap<string, number>;
-  readonly snapshots: ReadonlyMap<string, FunctionSnapshot>;
   readonly byteBudget: number;
-  /** Caller-selected count preference, subordinate to the representation bound. */
   readonly maxPaths: number;
 }
 
@@ -462,9 +418,6 @@ const enumeratePaths = ({
   readonly limitedByBytes: boolean;
 } => {
   const output: OutputCallPath[] = [];
-  // The `paths` array's brackets frame every cited path: one before the first
-  // and one after the last. Both are reserved here because
-  // each measured cited path excludes the array around it.
   let retainedBytes = 2;
   let limitedByBytes = false;
   const parts = new CitedPathParts(snapshots);
@@ -491,14 +444,8 @@ const enumeratePaths = ({
     const current = pending.at(-1);
     if (current === undefined) break;
     if (path.at(-1) === goal) {
-      // Measure from cached parts before assembling, so a rejected path
-      // allocates no representation. The first shortest path is linear in the
-      // supplied Evidence and is always returned; the budget bounds the rest.
       const citedBytes = parts.measure(path);
       const separatorBytes = output.length === 0 ? 0 : 1;
-      // `retainedBytes` holds the opening bracket and every cited path, so the
-      // budget left for this path and its separator also has to keep room for the
-      // closing bracket that follows the last path.
       if (
         output.length > 0 &&
         citedBytes + separatorBytes > byteBudget - retainedBytes
@@ -510,8 +457,6 @@ const enumeratePaths = ({
       retainedBytes += citedBytes + separatorBytes;
       pending.pop();
       path.pop();
-      // Count capacity is a caller preference. Serialized representation size
-      // is the resource bound, so stop before forming the next cited path.
       if (output.length >= maxPaths) break;
       continue;
     }

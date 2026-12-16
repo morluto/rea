@@ -9,7 +9,10 @@ vi.mock("./ExecFileOutput.js", async (original) => ({
 import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import { ExecFileOutputCancelledError } from "./ExecFileOutput.js";
 import { ProcessOwnershipInspectionCancelled } from "./ProcessInspectionCancellation.js";
-import { createSystemProcessOwnershipHost } from "./ProcessOwnershipObservation.js";
+import {
+  createSystemProcessOwnershipHost,
+  ProcessTableInspectionError,
+} from "./ProcessOwnershipObservation.js";
 import { readRunTokenCarriers } from "./ProcessRunTokenObservations.js";
 
 const routes = ["list", "carriers"] as const;
@@ -63,6 +66,16 @@ it.each(routes)(
       route === "list"
         ? host.listProcesses(controller.signal)
         : readRunTokenCarriers(host, "authored-run", controller.signal);
-    await expect(pending).rejects.toBe(physical);
+    const failure = await pending.catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ProcessTableInspectionError);
+    expect(failure).not.toBeInstanceOf(ProcessOwnershipInspectionCancelled);
+    if (!(failure instanceof ProcessTableInspectionError)) throw failure;
+    expect(failure.cause).toBe(physical);
+    expect(failure.inspection).toMatchObject({
+      capability: "process_table",
+      command: expect.stringMatching(/(?:^|\/)ps$/u),
+      system_code: null,
+      reason: physical.message,
+    });
   },
 );

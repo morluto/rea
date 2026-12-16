@@ -97,7 +97,10 @@ describe("Ghidra temporary directory probe", () => {
         throw new Error("Expected an owned probe awaiting removal");
       const { retainedPath } = result;
       await expect(fs.access(retainedPath)).resolves.toBeUndefined();
-      await expect(resources.close()).rejects.toThrow();
+      await expect(resources.close()).rejects.toMatchObject({
+        reason: "unavailable",
+        cleanup: expect.objectContaining({ resources: [retainedPath] }),
+      });
       await expect(fs.access(retainedPath)).resolves.toBeUndefined();
       if (writeFails) await actual.unlink(retainedPath);
       await expect(resources.close()).resolves.toBeUndefined();

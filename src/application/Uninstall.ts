@@ -1,5 +1,4 @@
 import {
-  isMissing,
   item,
   type UninstallFileSystem,
   type UninstallItem,
@@ -34,6 +33,7 @@ import {
   clientServerPath,
   effectiveClientServer,
   type ClientConfigurationDocument,
+  type ClientConfigurationFormat,
 } from "./ClientConfigurationDocument.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -52,7 +52,11 @@ import { withinLexicalDirectory } from "../filesystem/cacheDirectory.js";
 
 import { ClientConfigurationPublication } from "./ClientConfigurationPublication.js";
 import {
+  inlineCaution,
+  inlineRegistrationOrigins,
+  inlineSources,
   effectiveClientConfiguration,
+  projectDocumentFormat,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationSource,
 } from "./ClientConfigurationFiles.js";
@@ -64,7 +68,8 @@ import {
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { readSkillFile, skillDestinationSelection } from "./SetupSkill.js";
 import { dshDocument } from "./DshCordisPatch.js";
-import { isAbsentClientConfigPath } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import {
   preserveCurrentRecoveryBackup,
   type RecoveryBackupPreservationOptions,
@@ -110,25 +115,20 @@ const systemFileSystem = (
   removeEmptyDirectory: (path) => rmdir(path),
 });
 
-/** Structured, idempotent result of removing REA-owned state. */
 export interface UninstallResult {
   readonly status: "complete" | "failed";
   readonly items: readonly UninstallItem[];
   readonly cleanup?: AnalysisCleanupObservation | undefined;
 }
 
-/** Applicability established once from product-specific discovery evidence. */
 export interface UninstallClient extends SetupClient {
   readonly applicability?: "unverified";
-  /** Clients that load this same registration table as a fallback report the
-   * owner's outcome without inspecting or editing the file again. */
+  readonly documentFormat?: ClientConfigurationFormat;
   readonly sharedWith?: readonly string[];
 }
 
-/** Filesystem boundary used by the contained uninstall workflow. */
 export interface UninstallHost {
   clients(): Promise<readonly UninstallClient[]>;
-  /** Report a configuration that cannot be read safely, before any removal. */
   inspectClient(client: UninstallClient): Promise<UninstallItem | undefined>;
   removeClient(client: UninstallClient): Promise<UninstallItem>;
   inspectSkill?(): Promise<UninstallItem | undefined>;
@@ -137,7 +137,6 @@ export interface UninstallHost {
   close?(): Promise<AnalysisError | undefined>;
 }
 
-/** Preserve the resource owner's explicit retry capabilities through uninstall reporting. */
 const uninstallCleanupError = (cause: unknown): AnalysisError => {
   if (cause instanceof AnalysisError && cause.carriesCleanup) return cause;
   const cleanup = ArtifactReaderFailure.cleanupObservation(cause, []);
@@ -151,12 +150,6 @@ const uninstallCleanupError = (cause: unknown): AnalysisError => {
   return error;
 };
 
-/**
- * Remove only REA-owned registrations and managed files, optionally including
- * local state. A client configuration that cannot be read safely stops the
- * operation before anything is removed; one that fails during removal stops
- * the remaining removals.
- */
 export const runUninstall = async (
   purgeData: boolean,
   host: UninstallHost,
@@ -255,10 +248,6 @@ export const runUninstall = async (
   };
 };
 
-/**
- * Reread each client when editing and refuse detected changes before publication.
- * A client that fails still stops the remaining removals.
- */
 const removeAll = async (
   clients: readonly UninstallClient[],
   purgeData: boolean,
@@ -285,11 +274,6 @@ const removeAll = async (
   return items;
 };
 
-/**
- * Report a shared file's single outcome under every client that loads it. The
- * owner edits the file once, so a fallback reader reports what happened to its
- * registration instead of finding it already absent.
- */
 const projectSharedRegistrations = (
   items: readonly UninstallItem[],
   clients: readonly UninstallClient[],
@@ -329,38 +313,29 @@ const hasOwnershipEvidence = async (
     try {
       original = await fileSystem.readText(path);
     } catch (cause: unknown) {
-      // A close failure after a completed read still carries the exact text
-      // in its retained outcome, and that text is the ownership fact: only a
-      // read that never completed proves nothing. Preserve it, so later read
-      // failures stay blocking instead of softening to retained.
       if (!(cause instanceof RegularFileCleanupFailure)) continue;
       if (cause.outcome.kind !== "completed") continue;
       const completed: unknown = cause.outcome.value;
       if (typeof completed !== "string") continue;
       original = completed;
     }
-    const parsed = parseClientConfiguration(original, client.format);
-    // Malformed shared data is retained and cannot prove ownership.
+    const parsed = parseClientConfiguration(
+      original,
+      client.documentFormat ?? client.format,
+    );
     if (!parsed.ok) continue;
     const removal = clientRegistrationRemoval(parsed.value, original, client);
-    // Refusing the edit never retracts the owned-row fact: an effective
-    // REA-owned row shadowed by a foreign duplicate still proves ownership,
-    // so later read failures stay blocking instead of softening to retained.
     const owned = removal.ok ? removal.value : removal.error.owned;
     if (owned.removeNative || owned.legacyPath !== undefined) return true;
   }
   return false;
 };
 
-/** Installation evidence for one probed path, never inferred from absence. */
 interface DiscoveryProbe {
   readonly applicable: boolean;
   readonly unresolved: boolean;
 }
 
-/** A client's shared-storage applicability from its discovery paths: a hit
- * proves installation, a miss leaves it unproven, and any other probe failure
- * leaves it unresolved — never absence. */
 const discoveryApplicability = async (
   discoveryPaths: readonly string[] | undefined,
   fileSystem: UninstallFileSystem,
@@ -371,45 +346,29 @@ const discoveryApplicability = async (
   let unresolved = false;
   for (const path of discoveryPaths) {
     try {
-      // The product's own directory proves installation, not a leftover link
-      // to it: `stat` is `lstat`, so a dangling profile link passes here even
-      // though setup and doctor, which follow the target, reject it. Resolve
-      // the link for the same answer, keeping `lstat` for removal safety.
       const stats = await fileSystem.stat(path);
       if (stats.isSymbolicLink() && fileSystem.realpath !== undefined)
         await fileSystem.realpath(path);
       return { applicable: true, unresolved: false };
     } catch (cause: unknown) {
-      // Absence keeps scanning until one discovery path exists; any
-      // other probe failure leaves applicability unresolved.
-      if (!isMissing(cause)) unresolved = true;
+      if (!isEnoentError(cause)) unresolved = true;
     }
   }
   return { applicable, unresolved };
 };
 
-/** One physical configuration path a client claims. */
 interface ClientConfigClaim {
   readonly client: SetupClient;
   readonly configPath: string;
-  /** The path is another product's storage this client falls back to. */
   readonly fallback: boolean;
+  readonly registrationOwner?: string;
 }
 
-/** One physical file, the client whose configuration it is, and the other
- * clients that load it as a fallback. */
 interface SharedConfigPath {
   readonly owner: ClientConfigClaim;
   readonly readers: readonly ClientConfigClaim[];
 }
 
-/**
- * Resolve each physical configuration file to the clients that edit it. A
- * client's own configuration owns its registration row; a fallback view only
- * reports the owner's decision instead of racing it to "absent". Two clients
- * that each declare the same path as their own configuration keep their own
- * row, because they write different tables.
- */
 const sharedConfigPaths = (
   clients: readonly SetupClient[],
 ): readonly SharedConfigPath[] => {
@@ -420,6 +379,10 @@ const sharedConfigPaths = (
         client,
         configPath,
         fallback: false,
+        ...(configPath === client.configPath &&
+        client.registrationOwner !== undefined
+          ? { registrationOwner: client.registrationOwner }
+          : {}),
       })),
       ...(client.zcodeFallbackPath === undefined
         ? []
@@ -437,16 +400,12 @@ const sharedConfigPaths = (
       ]);
   return [...claimsByPath.values()].flatMap((claims): SharedConfigPath[] => {
     const fallbacks = claims.filter((claim) => claim.fallback);
-    const owners = claims.filter((claim) => !claim.fallback);
-    // A fallback view can only report one client's row. OpenCode can be pointed
-    // at FreeBuff's file through `OPENCODE_CONFIG`, and both then own the path
-    // while writing different tables, so each keeps its own decision.
+    const owners = claims.filter(
+      (claim) => !claim.fallback && claim.registrationOwner === undefined,
+    );
     if (owners.length > 0)
       return owners.map((owner) => {
         const format = owner.client.format;
-        // ZCode's fallback reads mcpServers, never another table in the same
-        // file (for example OpenCode's mcp table). Use the format owner's
-        // mapping instead of reinterpreting table names here.
         const readers =
           format !== undefined &&
           format !== "unsupported" &&
@@ -455,7 +414,10 @@ const sharedConfigPaths = (
             clientConfigurationServersKey("zcode_fallback")
             ? fallbacks
             : [];
-        return { owner, readers };
+        const aliases = claims.filter(
+          (claim) => claim.registrationOwner === owner.client.name,
+        );
+        return { owner, readers: [...aliases, ...readers] };
       });
     const [only] = fallbacks;
     if (only === undefined)
@@ -464,7 +426,6 @@ const sharedConfigPaths = (
   });
 };
 
-/** Create uninstall effects contained to detected client configs and REA-owned paths. */
 export const systemUninstallHost = (
   selectedHome: string | undefined = undefined,
   selectedFileSystem: UninstallFileSystem | undefined = undefined,
@@ -482,20 +443,13 @@ export const systemUninstallHost = (
   const fileSystem = selectedFileSystem ?? systemFileSystem(resources);
   const preflightOwnedClients = new WeakSet<UninstallClient>();
   const projectTargets = new WeakMap<UninstallClient, ProjectUninstallTarget>();
-  // REA's registration that only layers REA does not edit define: uninstall
-  // cannot remove it, so it is reported instead of being treated as absent.
   const retainedLowerOnly = new WeakMap<UninstallClient, UninstallItem>();
-  // One report per client although uninstall visits each of its files.
   const inlineReported = new Set<string>();
-  /**
-   * The effective REA entry across the read-only lower layers, and the user
-   * layer above them when given.
-   */
   const lowerLayerRegistration = async (
     client: UninstallClient,
     ownershipEstablished: boolean,
     upper?: ClientConfigurationSource,
-    inline?: ClientConfigurationSource,
+    inline: readonly ClientConfigurationSource[] = [],
   ): Promise<
     | { readonly kind: "item"; readonly item: UninstallItem }
     | { readonly kind: "entry"; readonly entry: unknown }
@@ -521,32 +475,24 @@ export const systemUninstallHost = (
     }
     if (upper !== undefined && !client.configPaths?.includes(client.configPath))
       lowerLayers.push(upper);
-    if (inline !== undefined) lowerLayers.push(inline);
+    lowerLayers.push(...inline);
     return {
       kind: "entry",
       entry: effectiveClientConfiguration(lowerLayers, undefined, platform)
         ?.servers[PRODUCT_IDENTITY.mcpServerKey],
     };
   };
-  /**
-   * Record REA's enabled registration that a read-only layer keeps in effect
-   * when uninstall removes nothing from the user layer: absent there, or a
-   * partial user entry inheriting REA's launcher. An unreadable layer leaves
-   * that unknown, so it stops uninstall before any removal.
-   */
   const retainLowerOnlyRegistration = async (
     client: UninstallClient,
     ownershipEstablished: boolean,
     upper?: ClientConfigurationSource,
   ): Promise<UninstallItem | undefined> => {
-    // Inline options inherit omitted fields from the files that remain.
-    // In particular, an inline launcher does not override a file's disabled flag.
     const inline = client.inlineConfiguration;
     const inlineEntry =
       inline === undefined
         ? undefined
         : effectiveClientConfiguration(
-            [{ ...inline.parsed, inlineOrigin: inline.origin }],
+            inlineSources(client),
             undefined,
             platform,
           )?.servers[PRODUCT_IDENTITY.mcpServerKey];
@@ -559,7 +505,7 @@ export const systemUninstallHost = (
         client,
         ownershipEstablished,
         upper,
-        { ...inline.parsed, inlineOrigin: inline.origin },
+        inlineSources(client),
       );
       if (remaining.kind === "item") return remaining.item;
       if (
@@ -575,7 +521,7 @@ export const systemUninstallHost = (
           item(
             client.name,
             "failed",
-            `${inline.origin} sets REA's enabled ${name} registration, and REA does not edit it, so the registration stays in effect after uninstall. Remove the ${PRODUCT_IDENTITY.mcpServerKey} entry from ${inline.origin}, then restart ${name}.`,
+            `${inline.origin} sets REA's enabled ${name} registration, and REA does not edit it, so the registration stays in effect after uninstall. Remove the ${PRODUCT_IDENTITY.mcpServerKey} entry from ${inline.origin}, then restart ${name}.${inlineCaution(client)}`,
           ),
         );
       }
@@ -602,12 +548,26 @@ export const systemUninstallHost = (
       );
     return undefined;
   };
-  // Set with the client list: the package view that redirects this
-  // process's AppData writes, if any.
   let redirection: MsixPackageView | undefined;
   const clientWriteBlocker = (client: SetupClient): string | undefined =>
     registrationWriteBlocker(client, "uninstall") ??
     redirectedWriteBlocker(redirection, [client.configPath], "uninstall");
+  const selectSkillDestinations = () => {
+    const { destinations, issues } = skillDestinationSelection(
+      home,
+      undefined,
+      environment,
+      platform,
+    );
+    if (issues.length === 0) return ok(destinations);
+    return err(
+      item(
+        "skill",
+        "failed",
+        issues.map(({ path, detail }) => `${detail} (${path})`).join(" "),
+      ),
+    );
+  };
   const skillWriteBlocker = (path: string): string | undefined =>
     redirectedWriteBlocker(redirection, [path], "uninstall");
   return {
@@ -617,6 +577,7 @@ export const systemUninstallHost = (
         platform,
         environment,
         systemPaths,
+        resources,
       );
       redirection = appDataRedirection(supported);
       if (projectDirectory !== undefined) {
@@ -632,10 +593,6 @@ export const systemUninstallHost = (
           platform,
         );
       }
-      // Shared configuration alone cannot establish product applicability.
-      // Definitive absence leaves the shared paths unverified while owned
-      // rows in a readable configuration can still be removed independently;
-      // an unresolved probe is unknown, never absence.
       const probes = new Map<string, DiscoveryProbe>();
       for (const client of supported)
         probes.set(
@@ -647,11 +604,6 @@ export const systemUninstallHost = (
       for (const client of supported)
         for (const path of paths) {
           if (path.owner.client !== client) continue;
-          // A fallback reader constrains this file only while it may load it:
-          // definitive absence leaves the file to its owner. A reader that may
-          // load the owner's registration makes applicability one fact per
-          // physical file, so its installed proof applies and its unresolved
-          // probe keeps the file fail-closed.
           const readers = path.readers.filter(({ client: reader }) => {
             const probe = probes.get(reader.name);
             return probe?.applicable === true || probe?.unresolved === true;
@@ -733,9 +685,6 @@ export const systemUninstallHost = (
           );
           if (unknown !== undefined) return unknown;
         }
-        // ZCode switches the entire server table to its shared fallback once
-        // the last native server disappears. Inspect the table it would load,
-        // not just the REA row: unrelated servers may otherwise become active.
         if (
           client.format === "zcode" &&
           removal.value.removeNative &&
@@ -777,8 +726,6 @@ export const systemUninstallHost = (
               );
           }
         }
-        // OpenCode and Kilo merge every layer, so removing REA's entries can
-        // expose or change an entry another layer keeps.
         if (
           (client.format === "opencode" || client.format === "kilo") &&
           (removal.value.removeNative || removal.value.legacyPath !== undefined)
@@ -820,13 +767,9 @@ export const systemUninstallHost = (
               sourcePath: configPath,
             });
           }
-          // REA never edits the inline layer, so it survives removal.
           const inline = client.inlineConfiguration;
-          if (inline !== undefined) {
-            const layer = { ...inline.parsed, inlineOrigin: inline.origin };
-            originalLayers.push(layer);
-            remainingLayers.push(layer);
-          }
+          originalLayers.push(...inlineSources(client));
+          remainingLayers.push(...inlineSources(client));
           const selected = effectiveClientConfiguration(
             originalLayers,
             undefined,
@@ -841,18 +784,22 @@ export const systemUninstallHost = (
             clientRegistrationOwnership(selected, client) === "owned"
               ? remaining !== undefined
               : !isDeepStrictEqual(selected, remaining);
+          const overriding =
+            inline?.path !== undefined &&
+            inlineRegistrationOrigins(client).length > 0
+              ? inline.path
+              : undefined;
           if (altersEffectiveRegistration)
             return item(
               client.name,
               "failed",
-              client.format === "opencode"
-                ? "Removing REA's registration would activate or change an unowned OpenCode registration in another configuration layer, including a possible V1 fallback; no change was made. Remove or replace that registration manually, then rerun uninstall."
-                : `Removing REA's registration would activate or change a registration that another Kilo configuration layer${inline === undefined ? "" : ` or ${inline.origin}, which REA does not edit,`} keeps in effect; no change was made. Remove or replace that registration manually, then rerun uninstall.`,
+              overriding !== undefined
+                ? `${overriding} sets REA's ${PRODUCT_IDENTITY.mcpServerKey} registration and REA does not edit it, so it stays in effect; no change was made. Remove the ${PRODUCT_IDENTITY.mcpServerKey} server from ${overriding}, then rerun uninstall.${inlineCaution(client)}`
+                : client.format === "opencode"
+                  ? "Removing REA's registration would activate or change an unowned OpenCode registration in another configuration layer, including a possible V1 fallback; no change was made. Remove or replace that registration manually, then rerun uninstall."
+                  : `Removing REA's registration would activate or change a registration that another Kilo configuration layer${inline === undefined ? "" : ` or ${inline.origin}, which REA does not edit,`} keeps in effect; no change was made. Remove or replace that registration manually, then rerun uninstall.`,
             );
         }
-        // REA writes only the user layer. If the read-only lower layers alone
-        // still define an entry that is not disabled, removal would leave it
-        // (or expose it) in effect, so nothing changes.
         if (client.readOnlyLowerLayers === true && removal.value.removeNative) {
           const lower = await lowerLayerRegistration(
             client,
@@ -872,8 +819,6 @@ export const systemUninstallHost = (
         )
           return undefined;
         preflightOwnedClients.add(client);
-        // A removal the running package would revert, or redirect into its
-        // private storage, would leave the registration in place.
         const blocker = clientWriteBlocker(client);
         return blocker === undefined
           ? undefined
@@ -900,21 +845,9 @@ export const systemUninstallHost = (
       }),
     inspectSkill: async () => {
       if (projectDirectory !== undefined) return undefined;
-      const selection = skillDestinationSelection(
-        home,
-        undefined,
-        environment,
-        platform,
-      );
-      if (selection.issues.length > 0)
-        return item(
-          "skill",
-          "failed",
-          selection.issues
-            .map(({ path, detail }) => `${detail} (${path})`)
-            .join(" "),
-        );
-      for (const destination of selection.destinations) {
+      const selection = selectSkillDestinations();
+      if (!selection.ok) return selection.error;
+      for (const destination of selection.value) {
         const inspected = await inspectManagedSkill(
           destination.path,
           destination.client,
@@ -927,22 +860,18 @@ export const systemUninstallHost = (
       }
       return undefined;
     },
-    removeSkill: () =>
-      projectDirectory !== undefined
-        ? Promise.resolve(
-            item(
-              "skill",
-              "skipped",
-              "Project uninstall does not select skills.",
-            ),
-          )
-        : removeManagedSkills(
-            home,
-            fileSystem,
-            environment,
-            platform,
-            skillWriteBlocker,
-          ),
+    removeSkill: async () => {
+      if (projectDirectory !== undefined)
+        return item(
+          "skill",
+          "skipped",
+          "Project uninstall does not select skills.",
+        );
+      const selection = selectSkillDestinations();
+      return selection.ok
+        ? removeManagedSkills(selection.value, fileSystem, skillWriteBlocker)
+        : selection.error;
+    },
     purgeData: () =>
       projectDirectory === undefined
         ? purgeSelectedData(home, environment, platform, fileSystem)
@@ -959,11 +888,6 @@ export const systemUninstallHost = (
   };
 };
 
-/**
- * Every user file that can hold REA's registration for one client. An MSIX
- * package can read either its private copy or the AppData file, and earlier
- * setups wrote the AppData file, so both lose REA's entry.
- */
 type ClientConfigurationRead =
   | { readonly kind: "item"; readonly item: UninstallItem }
   | {
@@ -973,10 +897,6 @@ type ClientConfigurationRead =
       readonly parsed: ClientConfigurationDocument;
     };
 
-/** The configuration text, or the outcome to report for a failed read. A
- * completed physical read is retained even when its handle fails to close:
- * that exact text still drives removal, so an owned row it proves stays
- * actionable instead of softening to retained. */
 const readClientConfigurationText = async (
   client: UninstallClient,
   transactionPath: string,
@@ -998,9 +918,6 @@ const readClientConfigurationText = async (
         cleanup.primary instanceof InvalidUtf8FileError
           ? "Configuration is not valid UTF-8 and was not changed; its resources could not be released. Repair it, then rerun uninstall."
           : "Configuration could not be read or its resources could not be released. Check file permissions, then rerun uninstall.";
-      // An unreleased handle is REA's own incomplete cleanup, never foreign-
-      // storage uncertainty: it must stop removal outright, so later removals
-      // and purge cannot outrun the failure that close() reports afterwards.
       if (cleanup.cleanup !== undefined)
         return itemRead(item(client.name, "failed", detail));
       const completed: unknown =
@@ -1008,7 +925,7 @@ const readClientConfigurationText = async (
       if (typeof completed !== "string") return io.configurationFailure(detail);
       return completed;
     }
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? itemRead(item(client.name, "skipped", "Configuration does not exist."))
       : io.configurationFailure(
           cause instanceof InvalidUtf8FileError
@@ -1023,10 +940,6 @@ const readClientConfiguration = async (
   fileSystem: UninstallFileSystem,
   resources: ArtifactResourceScope,
   ownershipEstablished: boolean,
-  /**
-   * `read_only` is a lower layer REA never changes: it is read where the
-   * client reads it, without the write target's ownership check.
-   */
   access: "write_target" | "read_only" = "write_target",
 ): Promise<ClientConfigurationRead> => {
   const applicabilityUnverified =
@@ -1043,7 +956,7 @@ const readClientConfiguration = async (
     );
   if (client.configPathError !== undefined)
     return configurationFailure(client.configPathError);
-  const { format } = client;
+  const format = client.documentFormat ?? client.format;
   if (format === "unsupported")
     return itemRead(
       item(
@@ -1068,7 +981,7 @@ const readClientConfiguration = async (
     configurationFailure,
   });
   if (typeof original !== "string") return original;
-  const parsed = parseClientConfiguration(original, format);
+  const parsed = parseClientConfiguration(original, format, "preserve");
   if (parsed.ok)
     return {
       kind: "configuration",
@@ -1110,7 +1023,6 @@ interface ProjectRemovalFile {
 interface ProjectUninstallPlan {
   readonly directory: string;
   readonly userClient: SetupClient;
-  /** Files are removed in native low-to-high precedence order. */
   readonly pending: Map<string, ProjectRemovalFile>;
 }
 
@@ -1143,21 +1055,41 @@ const resolveProjectUninstallClients = async (
 ): Promise<readonly UninstallClient[]> => {
   const selected: UninstallClient[] = [];
   for (const userClient of supported) {
-    if (userClient.name !== "pi" && userClient.name !== "opencode") continue;
+    const reportIssue = (path: string, detail: string) => {
+      const documentFormat = projectDocumentFormat(userClient);
+      const client = {
+        ...userClient,
+        configPath: path,
+        ...(documentFormat === undefined ? {} : { documentFormat }),
+      };
+      selected.push(client);
+      targets.set(client, {
+        kind: "issue",
+        item: item(client.name, "failed", detail),
+      });
+    };
+    const paths = clientProjectConfigurationPaths(
+      userClient,
+      directory,
+      platform,
+      "uninstall",
+    );
+    if (!paths.ok) {
+      reportIssue(paths.error.path, paths.error.detail);
+      continue;
+    }
     const localPaths = new Set(
-      clientProjectConfigurationPaths(userClient, directory, platform).filter(
-        (path) => withinLexicalDirectory(path, directory, platform),
+      paths.value.filter((path) =>
+        withinLexicalDirectory(path, directory, platform),
       ),
     );
-    // An unresolved candidate must reach the configuration owner; only a
-    // definitively absent file supplies no write target.
     const exists = await Promise.all(
       [...localPaths].map(async (path) => {
         try {
           await lstat(path);
           return true;
         } catch (cause: unknown) {
-          return !isAbsentClientConfigPath(cause);
+          return !isMissingPathError(cause);
         }
       }),
     );
@@ -1168,14 +1100,6 @@ const resolveProjectUninstallClients = async (
       platform,
       { projectDirectory: directory, mode: "ownership" },
     );
-    const reportIssue = (path: string, detail: string) => {
-      const client = { ...userClient, configPath: path };
-      selected.push(client);
-      targets.set(client, {
-        kind: "issue",
-        item: item(client.name, "failed", detail),
-      });
-    };
     if (!observed.ok) {
       reportIssue(observed.error.path, observed.error.detail);
       continue;
@@ -1205,7 +1129,12 @@ const resolveProjectUninstallClients = async (
     for (const source of configuration.projectSources ?? []) {
       const path = source.sourcePath;
       if (!localPaths.has(path) || !registrationPresent(source)) continue;
-      const client = { ...userClient, configPath: path };
+      const documentFormat = projectDocumentFormat(userClient);
+      const client = {
+        ...userClient,
+        configPath: path,
+        ...(documentFormat === undefined ? {} : { documentFormat }),
+      };
       selected.push(client);
       const prepared = await prepareProjectRemoval(
         plan,
@@ -1317,7 +1246,7 @@ const verifyProjectWriteTarget = async (
           `The selected project configuration aliases the user configuration at ${path}. No change was made.`,
         );
     } catch (cause: unknown) {
-      if (!isMissing(cause))
+      if (!isEnoentError(cause))
         return failed(
           `Could not verify the user configuration at ${path}. No change was made.`,
         );
@@ -1364,9 +1293,6 @@ const verifyProjectFallback = async (
     document === undefined
       ? undefined
       : effectiveClientServer(document, PRODUCT_IDENTITY.mcpServerKey);
-  // A retained row may use another transport or have unknown launcher
-  // identity. Its verified equality, independent of readiness, proves this
-  // edit cannot change it. A surviving owned row still blocks removal.
   if (
     remaining !== undefined &&
     preservesOriginalRegistration === true &&
@@ -1388,7 +1314,6 @@ const verifyProjectFallback = async (
   );
 };
 
-/** Match the planned bytes and path identities before applying its next edit. */
 const verifyProjectRemoval = async (
   project: ProjectUninstallPlan,
   client: UninstallClient,
@@ -1428,7 +1353,6 @@ const verifyProjectRemoval = async (
   return verifyProjectFallback(project, resources, platform);
 };
 
-/** Preserve the bytes uninstall is about to edit and return the backup holding them. */
 const backupClientConfiguration = async (
   client: SetupClient,
   transactionPath: string,
@@ -1450,8 +1374,7 @@ const backupClientConfiguration = async (
             original,
             options,
           )
-        : // A private profile's backup stays owner-only (0600).
-          await preservePrivateRecoveryBackup(
+        : await preservePrivateRecoveryBackup(
             `${client.configPath}.rea.backup`,
             transactionPath,
             original,
@@ -1463,7 +1386,6 @@ const backupClientConfiguration = async (
         `${preserved.error.detail}. Move that file aside, then rerun uninstall.`,
       );
   } catch (cause: unknown) {
-    // The resource scope retains a backup handle whose close failed.
     if (!(cause instanceof RegularFileCleanupFailure)) throw cause;
   }
   return failed("Check file permissions, then rerun uninstall.");
@@ -1542,7 +1464,6 @@ const removeClient = async (
     client.format,
     original,
     editedPaths,
-    // clientRegistrationRemoval admitted only names whose repeats REA owns.
     { removeShadowedMembersAt: editedPaths },
   );
   if (!serialized.ok) {
@@ -1591,7 +1512,15 @@ const removeClient = async (
     try {
       const text = await fileSystem.readText(publication.path);
       await publication.assertCurrent(text);
-      const parsed = parseClientConfiguration(text, client.format);
+      // Readback uses the removal policy: a Muse document that keeps both tables
+      // after the owned row is gone must not be refused here, or a completed
+      // removal would be rolled back. The document format follows the one the
+      // registration selected.
+      const parsed = parseClientConfiguration(
+        text,
+        client.documentFormat ?? client.format,
+        "preserve",
+      );
       if (parsed.ok) {
         const readback = parsed.value;
         if (
@@ -1632,7 +1561,6 @@ const removeClient = async (
   } catch (cause: unknown) {
     if (isClientConfigurationCleanupFailure(cause))
       await retryClientConfigurationCleanup(cause, resources);
-    // Finalizing the staging owner can fail after verification or rollback settled.
     const detail =
       completed === undefined
         ? "Configuration verification or resource cleanup failed."

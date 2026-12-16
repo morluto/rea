@@ -1,3 +1,4 @@
+import { collectEntries as list } from "../../tests/fixtures/artifactEntries.js";
 import { buffer, text } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
@@ -9,26 +10,12 @@ import {
   type WxapkgMember,
 } from "../../tests/fixtures/wxapkg.js";
 
-import {
-  ArtifactReaderFailure,
-  type ArtifactEntry,
-  type ArtifactTraversalOptions,
-} from "../resources/ArtifactReader.js";
+import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { hasWxapkgHeader } from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 
 const writePackage = (bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-wxapkg-", "package.wxapkg", bytes);
-
-const list = async (
-  reader: WxapkgArtifactReader,
-  options?: ArtifactTraversalOptions,
-): Promise<ArtifactEntry[]> => {
-  const entries: ArtifactEntry[] = [];
-  for await (const entry of reader.entries(undefined, options))
-    entries.push(entry);
-  return entries;
-};
 
 const withReader = async <T>(
   bytes: Buffer,
@@ -85,7 +72,6 @@ describe("WxapkgArtifactReader", () => {
           source_path: "pages/index/index.js",
         },
       });
-      // Member offsets are absolute carrier positions after the table.
       expect(entry.byteOffset).toBeGreaterThanOrEqual(18);
       expect(reader.formatMetadata()).toMatchObject({
         kind: "wxapkg",
@@ -183,6 +169,103 @@ describe("WxapkgArtifactReader", () => {
   });
 });
 
+describe("WxapkgArtifactReader coverage", () => {
+  const coverageOf = (bytes: Buffer) =>
+    withReader(bytes, async (reader) => {
+      let observed: { status: string; limitations: readonly string[] } = {
+        status: "none",
+        limitations: [],
+      };
+      await list(reader, {
+        onCoverage: ({ status, limitations }) => {
+          observed = { status, limitations: [...limitations] };
+        },
+      });
+      return observed;
+    });
+  const unaccounted = (bytes: number, ranges: number, first: number) =>
+    `${String(bytes)} byte(s) in ${String(ranges)} range(s), the first at offset ${String(first)}, lie outside the member table and every member and were not exposed as entries.`;
+
+  it("is complete when members tile the data region, including aliases", async () => {
+    for (const bytes of [
+      buildWxapkg(members),
+      buildWxapkg(
+        [
+          { path: "a.js", data: "AAAA" },
+          { path: "b.js", data: "AA" },
+        ],
+        { aliasOffsets: true },
+      ),
+    ])
+      expect(await coverageOf(bytes)).toEqual({
+        status: "complete",
+        limitations: [],
+      });
+  });
+
+  it("stays unknown when bytes follow the last member", async () => {
+    const plain = buildWxapkg(members);
+    expect(
+      await coverageOf(Buffer.concat([plain, Buffer.from("appended")])),
+    ).toEqual({
+      status: "unknown",
+      limitations: [unaccounted(8, 1, plain.length)],
+    });
+  });
+
+  it("finds a gap between members listed out of byte order", async () => {
+    const row = (name: string, offset: number, size: number): Buffer => {
+      const bytes = Buffer.alloc(12 + name.length);
+      bytes.writeUInt32BE(name.length, 0);
+      bytes.write(name, 4, "utf8");
+      bytes.writeUInt32BE(offset, 4 + name.length);
+      bytes.writeUInt32BE(size, 8 + name.length);
+      return bytes;
+    };
+    const header = Buffer.alloc(18);
+    header[0] = 0xbe;
+    header.writeUInt32BE(26, 5);
+    header.writeUInt32BE(9, 9);
+    header[13] = 0xed;
+    header.writeUInt32BE(2, 14);
+    const bytes = Buffer.concat([
+      header,
+      row("b", 51, 2),
+      row("a", 44, 4),
+      Buffer.from("AAAA---BB"),
+    ]);
+    await withReader(bytes, async (reader) => {
+      const entries = await list(reader);
+      expect(entries.map(({ path, byteOffset }) => [path, byteOffset])).toEqual(
+        [
+          ["b", 51],
+          ["a", 44],
+        ],
+      );
+    });
+    expect(await coverageOf(bytes)).toEqual({
+      status: "unknown",
+      limitations: [unaccounted(3, 1, 48)],
+    });
+  });
+
+  it("counts unused index bytes and trailing bytes as separate ranges", async () => {
+    const padded = buildWxapkg([{ path: "a", data: "Z" }], {
+      tablePadding: 8,
+    });
+    expect(await coverageOf(padded)).toEqual({
+      status: "unknown",
+      limitations: [unaccounted(8, 1, 31)],
+    });
+    expect(
+      await coverageOf(Buffer.concat([padded, Buffer.alloc(4, 0xee)])),
+    ).toEqual({
+      status: "unknown",
+      limitations: [unaccounted(12, 2, 31)],
+    });
+  });
+});
+
 describe("WxapkgArtifactReader malformed inputs", () => {
   it.each([
     ["wrong first mark", { firstMark: 0x00 }],
@@ -194,7 +277,6 @@ describe("WxapkgArtifactReader malformed inputs", () => {
   ])("rejects %s as a typed failure", async (name, options) => {
     await withReader(buildWxapkg(members, options), async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({
-        // Rows past the declared table end before their structure.
         reason:
           name === "file count above the row count" ? "truncated" : "malformed",
       });
@@ -224,7 +306,6 @@ describe("WxapkgArtifactReader malformed inputs", () => {
   });
 
   it("rejects a member offset into the index region", async () => {
-    // Offset 18 is inside the declared table, not the data region.
     await withReader(
       buildWxapkg([{ path: "evil.bin", data: "x", offset: 18, size: 1 }]),
       async (reader) => {
@@ -241,7 +322,6 @@ describe("WxapkgArtifactReader data region", () => {
     const bytes = buildWxapkg([{ path: "a", data: "Z" }], {
       tablePadding: 8,
     });
-    // The row ends at byte 31; the next eight bytes are still the index.
     bytes.writeUInt32BE(31, 23);
     bytes.writeUInt32BE(1, 27);
     await withReader(bytes, async (reader) => {
@@ -274,8 +354,6 @@ describe("WxapkgArtifactReader data region", () => {
   });
 
   it("rejects member extents that require different index-length conventions", async () => {
-    // The rows end at 44. Counting the member count in the index length places
-    // data at [44, 48). Counting only rows places it at [48, 52).
     const bytes = buildWxapkg(
       [
         { path: "a", data: "AAAA", offset: 44 },
@@ -403,7 +481,6 @@ describe("WxapkgArtifactReader index length", () => {
 
 describe("WxapkgArtifactReader damaged packages", () => {
   it("keeps a damaged package's format identity as a typed failure", async () => {
-    // Marks hold but the declared count cannot fit the declared table.
     const bytes = buildWxapkg(members, {
       declaredFileCount: 2,
       declaredIndexLength: 12,
@@ -423,18 +500,27 @@ describe("WxapkgArtifactReader damaged packages", () => {
 
   it("rejects a non-UTF-8 member name as a typed format failure", async () => {
     const bytes = buildWxapkg(members);
-    bytes[26] = 0xff; // first byte of the first member name
+    bytes[26] = 0xff;
     await withReader(bytes, async (reader) => {
       await expect(list(reader)).rejects.toMatchObject({ reason: "malformed" });
     });
   });
 
-  it("rejects a forged foreign entry with an integrity failure", async () => {
+  it("rejects foreign keys and changed entry offsets", async () => {
     await withReader(buildWxapkg(members), async (reader) => {
       const [entry] = await list(reader);
       await expect(
         reader.open({ ...entry!, adapterKey: "wxapkg-entry:9" }),
-      ).rejects.toMatchObject({ reason: "integrity" });
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "foreign-entry",
+      });
+      await expect(
+        reader.open({ ...entry!, byteOffset: 0 }),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "entry-metadata",
+      });
     });
   });
 });
@@ -480,8 +566,7 @@ describe("WxapkgArtifactReader lifecycle", () => {
     const reader = new WxapkgArtifactReader(
       await writePackage(buildWxapkg(members)),
     );
-    const entries: ArtifactEntry[] = [];
-    for await (const entry of reader.entries()) entries.push(entry);
+    const entries = await list(reader);
     const stream = await reader.open(entries[0]!);
     const consumed = text(stream).catch((error: unknown) => error);
     await reader.close();
@@ -490,4 +575,16 @@ describe("WxapkgArtifactReader lifecycle", () => {
       reason: "unavailable",
     });
   });
+});
+
+it("names truncation when member data runs past the file", async () => {
+  const whole = buildWxapkg(members);
+  const cut = whole.subarray(0, whole.length - 8);
+  const failure = await withReader(cut, async (reader) => list(reader)).catch(
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+  expect((failure as ArtifactReaderFailure).message).toContain(
+    "wxapkg is truncated:",
+  );
 });

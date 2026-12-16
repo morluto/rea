@@ -1,0 +1,86 @@
+import { compareUtf16Strings as compareNames } from "../domain/canonicalOrdering.js";
+import { z } from "zod";
+
+export const MAX_GHIDRA_ANALYZER_OPTIONS = 32;
+export const MAX_GHIDRA_ANALYZER_OPTION_NAME_LENGTH = 120;
+export const MAX_GHIDRA_ANALYZER_OPTION_STRING_LENGTH = 1024;
+
+const ghidraOptionNameSchema = z
+  .string()
+  .min(1)
+  .max(MAX_GHIDRA_ANALYZER_OPTION_NAME_LENGTH)
+  .refine(
+    (name) => name.trim() === name && !/\p{Cc}/u.test(name),
+    "must be an exact Ghidra name without leading or trailing whitespace or control characters",
+  );
+
+export const ghidraAnalyzerOptionValueSchema = z.union([
+  z.boolean(),
+  z
+    .number()
+    .refine(
+      (value) => !Number.isInteger(value) || Number.isSafeInteger(value),
+      "must write an integer beyond ±(2^53 - 1) as a decimal string",
+    ),
+  z
+    .string()
+    .max(MAX_GHIDRA_ANALYZER_OPTION_STRING_LENGTH)
+    .refine((value) => !value.includes("\0"), "must not contain NUL"),
+]);
+export type GhidraAnalyzerOptionValue = z.infer<
+  typeof ghidraAnalyzerOptionValueSchema
+>;
+
+export interface GhidraAnalyzerOption {
+  readonly analyzer: string;
+  readonly option: string;
+  readonly value: GhidraAnalyzerOptionValue;
+}
+
+const ghidraAnalyzerOptionsObjectSchema = z.record(
+  ghidraOptionNameSchema,
+  z.record(ghidraOptionNameSchema, ghidraAnalyzerOptionValueSchema),
+);
+
+/**
+ * Parse `REA_GHIDRA_ANALYZER_OPTIONS`, a JSON object keyed by exact Ghidra
+ * analyzer name and then exact option name, for example
+ * `{"Non-Returning Functions - Discovered":{"Repair Flow Damage":false}}`.
+ * An object without options selects no override.
+ * Sort analyzer and option names to keep profile identity stable.
+ */
+export const ghidraAnalyzerOptionsSchema = z
+  .string()
+  .transform((value, context): unknown => {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      context.addIssue({
+        code: "custom",
+        message:
+          'must be a JSON object such as {"Analyzer Name":{"Option Name":false}}',
+      });
+      return z.NEVER;
+    }
+  })
+  .pipe(ghidraAnalyzerOptionsObjectSchema)
+  .transform((analyzers): readonly GhidraAnalyzerOption[] =>
+    Object.entries(analyzers)
+      .flatMap(([analyzer, options]) =>
+        Object.entries(options).map(([option, value]) => ({
+          analyzer,
+          option,
+          value,
+        })),
+      )
+      .sort(
+        (left, right) =>
+          compareNames(left.analyzer, right.analyzer) ||
+          compareNames(left.option, right.option),
+      ),
+  )
+  .refine(
+    (options) => options.length <= MAX_GHIDRA_ANALYZER_OPTIONS,
+    `must set at most ${MAX_GHIDRA_ANALYZER_OPTIONS} analyzer options`,
+  )
+  .transform((options) => (options.length === 0 ? undefined : options));

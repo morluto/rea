@@ -1,4 +1,5 @@
 import { createTestArtifactResourceScope } from "../../tests/fixtures/artifactResourceScope.js";
+import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
@@ -65,8 +66,6 @@ it.each([
         expiresAtMs: performance.now() + 1234,
       },
       launcher: async (options) => {
-        // Real launcher is paused at its first ownership-preparation await;
-        // it must reject before acquiring a child after this cancellation.
         const admission = wrapped
           ? undefined
           : spawnOwnedProviderProcess(options);
@@ -229,7 +228,12 @@ test("names the host and tool requirement of an unconfigured engine", async () =
   expect(projectAnalysisError(refusal)).toMatchObject({
     code: "capability_unavailable",
     message: refusal.reason,
-    remediation: { action: refusal.reason },
+    remediation: {
+      action: toolSetupRemediation(
+        "binwalk",
+        "Set REA_BINWALK_COMMAND to the absolute path of Binwalk 3.1.x (verified with 3.1.0).",
+      ),
+    },
   });
   expect(refusal.reason).toContain("REA_BINWALK_COMMAND");
 });
@@ -307,7 +311,6 @@ it("rejects a directory configured as the resource limiter executable", async ()
   });
 });
 
-// A launched producer that writes its output, then stops on a limit signal.
 const signalledLauncher = (
   signal: NodeJS.Signals,
   output: { stdout: string; stderr: string },
@@ -334,7 +337,6 @@ const signalledLauncher = (
   stdout.once("end", close);
   stderr.once("end", close);
   return async () => {
-    // Queue output after runFirmwareCommand attaches the supervisor.
     setImmediate(() => {
       stdout.end(output.stdout);
       stderr.end(output.stderr);
@@ -674,8 +676,28 @@ const signalTestGroupKill = (groupId: number): void => {
   }
 };
 
-// The injected launcher runs real owned Node processes on every POSIX host;
-// Linux firmware binaries and prlimit are deliberately outside this lifecycle seam.
+test("refuses an unsupported host before reading the engine configuration", async () => {
+  const refusal: unknown = await resolveFirmwareCommand(
+    { REA_BINWALK_COMMAND: "/opt/binwalk" },
+    "binwalk",
+    "inspect_firmware_regions",
+    new FirmwareFileAccess(),
+    "darwin",
+  ).catch((cause: unknown) => cause);
+
+  if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+    throw new Error("Expected a capability refusal");
+  expect(projectAnalysisError(refusal)).toMatchObject({
+    code: "capability_unavailable",
+    message:
+      "This firmware integration runs only on Linux; this host is darwin.",
+    remediation: {
+      action:
+        "Run inspect_firmware_regions on a Linux host with REA_BINWALK_COMMAND set; no setting enables it on this host.",
+    },
+  });
+});
+
 test.skipIf(process.platform === "win32").each([
   {
     overflow: false,
@@ -817,8 +839,6 @@ test.skipIf(process.platform === "win32").each([
           });
           owned.process.once("exit", () => {
             exited = true;
-            // Release descendant diagnostics only after the supervisor has also
-            // observed the root's exit, leaving inherited pipes open until cleanup.
             queueMicrotask(() => {
               void writeFile(tailRelease, "release");
             });

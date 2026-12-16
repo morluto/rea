@@ -10,7 +10,6 @@ import {
   secretsIn,
 } from "./buildSecrets.js";
 
-// Made-up test values, never a real credential.
 const VALUE = "e-Plum7 Kite/Throw+away?42";
 const ACCENTED = "e-Clé-Ünïcode-Fake-9";
 const SECRETS = [
@@ -93,7 +92,6 @@ describe("build secrets", () => {
       expect(found(text)).toContain("licence");
       expect(found(gzipSync(Buffer.from(text)))).toContain("licence");
     }
-    // A UTF-8 signature must not hide the JSON strings from the scan.
     const signed = Buffer.from(`﻿{"password":"${encoded}"}`);
     expect(found(signed)).toContain("licence");
     expect(found(gzipSync(signed))).toContain("licence");
