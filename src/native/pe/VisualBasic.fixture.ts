@@ -1,12 +1,5 @@
-/**
- * Hand-authored VB5/VB6 PE32 images, independent of the production decoder.
- * One read-write-execute section holds the imports, the entry stub and every
- * VB structure; tests corrupt bytes through the returned file offsets.
- */
-
 export interface VbFixtureControl {
   readonly name: string;
-  /** Data1 of the type GUID; the rest is the intrinsic-control suffix. */
   readonly guid?: number | null;
   readonly id: number;
   readonly eventSlots?: number;
@@ -15,11 +8,8 @@ export interface VbFixtureControl {
 export interface VbFixtureObject {
   readonly name: string;
   readonly flags: number;
-  /** Public method names; null leaves a slot without a name pointer. */
   readonly methodNames?: readonly (string | null)[];
-  /** Method table entries: P-code methods in a P-code build. */
   readonly methods?: number;
-  /** Reach P-code descriptors through a `mov edx, imm32` stub. */
   readonly stubs?: boolean;
   readonly controls?: readonly VbFixtureControl[];
   readonly events?: number;
@@ -28,20 +18,16 @@ export interface VbFixtureObject {
 export interface VbFixtureOptions {
   readonly pcode?: boolean;
   readonly runtimeDll?: string;
-  /** Import the runtime entry by name (the default) or by this ordinal. */
   readonly runtimeFunction?: string | number;
   readonly objects?: readonly VbFixtureObject[];
   readonly forms?: number;
   readonly projectName?: string;
   readonly machine?: number;
-  /** Where the import descriptor's FirstThunk and the entry thunk's `jmp [IAT]` point instead of the real slot. */
   readonly iatSlotRva?: number;
-  /** A second import descriptor that shares the runtime's FirstThunk and claims its slot. */
   readonly sharedSlotImport?: {
     readonly dll: string;
     readonly function: string;
   };
-  /** The optional header's ImageBase; every VA the fixture writes is based on it. */
   readonly imageBase?: number;
 }
 
@@ -75,7 +61,6 @@ export const DEFAULT_VB_FIXTURE_OBJECTS: readonly VbFixtureObject[] = [
   },
 ];
 
-/** File offset of a fixture RVA. */
 export const vbFixtureOffset = (rva: number): number =>
   rva - SECTION_RVA + HEADER_BYTES;
 
@@ -112,7 +97,6 @@ export const visualBasicFixture = (options: VbFixtureOptions = {}) => {
     return rva;
   };
 
-  // Imports: one descriptor, its lookup and address tables, and the name.
   const shared = options.sharedSlotImport;
   const descriptors = allocate(shared === undefined ? 40 : 60);
   const lookup = allocate(8);

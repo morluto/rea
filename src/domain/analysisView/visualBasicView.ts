@@ -22,7 +22,6 @@ import {
 } from "./analysisViewShape.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
-/** Serialized bytes the object list may use, half the default 32 KiB agent budget. */
 const OBJECT_LIST_BYTES = 16 * 1024;
 
 const count = z.int().nonnegative();
@@ -30,11 +29,6 @@ const nameSchema = z
   .strictObject({ text: z.string().nullable(), hex: z.string().nullable() })
   .nullable();
 
-/**
- * Verdict, runtime, compilation, coverage and per-object counts; structure
- * places, names, controls and P-code ranges stay in the parent, which
- * inspect_analysis_view evidence-json pages.
- */
 export const visualBasicSummarySchema = visualBasicFieldsSchema
   .pick({
     artifact: true,
@@ -97,7 +91,6 @@ const objectRow = (object: VisualBasicObject) => ({
   event_count: object.event_count,
 });
 
-/** Summarize retained VB5/VB6 facts without reopening the image. */
 export const projectVisualBasicView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

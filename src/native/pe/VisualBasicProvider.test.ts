@@ -209,12 +209,10 @@ describe("native VB6 executables", () => {
     const value = await report(visualBasicFixture(options).bytes);
     expect(value.runtime).toBe(null);
     expect(value.verdict.unknown_reason).toBe("runtime_call_unresolved");
-    // The validated header is still decoded.
     expect(value.objects).toHaveLength(3);
   });
 
   it("leaves a runtime call through an unmapped import slot unresolved", async () => {
-    // FirstThunk and the jmp [IAT] operand agree on a slot past the image.
     const slot = 0x00f00000;
     const value = await report(visualBasicFixture({ iatSlotRva: slot }).bytes);
     expect(value.runtime).toBe(null);
@@ -231,8 +229,6 @@ describe("native VB6 executables", () => {
   });
 
   it("keeps an import failure the shared reader returns when the call stays unresolved", async () => {
-    // The runtime DLL's name points past the image, so the shared import
-    // reader returns the descriptor without a name instead of throwing.
     const fixture = visualBasicFixture();
     fixture.bytes.writeUInt32LE(
       0x00f00000,
@@ -275,8 +271,6 @@ describe("native VB6 executables", () => {
   );
 
   it("leaves the call unresolved when an import that shares its slot cannot be read", async () => {
-    // The second descriptor's lookup table points past the image, so the
-    // shared import reader returns it without its competing function.
     const fixture = visualBasicFixture({
       sharedSlotImport: { dll: "KERNEL32.DLL", function: "ExitProcess" },
     });
@@ -343,7 +337,6 @@ describe("P-code executables", () => {
         },
       ]);
     }
-    // The class reaches its descriptor through a mov edx stub.
     expect(cls!.methods).toMatchObject([
       {
         code: "p-code",
@@ -385,7 +378,6 @@ describe("P-code executables", () => {
     const classStub = fixture.bytes.readUInt32LE(
       vbFixtureOffset(fixture.objects[2]!.methodTable!),
     );
-    // The class uses `mov edx, imm32` stubs; point the stub past the image.
     fixture.bytes.writeUInt32LE(
       0x7fff1000,
       vbFixtureOffset(classStub - VB_FIXTURE_IMAGE_BASE) + 1,
@@ -429,8 +421,6 @@ describe("P-code executables", () => {
     expect(value.coverage.status).toBe("partial");
   });
   it("anchors a P-code range that would start below address zero at its descriptor", async () => {
-    // A damaged image with ImageBase zero: the stream's declared length
-    // reaches past VA zero, which no address can name.
     const fixture = visualBasicFixture({ pcode: true, imageBase: 0 });
     const procedure = fixture.objects[1]!.procedures[0]!;
     fixture.bytes.writeUInt16LE(0xffff, vbFixtureOffset(procedure) + 8);
@@ -589,7 +579,6 @@ describe("structures that do not validate", () => {
     fixture.bytes.writeUInt32LE(0, vbFixtureOffset(form!.optional!) + 0x24);
     fixture.bytes.writeUInt32LE(0, vbFixtureOffset(fixture.header) + 0x4c);
     fixture.bytes.writeUInt32LE(0, vbFixtureOffset(module!.info) + 0x24);
-    // A standard module's null names table is what VB6 emits, not a gap.
     fixture.bytes.writeUInt32LE(5, vbFixtureOffset(module!.descriptor) + 0x1c);
     fixture.bytes.writeUInt32LE(0, vbFixtureOffset(module!.descriptor) + 0x20);
     fixture.bytes.writeUInt32LE(
@@ -667,7 +656,6 @@ describe("structures that do not validate", () => {
     const table = fixture.bytes.readUInt32LE(
       vbFixtureOffset(descriptor) + 0x20,
     );
-    // Point the last slot outside the image.
     fixture.bytes.writeUInt32LE(
       0x7fff0000,
       vbFixtureOffset(table - VB_FIXTURE_IMAGE_BASE + 8),

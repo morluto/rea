@@ -8,8 +8,6 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { visualBasicFixture } from "./VisualBasic.fixture.js";
 import { VisualBasicProvider } from "./VisualBasicProvider.js";
 
-// An import table past the shared reader's fixed ceilings needs hundreds of
-// thousands of thunks; the parser's own limit failure stands in for it.
 const parse = vi.hoisted(() => vi.fn());
 vi.mock("./PeImportParser.js", () => ({ parsePeImportsFromHandle: parse }));
 

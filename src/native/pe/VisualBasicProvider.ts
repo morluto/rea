@@ -105,7 +105,6 @@ type Place = { readonly rva: number; readonly offset: number };
 type Read = Place & { readonly bytes: Buffer };
 type Miss = Pick<VisualBasicIssue, "reason" | "message">;
 
-/** Portable VB5/VB6 header and object-table reader that never runs the image. */
 export class VisualBasicProvider {
   readonly identity = VISUAL_BASIC_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -156,7 +155,6 @@ export class VisualBasicProvider {
                   input,
                   options?.signal,
                 );
-                // The service checks the report once at its boundary.
                 return report;
               } catch (cause) {
                 if (
@@ -176,7 +174,6 @@ export class VisualBasicProvider {
   }
 }
 
-/** Address translation and bounded reads over one admitted PE32 image. */
 class VbImage {
   constructor(
     readonly source: PrefixedByteSource,
@@ -184,7 +181,6 @@ class VbImage {
     readonly index: FileMappingIndex,
   ) {}
 
-  /** RVA and file offset of `size` file-backed bytes at `va`, or why not. */
   place(va: number, size: number): Place | Miss {
     const rva = va - this.base;
     if (va < this.base || rva + size > VA_SPACE)
@@ -220,7 +216,6 @@ class VbImage {
     };
   }
 
-  /** The bytes of a NUL-terminated name within the fixed name allowance. */
   async cstring(va: number): Promise<Read | Miss> {
     const place = this.place(va, 1);
     if (!("rva" in place)) return place;
@@ -275,7 +270,6 @@ const isMiss = (value: unknown): value is Miss =>
 
 const wrap32 = (value: number) => ((value % VA_SPACE) + VA_SPACE) % VA_SPACE;
 
-/** Decoding state: issues, per-call allowances and what they stopped. */
 class Decode {
   readonly issues: VisualBasicIssue[] = [];
   stop: VisualBasicReport["coverage"]["stop_reason"] = null;
@@ -292,7 +286,6 @@ class Decode {
     this.issues.push({ structure, index, va: hex(va), ...miss });
   }
 
-  /** Spend one unit of `allowance`; false (and the stop reason) once it is exhausted. */
   admit(allowance: "controls" | "methods"): boolean {
     this.signal?.throwIfAborted();
     const maximum =
@@ -344,16 +337,13 @@ const inspectImage = async (
     Number(image.image_base),
     createFileMappingIndex(imageFileMappings(image), image.zero_fills),
   );
-  // AddressOfEntryPoint sits at the same optional-header offset in PE32 and PE32+.
   const entryRva = new BinaryReader(
     await source.readRange(image.pe_optional_header_file_offset + 16, 4),
     true,
     "pe",
   ).u32(0);
-  // An image without an entry point (a DLL without DllMain) stores 0.
   if (entryRva === 0) return finish(empty, state);
   const stubRead = await vb.read(vb.base + entryRva, VB_ENTRY_STUB_BYTES);
-  // Entry bytes that could not be read were not checked for the stub.
   if (isMiss(stubRead)) {
     state.issue("entry", null, vb.base + entryRva, stubRead);
     return finish(empty, state);
@@ -372,7 +362,6 @@ const inspectImage = async (
       entryRva + VB_ENTRY_STUB_BYTES + stub.callDisplacement,
     ),
   };
-  // An unmapped header is the verdict's header_unmapped; an ambiguous one keeps its reason here.
   if (isMiss(headerRead) && headerRead.reason === "ambiguous_mapping")
     state.issue("vb_header", null, stub.headerVa, headerRead);
   const runtime = await resolveRuntime(source, artifact, vb, entry, state);
@@ -481,10 +470,6 @@ const inspectImage = async (
   return finish({ ...decoded, project, object_table, objects }, state);
 };
 
-/**
- * The runtime import the entry stub's call reaches through a
- * `jmp [IAT]` thunk, read from the shared import parser's table.
- */
 const resolveRuntime = async (
   source: PrefixedByteSource,
   artifact: VisualBasicReport["artifact"],
@@ -501,8 +486,6 @@ const resolveRuntime = async (
   const slot = readImportJump(thunk.bytes);
   if (slot === undefined || slot < vb.base) return null;
   const iatRva = slot - vb.base;
-  // The import table names the slot through FirstThunk; that is not proof the
-  // slot exists in the image, so an unmapped one leaves the call unresolved.
   const slotPlace = vb.place(slot, 4);
   if (isMiss(slotPlace)) {
     state.issue("imports", null, slot, slotPlace);
@@ -510,8 +493,6 @@ const resolveRuntime = async (
   }
   let imports;
   try {
-    // The shared parser's ceilings, not its per-call defaults: this call's
-    // reads are already bounded by max_file_bytes.
     imports = await parsePeImportsFromHandle(
       source,
       artifact,
@@ -524,7 +505,6 @@ const resolveRuntime = async (
       state.signal,
     );
   } catch (cause) {
-    // The call stays unresolved, and why is kept with the IAT slot it jumps through.
     if (
       cause instanceof BinaryFormatFailure ||
       cause instanceof BinaryMappingFailure ||
@@ -542,8 +522,6 @@ const resolveRuntime = async (
     }
     throw cause;
   }
-  // Descriptors can share one import address table, so every import that
-  // claims the slot is compared before the call is named.
   const claims = imports.imports.flatMap((dll) => {
     const name = dll.name?.toUpperCase() ?? null;
     const ordinal =
@@ -576,9 +554,6 @@ const resolveRuntime = async (
     });
     return null;
   }
-  // The shared reader returns some failures instead of throwing them, and an
-  // import it could not read may also claim this slot. So a partly read table
-  // neither confirms the runtime nor rules it out.
   if (imports.issues.length > 0 || imports.coverage.status !== "complete") {
     state.issue("imports", null, slot, {
       reason: "imports_unreadable",
@@ -600,10 +575,6 @@ const resolveRuntime = async (
       };
 };
 
-/**
- * A fixed structure whose `declared` bytes must be file-backed; only `read`
- * of them are returned. A pointer that does not validate is an issue.
- */
 const readStructure = async (
   vb: VbImage,
   state: Decode,
@@ -624,7 +595,6 @@ const readStructure = async (
   };
 };
 
-/** A name behind a pointer; a null pointer is no name, an invalid one an issue. */
 const readName = async (
   vb: VbImage,
   state: Decode,
@@ -720,11 +690,6 @@ const readObject = async (
   };
 };
 
-/**
- * Method names by slot. Compilers leave other data in some slots, so a slot
- * names a method only when its pointer reaches a NUL-terminated VB
- * identifier; other nonzero slots are counted as unresolved.
- */
 const readMethodNames = async (
   vb: VbImage,
   state: Decode,
@@ -738,8 +703,6 @@ const readMethodNames = async (
   let unresolved = 0;
   if (descriptor.methodCount === 0) return { names, unresolved };
   if (isNullVbPointer(descriptor.methodNames)) {
-    // Standard modules expose no interface, and VB6 emits no names table for
-    // them (69 of 73 modules in the real executables checked).
     if (!hasOptionalObjectInfo(descriptor.typeFlags))
       return { names, unresolved };
     state.issue(
@@ -771,11 +734,6 @@ const readMethodNames = async (
   return { names, unresolved };
 };
 
-/**
- * Method table entries of a P-code build. An entry is P-code when it (or the
- * `mov edx` stub it points at) reaches a ProcDscInfo whose first field is
- * this object's ObjectInfo; the P-code stream ends at that descriptor.
- */
 const readPcodeMethods = async (
   vb: VbImage,
   state: Decode,
@@ -783,7 +741,6 @@ const readPcodeMethods = async (
   infoVa: number,
   info: ReturnType<typeof decodeObjectInfo>,
 ): Promise<VisualBasicMethod[]> => {
-  // A table that aliases the constant pool holds no methods.
   if (info.methodCount === 0 || info.methods === info.constants) return [];
   if (isNullVbPointer(info.methods)) {
     state.issue(
@@ -834,7 +791,6 @@ const readPcodeMethod = async (
     state.issue("object_info.methods.entry", index, entry, entryPlace);
     return classified("unknown");
   }
-  // The entry's first byte is file-backed, so its prefix is at least one byte.
   const probe = vb.index.prefix(BigInt(entry), VB_PCODE_STUB_PROBE_BYTES)!;
   const stubTarget = readPcodeStubDescriptor(
     await vb.source.readRange(probe.offset, probe.size),
@@ -847,9 +803,6 @@ const readPcodeMethod = async (
   }
   const descriptor = decodeProcDscInfo(descriptorRead.bytes);
   if (descriptor.objectInfo !== infoVa) return classified("not-p-code");
-  // The stream ends at the descriptor. In a damaged image whose ImageBase is
-  // zero it can claim to start below address zero, which no VA can name, so
-  // the issue is anchored at the descriptor it was read from.
   const pcodeVa = descriptorVa - descriptor.pcodeBytes;
   const pcodePlace: Place | Miss =
     pcodeVa < 0
@@ -933,10 +886,6 @@ const readGuid = async (
   return null;
 };
 
-/**
- * GUI table entries for the header's form count. An entry whose declared
- * size is not 0x50 leaves the stride unknown, so the table stops there.
- */
 const readGuiTable = async (
   vb: VbImage,
   state: Decode,
@@ -1068,8 +1017,6 @@ const visualBasicFailure = (
       },
     }),
   );
-  // A report verified against the file identity survives finalization
-  // failures (close errors, cancellation during close) as partial Evidence.
   if (completed !== undefined) primary.retainPartialObservation(completed);
   return projectStableArtifactFailure(
     cause,

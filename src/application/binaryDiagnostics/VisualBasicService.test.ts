@@ -41,8 +41,6 @@ it("accepts the provider's own report", async () => {
 
 it("accepts a name that starts in the file's last byte and continues in another section", async () => {
   const report = await providerReport();
-  // `frmMain` read by address: its first byte ends the file, the rest is
-  // mapped from a section stored earlier.
   report.objects[0]!.name!.offset = report.artifact.bytes - 1;
   expect(await serve(report)).toMatchObject({ ok: true });
 });

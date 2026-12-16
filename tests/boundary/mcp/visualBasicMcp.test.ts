@@ -13,8 +13,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
 
-// distinct-adapter: MCP checks advertised annotations and source-range Evidence.
-// CLI checks process output and budgeted-output continuation.
+// distinct-adapter: MCP checks annotations and source-range Evidence; CLI checks output and budgeted continuation.
 const completeEvidence = toolContract(
   "inspect_visual_basic",
 ).outputSchema.safeExtend({ normalized_result: visualBasicSchema });

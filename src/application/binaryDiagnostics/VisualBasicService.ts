@@ -26,7 +26,6 @@ import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 
 const OPERATION = "inspect_visual_basic";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class VisualBasicService {
   constructor(readonly provider: VisualBasicPort) {}
 
@@ -70,7 +69,6 @@ export class VisualBasicService {
   }
 }
 
-/** The VBHeader's file range, the structure every other one is reached from. */
 const headerRange = (report: VisualBasicReport) =>
   report.header === null
     ? []
@@ -81,15 +79,12 @@ const headerRange = (report: VisualBasicReport) =>
         }),
       ];
 
-/** Every reported structure, string and range lies inside the artifact. */
 const validReport = (report: VisualBasicReport): boolean => {
   const inside = insideArtifact(report.artifact.bytes);
   const sized = (
     place: { readonly offset: number } | null | undefined,
     bytes: number,
   ) => (place === null || place === undefined ? [] : [{ ...place, bytes }]);
-  // A name is read by address and may continue in another section stored
-  // elsewhere in the file, so only its first byte has this offset.
   const named = (name: VisualBasicAnsiString | null) =>
     name === null ? [] : [{ offset: name.offset, bytes: 1 }];
   const header = report.header;
