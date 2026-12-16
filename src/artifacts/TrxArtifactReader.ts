@@ -31,15 +31,9 @@ type TrxEntry = PositionalArtifactEntry & {
   readonly formatMetadata: TrxEntryMetadata;
 };
 
-/**
- * Inventory and extract Broadcom TRX (`HDR0`) router firmware images offline.
- * The header CRC-32 is checked over bytes 12 to `len`; each partition the
- * header's offsets declare is exposed as its stored bytes.
- */
 export class TrxArtifactReader extends PositionalArtifactReader<TrxMetadata> {
   override readonly format = "trx" as const;
 
-  /** The scan applies the integrity policy to the declared and observed CRC. */
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
     super(path, "TRX", admitted, "TRX firmware image");
   }
@@ -92,7 +86,6 @@ export class TrxArtifactReader extends PositionalArtifactReader<TrxMetadata> {
         observedCrc32 === layout.headerCrc32,
         initial.size,
       ),
-      // TRX stores CRC-32 without its final inversion, as a DFU suffix does.
       containerIntegrity: {
         algorithm: "dfu-crc32",
         declared_crc32: crcHex(layout.headerCrc32),
@@ -102,10 +95,6 @@ export class TrxArtifactReader extends PositionalArtifactReader<TrxMetadata> {
   }
 }
 
-/**
- * Coverage is complete only when the partitions account for every byte from
- * the end of the header to the end of the file.
- */
 const trxCoverage = (
   layout: TrxLayout,
   fileBytes: number,

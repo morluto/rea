@@ -199,7 +199,6 @@ it("fails closed on a CRC mismatch and records it under record-and-continue", as
 });
 
 it("checks the CRC across read chunks and catches a byte changed after the first", async () => {
-  // The reader streams the CRC in 64 KiB reads; these partitions span four.
   const pattern = (length: number, seed: number): Buffer =>
     Buffer.from(
       Array.from({ length }, (_, index) => (index * 31 + seed) & 0xff),
@@ -228,8 +227,6 @@ it("checks the CRC across read chunks and catches a byte changed after the first
     await reader.close();
   }
 
-  // Change one byte in the third read; the stored CRC still describes the
-  // original bytes.
   const changed = Buffer.from(image);
   const at = 12 + 2 * 64 * 1024 + 99;
   changed[at] = changed[at]! ^ 0xff;

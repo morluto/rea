@@ -800,7 +800,6 @@ it("recognizes a Broadcom TRX header only with version 1 or 2", () => {
   expect(recognize(buildTrxImage({ version: 2 }))).toMatchObject(
     recognizedFormat("trx"),
   );
-  // "HDR0" alone is ordinary ASCII; any other version word is left unclaimed.
   expect(recognize(buildTrxImage({ version: 3 }))).not.toMatchObject(
     recognizedFormat("trx"),
   );

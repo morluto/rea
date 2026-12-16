@@ -8,31 +8,10 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 
-/**
- * Broadcom TRX firmware image header (`struct trx_header` in Broadcom's
- * `trxhdr.h` and OpenWrt's `firmware-utils/src/trx.c`, all fields
- * little-endian):
- *
- * | Offset | Field          | Meaning                                         |
- * | ------ | -------------- | ----------------------------------------------- |
- * | 0      | `magic`        | `"HDR0"` (`0x30524448`)                         |
- * | 4      | `len`          | Image length, header included                   |
- * | 8      | `crc32`        | CRC-32 of bytes `[12, len)`, not inverted       |
- * | 12     | `flag_version` | Flags in bits 0-15, version in bits 16-31       |
- * | 16     | `offsets[]`    | Partition offsets from the start of the header  |
- *
- * Version 1 declares three offsets (a 28-byte header). Version 2, as OpenWrt's
- * `trx -2` writes it and Binwalk and Unblob read it, declares four (32
- * bytes). Partition bytes are never decompressed, executed or altered.
- */
 export const TRX_MAGIC = 0x30524448;
-/** `crc32` covers the image from `flag_version` to `len`. */
 export const TRX_CRC_START = 12;
-/** The version 1 header: magic, len, crc32, flag_version and three offsets. */
 export const TRX_V1_HEADER_BYTES = 28;
-/** The version 2 header adds a fourth offset. */
 export const TRX_V2_HEADER_BYTES = 32;
-/** Magic, len, crc32 and flag_version, the bytes that establish the version. */
 const TRX_FIXED_FIELD_BYTES = 16;
 
 export const TRX_INVENTORY_SCOPE =
@@ -41,7 +20,6 @@ export const TRX_INVENTORY_SCOPE =
 export type TrxVersion = 1 | 2;
 
 export interface TrxPartition {
-  /** The header slot that declares this partition, from 0. */
   readonly slot: number;
   readonly offset: number;
   readonly size: number;
@@ -55,11 +33,8 @@ export interface TrxLayout {
   readonly version: TrxVersion;
   readonly headerSize: TrxHeaderSize;
   readonly declaredLength: number;
-  /** The `crc32` field as stored: CRC-32 of `[12, len)` without the final inversion. */
   readonly headerCrc32: number;
-  /** Bits 0-15 of `flag_version`, reported without naming. */
   readonly flags: number;
-  /** Every offset slot the version declares, zeros included. */
   readonly offsets: readonly number[];
   readonly partitions: readonly TrxPartition[];
 }
@@ -82,33 +57,18 @@ const hasMagic = (prefix: Uint8Array): boolean =>
 const versionOf = (prefix: Uint8Array): number =>
   (prefix[14] ?? 0) | ((prefix[15] ?? 0) << 8);
 
-/**
- * Claim a prefix that begins with "HDR0" and declares version 1 or 2. Four
- * ASCII bytes alone are too common to claim, so a prefix whose version word
- * is anything else is left to other recognizers.
- */
 export const hasTrxHeaderPrefix = (prefix: Uint8Array): boolean => {
   if (prefix.length < TRX_FIXED_FIELD_BYTES || !hasMagic(prefix)) return false;
   const version = versionOf(prefix);
   return version === 1 || version === 2;
 };
 
-/** The value TRX stores for a standard (finally inverted) CRC-32. */
 export const trxStoredCrc32 = (standardCrc32: number): number =>
   ~standardCrc32 >>> 0;
 
 const headerSizeOf = (version: TrxVersion): TrxHeaderSize =>
   version === 1 ? TRX_V1_HEADER_BYTES : TRX_V2_HEADER_BYTES;
 
-/**
- * Parse the header and partition layout of a TRX image of `fileSize` bytes.
- * `prefix` must hold the file's first {@link TRX_V2_HEADER_BYTES} bytes, or
- * the whole file when it is shorter.
- *
- * Each nonzero offset starts a partition that ends at the next nonzero
- * offset, and the last ends at `len`. Offsets must therefore rise strictly,
- * start at or after the header and stay inside `len`.
- */
 export const parseTrxLayout = (
   prefix: Uint8Array,
   fileSize: number,

@@ -42,7 +42,6 @@ it("reads a version 1 header and sizes each partition up to the next", () => {
     partitions: [
       { slot: 0, offset: 28, size: 6 },
       { slot: 1, offset: 34, size: 6 },
-      // The last partition runs to len, padding included.
       { slot: 2, offset: 40, size: 10 },
     ],
   });
@@ -73,7 +72,6 @@ it("reads the fourth offset of a version 2 header", () => {
 });
 
 it("skips zero offset slots", () => {
-  // OpenWrt writes a zero slot when a partition is omitted.
   const image = buildTrxImage({
     partitions: [Buffer.from("kernel"), Buffer.from("rootfs")],
     offsets: [28, 0, 34],

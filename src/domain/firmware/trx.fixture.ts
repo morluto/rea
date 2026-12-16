@@ -11,24 +11,14 @@ import {
 export interface TrxImageFixture {
   readonly version?: number;
   readonly flags?: number;
-  /** Partitions laid out back to back after the header, in slot order. */
   readonly partitions?: readonly Uint8Array[];
-  /** Replace the computed offset slots, for malformed layouts. */
   readonly offsets?: readonly number[];
-  /** Zero-filled bytes appended inside `len`, as `trx -a` alignment writes. */
   readonly padding?: number;
-  /** Replace the computed `len`. */
   readonly declaredLength?: number;
   readonly corruptCrc?: boolean;
-  /** Bytes after `len`, outside the CRC. */
   readonly trailingBytes?: Uint8Array;
 }
 
-/**
- * Build a TRX image the way OpenWrt's `trx` tool lays one out: the header,
- * then each partition at the offset its slot declares, then optional zero
- * padding, with `crc32` over `[12, len)` stored without the final inversion.
- */
 export const buildTrxImage = (fixture: TrxImageFixture = {}): Buffer => {
   const version = fixture.version ?? 1;
   const headerSize = version === 2 ? TRX_V2_HEADER_BYTES : TRX_V1_HEADER_BYTES;
@@ -69,11 +59,6 @@ export const buildTrxImage = (fixture: TrxImageFixture = {}): Buffer => {
   return Buffer.concat([image, Buffer.from(fixture.trailingBytes ?? [])]);
 };
 
-/**
- * Oracle: `crc32buf` in OpenWrt's `firmware-utils/src/trx.c`, transcribed
- * bit by bit. It starts from 0xffffffff, shifts right through the reflected
- * polynomial 0xedb88320 and returns the register without the final XOR.
- */
 export const openWrtCrc32buf = (bytes: Uint8Array): number => {
   let register = 0xffff_ffff;
   for (const byte of bytes) {
