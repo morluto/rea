@@ -183,8 +183,6 @@
 
 - Ignore non-string workflow timestamps before selecting recent CI runs. [#19595](https://github.com/morluto/rea/pull/19595). Thanks @ShuaixinHuang01.
 
-- Run scheduled CI timing and failure reports on Linux ARM64 to reduce waits for an x64 runner.
-
 - Reject invalid workflow creation timestamps before reusing CI qualification and test timing results. [#19678](https://github.com/morluto/rea/pull/19678). Thanks @2SinceJuly.
 
 - Validate the selected Release Please PR number and merge timestamp before using publication evidence. [#19935](https://github.com/morluto/rea/pull/19935). Thanks @ShuaixinHuang.
@@ -455,6 +453,8 @@
 - Skip CI cache eviction when GitHub returns an incomplete or inconsistent cache inventory. [#19799](https://github.com/morluto/rea/pull/19799). Thanks @ShuaixinHuang.
 
 - Collect job timings for up to four workflow attempts at a time while retaining the shared deadline and newest-first report order.
+
+- Run scheduled CI timing and failure reports on Linux ARM64 to reduce waits for an x64 runner.
 
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
