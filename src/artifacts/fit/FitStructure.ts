@@ -487,8 +487,8 @@ const checkedFitExtent = (
       (image) => image.metadata.data_source !== "embedded" && image.size > 0,
     )
     .sort((a, b) => a.start - b.start || a.index - b.index);
-  // mkimage stores external data from the four-byte-aligned end of the
-  // devicetree; the padding up to there is expected.
+  // The external store starts at the aligned end of the devicetree. Its
+  // alignment bytes belong to the first gap and still need zero-fill proof.
   const storeStart = align4(totalsize);
   let previous: FitImageDeclaration | undefined;
   let end = totalsize;
@@ -509,22 +509,18 @@ const checkedFitExtent = (
         `image data overlaps: /images/${image.name} and ${previous === undefined ? "the FIT devicetree" : `/images/${previous.name}`}`,
       );
     }
-    // The covered extent only grows along examined image data: a range that
-    // starts past the store (or past the previous range) leaves the bytes
-    // before it unexamined, so the extent must not silently absorb them.
-    const gapStart = previous === undefined ? storeStart : end;
-    if (image.start > gapStart) {
-      const bytes = image.start - gapStart;
+    const bytes = image.start - end;
+    if (bytes > 0) {
       interiorGaps.push({
-        start: gapStart,
+        start: end,
         bytes,
-        // mkimage -p seeks to the external offset before writing the first
-        // image, so the store reads as zeros up to it. Between images it pads
-        // the previous length to the next image's alignment, the same rule
-        // as the trailing padding below.
+        // mkimage pads the devicetree to the store start, and -p can leave
+        // additional zero fill before the first positioned image.
         mkimageFill:
           previous === undefined
-            ? image.metadata.data_source === "data-position"
+            ? image.start === storeStart ||
+              (image.start > storeStart &&
+                image.metadata.data_source === "data-position")
             : mkimagePaddingLengths(previous.size, image).includes(bytes),
       });
     }

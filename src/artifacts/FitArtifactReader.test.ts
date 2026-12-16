@@ -11,7 +11,10 @@ import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 
 import { FitArtifactReader } from "./FitArtifactReader.js";
-import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntries,
+  collectEntriesWithCoverage,
+} from "../../tests/fixtures/artifactEntries.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
@@ -993,7 +996,8 @@ it("reports a non-zero interior gap before the image data as unknown coverage", 
   const snapshot = await scanCanonicalArtifactInventory(
     await writeFit("interior-gap.itb", file),
   );
-  const message = `${String(gap)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(store)}, were not exposed as entries.`;
+  const start = file.readUInt32BE(4);
+  const message = `${String(store + gap - start)} byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`;
   expect(snapshot.coverage).toMatchObject({ status: "unknown" });
   expect(snapshot.limitations).toContain(message);
   // The image past the gap still reads from its declared position.
@@ -1025,6 +1029,61 @@ it.each([
       line.includes("between the FIT devicetree and its external image data"),
     ),
   ).toBe(false);
+});
+
+it.each([0, 1])(
+  "checks devicetree alignment bytes before the first external image (value %s)",
+  async (value) => {
+    const { file, store } = positionedKernel(16);
+    const start = store + 1;
+    const bytes = withTotalsize(file, start);
+    bytes[start] = value;
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeFit("devicetree-alignment.itb", bytes),
+    );
+    expect(snapshot.coverage).toMatchObject({
+      status: value === 0 ? "complete" : "unknown",
+    });
+    if (value !== 0)
+      expect(snapshot.limitations).toContain(
+        `15 byte(s) between the FIT devicetree and its external image data, starting at offset ${String(start)}, were not exposed as entries.`,
+      );
+  },
+);
+
+it("keeps FIT coverage unknown when a zero-fill check stops at early EOF", async () => {
+  const { file } = positionedKernel(16);
+  const start = file.readUInt32BE(4);
+  const path = await writeFit("short-gap-read.itb", file);
+  const descriptor = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new FitArtifactReader(path, descriptor);
+  const read = descriptor.handle.read.bind(descriptor.handle);
+  let observedGapRead = false;
+  vi.spyOn(descriptor.handle, "read").mockImplementation(
+    async (...args: unknown[]) => {
+      if (args[3] === BigInt(start)) {
+        observedGapRead = true;
+        return { bytesRead: 0, buffer: Buffer.alloc(0) };
+      }
+      return Reflect.apply(read, descriptor.handle, args);
+    },
+  );
+  try {
+    const result = await collectEntriesWithCoverage(reader);
+    expect(observedGapRead).toBe(true);
+    expect(result.entries).toHaveLength(1);
+    expect(result.coverage).toContainEqual(
+      expect.objectContaining({
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining(`starting at offset ${String(start)}`),
+        ]),
+      }),
+    );
+  } finally {
+    await reader.close();
+    await descriptor.handle.close();
+  }
 });
 
 it("reports a gap between two external images as unknown coverage", async () => {

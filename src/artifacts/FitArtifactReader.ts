@@ -71,14 +71,15 @@ const zeroFilled = async (
   start: number,
   bytes: number,
 ): Promise<boolean> => {
-  for await (const chunk of readFileHandleChunks(handle, {
+  const chunks = readFileHandleChunks(handle, {
     start,
     end: start + bytes - 1,
-  }) as AsyncIterable<Buffer>) {
+  });
+  for await (const chunk of chunks as AsyncIterable<Buffer>) {
     assertActive();
     if (!chunk.every((byte) => byte === 0)) return false;
   }
-  return true;
+  return chunks.readCoverage().bytes === BigInt(bytes);
 };
 
 /**
