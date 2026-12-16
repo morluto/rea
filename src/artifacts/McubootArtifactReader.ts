@@ -11,6 +11,7 @@ import {
   ArtifactReaderFailure,
   artifactParseFailure,
   malformedArtifact,
+  truncatedArtifact,
   truncatedArtifactFor,
 } from "../resources/index.js";
 import {
