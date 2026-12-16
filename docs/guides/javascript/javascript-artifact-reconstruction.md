@@ -1350,7 +1350,9 @@ ESM, HTML, and URL references apply URL dot segments to empty path segments:
 such as `./assets//app.js` stays unavailable. CommonJS keeps filesystem path
 semantics and selects `app.js` for the same text.
 Unresolved HTML references retain their declaration, source range, and resolution
-reason in the renderer observations.
+reason in the renderer observations. Reported script `src` and base `href`
+values keep their written authority, port, query, and fragment, with only URL
+username/password credentials removed.
 HTML script source ranges follow the HTML parser across LF, CRLF, and bare CR
 line endings, preserving UTF-16 columns.
 Inline JavaScript in local HTML, meaning classic or module `<script>` bodies

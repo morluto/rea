@@ -10,6 +10,7 @@ import { urlDeclaresQueryOrFragment } from "./urlComponents.js";
 import {
   parseRecordedTransportUrl,
   parseUrlQueryParameterNames,
+  stripRecordedTransportUrlUserInfo,
 } from "./recordedTransportUrl.js";
 import {
   unknownTarget,
@@ -364,11 +365,8 @@ export const browserUrlTargetIdentity = (
 export const REDACTED_ENDPOINT_VALUE = "[redacted endpoint]";
 
 export const sanitizeEndpointCandidate = (value: string): string | null => {
-  if (!value.includes("@")) return value;
-  const { credentials } = parseRecordedTransportUrl(value);
-  if (credentials === null) return value;
-  if (credentials !== "ambiguous")
-    return value.slice(0, credentials.start) + value.slice(credentials.end);
+  const stripped = stripRecordedTransportUrlUserInfo(value);
+  if (stripped !== null) return stripped;
   const absolute = URL.parse(value);
   return absolute === null ? null : credentialFreeHref(absolute);
 };
