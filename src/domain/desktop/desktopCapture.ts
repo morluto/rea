@@ -1,6 +1,7 @@
 import { boundedList } from "../boundedList.js";
 import { z } from "zod";
 
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import { runtimeFile } from "./runtimeFiles.js";
 import { namedInTitles, relativeHomePath } from "./stateRoles.js";
 
@@ -127,13 +128,20 @@ export const checkpointTaken = (
   titles: readonly string[] = [],
 ): Extract<DesktopCaptureEvent, { kind: "checkpoint" }> => {
   const relative = (path: string) => relativeHomePath(path, home) ?? path;
+  const selected = new Set(selectedPaths);
+  const singleRootPrefix =
+    selectedPaths.length === 1 ? selectedPaths[0]?.concat("/") : undefined;
   const rank = (change: DesktopStateChange): number => {
     if (namedInTitles(change.path, home, titles)) return 0;
-    if (selectedPaths.includes(change.path)) return 1;
+    if (selected.has(change.path)) return 1;
     if (runtimeFile(relative(change.path)) !== undefined) return 6;
     if (change.opened_by_application) return 2;
-    if (selectedPaths.some((root) => change.path.startsWith(`${root}/`)))
-      return 3;
+    const underSelectedFolder =
+      singleRootPrefix === undefined
+        ? selected.size > 0 &&
+          slashPrefixes(change.path).some((prefix) => selected.has(prefix))
+        : change.path.startsWith(singleRootPrefix);
+    if (underSelectedFolder) return 3;
     return change.in_state_directory ? 4 : 5;
   };
   const files = checkpoint.changes
