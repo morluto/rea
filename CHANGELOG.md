@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Reduce ASAR inventory work for ordinary decimal member sizes while preserving size limitations for invalid declarations.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
