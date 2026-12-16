@@ -600,11 +600,12 @@ const chunkedReadableStream = (
   });
 };
 
-export const decodeXz = async (
+export const decodeXzInto = async (
   input: Uint8Array | XzInputRange,
   limit: number,
+  write: (chunk: Uint8Array) => void | Promise<void>,
   signal?: AbortSignal,
-): Promise<Result<Uint8Array, XzDecodeFailure>> => {
+): Promise<Result<void, XzDecodeFailure>> => {
   throwIfCancelled(OPERATION, signal);
   const binding = loadXzBinding();
   if (binding.status === "unavailable") return err({ kind: "unavailable" });
@@ -620,22 +621,22 @@ export const decodeXz = async (
     checkedInput = preflight.value;
   }
 
-  let readFailure: { readonly cause: unknown } | undefined;
-  const source = chunkedReadableStream(checkedInput, (cause) => {
-    readFailure = { cause };
-  });
+  let externalFailure: { readonly cause: unknown } | undefined;
+  const recordFailure = (cause: unknown): void => {
+    externalFailure ??= { cause };
+  };
+  const source = chunkedReadableStream(checkedInput, recordFailure);
   const reader = binding.api.decompressStream(source).getReader();
   const onAbort = (): void => {
     void reader.cancel().catch(() => {});
   };
   const subscription = signal && addAbortListener(signal, onAbort);
-  const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     for (;;) {
       throwIfCancelled(OPERATION, signal);
       const { done, value } = await reader.read();
-      if (readFailure !== undefined) throw readFailure.cause;
+      if (externalFailure !== undefined) throw externalFailure.cause;
       throwIfCancelled(OPERATION, signal);
       if (done) break;
       if (value.length === 0) continue;
@@ -644,12 +645,18 @@ export const decodeXz = async (
         await reader.cancel().catch(() => {});
         return err({ kind: "too_large" });
       }
-      chunks.push(value);
+      try {
+        await write(value);
+      } catch (cause: unknown) {
+        recordFailure(cause);
+        throw cause;
+      }
     }
-    return ok(chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total));
+    return ok(undefined);
   } catch (cause: unknown) {
+    const external = externalFailure;
     await reader.cancel().catch(() => {});
-    if (readFailure !== undefined) throw readFailure.cause;
+    if (external !== undefined) throw external.cause;
     if (cause instanceof AnalysisCancelledError) throw cause;
     if (isAbortOf(cause, signal)) throw cancelledBy(OPERATION, signal);
     if (input.length < 32 || isTruncatedXzError(cause))
@@ -659,6 +666,24 @@ export const decodeXz = async (
     subscription?.[Symbol.dispose]();
     reader.releaseLock();
   }
+};
+
+export const decodeXz = async (
+  input: Uint8Array | XzInputRange,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<Result<Uint8Array, XzDecodeFailure>> => {
+  const chunks: Uint8Array[] = [];
+  const decoded = await decodeXzInto(
+    input,
+    limit,
+    (chunk) => {
+      chunks.push(chunk);
+    },
+    signal,
+  );
+  if (!decoded.ok) return decoded;
+  return ok(chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks));
 };
 
 export const compressXz = (bytes: Uint8Array): Buffer => {

@@ -53,6 +53,7 @@ export class PlainTarStream implements TarByteStream {
     private readonly handle: Pick<FileHandle, "read">,
     private readonly size: number,
     private readonly start = 0,
+    private readonly trailingCarrier?: TrailingCarrierBytes,
   ) {}
 
   get position(): number {
@@ -110,7 +111,9 @@ export class PlainTarStream implements TarByteStream {
   }
 
   trailingCarrierNonZero(): Promise<TrailingCarrierBytes> {
-    return Promise.resolve({ offset: this.#position, nonZeroBytes: 0 });
+    return Promise.resolve(
+      this.trailingCarrier ?? { offset: this.#position, nonZeroBytes: 0 },
+    );
   }
 
   close(): void {

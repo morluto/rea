@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFile, truncate } from "node:fs/promises";
 import { join } from "node:path";
-import { crc32, gzipSync, zstdCompressSync } from "node:zlib";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { crc32, createGzip, gzipSync, zstdCompressSync } from "node:zlib";
 import { afterEach, expect, it } from "vitest";
 
 import {
@@ -489,6 +491,60 @@ it("charges decoded tar bytes equally across compressed encodings", async () => 
       },
     });
   }
+});
+
+it("uses the shared default to read an entry from a larger decoded tar", async () => {
+  const payload = Buffer.from("Debian package documentation\n");
+  const block = Buffer.alloc(512);
+  payload.copy(block);
+  const tar = Buffer.concat([
+    tarHeader("usr/share/doc/example.txt", payload.length),
+    block,
+    Buffer.alloc(1024),
+  ]);
+  const padding = Buffer.alloc(1024 * 1024);
+  const gzip = await pipeline(
+    Readable.from([tar, ...Array<Buffer>(64).fill(padding)]),
+    createGzip(),
+    async (output) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of output) chunks.push(chunk as Buffer);
+      return Buffer.concat(chunks);
+    },
+  );
+  const path = await createTestTempFile(
+    "rea-deb-larger-tar-",
+    "example.deb",
+    buildDebArchive("data.tar.gz", gzip),
+  );
+  const reader = new DebArtifactReader(path);
+  try {
+    let coverage: string | undefined;
+    const entries = [];
+    for await (const entry of reader.entries(undefined, {
+      onCoverage: (result) => {
+        coverage = result.status;
+      },
+    }))
+      entries.push(entry);
+    expect(coverage).toBe("complete");
+    expect(entries.map((entry) => entry.path)).toEqual([
+      "usr/share/doc/example.txt",
+    ]);
+    const chunks: Buffer[] = [];
+    for await (const chunk of await reader.open(entries[0]!))
+      chunks.push(chunk as Buffer);
+    expect(Buffer.concat(chunks)).toEqual(payload);
+  } finally {
+    await reader.close();
+  }
+  expect(await readDebFailure(path, 64 * 1024 * 1024)).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: 64 * 1024 * 1024,
+    },
+  });
 });
 
 it("extracts Debian packages using BSD #1/N inline member names", async () => {

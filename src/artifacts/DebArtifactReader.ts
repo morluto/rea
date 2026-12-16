@@ -22,6 +22,7 @@ import {
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
+  AnalysisCleanupLease,
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
@@ -33,6 +34,7 @@ import {
   type ArtifactEntry,
   type ArtifactReader,
   type ArtifactReaderTraversal,
+  type ArtifactResourceOwner,
   type ArtifactTraversalOmission,
   type ArtifactTraversalOptions,
 } from "../resources/index.js";
@@ -48,57 +50,17 @@ import {
   expandDebDataArchive,
   type DebDataMemberRange,
 } from "./debDataArchive.js";
+import { DebTarStorage, type DebTarView } from "./debTarStorage.js";
 import { OwnedAsyncArtifactStreams } from "./OwnedAsyncArtifactStreams.js";
-import {
-  PlainTarStream,
-  type TarByteStream,
-  type TrailingCarrierBytes,
-} from "./tar/TarByteStream.js";
+import { PlainTarStream } from "./tar/TarByteStream.js";
 import { walkTar, type TarMember } from "./tar/TarWalk.js";
 
 const CHUNK_BYTES = 64 * 1024;
-const DEFAULT_EXPANDED_BYTES = 64 * 1024 * 1024;
 const LABEL = "Debian package";
 
 const hasArMagic = (bytes: Uint8Array): boolean =>
   bytes.length >= DEB_AR_MAGIC.length &&
   DEB_AR_MAGIC.every((byte, index) => bytes[index] === byte);
-
-class BufferTarStream implements TarByteStream {
-  #position = 0;
-
-  constructor(
-    private readonly buffer: Uint8Array,
-    private readonly gzipTail?: TrailingCarrierBytes,
-  ) {}
-
-  get position(): number {
-    return this.#position;
-  }
-
-  read(length: number): Promise<Buffer> {
-    const end = Math.min(this.#position + length, this.buffer.length);
-    const chunk = Buffer.from(this.buffer.subarray(this.#position, end));
-    this.#position = end;
-    return Promise.resolve(chunk);
-  }
-
-  skip(length: number): Promise<number> {
-    const skipped = Math.min(length, this.buffer.length - this.#position);
-    this.#position += skipped;
-    return Promise.resolve(skipped);
-  }
-
-  trailingCarrierNonZero(): Promise<TrailingCarrierBytes> {
-    return Promise.resolve(
-      this.gzipTail ?? { offset: this.#position, nonZeroBytes: 0 },
-    );
-  }
-
-  close(): void {
-    this.#position = this.buffer.length;
-  }
-}
 
 const toArtifactEntry = (
   member: TarMember,
@@ -121,11 +83,7 @@ const toArtifactEntry = (
   adapterKey,
 });
 
-type TarEntryRead = (
-  offset: number,
-  length: number,
-  signal?: AbortSignal,
-) => Promise<Buffer>;
+type TarEntryRead = DebTarView["read"];
 
 interface DebEntryRecord {
   readonly entry: ArtifactEntry;
@@ -135,6 +93,7 @@ interface DebEntryRecord {
 export class DebArtifactReader implements ArtifactReader {
   readonly format = "deb" as const;
   readonly #scope = new ArtifactResourceScope();
+  readonly #decodedTarCleanup = new ArtifactResourceScope();
   readonly #streams = new OwnedAsyncArtifactStreams(
     this.#scope,
     "deb",
@@ -164,6 +123,13 @@ export class DebArtifactReader implements ArtifactReader {
     this.#expandedBytesLimit = expandedBytesLimit;
     this.#arLimits = limits?.ar ?? DEFAULT_AR_READER_LIMITS;
     this.#tarLimits = limits?.tar ?? DEFAULT_TAR_READER_LIMITS;
+    this.#scope.addCloseHook(async () => {
+      this.#readTar = undefined;
+      this.#entries.clear();
+      this.#preparation.clear();
+      await this.#decodedTarCleanup.close();
+    });
+    this.#scope.addCloseHook(() => this.#source.close());
   }
 
   formatMetadata(): undefined {
@@ -255,10 +221,6 @@ export class DebArtifactReader implements ArtifactReader {
     this.#closing = true;
     this.#streams.close();
     await this.#scope.close();
-    await this.#source.close();
-    this.#readTar = undefined;
-    this.#entries.clear();
-    this.#preparation.clear();
   }
 
   provenance(): readonly [] {
@@ -468,38 +430,74 @@ export class DebArtifactReader implements ArtifactReader {
       member.name,
       await read(member.start, Math.min(6, member.size)),
     );
-    let stream: TarByteStream;
-    let readTar: TarEntryRead;
+    const budget =
+      this.#expandedBytesLimit ?? artifactExpansionBudgetBytes(initial.size);
     if (compression === "none") {
-      const budget =
-        this.#expandedBytesLimit ?? artifactExpansionBudgetBytes(initial.size);
       if (member.size > budget)
         throw debExpandedBytesLimitFailure(budget, member.size);
-      stream = new PlainTarStream(handle, member.size, member.start);
-      readTar = (offset, length, active) =>
-        readArtifactFileBytes(
-          this.format,
-          handle,
-          member.start + offset,
-          length,
-          end,
-          active,
-        );
-    } else {
-      const budget = this.#expandedBytesLimit ?? DEFAULT_EXPANDED_BYTES;
-      const expanded = await expandDebDataArchive(
+      await this.#prepareTar(
+        dataMember.limitations,
+        {
+          stream: new PlainTarStream(handle, member.size, member.start),
+          read: (offset, length, active) =>
+            readArtifactFileBytes(
+              this.format,
+              handle,
+              member.start + offset,
+              length,
+              end,
+              active,
+            ),
+        },
+        signal,
+      );
+      return;
+    }
+
+    await this.#decodedTarCleanup.retryCleanup();
+    this.#assertOpen(signal);
+    const storage = new DebTarStorage();
+    const owner: ArtifactResourceOwner = {
+      kind: "lease",
+      get resource() {
+        return storage.cleanupResources[0] ?? "Debian decoded tar";
+      },
+      lease: AnalysisCleanupLease.forCloseOwner(storage, "Debian decoded tar"),
+    };
+    this.#decodedTarCleanup.retain(owner);
+    try {
+      const gzipTail = await expandDebDataArchive(
         member,
         compression,
         handle,
         budget,
+        (chunk) => {
+          this.#assertOpen(signal);
+          return storage.append(chunk, signal);
+        },
         signal,
       );
-      stream = new BufferTarStream(expanded.bytes, expanded.gzipTail);
-      readTar = (offset, length) =>
-        Promise.resolve(
-          Buffer.from(expanded.bytes.subarray(offset, offset + length)),
+      await this.#prepareTar(
+        dataMember.limitations,
+        storage.view(gzipTail),
+        signal,
+      );
+    } catch (cause: unknown) {
+      const cleanup = await this.#decodedTarCleanup.release(owner);
+      if (cleanup.kind === "failed")
+        throw this.#decodedTarCleanup.cleanupFailure(
+          { kind: "failed", cause },
+          [cleanup],
         );
+      throw cause;
     }
+  }
+
+  async #prepareTar(
+    limitations: readonly string[],
+    { stream, read }: DebTarView,
+    signal?: AbortSignal,
+  ): Promise<void> {
     let walk;
     try {
       walk = await walkTar(stream, signal, this.#tarLimits);
@@ -517,16 +515,16 @@ export class DebArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     const complete =
-      dataMember.limitations.length === 0 &&
+      limitations.length === 0 &&
       walk.endState === "end-marker" &&
       walk.trailingNonZeroBytes === 0 &&
       walk.omissions.length === 0;
-    this.#readTar = readTar;
+    this.#readTar = read;
     this.#entries = entries;
     this.#omissions = [...walk.omissions];
     this.#coverage = {
       status: complete ? "complete" : "unknown",
-      limitations: [...dataMember.limitations, ...walk.limitations],
+      limitations: [...limitations, ...walk.limitations],
     };
   }
 }

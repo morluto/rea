@@ -92,7 +92,9 @@ them.
   inventory for bounded extraction). If the package has more than one data
   archive, the inventory uses the first and reports incomplete coverage.
   Unresolved ar member names or incomplete ar framing also prevent complete
-  coverage. Use `inspect_deb_package` for full control identity, relationships,
-  and maintainer-script inspection.
+  coverage. The artifact tools apply `artifact_limits.expanded_bytes` to the
+  decoded data tar. Larger decoded tars use private temporary storage while
+  the reader is open. Use `inspect_deb_package` for full control identity,
+  relationships, and maintainer-script inspection.
 - Desktop capture of an installed package through `dpkg-deb` is a different
   authority: this reader never launches `dpkg` and never installs the archive.

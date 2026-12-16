@@ -4,7 +4,7 @@ import { pipeline } from "node:stream/promises";
 import { constants, createZstdDecompress } from "node:zlib";
 
 import {
-  decodeXz,
+  decodeXzInto,
   XzInputChangedError,
   type XzDecodeFailure,
 } from "../compression/xzDecoder.js";
@@ -35,6 +35,7 @@ import {
 } from "./tar/TarByteStream.js";
 
 const DECODE_CHUNK_BYTES = 64 * 1024;
+type WriteDecodedTar = (bytes: Uint8Array) => Promise<void>;
 
 const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
@@ -101,8 +102,9 @@ const expandZstdData = async (
   member: DebDataMemberRange,
   handle: FileHandle,
   maxBytes: number,
+  write: WriteDecodedTar,
   signal: AbortSignal | undefined,
-): Promise<Uint8Array> => {
+): Promise<void> => {
   assertArtifactReadActive(signal);
   const budget = new Budget(maxBytes);
   const end = member.start + member.size;
@@ -119,24 +121,22 @@ const expandZstdData = async (
     { objectMode: false },
   );
   try {
-    return await pipeline(
+    await pipeline(
       input,
       zstandardFrameChunks,
       createZstdDecompress({
         params: { [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX },
       }),
       async (output) => {
-        const chunks: Buffer[] = [];
         for await (const value of output) {
           assertArtifactReadActive(signal);
           const chunk = value as Buffer;
           budget.charge(chunk.length, () =>
             debExpandedBytesLimitFailure(maxBytes),
           );
-          chunks.push(chunk);
+          await write(chunk);
         }
         assertArtifactReadActive(signal);
-        return Buffer.concat(chunks, budget.used);
       },
       signal === undefined ? {} : { signal },
     );
@@ -167,8 +167,9 @@ const expandXzData = async (
   member: DebDataMemberRange,
   handle: FileHandle,
   maxBytes: number,
+  write: WriteDecodedTar,
   signal: AbortSignal | undefined,
-): Promise<Uint8Array> => {
+): Promise<void> => {
   const read = createExactArtifactRead(
     "deb",
     handle,
@@ -177,12 +178,13 @@ const expandXzData = async (
   );
   let out;
   try {
-    out = await decodeXz(
+    out = await decodeXzInto(
       {
         length: member.size,
         read: (offset, length) => read(member.start + offset, length),
       },
       maxBytes,
+      write,
       signal,
     );
   } catch (cause: unknown) {
@@ -200,13 +202,7 @@ const expandXzData = async (
     throw cause;
   }
   if (!out.ok) throw mapXzFailure(member.name, out.error, maxBytes);
-  return out.value;
 };
-
-interface ExpandedDebDataArchive {
-  readonly bytes: Uint8Array;
-  readonly gzipTail?: TrailingCarrierBytes;
-}
 
 export const debDataCompression = (name: string, bytes: Uint8Array) => {
   const fromName = debArchiveCompressionFromName(name);
@@ -225,8 +221,9 @@ const expandGzipData = async (
   member: DebDataMemberRange,
   handle: FileHandle,
   maxBytes: number,
+  write: WriteDecodedTar,
   signal: AbortSignal | undefined,
-): Promise<ExpandedDebDataArchive> => {
+): Promise<TrailingCarrierBytes> => {
   const budget = new Budget(maxBytes);
   const stream = new GzipTarStream(
     handle,
@@ -236,15 +233,14 @@ const expandGzipData = async (
     member.start,
   );
   try {
-    const chunks: Buffer[] = [];
     for (;;) {
       const chunk = await stream.read(DECODE_CHUNK_BYTES, signal);
       if (chunk.length === 0) break;
-      chunks.push(chunk);
+      await write(chunk);
     }
     const gzipTail = await stream.trailingCarrierNonZero(signal);
     assertArtifactReadActive(signal);
-    return { bytes: Buffer.concat(chunks, budget.used), gzipTail };
+    return gzipTail;
   } catch (cause: unknown) {
     if (!(cause instanceof TarStreamEnded)) throw cause;
     throw malformedArtifact(
@@ -268,14 +264,19 @@ export const expandDebDataArchive = async (
   compression: Exclude<ReturnType<typeof debDataCompression>, "none">,
   handle: FileHandle,
   maxBytes: number,
+  write: WriteDecodedTar,
   signal: AbortSignal | undefined,
-): Promise<ExpandedDebDataArchive> => {
+): Promise<TrailingCarrierBytes | undefined> => {
   if (compression === "gzip")
-    return expandGzipData(member, handle, maxBytes, signal);
-  if (compression === "zstd")
-    return { bytes: await expandZstdData(member, handle, maxBytes, signal) };
-  if (compression === "xz")
-    return { bytes: await expandXzData(member, handle, maxBytes, signal) };
+    return expandGzipData(member, handle, maxBytes, write, signal);
+  if (compression === "zstd") {
+    await expandZstdData(member, handle, maxBytes, write, signal);
+    return undefined;
+  }
+  if (compression === "xz") {
+    await expandXzData(member, handle, maxBytes, write, signal);
+    return undefined;
+  }
   throw unsupportedArtifact(
     "deb",
     `Unsupported .deb data archive compression (${compression}) for ${member.name}.`,
