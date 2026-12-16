@@ -19,6 +19,7 @@ import {
 import { OwnedCommandFailure } from "../../../dist/process/OwnedCommand.js";
 import { createIdentityRecorder } from "./identities.mjs";
 import { failureRecord } from "./failure-record.mjs";
+import { ProviderCleanupError } from "../../../dist/domain/providerCleanupError.js";
 import { DarwinProcessOwnershipInspectionError } from "../../../dist/process/DarwinProcessRunTokenReader.js";
 import { ArtifactResourceScope } from "../../../dist/resources/index.js";
 import {
@@ -154,6 +155,31 @@ for (const diagnostics of [true, false]) {
       record.cancellation.reason.message,
       "operator cancelled during cleanup",
     );
+  });
+  test(`MCP cleanup failures retain reason and bounded stderr (diagnostics: ${diagnostics})`, () => {
+    const failure = new ProviderCleanupError(
+      "aapt2-scope-probe",
+      ["retained-mcp-process"],
+      {
+        reason: "owned provider process cleanup remained incomplete",
+        stderr: "MCP_SHUTDOWN_DIAGNOSTIC",
+      },
+    );
+    const record = failureRecord(failure, { diagnostics });
+    assert.equal(record.name, "ProviderCleanupError");
+    assert.equal(record.cleanup_incomplete, true);
+    assert.deepEqual(record.cleanup_resources, ["retained-mcp-process"]);
+    assert.equal(
+      record.diagnostics.reason,
+      "owned provider process cleanup remained incomplete",
+    );
+    if (diagnostics) {
+      assert.equal(record.diagnostics.stderr, "MCP_SHUTDOWN_DIAGNOSTIC");
+    } else {
+      assert.equal("stderr" in record.diagnostics, false);
+      assert.equal(record.diagnostics.stderr_omitted, true);
+      assert.doesNotMatch(JSON.stringify(record), /MCP_SHUTDOWN_DIAGNOSTIC/u);
+    }
   });
   test(`command reports retain ownership-check inspection failures (diagnostics: ${diagnostics})`, () => {
     const retainedValue = "UNRELATED_AMBIENT_VALUE=must-not-be-persisted";
@@ -660,25 +686,39 @@ test(
   },
   async () => {
     const root = await mkdtemp(join(tmpdir(), "rea-aapt2-real-"));
+    let retainWorkspace = false;
     try {
       const output = join(root, "result");
-      const result = await withCommands((run) =>
-        run(
-          process.execPath,
-          [
-            script,
-            "--aapt2",
-            aapt2,
-            "--apktool",
-            apktool,
-            "--framework",
-            framework,
-            "--output",
-            output,
-          ],
-          { timeoutMs: 240_000 },
-        ),
-      );
+      let result;
+      try {
+        result = await withCommands((run) =>
+          run(
+            process.execPath,
+            [
+              script,
+              "--aapt2",
+              aapt2,
+              "--apktool",
+              apktool,
+              "--framework",
+              framework,
+              "--output",
+              output,
+            ],
+            { timeoutMs: 240_000 },
+          ),
+        );
+      } catch (cause) {
+        if (cause?.cleanupOwners?.size > 0) {
+          try {
+            await cause.retryCleanup();
+          } catch (retry) {
+            retainWorkspace = true;
+            throw retry;
+          }
+        }
+        throw cause;
+      }
       assert.match(result.stdout, /prototype:.*passed/u);
       const receipt = JSON.parse(
         await readFile(join(output, "receipt.json"), "utf8"),
@@ -704,7 +744,7 @@ test(
       );
       assert.match(receipt.rebuilt.sha256, /^[a-f0-9]{64}$/u);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      if (!retainWorkspace) await rm(root, { recursive: true, force: true });
     }
   },
 );

@@ -42,6 +42,9 @@ async function settleOwnedResources(owners, preparationOwners) {
   }
 }
 
+/** Ask nested command owners to stop and settle before forced group cleanup. */
+const EXPERIMENT_TERMINATION = { signal: "SIGTERM", graceMs: 10_000 };
+
 /** Bounded command ownership for manual, unshipped experiments. */
 export async function withCommands(
   work,
@@ -112,6 +115,7 @@ export async function withCommands(
         timeoutMs: options.timeoutMs ?? 60_000,
         diagnosticBytes: options.maxBytes ?? 1024 * 1024,
         acceptNonZeroExit: options.acceptNonZeroExit ?? false,
+        termination: EXPERIMENT_TERMINATION,
       },
       {
         signal: controller.signal,

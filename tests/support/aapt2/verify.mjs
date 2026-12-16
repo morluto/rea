@@ -327,20 +327,28 @@ const interruption = bindVerifierCommandInterruption({
 });
 await withVerifierCleanup(async () => {
   owner = await createVerifierCommands();
-  const [{ OwnedCommandFailure }, { DarwinProcessOwnershipInspectionError }] =
-    await Promise.all([
-      importVerifierSource(
-        "../../../src/process/OwnedCommand.ts",
-        import.meta.url,
-      ),
-      importVerifierSource(
-        "../../../src/process/DarwinProcessRunTokenReader.ts",
-        import.meta.url,
-      ),
-    ]);
+  const [
+    { OwnedCommandFailure },
+    { DarwinProcessOwnershipInspectionError },
+    { ProviderCleanupError },
+  ] = await Promise.all([
+    importVerifierSource(
+      "../../../src/process/OwnedCommand.ts",
+      import.meta.url,
+    ),
+    importVerifierSource(
+      "../../../src/process/DarwinProcessRunTokenReader.ts",
+      import.meta.url,
+    ),
+    importVerifierSource(
+      "../../../src/domain/providerCleanupError.ts",
+      import.meta.url,
+    ),
+  ]);
   failureRecord = createFailureRecorder({
     commandFailure: OwnedCommandFailure,
     darwinFailure: DarwinProcessOwnershipInspectionError,
+    providerCleanupFailure: ProviderCleanupError,
   });
   await verify(owner, interruption);
 }, [
@@ -372,19 +380,23 @@ await withVerifierCleanup(async () => {
     receipt.retained_file_resources = files.cleanupResources;
     receipt.retained_command_resources = owner?.cleanupResources ?? [];
     let published = false;
-    try {
-      await writeFile(
-        join(output, "receipt.json"),
-        JSON.stringify(receipt, null, 2),
-      );
-      published = true;
-    } catch (publication) {
-      cause = new AggregateError(
-        [cause, publication],
-        "Verification and failure-receipt publication failed",
-        { cause },
-      );
-    }
+    const publish = async () => {
+      try {
+        await writeFile(
+          join(output, "receipt.json"),
+          JSON.stringify(receipt, null, 2),
+        );
+        published = true;
+      } catch (publication) {
+        published = false;
+        cause = new AggregateError(
+          [cause, publication],
+          "Verification and failure-receipt publication failed",
+          { cause },
+        );
+      }
+    };
+    await publish();
     // The receipt write is the last awaited step of the failure path; a
     // cancellation that arrives after it still belongs to the run.
     const cancellation = interruption.reason();
@@ -394,11 +406,7 @@ await withVerifierCleanup(async () => {
         : { reason: failureRecord(cancellation) };
     if (cancellationRecord !== undefined) {
       receipt.failure.cancellation = cancellationRecord;
-      if (published)
-        await writeFile(
-          join(output, "receipt.json"),
-          JSON.stringify(receipt, null, 2),
-        );
+      if (published) await publish();
     }
     // Node's uncaught-error inspector is not a publication boundary: cleanup
     // errors may carry live owners. Keep bounded producer output in the receipt,

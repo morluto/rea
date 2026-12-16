@@ -1,5 +1,6 @@
 import { OwnedCommandFailure } from "../../../dist/process/OwnedCommand.js";
 import { DarwinProcessOwnershipInspectionError } from "../../../dist/process/DarwinProcessRunTokenReader.js";
+import { ProviderCleanupError } from "../../../dist/domain/providerCleanupError.js";
 import { projectAnalysisError } from "../../../dist/domain/analysisErrorProjection.js";
 import { ExperimentCommandCleanupFailure } from "../command-scope.mjs";
 
@@ -35,6 +36,7 @@ const cleanupRecord = (result, options, recordFailure) => ({
 export const createFailureRecorder = ({
   commandFailure = OwnedCommandFailure,
   darwinFailure = DarwinProcessOwnershipInspectionError,
+  providerCleanupFailure = ProviderCleanupError,
 } = {}) => {
   const recordFailure = (
     cause,
@@ -97,6 +99,21 @@ export const createFailureRecorder = ({
         },
         recordFailure,
       );
+    if (cause instanceof providerCleanupFailure) {
+      record.name = "ProviderCleanupError";
+      record.cleanup_incomplete = true;
+      record.cleanup_resources = [...cause.cleanupResources];
+      if (cause.diagnostics !== undefined) {
+        if (diagnostics) record.diagnostics = cause.diagnostics;
+        else {
+          const { stderr, ...facts } = cause.diagnostics;
+          record.diagnostics = {
+            ...facts,
+            ...(stderr === undefined ? {} : { stderr_omitted: true }),
+          };
+        }
+      }
+    }
     if (commandExited) {
       const { exitCode, signal } = cause.snapshot;
       record.reason = "process";

@@ -190,6 +190,7 @@ test("joins accepted late preparation, preserves controls and seals command admi
     timeoutMs: 7_311,
     diagnosticBytes: 8_192,
     acceptNonZeroExit: true,
+    termination: { signal: "SIGTERM", graceMs: 10_000 },
   });
   assert.equal(invocation.input.command, "selected-tool");
   assert.deepEqual(invocation.input.arguments, ["selected-input"]);
@@ -541,6 +542,98 @@ catch (error) { process.stdout.write(error.reason+'\\n'); process.exitCode=error
         }
       }
       await rm(scope, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "asks a nested owner to stop its tools before forced cleanup",
+  {
+    skip:
+      process.platform === "win32" ? "POSIX signal delivery control" : false,
+    timeout: 20_000,
+  },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "rea-command-nested-"));
+    const ready = join(root, "ready.json");
+    const cleaned = join(root, "cleaned");
+    const module = new URL("./command-scope.mjs", import.meta.url).href;
+    const inner = `setInterval(()=>{},1000);`;
+    const nested = `import {spawn} from 'node:child_process';
+import {writeFileSync,renameSync} from 'node:fs';
+const child=spawn(process.execPath,['-e',${JSON.stringify(inner)}],{detached:true,stdio:'ignore',env:{...process.env,REA_PROCESS_RUN_ID:'nested-command-tool'}});
+writeFileSync(${JSON.stringify(ready + ".tmp")},JSON.stringify({inner:child.pid,outer:process.pid}),{flag:'wx'});
+renameSync(${JSON.stringify(ready + ".tmp")},${JSON.stringify(ready)});
+process.on('SIGTERM',()=>{
+  try { process.kill(-child.pid,'SIGKILL'); } catch {}
+  const finish=()=>{ writeFileSync(${JSON.stringify(cleaned)},'cleaned'); process.exit(0); };
+  if (child.exitCode === null && child.signalCode === null) child.once('exit',finish); else finish();
+});
+setInterval(()=>{},1000);`;
+    const wrapper = `import {withCommands} from ${JSON.stringify(module)};
+try {
+  await withCommands((run)=>run(process.execPath,['--input-type=module','-e',${JSON.stringify(nested)}],{timeoutMs:1500}));
+  process.stdout.write('unexpected success\\n');
+  process.exitCode=1;
+} catch(error) {
+  process.stdout.write(JSON.stringify({reason:error.reason,cleanupFailure:error.cleanupFailure})+'\\n');
+  process.exitCode=error.reason==='timeout'&&error.cleanupFailure===null?0:1;
+}`;
+    let innerPid;
+    try {
+      const result = await new Promise((resolve, reject) => {
+        const child = spawn(
+          process.execPath,
+          ["--input-type=module", "-e", wrapper],
+          {
+            cwd: fileURLToPath(new URL("..", import.meta.url)),
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
+        let stdout = "";
+        let stderr = "";
+        child.stdout.on("data", (chunk) => {
+          stdout += chunk;
+        });
+        child.stderr.on("data", (chunk) => {
+          stderr += chunk;
+        });
+        child.once("error", reject);
+        child.once("close", (code, signal) =>
+          resolve({ code, signal, stdout, stderr }),
+        );
+      });
+      assert.equal(result.code, 0, result.stdout + result.stderr);
+      assert.equal(result.signal, null, result.stdout + result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        reason: "timeout",
+        cleanupFailure: null,
+      });
+      const started = JSON.parse(await readFile(ready, "utf8"));
+      innerPid = started.inner;
+      assert.equal(await readFile(cleaned, "utf8"), "cleaned");
+      const deadline = Date.now() + 5_000;
+      let alive = true;
+      while (alive && Date.now() < deadline) {
+        try {
+          process.kill(innerPid, 0);
+          await delay(25);
+        } catch (cause) {
+          if (cause?.code !== "ESRCH") throw cause;
+          alive = false;
+        }
+      }
+      assert.equal(alive, false, "nested tool still runs after cleanup");
+    } finally {
+      if (innerPid !== undefined) {
+        try {
+          process.kill(-innerPid, "SIGKILL");
+        } catch {}
+        try {
+          process.kill(innerPid, "SIGKILL");
+        } catch {}
+      }
+      await rm(root, { recursive: true, force: true });
     }
   },
 );
