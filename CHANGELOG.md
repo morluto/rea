@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Preserve confirmed Rizin command output through exit and cancellation, and report the actual debugger cleanup outcome. [#5516](https://github.com/morluto/rea/pull/5516). Thanks @zerojackhear.
+
 - Let automated triage add missing pull request labels after the PR title check and during the scheduled repair pass. [#19965](https://github.com/morluto/rea/issues/19965).
 
 - Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).

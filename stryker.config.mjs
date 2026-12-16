@@ -192,7 +192,7 @@ export default {
         kind: "guard",
         owner: "RizinDebugSessionManager",
         method: "execute",
-        condition: "captured.outputTruncated",
+        condition: "captured.outputTruncated || exitedAfterCompletion",
       },
       {
         kind: "declaration",

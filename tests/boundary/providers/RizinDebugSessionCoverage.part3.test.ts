@@ -322,7 +322,7 @@ it.skipIf(process.platform === "win32")(
     expect(result.error.capturedOutput?.stdout).toBe("registers");
     expect(result.error.partialObservation).toMatchObject({
       parameters: { session_id: started.value.session_id, command: "dr" },
-      normalized_result: { output: "registers", completion_status: "unknown" },
+      normalized_result: { output: "registers", completion_status: "complete" },
       raw_result: null,
     });
     expect(manager.status(started.value.session_id)?.state).toBe("closed");

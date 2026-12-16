@@ -731,6 +731,7 @@ export class RizinDebugSessionManager {
     let release: (() => void) | undefined;
     let acquired = false;
     let commandSent = false;
+    let commandCompleted = false;
     let commandCapture: RizinCommandCapture | undefined;
     let interruption: RizinCommandInterruption | undefined;
     const commandResult = (
@@ -836,17 +837,18 @@ export class RizinDebugSessionManager {
         throw interruption.cause;
       }
       const captured = received.value;
+      commandCompleted = !captured.outputTruncated;
       if (signal?.aborted) throw cancelledBy("rizin_debug_command", signal);
-      // Only a truncated capture stops the session here.
+      const exitedAfterCompletion = commandCompleted && session.exited;
       let stopped: OwnedDebuggerStopResult | undefined;
       let cleanupFailure: string | undefined;
-      if (captured.outputTruncated) {
+      if (captured.outputTruncated || exitedAfterCompletion) {
         stopped = await this.#stopDebuggerOnly(session, true);
         if (stopped.status === "incomplete") cleanupFailure = stopped.reason;
       }
       const result = commandResult(
         captured,
-        captured.outputTruncated ? "unknown" : "complete",
+        commandCompleted ? "complete" : "unknown",
       );
       const evidence = createRizinCommandEvidence({
         sessionId,
@@ -869,6 +871,12 @@ export class RizinDebugSessionManager {
                 ),
               ]
             : []),
+          ...(exitedAfterCompletion && stopped !== undefined
+            ? [
+                "Rizin exited after emitting its command-completion marker.",
+                ...rizinCommandCleanupLimitations(stopped),
+              ]
+            : []),
           "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
         ],
       });
@@ -881,10 +889,6 @@ export class RizinDebugSessionManager {
     } catch (cause) {
       // Capture is owned by this dispatched command, independently of which
       // cancellation, protocol or cleanup outcome ultimately takes precedence.
-      const partialResult =
-        commandCapture === undefined
-          ? undefined
-          : commandResult(commandCapture, "unknown");
       const capturedOutput =
         commandCapture === undefined
           ? undefined
@@ -895,13 +899,14 @@ export class RizinDebugSessionManager {
             };
       const partialEvidence = (
         limitations: readonly string[],
+        completion: "complete" | "unknown" = "unknown",
       ): Evidence | undefined =>
-        partialResult === undefined
+        commandCapture === undefined
           ? undefined
           : createRizinCommandEvidence({
               sessionId,
               command,
-              result: partialResult,
+              result: commandResult(commandCapture, completion),
               inferiorTty: session.inferiorTty,
               launchProvenance: session.launchProvenance,
               launchTarget: session.launchTarget,
@@ -915,19 +920,23 @@ export class RizinDebugSessionManager {
               rizinCancellationReason(signal, cause),
             ),
           );
-        session.protocolError = {
-          code: "command-cancelled",
-          reason:
-            "A Rizin command was cancelled; the owned session was stopped because command output can no longer be correlated safely.",
-        };
+        if (!commandCompleted)
+          session.protocolError ??= {
+            code: "command-cancelled",
+            reason:
+              "A Rizin command was cancelled before its completion marker; output correlation is no longer safe.",
+          };
         const stopped = await this.#stopDebuggerOnly(session, true);
-        const evidence = partialEvidence([
-          "The Rizin command was cancelled; collected frame output is partial and command completion is unknown.",
-          inferiorUnknownReason(stopped) !== undefined
-            ? RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION
-            : "The owned debugger session was stopped because command output can no longer be correlated safely.",
-          "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
-        ]);
+        const evidence = partialEvidence(
+          [
+            commandCompleted
+              ? "Cancellation followed a confirmed Rizin command-completion marker. Confirmed output is retained."
+              : "The Rizin command was cancelled before completion was confirmed. Collected frame output is partial.",
+            ...rizinCommandCleanupLimitations(stopped),
+            "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
+          ],
+          commandCompleted ? "complete" : "unknown",
+        );
         const primary = cancelledBy(
           "rizin_debug_command",
           rizinCancellationReason(signal, cause),
