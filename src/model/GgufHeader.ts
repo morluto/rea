@@ -285,7 +285,10 @@ export class GgufHeader {
     metadata: ModelMetadata[];
     tensors: LocatedModelTensor[];
     limitations: string[];
-    /** Bytes past the last declared extent; null while a length is unknown. */
+    /**
+     * Bytes past the last declared extent, excluding writer alignment padding;
+     * null while a length is unknown.
+     */
     unindexed_trailing_bytes: number | null;
   }> {
     const versionBytes = await this.reader.take(4);
@@ -495,13 +498,19 @@ export class GgufHeader {
         rejectModel(`Overlapping tensor byte ranges at ${row.name}`);
       end = Math.max(end, row.file_offset + (row.byte_length ?? 0));
     }
-    // Alignment gaps inside the tensor data section are format-expected; an
-    // unindexed tail past the last declared extent is not. An unknown tensor
-    // length leaves the indexed end unestablished, so no tail is named then.
+    // Alignment gaps inside the tensor data section are format-expected, and
+    // so is the padding GGUF writers add after the last tensor up to the next
+    // alignment boundary of the data section. An unindexed tail past that is
+    // not. An unknown tensor length leaves the indexed end unestablished, so
+    // no tail is named then. Like tensor payload, the padding is not read.
     const measured = completeTensors.every((row) => row.byte_length !== null);
-    if (measured && this.reader.size > end)
+    const tail = this.reader.size - end;
+    const padding =
+      (alignment - ((end - tensor_data_offset) % alignment)) % alignment;
+    const unindexed = tail === padding ? 0 : tail;
+    if (measured && unindexed > 0)
       note(
-        `${String(this.reader.size - end)} unindexed byte(s) after the last declared GGUF extent, starting at offset ${String(end)}, were not decoded.`,
+        `${String(unindexed)} unindexed byte(s) after the last declared GGUF extent, starting at offset ${String(end)}, were not decoded.`,
       );
     return {
       version,
@@ -511,7 +520,7 @@ export class GgufHeader {
       metadata,
       tensors: completeTensors,
       limitations: [...limitations],
-      unindexed_trailing_bytes: measured ? this.reader.size - end : null,
+      unindexed_trailing_bytes: measured ? unindexed : null,
     };
   }
 }
