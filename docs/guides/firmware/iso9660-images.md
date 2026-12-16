@@ -73,7 +73,8 @@ The `;1` version suffix (a semicolon followed by digits) and an empty extension 
 `source_path` and the entry's `identifier` keep the stored spelling.
 
 Names that are empty, `.`, `..`, or contain `/`, `\`, NUL, or a control
-character become `entry-<index>`, with a limitation naming the rename. A
+character become `entry-<index>`, with a limitation naming the rename. So
+does a root directory whose name Windows reads as a drive, such as `C:`. A
 repeated name gains `-<index>`, and another number if that is also taken.
 
 Each entry's `format_metadata` (`kind: "iso9660-entry"`) records, as
