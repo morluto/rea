@@ -40,7 +40,10 @@ it("aborts and joins admitted work when the callback starts closing", async () =
       return ok(1);
     },
   );
-  const { signal, closing } = await held.reached;
+  const { signal, closing } = await held.reached(
+    running,
+    "desktop build callback starts closing",
+  );
   let closed = false;
   const observedClose = closing.then((failures) => {
     closed = true;
