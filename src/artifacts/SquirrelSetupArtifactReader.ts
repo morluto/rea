@@ -20,22 +20,14 @@ import {
   type ArtifactTraversalOptions,
 } from "../resources/index.js";
 
-/** Bytes of PE header the payload locator reads before any range read. */
 const HEADER_PREFIX_BYTES = 4096;
 
-/** The resource bundle classification located, with the descriptor it read. */
 export interface SquirrelSetupAdmission {
   readonly kind: "squirrel-setup";
   readonly source: StableRegularFileDescriptor;
   readonly payload: SquirrelSetupPayload;
 }
 
-/**
- * Locate the DATA/131 bundle Squirrel's Setup stub carries. A Setup.exe is
- * claimed only from that resource: a ZIP-led overlay alone leaves the image
- * an executable. A PE this probe cannot read stays an executable too; its own
- * analysis reports the damage, so only the Setup claim is withdrawn.
- */
 export const locateSquirrelSetupBundle = async (
   read: (offset: number, length: number) => Promise<Buffer>,
   prefix: Buffer,
@@ -60,7 +52,6 @@ export const locateSquirrelSetupBundle = async (
   }
 };
 
-/** Probe one open regular file for a Squirrel Setup bundle. */
 export const probeSquirrelSetupBundle = async (
   source: StableRegularFileDescriptor,
   signal?: AbortSignal,
@@ -76,12 +67,6 @@ export const probeSquirrelSetupBundle = async (
   );
 };
 
-/**
- * Serve a Squirrel Setup.exe's bundle members (Update.exe, RELEASES and the
- * packages) through the shared ZIP reader over the resource's byte range.
- * Nothing is executed. Without an admission the bundle is located again from
- * the borrowed descriptor.
- */
 export class SquirrelSetupArtifactReader implements ArtifactReader {
   readonly format = "squirrel-setup" as const;
   readonly #source: ArtifactFileSource;
@@ -130,7 +115,6 @@ export class SquirrelSetupArtifactReader implements ArtifactReader {
       this.#opened = zip;
       return zip;
     });
-    // A failed location may be retried by a later traversal.
     this.#zip.catch(() => {
       this.#zip = undefined;
     });

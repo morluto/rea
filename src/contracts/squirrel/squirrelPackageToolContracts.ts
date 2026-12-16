@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static Squirrel.Windows inspection never runs the installer or Update.exe. */
 export const SQUIRREL_PACKAGE_TOOL_CONTRACTS = [
   {
     name: "inspect_squirrel_package",

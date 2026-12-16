@@ -50,8 +50,6 @@ it("reads RELEASES lines the way Squirrel's ReleaseEntry does", () => {
 });
 
 it("reads long lines without a comment in linear time", () => {
-  // Each line fails late: a whitespace run with no #, and a CR run that does
-  // not end the line. Retrying the run at every position is quadratic.
   const lines = [`${" ".repeat(32768)}x`, `${"\r".repeat(32768)}x`];
   const started = performance.now();
   expect(parseSquirrelReleases(lines.join("\n")).malformedLines).toEqual([

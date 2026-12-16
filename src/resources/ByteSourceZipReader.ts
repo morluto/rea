@@ -6,10 +6,6 @@ import {
   malformedArtifactFor,
 } from "./ArtifactReader.js";
 
-/**
- * zip.js reader over one admitted byte source. A read past the source is a
- * malformed archive; a short read is an identity failure of the source.
- */
 export class ByteSourceZipReader extends Reader<undefined> {
   readonly #source: ByteSource;
   readonly #path: string;

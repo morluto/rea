@@ -5,16 +5,13 @@ import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { peResourceFixture } from "../domain/pe/peResources.fixture.js";
 import { peOverlayImage } from "../native/pe/PeOverlay.fixture.js";
 
-/** One synthetic ZIP member; `stored` writes it without compression. */
 export interface FixtureMember {
   readonly name: string;
   readonly data: Uint8Array | string;
   readonly stored?: boolean;
-  /** Encrypt the member with this password (ZipCrypto). */
   readonly password?: string;
 }
 
-/** A ZIP of the given members, written by zip.js independently of REA's readers. */
 export const zipOf = async (
   members: readonly FixtureMember[],
 ): Promise<Buffer> => {
@@ -40,7 +37,6 @@ export const zipOf = async (
 export const sha1Hex = (bytes: Uint8Array): string =>
   createHash("sha1").update(bytes).digest("hex");
 
-/** The `.nuspec` text each fixture package holds. */
 export const nuspec = (
   id: string,
   version: string,
@@ -55,7 +51,6 @@ export const nuspec = (
 </package>
 `;
 
-/** A Squirrel `-full.nupkg`: the app under `lib/net45/` (Velopack: `lib/app/`). */
 export const squirrelFullPackage = (
   options: {
     readonly id?: string;
@@ -85,7 +80,6 @@ export const squirrelFullPackage = (
   ]);
 };
 
-/** A Squirrel `-delta.nupkg` with bsdiff, diff and shasum parts. */
 export const squirrelDeltaPackage = (): Promise<Buffer> =>
   zipOf([
     { name: "DemoApp.nuspec", data: nuspec("DemoApp", "1.2.4") },
@@ -101,7 +95,6 @@ export const squirrelDeltaPackage = (): Promise<Buffer> =>
     },
   ]);
 
-/** RELEASES text, one `SHA1 filename size` line per entry. */
 export const releasesText = (
   entries: readonly {
     readonly sha1: string;
@@ -117,32 +110,23 @@ export const releasesText = (
     )
     .join("\r\n");
 
-/** PE header offset the resource fixture writes. */
 const PE_OFFSET = 0x80;
 
-/**
- * A PE32 Setup stub whose DATA/131 resource holds `bundle`, as Squirrel's
- * WriteZipToSetup stores it.
- */
 export const squirrelSetupImage = (bundle: Buffer, plus = false): Buffer => {
   const { bytes } = peResourceFixture(
     plus,
     [{ type: "DATA", name: 131, language: 1033, payload: bundle }],
     bundle.length + 4096,
   );
-  // The resource fixture leaves alignments zero; give the overlay owner the
-  // loader's usual values so the image end is computed.
   const optional = PE_OFFSET + 24;
   bytes.writeUInt32LE(0x1000, optional + 32);
   bytes.writeUInt32LE(0x200, optional + 36);
   return bytes;
 };
 
-/** A Setup stub with one package appended after its last section, as Velopack ships. */
 export const appendedPackageImage = (pkg: Buffer): Buffer =>
   peOverlayImage({ trailing: pkg });
 
-/** A Squirrel Setup bundle: Update.exe, RELEASES and the full package. */
 export const squirrelBundle = async (
   options: {
     readonly fullPackage?: Buffer;

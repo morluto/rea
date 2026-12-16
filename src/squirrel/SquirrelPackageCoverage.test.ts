@@ -6,7 +6,6 @@ import { inspectSquirrelPackageInputSchema } from "../domain/squirrel/squirrelPa
 import { squirrelSetupCoverage } from "./SquirrelPackageParser.js";
 
 it("folds a large admitted bundle without spreading packages into function arguments", () => {
-  // 131,072 outer members plus one entry per package fit max_entries=262,144.
   expect(
     inspectSquirrelPackageInputSchema.parse({
       path: resolve("Setup.exe"),

@@ -21,10 +21,8 @@ const releaseCheckStatusSchema =
   squirrelPackageSchema.shape.releases.unwrap().shape.entries.element.shape
     .check.shape.status;
 
-/** Serialized bytes the package list may use, half the default 32 KiB agent budget. */
 const PACKAGE_LIST_BYTES = 16 * 1024;
 
-/** Payload location, package identities and check counts; member and file rows stay in the complete parent. */
 export const squirrelPackageSummarySchema = squirrelPackageSchema
   .pick({ artifact: true, kind: true, flavor: true, coverage: true })
   .extend({
@@ -37,7 +35,6 @@ export const squirrelPackageSummarySchema = squirrelPackageSchema
         source: z.string().min(1),
         entry_count: count,
         malformed_line_count: count,
-        /** Entry count per check status; absent statuses are omitted. */
         checks: z.partialRecord(releaseCheckStatusSchema, count),
       })
       .nullable(),
@@ -70,7 +67,6 @@ export const squirrelPackageSummarySchema = squirrelPackageSchema
 
 const readReport = createAnalysisViewResultReader(squirrelPackageSchema);
 
-/** Summarize retained Squirrel facts without reopening the artifact. */
 export const projectSquirrelPackageView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

@@ -41,7 +41,6 @@ it("inventories the DATA/131 bundle members of a Setup.exe", async () => {
   ).toEqual([
     ["DemoApp-1.2.3-full.nupkg", "zip", "verified"],
     ["RELEASES", "file", "verified"],
-    // The fixture's Update.exe is an inert "MZ" text stub, not a PE.
     ["Update.exe", "unknown", "verified"],
   ]);
   expect(graph.limitations.join(" ")).toContain("DATA/131 PE resource");
@@ -117,7 +116,6 @@ it("never writes a hostile bundle member outside the output root", async () => {
     await materializeArtifactInventory(
       {
         inputPath: path,
-        // Setup.exe is admitted as a PE; extraction probes it for the bundle.
         inputFormat: "pe",
         outputRoot,
         occurrenceIds: snapshot.occurrences.map((row) => row.occurrence_id),
@@ -130,8 +128,6 @@ it("never writes a hostile bundle member outside the output root", async () => {
   } catch (cause: unknown) {
     inventoryError = cause;
   }
-  // Rejection is the expected outcome; if extraction ran, the hostile
-  // member still must not have escaped the output root.
   expect(inventoryError).toBeDefined();
   await expect(
     access(join(outputRoot, "..", "evil-full.nupkg")),

@@ -9,7 +9,6 @@ import type {
   SquirrelPackage,
 } from "../../domain/squirrel/squirrelPackage.js";
 
-/** Stable reads of Squirrel.Windows installers, packages and RELEASES files; nothing is run. */
 export interface SquirrelPackagePort {
   readonly identity: ProviderIdentity;
   close(): Promise<void>;

@@ -125,7 +125,6 @@ export const ZIP_READER_OPTIONS = {
   filenameValidation: "tolerant",
 } as const satisfies ZipReaderConstructorOptions;
 
-/** A ZIP that occupies one byte range of its carrier file. */
 export interface ZipCarrierRegion {
   readonly offset: number;
   readonly bytes: number;
@@ -135,7 +134,6 @@ class NodeFileReader extends Reader<string> {
   #handle: FileHandle | undefined;
   readonly #source: ArtifactFileSource;
   #initPromise: Promise<void> | undefined;
-  /** Carrier offset of archive byte 0. */
   #base = 0;
 
   constructor(

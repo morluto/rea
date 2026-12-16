@@ -59,7 +59,6 @@ import {
   ZIP_READER_OPTIONS,
 } from "../resources/index.js";
 
-/** Limitation wording owned by the parser; tests assert delivery through these. */
 export const SQUIRREL_LIMITATIONS = {
   base: "This workflow reads Squirrel.Windows installers, packages and RELEASES files without running Setup.exe or Update.exe, applying delta packages, or contacting an update feed.",
   releasesNotChecked:
@@ -74,7 +73,6 @@ export const SQUIRREL_LIMITATIONS = {
 
 const SHA1_CHUNK_BYTES = 1024 * 1024;
 
-/** What a caller-supplied lookup found for a package file a RELEASES entry names. */
 export type SquirrelSiblingObservation =
   | {
       readonly status: "found";
@@ -97,16 +95,11 @@ export interface SquirrelPackageContext {
   };
   readonly input: InspectSquirrelPackageInput;
   readonly signal?: AbortSignal;
-  /** Hash a package file beside the selected RELEASES file. */
   readonly observeSibling: (
     filename: string,
   ) => Promise<SquirrelSiblingObservation>;
 }
 
-/**
- * The caller's `max_entries`, charged once for every ZIP member the report
- * retains: the bundle listing and each package's contents together.
- */
 class EntryBudget {
   readonly #budget: Budget;
   constructor(readonly maximum: number) {
@@ -129,7 +122,6 @@ class EntryBudget {
     );
   }
 
-  /** The fixed directory-record ceiling, which no caller control raises. */
   exceededRecords(required: number): ParseFailureError<"limit"> {
     return decodeLimit(
       SQUIRREL_PACKAGE_FORMAT,
@@ -146,21 +138,13 @@ class EntryBudget {
     this.#budget.charge(count, () => this.exceeded(this.used + count));
   }
 
-  /** Return a charge whose rows are not retained. */
   refund(count: number): void {
     this.#budget.refund(count);
   }
 }
 
-/** Limit name for the shared bundle allowance; no parameter of this tool raises it. */
 export const SQUIRREL_BUNDLE_EXPANDED_BYTES = "bundle_expanded_bytes";
 
-/**
- * One expanded-byte allowance shared by every bundle member read from a
- * Setup.exe and by the metadata expanded from each bundled package, sized from
- * the bundle by the repo's archive expansion policy. `max_package_bytes` still
- * bounds each package; this bounds their total.
- */
 class ExpansionBudget {
   readonly #budget: Budget;
   constructor(bundleBytes: number) {
@@ -187,7 +171,6 @@ class ExpansionBudget {
     );
   }
 
-  /** The failure for a read that needs `bytes` more than is already used. */
   refusal(bytes: number): ParseFailureError<"limit"> {
     return this.exceeded(this.used + bytes);
   }
@@ -197,10 +180,6 @@ class ExpansionBudget {
   }
 }
 
-/**
- * zip.js throws its signal's reason. Give it an owned cancellation record so
- * the caller's abort stays cancellation rather than a ZIP read failure.
- */
 const ownedZipSignal = (
   signal: AbortSignal | undefined,
 ): { readonly signal?: AbortSignal; readonly release: () => void } => {
@@ -220,7 +199,6 @@ const ownedZipSignal = (
   };
 };
 
-/** A contiguous range of an admitted source, served as its own source. */
 const windowSource = (
   source: ByteSource,
   offset: number,
@@ -234,7 +212,6 @@ const windowSource = (
   };
   return {
     size: bytes,
-    // The prefix is filled on first use by callers that need it.
     prefix: Buffer.alloc(0),
     readRange,
   };
@@ -248,7 +225,6 @@ const withPrefix = async (
   prefix: await source.readRange(0, Math.min(bytes, source.size)),
 });
 
-/** SHA-1 of a whole source, read in bounded chunks. */
 const sourceSha1 = async (
   source: ByteSource,
   signal?: AbortSignal,
@@ -290,11 +266,6 @@ const wrapZipFailure = (cause: unknown, compressionMethod?: number): never =>
     compressionMethod,
   );
 
-/** Decode one NuGet package source into the Squirrel package facts it carries. */
-/**
- * The report's limitations in first-seen order, with a membership index so
- * merging another reader's warnings stays linear.
- */
 class LimitationList {
   readonly #seen = new Set<string>();
   readonly values: string[] = [];
@@ -310,7 +281,6 @@ class LimitationList {
     }
   }
 
-  /** Add each limitation not already reported. */
   merge(limitations: readonly string[]): void {
     for (const limitation of limitations)
       if (!this.#seen.has(limitation)) this.push(limitation);
@@ -348,8 +318,6 @@ const readPackage = async (
       expansion,
     );
   } catch (cause: unknown) {
-    // The package was given what is left of the shared budget; report the
-    // caller's control and the combined need, not the remainder.
     if (
       cause instanceof ParseFailureError &&
       cause.failure.kind === "limit" &&
@@ -420,7 +388,6 @@ const checkRelease = (
   };
 };
 
-/** RELEASES text, or the failure when the bytes are not UTF-8. */
 const decodeReleases = (
   bytes: Uint8Array,
 ):
@@ -440,7 +407,6 @@ const releasesTooLarge = (maximum: number, required: number) =>
     { name: "max_releases_bytes", maximum, required },
   );
 
-/** Only a bare file name can name a package beside RELEASES. */
 const isLocalReleaseName = (filename: string): boolean =>
   !/[/\\:]/u.test(filename) && filename !== "." && filename !== "..";
 
@@ -453,10 +419,6 @@ const nonLocalRelease = (filename: string): SquirrelSiblingObservation => ({
 const malformedReleasesLimitation = (count: number): string =>
   `${String(count)} RELEASES line(s) are not \`SHA1 filename size\` entries; Squirrel refuses such a file.`;
 
-/**
- * Check every RELEASES entry once per distinct file name: repeated lines reuse
- * the first observation instead of reading the package again.
- */
 const checkReleases = async (
   entries: readonly ParsedReleaseEntry[],
   observe: (filename: string) => Promise<SquirrelSiblingObservation>,
@@ -484,7 +446,6 @@ const checkReleases = async (
   return checked;
 };
 
-/** Malformed lines and unchecked entries leave the RELEASES reading partial. */
 const releasesCoverage = (
   releases: NonNullable<SquirrelPackage["releases"]>,
 ): CoverageStatus =>
@@ -499,7 +460,6 @@ const flavorOf = (
 ): SquirrelFlavor =>
   packages.find((entry) => entry.flavor !== "unknown")?.flavor ?? fallback;
 
-/** Fold admitted bundle facts without one function argument per package. */
 export const squirrelSetupCoverage = (
   listing: CoverageStatus,
   packages: readonly Pick<SquirrelPackageEntry, "coverage">[],
@@ -561,7 +521,6 @@ const parseReleasesFile = async (
   return {
     artifact: context.artifact,
     kind: "releases",
-    // Velopack writes channel-suffixed RELEASES-<channel> files.
     flavor: /^releases-.+/iu.test(base) ? "velopack" : "unknown",
     setup: null,
     releases,
@@ -597,7 +556,6 @@ const parsePackageFile = async (
   };
 };
 
-/** Central-directory listing of one ZIP source under the entry budget. */
 const listZip = async (
   reader: ZipReader<unknown>,
   source: ByteSource,
@@ -608,11 +566,6 @@ const listZip = async (
   coverage: ReturnType<typeof zipListingCoverage>;
 }> => {
   const entries: Entry[] = [];
-  // Only members the report retains are charged: file entries with a
-  // logical path. Directory records and dropped names cost no budget, but
-  // every record is stored for coverage accounting, so the total record
-  // count is bounded separately at the budget's schema maximum: no caller
-  // may raise max_entries past it, so more records can never be used.
   let retained = 0;
   try {
     for await (const { entry, declaredEntries } of zipDirectoryRecords(
@@ -652,7 +605,6 @@ const readMember = async (
   shared: ExpansionBudget,
   signal: AbortSignal | undefined,
 ): Promise<Uint8Array> => {
-  // The member's own budget names it unless the shared allowance is smaller.
   const ownExceeded = (required?: number) =>
     decodeLimit(
       SQUIRREL_PACKAGE_FORMAT,
@@ -735,7 +687,6 @@ const parseSetup = async (
           ]
         : [],
     );
-    // A root .nuspec makes the payload itself one package, as Velopack appends it.
     const isPackage = files.some(
       (file) =>
         !file.path.includes("/") && file.path.toLowerCase().endsWith(".nuspec"),
@@ -749,8 +700,6 @@ const parseSetup = async (
       content: isPackage ? ("package" as const) : ("bundle" as const),
     };
     if (isPackage) {
-      // The payload is the package: its listing rows are not retained beside
-      // the package's own contents, so they are charged once, by readPackage.
       budget.refund(files.length);
       const entry = await readPackage(
         bundle,
@@ -779,8 +728,6 @@ const parseSetup = async (
         limitations: finishLimitations(limitations, [entry]),
       };
     }
-    // A package payload's names are reported by its own NuGet read; a
-    // bundle's member names keep their raw bytes and encoding caveat here.
     for (const { entry, name } of files)
       for (const limitation of zipEntryNameLimitations(entry))
         limitations.push(`ZIP member ${JSON.stringify(name)}: ${limitation}`);
@@ -793,8 +740,6 @@ const parseSetup = async (
       encrypted: entry.encrypted === true,
     }));
     const packages: SquirrelPackageEntry[] = [];
-    // Member hashes by ZIP record, so members whose names normalize alike
-    // keep their own bytes. A RELEASES entry resolves to the member beside it.
     const hashed = new Map<FileEntry, { sha1: string; bytes: number }>();
     const hashMember = async (file: (typeof files)[number]) => {
       const known = hashed.get(file.entry);
@@ -813,8 +758,6 @@ const parseSetup = async (
     const releasesMembers = files.filter(
       (_file, index) => members[index]?.role === "releases",
     );
-    // Package and RELEASES members the report could not read leave the
-    // bundle's coverage partial.
     let unreadMembers = false;
     for (const [index, file] of files.entries()) {
       const role = members[index]?.role;
@@ -824,8 +767,6 @@ const parseSetup = async (
         unreadMembers = true;
         continue;
       }
-      // Packages are read in listing order before any RELEASES check, so
-      // every package member is read here exactly once.
       const { known, bytes } = await hashMember(file);
       if (bytes === undefined) continue;
       packages.push(
@@ -864,7 +805,6 @@ const parseSetup = async (
             context.signal,
           ),
         ).text;
-        // The packages beside it are already read and stay in the report.
         if (releasesText === undefined)
           limitations.push(
             SQUIRREL_LIMITATIONS.undecodableReleasesMember(releasesMember.name),
@@ -878,7 +818,6 @@ const parseSetup = async (
         0,
         releasesMember.path.lastIndexOf("/") + 1,
       );
-      // One index of full member paths, keeping every member that shares one.
       const byPath = new Map<string, (typeof files)[number][]>();
       for (const file of files) {
         const key = file.path.toLowerCase();
@@ -893,7 +832,6 @@ const parseSetup = async (
         const matches = byPath.get(target.toLowerCase()) ?? [];
         const [only] = matches;
         if (only === undefined) {
-          // An incomplete listing cannot establish that a member is absent.
           return listing.coverage.status === "complete"
             ? { status: "missing", path: target }
             : {
@@ -980,11 +918,6 @@ const parseSetup = async (
   }
 };
 
-/**
- * Inspect one Squirrel.Windows artifact without running or applying it. The
- * selected file's bytes choose the reading: an MZ image is a Setup.exe, a ZIP
- * is a package, and other text is a RELEASES file.
- */
 export const parseSquirrelPackage = async (
   source: PrefixedByteSource,
   context: SquirrelPackageContext,

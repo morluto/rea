@@ -15,7 +15,6 @@ import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_squirrel_package";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class SquirrelPackageService {
   constructor(readonly provider: SquirrelPackagePort) {}
 
@@ -54,7 +53,6 @@ export class SquirrelPackageService {
   }
 }
 
-/** The report stays within the caller's budgets and its own counts agree. */
 const validReport = (
   report: SquirrelPackage,
   input: InspectSquirrelPackageInput,

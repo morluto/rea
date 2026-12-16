@@ -11,7 +11,6 @@ import { locatePeResourcePayloads } from "../pe/peResourceLayout.js";
 import { hasZipSignature } from "../zipPackageFormat.js";
 import { SQUIRREL_SETUP_RESOURCE } from "./squirrelPackage.js";
 
-/** Limitation wording owned by the payload locator. */
 export const SQUIRREL_SETUP_LIMITATIONS = {
   noPayload:
     "No Squirrel payload was located: the image has no ZIP in its DATA/131 resource or at the start of its overlay. The installer layout is unknown.",
@@ -27,7 +26,6 @@ export const SQUIRREL_SETUP_LIMITATIONS = {
     `The DATA/131 resource has ${String(count)} language entries; the first was read.`,
 } as const;
 
-/** Where a Setup.exe keeps its payload, and how it was found. */
 export interface SquirrelSetupPayload {
   readonly location: "resource" | "overlay";
   readonly foundBy: string;
@@ -35,13 +33,6 @@ export interface SquirrelSetupPayload {
   readonly bytes: number;
 }
 
-/**
- * Where a Setup.exe keeps its payload: the DATA/131 resource the Squirrel
- * stub reads, else a ZIP that starts the PE overlay. Only the PE headers,
- * the resource directories on that path and four leading payload bytes are
- * read. An unreadable resource tree or overlay is a limitation, not absence;
- * a resource-walk allowance and a malformed PE header remain failures.
- */
 export const locateSquirrelSetupPayload = async (
   source: PrefixedByteSource,
 ): Promise<{
@@ -55,13 +46,9 @@ export const locateSquirrelSetupPayload = async (
     "headers",
   );
   const imageFormat = image.bits === 64 ? "pe32-plus" : "pe32";
-  // A section whose raw bytes leave the file means the download was cut
-  // short; its resources and overlay are unreadable, not absent.
   const headerFacts = peOverlayHeaderFacts(image);
   for (const section of headerFacts.sections)
     if (
-      // Whether a section extends the on-disk image is the overlay owner's
-      // decision; a section it leaves out is not truncation here either.
       peSectionExtendsImage(section.sizeOfRawData, section.characteristics) &&
       section.pointerToRawData + section.sizeOfRawData > source.size
     )

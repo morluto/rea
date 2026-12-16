@@ -43,7 +43,6 @@ import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailu
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 
 const OPERATION = "inspect_squirrel_package";
-/** Retained leading bytes: enough for the PE headers the payload locator reads first. */
 const PREFIX_BYTES = 4096;
 
 const budgetParameter = (name: string): SquirrelPackageBudget | undefined =>
@@ -68,9 +67,6 @@ const squirrelFailure = (
       recognise: (failure, origin) => {
         const depth = xmlElementDepthConstraint(OPERATION, input.path, failure);
         if (depth !== undefined) return depth;
-        // Only this workflow's own limits name a caller budget. The PE
-        // resource walk and the NuGet .nuspec read run under fixed
-        // allowances that no parameter of this tool raises.
         if (
           isParseLimit(failure, NUGET_NUPKG_FORMAT) ||
           isParseLimit(failure, "pe") ||
@@ -182,7 +178,6 @@ const squirrelFailure = (
   );
 };
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class SquirrelPackageProvider {
   readonly identity = SQUIRREL_PACKAGE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
@@ -202,11 +197,7 @@ export class SquirrelPackageProvider {
     let identity:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
-    // A report that passed the final identity check survives a failed or
-    // cancelled close as a partial observation.
     let completed: SquirrelPackage | undefined;
-    // max_file_bytes is one total for the selected file and every package a
-    // RELEASES entry names, so a long list cannot multiply the reads.
     const readBytes = new Budget(input.max_file_bytes);
     try {
       return await this.#resources.run(async () =>
@@ -219,7 +210,6 @@ export class SquirrelPackageProvider {
             resourceScope: this.#resources,
             onIdentity: (verified) => {
               identity = verified;
-              // The identity pass already bounded the file by max_file_bytes.
               readBytes.chargeOverCommitting(verified.bytes);
             },
             onVerifiedResult: (verified) => {
@@ -252,10 +242,6 @@ export class SquirrelPackageProvider {
     }
   }
 
-  /**
-   * SHA-1 and length of one package file a RELEASES entry names, in one stable
-   * pass charged to the inspection's max_file_bytes total.
-   */
   async #observeSibling(
     path: string,
     allowance: Budget,
@@ -298,8 +284,6 @@ export class SquirrelPackageProvider {
         bytes: streamed.size,
       };
     } catch (cause: unknown) {
-      // A failed close keeps its descriptor owned: report it as cleanup
-      // through the inspection failure, not as an unchecked line.
       if (
         signal?.aborted === true ||
         (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)

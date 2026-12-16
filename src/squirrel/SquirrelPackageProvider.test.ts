@@ -336,11 +336,6 @@ it("checks RELEASES entries against the package files beside it", async () => {
   });
 });
 
-/**
- * Runs `run` while counting the elements that array searches may visit. Unlike
- * elapsed time, the count does not depend on how loaded the host is, and a
- * merge that searches the growing list once per warning multiplies it.
- */
 const elementsSearchedDuring = async <T>(run: () => Promise<T>) => {
   let searched = 0;
   const counted = (original: (...args: never[]) => unknown) =>
@@ -366,13 +361,11 @@ const elementsSearchedDuring = async <T>(run: () => Promise<T>) => {
 };
 
 it("merges thousands of distinct package warnings in linear time", async () => {
-  // Each CP437-named member yields its own warning carrying the raw name.
   const prefix = `lib/net45/${"p".repeat(240)}`;
   const writer = new ZipWriter(new Uint8ArrayWriter(), {
     useUnicodeFileNames: false,
     encodeText: (text) => Uint8Array.from(text, (char) => char.charCodeAt(0)),
   });
-  // Below the 16384 default max_entries.
   const members = 14_000;
   for (let index = 0; index < members; index += 1)
     await writer.add(
@@ -389,13 +382,10 @@ it("merges thousands of distinct package warnings in linear time", async () => {
       limitation.includes("CP437 fallback"),
     ),
   ).toHaveLength(members);
-  // About 4 per member; searching the growing list instead takes about 7,000.
   expect(searched).toBeLessThan(members * 20);
 });
 
 it("keeps the raw name and encoding caveat of a CP437-named bundle member", async () => {
-  // A member name without the UTF-8 flag or a Unicode Path field is decoded
-  // as CP437; the report keeps its original bytes, as the NuGet reader does.
   const fullPackage = await squirrelFullPackage();
   const legacyName = "Update\u00e9.dat";
   const writer = new ZipWriter(new Uint8ArrayWriter(), {
@@ -425,7 +415,6 @@ it("keeps the raw name and encoding caveat of a CP437-named bundle member", asyn
   const report = reportOf(
     await inspectFile("Setup.exe", squirrelSetupImage(bundle)),
   );
-  // 0xE9 is "Θ" in CP437.
   expect(report.setup?.members.map(({ path }) => path)).toContain(
     "Update\u0398.dat",
   );
@@ -451,7 +440,6 @@ it("charges every package check to one shared max_file_bytes allowance", async (
       filename: "DemoApp-1.0.0-full.nupkg",
       size: first.length,
     },
-    // A repeated name reuses the first reading and is not charged again.
     {
       sha1: sha1Hex(first),
       filename: "DemoApp-1.0.0-full.nupkg",
@@ -463,7 +451,6 @@ it("charges every package check to one shared max_file_bytes allowance", async (
       size: second.length,
     },
   ]);
-  // Each package fits max_file_bytes alone; together they do not.
   const report = reportOf(
     await inspectFile("RELEASES", text, { max_file_bytes: 1000 }, root),
   );
@@ -489,7 +476,6 @@ it("counts the selected RELEASES file in the same max_file_bytes total", async (
       size: pkg.length,
     },
   ]);
-  // The package fits max_file_bytes alone, but not after the RELEASES file.
   const report = reportOf(
     await inspectFile(
       "RELEASES",
@@ -631,7 +617,6 @@ it.each([
 );
 
 it("reads a bundle that ends in an optional ZIP64 tail", async () => {
-  // zip.js alone misplaces the directory for some first-record lengths.
   const { bundle } = await squirrelBundle();
   const { bytes } = optionalZip64Archive(bundle, { firstRecordBytes: 76 });
   const report = reportOf(
@@ -703,7 +688,6 @@ it("refuses a bundled package that expands past max_package_bytes", async () => 
 });
 
 it("charges max_entries once across the bundle and every package in it", async () => {
-  // Each package alone fits the budget; the bundle and both packages do not.
   const first = await squirrelFullPackage();
   const second = await squirrelFullPackage({ version: "1.2.4" });
   const bundle = await zipOf([
@@ -751,7 +735,6 @@ it("checks a bundled RELEASES entry against the member beside it, not a same-nam
     ["not-checked", "https://updates.invalid/DemoApp-1.2.3-full.nupkg"],
   ]);
   expect(report.releases?.malformed_lines).toEqual([3]);
-  // Malformed and unchecked RELEASES lines leave the reading partial.
   expect(report.coverage.status).toBe("partial");
 });
 
@@ -809,8 +792,6 @@ it("keeps cancellation during a bundled package read as cancellation", async () 
     prefix: image.subarray(0, 4096),
     size: image.length,
     readRange: async (at: number, length: number) => {
-      // The payload hash reads the whole bundle at once; the package read
-      // that follows the listing is the first smaller read of its bytes.
       if (
         length < bundle.length &&
         at < dataStart + fullPackage.length &&
@@ -837,7 +818,6 @@ it("keeps cancellation during a bundled package read as cancellation", async () 
 });
 
 it("counts an appended package's entries once", async () => {
-  // Three members: the .nuspec and two app files.
   const pkg = await squirrelFullPackage({
     appRoot: "lib/app/",
     electron: "none",
