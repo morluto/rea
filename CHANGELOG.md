@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Avoid validating and hashing freshly created file-window Evidence twice.
+
 - Let automated triage add missing pull request labels after the PR title check and during the scheduled repair pass. [#19965](https://github.com/morluto/rea/issues/19965).
 
 - Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).

@@ -155,6 +155,9 @@ export class WindowedFileInspection<
           spec.provider,
           operation,
           spec.parameters(input),
+          [],
+          undefined,
+          { immutable: true },
         ),
         callerInputPath,
       );
