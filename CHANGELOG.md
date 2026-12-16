@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Scan long ASCII spans in batches when file string inspection selects UTF-8 only.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -358,6 +356,8 @@
 - Keep all equally shallow launch candidates when inspecting releases with many executables. [#19780](https://github.com/morluto/rea/pull/19780). Thanks @ShuaixinHuang01.
 
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
+
+- Scan long ASCII spans in batches when file string inspection selects UTF-8 only.
 
 - Run pull-request native MCP catalog checks on Linux ARM64 to reduce runner waits.
 
