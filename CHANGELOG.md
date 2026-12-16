@@ -215,6 +215,8 @@
 
 - Give full Source tests up to 13 minutes on slower runners and keep time reserved for publishing the report. [#19710](https://github.com/morluto/rea/issues/19710).
 
+- Avoid a redundant hdiutil checksum command when setting up the caller-owned image in the macOS DMG recovery test.
+
 - Give the nightly mutation sweep TypeScript checkers the same heap limit as the CI preflight.
 
 - Reuse cached npm metadata when verifying a package install with optional dependencies omitted.
