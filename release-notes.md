@@ -42,6 +42,7 @@
 
 ### Features
 
+* **analysis-view:** filter module references by imported node ID ([#19872](https://github.com/morluto/rea/issues/19872)) ([564a965](https://github.com/morluto/rea/commit/564a9651ce7943d2dd9339a4ae46e0ac03b5c5fe))
 * **api-contract:** resolve same-document OpenAPI path item references ([#15966](https://github.com/morluto/rea/issues/15966)) ([d318d75](https://github.com/morluto/rea/commit/d318d752a598a3389b9ddfeb9c414e04d878f732))
 * **apple:** detect CarPlay scenes and entitlements, including video ([#19381](https://github.com/morluto/rea/issues/19381)) ([6b917dd](https://github.com/morluto/rea/commit/6b917ddf4f2a37ae30b16e6a7dfa8919fb447d7c))
 * **artifacts:** extract stored Unix ar members ([#15248](https://github.com/morluto/rea/issues/15248)) ([dd52af8](https://github.com/morluto/rea/commit/dd52af8c92d614a02f13270bb6ac64aa2262406a))
@@ -919,6 +920,7 @@
 * **javascript:** decouple per-source analysis from app capacity and reuse by digest ([#19315](https://github.com/morluto/rea/issues/19315)) ([4f7d0eb](https://github.com/morluto/rea/commit/4f7d0eb1816c29a0643094080076cea7128d064a))
 * **javascript:** reuse graph and module coverage projections ([#19832](https://github.com/morluto/rea/issues/19832)) ([5d6f10b](https://github.com/morluto/rea/commit/5d6f10b19009c0e245b9d07e4675a084e3bd374a))
 * **javascript:** schedule each SDK re-export binding once ([#19875](https://github.com/morluto/rea/issues/19875)) ([6ab31d4](https://github.com/morluto/rea/commit/6ab31d4354cdc247ea24bef5191efa1d91ba3e04))
+* **javascript:** skip primitive leaves in returned array traversal ([#19869](https://github.com/morluto/rea/issues/19869)) ([bd6168f](https://github.com/morluto/rea/commit/bd6168f4f442a1fa64f1719bd903a5107679c776))
 * **json:** reuse encoded keys across object rows ([#19586](https://github.com/morluto/rea/issues/19586)) ([b081472](https://github.com/morluto/rea/commit/b081472df7de5042edb6292d5efa7367db98e84b))
 * **managed:** index method locks during reconstruction imports ([#19520](https://github.com/morluto/rea/issues/19520)) ([d21d1a4](https://github.com/morluto/rea/commit/d21d1a42d5100e9abf17e0d22777b8638743ead4))
 * **mcp:** complete retained Evidence without rebuilding bundles ([#15210](https://github.com/morluto/rea/issues/15210)) ([891a999](https://github.com/morluto/rea/commit/891a999a127e47c93a53de817a4953f799364a6c))
