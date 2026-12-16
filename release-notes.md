@@ -211,6 +211,7 @@
 * **artifacts:** refuse a bare NUL path segment on Windows ([#16216](https://github.com/morluto/rea/issues/16216)) ([2a23b2c](https://github.com/morluto/rea/commit/2a23b2c0619fca536c546c6ad0a007ed3da8f76e))
 * **artifacts:** refuse an unrepresentable Windows name as such ([#15246](https://github.com/morluto/rea/issues/15246)) ([7741d92](https://github.com/morluto/rea/commit/7741d92531a17d67782291f144df4b1bec89cb28))
 * **artifacts:** refuse an unusable extract_artifact output_root first, as caller input ([#15387](https://github.com/morluto/rea/issues/15387)) ([080635e](https://github.com/morluto/rea/commit/080635e7eba3245c8541eccd53391e0462c38319))
+* **artifacts:** release buffered PyInstaller members on suppressed abort events ([#19738](https://github.com/morluto/rea/issues/19738)) ([bcf28aa](https://github.com/morluto/rea/commit/bcf28aa047d389c5f86f7781ad90cae31aaa3d9c))
 * **artifacts:** release idle member streams when abort propagation stops ([#19482](https://github.com/morluto/rea/issues/19482)) ([700376a](https://github.com/morluto/rea/commit/700376a75c263cb6e6dec0c3384a703907d1f72c))
 * **artifacts:** report a DDS with no payload bytes as truncated ([3474dd6](https://github.com/morluto/rea/commit/3474dd6716fb91ff3c5f6f9a0f90474379852479)), refs [#15674](https://github.com/morluto/rea/issues/15674)
 * **artifacts:** report an unrecognized file's leading bytes and working fallbacks ([#16508](https://github.com/morluto/rea/issues/16508)) ([35d0d01](https://github.com/morluto/rea/commit/35d0d013c1f742d4dcfbfea7c8cf419df45f9d89))
