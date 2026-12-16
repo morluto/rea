@@ -71,7 +71,7 @@ export const remainingBudgetForDepth = (
 export class DepsJsonScanner {
   readonly #len: number;
   readonly #isBytes: boolean;
-  #pos = 0;
+  #pos = 0; // not-an-allowance: Current byte or character offset in the source.
 
   constructor(
     private readonly source: string | Uint8Array,

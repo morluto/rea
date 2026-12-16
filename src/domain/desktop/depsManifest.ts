@@ -27,12 +27,6 @@ import {
   type TargetBucket,
 } from "./depsManifestBuckets.js";
 
-export type { DotnetDepsParseError } from "./depsJsonScanner.js";
-export type {
-  DotnetDepsAsset,
-  DotnetDepsAssetKind,
-} from "./depsManifestBuckets.js";
-
 export interface DotnetDepsManifest {
   readonly runtime_target: string | null;
   readonly targets: readonly string[];
