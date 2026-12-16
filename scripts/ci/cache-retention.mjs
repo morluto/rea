@@ -191,23 +191,16 @@ export async function listAllCaches(request, repository, prefix) {
       !Array.isArray(body.actions_caches)
     )
       throw new Error("GitHub cache list is malformed");
-    if (body.total_count !== undefined) {
-      expected ??= body.total_count;
-      if (
-        !Number.isSafeInteger(expected) ||
-        expected < 0 ||
-        expected !== body.total_count
-      )
-        throw new Error(
-          "GitHub cache list is incomplete or changed during pagination",
-        );
-    }
+    const count = body.total_count;
+    if (!Number.isSafeInteger(count) || count < 0)
+      throw new Error("GitHub cache list has a missing or invalid total_count");
+    expected ??= count;
+    // GitHub may report zero on a page beyond the last matching cache.
+    if (expected !== count && (count !== 0 || body.actions_caches.length > 0))
+      throw new Error("GitHub cache list changed during pagination");
     caches.push(...body.actions_caches);
     if (body.actions_caches.length < PAGE_SIZE) {
-      if (
-        expected !== undefined &&
-        new Set(caches.map((cache) => cache?.id)).size !== expected
-      )
+      if (new Set(caches.map((cache) => cache?.id)).size !== expected)
         throw new Error("GitHub cache list is incomplete");
       return caches;
     }
