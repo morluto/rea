@@ -50,12 +50,23 @@ it("returns a remembered root's size without walking it, and looks up only the r
   const member = Object.freeze({ text: "雪" });
   const root = Object.freeze({ member });
   const exact = Buffer.byteLength(JSON.stringify(root));
-  // A remembered member is still walked inside an unremembered root.
   rememberJsonValueByteLength(member, 1);
   expect(jsonValueByteLength(root)).toBe(exact);
-  // A remembered root answers with its size, at any budget.
   rememberJsonValueByteLength(root, exact + 1000);
   expect(jsonValueByteLength(root)).toBe(exact + 1000);
   expect(jsonValueByteLength(root, 0)).toBe(exact + 1000);
   expect(jsonValueByteLength({ ...root })).toBe(exact);
+});
+
+it("does not read array elements after structure or a prior value proves overflow", () => {
+  for (const prefix of [[], ["雪".repeat(12)]]) {
+    const values: JsonValue[] = [...prefix];
+    Object.defineProperty(values, values.length, {
+      get() {
+        throw new Error("unexpected read");
+      },
+    });
+    const budget = prefix.length === 0 ? 1 : 10;
+    expect(jsonValueByteLength(values, budget)).toBeGreaterThan(budget);
+  }
 });

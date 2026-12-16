@@ -337,7 +337,6 @@ interface DeepProviderFixture {
   available: boolean;
   fail: boolean;
   onProfile: (() => void) | undefined;
-  /** Holds each call while set. */
   pending: (() => Promise<ReturnType<typeof successfulExecution>>) | undefined;
 }
 

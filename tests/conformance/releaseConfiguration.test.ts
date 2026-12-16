@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 import { Generic } from "release-please/build/src/updaters/generic.js";
 import { GenericJson } from "release-please/build/src/updaters/generic-json.js";
@@ -8,6 +9,8 @@ import { parse } from "yaml";
 
 import { SUPPORTED_NODE_VERSION_RANGE } from "../../src/domain/runtimeVersion.js";
 import { MCP_STARTUP_POLICY } from "../../src/config/mcpStartupPolicy.js";
+import { syncCursorPluginSkill } from "../../scripts/lib/cursor-plugin-bundle.mjs";
+import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const readJson = async (path: string): Promise<unknown> =>
   JSON.parse(await readFile(path, "utf8")) as unknown;
@@ -194,6 +197,44 @@ it("advances the version exposed in metadata, installation examples, and plugin 
     updated.set(extraFile.path, updater.updateContent(content));
   }
 
+  const cursorSkill =
+    ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md";
+  const cursorBefore = await readFile(cursorSkill, "utf8");
+  const cursorAfter = updated.get(cursorSkill);
+  expect(cursorAfter).toBeDefined();
+  const pins = (text: string) =>
+    [...text.matchAll(/rea-agents@(\d+\.\d+\.\d+(?:-[\w.-]+)?)/gu)].map(
+      (match) => match[1],
+    );
+  expect(pins(cursorBefore)).toEqual([
+    packageJson.version,
+    packageJson.version,
+  ]);
+  expect(pins(cursorAfter ?? "")).toEqual([nextVersion, nextVersion]);
+  expect(cursorAfter).toContain("rea-agents@latest setup");
+  const unrelated = "\nNode 24.22.1 is an independent prerequisite.\n";
+  expect(new Generic({ version }).updateContent(cursorBefore + unrelated)).toBe(
+    cursorAfter + unrelated,
+  );
+  const cursorRoot = await createTestTempDirectory("rea-cursor-release-pin-");
+  const cursorSource = join(
+    cursorRoot,
+    ".agents/skills/reverse-engineer-anything",
+  );
+  await mkdir(cursorSource, { recursive: true });
+  await writeFile(
+    join(cursorRoot, "package.json"),
+    JSON.stringify({ name: "rea-agents", version: nextVersion }),
+  );
+  await writeFile(
+    join(cursorSource, "SKILL.md"),
+    await readFile(".agents/skills/reverse-engineer-anything/SKILL.md", "utf8"),
+  );
+  await syncCursorPluginSkill({ root: cursorRoot, check: false });
+  expect(await readFile(join(cursorRoot, cursorSkill), "utf8")).toBe(
+    cursorAfter,
+  );
+
   const installation = "docs/getting-started/installation.md";
   const installationBefore = await readFile(installation, "utf8");
   const installationAfter = updated.get(installation) ?? "";
@@ -319,8 +360,6 @@ describe("plugin release pins", () => {
     cursorPluginManifest,
     cursorPluginServer,
   ])("stores %s in the form Release Please rewrites it to", async (path) => {
-    // Release Please reserializes JSON extra-files, so any other layout
-    // would change formatting in every release PR.
     const content = await readFile(path, "utf8");
 
     expect(content).toBe(`${JSON.stringify(JSON.parse(content), null, 2)}

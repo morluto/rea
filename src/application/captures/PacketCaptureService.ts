@@ -17,7 +17,6 @@ import {
   selectedRecording,
 } from "../RecordingInspection.js";
 
-/** One shared validation and Evidence owner for CLI and MCP. */
 export class PacketCaptureService extends ArtifactProviderService<PacketCapturePort> {
   inspect(
     raw: unknown,

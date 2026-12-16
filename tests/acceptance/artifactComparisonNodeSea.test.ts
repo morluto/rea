@@ -76,7 +76,6 @@ it("compares raw SEA asset keys without interpreting serialization order as meta
     sameKey.changes.filter(({ logical_path }) => logical_path !== "."),
   ).toEqual([]);
 
-  // Recommit the reduced graph before sealing modeled historical Evidence.
   const historical = historicalInventoryEvidence(left, (occurrence) => {
     if (occurrence.format_metadata?.kind !== "node-sea-entry")
       return occurrence;

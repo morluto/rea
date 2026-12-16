@@ -56,7 +56,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** Real native archives and cryptography; substitute only the test publisher identity. */
 const fixture = async (family: "deb" | "arch" = "deb") => {
   const directory = await createTestTempDirectory("rea-linux-publisher-");
   const packageRoot = join(directory, "package-root");
@@ -413,8 +412,6 @@ describe("Linux signed package retention boundary", () => {
         expect(Object.hasOwn(cached.release, "__proto__")).toBe(true);
         expect(cached.release["__proto__"]).toEqual(vendor);
         await f.publisher.close();
-        // A new instance alone still shares process-local cryptographic proofs.
-        // Reload the owner and assert actual PGP and native payload inspection.
         vi.resetModules();
         const coldSignatures =
           await import("../../../src/process/DetachedPgpSignature.js");
@@ -521,8 +518,6 @@ linux.each([
       ok: false,
     });
     expect(network).not.toHaveBeenCalled();
-    // An explicitly approved fresh package can repair this entry while
-    // preserving the original evidence and keeping ordinary reads strict.
     expect(
       await f.publisher.retainVerifiedArchive(verifiedArchive, f.archive),
     ).toEqual({ ok: true, value: undefined });
@@ -782,7 +777,6 @@ linux(
       ).toMatchObject({
         ok: false,
         error: {
-          // The signature verified; only the feed's launcher digest differs.
           reason: "launcher_digest_mismatch",
           message: expect.stringContaining(f.release.main_exe_hash),
         },

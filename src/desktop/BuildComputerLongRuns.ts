@@ -5,6 +5,7 @@ import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   cancelledBy,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -26,11 +27,9 @@ interface Job {
   readonly path: string;
   readonly token: string;
   readonly stdout: string;
-  /** Failures naming this job, kept to retain its completion receipt. */
   readonly failures: Set<WeakRef<ProviderCleanupError>>;
 }
 
-/** Owns REA commands that need longer than one computer-exec call permits. */
 export class BuildComputerLongRuns {
   readonly #jobs = new Set<Job>();
 
@@ -55,14 +54,14 @@ export class BuildComputerLongRuns {
     readonly stderr: string;
   }> {
     const { signal } = options;
-    if (signal.aborted) throw cancelledBy(OPERATION, signal);
+    if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
     const previous = await this.release();
     if (!previous.verified)
       throw this.#cleanupFailure(
         previous.reason,
-        signal.aborted ? cancelledBy(OPERATION, signal) : undefined,
+        isAborted(signal) ? cancelledBy(OPERATION, signal) : undefined,
       );
-    if (signal.aborted) throw cancelledBy(OPERATION, signal);
+    if (isAborted(signal)) throw cancelledBy(OPERATION, signal);
     const token = randomUUID();
     const job: Job = {
       path: `${options.work}/jobs/${token}`,
@@ -164,7 +163,7 @@ export class BuildComputerLongRuns {
         };
       }
     } catch (cause: unknown) {
-      const primary = signal.aborted
+      const primary = isAborted(signal)
         ? cancelledBy(OPERATION, signal)
         : cause instanceof AnalysisError
           ? cause
@@ -172,17 +171,18 @@ export class BuildComputerLongRuns {
               userMessage: errorMessage(cause),
               cause,
             });
-      if (signal.aborted && cause instanceof AnalysisError && cause !== primary)
+      if (
+        isAborted(signal) &&
+        cause instanceof AnalysisError &&
+        cause !== primary
+      )
         primary.retainSecondaryFailure(cause);
       if (observedCommand !== undefined)
         primary.retainDiagnostics({ completed_command: observedCommand });
       if (!this.#jobs.has(job)) throw primary;
       const released = await this.#cancel(job);
       const completed = released.completed ?? observedCommand;
-      // A cancellation that arrived while the job was being cancelled is
-      // later than the failure already determined above; keep that failure
-      // primary and retain the cancellation beside it.
-      if (signal.aborted && !(primary instanceof AnalysisCancelledError))
+      if (isAborted(signal) && !(primary instanceof AnalysisCancelledError))
         analysisErrorWithCancellation(primary, cancelledBy(OPERATION, signal));
       if (released.verified) {
         if (completed !== undefined)
@@ -196,7 +196,6 @@ export class BuildComputerLongRuns {
     }
   }
 
-  /** Stop each command and retain any job whose completion cannot be confirmed. */
   async release(): Promise<ComputerRelease> {
     const failures: string[] = [];
     for (const job of this.#jobs) {
@@ -212,10 +211,7 @@ export class BuildComputerLongRuns {
         };
   }
 
-  /** Clear retained jobs after a verified computer teardown removed their processes. */
   resolveAfterVerifiedComputerTeardown(): void {
-    // Each retained failure's release claim reads job membership, so leaving
-    // the set is what records the verified stop.
     this.#jobs.clear();
   }
 

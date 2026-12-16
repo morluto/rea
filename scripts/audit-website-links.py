@@ -50,7 +50,6 @@ def github_contents(repo, parts, raw_file=False):
     ref = parts[0]
     suffix = "/".join(parts)
     if namespace or not re.fullmatch(r"[0-9a-f]{40}", ref):
-        # GitHub uses the longest matching ref before the source path.
         scopes = (namespace,) if namespace else ("heads", "tags")
         matches = []
         for scope in scopes:
@@ -161,7 +160,7 @@ def external_links(root):
 
     def add(value, source):
         if re.match(r"\s*https?:", value, re.IGNORECASE):
-            references.setdefault(value, []).append(str(source.relative_to(root)))
+            references.setdefault(value, []).append(source.relative_to(root).as_posix())
 
     for path in sorted((root / "website/public").rglob("*.html")):
         for value in html_references(path.read_text(encoding="utf-8")):

@@ -294,7 +294,6 @@ it("retains binary names and exact numbers alongside partial command fields", ()
       true,
     );
   }
-  // Names that decode as UTF-8 carry no exact-byte fields.
   expect(inspectMachoSchema.safeParse(report).success).toBe(true);
   expect(report.segments.items[0]).not.toHaveProperty("name_bytes_hex");
 });
@@ -362,7 +361,6 @@ describe("Mach-O analysis views", () => {
     expect(first.value.limitations).toContain(
       "nm output may omit stripped symbols.",
     );
-    // Rows whose keys include an earlier row shape's keys stay whole.
     for (const facet of ["architectures", "segments", "encryption"] as const) {
       const page = projectAnalysisView(parent(), machoPage(facet));
       if (!page.ok) throw page.error;
@@ -495,4 +493,38 @@ it("continues large Mach-O export inventories inside the byte allowance", () => 
       "name" in row ? row.name : undefined,
     ),
   ).toEqual(expected);
+});
+
+it("keeps raw import spelling and incomplete provenance across an oversized Mach-O import", () => {
+  const raw = "_".padEnd(ANALYSIS_VIEW_PAGE_BYTES, "x");
+  const imports = [
+    { ...importSymbol("_first"), raw_name: raw },
+    importSymbol("_second"),
+  ];
+  const source = parent({ ...report, imports: coverage(imports, false) });
+  for (const [offset, row] of imports.entries()) {
+    const result = projectAnalysisView(source, {
+      kind: "macho",
+      facet: "imports",
+      offset,
+      limit: 2,
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value).toMatchObject({
+      item: [row],
+      source_total: null,
+      source_exhaustive: false,
+      unknowns: expect.arrayContaining([
+        expect.stringContaining("page exhaustion does not establish absence"),
+      ]),
+      coverage: {
+        total: 2,
+        exhausted: offset === 1,
+        next_offset: offset === 0 ? 1 : null,
+      },
+      limitations: expect.arrayContaining([
+        "nm output may omit stripped symbols.",
+      ]),
+    });
+  }
 });

@@ -14,7 +14,8 @@ import {
   ArtifactReaderFailure,
   artifactParseFailure,
   malformedArtifact,
-  truncatedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -41,11 +42,6 @@ type McubootEntry = PositionalArtifactEntry & {
   readonly formatMetadata: McubootEntryMetadata;
 };
 
-/**
- * Inventory and extract MCUboot v1/v2 (`0x96f3b83d`) firmware images offline.
- * Plaintext image digests are verified over `header + payload + protected_tlv`;
- * encrypted payloads are marked `encrypted: true` and never opened as plain code.
- */
 export class McubootArtifactReader extends PositionalArtifactReader<McubootMetadata> {
   override readonly format = "mcuboot" as const;
   protected override readonly malformedEntryLabel = "MCUboot image";
@@ -81,9 +77,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     const payloadEnd = header.headerSize + header.imageSize;
     const protectedEnd = payloadEnd + header.protectedTlvSize;
     if (initial.size < protectedEnd)
-      throw truncatedArtifact(
-        "mcuboot",
-        `MCUboot image is truncated: header (${String(header.headerSize)} B), payload (${String(header.imageSize)} B) and protected TLVs (${String(header.protectedTlvSize)} B) require ${String(protectedEnd)} bytes, found ${String(initial.size)}`,
+      throw truncatedArtifactFor("mcuboot", "MCUboot image")(
+        `header (${String(header.headerSize)} B), payload (${String(header.imageSize)} B) and protected TLVs (${String(header.protectedTlvSize)} B) require ${String(protectedEnd)} bytes, found ${String(initial.size)}`,
         {
           availableBytes: initial.size,
           requiredBytes: protectedEnd,
@@ -101,9 +96,11 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       );
       if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
       if (parsed.value.totalBytes !== header.protectedTlvSize)
-        throw malformedArtifact(
+        throw malformedArtifactFor(
           "mcuboot",
-          `MCUboot image is malformed: byte offset ${String(payloadEnd + 2)}: protected it_tlv_tot ${String(parsed.value.totalBytes)} disagrees with ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
+          "MCUboot image",
+        )(
+          `byte offset ${String(payloadEnd + 2)}: protected it_tlv_tot ${String(parsed.value.totalBytes)} disagrees with ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
         );
       protectedArea = parsed.value;
     }
@@ -121,9 +118,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         );
         if (!info.ok) throw artifactParseFailure(info.error, signal);
         if (initial.size < protectedEnd + info.value.totalBytes)
-          throw truncatedArtifact(
-            "mcuboot",
-            `MCUboot image is truncated: unprotected TLV area at offset ${String(protectedEnd)} declares ${String(info.value.totalBytes)} bytes, but file ends at ${String(initial.size)}`,
+          throw truncatedArtifactFor("mcuboot", "MCUboot image")(
+            `unprotected TLV area at offset ${String(protectedEnd)} declares ${String(info.value.totalBytes)} bytes, but file ends at ${String(initial.size)}`,
             {
               availableBytes: initial.size,
               requiredBytes: protectedEnd + info.value.totalBytes,
@@ -139,9 +135,11 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         unprotectedArea = parsed.value;
         imageEnd = protectedEnd + parsed.value.totalBytes;
       } else if (magic === MCUBOOT_PROTECTED_TLV_MAGIC) {
-        throw malformedArtifact(
+        throw malformedArtifactFor(
           "mcuboot",
-          `MCUboot image is malformed: byte offset ${String(protectedEnd)}: unexpected protected TLV magic 0x6908 after ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
+          "MCUboot image",
+        )(
+          `byte offset ${String(protectedEnd)}: unexpected protected TLV magic 0x6908 after ih_protect_tlv_size ${String(header.protectedTlvSize)}`,
         );
       }
     }
@@ -331,7 +329,6 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       if (!hashers.has(item.algorithm))
         hashers.set(item.algorithm, createHash(item.algorithm));
 
-    // MCUboot hashes [0 .. ih_hdr_size + ih_img_size) followed by protected TLVs.
     const prefixEnd = header.headerSize + header.imageSize;
     let offset = 0;
     while (offset < prefixEnd) {

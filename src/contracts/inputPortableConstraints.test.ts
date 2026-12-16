@@ -106,11 +106,13 @@ it("advertises portable ADB serial syntax while retaining canonical Unicode-whit
   for (const { pattern } of patterns)
     expect(portablePatternViolations(pattern)).toEqual([]);
   expect(ajv.validate(schema, "emulator-5554")).toBe(true);
-  expect(ajv.validate(schema, "two words")).toBe(false);
+  expect(ajv.validate(schema, "two words")).toBe(true);
   expect(adbSerialSchema.safeParse("emulator-5554").success).toBe(true);
+  expect(adbSerialSchema.safeParse("two words").success).toBe(true);
   for (const serial of [
-    "two words",
     "two\twords",
+    " two words",
+    "two words ",
     "two\u00a0words",
     "two\u2028words",
     "nul\0value",

@@ -16,24 +16,27 @@ import {
 } from "../../support/expectFileSnapshotFinalization.js";
 
 describe("PE overlay stable filesystem boundary", () => {
-  it("reports non-file and malformed PE selections as caller input errors", async () => {
+  it("refuses a file without an MZ signature as unrecognized", async () => {
+    const root = await createTestTempDirectory("rea-pe-overlay-foreign-");
+    const path = join(root, "foreign.exe");
+    await writeFile(path, Buffer.from("not a pe"));
+    const result = await createPeOverlayService().inspect({ path });
+    if (result.ok) throw new Error("Expected an unrecognized target");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_pe_overlay",
+      path,
+      failure: { kind: "unrecognized" },
+    });
+  });
+
+  it("reports non-file selections as caller input errors", async () => {
     const root = await createTestTempDirectory("rea-pe-overlay-files-");
     const path = join(root, "app.exe");
     const alias = join(root, "alias.exe");
-    const malformed = join(root, "malformed.exe");
     await writeFile(path, peOverlayImage());
-    await writeFile(malformed, Buffer.from("not a pe"));
     await symlink(path, alias);
     const service = createPeOverlayService();
-    const malformedResult = await service.inspect({ path: malformed });
-    if (malformedResult.ok)
-      throw new Error("Expected malformed target refusal");
-    expect(malformedResult.error).toMatchObject({
-      _tag: "AnalysisTargetFailureError",
-      operation: "inspect_pe_overlay",
-      path: malformed,
-      failure: expect.objectContaining({ kind: "malformed" }),
-    });
     await expectFileSelectionErrors(
       service,
       "inspect_pe_overlay",
@@ -103,7 +106,6 @@ describe("PE overlay stable filesystem boundary", () => {
     expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 
-  // Avoid reserving the file on filesystems without sparse truncation.
   it.skipIf(process.platform === "win32")(
     "reports when a file exceeds the max_file_bytes ceiling",
     async () => {

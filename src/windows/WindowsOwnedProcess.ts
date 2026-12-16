@@ -25,36 +25,22 @@ const pollSchema = z.strictObject({
   exitCode: z.int().nonnegative().max(0xffff_ffff).nullable(),
   activeProcesses: z.int().nonnegative(),
 });
-// A commit-limited job reports its applied limit at launch and its
-// notification state on every poll; an unlimited job reports neither.
 const limitedPollSchema = pollSchema.extend({
   memoryLimitReached: z.boolean(),
   peakJobMemoryBytes: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
 
-/** Bound on waiting for an in-flight native write before the job is released. */
 const INPUT_SETTLE_MS = 5_000;
-/**
- * The outcome of stopping one Job Object tree: settled (and whether this call
- * signalled it), or the reason it did not settle. It is the subset of
- * process-ownership cleanup results a Windows job can report; the process
- * supervisor reads it as one.
- */
 export type WindowsJobCleanupResult =
   | { readonly cleaned: true; readonly signaled: boolean }
   | { readonly cleaned: false; readonly reason: string };
 
-/** Optional native job controls for one owned Windows process tree. */
 export interface WindowsOwnedProcessOptions {
-  /** Open a writable protocol pipe; otherwise stdin is NUL. */
   readonly protocolStdin?: boolean;
-  /** Job Object commit limit for the whole process tree, in bytes. */
   readonly memoryLimitBytes?: number;
-  /** Verified native authority; defaults to the package-owned artifact. */
   readonly authority?: WindowsNativeAuthority;
 }
 
-/** Native job control that an admitted artifact may predate. */
 export type WindowsNativeControl = "protocol-stdin" | "job-memory-limit";
 
 const NATIVE_CONTROL_NAMES: Readonly<Record<WindowsNativeControl, string>> = {
@@ -62,7 +48,6 @@ const NATIVE_CONTROL_NAMES: Readonly<Record<WindowsNativeControl, string>> = {
   "job-memory-limit": "Job Object memory limits",
 };
 
-/** A requested launch control is absent from the admitted native artifact. */
 export class WindowsNativeControlUnavailableError extends RuntimeControlUnavailableError {
   readonly code = "windows-native-control-unavailable";
 
@@ -78,6 +63,20 @@ export class WindowsNativeControlUnavailableError extends RuntimeControlUnavaila
   }
 }
 
+export const windowsProcessControlFailure = (
+  authority: WindowsNativeAuthority,
+  requested: {
+    readonly protocolStdin: boolean;
+    readonly jobMemoryLimit: boolean;
+  },
+): WindowsNativeControlUnavailableError | undefined => {
+  if (requested.protocolStdin && authority.inspection.protocolStdin !== true)
+    return new WindowsNativeControlUnavailableError("protocol-stdin");
+  if (requested.jobMemoryLimit && authority.inspection.jobMemoryLimit !== true)
+    return new WindowsNativeControlUnavailableError("job-memory-limit");
+  return undefined;
+};
+
 const WINDOWS_EXECUTABLE_SPAWN_CONSTRAINTS = new Set([
   "Create process atomically inside owned Job Object failed",
   "Owned Windows process requires an absolute executable path",
@@ -86,7 +85,6 @@ const WINDOWS_EXECUTABLE_SPAWN_CONSTRAINTS = new Set([
 const WINDOWS_SPAWN_CONTROL_REMEDIATION =
   "Inspect the preserved Windows native process launch control error. Ensure the host permits owned Job Object assignment, token normalization, pipe inheritance, and caller CPU affinity/priority preservation across processor groups, then retry.";
 
-/** A required host or Job Object control was rejected during native process_spawn. */
 export class WindowsNativeSpawnControlError extends RuntimeControlUnavailableError {
   readonly code = "windows-native-spawn-control-unavailable";
   readonly constraint: string | undefined;
@@ -114,7 +112,6 @@ export class WindowsNativeSpawnControlError extends RuntimeControlUnavailableErr
   }
 }
 
-/** Distinguish target executable launch failures from native host-control rejections in process_spawn. */
 export const isWindowsExecutableLaunchFailure = (cause: unknown): boolean => {
   if (!(cause instanceof Error)) return false;
   const constraint = Reflect.get(cause, "constraint");
@@ -125,11 +122,6 @@ export const isWindowsExecutableLaunchFailure = (cause: unknown): boolean => {
   );
 };
 
-/**
- * The executable path the native launcher refused to start, when its error
- * names an executable-launch constraint; undefined for host-control
- * rejections and errors from elsewhere.
- */
 export const windowsExecutableLaunchPath = (
   cause: unknown,
 ): string | undefined => {
@@ -144,7 +136,6 @@ export const windowsExecutableLaunchPath = (
     : undefined;
 };
 
-/** Wrap a raw native process_spawn host-control rejection as a RuntimeControlUnavailableError. */
 export const windowsNativeSpawnControlError = (
   cause: unknown,
 ): WindowsNativeSpawnControlError | undefined => {
@@ -162,17 +153,14 @@ export const windowsNativeSpawnControlError = (
   return undefined;
 };
 
-/** Encode one ordinary Windows argv token using the CRT backslash rules. */
 export const quoteWindowsProcessArgument = (value: string): string => {
   if (value.includes("\0"))
     throw new TypeError("Windows process argument contains NUL");
   return `"${value.replace(/(\\*)"/gu, '$1$1\\"').replace(/(\\+)$/u, "$1$1")}"`;
 };
 
-// Back off after a failed native poll instead of retrying at the idle cadence.
 const POLL_RETRY_MS = 250;
 
-/** Process events and streams backed by a retained native Job Object. */
 export class WindowsOwnedProcess extends EventEmitter {
   readonly stdout = new PassThrough();
   readonly stderr = new PassThrough();
@@ -185,9 +173,6 @@ export class WindowsOwnedProcess extends EventEmitter {
   readonly #settled: Promise<void>;
   #settle: (() => void) | undefined;
   #closed = false;
-  // Settlement was observed and stream teardown finished, but process_close
-  // has not released every native handle. Later cleanup retries that close
-  // alone; kill and poll still need the job or process handle.
   #releasePending = false;
   #failure: string | undefined;
   #timer: NodeJS.Timeout | undefined;
@@ -216,28 +201,20 @@ export class WindowsOwnedProcess extends EventEmitter {
     const protocolStdin = options.protocolStdin === true;
     this.#memoryLimitBytes = options.memoryLimitBytes;
     this.#authority = options.authority ?? requireWindowsNativeAuthority();
-    if (protocolStdin && this.#authority.inspection.protocolStdin !== true)
-      throw new WindowsNativeControlUnavailableError("protocol-stdin");
-    // A requested limit is never dropped: an artifact without the control
-    // refuses the launch instead of starting an unlimited process.
-    if (
-      this.#memoryLimitBytes !== undefined &&
-      this.#authority.inspection.jobMemoryLimit !== true
-    )
-      throw new WindowsNativeControlUnavailableError("job-memory-limit");
+    const failure = windowsProcessControlFailure(this.#authority, {
+      protocolStdin,
+      jobMemoryLimit: this.#memoryLimitBytes !== undefined,
+    });
+    if (failure !== undefined) throw failure;
     const entries = Object.entries(environment)
       .filter((entry): entry is [string, string] => entry[1] !== undefined)
       .map(([key, value]) => `${key}=${value}`);
     const line = [
-      // cmd.exe parses its own command line rather than the CRT argv rules;
-      // its executable token must match the native drive-path representation.
       quoteWindowsProcessArgument(command.replaceAll("/", "\\")),
       ...arguments_.map((value) =>
         verbatim ? value : quoteWindowsProcessArgument(value),
       ),
     ].join(" ");
-    // Earlier artifacts accept only 4 or 5 arguments; keep that shape unless
-    // a commit limit is requested.
     let controls: unknown[] = protocolStdin ? [true] : [];
     if (this.#memoryLimitBytes !== undefined)
       controls = [protocolStdin, this.#memoryLimitBytes];
@@ -323,17 +300,14 @@ export class WindowsOwnedProcess extends EventEmitter {
     this.#schedule();
   }
 
-  /** Whether the job reported reaching its commit limit; sticky once observed. */
   get memoryLimitReached(): boolean {
     return this.#memoryLimitReached;
   }
 
-  /** Latest observed peak job commit; undefined for an unlimited job. */
   get peakJobMemoryBytes(): number | undefined {
     return this.#peakJobMemoryBytes;
   }
 
-  /** True when cleanup destroyed a backpressured stream before all output was observed. */
   get outputIncomplete(): boolean {
     return this.#outputIncomplete;
   }
@@ -356,7 +330,6 @@ export class WindowsOwnedProcess extends EventEmitter {
       );
   }
 
-  /** Terminate the retained job, never a PID supplied by another caller. */
   kill(signal?: NodeJS.Signals | number): boolean {
     if (signal === 0)
       return (
@@ -372,7 +345,6 @@ export class WindowsOwnedProcess extends EventEmitter {
           .parse(this.#authority.call("process_terminate", [this.#handle]));
   }
 
-  /** Terminate and verify that the entire job has settled before releasing it. */
   cleanup(): Promise<WindowsJobCleanupResult> {
     this.#cleanup ??= this.#stop().then((result) => {
       if (!result.cleaned) this.#cleanup = undefined;
@@ -381,14 +353,12 @@ export class WindowsOwnedProcess extends EventEmitter {
     return this.#cleanup;
   }
 
-  /** Release event-loop references so unsettled jobs do not prevent host exit. */
   unref(): void {
     this.#unreferenced = true;
     this.#timer?.unref();
     this.#blockedWake?.unref();
   }
 
-  /** Restore event-loop references when retrying process lifecycle observation. */
   ref(): void {
     this.#unreferenced = false;
     this.#timer?.ref();
@@ -503,8 +473,6 @@ export class WindowsOwnedProcess extends EventEmitter {
       else {
         const limited = limitedPollSchema.parse(observed);
         this.#peakJobMemoryBytes = limited.peakJobMemoryBytes;
-        // Publish the first allocation refusal even if the job stays alive
-        // and the poll contains no output.
         if (!this.#memoryLimitReached && limited.memoryLimitReached) {
           this.#memoryLimitReached = true;
           this.emit("memory-limit");
@@ -512,8 +480,6 @@ export class WindowsOwnedProcess extends EventEmitter {
         state = limited;
       }
       this.#failure = undefined;
-      // Stop native reads while either consumer is backpressured. A slower
-      // cadence still accumulates unbounded unread output in the parent heap.
       const idle = state.stdout.length === 0 && state.stderr.length === 0;
       this.#writeOutput(this.stdout, state.stdout);
       this.#writeOutput(this.stderr, state.stderr);
@@ -612,7 +578,6 @@ export class WindowsOwnedProcess extends EventEmitter {
       if (!this.stderr.destroyed) this.stderr.end();
       this.#releasePending = true;
     }
-    // Streams are already ended. A failed close retries this call alone.
     this.#authority.call("process_close", [this.#handle]);
     this.#releasePending = false;
     this.#closed = true;

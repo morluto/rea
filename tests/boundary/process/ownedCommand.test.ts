@@ -45,8 +45,6 @@ const command = (script: string) => ({
   runId: `rea-owned-command-test-${randomUUID()}`,
 });
 
-// Output/exit cases start with a prepared inspector; startup deadline cases
-// below inject their own preparation so they remain independent of compiler speed.
 beforeAll(() => prepareProcessOwnershipInspection());
 
 it("includes ownership preparation in the command deadline before provider creation", async () => {
@@ -349,7 +347,6 @@ it.each([
 ] as const)(
   "retains stdout beyond diagnostics and settles after sink finalization for $outcome",
   async ({ outcome, timeoutMs, bytes }) => {
-    // Advance the monotonic clock after the subprocess and sink acknowledge.
     if (outcome === "timeout") vi.useFakeTimers({ toFake: ["performance"] });
     const controller = new AbortController();
     const finalizing = phaseGate();
@@ -615,7 +612,6 @@ it.skipIf(process.platform === "win32")(
       let remainsLive = true;
       const deadline = Date.now() + 2_000;
       while (remainsLive && Date.now() < deadline) {
-        // The product's live view: an unreaped zombie row has already exited.
         remainsLive = liveProcesses(
           await systemProcessOwnershipHost.listProcesses(),
         ).some(({ pid }) => pid === descendantPid);
@@ -907,7 +903,6 @@ it.skipIf(process.platform === "win32").each(["cancelled", "timeout"] as const)(
         `pid:${launched.ownership.leaderPid}`,
         `process-group:${launched.ownership.processGroupId}`,
       ]);
-      // An unresolved member does not grant authority to signal the shared group.
       const acquiredPid = launched.ownership.leaderPid;
       await expectProcessRunning(acquiredPid);
       if (cleanup?.cleaned === false) {
@@ -917,7 +912,6 @@ it.skipIf(process.platform === "win32").each(["cancelled", "timeout"] as const)(
         }
       }
     } finally {
-      // Release through the fixture's acquired input channel, never by an unverified PID.
       launched?.process.stdin?.end("release");
       if (failure?.cleanupOwner !== undefined) {
         expect(await failure.cleanupOwner.waitForOutputClose(5000)).toBe(true);

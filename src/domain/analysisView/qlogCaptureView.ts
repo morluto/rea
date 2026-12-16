@@ -22,7 +22,6 @@ export const qlogSummarySchema = qlogViewContextSchema.extend({
   incomplete_fact_record_count: z.int().nonnegative(),
 });
 
-/** Select retained trace facts without copying event inventories or every contribution. */
 const pageRequestShape = analysisViewPageFields("qlog");
 const traceRequestShape = {
   ...pageRequestShape,
@@ -71,7 +70,6 @@ const streamSummarySchema = streamSchema
     covered_range_count: z.int().nonnegative(),
     reported_final_size_count: z.int().nonnegative(),
   });
-/** Each page advertises exactly the retained item contract for its facet. */
 export const qlogViewPageSchema = z.discriminatedUnion("facet", [
   facetPage("traces", z.array(traceSummarySchema)),
   facetPage("streams", z.array(streamSummarySchema)),
@@ -124,7 +122,6 @@ const summarizeStream = ({
   reported_final_size_count: reported_final_sizes.length,
 });
 
-/** Array offsets refer to retained facts, whose scope remains all recorded events. */
 export const projectQlogCapturePage = <
   Shared extends { readonly parent_evidence_id: string },
 >(

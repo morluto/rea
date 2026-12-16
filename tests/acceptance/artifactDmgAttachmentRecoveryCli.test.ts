@@ -8,9 +8,6 @@ import { parseNativeDmgInfo } from "../../src/artifacts/NativeDmgOwnership.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-// Each command verifies the whole image before attaching; hosted macOS runners
-// take about three times as long as a local host. The project deadline bounds a
-// hang, so no step here hard-codes host speed.
 cliTest.skipIf(process.platform !== "darwin")(
   "DMG recovery preserves the caller's real attachment and succeeds after its owner releases it",
   async ({ cli, processes }) => {
@@ -79,7 +76,6 @@ cliTest.skipIf(process.platform !== "darwin")(
       expect(devices.length).toBeGreaterThan(0);
       expect(await attachedImagePaths(before)).toContain(resolvedImage);
       const busy = await cli.run({
-        // Each command must release its own attachment when its process ends.
         freshProcess: true,
         arguments: ["inspect-artifact", image, "--json"],
       });

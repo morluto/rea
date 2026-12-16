@@ -19,14 +19,12 @@ import { ghidraApplicationProperties } from "./GhidraInstallationPolicy.js";
 import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Metadata admission budget, not a Java Properties format limit. */
 const MAX_GHIDRA_INSTALLATION_PROPERTIES_BYTES = 1024 * 1024;
 export interface GhidraInstallationFileOptions {
   readonly resourceOwner: RetainedResourceScope;
   readonly signal?: AbortSignal;
 }
 
-/** Preserve Java's Latin-1 byte mapping and follow the caller's selected symlinks. */
 export const readGhidraInstallationProperties = async (
   path: string,
   options: GhidraInstallationFileOptions,

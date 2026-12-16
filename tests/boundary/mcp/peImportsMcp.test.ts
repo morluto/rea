@@ -12,7 +12,6 @@ import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
 
-// Complete delivery is the harness default for these calls.
 const completeImportsEvidence = toolContract(
   "inspect_pe_imports",
 ).outputSchema.safeExtend({ normalized_result: peImportsSchema });

@@ -23,8 +23,6 @@ function write(base, reason) {
 
 function findBaseline() {
   const deadline = Date.now() + 15_000;
-  // Most baselines are recent. Widen once to the original 100-run window
-  // when the short list contains only ineligible runs.
   for (const pageSize of [5, 100]) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error("Baseline lookup budget exhausted");

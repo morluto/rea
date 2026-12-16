@@ -31,12 +31,10 @@ type ClassView = z.output<typeof androidClassViewRequestSchema>;
 const shape = classSchema.shape;
 const mappingSchema = shape.mapping.unwrap();
 
-/** Overloaded method names listed in a summary, most overloads first. */
 const SUMMARY_OVERLOADED_NAMES = 64;
 
 const count = z.int().nonnegative();
 
-/** The class's identity and counts, with its member lists paged separately. */
 export const androidClassSummarySchema = z.strictObject({
   engine: shape.engine,
   class_name: shape.class_name,
@@ -65,11 +63,9 @@ export const androidClassSummarySchema = z.strictObject({
     ),
 });
 
-/** One declared method with its position among the class's methods. */
 export const androidClassMethodRowSchema = shape.methods.element.extend({
   index: count,
 });
-/** One declared field with its position among the class's fields. */
 export const androidClassFieldRowSchema = shape.fields.element.extend({
   index: count,
 });
@@ -155,7 +151,6 @@ const selectNamedMemberPage = <
   return selectMemberPage(rows, view, owner, project, matches);
 };
 
-/** One page of the selected member facet, with the total that match. */
 const selectMembers = (
   value: AndroidClass,
   view: ClassView,
@@ -190,7 +185,6 @@ const selectMembers = (
   }
 };
 
-/** Project a retained class inspection's summary or one member page. */
 export const projectAndroidClassView = (
   parent: AnalysisViewParent,
   request: AdmittedView,
@@ -207,7 +201,6 @@ export const projectAndroidClassView = (
     );
   const parsed = readClass(parent);
   if (!parsed.ok) return parsed;
-  // The engine artifact digest is the JAR; it cannot identify the APK.
   const artifactContext = subjectContext(
     parent,
     INSPECT_ANDROID_CLASS_OPERATION,

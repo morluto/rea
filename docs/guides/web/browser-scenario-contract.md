@@ -198,7 +198,10 @@ also does not assert that the page's background work has finished.
 The browser boundary is part of the contract. Launch mode requires a
 caller-selected executable and always uses a provider-owned temporary profile
 that is closed and deleted during cleanup. Connect mode accepts only an
-explicit-port loopback CDP endpoint. The Playwright driver preserves this
+explicit-port loopback CDP endpoint: HTTP discovery such as
+`http://127.0.0.1:9222`, or a browser socket such as
+`ws://127.0.0.1:9222/devtools/browser/<id>`, which Evidence records with its
+`<id>` redacted. The Playwright driver preserves this
 distinction: it closes and deletes provider-owned profiles, but only disconnects
 from an external CDP browser. Real-browser verification checks both outcomes and
 confirms that an attached external browser remains alive.
@@ -220,8 +223,9 @@ That cleanup requires REA to remain running. Abrupt termination, including
 Windows process-tree termination or POSIX `SIGKILL`, can leave the launch
 profile and Playwright artifacts behind. A profile can retain cookies, history,
 cache and origin storage. Later REA runs currently do not reclaim these paths.
-Playwright 1.58.2 can also leave an artifacts directory when launch preparation
-fails before a browser process exists, such as for a missing executable.
+REA supplies an artifacts directory inside the owned launch profile. When no
+artifacts directory is supplied, Playwright 1.65.2 can leave its default
+directory after a launch preparation failure, such as a missing executable.
 POSIX wrappers can request awaited cancellation with `SIGINT` or `SIGTERM`;
 Windows process termination is not an equivalent graceful-cancellation channel.
 Do not identify owned artifacts by directory prefix or creation time alone.

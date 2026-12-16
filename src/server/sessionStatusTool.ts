@@ -1,7 +1,10 @@
 import type { ServerContext } from "@modelcontextprotocol/server";
 import type { z } from "zod";
 
-import type { CapabilityAvailabilityProbes } from "../application/CapabilityAvailability.js";
+import type {
+  CapabilityAvailabilityProbes,
+  ProcessPrerequisites,
+} from "../application/CapabilityAvailability.js";
 import {
   BINARY_SESSION_SUMMARY_OMITTED_FIELDS,
   type BinarySessionDetail,
@@ -32,12 +35,10 @@ import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 
-/** The parsed `binary_session` request. */
 export type BinarySessionStatusInput = z.output<
   ReturnType<typeof toolContract<"binary_session">>["inputSchema"]
 >;
 
-/** Inputs required to report binary session status. */
 export interface SessionStatusToolOptions extends CapabilityAvailabilityProbes {
   readonly server: EvidenceMcpServer;
   readonly session: BinarySessionPort;
@@ -45,16 +46,12 @@ export interface SessionStatusToolOptions extends CapabilityAvailabilityProbes {
   readonly availabilityPolicy: () => AvailabilityPolicy;
 }
 
-/**
- * Probe only families this registration advertises. Scoped-out providers keep
- * the established not-configured shape instead of launching probes whose tools
- * cannot appear in the response.
- */
 const probeSessionAvailability = async (
   probes: CapabilityAvailabilityProbes,
   signal: AbortSignal,
-  advertisesFamily: (family: ToolFamilyId) => boolean,
+  server: Pick<EvidenceMcpServer, "advertisesFamily" | "advertisesTool">,
 ): Promise<{
+  readonly prerequisites: ProcessPrerequisites | undefined;
   readonly android: ProviderAvailability | undefined;
   readonly adb: ProviderAvailability | undefined;
   readonly apktool: ProviderAvailability | undefined;
@@ -62,17 +59,24 @@ const probeSessionAvailability = async (
   readonly evmLimiter: ProviderAvailability | undefined;
 }> => {
   const probe = <T>(family: ToolFamilyId, run: () => Promise<T> | undefined) =>
-    advertisesFamily(family) ? Promise.resolve().then(run) : undefined;
+    server.advertisesFamily(family) ? Promise.resolve().then(run) : undefined;
   const pending = [
     probe("android", () => probes.androidAnalysisAvailability(signal)),
     probe("adb", () => probes.adbAnalysisAvailability?.(signal)),
     probe("apktool", () => probes.apktoolAnalysisAvailability?.(signal)),
     probe("jeb", () => probes.jebAnalysisAvailability?.(signal)),
     probe("artifact", () => probes.evmLimiterAvailability?.(signal)),
+    probe("session", () =>
+      probes.processPrerequisites?.(signal, {
+        javascript: server.advertisesTool("analyze_javascript_application"),
+        capture: server.advertisesTool("capture_process_scenario"),
+      }),
+    ),
   ] as const;
   try {
-    const [android, adb, apktool, jeb, evmLimiter] = await Promise.all(pending);
-    return { android, adb, apktool, jeb, evmLimiter };
+    const [android, adb, apktool, jeb, evmLimiter, prerequisites] =
+      await Promise.all(pending);
+    return { android, adb, apktool, jeb, evmLimiter, prerequisites };
   } catch (cause: unknown) {
     const settled = await Promise.allSettled(pending);
     let failure = cause;
@@ -100,7 +104,6 @@ const probeSessionAvailability = async (
   }
 };
 
-/** Report provider, target and tool availability for one status request. */
 export const readSessionStatus = async (
   options: SessionStatusToolOptions,
   input: BinarySessionStatusInput,
@@ -117,10 +120,8 @@ export const readSessionStatus = async (
     availabilityResults = await probeSessionAvailability(
       options,
       context.mcpReq.signal,
-      (family) => server.advertisesFamily(family),
+      server,
     );
-    // Snapshot the session only after readiness inspection finishes so
-    // session changes occurring before probe completion are reflected.
     status = await session.status({
       signal: context.mcpReq.signal,
       detail: input.detail,
@@ -133,13 +134,11 @@ export const readSessionStatus = async (
   const statusObject = status as unknown as Readonly<
     Record<string, import("../domain/jsonValue.js").JsonValue>
   >;
-  // Availability is derived from the complete provider facts: an
-  // advertised composed tool still depends on direct operations the
-  // registration hides. Advertisement narrows only the public report.
   const toolAvailability = buildCapabilityInventory(
     status,
     {
       ...availabilityPolicy(),
+      ...availabilityResults.prerequisites,
       ...(availabilityResults.android === undefined
         ? {}
         : { androidAnalysisAvailability: availabilityResults.android }),
