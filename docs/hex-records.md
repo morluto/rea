@@ -112,9 +112,12 @@ architecture you choose, and `entry_point` set to the region start address;
 raw-binary maps file offset 0 at `entry_point`. Each region is opened
 separately, so references between regions are not resolved. A caller-selected
 Ghidra language and base address for raw-binary imports is tracked in
-[#4246](https://github.com/morluto/rea/issues/4246); Thumb-only Cortex-M images
-may be refused or decoded in ARM state until
-[#5744](https://github.com/morluto/rea/issues/5744) is resolved.
+[#4246](https://github.com/morluto/rea/issues/4246). A Thumb-only Cortex-M
+region is decoded in Thumb state with `architecture: "arm"`, an
+`architecture_variant` such as `armv7-m` and `base_address` set to the region
+start. When the region starts with its vector table, omit `entry_point` to read
+Reset from it; see
+[ARM M-profile images](providers/raw-binary.md#arm-m-profile-images).
 
 ## Verification
 
