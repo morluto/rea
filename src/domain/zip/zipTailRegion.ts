@@ -43,6 +43,10 @@ type Interval = readonly [number, number];
 const EOCD_SIGNATURE = 0x06054b50;
 const DIGITAL_SIGNATURE = 0x05054b50;
 const WINDOW_BYTES = 64 * 1024;
+// Retain at most one scan window's worth of ZIP64 locator candidates.
+const ZIP64_RECORD_CACHE_ENTRIES = Math.floor(
+  WINDOW_BYTES / ZIP64_LOCATOR.bytes,
+);
 
 /**
  * Account for every byte after the central directory records: an optional
@@ -358,6 +362,8 @@ export const accountZipTailRegion = async (
             ? undefined
             : { interval: [at, at + total], shift },
         );
+        if (recordCache.size > ZIP64_RECORD_CACHE_ENTRIES)
+          recordCache.delete(recordCache.keys().next().value!);
       }
       const found = recordCache.get(key);
       return found !== undefined &&
@@ -436,7 +442,6 @@ export const accountZipTailRegion = async (
     from: number,
   ): Promise<{ record: Interval; locator: Interval } | undefined> => {
     const signature = Buffer.from([0x50, 0x4b, 0x06, 0x07]);
-    const seen = new Set<bigint>();
     for (let chunkEnd = end.offset; chunkEnd > from;) {
       const chunkStart = Math.max(from, chunkEnd - WINDOW_BYTES);
       const bytes = await readChunks(chunkStart, chunkEnd - chunkStart);
@@ -447,13 +452,8 @@ export const accountZipTailRegion = async (
         at = at === 0 ? -1 : bytes.lastIndexOf(signature, at - 1)
       ) {
         const locator = readZip64Locator(reader, at);
-        if (
-          locator === undefined ||
-          !zip64LocatorUsesSingleVolume(locator) ||
-          seen.has(locator.recordOffset)
-        )
+        if (locator === undefined || !zip64LocatorUsesSingleVolume(locator))
           continue;
-        seen.add(locator.recordOffset);
         const pair = await backwardPair(end, chunkStart + at, false, locator);
         if (pair !== undefined) return pair;
       }

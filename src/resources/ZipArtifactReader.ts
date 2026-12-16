@@ -344,7 +344,10 @@ export class ZipArtifactReader implements ArtifactReader {
         this.#reader,
         records,
         this.#source.size,
-        (at, length) => this.#source.readUint8Array(at, length),
+        (at, length) => {
+          this.#assertOpen(signal);
+          return this.#source.readUint8Array(at, length);
+        },
         prefixedMembers,
       );
       this.#assertOpen(signal);
