@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Normalize Nintendo 64 ROM byte order with native swaps and reuse each owned reader buffer.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -130,6 +128,8 @@
 - Preserve whether the REA server is enabled in Pi when setup refreshes its configuration. Doctor explains how to enable a disabled server in Pi. [#19692](https://github.com/morluto/rea/issues/19692).
 
 - Report bytes beyond the declared Nintendo DS cartridge capacity as unknown coverage while preserving the listed members. [#19860](https://github.com/morluto/rea/pull/19860). Thanks @SwintexD.
+
+- Normalize Nintendo 64 ROM byte order with native swaps and reuse each owned reader buffer.
 
 - Release the pending Rizin frame waiter and its timeout if cancellation listener registration fails. [#19688](https://github.com/morluto/rea/issues/19688).
 
