@@ -438,6 +438,8 @@
 
 - Skip CI cache eviction when GitHub returns an incomplete or inconsistent cache inventory. [#19799](https://github.com/morluto/rea/pull/19799). Thanks @ShuaixinHuang.
 
+- Collect job timings for up to four workflow attempts at a time while retaining the shared deadline and newest-first report order.
+
 - Verify Windows-only test selections against Windows results when every selected test is skipped on Linux.
 
 - Keep Git diagnostics out of the comparison revision when running `test:changed` with tracing enabled. [#19980](https://github.com/morluto/rea/pull/19980). Thanks @Plastic-time.
