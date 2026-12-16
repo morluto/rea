@@ -9,7 +9,9 @@ import { expect, it, onTestFinished } from "vitest";
 import { PwntoolsLayoutProvider } from "../../../src/native/pwntools/PwntoolsLayoutProvider.js";
 import { PWNTOOLS_PROVIDER_IDENTITY } from "../../../src/native/pwntools/PwntoolsProviderIdentity.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { binaryLayoutFixture } from "../../fixtures/binaryDiagnostics/layout.js";
@@ -54,15 +56,7 @@ it.runIf(!unsupportedHost).each([
           );
         return spawnOwnedProviderProcess({
           ...spawn,
-          command: process.execPath,
-          arguments: [
-            "-e",
-            failure === "EFBIG"
-              ? 'process.stdout.write("resource diagnostic", () => { process.exitCode = 76; })'
-              : failure === "SIGXFSZ"
-                ? 'process.on("SIGXFSZ", () => { process.removeAllListeners("SIGXFSZ"); process.kill(process.pid, "SIGXFSZ"); }); process.stdout.write("resource diagnostic", () => process.kill(process.pid, "SIGXFSZ")); setTimeout(() => {}, 1000);'
-                : `process.stdout.write("resource diagnostic", () => process.kill(process.pid, "${failure}"))`,
-          ],
+          ...linuxResourceFailureFixture(failure),
         });
       },
     );
@@ -418,7 +412,7 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
     });
     if (pid === undefined) throw new Error("Decoder was not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expect(access(ownedPath)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(path, "utf8")).toBe("source-owned-seam-bytes");
   },

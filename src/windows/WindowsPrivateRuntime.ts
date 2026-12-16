@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -16,6 +17,7 @@ import {
   type WindowsNativeAuthority,
 } from "./WindowsNativeLoader.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const runtimeSchema = windowsFileIdentitySchema.extend({
   path: z.string(),
@@ -75,6 +77,14 @@ export class WindowsRuntimeWriteTransientUnavailableError extends RuntimeControl
   }
 }
 
+/** Check the control used by staged source writes before admitting a worker. */
+export const windowsRuntimeWriteTransientFailure = (
+  authority: WindowsNativeAuthority,
+): WindowsRuntimeWriteTransientUnavailableError | undefined =>
+  authority.inspection.runtimeWriteTransient === true
+    ? undefined
+    : new WindowsRuntimeWriteTransientUnavailableError();
+
 const RUNTIME_CLEANUP_ATTEMPTS = 10;
 const RUNTIME_CLEANUP_RETRY_DELAY_MS = 100;
 
@@ -86,7 +96,7 @@ export class WindowsPrivateRuntime {
   #pending: Promise<unknown> | undefined;
   #closed = false;
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   // Admitted files whose close failed. Removal retries these wrappers before
   // the native tree walk. Dropping them leaves ancestor handles until GC, and
   // those handles can make runtime_close fail with a sharing violation.
@@ -145,8 +155,8 @@ export class WindowsPrivateRuntime {
    */
   writeTransientFile(relativePath: string, content: string): void {
     this.#assertOpen();
-    if (this.authority.inspection.runtimeWriteTransient !== true)
-      throw new WindowsRuntimeWriteTransientUnavailableError();
+    const failure = windowsRuntimeWriteTransientFailure(this.authority);
+    if (failure !== undefined) throw failure;
     this.authority.call("runtime_write_transient", [
       this.observation.handle,
       relativePath,
@@ -173,8 +183,10 @@ export class WindowsPrivateRuntime {
     const cancel = (): void => {
       this.authority.call("runtime_snapshot_cancel", [this.observation.handle]);
     };
-    signal?.addEventListener("abort", cancel, { once: true });
+    let subscription: Disposable | undefined;
     if (signal?.aborted === true) cancel();
+    else if (signal !== undefined)
+      subscription = addAbortListener(signal, cancel);
     try {
       return snapshotSchema.parse(await pending);
     } catch (cause: unknown) {
@@ -185,7 +197,7 @@ export class WindowsPrivateRuntime {
         throw new WindowsSnapshotCancelledError(signal.reason, cause);
       throw cause;
     } finally {
-      signal?.removeEventListener("abort", cancel);
+      subscription?.[Symbol.dispose]();
       if (this.#pending === pending) this.#pending = undefined;
     }
   }
@@ -261,11 +273,7 @@ export class WindowsPrivateRuntime {
   /** Remove owned objects by handle, unlinking reparse entries without traversal. */
   close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#remove().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#remove());
   }
 
   #assertOpen(): void {

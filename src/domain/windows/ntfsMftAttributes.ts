@@ -525,15 +525,12 @@ const walkMftAttributes = (
   }
   if (!complete && attributeIssue === null)
     malformed(usedBytes, "Missing attribute end marker");
+  const attributeCoverage = attributeIssue === null ? "complete" : "incomplete";
   return {
     fileNameCount,
     attributeIssue,
-    fileNameCoverage:
-      complete && attributeIssue === null && !hasList
-        ? "complete"
-        : "incomplete",
-    attributeCoverage:
-      complete && attributeIssue === null ? "complete" : "incomplete",
+    fileNameCoverage: hasList ? "incomplete" : attributeCoverage,
+    attributeCoverage,
   };
 };
 

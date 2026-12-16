@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../support/process/observePosixProcess.js";
 
 const state = vi.hoisted(() => ({
   marker: "",
@@ -114,7 +115,7 @@ it.skipIf(process.platform !== "darwin").each([false, true])(
           (failure.cause as OwnedCommandFailure).cancellation?.reason,
         ).toBe(reason);
         const pid = Number(await readFile(state.marker, "utf8"));
-        expect(() => process.kill(pid, 0)).toThrow();
+        expect(await processHasStopped(pid)).toBe(true);
         // hdiutil is asked to stop with SIGTERM before owned cleanup kills it.
         expect(await readFile(`${state.marker}.term`, "utf8")).toBe(
           "rolled back",

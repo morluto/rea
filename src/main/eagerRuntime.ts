@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -100,6 +101,14 @@ export const runEager = async (
           shutdown.request();
         })
       : undefined;
+  const outerStartup = dependencies.startupSignal;
+  const cancelStartup = (): void => {
+    startup.abort(outerStartup?.reason ?? OwnerCancellation.ownerClosed);
+  };
+  let subscription: Disposable | undefined;
+  if (outerStartup?.aborted === true) cancelStartup();
+  else if (outerStartup)
+    subscription = addAbortListener(outerStartup, cancelStartup);
   dependencies.captureShutdown?.(async () => {
     startup.abort(OwnerCancellation.ownerClosed);
     await shutdown.shutdown();
@@ -136,6 +145,14 @@ export const runEager = async (
           analysisSettings,
           environment,
           signal: startup.signal,
+          ...(dependencies.transport !== "http" &&
+          dependencies.captureShutdown === undefined
+            ? {
+                onTransportClose: () => {
+                  shutdown.request();
+                },
+              }
+            : {}),
           delivery: createToolResultDelivery(
             config.value.mcpMaxResponseBytes,
             environment,
@@ -159,6 +176,7 @@ export const runEager = async (
     startupRejected = true;
     startupCause = cause;
   } finally {
+    subscription?.[Symbol.dispose]();
     settleStartup();
     startupInput?.close();
   }

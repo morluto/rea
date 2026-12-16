@@ -1,4 +1,6 @@
-import { serializeCanonicalValue } from "../canonicalDigest.js";
+import { canonicalJsonSerializer } from "../canonicalDigest.js";
+import { appendToMapList } from "../appendToMapList.js";
+import { incrementCount } from "../valueCounts.js";
 import { z } from "zod";
 
 import { IDENTIFIER_PATTERN } from "../stringPatterns.js";
@@ -129,12 +131,9 @@ type AcyclicGraphFacts =
     };
 type GraphFacts = { readonly kind: "cyclic" } | AcyclicGraphFacts;
 
-export const canonicalTraceJson = (value: unknown): string => {
-  const serialized = serializeCanonicalValue(value);
-  if (serialized === undefined)
-    throw new TypeError("Trace specification contains a non-JSON value");
-  return serialized;
-};
+export const canonicalTraceJson = canonicalJsonSerializer(
+  "Trace specification contains a non-JSON value",
+);
 
 export const processTraceCardinalityBounds = (
   cardinality: ProcessTraceSpecification["events"][number]["cardinality"],
@@ -318,8 +317,7 @@ const validateUnorderedGroups = (
     const overlaps = new Map<number, number>();
     for (const id of uniqueIds) {
       const priorGroups = memberships.get(id) ?? new Set<number>();
-      for (const prior of priorGroups)
-        overlaps.set(prior, (overlaps.get(prior) ?? 0) + 1);
+      for (const prior of priorGroups) incrementCount(overlaps, prior);
       priorGroups.add(groupIndex);
       memberships.set(id, priorGroups);
     }
@@ -428,11 +426,8 @@ const validatePartialOrderRelations = (
   unorderedGroups.markDeclaredPairConflicts(notBeforePairs, groupConflicts);
   const notBeforeConflictFlags = new Uint8Array(language.not_before.length);
   const constraintsBySource = new Map<string, number[]>();
-  for (const [index, constraint] of language.not_before.entries()) {
-    const indexes = constraintsBySource.get(constraint.event) ?? [];
-    indexes.push(index);
-    constraintsBySource.set(constraint.event, indexes);
-  }
+  for (const [index, constraint] of language.not_before.entries())
+    appendToMapList(constraintsBySource, constraint.event, index);
 
   // Keep only one origin's forward and backward closure live at a time. Pair
   // iteration stays in declaration order so the count and first missing pair
@@ -549,7 +544,7 @@ const countVariantEvents = (
   const counts = new Map<string, number>();
   for (const token of trace)
     for (const id of typeof token === "string" ? [token] : token.unordered)
-      counts.set(id, (counts.get(id) ?? 0) + 1);
+      incrementCount(counts, id);
   return counts;
 };
 

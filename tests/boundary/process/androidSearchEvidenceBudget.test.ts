@@ -1,7 +1,10 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it as test, onTestFinished } from "vitest";
 import { AndroidAnalysisService } from "../../../src/application/android/AndroidAnalysisService.js";
-import { androidResultSchemas } from "../../../src/domain/android/androidAnalysis.js";
+import {
+  ANDROID_CLASS_SEARCH_PAGE,
+  androidResultSchemas,
+} from "../../../src/domain/android/androidAnalysis.js";
 import { EvidenceIntegrityError } from "../../../src/domain/evidenceErrors.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { err } from "../../../src/domain/result.js";
@@ -106,8 +109,9 @@ const connectJadxSearchFixture = async () => {
 };
 
 test("delivers bounded search_android_classes Evidence while retaining the complete inventory", async () => {
-  const { search, session } = await connectJadxSearchFixture();
+  const { apk, search, session } = await connectJadxSearchFixture();
   const single = await search("Target");
+  expect(single.parameters).toEqual({ path: apk, query: "Target" });
   expect(
     androidResultSchemas.search_android_classes.parse(single.normalized_result),
   ).toMatchObject({
@@ -133,6 +137,7 @@ test("delivers bounded search_android_classes Evidence while retaining the compl
   const complete = session.evidenceById(completeId as string);
   expect(complete).toBeDefined();
   expect(complete?.operation).toBe("search_android_classes");
+  expect(complete?.parameters).toEqual(single.parameters);
   expect(rawInventoryNames(complete?.raw_result)).toBe(1);
   expect(
     listClassCalls(complete?.raw_result).flatMap(
@@ -143,13 +148,22 @@ test("delivers bounded search_android_classes Evidence while retaining the compl
 
   // Selection precedes paging: a match beyond the first unfiltered page is
   // still found, and the complete inventory remains explicitly available.
-  const last = await search("Class7094");
+  const last = await search("Class7094", { limit: ANDROID_CLASS_SEARCH_PAGE });
+  expect(last.parameters).toEqual({
+    path: apk,
+    query: "Class7094",
+    limit: ANDROID_CLASS_SEARCH_PAGE,
+  });
+  expect(
+    session.evidenceById(last.evidence_links[0] as string)?.parameters,
+  ).toEqual(last.parameters);
   expect(last.normalized_result).toMatchObject({
     total_classes: INVENTORY_CLASS_COUNT,
     matches: ["fixture.Class7094"],
     coverage: "complete",
   });
-  const inventory = await search("");
+  // A limit above the inventory keeps both full provider pages.
+  const inventory = await search("", { limit: 20_000 });
   const inventorySource = session.evidenceById(
     inventory.evidence_links[0] as string,
   );
@@ -210,7 +224,8 @@ test("delivers bounded search_android_classes Evidence while retaining the compl
       offset: 0,
       next_offset: INVENTORY_CLASS_COUNT,
       total_classes: INVENTORY_CLASS_COUNT,
-      limit: 4096,
+      // The default 256-match page and one more match to prove a next page.
+      limit: 257,
       items_omitted: 0,
       fixture_metadata: {
         page_offset: 0,
@@ -279,6 +294,7 @@ test("keeps the complete paged inventory inline without a retaining session", as
   const result = await service.execute("search_android_classes", {
     path: apk,
     query: "",
+    limit: 20_000,
   });
   if (!result.ok) throw result.error;
   // No retaining writer means the CLI receives the unmodified source pages.
@@ -349,6 +365,7 @@ test("withholds inline summary when retaining complete Evidence fails", async ()
   const result = await service.execute("search_android_classes", {
     path: apk,
     query: "",
+    limit: 20_000,
   });
 
   expect(result).toEqual({ ok: false, error: writeFailure });

@@ -55,7 +55,11 @@ when collected with `include_string_literals: true`, `string_literals` (exact
 selection, and pagination. Filters intersect; empty filter arrays select no rows
 and `fields: []` returns only row identity. Each row keeps its original `index`,
 scoped to the parent Evidence and collection; duplicate module paths and setting
-keys keep distinct indices. Page offsets count matching records. Exhausting
+keys keep distinct indices. Page offsets count matching records. Pages may
+return fewer rows than `limit` to fit the analysis-view byte budget. Follow
+`coverage.next_offset` with the same filters and limit to continue; a single row
+that exceeds the view budget by itself is returned alone if it fits the
+adapter's response limit. Exhausting
 retained rows does not establish complete runtime dependencies or string
 coverage. Original bytes, unknown lines and all complete metadata remain in the
 parent and can be exported as an Evidence bundle.
@@ -169,8 +173,8 @@ read within individual segments or sections. The historical two-word string
 descriptor follows the
 [Go 1.17.13 reader](https://github.com/golang/go/blob/go1.17.13/src/cmd/go/internal/version/version.go#L212).
 
-A universal (FAT) Mach-O needs `architecture` (`x86`, `x86_64`, `arm`, `arm64`
-or `arm64e`; CLI `--architecture`). REA reads its own FAT table, without `lipo`,
+A universal (FAT) Mach-O needs `architecture` (`x86`, `x86_64`, `arm`, `arm64`,
+`arm64e` or `arm64e.x1`; CLI `--architecture`). REA reads its own FAT table, without `lipo`,
 rejects a table whose slices overlap, and validates the selected slice's range,
 alignment and Mach-O header CPU against the table. The result keeps the
 universal file as `artifact` (its SHA-256 and size), adds `selected_slice` with
@@ -179,14 +183,14 @@ reports every source range as a file offset inside that slice. Without
 `architecture`, or when the file has no slice of that CPU family, the request
 fails on `architecture` and lists the slices present. A CPU family with one
 slice is selected by its family name, so `arm64` also reads a lone `arm64e`
-slice; `arm64e` reads only an `arm64e` slice. When several slices share the
-family, the value must name the slice's subtype, as `lipo -thin` does: `arm64`
-reads the `arm64` (or `arm64v8`) slice, `arm64e` the `arm64e` (or `arm64e.x1`)
-slice, and `x86_64` the canonical `x86_64` slice. Capability bits are ignored
-when subtypes are compared. REA does not choose a slice by preference. When no
-slice or several slices carry the named subtype, the request fails on
-`architecture` and names any other value that selects exactly one verified
-slice; `arm64e` beside `arm64e.x1`, for example, is refused. Other subtypes,
+slice; `arm64e` and `arm64e.x1` each read only a slice of that subtype, as
+`lipo -thin` does. When several slices share the family, the value must name
+the slice's subtype: `arm64` reads the `arm64` (or `arm64v8`) slice,
+`arm64e` the `arm64e` slice, `arm64e.x1` the `arm64e.x1` slice, and `x86_64`
+the canonical `x86_64` slice. Capability bits are ignored when subtypes are
+compared. REA does not choose a slice by preference. When no slice or several
+slices carry the named subtype, the request fails on `architecture` and names
+any other value that selects exactly one verified slice. Other subtypes,
 such as `x86_64h` and the `x86` (i386) and 32-bit `arm` subtypes, have no value
 of their own; they are read only as the only slice of their family.
 `limitations` lists the same-family slices that were not read and the value, if

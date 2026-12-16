@@ -5,7 +5,7 @@ import {
   requireMcpLifecycleResult,
   requireMcpOutput,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as hash } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,7 @@ import {
   completeVerifierRun,
 } from "./lib/verifier-run.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
@@ -419,34 +420,13 @@ await withVerifierFixture(workspaceFixture, async () => {
     console.error(stderr);
     primaryFailure = error;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await workspaceFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw workspaceFixture.retainedError(
-      `NativeAOT verification failed; retained diagnostic workspace: ${workspace}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "NativeAOT verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw workspaceFixture.retainedError(
-      `NativeAOT verification interrupted; retained diagnostic workspace: ${workspace}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "NativeAOT",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;
@@ -467,10 +447,6 @@ const outcome = report.typed_failure
 console.log(
   `PASS real Ghidra NativeAOT ${oracle.runtime}/${mode}: ${outcome}, source unchanged and runtime directory empty${report?.compute ? ", independent type/slot oracle and pseudocode" : ""}${report?.cli_metadata ? ", equivalent CLI" : ""}`,
 );
-
-function hash(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 async function call(name, args = {}) {
   throwIfInterrupted();
   const response = await client.callTool(

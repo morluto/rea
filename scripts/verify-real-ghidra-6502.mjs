@@ -1,4 +1,7 @@
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -13,8 +16,6 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
   requireMcpToolError,
@@ -30,10 +31,7 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-6502.mjs");
@@ -99,19 +97,11 @@ const env = {
   REA_ANALYSIS_PROVIDER: "ghidra",
   REA_PROCESS_RUN_ID: run.run_id,
 };
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
+const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+  entrypoint,
   env,
-  stderr: "pipe",
-});
-const client = completeEvidenceClient(
-  new Client({ name: "rea-real-6502-proof", version: "1" }),
+  "rea-real-6502-proof",
 );
-let stderr = "";
-transport.stderr?.on("data", (chunk) => {
-  stderr = (stderr + chunk.toString()).slice(-65536);
-});
 const call = createGhidraVerifierMcpOperations(client, {
   timeout: 240000,
 }).decodedCall(requireMcpAnalysisEvidenceOrSessionResult);
@@ -566,6 +556,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       runtime_cleanup: "complete",
     };
   } catch (cause) {
+    const stderr = readStderr();
     if (stderr) process.stderr.write(stderr);
     failure = cause;
   } finally {

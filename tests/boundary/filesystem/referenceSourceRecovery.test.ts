@@ -101,11 +101,13 @@ it("preserves recovered diagnostics and file evidence through filesystem import"
     },
   ];
   expect(graph.parse_failures).toEqual(failures);
-  expect(
-    normalizeHistoricalSourceParseFailures(
-      [...graph.parse_failures].reverse().concat(graph.parse_failures),
-    ),
-  ).toEqual(failures);
+  const normalizedFailures = normalizeHistoricalSourceParseFailures(
+    [...graph.parse_failures]
+      .reverse()
+      .concat(graph.parse_failures.map((diagnostic) => ({ ...diagnostic }))),
+  );
+  expect(normalizedFailures).toEqual(failures);
+  expect(normalizedFailures[0]).toBe(graph.parse_failures[0]);
   expect(graph.relationships).toEqual([
     {
       from_path: "src/recovered.d.cts",

@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
-  parameterBudgetLimit,
+  parameterBudgetLimitFor,
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
@@ -53,15 +53,8 @@ export const ERLANG_BEAM_BUDGETS = {
 export type ErlangBeamBudget = keyof typeof ERLANG_BEAM_BUDGETS;
 
 /** The per-call budget that stopped a BEAM inspection. */
-export const erlangBeamBudgetLimit = (
-  parameter: ErlangBeamBudget,
-  effectiveValue: number,
-): AnalysisParameterLimit =>
-  parameterBudgetLimit(
-    parameter,
-    ERLANG_BEAM_BUDGETS[parameter],
-    effectiveValue,
-  );
+export const erlangBeamBudgetLimit =
+  parameterBudgetLimitFor<ErlangBeamBudget>(ERLANG_BEAM_BUDGETS);
 
 /** Complete bounded inspection of one Erlang BEAM IFF container. */
 export const inspectErlangBeamInputSchema = z.strictObject({
@@ -104,11 +97,7 @@ const importSchema = z.strictObject({
   arity: uint,
 });
 
-const lambdaSchema = z.strictObject({
-  function_index: uint,
-  function: z.string().nullable(),
-  arity: uint,
-  label: uint,
+const lambdaSchema = exportSchema.extend({
   index: uint,
   free_vars: uint,
   old_unique: uint,
@@ -127,11 +116,7 @@ const chunkSchema = z.strictObject({
 
 /** Observed BEAM IFF form; missing optional tables stay null rather than empty-everywhere. */
 export const erlangBeamSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   form: z.strictObject({
     location: range,
     size: uint,

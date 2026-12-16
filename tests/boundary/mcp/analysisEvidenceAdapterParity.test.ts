@@ -1,11 +1,12 @@
 import { rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { expect, it } from "vitest";
 
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
+import { buildProductArchive } from "../../../src/artifacts/macosPkg/MacosPkg.fixture.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
   CLI_REGISTRATION_ORDER,
@@ -13,7 +14,7 @@ import {
 import { createCliShell } from "../../../src/cli/cliShell.js";
 import type { ContractCliDescription } from "../../../src/cli/contractCliDescriptionTypes.js";
 import { registeredContractDescriptions } from "../../support/cli/commandCli.js";
-import { createArtifactBinarySession } from "../../../src/composition/binary.js";
+import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import { bindDirectAnalysis } from "../../../src/composition/directAnalysis.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import { ARTIFACT_TOOL_CONTRACTS } from "../../../src/contracts/artifactToolContracts.js";
@@ -24,8 +25,15 @@ import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolCont
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { ok } from "../../../src/domain/result.js";
+import { mixedAndroidSparseImage } from "../../../src/domain/firmware/androidSparseImage.fixture.js";
+import { sampleAndroidVbmeta } from "../../../src/domain/firmware/androidVbmeta.fixture.js";
+import { twoVolumeUbiImage } from "../../../src/domain/firmware/ubiImage.fixture.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
+import {
+  sampleAndroidDtboV0,
+  sampleAndroidDtboV1Mixed,
+} from "../../fixtures/androidDtbo.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
 import {
@@ -33,7 +41,9 @@ import {
   minimalContractResult,
 } from "../../fixtures/minimalContractResult.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
+import { gzipTarFixture, RELEASE_TAR_MEMBERS } from "../../fixtures/tar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { buildMultiPayload, buildUImage } from "../../fixtures/uimage.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
@@ -46,10 +56,12 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
  *
  * KNOWN_DIFFERENCES records the exact Evidence and failure fields where the
  * adapters still differ. Both adapters must retain the caller’s exact spelling.
+ * The macOS PKG cases keep the /./ segment and the suffix the reader needs.
  *
  * Simulated providers use authored results where the JSON Schema cannot
  * express the complete runtime contract. Archive cases use the production
- * artifact reader over a small ZIP fixture.
+ * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage, UBI and
+ * gzip tar fixtures.
  */
 
 /** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
@@ -69,6 +81,7 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, readonly string[]>> = {
       "trace_dylib_resolution",
       "observe_native_ui",
       "capture_native_ui_scenario",
+      "sample_windows_process",
       "extract_artifact",
     ].map((name) => [
       name,
@@ -144,6 +157,27 @@ const authoredResults = new Map<string, JsonValue>([
       complete: false,
     },
   ],
+  [
+    "search_instructions",
+    {
+      matches: [],
+      searched: {
+        scope: "program",
+        ranges: [],
+        skipped: [],
+        instructions: 0,
+        first: null,
+        last: null,
+      },
+      budget: {
+        setting: "ghidra.instruction_search_max_instructions",
+        max_instructions: 1,
+      },
+      truncated: false,
+      complete: true,
+      next_cursor: null,
+    },
+  ],
   ["observe_native_ui", nativeUiResult],
   [
     "capture_native_ui_scenario",
@@ -159,6 +193,106 @@ const authoredResults = new Map<string, JsonValue>([
           reason: null,
         },
       ],
+    },
+  ],
+  [
+    "sample_windows_process",
+    {
+      target_sha256: "a".repeat(64),
+      process: {
+        pid: 123,
+        executable: "/fixture",
+        launch_time: 0,
+        exited_during_sampling: false,
+      },
+      sampling: {
+        requested_duration_ms: 0,
+        interval_ms: 250,
+        elapsed_ms: 0,
+        sample_count: 1,
+        max_samples: 100,
+        max_threads: 256,
+        max_modules: 512,
+      },
+      memory_summary: {
+        initial_private_bytes: 1024,
+        peak_private_bytes: 1024,
+        final_private_bytes: 1024,
+        private_delta_bytes: 0,
+        private_receded_from_peak_bytes: 0,
+        initial_working_set_bytes: 2048,
+        peak_working_set_bytes: 2048,
+        final_working_set_bytes: 2048,
+        working_set_delta_bytes: 0,
+        working_set_receded_from_peak_bytes: 0,
+        peak_reported_working_set_bytes: 2048,
+      },
+      cpu_summary: {
+        kernel_delta_ms: 0,
+        user_delta_ms: 0,
+        total_cpu_delta_ms: 0,
+        average_cpu_percent: null,
+      },
+      resource_summary: {
+        initial_handles: 10,
+        peak_handles: 10,
+        final_handles: 10,
+        handles_delta: 0,
+        initial_gdi_objects: 0,
+        peak_gdi_objects: 0,
+        final_gdi_objects: 0,
+        gdi_objects_delta: 0,
+        initial_user_objects: 0,
+        peak_user_objects: 0,
+        final_user_objects: 0,
+        user_objects_delta: 0,
+        initial_threads: 1,
+        peak_threads: 1,
+        final_threads: 1,
+        threads_delta: 0,
+        threads_receded_from_peak: 0,
+      },
+      threads: {
+        enabled: true,
+        total_observed: 1,
+        retained: 0,
+        truncated: false,
+        items: [],
+      },
+      modules: {
+        enabled: true,
+        available: true,
+        initial_total: 0,
+        final_total: 0,
+        retained: 0,
+        truncated: false,
+        third_party_count: 0,
+        items: [],
+        loaded_during_sampling: [],
+        unloaded_during_sampling: [],
+      },
+      samples: [
+        {
+          index: 0,
+          elapsed_ms: 0,
+          memory: {
+            private_usage_bytes: 1024,
+            working_set_bytes: 2048,
+            peak_working_set_bytes: 2048,
+            pagefile_usage_bytes: 1024,
+            page_fault_count: 1,
+          },
+          cpu: { kernel_time_ms: 0, user_time_ms: 0 },
+          handle_count: 10,
+          gdi_object_count: 0,
+          user_object_count: 0,
+          thread_count: 1,
+        },
+      ],
+      coverage: "complete",
+      truncated: false,
+      gaps: [],
+      limitations: [],
     },
   ],
 ]);
@@ -400,19 +534,69 @@ it("covers every recorded difference with an operation the CLI runs", () => {
     expect(names, name).toContain(name);
 });
 
-mcpTest.for(
-  OPERATIONS.map((operation) => [operation.contract.name, operation] as const),
-)(
+const fixtureImages = {
+  macho: () => minimalMachoImage(64),
+  pkg: buildProductArchive,
+  vbmeta: sampleAndroidVbmeta,
+  "android-sparse": mixedAndroidSparseImage,
+  "ubi-image": twoVolumeUbiImage,
+  uimage: () =>
+    buildUImage({
+      arch: 22,
+      os: 14,
+      type: 4,
+      name: "multi-test",
+      payload: buildMultiPayload([
+        Buffer.from("first-part"),
+        Buffer.from("second-part"),
+      ]),
+    }),
+  "dtbo-v0": () => sampleAndroidDtboV0().image,
+  "dtbo-v1": () => sampleAndroidDtboV1Mixed().image,
+  tar: () => gzipTarFixture(RELEASE_TAR_MEMBERS),
+};
+
+type ParityCase = readonly [
+  string,
+  (typeof OPERATIONS)[number],
+  "zip" | keyof typeof fixtureImages,
+];
+const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
+  const name = operation.contract.name;
+  if (name === "inspect_artifact" || name === "extract_artifact") {
+    const cases: ParityCase[] = [
+      [name, operation, "zip"],
+      [`${name} (pkg)`, operation, "pkg"],
+      [`${name} (vbmeta)`, operation, "vbmeta"],
+      [`${name} (android-sparse)`, operation, "android-sparse"],
+      [`${name} (ubi-image)`, operation, "ubi-image"],
+      [`${name} (uimage)`, operation, "uimage"],
+      [`${name} (dtbo-v0)`, operation, "dtbo-v0"],
+      [`${name} (tar)`, operation, "tar"],
+    ];
+    if (name === "inspect_artifact")
+      cases.push([`${name} (dtbo-v1)`, operation, "dtbo-v1"]);
+    return cases;
+  }
+  return [[name, operation, "macho"]] as const;
+});
+
+mcpTest.for(parityCases)(
   "%s returns the same Evidence through the CLI and MCP",
-  async ([name, { contract, description }], { mcp, onTestFinished }) => {
+  async (
+    [_label, { contract, description }, carrier],
+    { mcp, onTestFinished },
+  ) => {
+    const name = contract.name;
     const directory = await createTestTempDirectory("rea-adapter-parity-");
-    const realArtifact =
-      name === "inspect_artifact" || name === "extract_artifact";
-    if (realArtifact)
-      await writeOrderedZip(join(directory, "fixture"), ["member.txt"]);
-    else await writeFile(join(directory, "fixture"), minimalMachoImage(64));
+    // A macOS package requires both XAR magic and the .pkg suffix.
+    const filename = carrier === "pkg" ? "fixture.pkg" : "fixture";
+    const path = join(directory, filename);
+    const realArtifact = carrier !== "macho";
+    if (carrier === "zip") await writeOrderedZip(path, ["member.txt"]);
+    else await writeFile(path, fixtureImages[carrier]());
     // Both adapters select the same file through the same noncanonical spelling.
-    const target = `${directory}/./fixture`;
+    const target = `${directory}/./${filename}`;
     const input = {
       ...callInput(contract, description, directory, target),
       ...(name === "extract_artifact"
@@ -432,13 +616,19 @@ mcpTest.for(
       target,
     );
     // Each adapter writes caller-selected outputs into a fresh location.
-    for (const value of Object.values(input))
+    for (const value of Object.values(input)) {
+      if (typeof value !== "string" || !isAbsolute(value)) continue;
+      const path = resolve(value);
+      const fromDirectory = relative(directory, path);
       if (
-        typeof value === "string" &&
-        value !== target &&
-        value.startsWith(`${directory}/`)
+        path !== resolve(target) &&
+        fromDirectory !== "" &&
+        fromDirectory !== ".." &&
+        !fromDirectory.startsWith(`..${sep}`) &&
+        !isAbsolute(fromDirectory)
       )
-        await rm(value, { recursive: true, force: true });
+        await rm(path, { recursive: true, force: true });
+    }
     const mcpSession = realArtifact
       ? await createArtifactBinarySession({})
       : session();

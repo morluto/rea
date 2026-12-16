@@ -1,3 +1,5 @@
+import { hexDigitValue } from "../kernel/hexDigitValue.js";
+
 const MAX_QUANTIFIED_REPEAT = 64;
 
 const SYNTAX_ESCAPES = new Set([
@@ -43,11 +45,6 @@ interface GroupFrame {
   readonly afterGroupIndex: number;
   readonly inline: boolean;
 }
-
-const isHexDigit = (code: number): boolean =>
-  (code >= 0x30 && code <= 0x39) ||
-  (code >= 0x41 && code <= 0x46) ||
-  (code >= 0x61 && code <= 0x66);
 
 const isEligibleCodePoint = (
   codePoint: number,
@@ -129,27 +126,12 @@ const parseQuantifier = (
 ): Quantifier => {
   if (start >= end) return { min: 1, max: 1, nextIndex: start };
   const ch = pattern[start];
-  if (ch === "?") {
+  if (ch === "?" || ch === "*" || ch === "+")
     return {
-      min: 0,
-      max: 1,
+      min: ch === "+" ? 1 : 0,
+      max: ch === "?" ? 1 : Infinity,
       nextIndex: consumeLazyModifier(pattern, start + 1, end),
     };
-  }
-  if (ch === "*") {
-    return {
-      min: 0,
-      max: Infinity,
-      nextIndex: consumeLazyModifier(pattern, start + 1, end),
-    };
-  }
-  if (ch === "+") {
-    return {
-      min: 1,
-      max: Infinity,
-      nextIndex: consumeLazyModifier(pattern, start + 1, end),
-    };
-  }
   if (ch === "{") {
     const match = /^\{(\d+)(?:,(\d*))?\}/u.exec(pattern.slice(start, end));
     if (match !== null) {
@@ -170,16 +152,20 @@ const parseQuantifier = (
   return { min: 1, max: 1, nextIndex: start };
 };
 
-const parseHex4 = (
+const parseFixedHex = (
   pattern: string,
   start: number,
   end: number,
+  width: 2 | 4,
 ): number | undefined => {
-  if (start + 4 > end) return undefined;
-  for (let offset = 0; offset < 4; offset += 1) {
-    if (!isHexDigit(pattern.charCodeAt(start + offset))) return undefined;
+  if (start + width > end) return undefined;
+  let value = 0;
+  for (let offset = 0; offset < width; offset += 1) {
+    const digit = hexDigitValue(pattern.charCodeAt(start + offset));
+    if (digit < 0) return undefined;
+    value = value * 16 + digit;
   }
-  return Number.parseInt(pattern.slice(start, start + 4), 16);
+  return value;
 };
 
 const parseEscape = (
@@ -194,15 +180,9 @@ const parseEscape = (
   const control = CONTROL_ESCAPES[next];
   if (control !== undefined)
     return { codePoint: control, nextIndex: start + 2 };
-  if (next === "x" && start + 4 <= end) {
-    const hi = pattern.charCodeAt(start + 2);
-    const lo = pattern.charCodeAt(start + 3);
-    if (isHexDigit(hi) && isHexDigit(lo)) {
-      return {
-        codePoint: Number.parseInt(pattern.slice(start + 2, start + 4), 16),
-        nextIndex: start + 4,
-      };
-    }
+  if (next === "x") {
+    const codePoint = parseFixedHex(pattern, start + 2, end, 2);
+    if (codePoint !== undefined) return { codePoint, nextIndex: start + 4 };
   }
   if (next === "u") {
     if (pattern[start + 2] === "{") {
@@ -214,7 +194,7 @@ const parseEscape = (
         };
       }
     }
-    const first = parseHex4(pattern, start + 2, end);
+    const first = parseFixedHex(pattern, start + 2, end, 4);
     if (first !== undefined) {
       if (
         first >= 0xd800 &&
@@ -222,7 +202,7 @@ const parseEscape = (
         pattern[start + 6] === "\\" &&
         pattern[start + 7] === "u"
       ) {
-        const second = parseHex4(pattern, start + 8, end);
+        const second = parseFixedHex(pattern, start + 8, end, 4);
         if (second !== undefined && second >= 0xdc00 && second <= 0xdfff) {
           return {
             codePoint: ((first - 0xd800) << 10) + (second - 0xdc00) + 0x10000,

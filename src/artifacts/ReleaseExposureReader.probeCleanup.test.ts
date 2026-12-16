@@ -63,7 +63,7 @@ describe("ReleaseExposureReader probe directory cleanup", () => {
       });
       await expect(access(directory)).resolves.toBeUndefined();
       await reader.close();
-      await expect(access(directory)).rejects.toThrow();
+      await expect(access(directory)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       vi.mocked(rm).mockImplementation(actual.rm);
       await reader.close();

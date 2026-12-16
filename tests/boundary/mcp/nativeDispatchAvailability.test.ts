@@ -1,4 +1,5 @@
 import {
+  noProviderEffects,
   createFixtureProviderIdentity,
   supportedFixtureTarget,
 } from "../../fixtures/analysisExecution.js";
@@ -24,7 +25,6 @@ import {
 } from "../../../src/domain/native/objcSwiftMetadata.js";
 import { err, ok } from "../../../src/domain/result.js";
 import type { ProviderRejectionCode } from "../../../src/domain/providerSelection.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { silentLogger } from "../../../src/logger.js";
 import { NativeMacOSProvider } from "../../../src/native/NativeMacOSProvider.js";
@@ -32,7 +32,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createSessionMcpHarness } from "./sessionMcpHarness.js";
+import { createSessionMcpHarness, readInventory } from "./sessionMcpHarness.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
@@ -148,6 +148,37 @@ describe("native dispatch availability at the public MCP boundary", () => {
       try {
         const inventory = await readInventory(mcp);
         const availability = dispatchAvailability(inventory);
+        if (
+          !scenario.capabilities.some(
+            ({ operation }) => operation === "list_names",
+          )
+        ) {
+          const classes = await mcp.callTool({
+            name: "get_objc_classes",
+            arguments: { pattern: "BuildViewController" },
+          });
+          const { error } = parseMcpToolError(classes);
+          expect(error).toMatchObject({
+            code: "capability_unavailable",
+            details: { operation: "list_names" },
+          });
+          if (scenario === directOnly) {
+            expect(error).toMatchObject({
+              details: { alternatives: ["inspect_native_dispatch_metadata"] },
+              remediation: {
+                action: expect.stringContaining(
+                  "Call inspect_native_dispatch_metadata on the open target for decoded dispatch metadata.",
+                ),
+              },
+            });
+          } else {
+            expect(error.details).not.toHaveProperty("alternatives");
+            expect(error.remediation.action).not.toContain(
+              "inspect_native_dispatch_metadata",
+            );
+          }
+          expect(calls).toEqual([]);
+        }
         const result = await mcp.callTool({
           name: "inspect_native_dispatch_metadata",
           arguments: { max_records: 10 },
@@ -258,13 +289,6 @@ describe("native dispatch availability at the public MCP boundary", () => {
     expect(calls).toEqual([]);
   });
 });
-
-const readInventory = async (mcp: Client) => {
-  const result = await mcp.callTool({ name: "binary_session", arguments: {} });
-  return toolContract("binary_session").outputSchema.parse(
-    result.structuredContent,
-  );
-};
 
 /**
  * Compose dispatch inspection with the real native reader and provider
@@ -381,15 +405,7 @@ const provider = (scenario: Scenario, calls: Operation[]): AnalysisProvider => {
       const common = {
         provider: identity,
         operation: capability.operation,
-        effects: {
-          mutatesArtifact: false,
-          launchesProcess: false,
-          mayShowUi: false,
-          mayAccessNetwork: false,
-          mayWriteFilesystem: false,
-          changesPermissions: false,
-          requiresRoot: false,
-        },
+        effects: noProviderEffects(),
         limitations: [],
       };
       return capability.available
