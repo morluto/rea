@@ -113,8 +113,6 @@ it("delivers the parsed control facts when data.tar is refused", async () => {
     const path = join(root, "bad-data.deb");
     const bytes = debPackageFixture({ corruptDataChecksum: true });
     await writeFile(path, bytes);
-    // The data member's header follows the even-padded control member; its
-    // offset depends on the compressed control size, so derive it.
     const dataHeader = bytes.indexOf("data.tar.gz", 8, "latin1");
     const dataOffset = dataHeader + 60;
     const response = await client.callTool({
@@ -258,7 +256,6 @@ mcpTest(
       const { parent_evidence_id: parentId } = summary.normalized_result as {
         readonly parent_evidence_id: string;
       };
-      // The retained parent is read without reopening the package.
       const moved = `${large}.moved`;
       await rename(large, moved);
       const retained = await client.callTool({
@@ -296,7 +293,6 @@ mcpTest(
         "Debian package inspection must not start a deep provider",
       );
     });
-    // The smallest budget, so the summary's own ar member rows exceed it.
     const environment = {
       ...testDeliveryEnvironment(process.env, "budgeted"),
       REA_AGENT_RESULT_BUDGET_BYTES: "4096",
@@ -313,7 +309,6 @@ mcpTest(
       await writeFile(
         path,
         debPackageFixture({
-          // 29 more members stay under the 32-member ar admission.
           extraMembers: Array.from({ length: 29 }, (_, index) => ({
             name: `_extra-member${String(index).padStart(2, "0")}`,
             data: Buffer.from("x"),
@@ -334,15 +329,12 @@ mcpTest(
               budget_bytes: 4096,
               retained: "session",
               next: { operation: "inspect_analysis_view" },
-              // The note describes the refusal, not a delivered summary.
               note: expect.stringContaining("so neither was delivered"),
             },
           },
         },
-        // inspect_deb_package is idempotent, so repeating it is offered.
         remediation: { action: expect.stringContaining("detail complete") },
       });
-      // The named next call pages the retained complete Evidence.
       const next = (
         error.details as {
           reported_limits: {
@@ -355,7 +347,6 @@ mcpTest(
         arguments: next,
       });
       expect(page.isError, JSON.stringify(page.content)).not.toBe(true);
-      // The page that next names fits the same 4,096-byte budget.
       const [text] = page.content as { type: string; text?: string }[];
       expect(Buffer.byteLength(String(text?.text))).toBeLessThanOrEqual(4096);
     } finally {

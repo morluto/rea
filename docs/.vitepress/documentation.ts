@@ -1,4 +1,3 @@
-// Authored guide ownership: physical sources and stable public routes.
 const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
 const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
   text,
@@ -461,6 +460,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
+      guideAtRoute(
+        "Python wheel inspection",
+        "/python-wheel",
+        "guides/artifacts/",
+      ),
       guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",

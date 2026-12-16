@@ -11,7 +11,6 @@ import {
 } from "../../../src/application/ClientRegistrationIdentity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// The bin shim aube (mise's npm backend) wrote for rea-agents 6.7.0.
 const aubeShim = (target: string): string => `#!/bin/sh
 # aube-bin-shim v2 target=${target}
 link="$0"
@@ -36,11 +35,6 @@ fi
 const storeTarget = (version: string): string =>
   `../.mise/rea-agents@${version}/node_modules/rea-agents/scripts/rea.mjs`;
 
-/**
- * Lay out a mise install the way mise does: each version in its own directory
- * under `installs/rea`, and `latest` a symlink to the newest. Returns the
- * entrypoint and shim as REA sees them when launched through `latest`.
- */
 const installWithMise = async (
   installs: string,
   version: string,
@@ -94,8 +88,6 @@ const bindAubeShimNode = async (
   );
 };
 
-// Earlier saved wrappers have fixed bytes so the compatibility check uses
-// what is already in client files rather than regenerating today's command.
 const oldAubeRegistration = (
   shim: string,
   runtime: string,
@@ -177,8 +169,6 @@ it.skipIf(process.platform === "win32")(
     expect(await claudeCodeState(home, before.entrypoint)).toBe("aligned");
     expect(launchFromClient(command)).toBe("6.7.0");
 
-    // mise installs the new version beside the old, repoints `latest`, and
-    // prunes the old directory.
     const after = await installWithMise(installs, "6.8.0");
     await rm(join(installs, "6.7.0"), { recursive: true });
     expect(after.shim).toBe(before.shim);
@@ -343,8 +333,6 @@ it
       entrypoint,
       "mcp",
     ]);
-    // A parsed shim that starts another runtime runs REA's script, but never
-    // this installation; an unparsed marker proves nothing.
     expect(
       inspectClientRegistrationCommand([shim, "mcp"], entrypoint),
     ).toMatchObject(
@@ -588,8 +576,6 @@ it.skipIf(process.platform === "win32").each([
       await rm(sibling);
     }
 
-    // A previously saved alias through the sibling still identifies REA,
-    // but doctor should recommend a refresh before that sibling is removed.
     await symlink(process.execPath, sibling);
     const dependentCommand = command.map((word) =>
       word === fallback ? join(dependentBin, "node") : word,
@@ -620,8 +606,6 @@ it.skipIf(process.platform === "win32")(
     await rm(shim);
     await symlink("../helper/../.bin/rea", shim);
     const direct = [shim, "mcp"];
-    // The Node script argument resolves lexically to the installed script.
-    // The shell's earlier -x test resolves its own Node path natively.
     expect(
       inspectClientRegistrationCommand(direct, entrypoint).installation,
     ).not.toBe("current");

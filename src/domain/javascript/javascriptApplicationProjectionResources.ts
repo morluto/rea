@@ -1,14 +1,10 @@
 import type { JavaScriptStaticAnalysis } from "./javascriptStaticAnalysisTypes.js";
 
-/** Forecast static-fact expansion into observations, nodes and relationships. */
 export const estimateJavaScriptStaticApplicationProjection = (
   facts: JavaScriptStaticAnalysis,
   checkpointBytes: number,
   sourcePath: string,
 ): number => {
-  // A finding can produce a node, a separate observation and several edges.
-  // Allow for identifiers, locations, authority, coverage and schema copies,
-  // independently of the producer's compact checkpoint representation.
   const findings =
     (facts.electron.app_path_changes?.length ?? 0) +
     facts.references.length +
@@ -32,7 +28,6 @@ export const estimateJavaScriptStaticApplicationProjection = (
       registration.modules.length * 3 +
       registration.entry_module_keys.length * 3 +
       registration.async_chunk_keys.length * 3;
-    // Every module observation and containment edge repeats its chunk keys.
     repeatedBytes +=
       Buffer.byteLength(JSON.stringify(registration.chunk_keys)) *
       registration.modules.length *
@@ -41,18 +36,12 @@ export const estimateJavaScriptStaticApplicationProjection = (
   for (const binding of facts.electron.native_addon_bindings)
     records += binding.members.length * 3;
   for (const path of facts.electron.call_paths ?? []) {
-    // One contextual node and edge per step, with repeated guards and identity.
     records += path.steps.length * 4 + 8;
     repeatedBytes +=
       Buffer.byteLength(JSON.stringify(path.conditions)) *
       path.steps.length *
       2;
   }
-  // The per-record allowance already covers retention: projected Vite-style
-  // chunks serialize to about 0.46 KB per record, under a quarter of it.
-  // Expanding the allowance again charged about 25x the serialized
-  // relationships, so a few files used up the parent budget that every later
-  // source shares. Checkpoint and repeated bytes keep their expansion.
   const metadataBytes = 2048 + Buffer.byteLength(sourcePath) * 4;
   return (checkpointBytes * 4 + repeatedBytes) * 8 + records * metadataBytes;
 };

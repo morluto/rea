@@ -83,9 +83,6 @@ const onlyKeptConfigurationKey = (source: string, why: string) => ({
   why,
 });
 
-// Whether `process` still names the original global process object uses
-// activation timing, like the require loader. Each row states why the
-// replacement is proven to run after the read or write, or why it may not.
 it.each([
   onlyKeptConfigurationKey(
     `const value = process.env.kept; for (const x of [1]) process = other;`,
@@ -134,8 +131,6 @@ it.each([
   },
 );
 
-// A write through `process` reaches the original object unless a replacement
-// is proven to run before it. A replacement that may run first is not enough.
 it.each([
   noConfigurationKeys(
     `process.env = {}; while (ready) process = other;`,
@@ -887,9 +882,6 @@ it.each([
   },
 );
 
-// A directly invoked source function receives its arguments through its
-// parameters, whose effects are indexed like any other source effect. Each
-// row states why `fs.readFileSync` is or is not still the original method.
 it.each([
   onlyKeptConfigurationKey(
     `(function(p){})(fs);`,
@@ -991,8 +983,6 @@ it.each([
 );
 
 it("treats a value thrown uncaught at the top level as reaching host handlers", () => {
-  // `process.on("uncaughtException", ...)` may change the thrown module
-  // before the timer callback reads it.
   expect(
     analyzeCommonJsSemanticFixture(
       `const fs=require('fs'); setTimeout(() => fs.readFileSync('later')); throw fs;`,

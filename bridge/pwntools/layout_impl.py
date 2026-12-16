@@ -15,7 +15,6 @@ import sys
 PROFILE = "pwntools@4.15.0;pyelftools@0.33;unicorn@2.1.2"
 PACKAGES = {"pwntools": "4.15.0", "pyelftools": "0.33", "unicorn": "2.1.2"}
 OUTPUT_BYTES = 64 * 1024 * 1024
-# (e_machine, ELF class bits, byte order) -> architecture pwntools must also report.
 PROFILES = {(62, 64, "little"): "amd64", (183, 64, "little"): "aarch64", (3, 32, "little"): "i386",
             (40, 32, "little"): "arm", (8, 32, "little"): "mips", (8, 32, "big"): "mips"}
 PROFILE_SCOPE = ("Layout profile requires ELF64 x86-64, ELF64 AArch64 little-endian, ELF32 i386, "
@@ -121,9 +120,6 @@ def inspect_elf(path, cache):
                     raise LayoutFailure("malformed", "ELF section-header entry is shorter than the required structure.")
                 if not file_range(headers.header.e_shoff, section_count * headers.header.e_shentsize, length):
                     raise LayoutFailure("malformed", "ELF contains a file-backed range outside the selected snapshot.")
-            # Upstream symbol, relocation and dynamic access reads stored stream
-            # bytes, while this profile reports logical names and file coordinates.
-            # A string table is read only when it names sections or symbols.
             e_shoff = headers.header.e_shoff
             e_shentsize = headers.header.e_shentsize
             elf_shdr_struct = headers.structs.Elf_Shdr
@@ -166,31 +162,12 @@ def inspect_elf(path, cache):
             raise LayoutFailure("malformed", str(error)) from error
         class LayoutELF(ELF):
             def search(self, needle, writable=False, executable=False):
-                # This adapter exposes structural facts, GOT/PLT and mitigation
-                # indicators, not kernel config/version discovery. Upstream's
-                # constructor searches virtual memory for those unrelated
-                # heuristics, materializing NOBITS tails and interpreting
-                # ordinary IKCFG_ST data as a compressed kernel config.
                 return iter(())
 
             def _populate_kernel_version(self):
-                # Kernel banner decoding is outside this report too.
                 return None
 
             def _populate_plt(self):
-                # Upstream emulates each present PLT section (.plt, .plt.got,
-                # .plt.sec, .MIPS.stubs) in a new Unicorn instance with a
-                # 1 GiB virtual map. Unicorn hook closures keep each instance
-                # in a reference cycle, so its map stays reserved until a
-                # cyclic collection. Under the selected address-space limit,
-                # the third section of a CET x86-64 image then fails
-                # upstream's 1 GiB probe, and upstream keeps the truncated map
-                # with only a warning. Collect after each section so the limit
-                # is charged one emulator at a time. Upstream resolves this
-                # module global per section and offers no instance hook
-                # between sections, so this is the adapter's one scoped global
-                # substitution; finally restores it in this single-request
-                # bridge process.
                 emulate = upstream_elf.emulate_plt_instructions
 
                 def emulate_then_release(*args, **kwargs):
@@ -206,15 +183,8 @@ def inspect_elf(path, cache):
                     upstream_elf.emulate_plt_instructions = emulate
 
             def _get_section_name(self, header):
-                # SHN_UNDEF declares no names; upstream would otherwise read
-                # strings at the inactive section-zero offset.
                 return "" if section_name_index == 0 else super()._get_section_name(header)
 
-            # pyelftools 0.33 calls these documented filters internally;
-            # pwntools 4.15.0's cached overrides do not accept the argument.
-            # Forward the filter on this adapter instance, without modifying
-            # either upstream package or process-global methods (the scoped
-            # PLT-pass substitution above is the only global exception).
             def iter_segments(self, type=None):
                 return (segment for segment in super().iter_segments()
                         if type is None or segment.header.p_type == type)

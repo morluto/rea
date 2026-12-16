@@ -48,7 +48,6 @@ const page = {
   limit: z.number().int().positive().default(64),
 };
 
-/** Batch selectors intersect; omitted filters select all retained decoding facts. */
 export const protobufViewRequestSchema = z.discriminatedUnion("collection", [
   z.strictObject({
     ...page,
@@ -132,8 +131,6 @@ const fieldSelection = (
   const key = JSON.stringify(selectors);
   const cached = reusable ? fieldQueries.get(report) : undefined;
   if (cached?.key === key) return cached;
-  // Selector strings must fit within one 8-byte reference per retained field.
-  // One filter per parent avoids multiplying large keys/sets by its body count.
   const referenceBytes = bodies.reduce(
     (sum, body) => sum + body.decoding.fields.length * 8,
     0,
@@ -170,7 +167,6 @@ const selectFields = (
   return rows;
 };
 
-/** Pages select owner-parsed facts; neither payloads nor descriptors are decoded again. */
 export const projectProtobufCapturePage = <
   Shared extends { readonly parent_evidence_id: string },
 >(
@@ -217,7 +213,7 @@ export const projectProtobufCapturePage = <
     {
       ...envelope,
       items: [],
-      source_status: "complete", // Reserve the longest possible status.
+      source_status: "complete",
       coverage: PLACEHOLDER_COVERAGE,
     } as unknown as JsonValue,
     "reject",
@@ -275,7 +271,6 @@ export const projectProtobufCapturePage = <
         if (Object.hasOwn(row, key)) projected[key] = row[key];
       if (!budget.admit(projected as JsonValue)) {
         if (items.length === 0) return tooLarge();
-        // Keep counting matches and collecting source coverage across later bodies.
         break;
       }
       items.push(projected);

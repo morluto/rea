@@ -9722,110 +9722,120 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "กลับขึ้นด้านบน"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:204
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "คัดลอกส่วนนี้เป็น Markdown"
+
+#: website/public/assets/main.js:225
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "คัดลอกด้วยตนเอง"
+
+#: website/public/assets/main.js:71 website/public/assets/main.js:213
 msgctxt "runtime"
 msgid "Copied"
 msgstr "คัดลอกแล้ว"
 
-#: website/public/assets/main.js:84
+#: website/public/assets/main.js:82
 msgctxt "runtime"
 msgid "Selected"
 msgstr "เลือกแล้ว"
 
-#: website/public/assets/main.js:75
+#: website/public/assets/main.js:73
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr "คัดลอกโค้ดไปยังคลิปบอร์ดแล้ว"
 
-#: website/public/assets/main.js:86
+#: website/public/assets/main.js:84
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr "เลือกโค้ดแล้ว ใช้แป้นพิมพ์เพื่อคัดลอก"
 
-#: website/public/assets/main.js:12
+#: website/public/assets/main.js:10
 #, python-brace-format
 msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr "REA บน GitHub ({count})"
 
-#: website/public/assets/dino-demo.js:77
+#: website/public/assets/dino-demo.js:75
 #, python-brace-format
 msgctxt "runtime"
 msgid "Distance {distance}"
 msgstr "ระยะทาง {distance}"
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Hit a cactus. Try another speed."
 msgstr "ชนกระบองเพชร ลองความเร็วอื่นดู"
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Space or Jump ↑"
 msgstr "Space หรือกระโดด ↑"
 
-#: website/public/assets/dino-demo.js:97
+#: website/public/assets/dino-demo.js:95
 msgctxt "runtime"
 msgid "Play again"
 msgstr "เล่นอีกครั้ง"
 
-#: website/public/assets/dino-demo.js:97
-#: website/public/assets/dino-demo.js:111
+#: website/public/assets/dino-demo.js:95
+#: website/public/assets/dino-demo.js:109
 msgctxt "runtime"
 msgid "Play"
 msgstr "เล่น"
 
-#: website/public/assets/dino-demo.js:172
+#: website/public/assets/dino-demo.js:169
 msgctxt "runtime"
 msgid "Pause"
 msgstr "หยุดชั่วคราว"
 
-#: website/public/assets/dino-demo.js:112
+#: website/public/assets/dino-demo.js:110
 msgctxt "runtime"
 msgid "Press Play, then jump over the cactus."
 msgstr "กดเล่น แล้วกระโดดข้ามกระบองเพชร"
 
-#: website/public/assets/dino-demo.js:147
+#: website/public/assets/dino-demo.js:145
 msgctxt "runtime"
 msgid "Hit a cactus. Press Play again, or change the speed and restart."
 msgstr "ชนกระบองเพชร กดเล่นอีกครั้ง หรือเปลี่ยนความเร็วแล้วเริ่มใหม่"
 
-#: website/public/assets/dino-demo.js:173
+#: website/public/assets/dino-demo.js:170
 msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr "กำลังวิ่ง กด Space หรือปุ่มกระโดดเพื่อข้ามกระบองเพชร"
 
-#: website/public/assets/dino-demo.js:184
-#: website/public/assets/dino-demo.js:220
-#: website/public/assets/dino-demo.js:226
+#: website/public/assets/dino-demo.js:181
+#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:222
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr "หยุดชั่วคราว กดเล่นเพื่อเล่นต่อ"
 
-#: website/public/assets/dino-demo.js:204
+#: website/public/assets/dino-demo.js:201
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr "ความเร็วคงที่: {speed} กด Space หรือปุ่มกระโดดเพื่อข้ามกระบองเพชร"
 
-#: website/public/assets/dino-demo.js:207
+#: website/public/assets/dino-demo.js:204
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr "ความเร็วคงที่: {speed} กดเล่นเพื่อลอง"
 
-#: website/public/assets/dino-demo.js:216
+#: website/public/assets/dino-demo.js:213
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr "กฎที่ค้นพบ: เริ่มที่ 6 แล้วค่อย ๆ เพิ่มไปจนถึง 13"
 
-#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:214
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr "ความเร็วคงที่: {speed}"
 
-#: website/public/assets/dino-demo.js:251
+#: website/public/assets/dino-demo.js:247
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-"
@@ -9834,7 +9844,7 @@ msgstr ""
 "เล่นซ้ำตามกฎที่ค้นพบแล้ว "
 "ค่าทั้งสี่ตรงกับผลทดสอบเกมต้นฉบับแบบควบคุมเมื่อปัดเป็นทศนิยมสามตำแหน่ง"
 
-#: website/public/assets/dino-demo.js:254
+#: website/public/assets/dino-demo.js:250
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed"
@@ -11094,12 +11104,12 @@ msgctxt "page:showcase/notion/index.html"
 msgid "main/{ph0} · clipboard receiver"
 msgstr "main/{ph0} · ฝั่งรับคลิปบอร์ด"
 
-#: website/public/assets/theme.js:47
+#: website/public/assets/theme.js:44
 msgctxt "runtime"
 msgid "Switch to light mode"
 msgstr "เปลี่ยนเป็นโหมดสว่าง"
 
-#: website/public/assets/theme.js:48
+#: website/public/assets/theme.js:45
 msgctxt "runtime"
 msgid "Switch to dark mode"
 msgstr "เปลี่ยนเป็นโหมดมืด"
@@ -18202,6 +18212,27 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "ค้นหาคู่มือ"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "ไม่พบคู่มือที่ตรงกัน"
+
+#: website/public/assets/guide-search.js:79
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "ไม่สามารถค้นหาคู่มือได้"
+
+#: website/public/assets/guide-search.js:70
+#, python-brace-format
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "ผลการค้นหา ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>

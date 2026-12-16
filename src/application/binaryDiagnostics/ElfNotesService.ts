@@ -17,7 +17,6 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_elf_notes";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class ElfNotesService extends BinaryDiagnosticService<ElfNotesPort> {
   inspect(
     rawInput: unknown,

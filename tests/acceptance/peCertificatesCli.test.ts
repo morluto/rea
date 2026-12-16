@@ -130,8 +130,6 @@ cliTest.for([false, true])(
     if (rejected.isError)
       expect(parseMcpToolError(rejected).error).toMatchObject(error);
     expect((await readFile(path)).equals(truncated)).toBe(true);
-    // The same session and selected path must recover after the source is
-    // repaired, preserving the complete source identity and payload facts.
     await writeFile(path, valid);
     const recovered = await cli.run({
       arguments: ["inspect-pe-certificates", path, "--json"],
@@ -155,8 +153,6 @@ cliTest.for([0x00, 0xff, null])(
   async (critical, { cli }) => {
     const root = await createTestTempDirectory("rea-pe-cert-critical-");
     const path = join(root, "signed.exe");
-    // Extension ::= SEQUENCE { extnID, critical BOOLEAN DEFAULT FALSE, extnValue }.
-    // The extension OID and opaque value stay identical in every control.
     const fields = Buffer.concat([
       Buffer.from([0x06, 0x03, 0x55, 0x1d, 0x0e]),
       critical === null ? Buffer.alloc(0) : Buffer.from([0x01, 0x01, critical]),
@@ -280,7 +276,6 @@ cliTest(
         reason: expect.stringContaining("padding"),
       },
     });
-    // Only zero the advertised unused bit; all ASN.1 lengths stay unchanged.
     const last = at + marker.length - 1;
     payload[last] = payload[last]! & 0xfe;
     await writeFile(path, peCertificateFixture(false, payload));
@@ -413,7 +408,6 @@ cliTest(
     const payload = pkcs7SignedDataFixture("é");
     const nameAt = payload.indexOf(Buffer.from([0x0c, 0x02, 0xc3, 0xa9]));
     expect(nameAt).toBeGreaterThanOrEqual(0);
-    // Replace an equal-length UTF8String with T.61's acute accent plus 'e'.
     Buffer.from([0x14, 0x02, 0xc2, 0x65]).copy(payload, nameAt);
     await writeFile(path, peCertificateFixture(false, payload));
     const result = await cli.run({
@@ -482,8 +476,6 @@ cliTest(
 );
 
 cliTest.for([
-  // Each repeated certificate decodes to 43 ASN.1 values and about 200 bytes
-  // of text, so 350 stay within the value allowance and exceed the text one.
   {
     allowance: "decoded certificate text",
     certificates: 350,

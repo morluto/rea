@@ -518,7 +518,6 @@ it.each([
 ])(
   "publishes implementation facts consistently with body admission for low flags $bits",
   ({ bits, codeType, managedKind, boundary }) => {
-    // NoInlining, Synchronized and PreserveSig do not change code type or managed kind.
     for (const highBits of [0, 0x00a8]) {
       const implFlags = bits | highBits;
       const { members, boundaries } = inspectImplementationFixture({
@@ -555,9 +554,6 @@ it.each([
 ])(
   "publishes an InternalCall method as a runtime-provided boundary consistently with body admission (zero RVA: $zeroRva)",
   ({ zeroRva, status, interpretation }) => {
-    // MethodImplOptions.InternalCall: the runtime implements the body. Core
-    // library FCalls carry this bit with IL code type and no RVA. A malformed
-    // row can keep IL flags and a file-backed RVA, which the runtime rejects.
     const { members, boundaries } = inspectImplementationFixture({
       implFlags: 0x1000,
       zeroRva,
@@ -828,11 +824,8 @@ describe("native boundary predicate pushdown", () => {
       pinvoke: { memberForwardedRaw: (2 << 1) | 1 },
     });
     const layout = readManagedFixtureMetadataLayout(bytes);
-    // Corrupt names of unreferenced Field row 1 and ordinary IL MethodDef row 1.
     bytes.writeUInt16LE(0xffff, metadataRowOffset(layout, 4, 1) + 2);
     bytes.writeUInt16LE(0xffff, metadataRowOffset(layout, 6, 1) + 8);
-    // Row 2 is ImplMap-referenced with IL flags (already 0x0016).
-    // Rows 3..6 exercise PinvokeImpl, InternalCall, native, and unmanaged flags.
     bytes.writeUInt16LE(0x2016, metadataRowOffset(layout, 6, 3) + 6);
     bytes.writeUInt16LE(0x1000, metadataRowOffset(layout, 6, 4) + 4);
     bytes.writeUInt16LE(0x0001, metadataRowOffset(layout, 6, 5) + 4);
@@ -862,7 +855,6 @@ describe("native boundary predicate pushdown", () => {
       { token: "0x06000005", boundary_kind: "native-body" },
       { token: "0x06000006", boundary_kind: "unmanaged-method" },
     ]);
-    // Inventory diagnostics survive pushdown while skipped non-boundary rows stay unexamined.
     expect(result.coverage).toMatchObject({
       state: "partial",
       issues: [

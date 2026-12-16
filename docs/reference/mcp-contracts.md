@@ -1341,6 +1341,12 @@ requirements. With the default full catalog, compare the union of group names wi
 that a client received the full catalog. An operation absent from all groups is
 missing from the complete inventory; it is not an implicit unavailable entry.
 
+For `analyze_javascript_application` and `capture_process_scenario`, discovery
+checks whether REA can supervise a child process. This can run `ps` on Linux,
+check the selected packaged helper or Swift toolchain on macOS, or inspect the
+Windows helper for the JavaScript worker. Discovery does not compile Swift, open a terminal or run the selected
+application. A successful check cannot guarantee the next launch will work.
+
 Availability also reflects the active provider client's dispatched requests. A
 refusal or provider failure observed for an operation keeps that operation
 unavailable until a request for it dispatched later succeeds. A provider adapter
@@ -1703,8 +1709,14 @@ validation finishes after cancellation never start.
 Body forwarding stops when SDK request processing ends, including early header
 and size refusals, rather than remaining active until the session closes.
 HTTP input/route dispatch is limited to eight concurrent requests by default,
-shared by MCP and plain routes. Excess requests receive `503` with a closing
-connection before their bodies are converted, read or cloned. An embedder can
+shared by MCP and plain routes. Excess requests receive `429` with
+`Retry-After: 1` and a closing connection before their bodies are converted,
+read or cloned. The permit returns when the pending dispatch finishes, so the
+refusal is transient and a client may retry. A terminal response-cleanup failure
+on the same listener is answered with `503` and no `Retry-After`. The two
+refusals are therefore distinguishable by status, but a client that retries any
+non-2xx response still retries the terminal one; only a client that keys on
+`429`, or that honours `Retry-After`, tells them apart. An embedder can
 select `maxConcurrentDispatches`; the SDK's per-body size limit still applies.
 MCP responses with fully read or bodyless requests do not hold admission slots,
 so an idle MCP SSE stream does not prevent later calls. Plain routes retain their

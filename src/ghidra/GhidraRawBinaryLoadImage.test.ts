@@ -84,12 +84,10 @@ describe("raw-binary variant Ghidra binding", () => {
   it("keeps the generic ARM decoder when no variant is named", () => {
     expect(ghidraRawBinaryLanguage("arm").languageId).toBe("ARM:LE:32:v7");
   });
-  // Observed on real Ghidra 12.1.4; verify:ghidra:cortex-m checks it.
   it.each(ARCHITECTURE_VARIANT_NAMES)(
     "reports Ghidra's low-overhead-loop flow only for armv8.1-m.main: %s",
     (variant) => {
       const loopFlow = (text: string) => text.includes("low-overhead-loop");
-      // Every lane that loads the variant reads this table.
       expect(GHIDRA_VARIANT_LIMITATIONS[variant].some(loopFlow)).toBe(
         variant === "armv8.1-m.main",
       );
@@ -353,7 +351,6 @@ describe("raw-binary independent load-image checks", () => {
       f.observation,
     );
     if (!result.ok) throw new Error(result.error);
-    // Pinned at d6f88becd: saved raw-binary Evidence keeps this exact shape.
     expect(
       createHash("sha256").update(JSON.stringify(result.value)).digest("hex"),
     ).toBe("22e87550552b7d26eb5547161f6d7b815ceab8e158642058ee4796bc3848f948");
@@ -634,8 +631,6 @@ describe("raw-binary entry point and snapshot identity checks", () => {
   });
 });
 
-// One Cortex-M0 image holds the vector table and the Thumb code its Reset
-// word names; every load below is admitted from these bytes.
 const m0Image = cortexM0Fixture(0x08000000);
 const thumbImage = (rawLoad: RawBinaryLoad, tmode: string | null = "0x1") => {
   const f = fixtureRawBinaryLoadImage(m0Image, rawLoad);
@@ -730,7 +725,6 @@ describe("raw-binary segments load image", () => {
 
   it("refuses verification when Ghidra reports another entry", () => {
     const f = thumbImage(resetLoad);
-    // Applying ARMCortex.pspec's labels would make each vector slot an entry.
     f.observation.entry_points = ["0x4", "0x8", resetLoad.entryPoint];
     expect(
       attestGhidraRawBinaryLoadImage(f.snapshot, f.target, f.observation),
@@ -790,8 +784,6 @@ describe("raw-binary segments load image", () => {
   });
 
   it("reports the same load image for spellings of the same load", () => {
-    // A reused session keeps the first admitted load; it must report what the
-    // current request would.
     const spelled = (baseAddress: string, vectorTableAddress?: string) => {
       const f = thumbImage(
         admittedRawLoad(

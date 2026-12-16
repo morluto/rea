@@ -7,13 +7,8 @@ import { describe, expect, it } from "vitest";
 import { renderInstallScript } from "../../../src/domain/desktop/appExport.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** A download name a shell would split and expand unless the script quotes it. */
 const DOWNLOAD = "vendor/vari'cad $HOME *.deb";
 
-/**
- * The exported run script, run as agentenv runs it (`cd <prefix> && ./<script>`),
- * with a `dpkg` stub on PATH that records its arguments and exits with `status`.
- */
 const runInstallScript = async (status: number) => {
   const root = await createTestTempDirectory("desktop-install-script-");
   const app = join(root, "app");

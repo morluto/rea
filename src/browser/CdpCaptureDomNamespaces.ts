@@ -31,7 +31,6 @@ export interface DomSvgNodeQuery {
   readonly nodeName: string;
 }
 
-/** Bind the browser's SVG flag to the exact snapshotted element. */
 export const capturedSvgNodeKind = (
   query: DomSvgNodeQuery,
   { node }: CdpCommandResult<"DOM.describeNode">,
@@ -51,9 +50,6 @@ interface DomXmlElement {
   readonly xlinkHref: string | undefined;
 }
 
-// DOMSnapshot has no namespace URI. HTML documents use uppercase `HTML` and
-// the parser's local names. XML documents preserve prefixed names and xmlns
-// declarations, including those on standalone SVG roots.
 const xmlDocument = (nodes: DomSnapshotNodes): boolean | undefined => {
   const documentIndex = nodes.nodeTypes.findIndex((nodeType) => nodeType === 9);
   if (documentIndex < 0) return false;
@@ -70,8 +66,6 @@ const xmlDocument = (nodes: DomSnapshotNodes): boolean | undefined => {
     const name = source.nodeName;
     if (name === "HTML") return false;
     if (name === "html" || name.includes(":")) return true;
-    // Explicit namespaces also identify standalone SVG and other XML roots.
-    // Namespace-free synthetic snapshots retain the legacy HTML behavior.
     const attributes = source.attributes;
     for (const [attributeName] of attributes)
       if (xmlnsPrefix(attributeName) !== undefined) return true;
@@ -140,9 +134,6 @@ type XmlWalkStep =
   | { readonly node: number }
   | { readonly restore: readonly NamespaceRestore[] };
 
-// Walk parent-before-child with one mutable namespace environment. Restore
-// declarations on exit so siblings retain their own scope. Only declarations
-// on the active path are retained, rather than cumulative maps at every node.
 const resolveXmlElements = (
   nodes: DomSnapshotNodes,
 ): Map<number, XmlElementNamespace> => {
@@ -185,8 +176,6 @@ const resolveXmlElements = (
     pending.push({ restore });
     for (const child of children.get(node) ?? []) pending.push({ node: child });
   }
-  // Cycles (including self-parents) and dangling chains cannot reach a root,
-  // so remain unresolved instead of deriving URLs from an invalid ancestry.
   return resolved;
 };
 
@@ -238,8 +227,6 @@ const elementExpandedName = (
   return namespace === undefined ? undefined : { namespace, localName: local };
 };
 
-// First prefixed href bound to the XLink namespace. Duplicate names keep the
-// earlier value. Plain href is applied by the caller and wins even when empty.
 const xlinkHrefValue = (
   attributes: SnapshotAttributes,
   bindings: ReadonlyMap<string, string>,
@@ -258,7 +245,6 @@ const xlinkHrefValue = (
   return undefined;
 };
 
-// Namespace interpretation needs these parsed facts even when a node value is unknown.
 const svgSourceNode = (nodes: DomSnapshotNodes, index: number) => {
   const nodeType = nodes.nodeTypes[index];
   const nodeName = nodes.nodeNames[index];

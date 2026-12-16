@@ -121,7 +121,6 @@ it("refuses analyze_function on a reused export when its call-graph deadline is 
     fixture.open(),
   );
   try {
-    // Build the export under the override, without reading the call graph.
     const exported = await runWithAnalysisOperationSnapshot(snapshot, () =>
       client.execute(
         "procedure_assembly",
@@ -130,7 +129,6 @@ it("refuses analyze_function on a reused export when its call-graph deadline is 
       ),
     );
     expect(exported).toMatchObject({ ok: true });
-    // The dossier's call relationships need a graph scan the reset refuses.
     const refused = await client.execute("analyze_function", {
       procedure: "0x1000",
     });
