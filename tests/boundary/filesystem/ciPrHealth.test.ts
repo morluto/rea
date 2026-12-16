@@ -785,6 +785,8 @@ it("keeps a successful run uncertain when the API omits another run", async () =
 
 it.each([
   ["an unidentified run", 2, [{ status: "completed" }]],
+  ["an uncoercible ID", 2, [{ id: { toString: null } }]],
+  ["a boolean ID", 2, [{ id: true }]],
   ["a malformed total", null, []],
 ] as const)(
   "retains the observed run when the response has %s",
