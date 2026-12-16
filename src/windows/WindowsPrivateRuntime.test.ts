@@ -172,7 +172,7 @@ describe("Windows private runtime cleanup retry", () => {
   });
 });
 
-const admittedFile = {
+const admittedFileIdentity = {
   requestedPath: "C:\\rea-private\\endpoint",
   finalPath: "C:\\rea-private\\endpoint",
   filesystem: "NTFS" as const,
@@ -180,6 +180,9 @@ const admittedFile = {
   fileId: "fedcba9876543210fedcba9876543210",
   size: 2,
   directory: false,
+};
+const admittedFile = {
+  ...admittedFileIdentity,
   handle: { kind: "admitted-file" },
 };
 
@@ -655,20 +658,23 @@ it.each(["before admission", "while pending"])(
 
 it("does not cancel a later snapshot when an earlier caller aborts", async () => {
   const controller = new AbortController();
-  const { handle: _handle, ...identity } = admittedFile;
   const copied = {
     sha256: "a".repeat(64),
-    source: identity,
-    snapshot: identity,
+    source: admittedFileIdentity,
+    snapshot: admittedFileIdentity,
   };
-  const nextCopy = Promise.withResolvers<typeof copied>();
+  let completeCopy!: () => void;
+  let cancelCopy!: () => void;
+  const nextCopy = new Promise<typeof copied>((resolve, reject) => {
+    completeCopy = () => resolve(copied);
+    cancelCopy = () => reject(nativeFailure(995));
+  });
   nativeCall.mockImplementation(
     (operation: string, args: readonly unknown[]) => {
       if (operation === "runtime_create") return observation;
       if (operation === "runtime_snapshot")
-        return args[2] === "first.bin" ? copied : nextCopy.promise;
-      if (operation === "runtime_snapshot_cancel")
-        nextCopy.reject(nativeFailure(995));
+        return args[2] === "first.bin" ? copied : nextCopy;
+      if (operation === "runtime_snapshot_cancel") cancelCopy();
       return null;
     },
   );
@@ -679,13 +685,13 @@ it("does not cancel a later snapshot when an earlier caller aborts", async () =>
     ).resolves.toEqual(copied);
     const pending = runtime.snapshot("C:\\target.bin", "second.bin");
     controller.abort(null);
-    nextCopy.resolve(copied);
+    completeCopy();
     await expect(pending).resolves.toEqual(copied);
     expect(nativeCall).not.toHaveBeenCalledWith("runtime_snapshot_cancel", [
       observation.handle,
     ]);
   } finally {
-    nextCopy.resolve(copied);
+    completeCopy();
     await runtime.close();
   }
 });
