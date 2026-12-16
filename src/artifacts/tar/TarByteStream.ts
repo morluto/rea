@@ -3,6 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import { crc32, createInflateRaw, type InflateRaw } from "node:zlib";
 
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
+import { waitForAbortable } from "../../process/AbortablePromise.js";
 import { assertArtifactReadActive } from "../../resources/index.js";
 import { OwnerCancellation } from "../../domain/analysisErrorCore.js";
 import { hasGzipMagic } from "../../domain/tarFormat.js";
@@ -439,15 +440,14 @@ export class GzipTarStream implements TarByteStream {
         throw gzipStreamFailure(state.failure, this.#position);
       }
       this.#inflater?.resume();
-      // Cancellation wakes the wait too; the loop then raises it.
-      await new Promise<void>((resolve) => {
-        const onAbort = (): void => resolve();
-        signal?.addEventListener("abort", onAbort, { once: true });
-        this.#wake = () => {
-          signal?.removeEventListener("abort", onAbort);
-          resolve();
-        };
-      });
+      // The next iteration reports cancellation without closing the inflater.
+      const { promise, resolve } = Promise.withResolvers<void>();
+      this.#wake = resolve;
+      try {
+        await waitForAbortable(promise, signal);
+      } finally {
+        if (this.#wake === resolve) this.#wake = undefined;
+      }
     }
   }
 
