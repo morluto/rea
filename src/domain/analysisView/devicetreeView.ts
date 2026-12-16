@@ -67,19 +67,20 @@ const countUnresolvedReferences = (
   return count;
 };
 
-const unresolvedReferences = cachedImmutableJsonIndex(
-  countUnresolvedReferences,
+const unresolvedReferences = cachedImmutableJsonIndex((report: Devicetree) =>
+  countUnresolvedReferences(report.references),
 );
-const nodeIndexes = cachedImmutableJsonIndex((nodes: Devicetree["nodes"]) => {
+const nodeIndexes = cachedImmutableJsonIndex((report: Devicetree) => {
   const indexes = new Map<string, number>();
-  for (const [index, node] of nodes.entries()) indexes.set(node.path, index);
+  for (const [index, node] of report.nodes.entries())
+    indexes.set(node.path, index);
   return indexes;
 });
 
-const findNodeIndex = (nodes: Devicetree["nodes"], path: string): number => {
-  const indexes = nodeIndexes(nodes);
+const findNodeIndex = (report: Devicetree, path: string): number => {
+  const indexes = nodeIndexes(report);
   return indexes === undefined
-    ? nodes.findIndex((node) => node.path === path)
+    ? report.nodes.findIndex((node) => node.path === path)
     : (indexes.get(path) ?? -1);
 };
 
@@ -99,8 +100,7 @@ export const projectDevicetreeView = createReportProjector(
       reservation_count: r.reservations.length,
       reference_count: r.references.length,
       unresolved_reference_count:
-        unresolvedReferences(r.references) ??
-        countUnresolvedReferences(r.references),
+        unresolvedReferences(r) ?? countUnresolvedReferences(r.references),
     };
     const shared = {
       ...artifactReportContext(parent, "inspect_devicetree", r),
@@ -126,7 +126,7 @@ export const projectDevicetreeView = createReportProjector(
     )
       return invalidAnalysisView("path selects only nodes or properties.");
     const nodeIndex =
-      view.path === undefined ? -1 : findNodeIndex(r.nodes, view.path);
+      view.path === undefined ? -1 : findNodeIndex(r, view.path);
     const node = r.nodes[nodeIndex];
     if (view.collection === "properties" && node === undefined)
       return invalidAnalysisView(
