@@ -19,7 +19,7 @@ export const composeNtfsJournalTimeline = (
   mft: MftIndex,
   journal: Buffer,
   window: { readonly startFileOffset: number; readonly maxRows: number },
-  correlate = createUsnMftCorrelator(mft.records),
+  correlate = createUsnMftCorrelator(mft),
 ): NtfsJournalTimeline => {
   const rows: TimelineRow[] = [];
   let nextFileOffset: number | null = null;
