@@ -231,6 +231,8 @@
 
 - Report unaccounted bytes between the FIT devicetree and its external images, including incomplete reads of expected padding. [#19859](https://github.com/morluto/rea/pull/19859). Thanks @SwintexD.
 
+- Reject overlapping memory reservations when inspecting devicetree and FIT files, and preserve the file order of valid reservations. [#10949](https://github.com/morluto/rea/pull/10949). Thanks @wunianze666-netizen.
+
 - Observe shared-signal cancellation even when another listener stops propagation. [#19606](https://github.com/morluto/rea/pull/19606). Thanks @ShuaixinHuang.
 
 - Retire stalled Windows process sampling probes when the caller cancels, and preserve the cancellation reason. [#19791](https://github.com/morluto/rea/pull/19791). Thanks @ShuaixinHuang01.
