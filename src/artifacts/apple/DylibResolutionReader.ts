@@ -1,4 +1,4 @@
-import { compareStrings as compare } from "../../domain/compareStrings.js";
+import { compareUtf16Strings as compare } from "../../domain/canonicalOrdering.js";
 import { isMissingPathError } from "../../filesystem/isMissingPathError.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import type { BigIntStats } from "node:fs";
