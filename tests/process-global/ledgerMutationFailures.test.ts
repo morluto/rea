@@ -223,9 +223,10 @@ it.each([
     }),
 );
 
-it("preserves unexpected full-candidate bundle validation faults and leaves import state unchanged", async () =>
+it("preserves unexpected combined candidate validation faults and leaves import state unchanged", async () =>
   withHarness(async ({ session }) => {
     const source = new InvestigationRecords();
+    expect(session.recordEvidence(processEvidence()).ok).toBe(true);
     const created = source.recordUnknown(unknownInput("Imported history"));
     if (!created.ok) throw created.error;
     const bundle = source.exportEvidenceBundle();
