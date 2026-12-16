@@ -169,6 +169,8 @@
 
 - Render wide recorded environment write responses with indexed field membership while preserving field order, blanks and clock spelling. [#20074](https://github.com/morluto/rea/pull/20074). Thanks @ShuaixinHuang01.
 
+- Avoid inferring environment list references when the same type and ID identify entities in more than one collection. [#20245](https://github.com/morluto/rea/issues/20245).
+
 - Speed up historical-source comparisons when many bundle modules share the same source, while preserving their Evidence. [#19840](https://github.com/morluto/rea/pull/19840). Thanks @ShuaixinHuang.
 
 - Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
