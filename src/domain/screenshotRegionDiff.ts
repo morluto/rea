@@ -12,12 +12,15 @@ import { AnalysisInputError } from "./analysisErrorCore.js";
 import { decodeLimit } from "./parseFailure.js";
 import { parseLimitConstraint } from "./parseFailureAnalysisError.js";
 
-type ScreenshotPixelObserver = (
-  x: number,
-  y: number,
-  changed: boolean,
-  offset: number,
-) => void;
+interface ScreenshotPixelObserver {
+  readonly includeUnchanged: boolean;
+  readonly visit: (
+    x: number,
+    y: number,
+    changed: boolean,
+    offset: number,
+  ) => void;
+}
 
 interface ScreenshotDimensions {
   readonly width: number;
@@ -148,12 +151,18 @@ const compareRegion = (
   let maxY = -1;
   const left = before.rgba;
   const right = after.rgba;
-  // An observer still needs every pixel, including unchanged ones.
-  const skip = left === right && observePixel === undefined;
-  const endY = region.y + (skip ? 0 : region.height);
+  const includeUnchanged = observePixel?.includeUnchanged === true;
+  const visit = observePixel?.visit;
+  const endX = region.x + region.width;
+  const endY =
+    region.y + (!includeUnchanged && left === right ? 0 : region.height);
   for (let y = region.y; y < endY; y += 1) {
-    for (let x = region.x; x < region.x + region.width; x += 1) {
-      const offset = (y * before.width + x) * 4;
+    const row = y * before.width;
+    const start = (row + region.x) * 4;
+    const end = (row + endX) * 4;
+    if (!includeUnchanged && left.compare(right, start, end, start, end) === 0)
+      continue;
+    for (let x = region.x, offset = start; x < endX; x += 1, offset += 4) {
       const red = Math.abs(left[offset]! - right[offset]!);
       const green = Math.abs(left[offset + 1]! - right[offset + 1]!);
       const blue = Math.abs(left[offset + 2]! - right[offset + 2]!);
@@ -162,7 +171,7 @@ const compareRegion = (
       totalDelta += red + green + blue + alpha;
       maximumDelta = Math.max(maximumDelta, delta);
       const changed = delta > threshold;
-      observePixel?.(x, y, changed, offset);
+      if (changed || includeUnchanged) visit?.(x, y, changed, offset);
       if (changed) {
         changedPixels += 1;
         minX = Math.min(minX, x);

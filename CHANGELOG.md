@@ -72,6 +72,8 @@
 
 ### Fixes
 
+- Skip byte-identical rows during screenshot comparison when no diff image is requested, preserving pixel metrics and changed-region bounds.
+
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
