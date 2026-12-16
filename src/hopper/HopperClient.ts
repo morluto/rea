@@ -21,6 +21,7 @@ import { analysisClientFailureContext } from "../providers/AnalysisClientFailure
 import {
   AnalysisCapabilityUnavailableError,
   OwnerCancellation,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import {
   hopperReplySchemas,
@@ -1554,5 +1555,3 @@ const mergeFailedRequests = (
     (left, right) => left.requestId - right.requestId,
   );
 };
-
-const isAborted = (signal?: AbortSignal): boolean => signal?.aborted === true;

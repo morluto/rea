@@ -102,13 +102,14 @@ cliTest(
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
     expect(inventory.manifest.root_format).toBe("iso9660");
     expect(inventory.coverage.status).toBe("unknown");
-    expect(
-      inventory.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    );
+    const cliRootMetadata = graph.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    const mcpRootMetadata = inventory.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    expect(cliRootMetadata).toBeDefined();
+    expect(mcpRootMetadata).toEqual(cliRootMetadata);
     expect(
       inventory.occurrences.find((row) => row.logical_path === "bin/setup.exe"),
     ).toMatchObject({
