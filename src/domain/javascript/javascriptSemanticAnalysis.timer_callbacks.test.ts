@@ -36,6 +36,7 @@ it.each([
   ["no arguments at all", `setTimeout()`],
   ["a setImmediate string callback", `setImmediate("code")`],
   ["a setImmediate regexp callback", `setImmediate(/q/)`],
+  ["a setInterval string callback", `setInterval("code", 0)`],
   ["a setInterval regexp callback", `setInterval(/re/, 0)`],
 ] as const)("emits no node timers schedule for %s", (_name, call) => {
   expect(nodeTimersCalls(call)).toEqual([]);
