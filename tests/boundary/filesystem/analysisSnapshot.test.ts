@@ -390,7 +390,9 @@ describe("analysis snapshot file ownership", () => {
           true,
         ),
       });
-      onTestFinished(() => heap.mockReset());
+      onTestFinished(() => {
+        heap.mockReset();
+      });
       await writeFile(path, document + " ".repeat(padding));
       const probe = await open(path, "r");
       const prototype = Object.getPrototypeOf(probe) as {
