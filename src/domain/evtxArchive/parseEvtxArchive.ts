@@ -355,7 +355,7 @@ export const parseEvtxArchive = (
       diagnostics: withIds(state.diagnostics, artifact.sha256),
       summary: {
         chunks: chunks.length,
-        events: state.events.length,
+        events: state.records,
         diagnostics: state.diagnostics.length,
       },
       source_coverage: coverage(complete),
