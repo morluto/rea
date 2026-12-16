@@ -26,6 +26,7 @@ import {
   type OptionalProviderLoadFailure,
 } from "../ports/OptionalObservationProviders.js";
 import { browserScenarioSchema } from "../domain/browserScenario.js";
+import { isOwnedWebScreenshotInput } from "../domain/webScreenshot.js";
 import type { BrowserScenarioCapturePort } from "../ports/BrowserScenarioCapturePort.js";
 import { captureBrowserScenario } from "../application/BrowserScenarioCaptureService.js";
 import type { JavaScriptRuntimeObservationPort } from "../ports/javascript/JavaScriptRuntimeObservationPort.js";
@@ -35,6 +36,7 @@ import {
 } from "../application/javascript/JavaScriptRuntimeObservationService.js";
 import {
   analyzeWebBundle,
+  captureOwnedWebScreenshot,
   captureWebScreenshot,
   compareWebCaptureEvidence,
   compareWebScreenshotEvidence,
@@ -50,6 +52,8 @@ import type { ContractToolBindings } from "./contractToolBindings.js";
 export interface BrowserObservationToolOptions {
   readonly browser: BrowserObservationPort | undefined;
   readonly loadFailure?: OptionalProviderLoadFailure | undefined;
+  readonly scenario?: BrowserScenarioCapturePort | undefined;
+  readonly scenarioLoadFailure?: OptionalProviderLoadFailure | undefined;
 }
 
 /** Passive Electron observation is independent of active scenario capture. */
@@ -85,7 +89,12 @@ export interface JavaScriptRuntimeToolOptions {
 
 /** Browser observation runs through an optional provider; when it failed to load, every call reports it unavailable before admission. */
 export const bindBrowserObservationTools = (
-  { browser, loadFailure }: BrowserObservationToolOptions,
+  {
+    browser,
+    loadFailure,
+    scenario,
+    scenarioLoadFailure,
+  }: BrowserObservationToolOptions,
   retention: AnalysisViewRetention,
 ): ContractToolBindings => {
   const optional = { unavailable: loadFailure };
@@ -153,8 +162,29 @@ export const bindBrowserObservationTools = (
     },
     capture_web_screenshot: {
       admission: "sdk",
-      ...optional,
-      run: (input, options) => captureWebScreenshot(browser, input, options),
+      run: (input, options) => {
+        if (isOwnedWebScreenshotInput(input))
+          return scenarioLoadFailure === undefined
+            ? captureOwnedWebScreenshot(scenario, input, options)
+            : Promise.resolve(
+                err(
+                  optionalProviderUnavailable(
+                    scenarioLoadFailure,
+                    "capture_web_screenshot",
+                  ),
+                ),
+              );
+        if (loadFailure !== undefined)
+          return Promise.resolve(
+            err(
+              optionalProviderUnavailable(
+                loadFailure,
+                "capture_web_screenshot",
+              ),
+            ),
+          );
+        return captureWebScreenshot(browser, input, options);
+      },
     },
     compare_web_screenshots: {
       admission: "sdk",

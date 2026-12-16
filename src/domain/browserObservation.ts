@@ -57,6 +57,38 @@ export const browserOriginSchema = z
     return origin;
   });
 
+/** One absolute HTTP(S) page URL without credentials, normalized by URL. */
+export const browserPageUrlSchema = z
+  .string()
+  .min(1)
+  .transform((value, context) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch (cause: unknown) {
+      // Invalid input is reported through the zod issue.
+      void cause;
+      context.addIssue({
+        code: "custom",
+        message:
+          "Browser URLs must be absolute HTTP(S) URLs, such as https://app.example.test/",
+      });
+      return z.NEVER;
+    }
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      url.username !== "" ||
+      url.password !== ""
+    ) {
+      context.addIssue({
+        code: "custom",
+        message: "Browser URLs must be HTTP(S) and omit credentials",
+      });
+      return z.NEVER;
+    }
+    return url.toString();
+  });
+
 /** Already-normalized HTTP(S) origin retained in provider output. */
 export const recordedBrowserOriginSchema = z
   .string()
