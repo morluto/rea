@@ -191,8 +191,6 @@ describe("view constructor surfaces", () => {
         expect.stringMatching(/^BaseWindow@/u),
       ]),
     );
-    // BaseWindow accepts no webPreferences and exposes no webContents, so its
-    // inert option must not become a preload or an IPC surface.
     expect(baseWindow).toMatchObject({
       window_constructor: "BaseWindow",
       options_status: "object-literal",

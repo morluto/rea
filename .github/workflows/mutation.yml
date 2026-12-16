@@ -57,7 +57,7 @@ jobs:
           MUTATION_CONFIG: ${{ matrix.config }}
         run: |
           node scripts/prepare-reverse-tools-mutation.mjs
-          npx --no-install stryker run "${MUTATION_CONFIG}" --concurrency 4
+          npx --no-install stryker run "${MUTATION_CONFIG}" --concurrency 4 --checkerNodeArgs=--max-old-space-size=5120
       - name: Require both reports from the completed sweep
         env:
           REPORT_BASE: reports/mutation/${{ matrix.suite }}

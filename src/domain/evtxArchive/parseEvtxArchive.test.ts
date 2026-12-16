@@ -139,7 +139,6 @@ describe("parseEvtxArchive", () => {
   });
 
   it("keeps record numbers distinct across wrapped logs", () => {
-    // A wrapped log restarts record numbering; provenance must not collide.
     const archive = parsed(
       evtx([chunk(1, [record(1)]), chunk(1, [record(1)])]),
     );
@@ -210,8 +209,6 @@ describe("parseEvtxArchive", () => {
   });
 
   it("accepts chunk timestamps from before 1970", () => {
-    // `timestampMs` admits them as negative Unix milliseconds, so the output
-    // schema must not reject the chunk fields it feeds.
     const archive = parseChunk(1, [withTimestamp(record(1), -100_000_000_000)]);
     expect(archive.chunks[0]?.first_timestamp_ms).toBe(-100_000_000_000);
     expect(evtxArchiveSchema.safeParse(archive).success).toBe(true);
@@ -321,7 +318,6 @@ describe("parseEvtxArchive chunk boundaries", () => {
     ).toEqual([["record-limit-reached", 3]]);
     expect(first.diagnostics[0]?.message).toContain("offset=3");
     expect(first.source_coverage.status).toBe("complete-within-scope");
-    // The summary counts the whole log, not the listed page.
     expect(first.summary.events).toBe(4);
     const next = parsed(log, { offset: 3, maxRecords: 3 });
     expect(
@@ -503,8 +499,6 @@ describe("parseEvtxArchive chunk headers", () => {
   });
 
   it("does not treat the tail of a wrapped chunk as an error", () => {
-    // A wrapped log leaves stale bytes after the last record; those are not a
-    // truncation and must not make otherwise intact chunks look damaged.
     const archive = parseChunk(0, [record(1)]);
     expect(archive.diagnostics).toEqual([]);
     expect(archive.chunks[0]?.events).toBe(1);

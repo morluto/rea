@@ -4,7 +4,6 @@ import type { FunctionSnapshot } from "./functionDossierEvidence.js";
 type CitedNode = OutputCallPath["nodes"][number];
 type CitedEdge = OutputCallPath["edges"][number];
 
-/** The one shape of a cited path; size accounting measures its skeleton too. */
 const citedPathRecord = (
   nodes: CitedNode[],
   edges: CitedEdge[],
@@ -24,12 +23,6 @@ interface Measured<T> {
   readonly bytes: number;
 }
 
-/**
- * Owner of cited path parts. Each node and edge record is built once per graph
- * position and keeps its exact serialized size, so a candidate path is
- * measured from cached parts before any path is assembled, and every returned
- * path shares those records.
- */
 export class CitedPathParts {
   readonly #nodes = new Map<string, Measured<CitedNode>>();
   readonly #edges = new Map<string, Measured<CitedEdge>>();
@@ -39,7 +32,6 @@ export class CitedPathParts {
     private readonly snapshots: ReadonlyMap<string, FunctionSnapshot>,
   ) {}
 
-  /** Exact serialized size of the path that {@link assemble} would return. */
   measure(addresses: readonly string[]): number {
     const parts = this.#parts(addresses);
     const skeleton = jsonBytes(citedPathRecord([], [], []));
@@ -91,7 +83,6 @@ export class CitedPathParts {
 
   #node(address: string, previous: string | undefined): Measured<CitedNode> {
     const snapshot = this.snapshots.get(address);
-    // A node without its own dossier is cited by its caller's Evidence.
     const key =
       snapshot === undefined ? `${previous ?? ""}>${address}` : address;
     let node = this.#nodes.get(key);

@@ -168,8 +168,6 @@ it("projects a compact analyze_function summary that validates and retains the d
 
 it("keeps omitted optional dossier records unknown in the analyze_function summary", () => {
   const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
-  // The fixture omits unresolved_calls and Swift literals, as IDA and Kuna
-  // dossiers and non-Swift targets do: their counts are unknown, not zero.
   const omitted = projectAnalysisView(nativeParent(dossier), {
     kind: "summary",
   });
@@ -224,7 +222,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
     value_flow_parameters: null,
     value_flow_parameter_uses: null,
   };
-  // IDA and Kuna dossiers record no value flow at all.
   const unrecorded = projectAnalysisView(
     nativeParent({ ...dossier, native_value_flow: null }),
     { kind: "summary" },
@@ -237,7 +234,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
     },
     unknowns: expect.arrayContaining(["native_value_flow was not recorded"]),
   });
-  // A Ghidra dossier can declare value flow unavailable with a reason.
   const unavailable = projectAnalysisView(
     nativeParent({
       ...dossier,
@@ -256,7 +252,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
       "native_value_flow unavailable: High p-code was not produced.",
     ]),
   });
-  // Available value flow keeps its observed counts, including empty ones.
   const available = projectAnalysisView(nativeParent(dossier), {
     kind: "summary",
   });
@@ -282,7 +277,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
 });
 
 it("keeps provider-unavailable facets unknown in the analyze_function summary", () => {
-  // A Kuna-style dossier: empty rows with explicit unavailability for several facets.
   const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
   const unsupported = {
     ...dossier,
@@ -317,7 +311,6 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
         incoming_references: null,
         outgoing_references: null,
         basic_blocks: null,
-        // Declared-available facets keep their observed counts.
         assembly: 2,
         callers: 0,
         referenced_strings: dossier.referenced_strings.length,
@@ -329,7 +322,6 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
       "cfg unavailable: Kuna exports no basic blocks.",
     ]),
   });
-  // A dossier that declares nothing reports null availability and plain counts.
   const { facet_availability: _declared, ...undeclared } = dossier;
   const silent = projectAnalysisView(nativeParent(undeclared), {
     kind: "summary",
@@ -2246,7 +2238,6 @@ const interleavedFactsJavaScriptAnalysis = () => {
       { kind: "source-range", source: "d.js", tag: "mod-d-1" },
       { kind: "artifact-path", path: "b.js", tag: "mod-b-2" },
     ]),
-    // Skewed large bucket in (javascript-asset, a.js) plus small interleaved entries
     makeNode(
       "javascript-asset",
       Array.from({ length: 14 }, (_, idx) => ({
@@ -2556,7 +2547,7 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
   });
   const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
     factViewParents(analysisViewBindJavaScriptGraphs(base, graph));
-  const total = 640; // 160 * 4 across 9 (kind, path) buckets; seekThreshold = max(64, 9 * 8) = 72
+  const total = 640;
 
   for (const [offset, limit] of [
     [0, 5],
@@ -2590,7 +2581,6 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
     factViewParents();
 
   const edgeViews: readonly AnalysisViewRequest[] = [
-    // Missing filter values mixed with populated multi-bucket filters
     tagFactsPage(
       {
         kinds: ["javascript-asset", "unknown", "javascript-module"],
@@ -2600,9 +2590,7 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
       6,
     ),
     tagFactsPage({ paths: ["missing.js", "a.js", "b.js"] }, 2, 5),
-    // All-missing buckets (buckets.length === 0)
     tagFactsPage({ kinds: ["unknown"], paths: ["missing.js"] }, 0, 5),
-    // Single matching bucket alongside missing entries (buckets.length === 1)
     tagFactsPage(
       {
         kinds: ["javascript-asset", "unknown"],
@@ -2619,7 +2607,6 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
       999,
       4,
     ),
-    // Duplicate entries collapsing to single bucket vs multi-bucket
     tagFactsPage(
       {
         kinds: ["javascript-asset", "javascript-asset"],
@@ -2652,7 +2639,6 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
   const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
     factViewParents();
 
-  // Schema rejects limit: 0
   expect(
     javascriptFactsViewRequestSchema.safeParse({
       kind: "javascript-facts",
@@ -2667,7 +2653,6 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
     }).success,
   ).toBe(false);
 
-  // Direct call parity for limit: 0 across unfiltered, single-bucket, and multi-bucket
   for (const where of [
     {},
     { kinds: ["javascript-asset" as const], paths: ["a.js"] },
@@ -2691,7 +2676,6 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
     expect(indexedZero.total).toBeGreaterThan(0);
   }
 
-  // Determinism across reversed filter order and cold vs warm WeakMap cache
   const freshColdResult = freezeJsonSnapshot(structuredClone(analysis));
   const freshColdParent: AnalysisViewParent = {
     ...unsealed,
