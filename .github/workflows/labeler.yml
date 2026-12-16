@@ -41,9 +41,9 @@ jobs:
 
   route:
     if: >-
-      github.event_name == 'issues' ||
-      github.event_name == 'schedule' ||
-      (github.event.workflow_run.event == 'pull_request' &&
+      github.event_name == 'issues' || github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: ${{ github.event_name == 'schedule' && 10 || 3 }}
