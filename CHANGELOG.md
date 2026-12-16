@@ -241,6 +241,8 @@
 
 - Run the documentation CI job on Linux ARM64 to reduce runner queue time.
 
+- Run the final CI gate on GitHub's ubuntu-slim runner to reduce scheduling delays.
+
 - Give full Source tests up to 13 minutes on slower runners and keep time reserved for publishing the report. [#19710](https://github.com/morluto/rea/issues/19710).
 
 - Run historical web network capture verification on GitHub-hosted Linux ARM64 to reduce runner waits.
@@ -258,8 +260,6 @@
 - Cancel superseded native MCP registration runs for the same pull request.
 
 - Run CI change classification and the final gate on GitHub-hosted Linux ARM64 to reduce Linux x64 queue contention.
-
-- Run the final CI gate on GitHub's ubuntu-slim runner to reduce scheduling delays.
 
 - Restore automatic pull-request labeling after the title check. An hourly check also labels recently updated open pull requests that miss the title workflow, including those with merge conflicts. [#19642](https://github.com/morluto/rea/issues/19642).
 
