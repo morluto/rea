@@ -865,10 +865,19 @@ jobs:
           SOURCE_REQUIRED: ${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' }}
           SOURCE_RESULT: ${{ needs.test-source.result }}
         run: |
-          if [ "${CODE_REQUIRED}" = "true" ]; then
-            test "${SHARD_RESULT}" = "success" || exit 1
-            test "${SOURCE_REQUIRED}" != "true" || test "${SOURCE_RESULT}" = "success"
+          if [ "${CODE_REQUIRED}" != "true" ]; then
+            exit 0
           fi
+          status=0
+          if [ "${SHARD_RESULT}" != "success" ]; then
+            printf '::error::Selected portable test shards ended with %s.\n' "${SHARD_RESULT:-missing}"
+            status=1
+          fi
+          if [ "${SOURCE_REQUIRED}" = "true" ] && [ "${SOURCE_RESULT}" != "success" ]; then
+            printf '::error::Required source tests ended with %s.\n' "${SOURCE_RESULT:-missing}"
+            status=1
+          fi
+          exit "$status"
 
   conformance-fixtures:
     name: Source-built conformance fixtures

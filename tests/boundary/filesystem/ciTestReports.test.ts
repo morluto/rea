@@ -186,9 +186,27 @@ async function expectShardResults(
             SOURCE_RESULT: needsValue(gate.SOURCE_RESULT, needs),
           },
         });
-        if (shard === "success" && (!requireSource || source === "success"))
-          await expect(check, scenario).resolves.toMatchObject({ stderr: "" });
-        else await expect(check, scenario).rejects.toMatchObject({ code: 1 });
+        const annotations = [];
+        if (shard !== "success")
+          annotations.push(
+            `::error::Selected portable test shards ended with ${shard || "missing"}.\n`,
+          );
+        if (requireSource && source !== "success")
+          annotations.push(
+            `::error::Required source tests ended with ${source || "missing"}.\n`,
+          );
+        if (annotations.length === 0) {
+          await expect(check, scenario).resolves.toMatchObject({
+            stdout: "",
+            stderr: "",
+          });
+        } else {
+          await expect(check, scenario).rejects.toMatchObject({
+            code: 1,
+            stdout: annotations.join(""),
+            stderr: "",
+          });
+        }
       }
     }
   }
@@ -201,7 +219,7 @@ async function expectShardResults(
         SHARD_RESULT: "skipped",
       },
     }),
-  ).resolves.toMatchObject({ stderr: "" });
+  ).resolves.toMatchObject({ stdout: "", stderr: "" });
 }
 
 it("applies default success to step conditions without changing environment values", () => {
