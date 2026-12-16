@@ -9,7 +9,6 @@ import { scenarioProfiles } from "./browser-scenario-verifier.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { createBrowserFixtureHttpServer } from "./browser-fixture-http.mjs";
 
-/** Raw request: the CLI parses it, and provider calls parse their variants. */
 const scenarioInputFor = (browser, origin) => ({
   browser,
   start_url: { url: `${origin}/storage-main` },

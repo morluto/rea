@@ -122,7 +122,6 @@ export async function verifyScenarioServiceWorkers(
       }
     }
     assert.ok(page, "External fixture page disappeared");
-    // Raw request for the CLI; the provider receives the parsed scenario.
     const scenarioInputFor = (url, actions = [], policy = "block") => ({
       browser: {
         mode: "connect",

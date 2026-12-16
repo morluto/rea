@@ -44,7 +44,6 @@ const duplicateOriginStorage = (origin) => ({
   ],
 });
 
-/** Build the raw full-capture scenario request that CLI and MCP parse once. */
 export function browserScenarioInput(browser, origin) {
   return {
     browser,
@@ -127,7 +126,6 @@ export function browserScenarioInput(browser, origin) {
   };
 }
 
-/** The same scenario parsed, for direct provider calls. */
 export function browserScenario(browser, origin) {
   return browserScenarioSchema.parse(browserScenarioInput(browser, origin));
 }

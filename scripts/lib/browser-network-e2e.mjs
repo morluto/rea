@@ -30,7 +30,6 @@ export async function verifyBrowserNetworkEvidence(
   return withVerifierCleanup(async () => {
     site = await startBrowserNetworkSite();
     profilesBefore = await scenarioProfiles();
-    // Raw request: the CLI and MCP adapters each parse it once.
     const scenario = {
       browser: { mode: "launch", executable_path: executable },
       start_url: { url: site.origin },

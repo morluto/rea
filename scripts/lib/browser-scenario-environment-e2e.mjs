@@ -46,7 +46,6 @@ const isNavigationTransitionRejection = (cause) =>
   cause.code === -32_000 &&
   cause.reportedMessage === "Inspected target navigated or closed";
 
-/** Raw request, so CLI and MCP each parse it once at their own boundary. */
 const environmentScenarioInput = ({
   endpoint,
   targetId,
