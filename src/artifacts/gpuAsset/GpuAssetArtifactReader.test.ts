@@ -772,6 +772,56 @@ describe("KTX headers", () => {
     },
   );
 
+  it.each([
+    ["accepts", 12, 16, []],
+    [
+      "keeps coverage unknown for",
+      12,
+      0,
+      [
+        "12 byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.",
+      ],
+    ],
+    [
+      "keeps coverage unknown for",
+      28,
+      16,
+      [
+        "28 byte(s) in 1 range(s), the first at offset 148, lie outside the header, level index and every declared region and were not exposed as entries.",
+      ],
+    ],
+  ] as const)(
+    "%s %i zero UASTC mip-padding bytes with DFD bytesPlane0 %i",
+    async (_outcome, padding, bytesPlane0, limitations) => {
+      const base = ktx2Fixture();
+      const dfd = Buffer.from(
+        "2c0000000000000002002800a601010003030000100000000000000000007f030000000000000000ffffffff",
+        "hex",
+      );
+      dfd[20] = bytesPlane0;
+      const bytes = Buffer.concat([
+        base.subarray(0, 104),
+        dfd,
+        Buffer.alloc(padding),
+        base.subarray(148),
+      ]);
+      bytes.writeUInt32LE(0, 12);
+      bytes.writeUInt32LE(0, 44);
+      bytes.writeBigUInt64LE(BigInt(148 + padding), 80);
+      const result = await read("ktx2", bytes);
+      expect(result.entries.map((entry) => entry.path)).toEqual([
+        "dfd.bin",
+        "levels/0.bin",
+      ]);
+      expect(result.coverage).toEqual([
+        {
+          status: limitations.length === 0 ? "complete" : "unknown",
+          limitations,
+        },
+      ]);
+    },
+  );
+
   it("does not let an empty KTX2 level extend the declared extent", async () => {
     const bytes = ktx2Fixture();
     bytes.writeBigUInt64LE(216n, 80);
