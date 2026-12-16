@@ -22,6 +22,16 @@ lane. MIPS16 and plain MIPS32 shared images have the separate bounded profiles
 below; other shared or compressed images remain unsupported. Their family may be identified, but provider selection returns the
 specific unsupported constraint rather than guessing a compatible profile.
 
+For MIPS32 release 1, Ghidra also accepts ELF32 `ET_EXEC` files that declare
+o32, including the `0x50001007` flags reported for router firmware. Only
+`NOREORDER`, `PIC` and `CPIC` may accompany the ISA and ABI fields. REA pins the
+endian-matched 32-bit language and requires complete inspection of ABI declarations.
+This lane requires an inspected absence of the ABI flags record. The
+profile still identifies o32 as declared, but Evidence does not attest to
+floating-point argument or return storage. This does not admit declared-o32 MIPS-I.
+Release 1 relocatable objects have the separate GNU soft-float admission
+described below.
+
 A second admission covers recordless legacy firmware images
 ([#1620](https://github.com/morluto/rea/issues/1620)): ELF32 `ET_EXEC` headers
 declaring `EF_MIPS_ARCH_1` (MIPS-I, a zero ISA field), `EF_MIPS_ARCH_32` or
@@ -37,21 +47,26 @@ through a `provider-pinned` profile selection and checks the
 bridge-reported `language_id` after import. A caller-selected
 `REA_GHIDRA_LANGUAGE_ID`/`REA_GHIDRA_COMPILER_SPEC_ID` still wins over the
 pin; combining the pinned profile with an environment override is a typed
-refusal. A header that declares an ABI field but carries no record is still
-refused. Two further boundaries apply: an inspection that could not examine
+refusal. An inspection that could not examine
 every ABI declaration source does not establish the recordless admission
-(target opening already refuses a carved ELF whose section table extends past
-the captured bytes, as described below), and an `EF_MIPS_ARCH_1` or
-`EF_MIPS_ARCH_32` header that _declares_ an ABI is refused rather than
-relabeled, because the declared-ABI lane is verified for
-`EF_MIPS_ARCH_32R2` headers only. The recordless MIPS-I lane pins the same
-generic 32-bit language, which also decodes later MIPS32 instructions; the
-session states that conformance to the MIPS-I subset is not established from
+(target opening refuses a carved ELF whose section table extends past the
+captured bytes, except for the recordless legacy `ET_EXEC` carve described
+below). An `EF_MIPS_ARCH_1` header that declares o32 is still refused: the
+generic MIPS32 decoder does not establish MIPS-I load-delay behavior.
+When a recordless legacy `ET_EXEC` ELF's only limitation is a
+section header table that extends past the captured bytes, and the complete
+program header table carries no `PT_MIPS_ABIFLAGS` record, the file is admitted
+on this recordless lane. The unread section headers (including any uncaptured
+`SHT_GNU_ATTRIBUTES` or `SHT_MIPS_ABIFLAGS`) stay unknown and are recorded as a
+limitation in the profile and in Evidence, beside the o32 assumption. Any other
+limitation, alone or with that one, is refused. The recordless MIPS-I lane pins
+the same generic 32-bit language, which also decodes later MIPS32 instructions;
+the session states that conformance to the MIPS-I subset is not established from
 the header alone, and names the committed language when the caller selected a
-variant instead of the pin. A committed profile is bound to the current
-target's lane and captured ELF metadata before startup; reusing a profile
-resolved for the other recordless lane is refused rather than exporting
-attribution for a target it did not describe.
+variant instead of the pin. A committed profile is bound to the current target's
+lane and captured ELF metadata before startup; reusing a profile resolved for the
+other recordless lane is refused rather than exporting attribution for a target
+it did not describe.
 
 Explicit `EF_MIPS_FP64` and `EF_MIPS_NAN2008` declarations are refused. Their
 absence is insufficient: Clang can emit identical `e_flags` for FP32, FP64 and
@@ -75,33 +90,62 @@ are the format references. The MSA tag describes the vector
 argument ABI, while the ABI flags ASE field describes instruction-set
 extensions; REA does not treat those as interchangeable. The 128-bit MSA
 argument ABI and unknown nonzero MSA values remain unsupported. Without a
-separate ABI flags record, FP attribute values are admitted only when absent,
-`ANY` (0), double precision (1), or FPXX (5), the values covered by the
-recordless profile. Parsed values are retained in the MIPS analysis profile.
-A carved ELF whose section header table extends beyond the captured file is
-refused when the target is opened, before provider selection, as is every ELF
-declaration beyond EOF ([installation](../getting-started/installation.md#ghidra)). The refusal
+separate ABI flags record, the legacy executable profiles accept absent, `ANY`
+(0), double precision (1), or FPXX (5) attributes. The GNU-attribute-backed
+profiles below use the explicit declaration to select the storage model. Parsed
+values are retained in the MIPS analysis profile.
+Except for the recordless legacy `ET_EXEC` carve admitted above, a carved ELF
+whose section header table extends beyond the captured file is refused when the
+target is opened, before provider selection, as is every ELF declaration beyond
+EOF ([installation](../getting-started/installation.md#ghidra)). The refusal
 names the declared range and the file size. It applies even when a
-program-header ABI record was captured: an uncaptured section header could
-carry an unsupported or conflicting declaration, so the captured bytes are not
-analyzed as a complete smaller program. The provider also refuses any ABI
-declaration inspection that reports unexamined headers. A missing
-program-header record does not make ABI declarations in uncaptured sections
-absent or supply a default ABI.
+program-header ABI record was captured: an uncaptured section header could carry
+an unsupported or conflicting declaration, so the captured bytes are not
+analyzed as a complete smaller program. The provider also refuses any other
+incomplete ABI declaration inspection. A missing program-header record does not
+make ABI declarations or `SHT_GNU_ATTRIBUTES` in uncaptured sections absent or
+supply a default ABI: the recordless carve admitted above keeps them as an
+unknown, recorded limitation, and its o32 basis remains an assumption, not a
+declaration.
 The field layout follows
 [`Elf_MIPS_ABIFlags_v0`](https://github.com/bminor/glibc/blob/master/elf/elf.h).
 
-Provider admission on the declared-ABI lane above requires record version 0,
+When an ABI flags record is present, the MIPS32r2 profile requires version 0,
 MIPS32r2, 32-bit GPRs, no CPR2, no ISA extension, ASE or unknown general
 flags, and one of two floating-point declarations: 32-bit CPR1 with a
 double-precision or FPXX ABI, or no CPR1 with the soft-float ABI. Other
 combinations, including single-float, FP64 and unspecified ABIs, are refused.
-Missing records remain unknown rather than defaulting to a compatible ABI, and
-the declared-ABI lane refuses them; the recordless legacy admission above is
-the only path that admits a recordless image. Unknown record
-values are retained for diagnosis but do not gain provider support. These checks
-bind the declared interpretation; the fixtures do not establish full
-floating-point behavioral conformance.
+Older toolchains can declare the calling convention in GNU attributes without
+emitting an ABI flags record. When inspection confirms that the record is
+absent, the standard-instruction profile also accepts explicit o32
+executables, shared libraries and relocatable objects with the
+`EF_MIPS_ARCH_32R2` header encoding and a GNU double-precision hard-float (1),
+soft-float (3), or FPXX (5) declaration.
+[GNU binutils also uses this encoding for Releases 3 and 5](https://sourceware.org/legacy-ml/binutils/2014-05/msg00199.html).
+Without the ABI flags record, the exact ISA revision remains unverified. The
+real Ghidra fixtures for this encoding cover Release 2.
+
+ELF32 relocatables (`ET_REL`) with explicit o32 and the
+`EF_MIPS_ARCH_32` encoding for MIPS32 Release 1 also qualify when complete
+inspection establishes that the ABI flags record is absent and the GNU
+[FP ABI attribute declares soft-float](https://sourceware.org/binutils/docs/as/MIPS-FP-ABI-Variants.html)
+(value 3). The ELF header supplies the ISA encoding, and the attribute supplies
+the calling convention. This Release 1 admission covers soft-float relocatables
+in either byte order, with the usual [relocation and address limits](#relocatable-objects).
+
+For both encodings, only `NOREORDER`, `PIC` and `CPIC` may accompany the ISA
+and ABI fields.
+REA verifies the byte-order-matched MIPS32 language and the `default` compiler
+specification at import. A matching `REA_GHIDRA_LANGUAGE_ID` setting with no
+compiler override uses the same verified compiler. The existing o32 soft-float
+storage policy applies when selected. For FPXX the analysis uses the 32-bit
+compatible register mode.
+The profile records `mips_abi_basis: declared-o32-header` and
+`mips_fp_abi_basis: gnu-attribute`, and preserves the missing record as null.
+Fields specific to the missing record remain unrecorded. The other legacy
+executable profiles still report floating-point storage as unverified.
+Unknown record values remain available for diagnosis. Calling-convention checks
+cover the documented models and fixtures rather than all floating-point behavior.
 
 ### MIPS16 shared images
 
@@ -163,20 +207,22 @@ npm run verify:ghidra:mips-shared
 ### MIPS32 shared images
 
 A third profile admits plain MIPS32 position-independent shared libraries
-(`ET_DYN` with no ASE encoding flag) in either byte order, with explicit o32
-and MIPS32r2 and the same ABI flags record requirements as the executable lane.
-Images declaring `PT_INTERP` or `DF_1_PIE` require separate verification. As for MIPS16, source
-inspection must examine the complete dynamic relocation declarations. This
-profile verifies `R_MIPS_NONE`, symbol-index-zero and symbol-bearing
+(`ET_DYN` with no ASE encoding flag) in either byte order, with explicit o32,
+the `EF_MIPS_ARCH_32R2` header encoding, and the same floating-point ABI
+requirements as the executable lane. Images declaring `DF_1_PIE`, or
+`PT_INTERP` without `DT_SONAME`, require separate verification. A shared library
+declaring both an interpreter and a SONAME uses the shared-library model.
+As for MIPS16, source inspection must examine the complete dynamic relocation
+declarations. This profile verifies `R_MIPS_NONE`, symbol-index-zero and symbol-bearing
 `R_MIPS_REL32`, and the TLS loader slots `R_MIPS_TLS_DTPMOD32`,
 `R_MIPS_TLS_DTPREL32` and `R_MIPS_TLS_TPREL32`; other relocation types remain
 refused. Android packed relocation and legacy Android RELR declarations leave
-shared-load coverage unavailable in the MIPS profiles. Images without an ABI
-flags record remain refused, as in the executable
-lane, and so do images ending in an Android prelink trailer, whose base Ghidra
-prefers over the program headers. The support lane is
-`elf32-dyn-o32-arch32r2-standard`; Ghidra selects the language from the
-header, and the real-provider lane checks it.
+shared-load coverage unavailable in the MIPS profiles. An Android prelink
+trailer also prevents admission because Ghidra prefers its base over the
+program headers. The support lane is `elf32-dyn-o32-arch32r2-standard` and
+covers either a consistent ABI flags record or an eligible GNU floating-point
+ABI declaration. For the GNU declaration case REA pins the language from the
+declared byte order.
 
 REA imports the image at its own ELF image base (`-loader-imagebase`, the
 lowest `PT_LOAD` address among the first 20 program headers, as Ghidra computes
@@ -246,10 +292,10 @@ the object's REL relocations there. Undefined symbols are placed in Ghidra's
 analysis coordinates, not the addresses a kernel or linker would choose, and
 session Evidence says so. `inspect_native_load_image` reports each relocation
 with Ghidra's status; HI16 entries report `PARTIAL` because Ghidra applies them
-together with their paired LO16. Relocatable targets commit
-`mips_support_lane: elf32-rel-o32-arch32r2-standard-v1`, separate from the
-executable lane, whose identity executable targets keep. Kernel modules are
-usually soft-float and therefore also use the soft-float storage policy.
+together with their paired LO16. The profile commits the relocatable lane in
+`mips_support_lane`: `elf32-rel-o32-arch32r2-standard` for the Release 2
+encoding and `elf32-rel-o32-arch32-standard` for the Release 1 encoding.
+An explicit soft-float declaration selects the soft-float storage policy.
 
 ## Use
 

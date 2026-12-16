@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import {
   fitsPeRvaSpan as fitsRva,
   appendPeConsumedSpan as consume,
@@ -19,11 +20,12 @@ import {
 } from "../../domain/binaryContainer.js";
 import {
   peDeclaredFileMappings,
-  readPeImage,
   readPeImageFromReader,
   type PeImage,
+  peImageRangeReader,
 } from "../../domain/native/peImage.js";
 import { peSectionVirtualExtent } from "../../domain/peSectionHeader.js";
+import { peImageBaseHex } from "../../domain/native/peAddressSpace.js";
 import {
   peDirectorySizeAnomaly,
   type PeHeaderAnomaly,
@@ -46,6 +48,7 @@ import {
   type PeLoadConfigRawField,
   type PeLoadConfigTls,
 } from "../../domain/native/peLoadConfig.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 
 const PE_TLS_DIRECTORY = 9;
 const PE_LOAD_CONFIG_DIRECTORY = 10;
@@ -66,8 +69,6 @@ const optionalFileOffset = (lookup: () => number): number | null => {
 /** The parser-owned allowances an image can exhaust. */
 export const PE_LOAD_CONFIG_LIMITS = ["callbacks"] as const;
 export type PeLoadConfigLimit = (typeof PE_LOAD_CONFIG_LIMITS)[number];
-
-const hex = (value: bigint | number): string => `0x${value.toString(16)}`;
 
 type DirectorySpan = PeLoadConfigTls["directory"];
 
@@ -114,17 +115,12 @@ const sectionIndex = (
     });
   }
   return (rva) => {
-    let low = 0;
-    let high = segments.length - 1;
-    let found: SectionSegment | undefined;
-    while (low <= high) {
-      const middle = (low + high) >>> 1;
-      const segment = segments[middle]!;
-      if (segment.start <= rva) {
-        found = segment;
-        low = middle + 1;
-      } else high = middle - 1;
-    }
+    const index =
+      partitionPoint(
+        segments.length,
+        (middle) => segments[middle]!.start <= rva,
+      ) - 1;
+    const found = index < 0 ? undefined : segments[index];
     if (found === undefined || found.owners === 0) return null;
     if (found.owners > 1)
       throw new BinaryMappingFailure(
@@ -139,38 +135,8 @@ const MAX_LOAD_CONFIG_READ_BYTES = 512;
 
 type PeRangeReader = (offset: number, length: number) => Promise<Buffer>;
 
-/**
- * Read one PE TLS directory and load configuration from a parsed PE image
- * without executing the image. Yields to the event loop and honors cancellation
- * every `ENTRIES_PER_YIELD` callback slots.
- */
-export const parsePeLoadConfigFromImage = async (
-  bytes: Buffer,
-  image: PeImage,
-  artifact: PeLoadConfig["artifact"],
-  input: InspectPeLoadConfigInput,
-  signal?: AbortSignal,
-): Promise<PeLoadConfig> =>
-  parsePeLoadConfigCore(
-    (offset, length) =>
-      Promise.resolve(bytes.subarray(offset, offset + length)),
-    image,
-    artifact,
-    input,
-    signal,
-  );
-
-/** Read PE TLS directory and load configuration from a random-access range reader and pre-parsed PeImage. */
+/** Read PE TLS and load configuration from a range reader and a pre-parsed image. */
 export const parsePeLoadConfigFromReader = async (
-  readBytes: PeRangeReader,
-  image: PeImage,
-  artifact: PeLoadConfig["artifact"],
-  input: InspectPeLoadConfigInput,
-  signal?: AbortSignal,
-): Promise<PeLoadConfig> =>
-  parsePeLoadConfigCore(readBytes, image, artifact, input, signal);
-
-const parsePeLoadConfigCore = async (
   readBytes: PeRangeReader,
   image: PeImage,
   artifact: PeLoadConfig["artifact"],
@@ -311,33 +277,13 @@ const parsePeLoadConfigCore = async (
     machine: image.pe_machine,
     bits,
     architecture: image.architecture,
+    image_base: peImageBaseHex(base),
     tls,
     load_config: loadConfig,
     examined_callbacks: tls?.callbacks.length ?? 0,
     header_anomalies: headerAnomalies,
     limitations: [...PE_LOAD_CONFIG_LIMITATIONS],
   };
-};
-
-/**
- * Read one PE TLS directory and load configuration without executing the image.
- * Yields to the event loop and honors cancellation every
- * `ENTRIES_PER_YIELD` callback slots.
- */
-export const parsePeLoadConfig = async (
-  bytes: Buffer,
-  artifact: PeLoadConfig["artifact"],
-  input: InspectPeLoadConfigInput,
-  signal?: AbortSignal,
-): Promise<PeLoadConfig> => {
-  assertArtifactReadActive(signal);
-  return parsePeLoadConfigFromImage(
-    bytes,
-    readPeImage(bytes),
-    artifact,
-    input,
-    signal,
-  );
 };
 
 /**
@@ -352,13 +298,8 @@ export const parsePeLoadConfigFromHandle = async (
 ): Promise<PeLoadConfig> => {
   assertArtifactReadActive(signal);
   const image = await readPeImageFromReader(handle);
-  const readBytes: PeRangeReader = (offset, length) =>
-    length === 0
-      ? Promise.resolve(Buffer.alloc(0))
-      : offset >= 0 && offset + length <= handle.prefix.length
-        ? Promise.resolve(handle.prefix.subarray(offset, offset + length))
-        : handle.readRange(offset, length);
-  return parsePeLoadConfigCore(readBytes, image, artifact, input, signal);
+  const readBytes = peImageRangeReader(handle);
+  return parsePeLoadConfigFromReader(readBytes, image, artifact, input, signal);
 };
 
 const readTls = async ({

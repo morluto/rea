@@ -113,7 +113,10 @@ it.skipIf(process.platform === "win32")(
       { REA_RIZIN_COMMAND: "injected-rizin" },
       {
         spawnProcess: injected.spawnProcess,
-        stopProcess: async () => ({ status: "stopped" }),
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
       },
     );
 
@@ -159,7 +162,7 @@ it.skipIf(process.platform === "win32")(
         },
         stopProcess: async () => {
           stopCount += 1;
-          return { status: "stopped" };
+          return { status: "stopped", inferior: { state: "none_observed" } };
         },
       },
     );
@@ -284,7 +287,10 @@ it
               code: "stop-failed",
               reason: "injected stop uncertainty",
             })
-          : async () => ({ status: "stopped" });
+          : async () => ({
+              status: "stopped",
+              inferior: { state: "none_observed" },
+            });
       const manager = createManager(
         { REA_RIZIN_COMMAND: provider },
         { stopProcess },

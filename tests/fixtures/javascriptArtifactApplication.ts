@@ -1,3 +1,4 @@
+import { createTestTempDirectory } from "./temporaryDirectory.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -218,3 +219,10 @@ const versionTwoBundle = (): string => `
   ]);
   ${String.fromCharCode(47, 47)}# sourceMap${"ping"}URL=right-bundle.js.map
 `;
+
+/** Write the common JavaScript application to a fresh test-owned directory. */
+export const fixtureDirectory = async (): Promise<string> => {
+  const root = await createTestTempDirectory("rea-javascript-artifact-");
+  await writeJavaScriptArtifactFixture(root);
+  return root;
+};

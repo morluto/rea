@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   ownMember,
@@ -15,11 +16,11 @@ import {
   slugOf,
   slugSpellings,
   zoneMinutesForFormat,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 import {
   CLOCK_PATTERNS,
   clockDigits,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 
 type SourcePart = Exclude<ComposedPart, { readonly text: string }>;
 
@@ -107,9 +108,7 @@ interface CandidateIndex {
 const indexed = (candidates: readonly Candidate[]): CandidateIndex => {
   const byToken = new Map<string, Candidate[]>();
   for (const candidate of candidates) {
-    const same = byToken.get(candidate.token);
-    if (same === undefined) byToken.set(candidate.token, [candidate]);
-    else same.push(candidate);
+    appendToMapList(byToken, candidate.token, candidate);
   }
   const lengths = [...new Set(candidates.map(({ token }) => token.length))];
   return { byToken, lengths: lengths.sort((left, right) => right - left) };

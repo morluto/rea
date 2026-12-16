@@ -19,6 +19,8 @@ export const OUTPUT_SWITCHES: ReadonlySet<string> = new Set([
   "--full-output",
   "--token-count",
   "--timings",
+  // Keeps an over-budget result out of the private retained-Evidence cache.
+  "--no-retain",
 ]);
 
 /** Valueless global flags taken out of every position before command parsing. */
@@ -36,6 +38,7 @@ export const CLI_BUILTIN_FLAGS: ReadonlySet<string> = new Set([
   "--json",
   "--token-count",
   "--timings",
+  "--no-retain",
 ]);
 
 /** The timing global's spellings: `--timings`, `--no-timings`, `--timings=<text>`. */
@@ -272,8 +275,10 @@ export const isProjectScopedAmpRegistration = ({
   if (command[0] !== "mcp" || command[1] !== "add") return false;
   if (classifyMcpAddDiscovery(flags) !== undefined) return false;
   const rest = command.slice(2);
-  const { agents, global } = readMcpAddArguments(rest);
-  return !global && (agents.length === 0 || agents.includes("amp"));
+  const { agents, global, validation } = readMcpAddArguments(rest);
+  return (
+    validation.ok && !global && (agents.length === 0 || agents.includes("amp"))
+  );
 };
 
 /**

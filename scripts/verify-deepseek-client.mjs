@@ -5,11 +5,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parse as parseYaml } from "yaml";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { pathExists } from "./lib/verify-package-core.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { readClientVersion } from "./verify/clients/version.mjs";
+import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import {
   CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
@@ -47,6 +49,11 @@ const { assertClientSchemaPatterns } = await importVerifierSource(
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const command = process.env.REA_VERIFY_DEEPSEEK_COMMAND ?? "dsh";
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-deepseek-client-",
@@ -108,14 +115,9 @@ await withVerifierCleanup(async () => {
       },
     );
     await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
-    clientVersion = (
-      await commands.exec(command, ["--version"], {
-        env: environment,
-        cwd: workspace,
-        timeout: 30_000,
-        stdin: "pipe",
-      })
-    ).stdout.trim();
+    clientVersion = await readClientVersion(commands, command, environment, {
+      cwd: workspace,
+    });
     const runRea = async (args, artifact) => {
       const result = await commands.exec(
         process.execPath,
@@ -204,6 +206,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             found,
             target,
+            toolContract,
           );
           const text = JSON.stringify(evidence);
           await writeFile(join(lab, "evidence.json"), text);
@@ -395,13 +398,7 @@ await withVerifierCleanup(async () => {
       lifecycle,
       passed: passed && reason === undefined,
       interruption: reason?.message,
-      artifacts: lab,
-      runtimeRoot,
-      host: {
-        platform: process.platform,
-        architecture: process.arch,
-        node: process.versions.node,
-      },
+      ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback custom OpenAI-compatible adapter; no live DeepSeek provider claim",
       modelContextWindow: 1000000,
@@ -419,15 +416,6 @@ await withVerifierCleanup(async () => {
       fixtureFailure: fixture?.failure,
       verifier: completed,
     };
-    const publishReceipt = () =>
-      withVerifierCleanup(
-        () =>
-          writeFile(
-            join(lab, "receipt.json"),
-            JSON.stringify(receipt, null, 2),
-          ),
-        [() => console.log(JSON.stringify(receipt))],
-      );
     await withVerifierCleanup(() => {
       if (!receipt.passed) return;
       try {
@@ -436,7 +424,7 @@ await withVerifierCleanup(async () => {
         receipt.passed = false;
         throw cause;
       }
-    }, [publishReceipt]);
+    }, [() => publishReceipt(receipt)]);
   },
   () => {
     const reason = commands.finish();

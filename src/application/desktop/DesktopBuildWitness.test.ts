@@ -119,8 +119,12 @@ describe("bundle task reads", () => {
     if (refused.ok) throw new Error("Expected directory refusal");
     expect(refused.error.userMessage).toContain(directory);
     expect(endAttempts).toBe(1);
-    await expect(access(join(directory, "witness.json"))).rejects.toThrow();
-    await expect(access(join(other, "witness.json"))).rejects.toThrow();
+    await expect(access(join(directory, "witness.json"))).rejects.toMatchObject(
+      { code: "ENOENT" },
+    );
+    await expect(access(join(other, "witness.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     const saved = await witness.check(
       { task, stage: "seed", directory },

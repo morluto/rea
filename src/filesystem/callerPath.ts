@@ -18,6 +18,10 @@ export const isQualifiedCallerPath = (
     ? win32.isAbsolute(path) && win32.parse(path).root.length > 1
     : posix.isAbsolute(path);
 
+/** True when a POSIX spelling contains a `..` segment, whose meaning only the filesystem knows. */
+export const hasParentTraversal = (path: string): boolean =>
+  path.split("/").includes("..");
+
 /** Append a relative child without collapsing POSIX symlink/.. traversal.
  * Preserve relative parents too: configuration admission owns absolute-path validation.
  * The platform defaults to the running host because most callers then open the
@@ -72,4 +76,23 @@ export const absoluteCallerPath = (
     .filter((segment) => segment !== "" && segment !== ".");
   const directory = /\/\.?$/u.test(path) && segments.length > 0;
   return `/${segments.join("/")}${directory ? "/" : ""}`;
+};
+
+/**
+ * Absolute form of a caller-selected path, for a value saved into another
+ * process. An empty or already absolute path is unchanged. A relative path
+ * that cannot be resolved stays as the caller wrote it.
+ */
+export const absoluteCallerSelection = (
+  path: string,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
+): string => {
+  // An empty selection stays empty; it never selects the working directory.
+  if (path === "" || isQualifiedCallerPath(path, platform)) return path;
+  try {
+    const resolved = absoluteCallerPath(path, { platform });
+    return isQualifiedCallerPath(resolved, platform) ? resolved : path;
+  } catch {
+    return path;
+  }
 };

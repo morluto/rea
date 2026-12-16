@@ -1,3 +1,5 @@
+import { bufferView } from "./binaryContainer.js";
+
 /**
  * Random-access bytes of one admitted artifact. Streaming parsers read only
  * the ranges they need; `prefix`, when present, holds the file's leading bytes
@@ -8,6 +10,20 @@ export interface ByteSource {
   readonly prefix?: Buffer;
   readRange(offset: number, length: number): Promise<Buffer>;
 }
+
+/** Read up to the end of a source, borrowing its retained prefix when it covers the whole slice. */
+export const readByteSourceSlice = (
+  source: ByteSource,
+  offset: number,
+  length: number,
+): Promise<Buffer> => {
+  if (length <= 0 || offset >= source.size)
+    return Promise.resolve(Buffer.alloc(0));
+  const clamped = Math.min(length, source.size - offset);
+  if (source.prefix !== undefined && offset + clamped <= source.prefix.length)
+    return Promise.resolve(source.prefix.subarray(offset, offset + clamped));
+  return source.readRange(offset, clamped);
+};
 
 /** A byte source whose leading bytes were retained during admission. */
 export interface PrefixedByteSource extends ByteSource {
@@ -23,10 +39,7 @@ export const bufferByteSource = (
   data: Uint8Array,
   prefixBytes = data.length,
 ): PrefixedByteSource => {
-  // A Buffer view over the same memory; no bytes are copied.
-  const bytes = Buffer.isBuffer(data)
-    ? data
-    : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  const bytes = bufferView(data);
   return {
     size: bytes.length,
     prefix: bytes.subarray(0, prefixBytes),

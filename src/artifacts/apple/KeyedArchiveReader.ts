@@ -10,10 +10,12 @@ import {
   assertArtifactReadActive,
   bindArtifactFileCleanup,
   ArtifactResourceScope,
-  DirectoryArtifactReader,
+  type DirectoryArtifactReader,
   DirectoryArtifactEntryAccessDenied,
-  translateArtifactFailure,
+  artifactParseFailure,
+  malformedArtifact,
 } from "../../resources/index.js";
+import { withBundleReader } from "./AppleBundleReaderOperation.js";
 import {
   decodeLimit,
   isHostLimitFailure,
@@ -33,29 +35,23 @@ import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
-  AnalysisUnsupportedTargetError,
+  AnalysisTargetFailureError,
+  unrecognizedTarget,
 } from "../../domain/analysisErrorCore.js";
-import {
-  binaryDatePrecisionOverlapLimitation,
-  negativeZeroRealLimitation,
-  nonFiniteRealLimitation,
-  unknownDateLimitation,
-  unknownScalarLimitation,
-} from "../../domain/apple/plistValue.js";
+import { projectedScalarLimitations } from "../../domain/apple/plistValue.js";
 import { createPlistNumberProjection } from "../../domain/apple/plistNumbers.js";
 import {
   scanBinaryPlistScalars,
   UnsupportedBinaryPlistUidError,
 } from "../../domain/apple/plistScalars.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
+import { startsOpenStepPropertyList } from "../../domain/propertyListOpenStep.js";
 import {
   KeyedArchiveKindError,
   keyedArchiveInputSchema,
   keyedArchiveResultSchema,
   projectKeyedArchive,
 } from "../../domain/apple/keyedArchive.js";
-import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 
 import { decodeXmlPlistText } from "../../domain/propertyListXmlText.js";
@@ -63,7 +59,10 @@ import {
   hasBinaryPlistSignature,
   hasNibArchiveSignature,
 } from "../../domain/apple/appleArchiveFormat.js";
-import { estimateBinaryPlistExpansion } from "../../domain/apple/propertyListDecodeBudget.js";
+import {
+  estimateBinaryPlistExpansion,
+  preflightPropertyListDecode,
+} from "../../domain/apple/propertyListDecodeBudget.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
@@ -72,7 +71,10 @@ const MAX_BYTES = 64 * 1024 * 1024;
 const MAX_DECODE_BYTES = 8 * MAX_BYTES;
 
 /** Share typed selector validation across bundle and standalone reads. */
-const parseKeyedArchiveInput = (parameters: unknown) => {
+const parseKeyedArchiveInput = (
+  parameters: unknown,
+  target: "standalone" | "bundle",
+) => {
   const parsed = keyedArchiveInputSchema.safeParse(parameters);
   if (!parsed.success)
     throw analysisInputErrorFromIssues(
@@ -81,7 +83,12 @@ const parseKeyedArchiveInput = (parameters: unknown) => {
       parameters,
       { cause: parsed.error },
     );
-  return parsed.data;
+  if (parsed.data.path === undefined && target === "bundle")
+    throw archivePathError(
+      "missing_argument",
+      "Select a keyed archive path relative to the active app bundle.",
+    );
+  return { ...parsed.data, path: parsed.data.path ?? "." };
 };
 
 /** Parse inert plist bytes, preserving data and dates with explicit typed values. */
@@ -115,6 +122,17 @@ export const decodeKeyedArchiveBytes = (
   const binaryScalarMetadata = binary
     ? scanBinaryPlistScalars(bytes, binaryExpansion)
     : undefined;
+  // Empty XML elements charge the DOM model far above the input cap. The
+  // binary branch already preflights. Number projection matches the literals
+  // this decoder retains. UID projection does not change the XML estimate.
+  // OpenStep is selected by the same check the shared parser uses. Quoted
+  // markup in that form is string data, so it is not an XML budget.
+  if (!binary && !startsOpenStepPropertyList(xmlText ?? ""))
+    preflightPropertyListDecode(bytes, MAX_DECODE_BYTES, xmlText, {
+      numberProjection: true,
+      uidProjection: true,
+      budget: "the keyed archive decode budget",
+    });
   const parsed =
     binaryExpansion !== undefined
       ? decodeBinaryPropertyList(bytes, binaryExpansion, binaryScalarMetadata)
@@ -148,26 +166,15 @@ export const decodeKeyedArchiveBytes = (
       ...graph.limitations,
       ...numbers.limitations(),
       ...plistDuplicateKeyLimitations(parsed.duplicateKeys),
-      ...(nonFiniteRealCount === 0
-        ? []
-        : [nonFiniteRealLimitation(nonFiniteRealCount)]),
-      ...(negativeZeroRealCount === 0
-        ? []
-        : [negativeZeroRealLimitation(negativeZeroRealCount)]),
-      ...(unknownDateCount === 0
-        ? []
-        : [unknownDateLimitation(unknownDateCount)]),
-      ...(binaryExpansion === undefined ||
-      binaryExpansion.datePrecisionOverlapCount === 0
-        ? []
-        : [
-            binaryDatePrecisionOverlapLimitation(
-              binaryExpansion.datePrecisionOverlapCount,
-            ),
-          ]),
-      ...(unknownScalarCount === 0
-        ? []
-        : [unknownScalarLimitation(unknownScalarCount)]),
+      ...projectedScalarLimitations(
+        {
+          nonFiniteRealCount,
+          negativeZeroRealCount,
+          unknownDateCount,
+          unknownScalarCount,
+        },
+        binaryExpansion?.datePrecisionOverlapCount,
+      ),
     ],
   };
 };
@@ -176,16 +183,19 @@ export const decodeKeyedArchiveBytes = (
  * Point to the workflow that reads the selected kind of file on this host.
  * decode_interface_builder is portable; inspect_plist requires macOS.
  */
-const keyedArchiveKindRemediation = (
-  kind: KeyedArchiveKindError["fileKind"],
+/**
+ * The refusal's description. A NIB archive is decoded on its app bundle, and
+ * an ordinary property list needs a macOS host for the plist reader.
+ */
+const keyedArchiveKindDetail = (
+  cause: KeyedArchiveKindError,
   platform: NodeJS.Platform,
-): string => {
-  if (kind === "nib-archive")
-    return "Decode compiled NIBArchive files with decode_interface_builder on the app bundle.";
-  return platform === "darwin"
-    ? "Inspect an ordinary property list with inspect_plist; inspect_keyed_archive decodes keyed archives only."
-    : "Select a keyed archive; inspect_keyed_archive decodes only those. inspect_plist, which reads ordinary property lists, requires a macOS host.";
-};
+): string =>
+  cause.fileKind === "nib-archive"
+    ? `${cause.message}; decode compiled NIBArchive files on their app bundle`
+    : platform === "darwin"
+      ? cause.message
+      : `${cause.message}; the ordinary property list reader requires a macOS host`;
 
 interface BundleKeyedArchiveInput {
   bundlePath: string;
@@ -202,42 +212,13 @@ interface BundleKeyedArchiveInput {
 export const inspectBundleKeyedArchive = (input: BundleKeyedArchiveInput) => {
   const resources = input.resources ?? new ArtifactResourceScope();
   return resources.run(async () => {
-    const reader = new DirectoryArtifactReader(input.bundlePath);
-    let outcome:
-      | {
-          kind: "completed";
-          value: Awaited<ReturnType<typeof readSelectedKeyedArchive>>;
-        }
-      | { kind: "failed"; cause: unknown };
-    try {
-      outcome = {
-        kind: "completed",
-        value: await readSelectedKeyedArchive(input, reader),
-      };
-    } catch (cause: unknown) {
-      outcome = { kind: "failed", cause };
-    }
-    const released = await resources.release({
-      kind: "reader",
-      reader,
-      resource: input.bundlePath,
-    });
-    if (released.kind === "failed") {
-      if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError) {
-        const cleanup = translateArtifactFailure(
-          "inspect_keyed_archive",
-          resources.cleanupFailure({ kind: "completed" }, [released]),
-        );
-        throw analysisErrorWithCleanupDependencies(
-          outcome.cause,
-          cleanup,
-          "inspect_keyed_archive",
-        );
-      }
-      throw resources.cleanupFailure(outcome, [released]);
-    }
-    if (outcome.kind === "failed") throw outcome.cause;
-    return outcome.value;
+    const selected = parseKeyedArchiveInput(input.parameters, "bundle");
+    return withBundleReader(
+      "inspect_keyed_archive",
+      resources,
+      input.bundlePath,
+      (reader) => readSelectedKeyedArchive(input, reader, selected),
+    );
   });
 };
 
@@ -252,7 +233,7 @@ export const inspectStandaloneKeyedArchive = (input: {
   readonly signal?: AbortSignal;
 }) =>
   input.resources.run(async () => {
-    const selected = parseKeyedArchiveInput(input.parameters);
+    const selected = parseKeyedArchiveInput(input.parameters, "standalone");
     const selectedBasename = basename(input.selectedPath);
     const physicalBasename = basename(input.path);
     const basenames = [...new Set([selectedBasename, physicalBasename])];
@@ -359,8 +340,8 @@ const assertStandaloneArchiveSelection = async (
 const readSelectedKeyedArchive = async (
   input: BundleKeyedArchiveInput,
   reader: DirectoryArtifactReader,
+  selected: ReturnType<typeof parseKeyedArchiveInput>,
 ) => {
-  const selected = parseKeyedArchiveInput(input.parameters);
   if (
     selected.path.startsWith("/") ||
     selected.path
@@ -450,7 +431,7 @@ const decodeSelectedArchive = (
     readonly targetSha256: BundleKeyedArchiveInput["targetSha256"];
     readonly archiveSha256: string;
     readonly resourceRoot?: BundleKeyedArchiveInput["resourceRoot"];
-    readonly parameters: ReturnType<typeof keyedArchiveInputSchema.parse>;
+    readonly parameters: ReturnType<typeof parseKeyedArchiveInput>;
     readonly platform?: NodeJS.Platform | undefined;
     readonly archivePath: string;
     readonly artifactPath: string;
@@ -474,43 +455,49 @@ const decodeSelectedArchive = (
     )
       throw cause;
     if (cause instanceof UnsupportedBinaryPlistUidError)
-      throw new AnalysisUnsupportedTargetError(
+      throw new AnalysisTargetFailureError(
         "inspect_keyed_archive",
         input.artifactPath,
-        cause.message,
+        cause.failure,
         { cause },
       );
     // An intact file of another kind is not a damaged archive.
     if (cause instanceof KeyedArchiveKindError)
-      throw new AnalysisUnsupportedTargetError(
+      throw unrecognizedTarget(
         "inspect_keyed_archive",
         input.artifactPath,
-        cause.message,
+        "keyed-archive",
+        keyedArchiveKindDetail(cause, input.platform ?? HOST_PLATFORM.platform),
         {
           cause,
-          remediationAction: keyedArchiveKindRemediation(
-            cause.fileKind,
-            input.platform ?? HOST_PLATFORM.platform,
-          ),
+          related: {
+            operations: [
+              cause.fileKind === "nib-archive"
+                ? "decode_interface_builder"
+                : "inspect_plist",
+            ],
+          },
         },
       );
     const parserLimit =
       cause instanceof ParseFailureError && cause.failure.kind === "limit"
         ? cause.failure.limit
         : undefined;
-    throw new ArtifactReaderFailure(
-      parserLimit !== undefined || isHostLimitFailure(cause)
-        ? "limit"
-        : "format",
-      `Cannot decode selected Foundation keyed archive: ${errorMessage(cause)}`,
-      { cause, ...(parserLimit === undefined ? {} : { parserLimit }) },
-    );
+    const message = `Cannot decode selected Foundation keyed archive: ${errorMessage(cause)}`;
+    if (parserLimit !== undefined || isHostLimitFailure(cause))
+      throw new ArtifactReaderFailure("limit", message, {
+        cause,
+        ...(parserLimit === undefined ? {} : { parserLimit }),
+      });
+    if (cause instanceof ParseFailureError)
+      throw artifactParseFailure(cause, undefined);
+    throw malformedArtifact("keyed-archive", message, { cause });
   }
 };
 
 /** A caller-selected archive path, not the artifact, failed its constraint. */
 const archivePathError = (
-  reason: "invalid_format" | "invalid_value",
+  reason: "missing_argument" | "invalid_format" | "invalid_value",
   message: string,
 ) =>
   new AnalysisInputError("inspect_keyed_archive", undefined, [

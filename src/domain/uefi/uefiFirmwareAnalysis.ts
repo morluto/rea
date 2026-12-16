@@ -1,22 +1,16 @@
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { z } from "zod";
-import { isAbsolute } from "node:path";
 import type { JsonValue } from "../jsonValue.js";
 import { digestSchema } from "../digests.js";
-import { localPathStringSchema } from "../localPath.js";
+import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { UEFI_FIRMWARE_LIMITS } from "./uefiLimits.js";
 
 const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const range = z.strictObject({ offset: bytes, length: bytes.positive() });
 const target = {
-  path: localPathStringSchema
-    .refine(isAbsolute, {
-      message:
-        "path must be an absolute local firmware image path (for example /tmp/firmware.bin)",
-    })
-    .describe(
-      "Absolute local UEFI firmware image; never executed. Relative paths are rejected.",
-    ),
+  path: absoluteLocalPathStringSchema.describe(
+    "Absolute local UEFI firmware image; never executed. Relative paths are rejected.",
+  ),
 };
 
 /** Canonical display form of a UEFI GUID or the raw parse failure kind. */
@@ -197,11 +191,9 @@ export const uefiInputSchemas = {
   }),
   extract_uefi_firmware: z.strictObject({
     ...target,
-    output_directory: localPathStringSchema
-      .refine(isAbsolute, {
-        message: "output_directory must be an absolute local filesystem path",
-      })
-      .describe("Absolute, absent output directory; parent must exist"),
+    output_directory: absoluteLocalPathStringSchema.describe(
+      "Absolute, absent output directory; parent must exist",
+    ),
     target: z
       .discriminatedUnion("kind", [
         z.strictObject({ kind: z.literal("whole-image") }),
@@ -253,7 +245,7 @@ export const uefiInputSchemas = {
       .max(1024)
       .default(64)
       .describe(
-        "Maximum AMI NVRAM variable stores reported before coverage turns partial",
+        "Maximum AMI NVAR chains and EDK2 VARIABLE_STORE_HEADER regions reported per format before coverage turns partial",
       ),
     max_depth: z
       .number()
@@ -262,7 +254,7 @@ export const uefiInputSchemas = {
       .max(4)
       .default(2)
       .describe(
-        "Nesting depth for NVAR chains embedded in variable data (StdDefaults holds one nested chain)",
+        "Nesting depth for AMI NVAR chains embedded in variable data (StdDefaults holds one nested chain); unused for EDK2 stores",
       ),
   }),
 } as const;
@@ -396,6 +388,45 @@ export const uefiNvramStoreRecordSchema = z.strictObject({
   trailing_padding: bytes.nullable(),
 });
 
+/** EDK2 variable State after flash bit-clearing (VariableFormat.h). */
+export const uefiEdk2VariableStateSchema = z.enum([
+  "added",
+  "in-deleted-transition",
+  "deleted",
+  "header-only",
+  "unknown",
+]);
+/** One EDK2 variable header; data bytes are referenced, never interpreted. */
+export const uefiEdk2NvramVariableRecordSchema = z.strictObject({
+  offset: bytes,
+  name: z.string().nullable(),
+  state: uefiEdk2VariableStateSchema,
+  state_raw: z.number().int().min(0).max(0xff),
+  attributes: z
+    .number()
+    .int()
+    .min(0)
+    .max(0xffffffff)
+    .describe("32-bit EFI variable Attributes from the store header"),
+  vendor_guid: guidSchema,
+  data_offset: bytes,
+  data_length: bytes,
+  data_sha256: digestSchema,
+});
+/**
+ * One EDK2 `VARIABLE_STORE_HEADER` region (gEfiVariableGuid or
+ * gEfiAuthenticatedVariableGuid).
+ */
+export const uefiEdk2NvramStoreRecordSchema = z.strictObject({
+  offset: bytes,
+  store_guid: guidSchema,
+  size: bytes,
+  store_format: z.number().int().min(0).max(0xff),
+  store_state: z.number().int().min(0).max(0xff),
+  authenticated: z.boolean(),
+  variables: z.array(uefiEdk2NvramVariableRecordSchema),
+});
+
 /** The mapped FFS file that owns an extracted payload. */
 export const uefiExtractedFileOwnerSchema = z.strictObject({
   guid: guidSchema,
@@ -521,6 +552,12 @@ export const uefiResultSchemas = {
     input_size: bytes,
     image_sha256: digestSchema,
     stores: z.array(uefiNvramStoreRecordSchema),
+    edk2_stores: z
+      .array(uefiEdk2NvramStoreRecordSchema)
+      .describe(
+        "TianoCore EDK2 / OVMF VARIABLE_STORE_HEADER regions. Evidence saved before this field existed omits it.",
+      )
+      .optional(),
     coverage: knownCoverageStatusSchema,
     limitations: z.array(z.string()),
   }),

@@ -9,12 +9,10 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
-import {
-  referenceEdgeSchema,
-  unresolvedCallSchema,
-} from "../domain/native/nativeReference.js";
+import { referenceEdgeSchema } from "../domain/native/nativeReference.js";
 import { procedureIdentitySchema } from "../domain/native/procedureInfo.js";
 import { nativeCallClassificationSchema } from "../domain/native/nativeCallReference.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -400,6 +398,30 @@ const compactForwardDestinations = (
   };
 };
 
+type HopperAddressTargetReply =
+  | HopperReply<"rea_caller_base">
+  | HopperReply<"procedure_references">;
+
+/**
+ * The public result for an explicit address outside every procedure: the
+ * callers list for `procedure_callers`, or the reference edges without the
+ * bridge's target marker for `procedure_references`.
+ */
+export const projectHopperAddressReferences = (
+  reply: HopperAddressTargetReply,
+): JsonValue => {
+  if ("callers" in reply) return [...reply.callers];
+  const { target_kind: _targetKind, ...references } = reply;
+  return hopperReplyJson(references);
+};
+
+export const hopperAddressReferencesReason = (
+  reply: HopperAddressTargetReply,
+): string => {
+  const target = "callers" in reply ? reply.target : reply.procedure;
+  return `${target.address} is outside every Hopper procedure, such as an import address-table slot, an imported name or a data label. The result is Hopper's recorded references to that address with their containing procedures; references Hopper did not record remain unknown.${"callers_complete" in reply && !reply.callers_complete ? " The caller list stopped at the bridge's reply allowance." : ""}`;
+};
+
 /** The validated native reply each reconciled operation starts from. */
 export type HopperCallerNativeReply =
   | HopperReply<"rea_caller_base">
@@ -627,10 +649,16 @@ export const reconcileHopperCallers = async (
           "memory",
           describeScan(scan),
           { allowance_bytes: HOPPER_CALLER_SCAN_RETENTION_BYTES },
-          {
-            retryable: false,
-            remediationAction: hopperCallerScanRecovery(scan, scanBudget),
-          },
+          fixedAllowanceOptions(
+            "The Hopper caller reconciliation retention allowance",
+            "report",
+            {
+              limit: HOPPER_CALLER_SCAN_RETENTION_BYTES,
+              unit: "bytes",
+              narrowing:
+                "Select a procedure with fewer expanded references, or use another provider; hopper.caller_scan_budget_ms does not raise this allowance.",
+            },
+          ),
         ),
         { scan, destinations: index.destinations },
       ),

@@ -50,6 +50,18 @@ try {
   let baseCommit;
   if (request.mode === "changed") {
     const base = await run("git", ["merge-base", "HEAD", request.base], true);
+    // Exit 1 means Git resolved both refs but found no common ancestor.
+    if (base.code === 1) {
+      const shallow = await run(
+        "git",
+        ["rev-parse", "--is-shallow-repository"],
+        true,
+      );
+      if (shallow.code === 0 && shallow.output.trim() === "true")
+        throw new Error(
+          `No merge base found for HEAD and ${request.base} in this shallow checkout. Deepen the history for both refs (for example, with git fetch --unshallow), then retry.`,
+        );
+    }
     if (base.code !== 0)
       throw new Error(
         `Cannot resolve test base ${request.base}. Fetch origin/main or pass --base REVISION.\n${base.output.trim()}`,

@@ -12,10 +12,18 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
 - `../c/riscv.c` and `riscv-probe.S` produce source-owned RV32/RV64 ELF images
   with double-float ABI declarations and an independently known instruction.
   `../c/riscv-float-abi.c`, `riscv-probe.S` and `riscv-isa-probe.S` produce
-  typed and stripped RV32 ilp32 images whose calls cover every rule of the ilp32
-  policy; `riscv-checks.mjs` holds that policy's expected storage and the
-  call-site oracle. `npm run verify:ghidra:riscv` exercises real CLI/MCP
-  discovery, decompilation, argument storage, output schemas, profile and
+  typed and stripped RV32 ilp32 and ilp32f images whose calls cover every rule
+  of the ilp32 and ilp32f policies, and an ilp32f image the bridge must refuse;
+  `riscv-checks.mjs` holds each policy's expected storage and the call-site
+  oracle. `../c/riscv-noreturn.c`, compiled separately with `-mno-relax`, adds
+  to the ilp32 image an `auipc`+`jalr` call to a DWARF no-return function, whose
+  fallthrough Ghidra's Listing must not keep. `riscv-noreturn-proof.S` adds
+  calls to the same function that the repair's target proof must end (a
+  four-instruction window, with or without registers it reads twice) or refuse
+  (a five-instruction window and a jump into the window), and that keep their
+  fallthrough when it refuses.
+  `npm run verify:ghidra:riscv` exercises real CLI/MCP discovery,
+  decompilation, argument storage, terminal calls, output schemas, profile and
   snapshot identity, admission and refusal diagnostics, immutable source bytes,
   and owned cleanup. It requires BYO Ghidra 12.2/JDK 25+ and RISC-V
   Clang/LLD/LLVM readelf/LLVM objdump; `REA_RISCV_CLANG`, `REA_RISCV_LLD`,
@@ -40,6 +48,19 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   language's default context and checks each mnemonic, length and optional
   complete operand. The `ghidra-bridge-sources` CI job runs it for `ARM:LE:32:Cortex`,
   `ARM:LE:32:v8-m` and `Xtensa:LE:32:default`; the bytes are never executed.
+
+- `xtensa-fixture.mjs` writes windowed and call0 Xtensa ELF from annotated
+  instruction bytes (`entry`, `l32r`, `call8`, `retw.n`; `call0`, `callx0`,
+  `ret.n`), so the base lane needs no Xtensa compiler. `npm run
+  verify:ghidra:xtensa` compares REA with GNU or LLVM readelf and exercises
+  real CLI/MCP decoding, decompilation, output schemas, the header-selected
+  language, the call0 `__call0` prototype, snapshots, `.xtensa.info`
+  refusals, immutable source bytes and owned cleanup. `REA_XTENSA_CC` (for
+  example `xtensa-esp32-elf-gcc`) also builds `../c/xtensa.c` and, with
+  `-mabi=call0`, `../c/xtensa-call0.c`; `REA_XTENSA_LX106_CC` builds the call0
+  source with an ESP8266 compiler; `REA_XTENSA_READELF` selects the reader. It
+  requires BYO Ghidra 12.2/JDK 25+.
+
 - `ReaComputedCallCoverageProbe.java` decodes source-owned x86-64 calls
   through a writable slot, a register and a direct target, injects only the
   slot call's recorded `COMPUTED_CALL` target, and reads callees through the
@@ -49,6 +70,15 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   `complete`. The `ghidra-bridge-sources` CI job runs it; the bytes are never
   executed. It does not establish which references Ghidra's own analysis
   records for other slot shapes.
+- `ReaParameterListProbe.java` decompiles source-owned x86-64 functions, two
+  with Ghidra's default signature and four with authored `int f(void)`,
+  `int f(...)`, `int f(int x)` and `int f(int x, ...)` signatures, through the
+  production bridge. The `ghidra-bridge-sources` CI job checks each
+  `native_api.parameter_list` basis and varargs flag, that value-flow
+  parameters match the boundary, and that the named parameter before an
+  ellipsis keeps the storage it has without one.
+  It does not establish how analysis or imports set signatures; the bytes are
+  never executed.
 - `inventory.c` produces separate x86-64 debug and stripped ELF executables.
   It covers imports, an external `puts` function, linker thunks, source symbols,
   direct calls, a targetless callback call, two referenced strings, and a
@@ -67,19 +97,36 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
 - `no-return.c` and `ReaNoReturnProbe.java` inject incorrect import flags into a
   real ELF or Mach-O analysis database, verify caller recovery, propagated flag
   repair and signature preservation, and retain genuine/unknown no-return calls
-  and independently identified entries. Run `npm run build:cached`, then
-  `node scripts/verify-real-ghidra-noreturn.mjs` with the Ghidra/JDK environment
-  below on Linux or macOS x64/arm64. On Linux, use a procps-compatible process
-  table that exposes REA's current process for owned cleanup. It also checks
-  named limitations through the real read-only TCP bridge and provider Evidence
-  projection; default Unix-socket transport, Windows, and the reported Amethyst
-  artifact need separate verification. Fixture target code is never executed.
+  and independently identified entries. Its computed calls to a local no-return
+  function check the computed-call repair: a call whose target inline assembly
+  fixes ends. A second recorded target, an existing flow override, a writable
+  function-pointer slot and a conditional move each keep the fallthrough, body
+  and pseudocode; the last two have one injected candidate. Run
+  `npm run build:cached`, then `node scripts/verify-real-ghidra-noreturn.mjs`
+  with the Ghidra/JDK environment below on Linux or macOS x64/arm64. On Linux,
+  use a procps-compatible process table that exposes REA's current process for
+  owned cleanup. It also checks named limitations through the real read-only TCP
+  bridge and provider Evidence projection; default Unix-socket transport,
+  Windows, and the reported Amethyst artifact need separate verification.
+  Fixture target code is never executed.
 - `ReaDecompilerFailureProbe.java` replaces the bridge decompiler after a real
   import of `cross-format.c`, so one function's decompilation fails. It checks
   that `analyze_function` still returns that function's assembly, callers,
   callees, references and basic blocks unchanged, marks pseudocode, native API
   and p-code value flow unavailable with the decompiler's reason, and that
-  cancellation still ends the request. Run `npm run build:cached`, then
+  cancellation still ends the request. It also injects read-ahead workers and
+  checks that the carrying request decompiles its own function without waiting
+  for workers to start; that workers match the queued work and none start for a
+  single function; that a queued function is decompiled by its own request; that
+  a finished or running worker result, including a timeout, is reported without
+  decompiling again; that cancelling a waiting request cancels the running
+  worker; that workers still opening are closed when read-ahead is disposed; that
+  four real decompilers open the Program concurrently; that REA's own thread
+  pool is used; and that a longer hint is clamped to one window. It
+  checks that a read without decompiler options keeps the configured payload
+  limit and completed decompiles while an explicit `null` restores the Ghidra
+  default, and that a repeated decompile of code outside every function keeps
+  the body Ghidra widened. Run `npm run build:cached`, then
   `node scripts/verify-real-ghidra-decompiler-failure.mjs` on Linux or macOS
   x64/arm64. The lane also parses the degraded dossier with REA's Ghidra output
   contract and checks the healthy provider path through the real read-only TCP bridge.
@@ -89,16 +136,22 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   fail.
 - `node scripts/verify-real-ghidra-decompile-timeout.mjs` (after
   `npm run build:cached`, Linux or macOS x64/arm64) compiles a generated shared
-  library whose `rea_slow` function has thousands of branches and analyzes it
-  with `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS=1` through the real read-only TCP
-  provider. Ghidra's own decompiler stops at the limit with no injection:
-  `analyze_function` returns the listing facets with pseudocode unavailable and
-  a live cache policy, `procedure_pseudo_code` fails with a message naming the
-  setting, and the same session then decompiles `rea_small`. Set
-  `REA_DECOMPILE_TIMEOUT_BRANCHES` to change the fixture size. The verifier
-  budgets 1 MiB for generated C source and derives the maximum branch count
-  from the worst-case line size before allocating the source. Larger or
-  invalid counts are rejected before installation inspection or compilation.
+  library whose `rea_slow` function has 5,400 straight-line volatile statements
+  and analyzes it through the real read-only TCP provider. The verifier starts
+  the session with `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS=20`, overriding any
+  value in the caller's environment, and lowers the runtime setting
+  `ghidra.decompile_timeout_seconds` to 1 within the session. Ghidra's own
+  decompiler stops at that limit with no injection: `analyze_function` returns
+  the listing facets with pseudocode unavailable and a live cache policy,
+  `procedure_pseudo_code` fails with a message naming the setting, and after
+  the limit is restored to 20 the same session decompiles `rea_slow` and
+  `rea_small`. Before that, the same Program covers the native value-flow
+  limits and a 1 MiB `ghidra.decompile_max_payload_mib` refusal, each followed
+  by recovery. Set `REA_DECOMPILE_TIMEOUT_STATEMENTS` to change the fixture
+  size, and `REA_CC` to select the compiler. The verifier budgets 1 MiB for
+  generated C source and derives the maximum statement count from the
+  worst-case line size before allocating the source. Larger or invalid counts
+  are rejected before installation inspection or compilation.
 
 - `loader-relocation.c`, `loader-relocation-provider.c` and
   `ReaLoaderRelocationProbe.java` exercise the production `ReaGhidraBridge`
@@ -112,6 +165,16 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   permissions must remain unchanged. `npm run
   verify:ghidra:loader-relocation` requires Linux, BYO Ghidra/JDK with its
   native decompiler, and a C compiler; the fixture is never executed.
+- `shared-thunks.c` builds an ELF `-fPIC` shared library whose exported entry
+  calls an exported leaf through a PLT thunk named after the leaf.
+  `npm run verify:ghidra:thunk-calls` checks, through MCP and the CLI, that the
+  leaf's callers include the entry rather than the thunk and that the thunk's
+  callees include the leaf. `ReaThunkCallCoverageProbe.java` then moves the
+  entry's call reference from the thunk's entry into its body, where Ghidra's
+  caller getter does not look, and requires the production bridge to report
+  partial caller coverage for the leaf. It requires Linux, a C compiler and
+  BYO Ghidra 12.2 (other builds are refused) with JDK 25+. Fixture code is
+  never executed.
 
 `scripts/verify-real-ghidra.mjs` uses `cc`, `clang`, and `lld-link` by default;
 `REA_CC`, `REA_CLANG`, and `REA_LLD_LINK` can select alternate commands. The

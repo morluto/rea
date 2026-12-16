@@ -1,3 +1,7 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -5,8 +9,6 @@ import { once } from "node:events";
 import { access } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { CdpBrowserProvider } from "../../dist/browser/CdpBrowserProvider.js";
 import { listBrowserTargetsInputSchema } from "../../dist/domain/browserObservation.js";
 import { CdpConnection } from "../../dist/browser/CdpConnection.js";
@@ -16,7 +18,10 @@ import { webEventListenersSchema } from "../../dist/domain/webEventListeners.js"
 import { startBrowserRuntimeSite } from "../fixtures/browser-runtime-site.mjs";
 import { requireOrdinaryWindowsVerifierCaller } from "./windows-ordinary-user-verifier.mjs";
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
-import { startRuntimeFixtureBrowser } from "./browser-runtime-fixture-lifecycle.mjs";
+import {
+  startRuntimeFixtureBrowser,
+  waitForRuntimeFixtureSources,
+} from "./browser-runtime-fixture-lifecycle.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { verifyRuntimeTargetTermination } from "./browser-runtime-termination-e2e.mjs";
 import { verifyRuntimeInvalidSelectors } from "./browser-runtime-selector-e2e.mjs";
@@ -60,7 +65,7 @@ export async function verifyBrowserRuntime(
       page.webSocketDebuggerUrl,
       "inspect_web_page",
     );
-    await ready(action);
+    await waitForRuntimeFixtureSources(action);
     let isolatedContext = await createRuntimeIsolatedWorld(action);
     const env = {
       ...process.env,
@@ -95,13 +100,8 @@ export async function verifyBrowserRuntime(
       parseEvidence(JSON.parse(cliExecution)),
       site,
     );
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
-      env,
-      stderr: "pipe",
-    });
-    client = new Client({ name: "web-runtime-real-e2e", version: "1" });
+    const transport = browserVerifierMcpTransport(entrypoint, env);
+    client = browserVerifierMcpClient("web-runtime-real-e2e");
     await client.connect(transport);
     const invalidSelectors = await verifyRuntimeInvalidSelectors(
       client,
@@ -195,7 +195,12 @@ async function executionMcp(
   const response = await client.callTool(
     {
       name: "observe_web_execution",
-      arguments: { ...input, observation_ms: executionObservationMs },
+      // The assertions read the complete observation, whatever its size.
+      arguments: {
+        ...input,
+        observation_ms: executionObservationMs,
+        detail: "complete",
+      },
     },
     {
       timeout: 40_000,
@@ -222,19 +227,6 @@ async function executionMcp(
   );
 }
 
-async function ready(connection) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const result = await connection.send("Runtime.evaluate", {
-      expression:
-        "typeof chosen === 'function' && typeof untouched === 'function'",
-      returnByValue: true,
-    });
-    if (result.result.value === true) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  throw new Error("Runtime fixture sources did not load");
-}
-
 async function executionCli(entrypoint, input, env, action, isolatedContext) {
   const child = spawn(
     process.execPath,
@@ -245,6 +237,9 @@ async function executionCli(entrypoint, input, env, action, isolatedContext) {
       input.target_id,
       "--observation-ms",
       String(executionObservationMs),
+      // The assertions read the complete observation, whatever its size.
+      "--detail",
+      "complete",
       "--json",
     ],
     { env, stdio: ["ignore", "pipe", "pipe"] },
@@ -433,7 +428,7 @@ async function reloadFixture(connection) {
   try {
     await connection.send("Page.reload", { ignoreCache: true });
     await committed;
-    await ready(connection);
+    await waitForRuntimeFixtureSources(connection);
   } finally {
     dispose();
   }

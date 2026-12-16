@@ -140,6 +140,7 @@ it.each([
         ["plutil", "-lint", "--", operand],
       ]);
       expect(fault.reads).toBe(bytes.length);
+      expect(fault.handles.length).toBeGreaterThan(0);
       expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
     } finally {
       await client.close();
@@ -174,6 +175,7 @@ it("preserves a native plist probe read denial over a simultaneous abort", async
     expect(result.error).not.toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(physical);
     expect(fault.reads).toBe(2);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
     await client.close();
@@ -212,6 +214,7 @@ it.each([false, true])(
         expect(await client.close()).toEqual({ ok: true, value: null });
         expect(result.error.cleanupIncomplete).toBe(false);
       }
+      expect(fault.handles.length).toBeGreaterThan(0);
       expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
     } finally {
       fault.closeFailure = undefined;
@@ -264,6 +267,7 @@ it.each([
       await parseBinaryTarget(path, { cwd: root, hostArchitecture: "arm64" }),
     ).toEqual(expected);
     expect(fault.reads).toBeGreaterThan(5);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );
@@ -329,13 +333,14 @@ it("keeps fuse sentinel offsets, states and complete-file digest across short re
     );
     expect(scanned.slices[0]?.sentinels[0]?.sentinel_offset).toBe(32);
     expect(fault.reads).toBeGreaterThan(10);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
     await provider.close();
   }
 });
 
-it("returns malformed dyld header facts when short positive data ends at true EOF", async () => {
+it("reports changed dyld header facts when short positive data ends before the measured size", async () => {
   const root = await createTestTempDirectory("rea-dyld-read-eof-");
   const path = join(root, "Main");
   await writeFile(path, machoImage({}));
@@ -345,8 +350,13 @@ it("returns malformed dyld header facts when short positive data ends at true EO
   const resources = new ArtifactResourceScope();
   try {
     const image = await new DylibFileAccess(resources, root).image(path);
-    expect(image.facts).toMatchObject({ status: "malformed" });
+    // The file measured larger than the bytes it returned, so it changed.
+    expect(image.facts).toMatchObject({
+      status: "failed",
+      failure: { kind: "changed", format: "macho" },
+    });
     expect(fault.reads).toBeGreaterThan(1);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
     await resources.close();
@@ -388,6 +398,7 @@ it("preserves cancellation during continued short reads and releases the descrip
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cause).toBe(reason);
     expect(fault.reads).toBe(2);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
     await provider.close();
@@ -434,6 +445,7 @@ it.each(["cancelled", "eof", "io"] as const)(
       expect(failure).toBeInstanceOf(RegularFileChangedError);
     else expect(failure).toMatchObject({ reason: "cancelled" });
     expect(controller.signal.aborted).toBe(true);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );

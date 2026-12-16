@@ -8,7 +8,21 @@ import { describe, expect } from "vitest";
 
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+
+const inspectPlist = (cli: TestCli, target: string, relativePath?: string) =>
+  cli.run({
+    arguments: [
+      "inspect-plist",
+      target,
+      ...(relativePath === undefined ? [] : ["--relative-path", relativePath]),
+      "--json",
+    ],
+    environment: {
+      REA_LOG_LEVEL: "silent",
+      REA_ANALYSIS_PROVIDER: "auto",
+    },
+  });
 
 describe.skipIf(process.platform !== "darwin")(
   "native plist CLI selection",
@@ -88,18 +102,7 @@ describe.skipIf(process.platform !== "darwin")(
             `<plist><dict><key>CFBundleExecutable</key><string>App</string><key>CFBundleIdentifier</key><string>${value}</string></dict></plist>`,
           );
         }
-        const result = await cli.run({
-          arguments: [
-            "inspect-plist",
-            join(app, target),
-            ...(selected === undefined ? [] : ["--relative-path", selected]),
-            "--json",
-          ],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, join(app, target), selected);
         if (identifier === undefined) {
           expect(result.exitCode).toBe(1);
           expect(result.json).toMatchObject({ error: "Analysis failed" });
@@ -135,13 +138,7 @@ describe.skipIf(process.platform !== "darwin")(
 <key>nan</key><real>nan</real><key>control</key><real>1.25</real>
 </dict></plist>`);
         await writeFile(path, source);
-        const result = await cli.run({
-          arguments: ["inspect-plist", path, "--json"],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, path);
         expect(result.exitCode, result.stderr).toBe(0);
         expect(result.json).toMatchObject({
           normalized_result: {
@@ -214,19 +211,7 @@ describe.skipIf(process.platform !== "darwin")(
             );
           }
         }
-        const result = await cli.run({
-          arguments: [
-            "inspect-plist",
-            target,
-            "--relative-path",
-            plist,
-            "--json",
-          ],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, target, plist);
         expect(result.exitCode, result.stderr).toBe(0);
         expect(result.json).toMatchObject({
           normalized_result: {
@@ -296,13 +281,7 @@ describe.skipIf(process.platform !== "darwin")(
             "--",
             plist,
           ]);
-        const result = await cli.run({
-          arguments: ["inspect-plist", app, "--json"],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, app);
         expect(result.exitCode).toBe(0);
         expect(result.json).toMatchObject({
           normalized_result: {
@@ -378,13 +357,7 @@ describe.skipIf(process.platform !== "darwin")(
             "</dict></plist>",
           ].join(""),
         );
-        const result = await cli.run({
-          arguments: ["inspect-plist", app, "--json"],
-          environment: {
-            REA_LOG_LEVEL: "silent",
-            REA_ANALYSIS_PROVIDER: "auto",
-          },
-        });
+        const result = await inspectPlist(cli, app);
         expect(result.exitCode).toBe(0);
         expect(result.json).toMatchObject({
           normalized_result: {

@@ -1,0 +1,126 @@
+# Python wheel inspection
+
+`inspect_python_wheel` / `inspect-python-wheel` reads one selected local `.whl`
+as a ZIP and reports its file name components, `.dist-info` metadata, entry
+points, a contents inventory, and how each member compares with the wheel's
+`RECORD`. It does not install the wheel, import or execute anything in it,
+resolve dependencies, or contact a package index.
+
+```bash
+rea inspect-python-wheel /absolute/path/to/demo_pkg-1.2.3-py3-none-any.whl --json
+```
+
+With `--detail summary --evidence_output /absolute/path/wheel.json`, the CLI
+saves the complete Evidence as a new bundle and prints a summary view with the
+distribution name and version, file name tags, `WHEEL` fields, `RECORD` state
+counts, top-level names, coverage, and counts of requirements, entry points,
+native extensions, contents and limitations. MCP `detail: "summary"` returns
+the same summary and retains the complete Evidence in the session. With
+`detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and the summary otherwise; `detail: "complete"` always returns everything.
+
+The CLI resolves relative paths against the caller's working directory. MCP
+requires an absolute filesystem path and preserves that exact selection:
+
+```json
+{
+  "name": "inspect_python_wheel",
+  "arguments": { "path": "/artifacts/demo_pkg-1.2.3-py3-none-any.whl" }
+}
+```
+
+## Observations
+
+The inline Evidence result contains the artifact path, SHA-256, and byte length.
+
+`filename` reports the components of the selected file's name:
+`{distribution}-{version}(-{build})?-{python}-{abi}-{platform}.whl`, with each
+compressed tag set split on `.`. It is `null`, with a limitation, when the name
+does not have that shape; the archive is still inspected.
+
+`dist_info` names the single top-level `*.dist-info` directory. When there is
+none, or more than one, it is `null`, no metadata member is decoded, and the
+inventory still succeeds with a limitation. A `.dist-info` directory nested
+below another directory is ordinary content.
+
+`metadata` reports `Metadata-Version`, `Name`, `Version`, `Summary`,
+`Requires-Python`, `License`, `License-Expression`, and every `Requires-Dist`
+and `Provides-Extra` value from `METADATA`, as spelled. Field names match
+without regard to case. Reading stops at the first blank line, where the
+description body begins. A field the format allows once that appears more than
+once is `null` and named in a limitation. Missing fields are `null`.
+
+`wheel` reports `Wheel-Version`, `Generator`, `Root-Is-Purelib` (`true` or
+`false` without regard to case, otherwise `null`), `Build`, and every `Tag`
+from `WHEEL`. When the file name's expanded tag set differs from the `Tag`
+fields, a limitation says so.
+
+`entry_points` lists each `name = value` line of `entry_points.txt` with its
+`[group]`. Values are the declared object references as text; nothing is
+resolved or imported.
+
+`contents` lists file ZIP members with the stored ZIP `name`, a logical `path`
+(backslashes as `/`, leading `./` removed), uncompressed and compressed sizes,
+an `encrypted` flag, a `path`-derived `role` (`dist-info`, `data`,
+`python-source`, `python-bytecode`, `native-extension`, or `other`), and a
+`record` state. `native-extension` covers `.so`, `.pyd`, `.dylib` and `.dll`
+names, including versioned shared objects such as `libdemo.so.1`. Directory
+markers are omitted. `top_level` lists the distinct first path components
+outside `.dist-info` and `.data`.
+
+Each member's `record` state compares it with its `RECORD` row:
+
+| State                   | Meaning                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------- |
+| `verified`              | The digest matches, along with any usable size declared in the row                |
+| `hash-mismatch`         | The bytes were hashed and the digest differs                                      |
+| `size-mismatch`         | The row's size differs from the member's size                                     |
+| `no-hash`               | The row has an empty hash field, as `RECORD` has for itself                       |
+| `unsupported-algorithm` | The row names an algorithm other than SHA-256, SHA-384 or SHA-512                 |
+| `not-listed`            | `RECORD` has no row for the member                                                |
+| `record-signature`      | A `RECORD.jws` or `RECORD.p7s` member, which `RECORD` does not list by design     |
+| `not-verified`          | Nothing was compared: no usable `RECORD`, an encrypted member, or the hash budget |
+
+A row names a member by its stored ZIP name or by its logical path, so a member
+stored as `./demo/a.py` matches a row spelled either way. Rows are read as
+Python's `csv.reader` reads them: a quote opens a quoted field only at the start
+of a field.
+
+`record_states` counts members by state. `record` reports the `RECORD` path,
+its decoded byte length, its row count, `rows_without_member` (row paths that
+name no file member), and any `RECORD.jws` or `RECORD.p7s` members, which are
+listed and not verified. `rows_without_member` holds at most `max_entries`
+paths. `rows_without_member_omitted` counts the rest. Each row contains a
+nonempty path, an empty or `algorithm=digest` hash, and a size field that can
+be empty. The report counts malformed rows in a limitation and omits them. When a path has more than one
+row, members are compared with the first.
+
+A `verified` member matches the digest the wheel itself declares. That does not
+establish who built the wheel or that it is the file a package index published;
+compare the artifact SHA-256 with the index's published digest for that.
+
+## Limits and failures
+
+The selected file is limited to 256 MiB by default (512 MiB maximum). Inspection
+streams the file in fixed chunks for SHA-256 verification and reads the ZIP
+central directory, the `.dist-info` metadata members and the hashed member data
+over the same verified file handle without buffering the archive in memory. At
+most 4096 ZIP entries are inventoried by default (65536 maximum). Each of
+`METADATA`, `WHEEL`, `entry_points.txt` and `RECORD` is limited to 4 MiB by
+default (16 MiB maximum). Exceeding one of these budgets fails without a
+partial result and names the control to raise.
+
+`max_verified_bytes` bounds the total expanded member bytes hashed against
+`RECORD` (512 MiB by default, 4 GiB maximum). It bounds time, not memory:
+members are hashed as a stream. Members past the budget are reported as
+`not-verified`, coverage is `partial`, and a limitation gives their count; the
+call still succeeds. `0` skips hashing and returns the inventory and metadata.
+
+Invalid ZIP input, including a member whose data fails its ZIP checksum while
+being hashed, fails without a partial inventory. A missing, duplicated,
+encrypted or non-UTF-8 metadata member succeeds with the inventory and an
+explicit limitation. Metadata, requirements and entry points are
+publisher-provided and do not establish runtime behavior or package safety.
+
+Evidence parameters retain only caller-selected controls; execution resolves omitted budgets from the documented defaults.

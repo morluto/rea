@@ -9,6 +9,8 @@ import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
+import { budgetArtifactReads } from "./artifactReadBudget.js";
+import type { ArtifactReadBudget } from "../domain/artifactReadBudget.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import {
   artifactFileCompletion,
@@ -168,20 +170,23 @@ export interface StableArtifactStream {
   readonly prefix: Buffer;
 }
 
-/** Options for one streamed stable read. */
-export interface StableArtifactStreamOptions {
+interface StableArtifactChunkOptions {
   /** Bytes to retain from the start of the file, given its admitted size. */
   readonly retainBytes: (size: number) => number;
-  /**
-   * Observe every physical chunk in file order. The buffer may be reused after
-   * the callback settles, so callers must consume or copy it before resolving.
-   */
-  readonly onChunk: (chunk: Buffer) => void | Promise<void>;
   /** Maximum read chunk size in bytes; defaults to 65536. */
   readonly chunkBytes?: number | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly fileSystem?: StableArtifactFileSystem;
   readonly resourceScope?: ArtifactResourceScope | undefined;
+}
+
+/** Options for one streamed stable read. */
+export interface StableArtifactStreamOptions extends StableArtifactChunkOptions {
+  /**
+   * Observe every physical chunk in file order. The buffer may be reused after
+   * the callback settles, so callers must consume or copy it before resolving.
+   */
+  readonly onChunk: (chunk: Buffer) => void | Promise<void>;
 }
 
 /**
@@ -221,15 +226,27 @@ export interface StableArtifactHandle {
   readonly readRange: (offset: number, length: number) => Promise<Buffer>;
 }
 
+/** Read an already-admitted extent and preserve the format in a read-coverage failure. */
+export const readAdmittedRange = async (
+  format: string,
+  source: Pick<StableArtifactHandle, "readRange">,
+  offset: number,
+  length: number,
+): Promise<Buffer> => {
+  const bytes = await source.readRange(offset, length);
+  if (bytes.length !== length)
+    throw new ArtifactReaderFailure(
+      "integrity",
+      `${format} read at offset ${String(offset)} ended before its ${String(length)} admitted bytes.`,
+      { integrityCheck: "read-coverage" },
+    );
+  return bytes;
+};
+
 /** Options for {@link withStableArtifactHandle}. */
-export interface StableArtifactHandleOptions<Value = unknown> {
-  /** Bytes to retain from the start of the file, given its admitted size. */
-  readonly retainBytes: (size: number) => number;
-  /** Maximum streaming hash chunk size in bytes; defaults to 65536. */
-  readonly chunkBytes?: number | undefined;
-  readonly signal?: AbortSignal | undefined;
-  readonly fileSystem?: StableArtifactFileSystem;
-  readonly resourceScope?: ArtifactResourceScope | undefined;
+export interface StableArtifactHandleOptions<
+  Value = unknown,
+> extends StableArtifactChunkOptions {
   /** Called once whole-file hashing and stability verification complete, before `useFile`. */
   readonly onIdentity?: (identity: {
     readonly sha256: string;
@@ -237,6 +254,11 @@ export interface StableArtifactHandleOptions<Value = unknown> {
   }) => void;
   /** Called after the parsed result passes the final identity check, before closing. */
   readonly onVerifiedResult?: (value: Value) => void;
+  /**
+   * Bound the positional reads `useFile` makes. `maximumBytes` then bounds
+   * only the identity pass, which streams the whole file once.
+   */
+  readonly readBudget?: ArtifactReadBudget | undefined;
 }
 
 /**
@@ -269,7 +291,7 @@ export const withStableArtifactHandle = async <Value>(
       options.onIdentity?.({ sha256, bytes: size });
       const verifyState = () =>
         verifyStableArtifactRead(path, fileSystem, file, initial, size);
-      const value = await useFile({
+      const handle: StableArtifactHandle = {
         sha256,
         size,
         prefix,
@@ -277,12 +299,18 @@ export const withStableArtifactHandle = async <Value>(
           readFileHandleRange(file, offset, length, () =>
             assertArtifactReadActive(options.signal),
           ),
-      }).catch(async (cause: unknown) => {
+      };
+      const value = await useFile(
+        options.readBudget === undefined
+          ? handle
+          : budgetArtifactReads(handle, options.readBudget),
+      ).catch(async (cause: unknown) => {
         // Format findings can reflect bytes rewritten during parsing. Keep
         // independent physical I/O, cancellation, and decoder failures primary.
         if (
           (cause instanceof ParseFailureError && cause.kind !== "limit") ||
-          (cause instanceof ArtifactReaderFailure && cause.reason === "format")
+          (cause instanceof ArtifactReaderFailure &&
+            cause.parseFailure !== undefined)
         )
           await verifyState();
         throw cause;
@@ -339,7 +367,7 @@ const readStableArtifactChunks = async <Value>(options: {
     throw new ArtifactReaderFailure(
       "limit",
       `Selected artifact exceeds ${String(maximumBytes)} bytes: ${path}`,
-      { boundary: "file-size" },
+      { boundary: "file-size", observedBytes: before.size },
     );
   const file = await afterValidation(path, "before open", () =>
     fileSystem.open(

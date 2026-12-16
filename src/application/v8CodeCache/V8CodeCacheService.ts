@@ -1,30 +1,27 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { V8CodeCachePort } from "../../ports/v8CodeCache/V8CodeCachePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectV8CodeCacheInputSchema,
   v8CodeCacheSchema,
   type V8CodeCache,
 } from "../../domain/v8/v8CodeCache.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
+import { artifactRangeLocation } from "../binaryDiagnostics/artifactRange.js";
 
 const OPERATION = "inspect_v8_code_cache";
 
 /** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class V8CodeCacheService {
-  constructor(readonly provider: V8CodeCachePort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class V8CodeCacheService extends ArtifactProviderService<V8CodeCachePort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectV8CodeCacheInputSchema,
@@ -33,34 +30,11 @@ export class V8CodeCacheService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "V8 code cache provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          validReport(report, parameters),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
-          createEvidence(
-            {
-              path: value.artifact.path,
-              format: "file",
-              sha256: value.artifact.sha256,
-            },
-            identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: [
-                { kind: "artifact-path" as const, path: value.artifact.path },
-                {
-                  kind: "file-offset-range" as const,
-                  start: value.payload.offset,
-                  end: value.payload.offset + value.payload.bytes,
-                },
-              ],
-            },
-          ),
+          observedFileEvidence(value, identity, OPERATION, parameters, [
+            artifactRangeLocation(value.payload),
+          ]),
       },
       rawInput,
       options,

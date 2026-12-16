@@ -24,7 +24,9 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
+
+import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
 
 /**
  * The terminal update notice. On a terminal without an explicit format, a
@@ -35,7 +37,8 @@ import { dirname, join } from "node:path";
  * `NO_UPDATE_NOTIFIER`, `npm_config_update_notifier=false` and `CI` turn the
  * notice and the refresh off. The cache lives at
  * `$XDG_CACHE_HOME/incur/updates/<package>.json`, where earlier releases kept
- * it.
+ * it. A relative cache root is ignored, so the notice never writes into the
+ * working directory.
  */
 
 /** The hidden flag of the detached refresh. */
@@ -192,7 +195,7 @@ const cacheFile = (
   packageName: string,
 ): string | undefined => {
   let root = variable(environment, "XDG_CACHE_HOME");
-  if (!root) {
+  if (root === undefined || !isAbsolute(root)) {
     let home = variable(
       environment,
       environment.platform === "win32" ? "USERPROFILE" : "HOME",
@@ -206,6 +209,7 @@ const cacheFile = (
         return undefined;
       }
     }
+    if (!isAbsolute(home)) return undefined;
     root = join(home, ".cache");
   }
   return join(
@@ -287,6 +291,7 @@ export const availableUpdate = (
   const checkedAt = Date.now();
   if (
     cached === undefined ||
+    checkedAt < cached.checkedAt ||
     checkedAt - cached.checkedAt >= REFRESH_INTERVAL_MS
   )
     scheduleRefresh(file, checkedAt, cached?.latest, environment);
@@ -295,16 +300,35 @@ export const availableUpdate = (
   return { name: target.name, current: target.current, latest: cached.latest };
 };
 
-/** The notice's suggested-command block for an available update. */
-export const updateNoticeCta = (cli: string, update: AvailableUpdate) => ({
-  description: `Update available for ${update.name}:`,
-  commands: [
-    {
-      command: `${cli} --update`,
-      description: `upgrade from ${update.current} to ${update.latest}`,
-    },
-  ],
-});
+/**
+ * The notice's suggested-command block for an available update. A package
+ * runner launch has no installed `rea` to upgrade, and its agent registrations
+ * point at that run's cache, so rerunning setup at `@latest` is the upgrade.
+ */
+export const updateNoticeCta = (
+  cli: string,
+  update: AvailableUpdate,
+  environment: UpdateEnvironment,
+) => {
+  const runner = invokingPackageRunner(
+    environment.variables,
+    environment.platform,
+  );
+  return {
+    description: `Update available for ${update.name}:`,
+    commands: [
+      runner === undefined
+        ? {
+            command: `${cli} --update`,
+            description: `upgrade from ${update.current} to ${update.latest}`,
+          }
+        : {
+            command: `${runner} ${update.name}@latest setup`,
+            description: `upgrade from ${update.current} to ${update.latest} and refresh your agent setup`,
+          },
+    ],
+  };
+};
 
 /** The detached refresh: record the registry's latest version. Never throws. */
 export const refreshUpdateCache = async (

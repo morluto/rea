@@ -1,10 +1,14 @@
+import { analysisErrorRemediationAction } from "./analysisErrorPresentation.js";
 import {
   isJavaScriptMemberMutationRefusal,
   type JavaScriptMemberMutationAllowance,
 } from "./javascript/javascriptSemanticWorkAllowance.js";
 import type { File, Node } from "@babel/types";
 import { traverseJavaScriptAst } from "./javascript/javascriptSemanticTraversal.js";
-import { readExactJavaScriptLiteral } from "./javascript/javascriptAstValues.js";
+import {
+  readExactJavaScriptLiteral,
+  stringValue,
+} from "./javascript/javascriptAstValues.js";
 import {
   parseRecoveredJavaScript,
   JavaScriptLoaderSyntaxError,
@@ -31,28 +35,15 @@ import {
   isTSImportEqualsDeclaration,
   isTSModuleDeclaration,
 } from "@babel/types";
-import { decodeStrictUtf8 } from "./strictUtf8.js";
+import type { HistoricalSourceGraph } from "./referenceSourceGraph.js";
+import { decodeUtf8PreservingBomOrNull } from "./strictUtf8.js";
 
-type ReferenceSourceImportKind =
-  | "imports"
-  | "requires"
-  | "references"
-  | "declares-module";
-
-type ReferenceSourceImportResolution =
-  | "internal"
-  | "external"
-  | "unresolved"
-  | "unknown";
-
-type ReferenceSourceImportParseState = "parsed" | "partial" | "unknown";
-
-interface ReferenceSourceImportRelationship {
-  readonly from_path: string;
-  readonly to: string;
-  readonly kind: ReferenceSourceImportKind;
-  readonly resolution: ReferenceSourceImportResolution;
-  readonly parse_state: ReferenceSourceImportParseState;
+interface ReferenceSourceImportRelationship extends Readonly<
+  Pick<
+    HistoricalSourceGraph["relationships"][number],
+    "from_path" | "to" | "kind" | "resolution" | "parse_state"
+  >
+> {
   /** Distinguishes call-form CommonJS require from TS import-equals `requires`. */
   readonly resolutionStrategy?: "runtime-require";
   /** Internal lookup origin for a proven createRequire URL base. */
@@ -79,19 +70,9 @@ const safeModuleName = (node: Node | null | undefined): string | undefined => {
   return undefined;
 };
 
-const exactStringModuleName = (
-  node: Node | null | undefined,
-): string | undefined => {
-  if (node === null || node === undefined) return undefined;
-  const literal = readExactJavaScriptLiteral(node);
-  return literal.found && typeof literal.value === "string"
-    ? literal.value
-    : undefined;
-};
-
 const resolveSpecifier = (
   specifier: string,
-): ReferenceSourceImportResolution => {
+): ReferenceSourceImportRelationship["resolution"] => {
   if (
     isRelativeJavaScriptModuleSpecifier(specifier) ||
     specifier.startsWith("/")
@@ -106,9 +87,9 @@ const appendRelationship = (
   input: {
     readonly fromPath: string;
     readonly to: string | undefined;
-    readonly kind: ReferenceSourceImportKind;
-    readonly parseState: ReferenceSourceImportParseState;
-    readonly resolution?: ReferenceSourceImportResolution;
+    readonly kind: ReferenceSourceImportRelationship["kind"];
+    readonly parseState: ReferenceSourceImportRelationship["parse_state"];
+    readonly resolution?: ReferenceSourceImportRelationship["resolution"];
     readonly resolutionStrategy?: "runtime-require";
     readonly resolutionBasePath?: string;
   },
@@ -189,7 +170,7 @@ const extractImports = (
             resolution: "unknown",
           });
       } else if (isImportExpression(node) || isTSImportType(node)) {
-        const specifier = exactStringModuleName(node.source);
+        const specifier = stringValue(node.source);
         appendRelationship(relationships, limitations, {
           fromPath: from_path,
           to: specifier ?? "<dynamic-import>",
@@ -308,7 +289,7 @@ const requireCallsOrRefusal = (
   } catch (cause: unknown) {
     if (!isJavaScriptMemberMutationRefusal(cause)) throw cause;
     limitations.push(
-      `CommonJS require calls in ${path} were not examined because the member-mutation phase was refused (${cause.reason}). ${cause.remediationAction ?? ""}`.trimEnd(),
+      `CommonJS require calls in ${path} were not examined because the member-mutation phase was refused (${cause.reason}). ${analysisErrorRemediationAction(cause) ?? ""}`.trimEnd(),
     );
     return new Map();
   }
@@ -325,11 +306,9 @@ export const parseReferenceSourceImports = (
   if (language !== null && !PARSEABLE_REFERENCE_SOURCE_LANGUAGES.has(language))
     return { relationships: [], parse_failures: [], limitations: [] };
 
-  let source: string;
-  try {
-    // The shared parser owns loader-specific BOM/hashbang preprocessing.
-    source = decodeStrictUtf8(bytes, "preserve");
-  } catch {
+  // The shared parser owns loader-specific BOM/hashbang preprocessing.
+  const source = decodeUtf8PreservingBomOrNull(bytes);
+  if (source === null) {
     return {
       relationships: [],
       parse_failures: [

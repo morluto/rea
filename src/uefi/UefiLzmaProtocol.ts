@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Buffer } from "node:buffer";
 import type { Readable } from "node:stream";
 import { z } from "zod";
@@ -6,7 +7,11 @@ import { digestSchema } from "../domain/digests.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 import { UefiLzmaByteQueue } from "./UefiLzmaByteQueue.js";
 
-const decodeFailureReasonSchema = z.enum(["format", "decoder", "output-limit"]);
+const decodeFailureReasonSchema = z.enum([
+  "malformed",
+  "decoder",
+  "output-limit",
+]);
 export type UefiDecodeFailureReason = z.infer<typeof decodeFailureReasonSchema>;
 
 export const LZMA_FRAME_HEADER_BYTES = 8;
@@ -130,6 +135,7 @@ export class LzmaFrameReader {
   }
 
   dispose(): void {
+    this.#ended = true;
     this.stream.off("data", this.#onData);
     this.stream.off("end", this.#onEnd);
     this.stream.off("error", this.#onError);
@@ -169,9 +175,9 @@ export class LzmaFrameReader {
           handleAbort();
           return;
         }
-        signal?.addEventListener("abort", handleAbort, { once: true });
+        const subscription = signal && addAbortListener(signal, handleAbort);
         this.#waiter = () => {
-          signal?.removeEventListener("abort", handleAbort);
+          subscription?.[Symbol.dispose]();
           resolve();
         };
       });

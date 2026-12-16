@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { expect, it } from "vitest";
 import { createHash } from "node:crypto";
@@ -9,6 +10,7 @@ import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.
 import { DEFAULT_NATIVE_MATCHING_REPRESENTATION_BYTES } from "../../domain/analysisResourceLimits.js";
 import { functionDossierSchema } from "../../domain/native/functionDossier.js";
 import { procedureInfoSchema } from "../../domain/native/procedureInfo.js";
+import { functionCfgDossier } from "../../../tests/fixtures/functionCfgDossier.js";
 import {
   nativeMatchingNamedInventory as nativeMatchingInventory,
   nativeMatchingInventory as unqualifiedInventory,
@@ -79,10 +81,8 @@ it("retains transitive provenance without treating dependencies as native observ
     nativeFunctionMatchingSchema.parse(result.value.evidence.normalized_result)
       .summary.matched,
   ).toBe(1);
-  const missing = await matchNativeFunctions(
-    { left, right },
-    undefined,
-    (id) => (id === dependency.evidence_id ? dependency : undefined),
+  const missing = await matchNativeFunctions({ left, right }, undefined, (id) =>
+    id === dependency.evidence_id ? dependency : undefined,
   );
   if (missing.ok) throw new Error("Missing ancestor accepted");
   expect(missing.error).toMatchObject({
@@ -190,6 +190,68 @@ it.each(["literals-only", "omissions-only", "paired", "unsupported"])(
   },
 );
 
+it.each([
+  { entryOffset: 0n, candidates: 1, connected: true },
+  { entryOffset: 0x10n, candidates: 1, connected: false },
+  { entryOffset: 1n, candidates: 0, connected: false },
+])(
+  "binds structural candidates to the observed CFG entry: $entryOffset",
+  async ({ entryOffset, candidates, connected }) => {
+    const profile = createAnalysisProfile(nativeMatchingProvider, {
+      fixture: "rooted-structural-candidates",
+    });
+    const observation = (side: "1" | "2", offset: bigint, name: string) => {
+      const value = functionCfgDossier(
+        side === "1" ? 0x1000n : 0x2000n,
+        offset,
+      );
+      value.procedure.name = name;
+      value.referenced_strings = [
+        {
+          address: "0x9000",
+          source_address: value.procedure.address,
+          value: "informative marker",
+        },
+      ];
+      return createEvidence(
+        nativeMatchingTarget(side),
+        nativeMatchingProvider,
+        {
+          operation: "analyze_function",
+          parameters: { procedure: value.procedure.address },
+          result: value,
+          analysisProfile: profile,
+          relationshipCoverage: { status: "complete" },
+        },
+      );
+    };
+    const left = observation("1", 0n, "old_behavior");
+    const right = observation("2", entryOffset, "new_behavior");
+    const rightAddress = `0x${(0x2000n + entryOffset).toString(16)}`;
+    const inventory = (side: "1" | "2", address: string, value: string) =>
+      createEvidence(nativeMatchingTarget(side), nativeMatchingProvider, {
+        operation: "list_procedures",
+        parameters: {},
+        result: [{ address, value }],
+        analysisProfile: profile,
+      });
+    const { report } = await compare({
+      left: inventory("1", "0x1000", "old_behavior"),
+      right: inventory("2", rightAddress, "new_behavior"),
+      left_observations: [left],
+      right_observations: [right],
+    });
+    expect(report.source_coverage.left_structural_candidates).toBe(1);
+    expect(report.source_coverage.right_structural_candidates).toBe(candidates);
+    expect(report.summary).toEqual({
+      matched: 0,
+      only_left: connected ? 0 : 1,
+      only_right: connected ? 0 : 1,
+      unresolved: connected ? 1 : 0,
+    });
+  },
+);
+
 it.each(["", "ram:"])(
   "keeps informative %s CFG/call/string fingerprints as unresolved candidates and refuses incomplete structural observations",
   async (space) => {
@@ -209,7 +271,11 @@ it.each(["", "ram:"])(
         analysisProfile: profile,
         relationshipCoverage: complete
           ? { status: "complete" }
-          : { status: "unknown", reason: "Missing direct call coverage" },
+          : {
+              status: "unknown",
+              reason: "Missing direct call coverage",
+              limited_directions: ["callers", "callees"],
+            },
       });
     const left = observe("1", "list_procedures", [
       { address: `${space}0x10`, value: "old_behavior" },
@@ -266,12 +332,14 @@ it.each(["", "ram:"])(
     };
     const l = dossier("1", "0x10"),
       r = dossier("2", "0x20");
-    const { report } = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", l)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const compareDossier = (value: typeof l, complete = true) =>
+      compare({
+        left,
+        right,
+        left_observations: [observe("1", "analyze_function", value, complete)],
+        right_observations: [observe("2", "analyze_function", r)],
+      });
+    const { report } = await compareDossier(l);
     expect(report.summary).toEqual({
       matched: 0,
       only_left: 0,
@@ -289,33 +357,18 @@ it.each(["", "ram:"])(
     if (unknownOrigin.callees[0] === undefined)
       throw new Error("Missing fixture callee");
     unknownOrigin.callees[0].symbol = null;
-    const unqualified = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", unknownOrigin)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const unqualified = await compareDossier(unknownOrigin);
     expect(unqualified.report.source_coverage.left_structural_candidates).toBe(
       0,
     );
-    const incomplete = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", l, false)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const incomplete = await compareDossier(l, false);
     expect(incomplete.report.summary.unresolved).toBe(0);
     expect(incomplete.report.source_coverage.left_structural_candidates).toBe(
       0,
     );
     const legacy = { ...l };
     delete legacy.facet_availability;
-    const missingFacets = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", legacy)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const missingFacets = await compareDossier(legacy);
     expect(
       missingFacets.report.source_coverage.left_structural_candidates,
     ).toBe(0);
@@ -324,12 +377,7 @@ it.each(["", "ram:"])(
     l.referenced_strings = [];
     r.callees = [];
     r.referenced_strings = [];
-    const uninformative = await compare({
-      left,
-      right,
-      left_observations: [observe("1", "analyze_function", l)],
-      right_observations: [observe("2", "analyze_function", r)],
-    });
+    const uninformative = await compareDossier(l);
     expect(
       uninformative.report.source_coverage.left_structural_candidates,
     ).toBe(0);
@@ -1008,12 +1056,16 @@ it("enforces the caller-resolved representation allowance and names its setting"
   });
   if (!(lowered.error instanceof AnalysisResourceConstraintError))
     throw lowered.error;
-  expect(lowered.error.remediationAction).toContain(
-    "update_analysis_settings with setting native.matching_representation_bytes",
+  const continuingRecovery = projectAnalysisError(lowered.error).remediation
+    .action;
+  expect(continuingRecovery).toContain("update_analysis_settings");
+  expect(continuingRecovery).toContain("native.matching_representation_bytes");
+  expect(continuingRecovery).toContain(
+    "Splitting inventories changes global name and body uniqueness",
   );
-  expect(lowered.error.remediationAction).toContain(
-    "REA_NATIVE_MATCHING_REPRESENTATION_BYTES",
-  );
+  expect(
+    projectAnalysisError(lowered.error, "invocation").remediation.action,
+  ).toContain("REA_NATIVE_MATCHING_REPRESENTATION_BYTES");
   expect((await matchNativeFunctions(small)).ok).toBe(true);
   // A request refused by the 96 MiB default fits a raised allowance unchanged.
   const large = {

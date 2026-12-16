@@ -10,7 +10,6 @@ import {
 import {
   assertProcessOwnershipInspectionActive,
   ProcessOwnershipIdentityBatchFailure,
-  rethrowProcessOwnershipInspectionFailure,
   waitForProcessOwnershipInspection,
 } from "./ProcessInspectionCancellation.js";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
@@ -43,7 +42,6 @@ import {
 import { launchExhaustedResource } from "./launchFailure.js";
 import {
   createDarwinProcessRunTokenReader,
-  DarwinProcessOwnershipInspectionError,
   type DarwinProcessReaderCompiler,
 } from "./DarwinProcessRunTokenReader.js";
 import { darwinHelperCacheDirectory } from "./DarwinHelperCache.js";
@@ -51,30 +49,52 @@ import {
   ProcessRunTokenReadError,
   readProcessRunToken,
   readProcessRunTokens,
+  rethrowInspectionFailure,
 } from "./ProcessRunTokenObservations.js";
 import type {
   OwnedProcessGroup,
   ProcessGroupObservation,
   ProcessLineageObservation,
   ProcessOwnershipHost,
+  ProcessInspectionPurpose,
   ProcessIdentityObservation,
   ProcessOwnershipFact,
   ProcessOwnershipBaseline,
   ProcessRunTokenObservation,
   ProcessTableEntry,
+  ProcessInspectionDiagnostic,
 } from "./ProcessOwnership.js";
 import type { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Native preparation transfers its typed helper owner instead of an unavailable row. */
-const rethrowInspectionFailure = (cause: unknown): void => {
-  if (
-    cause instanceof DarwinProcessOwnershipInspectionError &&
-    (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)
-  )
-    throw cause;
-  rethrowProcessOwnershipInspectionFailure(cause);
-};
+/** The native inspector owns command identity and error classification. */
+export class ProcessTableInspectionError extends Error {
+  readonly _tag = "ProcessTableInspectionError";
+  readonly inspection: ProcessInspectionDiagnostic;
+
+  constructor(command: string, arguments_: readonly string[], cause: unknown) {
+    const reason = errorMessage(cause);
+    super(`${command} process-table inspection failed: ${reason}`, { cause });
+    this.name = "ProcessTableInspectionError";
+    const code =
+      cause instanceof Error && "code" in cause ? cause.code : undefined;
+    const syscall =
+      cause instanceof Error && "syscall" in cause ? cause.syscall : undefined;
+    this.inspection = {
+      capability: "process_table",
+      command,
+      arguments: [...arguments_],
+      system_code:
+        typeof code === "string" ||
+        (typeof code === "number" && Number.isSafeInteger(code))
+          ? code
+          : null,
+      syscall: typeof syscall === "string" ? syscall : null,
+      reason,
+      remediation_action: `Ensure ${command} is available and the host context permits it to execute and read the process table. Review the reported retained resources; cleanup remains unverified until the owning runtime confirms release.`,
+    };
+  }
+}
 
 /** Observe multiple groups from one process snapshot and one token batch. */
 export const observeOwnedProcessGroups = async (
@@ -1188,6 +1208,15 @@ export const reobserveUnavailableTokenFacts = async (
   return current;
 };
 
+/**
+ * Whether a procfs read failed because the process entry is gone. The caller
+ * corroborates exit with a signal-zero probe before reporting absence.
+ */
+const procfsEntryVanished = (cause: unknown): boolean =>
+  cause instanceof Error &&
+  "code" in cause &&
+  (cause.code === "ENOENT" || cause.code === "ESRCH");
+
 /** Create the operating-system process inspector for an explicit host context. */
 export const createSystemProcessOwnershipHost = (
   platform: NodeJS.Platform,
@@ -1398,6 +1427,8 @@ export const createSystemProcessOwnershipHost = (
               );
             } catch (cause: unknown) {
               rethrowInspectionFailure(cause);
+              // Without credentials, an exited process would look like a live one.
+              if (procfsEntryVanished(cause)) throw cause;
               return [pid, readableIdentity(parsed)] as const;
             }
             assertProcessOwnershipInspectionActive(signal);
@@ -1467,6 +1498,8 @@ export const createSystemProcessOwnershipHost = (
               );
             } catch (cause: unknown) {
               rethrowInspectionFailure(cause);
+              // The credentials cannot be bound to a generation that exited.
+              if (procfsEntryVanished(cause)) throw cause;
               return [pid, readableIdentity(parsed)] as const;
             }
             assertProcessOwnershipInspectionActive(signal);
@@ -1491,11 +1524,7 @@ export const createSystemProcessOwnershipHost = (
             ] as const;
           } catch (cause: unknown) {
             rethrowInspectionFailure(cause);
-            if (
-              cause instanceof Error &&
-              "code" in cause &&
-              (cause.code === "ENOENT" || cause.code === "ESRCH")
-            ) {
+            if (procfsEntryVanished(cause)) {
               assertProcessOwnershipInspectionActive(signal);
               let presenceProbeFailure: unknown;
               let presenceProbeSucceeded = false;
@@ -1578,10 +1607,20 @@ export const createSystemProcessOwnershipHost = (
    * Execution failures keep their identity; the message names the `ps` that
    * ran (`spawn /usr/bin/ps ENOENT`, or bare `ps` for the PATH fallback).
    */
-  const listProcesses = async (signal?: AbortSignal) =>
-    platform === "win32"
-      ? []
-      : await listProcessesWith(await selectPs(), signal);
+  const listProcesses = async (signal?: AbortSignal) => {
+    if (platform === "win32") return [];
+    const ps = await selectPs();
+    try {
+      return await listProcessesWith(ps, signal);
+    } catch (cause: unknown) {
+      rethrowInspectionFailure(cause);
+      throw new ProcessTableInspectionError(
+        ps.command,
+        PROCESS_INVENTORY_PS_ARGUMENTS,
+        cause,
+      );
+    }
+  };
   const safeListProcesses = async (signal?: AbortSignal) => {
     const ps = await selectPs();
     try {
@@ -1662,8 +1701,10 @@ export const createSystemProcessOwnershipHost = (
   };
   return {
     platform,
-    prepare: async (signal) => {
-      await darwinTokens?.prepare(signal);
+    prepare: async (signal, purpose) => {
+      if (purpose === "discovery")
+        await darwinTokens?.checkPrerequisites(signal);
+      else await darwinTokens?.prepare(signal);
       if (platform === "linux") {
         const processes = await safeListProcesses(signal);
         if (!processes.some(({ pid }) => pid === process.pid))
@@ -2000,12 +2041,13 @@ export const processOwnershipAdmissionRecovery = (
   return "Verify host process ownership inspection prerequisites before retrying.";
 };
 
-/** Prepare native token inspection before REA launches a captured child. */
+/** Launch requires a prepared reader. Discovery checks prerequisites only. */
 export const prepareProcessOwnershipInspection = async (
   signal?: AbortSignal,
+  purpose: ProcessInspectionPurpose = "launch",
 ): Promise<void> => {
   assertProcessOwnershipInspectionActive(signal);
-  await systemProcessOwnershipHost.prepare?.(signal);
+  await systemProcessOwnershipHost.prepare?.(signal, purpose);
   assertProcessOwnershipInspectionActive(signal);
 };
 
