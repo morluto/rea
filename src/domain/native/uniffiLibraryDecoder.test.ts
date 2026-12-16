@@ -279,6 +279,32 @@ it.each([
   },
 );
 
+it("retains an older two-field UDL file under its verified namespace", () => {
+  const { exports, read } = library([
+    {
+      name: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+      bytes: metadata(8, "arithmetical", "arithmetic"),
+    },
+    {
+      name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+      bytes: metadata(6, "arithmetical", "arithmetic"),
+    },
+    { name: "ffi_arithmetic_uniffi_contract_version", bytes: x86Return32(22) },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(decoded.namespaces[0]?.metadata).toMatchObject([
+    {
+      kind: "udl_file",
+      fields: { module_path: "arithmetical", file_stub: "arithmetic" },
+    },
+    { kind: "namespace" },
+  ]);
+  expect(decoded.namespaces[0]?.metadata[0]?.fields).not.toHaveProperty(
+    "namespace",
+  );
+  expect(decoded.coverage.status).toBe("complete");
+});
+
 it("lists unknown shapes and other metadata kinds without guessing", () => {
   const { exports, read } = library([
     { name: "ffi_tool_uniffi_contract_version", bytes: x86Return32(29) },

@@ -95,15 +95,32 @@ const constantReturn = (
   return null;
 };
 
+/** The older UDL convention is established by the named scaffolding contract. */
+const legacyUdlOwner = (
+  contracts: ReadonlyMap<string, number | null>,
+  namespace: string | undefined,
+  crate: string | undefined,
+): string | undefined => {
+  const version = namespace === undefined ? null : contracts.get(namespace);
+  const crateVersion = crate === undefined ? null : contracts.get(crate);
+  return version != null &&
+    version < FIRST_CRATE_SCOPED_CONTRACT_VERSION &&
+    (crateVersion ?? version) < FIRST_CRATE_SCOPED_CONTRACT_VERSION
+    ? namespace
+    : undefined;
+};
+
 /** A uniffi_meta buffer's kind and, for the kinds decoded, its string fields. */
 const metadataBuffer = (
   bytes: Buffer | null,
+  contracts: ReadonlyMap<string, number | null>,
 ): Pick<
   UniffiNamespace["metadata"][number],
   "kind_code" | "kind" | "fields"
 > & {
   /** A buffer that could not be read, or a decoded kind whose fields did not fit. */
   readonly failed: boolean;
+  readonly legacyOwner?: string;
 } => {
   if (bytes === null || bytes.length === 0)
     return { kind_code: null, kind: null, fields: {}, failed: true };
@@ -115,6 +132,24 @@ const metadataBuffer = (
   const fields: Record<string, string> = {};
   let at = 1;
   for (const field of known.fields) {
+    if (known.kind === "udl_file" && field === "file_stub") {
+      // In the earlier layout the second string is already the file stub.
+      // Use it only when it identifies a verified namespace-scoped contract.
+      const { module_path, namespace: file_stub } = fields;
+      const legacyOwner = legacyUdlOwner(contracts, file_stub, module_path);
+      if (
+        legacyOwner !== undefined &&
+        module_path !== undefined &&
+        file_stub !== undefined
+      )
+        return {
+          kind_code: code,
+          kind: known.kind,
+          fields: { module_path, file_stub },
+          failed: false,
+          legacyOwner,
+        };
+    }
     // Metadata strings are a one-byte length and UTF-8.
     if (at >= bytes.length)
       return { kind_code: code, kind: null, fields: {}, failed: true };
@@ -354,25 +389,20 @@ export const decodeUniffiLibrary = (
   for (const { name, address } of exports) {
     if (name.startsWith("UNIFFI_META_")) {
       uniffiExports += 1;
-      const { failed, ...decoded } = metadataBuffer(
+      const { failed, legacyOwner, ...decoded } = metadataBuffer(
         bytesAt(address, METADATA_WINDOW_BYTES),
+        contracts,
       );
       if (failed) unreadableMetadata += 1;
       else if (decoded.kind === null) unsupportedMetadata += 1;
       const crate = decoded.fields.crate_name ?? decoded.fields.module_path;
-      const udlNamespace =
-        decoded.kind === "namespace" ? decoded.fields.name : undefined;
-      const legacyVersion =
-        udlNamespace === undefined ? null : contracts.get(udlNamespace);
-      const crateVersion = crate === undefined ? null : contracts.get(crate);
-      // A legacy UDL contract uses the older namespace-scoped
-      // spelling. A verified modern crate takes precedence in mixed libraries.
       const owner =
-        legacyVersion != null &&
-        legacyVersion < FIRST_CRATE_SCOPED_CONTRACT_VERSION &&
-        (crateVersion ?? legacyVersion) < FIRST_CRATE_SCOPED_CONTRACT_VERSION
-          ? udlNamespace
-          : (crate ?? metadataOwner(name));
+        legacyOwner ??
+        (decoded.kind === "namespace"
+          ? legacyUdlOwner(contracts, decoded.fields.name, crate)
+          : undefined) ??
+        crate ??
+        metadataOwner(name);
       const draft = owner === undefined ? undefined : drafts.get(owner);
       if (draft === undefined) {
         unassignedMetadata += 1;
