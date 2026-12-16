@@ -251,6 +251,8 @@
 - Defer loading analysis views on basic CLI and environment paths. Honor cancellation during asynchronous Evidence resolution and preserve earlier typed failures. [#14759](https://github.com/morluto/rea/pull/14759). Thanks @Plastic-time.
 
 - Check the most recent unplanned write before adopting an unseen entity during environment replay. [#20118](https://github.com/morluto/rea/pull/20118) Thanks @Plastic-time.
+
+- Avoid inferring an environment scalar reference when distinct member and type pairs are ambiguous. [#20239](https://github.com/morluto/rea/pull/20239). Thanks @ShuaixinHuang01.
 - Initialize write simulations faster for large recorded collections while retaining the order in Evidence. [#19845](https://github.com/morluto/rea/pull/19845). Thanks @ShuaixinHuang01.
 
 - Skip peer scans when an environment write cannot qualify as a UUID renewal, preserving ownership checks for possible renewals. [#20075](https://github.com/morluto/rea/pull/20075). Thanks @ShuaixinHuang01.
