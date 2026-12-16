@@ -15,7 +15,6 @@ import {
 } from "../resources/index.js";
 import { RootObservationArtifactReader } from "./RootObservationArtifactReader.js";
 
-/** Windows Prefetch file whose header facts become the root occurrence. */
 export class WindowsPrefetchArtifactReader extends RootObservationArtifactReader {
   readonly format = "windows-prefetch" as const;
 
@@ -28,9 +27,6 @@ export class WindowsPrefetchArtifactReader extends RootObservationArtifactReader
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
     await this.prepareEntries(signal);
-    // The header is the root observation; parse limitations qualify the root
-    // facts without making member enumeration incomplete because there are no
-    // members to enumerate.
     options?.onCoverage?.({
       status: "complete",
       limitations: [...this.limitations],
@@ -43,8 +39,6 @@ export class WindowsPrefetchArtifactReader extends RootObservationArtifactReader
     const assertActive = (): void => this.assertOpen(signal);
     const length = Math.min(initial.size, PREFETCH_HEADER_READ_BYTES);
     const bytes = await readFileHandleRange(handle, 0, length, assertActive);
-    // Verify the source before classifying the bytes. A source that changed
-    // during the read takes precedence over the recorded format facts.
     await this.source.read(signal);
     if (bytes.length !== length)
       throw new ArtifactReaderFailure(

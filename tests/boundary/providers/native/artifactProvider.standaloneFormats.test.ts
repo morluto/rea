@@ -198,9 +198,6 @@ it.each([
 );
 
 it("inventories a Prefetch header through the public artifact route", async () => {
-  // The header-only v23 capture is the whole format surface this reader
-  // decodes, so this case checks the resolver, the container route and the
-  // Evidence identity together rather than only the reader.
   const directory = await createTestTempDirectory("rea-standalone-format-");
   const path = join(directory, "GOOGLE.EXE-1.pf");
   await writeFile(path, prefetchFixture({ version: "23" }));

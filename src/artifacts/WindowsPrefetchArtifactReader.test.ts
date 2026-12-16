@@ -71,8 +71,6 @@ it("reports the v23 run count and last-run presence as declared", async () => {
 });
 
 it("reports the v17 run count from its own offset", async () => {
-  // v17 keeps the run count at 0x90; 0x98 is v23's offset. Write a decoy at
-  // 0x98 so a reader that used v23's offset for v17 would report 99, not 7.
   const bytes = prefetchFixture({ version: "17", runCount: 7 });
   bytes.writeUInt32LE(99, 0x98);
   const reader = await readerFor(bytes);
@@ -192,8 +190,6 @@ it("calls a truncated newer-generation capture truncated, not unsupported", asyn
 });
 
 it("rejects an executable name that is not well-formed UTF-16", async () => {
-  // A damaged capture can hold a lone surrogate in the 60-byte name field. A
-  // lenient decode would replace it with U+FFFD and publish the name as intact.
   const reader = await readerFor(
     prefetchFixture({ version: "23", name: "\uDC00GOOGLE.EXE" }),
   );
@@ -210,8 +206,6 @@ it("rejects an executable name that is not well-formed UTF-16", async () => {
 });
 
 it("keeps a leading U+FEFF in a recorded executable name", async () => {
-  // The fixed 60-byte field records the name itself. A decoder that treats the
-  // first unit as a byte-order mark would silently drop it from the inventory.
   const reader = await readerFor(
     prefetchFixture({ version: "23", name: "﻿GOOGLE.EXE" }),
   );
@@ -226,9 +220,6 @@ it("keeps a leading U+FEFF in a recorded executable name", async () => {
 });
 
 it("recognizes a checksum-bearing MAM header as the same container", async () => {
-  // The wrapper sets the high bit of the compression byte when it records a
-  // checksum; the low seven bits still select XPRESS Huffman, so this is the
-  // same unsupported container rather than an unrecognized file.
   const reader = await readerFor(
     prefetchFixture({
       version: "23",
@@ -264,8 +255,6 @@ it("calls a file that ends inside the MAM header truncated, not unsupported", as
 });
 
 it("does not read a MAM prefix without the container version byte as Prefetch", async () => {
-  // A file whose first three bytes spell "MAM" carries no container header, so
-  // the three letters alone must not give it Prefetch provenance.
   const bytes = prefetchFixture({ version: "23", compressed: true });
   bytes[3] = 0;
   const snapshot = await scanCanonicalArtifactInventory(
@@ -301,10 +290,6 @@ it.each([
 ] as const)(
   "routes a MAM capture truncated %s to the Prefetch reader",
   async (_label, length) => {
-    // The four-byte signature establishes MAM ownership; a capture that ends
-    // inside the fixed header is a truncated container, not an executable. A
-    // signature-only probe falls through to executable parsing, where this
-    // truncation is indistinguishable from corruption.
     const bytes = prefetchFixture({ version: "23", compressed: true }).subarray(
       0,
       length,
@@ -328,8 +313,6 @@ it.each([
 ] as const)(
   "keeps the last-run timestamp unknown when a v%s capture ends before 0x%i",
   async (version, offset) => {
-    // The file-information block is reached, but the generation's own FILETIME
-    // is not, so presence cannot be claimed from the metrics array alone.
     const reader = await readerFor(
       prefetchFixture({ version }).subarray(0, offset + 4),
     );
@@ -412,8 +395,6 @@ it("inventories a .pf file as windows-prefetch end to end", async () => {
 });
 
 it("rejects Prefetch sizes the parser cannot report", async () => {
-  // A successful parse always holds the 84-byte common header. A persisted
-  // observation must represent its file size as an exact integer.
   const facts = {
     kind: "windows-prefetch",
     version: "23",
@@ -432,10 +413,6 @@ it("rejects Prefetch sizes the parser cannot report", async () => {
 });
 
 it("rejects run facts a capture this small could not report", async () => {
-  // A capture reports the last-run FILETIME only from 128 bytes (v17) or 136
-  // (v23), and the run count only from 148 (v17) or 156 (v23). Members are
-  // reachable only once the bytes reach them, so these combinations are
-  // impossible Evidence even though each member alone is in range.
   const facts = {
     kind: "windows-prefetch",
     version: "23",
@@ -463,7 +440,6 @@ it("rejects run facts a capture this small could not report", async () => {
         ]),
       }),
     );
-  // Each fact becomes possible exactly at the byte the parser can reach it.
   for (const [version, fullFileBytes] of [
     ["17", 128],
     ["23", 136],
@@ -491,8 +467,6 @@ it("rejects run facts a capture this small could not report", async () => {
       }),
     ).toMatchObject({ run_time_slots: 1 });
   }
-  // The run count is generation-specific: v17 reaches it at 0x94 (148 bytes),
-  // v23 at 0x9c (156). A capture one byte short of the field cannot report it.
   for (const [version, runCountBytes] of [
     ["17", 148],
     ["23", 156],
@@ -524,9 +498,6 @@ it("rejects run facts a capture this small could not report", async () => {
 });
 
 it("rejects a name hash that is not eight lowercase hex digits", async () => {
-  // A persisted or client-supplied inventory parses `format_metadata` through
-  // this schema, so a value the producer never emits must fail at the boundary
-  // rather than propagate as a four-byte path hash.
   const facts = {
     kind: "windows-prefetch",
     version: "23",
@@ -542,8 +513,6 @@ it("rejects a name hash that is not eight lowercase hex digits", async () => {
       executable_path_hash: "1a2b3c4d",
     }),
   ).toMatchObject({ executable_path_hash: "1a2b3c4d" });
-  // A successful parse always reaches the hash word, so null is impossible
-  // Evidence rather than an absent fact.
   expect(() =>
     prefetchMetadataSchema.parse({ ...facts, executable_path_hash: null }),
   ).toThrow(
@@ -566,8 +535,6 @@ it("rejects a name hash that is not eight lowercase hex digits", async () => {
 });
 
 it("bounds the executable name to what the header field holds", async () => {
-  // `utf16Name()` reads at most 30 UTF-16 code units and stops at the first
-  // NUL, so an empty, NUL-bearing or over-long name is impossible Evidence.
   const facts = {
     kind: "windows-prefetch",
     version: "23",

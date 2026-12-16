@@ -63,8 +63,6 @@ import { LUA_BYTECODE_RECOGNITION_BYTES } from "./luaBytecode.js";
 
 const AMIGA_CODE = Buffer.from([0x4e, 0x75, 0x00, 0x00]);
 
-/** A Prefetch header carrying only what recognition reads: the generation
- * DWORD and the "SCCA" signature, or a "MAM" container version byte. */
 const prefetchRecognitionBytes = (mam = false): Buffer => {
   const bytes = Buffer.alloc(512);
   if (mam) {
@@ -174,9 +172,6 @@ it("recognizes a Nintendo 64 ROM in every byte order", () => {
 });
 
 it("recognizes a Prefetch header and its MAM container by signature", () => {
-  // The `SCCA` signature identifies an uncompressed header; a `MAM` prefix is
-  // the wrapped container. Both belong to the same format, and coverage does
-  // not require reading past these bytes.
   for (const bytes of [
     prefetchRecognitionBytes(),
     prefetchRecognitionBytes(true),

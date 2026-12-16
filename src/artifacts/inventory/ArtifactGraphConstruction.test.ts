@@ -656,7 +656,6 @@ it("classifies a Prefetch header by its version tag and signature", () => {
     kind: "container",
     format: "windows-prefetch",
   });
-  // The tag alone is not enough: the signature byte still has to say "S".
   const noSignature = Buffer.from(prefetch);
   noSignature[4] = 0x00;
   expect(classifyArtifactBytesAtPath("CUSTOM.PF", noSignature)).toEqual({
