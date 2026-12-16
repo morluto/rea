@@ -1,17 +1,14 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
-import { silentLogger } from "../../../src/logger.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { analysisRefusalRemediation } from "../../../src/domain/analysisRefusal.js";
 import type { AdjustableBudget } from "../../../src/domain/analysisRefusal.js";
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFirmwareInspectionClient } from "../../support/mcp/firmwareInspectionFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 describe("inspect_firmware_vector_table CLI and MCP parity", () => {
@@ -42,31 +39,18 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
       bytes.writeUInt32LE(word, index * 4),
     );
     await writeFile(path, bytes);
-    let stdout = "";
-    let exitCode = 0;
-    await createCli({}).serve(
-      [
-        "inspect-firmware-vector-table",
-        path,
-        "--architecture",
-        "riscv",
-        "--base-address",
-        fixture.base,
-        "--max-entries",
-        String(fixture.words.length),
-        "--format",
-        "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          exitCode = code;
-        },
-        stdout: (chunk) => {
-          stdout += chunk;
-        },
-      },
-    );
+    const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
+      "inspect-firmware-vector-table",
+      path,
+      "--architecture",
+      "riscv",
+      "--base-address",
+      fixture.base,
+      "--max-entries",
+      String(fixture.words.length),
+      "--format",
+      "json",
+    ]);
     expect(exitCode).toBe(0);
     expect(JSON.parse(stdout)).toMatchObject({
       normalized_result: {
@@ -83,36 +67,17 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     const dir = await createTestTempDirectory("rea-fw-vt-");
     const fwPath = join(dir, "stm32.bin");
     const img = Buffer.alloc(128, 0);
-    img.writeUInt32LE(0x20020000, 0); // InitialSP
-    img.writeUInt32LE(0x08000081, 4); // Reset
+    img.writeUInt32LE(0x20020000, 0);
+    img.writeUInt32LE(0x08000081, 4);
     img.writeUInt32LE(0x08000091, 8); // NMI
-    img.writeUInt32LE(0x08000091, 12); // HardFault (shared with NMI)
+    img.writeUInt32LE(0x08000091, 12);
     img.writeUInt32LE(0x080000a1, 16 * 4); // IRQ 0
     await writeFile(fwPath, img);
 
     const svdXml =
       "<device><peripherals><peripheral><name>WWDG</name><interrupt><name>WWDG_IRQ</name><value>0</value></interrupt></peripheral></peripherals></device>";
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "fw-vt-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectFirmwareInspectionClient("fw-vt-test");
 
     const mcpRes = await client.callTool({
       name: "inspect_firmware_vector_table",
@@ -175,7 +140,6 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     ).error.details;
     expect(oversizedError).toMatchObject({
       error: {
-        // The recovery is the shared refusal formatter over the reported limit.
         remediation: {
           action: analysisRefusalRemediation({
             kind: "adjustable_budget",
@@ -200,10 +164,8 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
       },
     });
 
-    let cliStdout = "";
-    let cliExitCode = 0;
-    await createCli({}).serve(
-      [
+    const { stdout: cliStdout, exitCode: cliExitCode } =
+      await serveInProcessCli(createCli({}), [
         "inspect-firmware-vector-table",
         fwPath,
         "--architecture",
@@ -216,17 +178,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
         svdXml,
         "--format",
         "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          cliExitCode = code;
-        },
-        stdout: (chunk) => {
-          cliStdout += chunk;
-        },
-      },
-    );
+      ]);
     expect(cliExitCode).toBe(0);
     const cliParsed = JSON.parse(cliStdout) as {
       limitations: string[];
@@ -261,7 +213,6 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
       },
     });
 
-    // MCP summary delivery + inspect_analysis_view pagination
     const mcpSummaryRes = await client.callTool({
       name: "inspect_firmware_vector_table",
       arguments: {
@@ -345,12 +296,9 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
       source_index: 16,
     });
 
-    // CLI --detail summary --evidence_output writes complete bundle and prints summary
     const bundlePath = join(dir, "vt-bundle.json");
-    let cliSummaryStdout = "";
-    let cliSummaryExit = 0;
-    await createCli({}).serve(
-      [
+    const { stdout: cliSummaryStdout, exitCode: cliSummaryExit } =
+      await serveInProcessCli(createCli({}), [
         "inspect-firmware-vector-table",
         fwPath,
         "--architecture",
@@ -365,17 +313,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
         bundlePath,
         "--format",
         "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          cliSummaryExit = code;
-        },
-        stdout: (chunk) => {
-          cliSummaryStdout += chunk;
-        },
-      },
-    );
+      ]);
     expect(cliSummaryExit).toBe(0);
     const cliSummaryParsed = JSON.parse(cliSummaryStdout) as {
       summary: {
@@ -406,10 +344,8 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
       savedBundle.records.some((record) => record.evidence_id === parentId),
     ).toBe(true);
 
-    let cliViewStdout = "";
-    let cliViewExit = 0;
-    await createCli({}).serve(
-      [
+    const { stdout: cliViewStdout, exitCode: cliViewExit } =
+      await serveInProcessCli(createCli({}), [
         "inspect-analysis-view",
         JSON.stringify({
           source: {
@@ -427,17 +363,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
         bundlePath,
         "--format",
         "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          cliViewExit = code;
-        },
-        stdout: (chunk) => {
-          cliViewStdout += chunk;
-        },
-      },
-    );
+      ]);
     expect(cliViewExit).toBe(0);
     const cliViewParsed = JSON.parse(cliViewStdout) as {
       normalized_result: {
@@ -464,9 +390,6 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     const SELECTED_BUDGET_BYTES = 12_000;
     const dir = await createTestTempDirectory("rea-fw-vt-budget-");
     const fwPath = join(dir, "vt.bin");
-    // 48 slots: a complete report (about 18 KB) above a 12,000-byte budget,
-    // whose summary answer still fits it, and under the 32768-byte default,
-    // so only the selected budget summarizes it.
     const img = Buffer.alloc(48 * 4, 0);
     img.writeUInt32LE(0x20020000, 0);
     for (let i = 1; i < 48; i += 1)
@@ -474,26 +397,10 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     await writeFile(fwPath, img);
 
     const inspectWith = async (environment: NodeJS.ProcessEnv) => {
-      const session = createTestBinarySession(() => {
-        throw new Error("No deep provider should start");
-      });
-      const server = createServer(
-        { kind: "session", session },
-        { environment, logger: silentLogger },
+      const client = await connectFirmwareInspectionClient(
+        "fw-vt-budget-test",
+        environment,
       );
-      const client = new Client(
-        { name: "fw-vt-budget-test", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      );
-      onTestFinished(async () => {
-        await client.close();
-        await server.close();
-        await session.close();
-      });
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       return client.callTool({
         name: "inspect_firmware_vector_table",
         arguments: {
@@ -504,7 +411,6 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
         },
       });
     };
-    // The test environment seeds a complete-delivery budget; drop it.
     const { [AGENT_RESULT_BUDGET_ENVIRONMENT]: _seed, ...defaults } =
       process.env;
 
@@ -546,43 +452,24 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
     const dir = await createTestTempDirectory("rea-fw-vt-multi-");
     const armArPath = join(dir, "arm_ar.bin");
     const armArImg = Buffer.alloc(48, 0);
-    armArImg.writeUInt32LE(0xe59f_f018, 0); // Reset: LDR pc, [pc, #0x18] -> 0x20
+    armArImg.writeUInt32LE(0xe59f_f018, 0);
     armArImg.writeUInt32LE(0x0001_0000, 0x20);
     await writeFile(armArPath, armArImg);
 
     const avrPath = join(dir, "avr.bin");
     const avrImg = Buffer.alloc(4, 0);
-    avrImg.writeUInt16LE(0xc00f, 0); // RESET: rjmp +30 -> 0x20
+    avrImg.writeUInt16LE(0xc00f, 0);
     avrImg.writeUInt16LE(0x9518, 2); // IRQ 0: reti
     await writeFile(avrPath, avrImg);
 
     const m68kPath = join(dir, "m68k.bin");
     const m68kImg = Buffer.alloc(12, 0);
-    m68kImg.writeUInt32BE(0x00ff_ff00, 0); // InitialSSP
-    m68kImg.writeUInt32BE(0x0000_0200, 4); // Reset
-    m68kImg.writeUInt32BE(0x0000_0300, 8); // BusError
+    m68kImg.writeUInt32BE(0x00ff_ff00, 0);
+    m68kImg.writeUInt32BE(0x0000_0200, 4);
+    m68kImg.writeUInt32BE(0x0000_0300, 8);
     await writeFile(m68kPath, m68kImg);
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "fw-vt-multi-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectFirmwareInspectionClient("fw-vt-multi-test");
 
     for (const item of [
       {

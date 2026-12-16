@@ -1,3 +1,4 @@
+import { expectInspectionHints } from "../../support/mcp/fileInspection.js";
 import pino from "pino";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
@@ -41,13 +42,7 @@ mcpTest(
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
     try {
-      const advertised = (await client.listTools()).tools.find(
-        (tool) => tool.name === "inspect_erlang_beam",
-      );
-      expect(advertised?.annotations).toMatchObject({
-        readOnlyHint: false,
-        idempotentHint: true,
-      });
+      await expectInspectionHints(client, "inspect_erlang_beam");
       const root = await createTestTempDirectory("rea-beam-mcp-");
       const path = join(root, "app.beam");
       await writeFile(path, erlangBeamFixture("mcp_mod"));

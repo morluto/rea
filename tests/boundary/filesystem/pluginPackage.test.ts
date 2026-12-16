@@ -51,7 +51,6 @@ it("preserves locked runtime facts and optional dependencies without mutating so
   expect(source).toEqual(before);
   // @ts-expect-error The projected manifest declares no prepare script.
   expect(packed.packageJson.scripts?.prepare).toBeUndefined();
-  // An installed package never runs prepare, so npm need not ask to allow it.
   expect(packed.packageJson).toEqual({
     name: "rea-agents",
     version: "6.8.0",
@@ -86,6 +85,52 @@ it("fails when an override cannot be attributed to the locked development tree",
   delete (lock.packages as Record<string, unknown>)["node_modules/builder"];
   expect(() => pluginPackageMetadata(manifest, lock)).toThrow(
     "runtime or unresolved override: builder",
+  );
+});
+
+it("keeps an exact runtime override in the published shrinkwrap", () => {
+  const { manifest, lock } = fixture();
+  const runtimeManifest = {
+    ...manifest,
+    optionalDependencies: { frida: "17.31.1" },
+    overrides: { ...manifest.overrides, frida: { minimatch: "11.0.10" } },
+  };
+  const frida = {
+    version: "17.31.1",
+    optional: true,
+    dependencies: { minimatch: "^10.0.1" },
+  };
+  const runtimeLock = {
+    ...lock,
+    packages: {
+      ...lock.packages,
+      "": {
+        ...lock.packages[""],
+        optionalDependencies: runtimeManifest.optionalDependencies,
+      },
+      "node_modules/frida": frida,
+      "node_modules/minimatch": {
+        version: "11.0.10",
+        integrity: "locked archive digest",
+        devOptional: true,
+      },
+    },
+  };
+  const packed = pluginPackageMetadata(runtimeManifest, runtimeLock);
+  expect(packed.packageJson).not.toHaveProperty("overrides");
+  expect(packed.packageJson.optionalDependencies).toEqual({ frida: "17.31.1" });
+  expect(packed.shrinkwrap.packages["node_modules/frida"]).toEqual({
+    ...frida,
+    dependencies: { minimatch: "11.0.10" },
+  });
+  expect(frida.dependencies.minimatch).toBe("^10.0.1");
+  expect(packed.shrinkwrap.packages["node_modules/minimatch"]).toEqual(
+    runtimeLock.packages["node_modules/minimatch"],
+  );
+
+  runtimeLock.packages["node_modules/minimatch"].version = "10.2.5";
+  expect(() => pluginPackageMetadata(runtimeManifest, runtimeLock)).toThrow(
+    "runtime or unresolved override: frida",
   );
 });
 
@@ -132,7 +177,6 @@ const platformLock = () => ({
       },
     } as Record<string, unknown>,
     "node_modules/xz-win32-x64": xzBinary("win32", "win digest"),
-    // A development copy of another version is hoisted; the runtime one nests.
     "node_modules/xz/node_modules/xz-linux-x64": xzBinary(
       "linux",
       "linux digest",

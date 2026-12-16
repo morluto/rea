@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { draftOf, passing, statePath } from "./appTaskDraft.fixture.js";
+import {
+  draftFile,
+  draftOf,
+  passing,
+  statePath,
+} from "./appTaskDraft.fixture.js";
 import { textView } from "./stateFormats.js";
 
 const FILE = "Documents/trip.txt";
+const xmlNode = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
+const entMap = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
 
 const expectedPresentLine = (line: string) => ({
   kind: "lines_present",
@@ -11,7 +18,6 @@ const expectedPresentLine = (line: string) => ({
   lines: [line],
 });
 
-/** A text file's lines, as a mind map exported to text keeps topics with the ids and times the app assigns. */
 const lines = (...added: string[]) =>
   [
     "# Weekend Trip",
@@ -22,13 +28,8 @@ const lines = (...added: string[]) =>
     "</map>",
   ].join("\n");
 
-const drafted = (before: string, after: string) => {
-  const [file] = draftOf({
-    [FILE]: statePath("document", "text", textView(before), textView(after)),
-  });
-  if (file === undefined) throw new Error("the file did not change");
-  return file;
-};
+const drafted = (before: string, after: string) =>
+  draftFile(FILE, "text", textView(before), textView(after));
 
 const passingLines = (file: ReturnType<typeof drafted>, text: string) =>
   passing(FILE, textView(text), file.suggested, "text");
@@ -74,15 +75,14 @@ describe("draftTaskFiles for lines holding values the app generates", () => {
 
 describe("draftTaskFiles for XML text views", () => {
   it("checks an XML text fallback without freezing a timestamp after a literal backslash", () => {
-    const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
     const node = (time: string) =>
       `<node TEXT="C:\\work\\" CREATED="${time}"/>`;
-    const before = `${opening}</map>`;
-    const after = `${opening}${node("1793955250671")}\n</map>`;
+    const before = `${entMap}</map>`;
+    const after = `${entMap}${node("1793955250671")}\n</map>`;
     const file = drafted(before, after);
     const results = passingLines(
       file,
-      `${opening}${node("1793955259999")}\n</map>`,
+      `${entMap}${node("1793955259999")}\n</map>`,
     );
     expect(file.suggested).toEqual([
       expect.objectContaining({
@@ -94,22 +94,20 @@ describe("draftTaskFiles for XML text views", () => {
   });
 
   it("keeps quoted CDATA as an exact requested line", () => {
-    const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
     const line =
       '<text><![CDATA[msgstr "Set \\\"created=2025550123 and save"]]></text>';
-    const file = drafted(`${opening}</map>`, `${opening}${line}\n</map>`);
+    const file = drafted(`${entMap}</map>`, `${entMap}${line}\n</map>`);
     expect(file.suggested).toEqual([expectedPresentLine(line)]);
     const altered = line.replace("2025550123", "WRONG");
-    const results = passingLines(file, `${opening}${altered}\n</map>`);
+    const results = passingLines(file, `${entMap}${altered}\n</map>`);
     expect(results).toEqual([false]);
   });
 
   it("keeps requested text inside a multiline XML attribute exact", () => {
-    const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
     const text = 'created=2025550123 and save"/>';
     const file = drafted(
-      `${opening}</map>`,
-      `${opening}<node TEXT="Set\n${text}\n</map>`,
+      `${entMap}</map>`,
+      `${entMap}<node TEXT="Set\n${text}\n</map>`,
     );
     expect(file.suggested).toEqual(
       expect.arrayContaining([
@@ -121,7 +119,7 @@ describe("draftTaskFiles for XML text views", () => {
     );
     const result = passingLines(
       file,
-      `${opening}<node TEXT="Set\n${text.replace("2025550123", "WRONG")}\n</map>`,
+      `${entMap}<node TEXT="Set\n${text.replace("2025550123", "WRONG")}\n</map>`,
     );
     expect(result.some((passed) => !passed)).toBe(true);
   });
@@ -149,8 +147,7 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
 
   it("recognizes attributes after a comment inside the DTD", () => {
     const opening = "<!DOCTYPE map [<!-- author's note -->]>\n<map>\n";
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
-    const file = drafted(`${opening}</map>`, `${opening}${node}\n</map>`);
+    const file = drafted(`${opening}</map>`, `${opening}${xmlNode}\n</map>`);
     expect(file.suggested).toEqual([
       expect.objectContaining({
         kind: "line_count",
@@ -160,11 +157,9 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
   });
 
   it("counts repeated new lines even when one is inside an XML comment", () => {
-    const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
     const file = drafted(
-      `${opening}</map>`,
-      `${opening}<!--\n${node}\n-->\n${node}\n</map>`,
+      `${entMap}</map>`,
+      `${entMap}<!--\n${xmlNode}\n-->\n${xmlNode}\n</map>`,
     );
     expect(file.suggested).toEqual(
       expect.arrayContaining([
@@ -175,14 +170,16 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
         }),
       ]),
     );
-    const results = passingLines(file, `${opening}<!--\n${node}\n-->\n</map>`);
+    const results = passingLines(
+      file,
+      `${entMap}<!--\n${xmlNode}\n-->\n</map>`,
+    );
     expect(results.some((passed) => !passed)).toBe(true);
   });
 
   it("does not guess attribute boundaries when the XML syntax reader cannot finish", () => {
     const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>&title;\n';
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
-    const file = drafted(`${opening}</map>`, `${opening}${node}\n</map>`);
+    const file = drafted(`${opening}</map>`, `${opening}${xmlNode}\n</map>`);
     expect(file.suggested).toEqual([]);
     expect(file.notes).toEqual(
       expect.arrayContaining([
@@ -198,8 +195,7 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
 describe("draftTaskFiles for added lines", () => {
   it("recognizes Unicode XML names before a malformed closing tag", () => {
     const opening = "<máp>\n";
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
-    const file = drafted(`${opening}</máp>`, `${opening}${node}\n</wrong>`);
+    const file = drafted(`${opening}</máp>`, `${opening}${xmlNode}\n</wrong>`);
     expect(file.suggested).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -220,8 +216,7 @@ describe("draftTaskFiles for added lines", () => {
 
   it("retains parsed attribute positions before a malformed closing tag", () => {
     const opening = "<map>\n";
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
-    const file = drafted(`${opening}</map>`, `${opening}${node}\n</wrong>`);
+    const file = drafted(`${opening}</map>`, `${opening}${xmlNode}\n</wrong>`);
     expect(file.suggested).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -305,7 +300,6 @@ describe("draftTaskFiles for added lines", () => {
 
 describe("draftTaskFiles for lines added to a text file longer than its view", () => {
   it("counts no lines a view cut short, since a count there is undecided", () => {
-    // Both views keep the first 5,000 lines of 5,001 or more, the new line among them.
     const long = (...added: string[]) =>
       [
         ...added,
@@ -325,7 +319,6 @@ describe("draftTaskFiles for lines added to a text file longer than its view", (
 });
 
 describe("draftTaskFiles guards of a document of commands and text, as LyX saves one", () => {
-  /** A LyX body: each heading and paragraph opened by a command and closed by `\end_layout`. */
   const report = (heading: string) =>
     [
       "\\begin_body",

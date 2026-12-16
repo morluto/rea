@@ -96,8 +96,8 @@ it.each([undefined, 67108864, 128])(
   },
 );
 
-it("allows examined_manifest_bytes across three manifest reads and rejects more", async () => {
-  let examined = 2700;
+it("allows examined_manifest_bytes across four manifest reads and rejects more", async () => {
+  let examined = 4096;
   const service = new VsixPackageService({
     close: async () => {},
     identity,
@@ -112,7 +112,7 @@ it("allows examined_manifest_bytes across three manifest reads and rejects more"
     max_manifest_bytes: 1024,
   });
   expect(allowed.ok).toBe(true);
-  examined = 3073;
+  examined = 4097;
   const rejected = await service.inspect({
     path: report.artifact.path,
     max_manifest_bytes: 1024,

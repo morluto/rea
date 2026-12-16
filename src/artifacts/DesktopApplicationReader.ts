@@ -1,4 +1,5 @@
 import { desktopPathConventions } from "../domain/nativeConvention.js";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 import { basename, isAbsolute } from "node:path";
 import {
   ArtifactReaderFailure,
@@ -37,6 +38,7 @@ import { ARTIFACT_GRAPH_PROVIDER } from "../domain/investigationProviders.js";
 import {
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
+  isAborted,
 } from "../domain/analysisErrorCore.js";
 import type {
   AnalysisError,
@@ -45,18 +47,10 @@ import type {
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 
 const RETAINED_METADATA_BYTES = 32 * 1024 * 1024;
-/**
- * Upper bound for one file row besides its texts, facts and ranges: the row
- * and identity objects, file_id, identity strings, arrays, candidate and
- * component basis IDs and short constant issues. Whole rows, paths included,
- * measured 800–940 heap and 490–640 JSON bytes on real app bundles (64-bit
- * Node; #8104).
- */
 const RETAINED_ROW_BYTES = 1024;
 const RETAINED_OMISSION_BYTES = 512;
 const RETAINED_ISSUE_BYTES = 64;
 
-/** Stop traversal without discarding the preceding bounded observations. */
 class DesktopRepresentationLimit extends ArtifactReaderFailure {
   constructor() {
     super(
@@ -67,7 +61,6 @@ class DesktopRepresentationLimit extends ArtifactReaderFailure {
   }
 }
 
-/** Existing artifact ownership with bounded metadata, serial probes and no payload cache. */
 export class DesktopApplicationReader implements DesktopApplicationPort {
   readonly #resources = new ArtifactResourceScope();
   #running = false;
@@ -90,7 +83,6 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
           { max_concurrent_inspections: 1 },
           {
             retryable: true,
-            // An occupied admission: the slot frees when the inspection ends.
             measuredExhaustion: true,
             remediationAction:
               "Wait for this directory inspection to finish before submitting another.",
@@ -152,7 +144,7 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
       report === undefined ||
       (closed.kind !== "failed" &&
         outcome.kind !== "failed" &&
-        signal?.aborted !== true)
+        !isAborted(signal))
         ? undefined
         : createDesktopApplicationEvidence(
             input,
@@ -181,7 +173,7 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
         cause.details,
       );
     }
-    if (signal?.aborted)
+    if (isAborted(signal))
       throw new ArtifactReaderFailure(
         "cancelled",
         "Directory inspection cancelled during final cleanup",
@@ -191,12 +183,6 @@ export class DesktopApplicationReader implements DesktopApplicationPort {
   }
 }
 
-/**
- * The root is the caller's selection: a path that is not a directory is a
- * selection failure, and host failures keep the shared
- * target-unavailable/access-denied classification instead of becoming
- * artifact I/O faults.
- */
 const selectedRootFailure = (
   path: string,
   failure: DirectoryArtifactRootFailure,
@@ -305,9 +291,6 @@ const scanDirectory = async (
         entry.kind === "file"
           ? pathConventions(entry.path, rootName)
           : undefined;
-      // Reserve the row and every repeated path before retaining them: each
-      // convention fact copies at most the path and its probes copy the
-      // local path.
       reserve(
         RETAINED_ROW_BYTES +
           retainedTextBytes(entry.path) +
@@ -362,7 +345,6 @@ const scanDirectory = async (
         if (!(cause instanceof ArtifactReaderFailure)) throw cause;
         const probeIssueCount = row.issues.length;
         row.read_status = "unavailable";
-        // Host failures name the absolute path; charge that copy too.
         const issueRetained = fits(
           RETAINED_ISSUE_BYTES + retainedTextBytes(cause.message),
         );
@@ -401,7 +383,7 @@ const scanDirectory = async (
       );
     }
   }
-  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  files.sort((a, b) => compareUtf16Strings(a.path, b.path));
   omissions.sort((a, b) =>
     a.path < b.path
       ? -1
@@ -425,9 +407,6 @@ const scanDirectory = async (
       max_probe_bytes: input.max_probe_bytes,
     },
   };
-  // Compose identities already owned by admitted root/entry observations and
-  // retained reads. Caller policy, interpretations and cleanup diagnostics stay
-  // in Evidence without renaming the same examined source.
   const snapshot = digestCanonicalValue(
     {
       root_namespace_id: namespaceId,
@@ -493,7 +472,6 @@ const fileRow = (
   };
 };
 
-/** Path-convention facts of one file; each value repeats at most the path. */
 const pathConventions = (path: string, rootName: string) => {
   const conventions = desktopPathConventions(path, rootName);
   const facts: DesktopFact[] = [];
@@ -533,13 +511,8 @@ const pathConventions = (path: string, rootName: string) => {
   };
 };
 
-/**
- * Files whose headers are read. Besides host executable marking, which
- * Windows cannot apply to ELF or Mach-O files, a bundle's `Contents/MacOS/`
- * entries and extensionless files at the root name conventional Unix mains.
- */
 const probeSelected = (entry: DirectoryArtifactEntry): boolean =>
   entry.executable ||
-  /(?:\.(?:exe|dll|so|dylib|pck|utoc|bundle|ab|unity3d)|(?:^|\/)(?:global-metadata\.dat|data\.win|game\.(?:unx|ios))|(?:^|\/)Contents\/MacOS\/[^/]+|^[^/.]+)$/iu.test(
+  /(?:\.(?:exe|dll|so|dylib|pck|utoc|bundle|ab|unity3d|deps\.json)|(?:^|\/)(?:global-metadata\.dat|data\.win|game\.(?:unx|ios))|(?:^|\/)Contents\/MacOS\/[^/]+|^(?:usr\/)?bin\/[^/.]+|^[^/.]+)$/iu.test(
     entry.path,
   );

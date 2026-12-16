@@ -721,6 +721,37 @@ it.each([
     accepted: false,
   },
   {
+    form: "a migration instruction missing its required diagram",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram.",
+    accepted: false,
+  },
+  {
+    form: "the original migration diagram",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    accepted: true,
+  },
+  {
+    form: "equivalent emphasis and entities in diagram alt text",
+    footer: "Follow ![steps & notes](migration.png)",
+    notes: "Follow ![**steps** &amp; notes](migration.png)",
+    accepted: true,
+  },
+  {
+    form: "a changed migration diagram destination",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes: "Follow the diagram. ![steps](https://example.com/other.png)",
+    accepted: false,
+  },
+  {
+    form: "changed migration diagram alt text",
+    footer: "Follow the diagram. ![steps](https://example.com/migration.png)",
+    notes:
+      "Follow the diagram. ![other steps](https://example.com/migration.png)",
+    accepted: false,
+  },
+  {
     form: "a migration link with the same destination and formatted label",
     footer: "Download [the replacement](https://example.com/v2).",
     notes: "Download [**the replacement**](https://example.com/v2).",
@@ -1185,15 +1216,31 @@ it("rejects a candidate from a different source even when versions and notes mat
 });
 
 it.skipIf(process.platform === "win32").each([
-  { job: "release-please", valid: true },
-  { job: "release-please", valid: false },
-  { job: "merged-release", valid: true },
-  { job: "merged-release", valid: false },
+  { job: "release-please", version: "6.0.0", mismatch: false },
+  {
+    job: "release-please",
+    version: "5.1.0",
+    mismatch: false,
+    error: "release branch requires 6.0.0",
+  },
+  { job: "merged-release", version: "6.0.0", mismatch: false },
+  {
+    job: "merged-release",
+    version: "5.1.0",
+    mismatch: false,
+    error: "contains unreleased breaking markers",
+  },
+  {
+    job: "merged-release",
+    version: "6.0.0",
+    mismatch: true,
+    error: "mismatched publication provenance",
+  },
 ])(
-  "the actual $job preflight admits the next action only for valid metadata ($valid)",
-  async ({ job, valid }) => {
+  "the actual $job preflight checks $version before the next action (mismatch=$mismatch)",
+  async ({ job, version, mismatch, error }) => {
     const f = await fixture();
-    const sourceSha = await candidate(f, valid ? "6.0.0" : "5.1.0");
+    const sourceSha = await candidate(f, version);
     const workflow = z
       .object({
         jobs: z.object({
@@ -1245,22 +1292,24 @@ it.skipIf(process.platform === "win32").each([
           RELEASE_PHASE: "publish",
           RELEASE_BRANCH: "release/6.0.0",
           SOURCE_SHA: sourceSha,
-          GITHUB_SHA: sourceSha,
+          GITHUB_SHA: mismatch ? f.sourceSha : sourceSha,
           NEXT_RELEASE_ACTION_MARKER: marker,
         },
       },
     );
-    if (valid) {
-      await expect(execution).resolves.toMatchObject({ stderr: "" });
+    if (!error) {
+      const { stdout, stderr } = await execution;
+      expect(stderr).toBe("");
+      expect(reportSchema.parse(JSON.parse(stdout))).toMatchObject({
+        sourceSha,
+        applicationSha: f.sourceSha,
+        expectedVersion: version,
+      });
       expect(await readFile(marker, "utf8")).toBe("");
     } else {
       await expect(execution).rejects.toMatchObject({
         code: 1,
-        stderr: expect.stringContaining(
-          job === "merged-release"
-            ? "contains unreleased breaking markers"
-            : "release branch requires 6.0.0",
-        ),
+        stderr: expect.stringContaining(error),
       });
       await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
     }

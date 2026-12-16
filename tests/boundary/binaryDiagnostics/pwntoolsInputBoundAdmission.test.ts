@@ -10,11 +10,8 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const unsupportedHost = process.platform !== "linux" || process.arch !== "x64";
 const DEFAULT_INPUT_BYTES = 33_554_432;
-// One byte above the shipped bound, so the admission decision is the only
-// difference between the first two cases.
 const ARTIFACT_BYTES = DEFAULT_INPUT_BYTES + 1;
 
-/** Sparse regular file just larger than the shipped input bound. */
 const oversizedArtifact = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-pwntools-input-bound-");
   const path = join(root, "recorded-core");
@@ -24,7 +21,6 @@ const oversizedArtifact = async (): Promise<string> => {
   return path;
 };
 
-/** One admission attempt, reported as the projected caller-visible failure. */
 const inspect = async (override?: string, requestInputBytes?: number) => {
   const path = await oversizedArtifact();
   const provider = new PwntoolsLayoutProvider(
@@ -70,8 +66,6 @@ it.runIf(!unsupportedHost)(
   "admits the same artifact once the override widens the bound",
   async () => {
     const { projected, text } = await inspect(String(ARTIFACT_BYTES));
-    // Admission passed, so the only remaining failure is that the owned decoder
-    // never wrote a reply, which also proves the process really ran.
     expect(text).not.toContain("Selected artifact exceeds");
     expect(projected.code).toBe("unreadable_output");
     expect(text).toContain("no reply");
@@ -96,8 +90,6 @@ it.runIf(!unsupportedHost)(
 it.runIf(!unsupportedHost)(
   "reports a per-call ceiling as its parameter, defaulting to the launch value",
   async () => {
-    // The launch value would admit the artifact; the per-call ceiling refuses
-    // it, so the limit names the parameter and the ceiling omitting it restores.
     const { projected } = await inspect(String(ARTIFACT_BYTES), 4096);
     expect(projected.details?.limit).toStrictEqual({
       control_kind: "parameter",

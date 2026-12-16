@@ -83,32 +83,29 @@ const pluginServer = (version: string, command = "node") => ({
   },
 });
 
-const pluginManifest = (
-  version: string,
-  { skills = ["./skill"], command = "node" } = {},
-) => ({
-  version,
-  skills,
-  mcpServers: {
-    rea: {
-      command,
-      args: ["${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs", version],
-    },
-  },
-});
-
 const pluginManifestFor = (
   path: (typeof pluginManifests)[number],
   version: string,
-  options: { skills?: string[]; command?: string } = {},
-) =>
-  path === ".codex-plugin/plugin.json"
-    ? {
-        version,
-        skills: options.skills ?? ["./skill"],
-        mcpServers: "./.codex-plugin/mcp.json",
-      }
-    : pluginManifest(version, options);
+  {
+    skills = ["./skill"],
+    command = "node",
+  }: { skills?: string[]; command?: string } = {},
+) => ({
+  version,
+  skills,
+  mcpServers:
+    path === ".codex-plugin/plugin.json"
+      ? "./.codex-plugin/mcp.json"
+      : {
+          rea: {
+            command,
+            args: [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
+              version,
+            ],
+          },
+        },
+});
 
 beforeAll(async () => {
   const workspace = await createTestWorkspace("rea-release-notes-seed-");
@@ -498,7 +495,6 @@ it("binds publication to complete recorded history and the reviewed base", async
   ]);
   await git(f.directory, ["commit", "-m", "chore: release notes"]);
   const source = await git(f.directory, ["rev-parse", "HEAD"]);
-  // Release PRs bump the plugin manifest version and pinned launch only.
   await f.check("--source", source);
   await writeFile(join(f.directory, "product.txt"), "later product change");
   await git(f.directory, ["add", "product.txt"]);
@@ -569,7 +565,9 @@ it("accepts Release Please lockfile refreshes without allowing product changes",
 it.each([
   {
     path: ".claude-plugin/plugin.json",
-    content: pluginManifest("6.4.0", { command: "other-launcher" }),
+    content: pluginManifestFor(".claude-plugin/plugin.json", "6.4.0", {
+      command: "other-launcher",
+    }),
   },
   {
     path: pluginServerConfig,
@@ -604,8 +602,6 @@ it("requires release notes that Release Please can extract from the PR body", as
     await writeFile(body, validBody);
     await f.check("--pr-body", body);
   }
-  // The notes match the changelog, but metadata before the version heading
-  // inside the delimiters makes Release Please publish an empty description.
   for (const invalidBody of [
     releaseBody(readiness + f.notes),
     f.notes,
@@ -673,7 +669,24 @@ it("checks the live merged PR and exact Git snapshot before either publication r
     });
   }
   const branchArgs = ["--pr", "1399", "--target-branch", "main"];
-  // Matching source alone does not establish the selected release route.
+  await writeFile(prFile, JSON.stringify({ ...pr, number: 1400 }));
+  await expect(publication(source, ...branchArgs)).rejects.toMatchObject({
+    stderr: expect.stringContaining(
+      "Release PR number mismatch: requested #1399, received #1400",
+    ),
+  });
+  for (const selector of [[], branchArgs]) {
+    await writeFile(prFile, JSON.stringify({ ...pr, merged_at: "" }));
+    await expect(publication(source, ...selector)).rejects.toMatchObject({
+      stderr: expect.stringContaining("merged_at"),
+    });
+    await writeFile(prFile, JSON.stringify({ ...pr, merged_at: null }));
+    await expect(publication(source, ...selector)).rejects.toMatchObject({
+      stderr: expect.stringContaining(
+        "Expected exactly one merged Release Please PR",
+      ),
+    });
+  }
   await writeFile(
     prFile,
     JSON.stringify({
@@ -708,7 +721,6 @@ it("checks the live merged PR and exact Git snapshot before either publication r
   ).toMatchObject({
     status: "verified",
   });
-  // Worktree edits cannot substitute for the reviewed source.
   await writeFile(join(f.directory, "CHANGELOG.md"), "unreviewed working text");
   await publication(source);
   await writeFile(prFile, JSON.stringify({ ...pr, body: null }));

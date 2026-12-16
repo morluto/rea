@@ -13,8 +13,6 @@ import {
   encodeCliSessionFrame,
 } from "./cliCommandSessionFrames.mjs";
 
-// Commands run through the same one-shot owner as scripts/rea.mjs. Output is
-// captured per command so this process can serve the next invocation.
 const packageRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../..",
@@ -24,8 +22,6 @@ const { default: packageJson } = await import(
   { with: { type: "json" } }
 );
 
-// Present the launcher's entrypoint, as a fresh `rea` process does. The
-// runtime derives the current registration command from it at load time.
 process.argv[1] = resolve(packageRoot, "scripts/rea.mjs");
 
 const runtimeFiles = [
@@ -60,7 +56,6 @@ const writeFrame = (value) =>
 await writeFrame({ ready: true });
 
 let chain = Promise.resolve();
-// EOF drains admitted commands; failure seals input and skips commands not yet started.
 /** @type {{ kind: "open" } | { kind: "ended" } | { kind: "failed", cause: unknown }} */
 let completion = { kind: "open" };
 /** @type {(() => void) | undefined} */
@@ -171,8 +166,6 @@ async function runOneShot(args) {
   const originalStderrWrite = process.stderr.write.bind(process.stderr);
   process.stdout.write = captureWrite(stdoutChunks);
   process.stderr.write = captureWrite(stderrChunks);
-  // This process's stdin carries session frames. Give each command the empty,
-  // ended stdin a fresh process receives when the caller supplies no input.
   const stdinDescriptor = Object.getOwnPropertyDescriptor(process, "stdin");
   const commandStdin = Readable.from([]);
   Object.defineProperty(process, "stdin", {
@@ -202,8 +195,6 @@ async function runOneShot(args) {
       },
       stdoutIsTerminal: destination.isTTY,
       resultDestination: destination,
-      // The session frames own this process's stdout; a command's reader
-      // cannot close it.
       closedStdoutStatus: 1,
       writeStdout: (text) => {
         process.stdout.write(text);
@@ -217,13 +208,10 @@ async function runOneShot(args) {
       setExitCode: (code) => {
         process.exitCode = code;
       },
-      // The session closes CLI resources once, after its last command.
       ownCliResources: (close) => {
         cleanupTasks.push(close);
       },
       exitRequested: () => exitOutput !== undefined,
-      // This process serves the next command; record the status and finish
-      // the pending result in place of exiting.
       exit: (code, finishOutput) => {
         explicitExit = code;
         exitOutput = finishOutput(code);

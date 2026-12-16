@@ -12,34 +12,26 @@ import type { DecodeIssue } from "./appleDispatchDecodeFacts.js";
 import { decodeMachoName, type MachoName } from "./appleMachoNames.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/** Where a Mach-O stores pointer fixups, from its load commands. */
 export interface FixupCommands {
-  /** Absolute file range of `LC_DYLD_CHAINED_FIXUPS` data. */
   readonly chained: { readonly offset: number; readonly size: number } | null;
-  /** Absolute file ranges of `LC_DYLD_INFO(_ONLY)` rebase streams. */
   readonly rebases: readonly {
     readonly offset: number;
     readonly size: number;
   }[];
-  /** Absolute file ranges of `LC_DYLD_INFO(_ONLY)` bind streams. */
   readonly binds: readonly {
     readonly offset: number;
     readonly size: number;
     readonly stream: "bind" | "weak" | "lazy";
   }[];
-  /** Lossless install names of dependent dylibs, in library-ordinal order. */
   readonly dylibs: readonly MachoName[];
 }
 
-/** One decoded pointer: a rebase to an in-image address or a bind to a symbol. */
 export type DecodedPointer =
   | { readonly kind: "rebase"; readonly target: bigint }
   | {
       readonly kind: "bind";
       readonly symbol: string;
-      /** Producer stream, which is part of lookup identity for weak binds. */
       readonly binding_source: "chained" | "bind" | "weak" | "lazy";
-      /** Signed dyld library ordinal; 0 and negative values are special scopes. */
       readonly library_ordinal: number;
       readonly library: string | null;
       readonly weak: boolean;
@@ -48,46 +40,33 @@ export type DecodedPointer =
   | {
       readonly kind: "unsupported";
       readonly reason: string;
-      /** Source bind facts survive when a byte name has no lossless text projection. */
       readonly binding?: Import;
     };
 
-/** Pointer-slot outcome, including whether a rebase was actually applied. */
 export type PointerResolution =
   | { readonly kind: "raw"; readonly target: bigint }
   | { readonly kind: "rebase"; readonly target: bigint }
   | Exclude<DecodedPointer, { readonly kind: "rebase" }>
   | {
       readonly kind: "unknown";
-      /** Preserved on-disk word; not an authoritative in-image target. */
       readonly raw: bigint;
       readonly reason: string;
     };
 
-/** Pointer decoding for one Mach-O slice. */
-export interface PointerFixups {
-  readonly kind: "chained" | "dyld-info" | "none";
-  /** Chained pointer formats in use, such as `DYLD_CHAINED_PTR_64_OFFSET`. */
-  readonly formats: readonly string[];
+interface FixupDecodeProgress {
   readonly failures: readonly string[];
   readonly issues: readonly DecodeIssue[];
-  /** Chained segments, legacy rebase streams, or bind streams this reader walked. */
   readonly examined: number;
-  /** Chained segments without observed decode failures, plus structurally parsed
-   * legacy opcode streams, in the same units as `examined`. Legacy location
-   * coverage survives unavailable name text, which is qualified by `issues`.
-   */
   readonly decoded: number;
-  /** Declared legacy opcode streams examined by this owner. */
+}
+
+export interface PointerFixups extends FixupDecodeProgress {
+  readonly kind: "chained" | "dyld-info" | "none";
+  readonly formats: readonly string[];
   readonly legacyRebaseStreams: number;
   readonly legacyBindStreams: number;
-  /** Bytes in rebase streams that could not be completely decoded. */
   readonly unreadRebaseBytes: number;
-  /** Unresolved legacy writes intersecting a scalar span, including incomplete
-   * legacy applicability. Chained pointer values still require decode().
-   */
   hasUnresolvedLegacyBytes(address: bigint, size: number): boolean;
-  /** Decode the pointer stored at `address` whose raw 64-bit value is `raw`. */
   decode(address: bigint, raw: bigint): PointerResolution;
 }
 
@@ -143,21 +122,14 @@ interface BindRunIndex {
   remaining: number;
   exhausted: boolean;
   readonly runs: readonly BindRun[];
-  /** Largest final bind address among runs up to the same index. */
   readonly prefixEnd: readonly bigint[];
 }
 
-interface BindFacts {
+interface BindFacts extends FixupDecodeProgress {
   readonly index: BindRunIndex;
-  readonly failures: readonly string[];
-  readonly issues: readonly DecodeIssue[];
-  readonly examined: number;
-  readonly decoded: number;
-  /** All opcode locations are known, independently of name text availability. */
   readonly complete: boolean;
 }
 
-/** Resolve only valid dylib ordinals; preserve special scopes as raw ordinals. */
 const libraryFacts = (
   ordinal: number,
   dylibs: FixupCommands["dylibs"],
@@ -226,7 +198,6 @@ const sameImport = (left: Import, right: Import): boolean =>
   left.weak === right.weak &&
   left.addend === right.addend;
 
-/** Absolute locations admitted by the chained-fixup header. */
 interface ChainedImportTable {
   readonly offset: number;
   readonly count: number;
@@ -280,7 +251,6 @@ const readImport = (
   };
 };
 
-/** Decode one raw chained pointer for its segment's pointer format. */
 const decodeChainedPointer = (
   raw: bigint,
   format: number,
@@ -318,7 +288,6 @@ const decodeChainedPointer = (
   );
 };
 
-/** The slice bytes and load-command facts that fixup decoding reads. */
 interface FixupImage {
   readonly bytes: Buffer;
   readonly segments: readonly Segment[];
@@ -327,7 +296,6 @@ interface FixupImage {
 }
 
 interface ChainedPage {
-  /** One bit per byte offset, preserving even unaligned producer locations. */
   readonly locations: Uint8Array;
   readonly lastOffset: number | undefined;
   readonly failure: string | undefined;
@@ -337,7 +305,6 @@ interface ChainedSegment {
   readonly segment: Segment;
   readonly format: number;
   readonly pageSize: number;
-  /** Compact producer-owned table coordinates, never one map per segment. */
   readonly pageCount: number;
   readonly pageStarts: number;
 }
@@ -349,7 +316,6 @@ interface ChainedPageSource {
   readonly start: number;
 }
 
-/** Parse one physical page; a failed tail retains established locations. */
 const readChainedPage = (
   reader: BinaryReader,
   source: ChainedPageSource,
@@ -368,7 +334,6 @@ const readChainedPage = (
         "macho",
         "Chained pointer leaves its file-backed page",
       );
-    // At most one eighth of this file-backed page, not one object per fixup.
     locations = new Uint8Array(Math.ceil(source.size / 8));
     const generic = source.format === 2 || source.format === 6;
     let at = source.start;
@@ -386,14 +351,12 @@ const readChainedPage = (
       at += next;
     }
   } catch (cause: unknown) {
-    // A decode failure stays with this record; a host limit is not one.
     if (isHostLimitFailure(cause)) throw cause;
     failure = errorMessage(cause);
   }
   return { locations, lastOffset, failure };
 };
 
-/** Validate one `LC_DYLD_CHAINED_FIXUPS` header and its import table. */
 const chainedFixupsHeader = (
   reader: BinaryReader,
   base: number,
@@ -440,10 +403,6 @@ const chainedFixupsHeader = (
   return { startsOffset: reader.u32(base + 4), imports };
 };
 
-/**
- * Symbol names of one `LC_DYLD_CHAINED_FIXUPS` payload's import table, indexed
- * by import ordinal. A name without a lossless text projection is null.
- */
 export const chainedImportNames = (
   fixups: Buffer,
 ): readonly (string | null)[] => {
@@ -458,7 +417,6 @@ export const chainedImportNames = (
   return names;
 };
 
-/** A known eight-byte chain word starting elsewhere overlaps this pointer read. */
 const hasPartialChainedPointer = (
   chain: ChainedSegment,
   within: number,
@@ -478,6 +436,20 @@ const hasPartialChainedPointer = (
       return true;
   }
   return false;
+};
+
+const legacyApplicability = (rebases: RebaseFacts, binds: BindFacts) => {
+  const failures = [...rebases.failures, ...binds.failures];
+  const complete = rebases.complete && binds.complete;
+  const rawPointer = (raw: bigint): PointerResolution =>
+    complete
+      ? { kind: "raw", target: raw }
+      : {
+          kind: "unknown",
+          raw,
+          reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${failures.join("; ")}`,
+        };
+  return { failures, complete, rawPointer };
 };
 
 const chainedFixups = (
@@ -516,10 +488,6 @@ const chainedFixups = (
     );
   requireStartsRange(starts, 4 + segmentCount * 4);
   const ranges: ChainedSegment[] = [];
-  // A non-overlapping file view has at most file-size/minimum-page-size
-  // pages plus two partial pages per segment. Keep both metadata entries and
-  // bitmap bytes within that format-derived working set. Aliased/exhausted
-  // views remain readable by transient recomputation, not input rejection.
   const maximumCachedPages =
     Math.ceil(bytes.length / 0x1000) + 2 * segmentCount;
   let remainingLocationBytes = Math.ceil(bytes.length / 8);
@@ -543,8 +511,6 @@ const chainedFixups = (
     const key = `${source.offset}:${source.size}:${source.format}:${source.start}`;
     const cached = cachedPages.get(key);
     if (cached !== undefined) return cached;
-    // Decide retention before allocating the page facts. An exhausted cache
-    // uses only one transient, format-bounded page, preserving decode behavior.
     const retain =
       cachedPages.size < maximumCachedPages &&
       Math.ceil(Math.max(source.size, 0) / 8) <= remainingLocationBytes;
@@ -617,8 +583,6 @@ const chainedFixups = (
   const examinedViews = new Map<string, boolean>();
   const decodedRanges = new Set<number>();
   for (const [chainIndex, chain] of ranges.entries()) {
-    // Unknown formats retain their compact starts table; only a queried page
-    // needs its NONE/presence value. Do not expand unsupported declarations.
     if (POINTER_FORMATS[chain.format] === undefined) continue;
     const view = `${chain.pageStarts}:${chain.segment.offset}:${chain.segment.size}:${chain.segment.address}:${chain.format}:${chain.pageSize}:${chain.pageCount}`;
     const prior = examinedViews.get(view);
@@ -641,9 +605,6 @@ const chainedFixups = (
             `0x${(chain.segment.address + BigInt(page * chain.pageSize)).toString(16)}`,
           ),
         );
-        // Coverage is partial after this failure, not exhaustive. Keep the
-        // unexpanded descriptor: later pages are still independently readable
-        // through pageFacts when metadata requests them.
         break;
       }
     }
@@ -652,8 +613,7 @@ const chainedFixups = (
   }
   const failures = issues.map(({ message }) => message);
   const resolveLegacy = legacyPointerResolver(segments, rebases, binds);
-  const applicabilityFailures = [...rebases.failures, ...binds.failures];
-  const applicabilityComplete = rebases.complete && binds.complete;
+  const applicability = legacyApplicability(rebases, binds);
   const recordPointerFailure = (
     reason: string,
     address: bigint,
@@ -698,19 +658,9 @@ const chainedFixups = (
     hasUnresolvedLegacyBytes: (address, size) =>
       hasUnresolvedLegacyBytes(segments, rebases, binds, address, size),
     decode(address, raw) {
-      const rawPointer = (): PointerResolution =>
-        applicabilityComplete
-          ? { kind: "raw", target: raw }
-          : {
-              kind: "unknown",
-              raw,
-              reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${applicabilityFailures.join("; ")}`,
-            };
       const legacy = resolveLegacy(address, raw);
       if (legacy?.kind === "unsupported" || legacy?.kind === "unknown")
         return legacy;
-      // Reuse one transient view within this lookup even when retained page
-      // storage is full; overlap inspection and value decoding share its facts.
       let queried:
         | { chain: ChainedSegment; page: number; facts: ChainedPage }
         | undefined;
@@ -754,13 +704,13 @@ const chainedFixups = (
           address < segment.address + segment.size,
       );
       const chain = ranges[chainIndex];
-      // Pointers outside fixup segments, such as in __TEXT, are stored plainly.
-      if (chain === undefined) return legacy ?? rawPointer();
+      if (chain === undefined) return legacy ?? applicability.rawPointer(raw);
       const within = Number(address - chain.segment.address);
       const page = Math.floor(within / chain.pageSize);
-      if (page >= chain.pageCount) return legacy ?? rawPointer();
+      if (page >= chain.pageCount)
+        return legacy ?? applicability.rawPointer(raw);
       const start = reader.u16(chain.pageStarts + page * 2);
-      if (start === 0xffff) return legacy ?? rawPointer();
+      if (start === 0xffff) return legacy ?? applicability.rawPointer(raw);
       if (POINTER_FORMATS[chain.format] === undefined)
         return {
           kind: "unsupported",
@@ -771,7 +721,7 @@ const chainedFixups = (
         const at = within % chain.pageSize;
         const locations = facts.locations;
         if (((locations[at >>> 3] ?? 0) & (1 << (at & 7))) !== 0) {
-          if (legacy !== undefined || !applicabilityComplete) {
+          if (legacy !== undefined || !applicability.complete) {
             if (legacy !== undefined)
               return {
                 kind: "unsupported",
@@ -780,7 +730,7 @@ const chainedFixups = (
             return {
               kind: "unknown",
               raw,
-              reason: `Incomplete legacy fixup streams could overlap chained pointer location 0x${address.toString(16)}: ${applicabilityFailures.join("; ")}`,
+              reason: `Incomplete legacy fixup streams could overlap chained pointer location 0x${address.toString(16)}: ${applicability.failures.join("; ")}`,
             };
           }
           const decoded = decodeChainedPointer(
@@ -798,9 +748,8 @@ const chainedFixups = (
           (facts.lastOffset === undefined || at > facts.lastOffset)
         )
           throw malformedInput("macho", facts.failure);
-        return legacy ?? rawPointer();
+        return legacy ?? applicability.rawPointer(raw);
       } catch (cause: unknown) {
-        // A decode failure stays with this record; a host limit is not one.
         if (isHostLimitFailure(cause)) throw cause;
         const reason = errorMessage(cause);
         recordPointerFailure(reason, address, chainIndex);
@@ -810,11 +759,9 @@ const chainedFixups = (
   };
 };
 
-/** Mach-O opcode operands are 64-bit, and padding may extend their encoding. */
 const MACHO_ULEB = { signed: false, bits: 64, padding: true } as const;
 const MACHO_SLEB = { signed: true, bits: 64, padding: true } as const;
 
-/** The offset after the last byte read, including an overflowing byte. */
 const consumedEnd = (read: Leb128Read): number =>
   "failure" in read
     ? read.at + (read.failure === "overflow" ? 1 : 0)
@@ -828,8 +775,6 @@ const uleb = (
   rebaseWork?: { workRemaining: number },
 ): bigint => {
   const start = cursor.at;
-  // A rebase operand reads no further than its remaining work allows, so a
-  // padded operand cannot be rescanned past the budget by a later stream.
   const bound =
     rebaseWork === undefined
       ? end
@@ -837,7 +782,6 @@ const uleb = (
   const read = readLeb128(bytes, start, bound, MACHO_ULEB);
   cursor.at = consumedEnd(read);
   if (rebaseWork !== undefined) {
-    // Each byte read is charged, including those of a failed operand.
     rebaseWork.workRemaining -= cursor.at - start;
     if ("failure" in read && read.failure === "truncated" && read.at < end)
       throw malformedInput(
@@ -852,13 +796,8 @@ const uleb = (
   return read.value;
 };
 
-interface RebaseFacts {
-  /** Two-bit state per source byte; allocated lazily only for emitted rebases. */
+interface RebaseFacts extends FixupDecodeProgress {
   readonly membership: Uint8Array | null;
-  readonly failures: readonly string[];
-  readonly issues: readonly DecodeIssue[];
-  readonly examined: number;
-  readonly decoded: number;
   readonly unreadBytes: number;
   readonly complete: boolean;
 }
@@ -883,7 +822,6 @@ const markRebaseLocation = (
     ((index.bitmap[at] ?? 0) & ~(3 << shift)) | (next << shift);
 };
 
-/** Interpret one bounded LC_DYLD_INFO rebase stream into file-backed membership. */
 function* readRebaseStreamSteps(
   image: FixupImage,
   range: FixupCommands["rebases"][number],
@@ -905,8 +843,6 @@ function* readRebaseStreamSteps(
   let segmentOffset = 0n;
   let type = 0;
   let visits = 0;
-  // dyld keeps the cursor in a uint64_t, so ULEB deltas wrap to encode
-  // backward steps; addRun still bounds every emitted slot to the segment.
   const advance = (delta: bigint): void => {
     segmentOffset = (segmentOffset + delta) & 0xffffffffffffffffn;
   };
@@ -936,8 +872,6 @@ function* readRebaseStreamSteps(
     const fact = type === 1 ? REBASE_POINTER : REBASE_NON_POINTER;
     const budget = BigInt(index.workRemaining);
     const admitted = count < budget ? count : budget;
-    // Every emitted offset fits the Buffer. A stride between two admitted
-    // offsets fits too. Keep the post-run cursor in uint64 arithmetic.
     const fileStride = admitted > 1n ? Number(stride) : 0;
     const visitsToMark = Number(admitted);
     let fileOffset = Number(firstFileOffset);
@@ -952,8 +886,6 @@ function* readRebaseStreamSteps(
         "macho",
         "Legacy rebase opcode and expansion work exceeded the source-derived budget",
       );
-    // dyld advances after the final record too; that cursor may legally be
-    // one past the segment because it is only bounds-checked on the next emit.
     advance(count * stride);
   }
   let opcodes = 0;
@@ -968,7 +900,7 @@ function* readRebaseStreamSteps(
     const byte = bytes[cursor.at++] ?? 0;
     const immediate = byte & 0x0f;
     switch (byte & 0xf0) {
-      case 0x00: // REBASE_OPCODE_DONE; up to 15 trailing bytes are alignment.
+      case 0x00:
         if (end - cursor.at > 15)
           throw malformedInput(
             "macho",
@@ -980,7 +912,6 @@ function* readRebaseStreamSteps(
         type = immediate;
         break;
       case 0x20: {
-        // REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB
         if (segments[immediate] === undefined)
           throw malformedInput("macho", "Rebase segment index is out of range");
         segmentIndex = immediate;
@@ -997,19 +928,16 @@ function* readRebaseStreamSteps(
         yield* addRun(BigInt(immediate), 0n);
         break;
       case 0x60: {
-        // REBASE_OPCODE_DO_REBASE_ULEB_TIMES
         const count = uleb(bytes, cursor, end, "rebase", index);
         yield* addRun(count, 0n);
         break;
       }
       case 0x70: {
-        // REBASE_OPCODE_DO_REBASE_ADD_ADDR_ULEB
         yield* addRun(1n, 0n);
         advance(uleb(bytes, cursor, end, "rebase", index));
         break;
       }
       case 0x80: {
-        // REBASE_OPCODE_DO_REBASE_ULEB_TIMES_SKIPPING_ULEB
         const count = uleb(bytes, cursor, end, "rebase", index);
         const skip = uleb(bytes, cursor, end, "rebase", index);
         yield* addRun(count, skip);
@@ -1026,12 +954,6 @@ function* readRebaseStreamSteps(
 
 const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
-/**
- * Fast path for range checks over `[low, high]`: when every address in the
- * closed interval belongs unambiguously to one segment and stays within safe
- * integer file offsets, return its base file offset at `low`. Otherwise return
- * `null` to fall back to per-slot `legacyRebaseState`.
- */
 const singleLegacySegmentFileBase = (
   segments: readonly Segment[],
   low: bigint,
@@ -1041,8 +963,6 @@ const singleLegacySegmentFileBase = (
   for (let i = 0; i < segments.length; i += 1) {
     const segment = segments[i]!;
     const segEnd = segment.address + segment.size;
-    // Any segment overlapping [low, high + REBASE_POINTER_SIZE) could map a
-    // slot in [low, high].
     if (high < segment.address || low + REBASE_POINTER_SIZE > segEnd) continue;
     if (owner !== undefined) return null;
     owner = segment;
@@ -1059,7 +979,6 @@ const singleLegacySegmentFileBase = (
   return Number(lowMapped);
 };
 
-/** Read loader-owned membership without interpreting a stored pointer word. */
 const legacyRebaseState = (
   segments: readonly Segment[],
   membership: Uint8Array | null,
@@ -1113,8 +1032,6 @@ function* parseLegacyRebasesSteps(
   image: FixupImage,
   streams: FixupCommands["rebases"],
 ): Generator<void, RebaseFacts, void> {
-  // Dyld does not require pointer alignment here, so up to one starting byte
-  // per source byte is possible. Bound opcode scanning plus slot visits by 2N.
   const workBudget = Math.min(Number.MAX_SAFE_INTEGER, image.bytes.length * 2);
   const index: { bitmap: Uint8Array | null; workRemaining: number } = {
     bitmap: null,
@@ -1128,7 +1045,6 @@ function* parseLegacyRebasesSteps(
       yield* readRebaseStreamSteps(image, stream, index);
       decoded++;
     } catch (cause: unknown) {
-      // A decode failure stays with this record; a host limit is not one.
       if (isHostLimitFailure(cause)) throw cause;
       failures.push(`rebase opcodes: ${errorMessage(cause)}`);
       unreadBytes += stream.size;
@@ -1157,7 +1073,6 @@ const sleb = (bytes: Buffer, cursor: { at: number }, end: number): bigint => {
   return read.value;
 };
 
-/** Registers of the `LC_DYLD_INFO` bind state machine. */
 interface BindState {
   type: number;
   ordinal: number | undefined;
@@ -1169,7 +1084,6 @@ interface BindState {
   address: bigint;
 }
 
-/** Apply a bind opcode that sets a register; false when the opcode is not one. */
 const setBindRegister = (
   segments: readonly Segment[],
   bytes: Buffer,
@@ -1223,7 +1137,6 @@ const setBindRegister = (
       return true;
     }
     case 0x80:
-      // ULEB deltas wrap at 64 bits to encode negative steps.
       state.address =
         (state.address + uleb(bytes, cursor, end)) & 0xffffffffffffffffn;
       return true;
@@ -1232,7 +1145,6 @@ const setBindRegister = (
   }
 };
 
-/** Interpret one `LC_DYLD_INFO` bind opcode stream into address -> import. */
 function* readBindStreamSteps(
   image: FixupImage,
   range: FixupCommands["binds"][number],
@@ -1241,13 +1153,11 @@ function* readBindStreamSteps(
   const fileEnd = range.offset + range.size;
   if (fileEnd > image.bytes.length)
     throw malformedInput("macho", "Bind opcodes exceed the target");
-  // A non-owning view keeps both operands and symbol scans inside the command.
   const bytes = image.bytes.subarray(range.offset, fileEnd);
   const end = bytes.length;
   const cursor = { at: 0 };
   const state: BindState = {
     type: range.stream === "lazy" ? 1 : 0,
-    // Weak streams supply dyld's special weak-lookup ordinal implicitly.
     ordinal: range.stream === "weak" ? -3 : undefined,
     ordinalFailure: null,
     segmentIndex: -1,
@@ -1313,7 +1223,6 @@ function* readBindStreamSteps(
       binding =
         decoded.kind === "bind" ? { kind: "bind", value: decoded } : decoded;
     } catch (cause: unknown) {
-      // A decode failure stays with this record; a host limit is not one.
       if (isHostLimitFailure(cause)) throw cause;
       binding = {
         kind: "unsupported",
@@ -1348,8 +1257,6 @@ function* readBindStreamSteps(
         binding,
       });
     }
-    // The dyld bind stream advances addresses modulo 64 bits; ld uses -8 to
-    // bind the current pointer slot again with DO_BIND_ADD_ADDR_ULEB.
     state.address = (state.address + count * stride) & 0xffffffffffffffffn;
   };
   let opcodes = 0;
@@ -1359,7 +1266,6 @@ function* readBindStreamSteps(
     if (setBindRegister(image.segments, bytes, cursor, state, byte)) continue;
     switch (byte & 0xf0) {
       case 0x00:
-        // DONE separates lazy-bind entries; other streams end here.
         if (range.stream !== "lazy") return;
         break;
       case 0x90:
@@ -1391,7 +1297,6 @@ function* readBindStreamSteps(
   }
 }
 
-/** Index immutable bind runs once; it lives with this image's decoded fixups. */
 const indexBindRuns = (
   runs: readonly BindRun[],
   fileBytes: number,
@@ -1414,7 +1319,6 @@ const indexBindRuns = (
   };
 };
 
-/** First producer-owned bind start in an inclusive address interval. */
 const firstBindIn = (
   run: BindRun,
   low: bigint,
@@ -1426,7 +1330,6 @@ const firstBindIn = (
   return index < run.count && address <= high ? address : undefined;
 };
 
-/** Visit runs with a bind start in the inclusive interval, without expanding runs. */
 function* bindRunsIn(
   index: BindRunIndex,
   low: bigint,
@@ -1490,13 +1393,10 @@ function* parseLegacyBindsSteps(
       yield* readBindStreamSteps(image, stream, runs);
       decoded++;
     } catch (cause: unknown) {
-      // A decode failure stays with this record; a host limit is not one.
       if (isHostLimitFailure(cause)) throw cause;
       failures.push(`${stream.stream} bind opcodes: ${errorMessage(cause)}`);
     }
   }
-  // Applicability is complete when every write location is known, even if
-  // an individual binding target could not be decoded.
   const complete = failures.length === 0;
   const issues = failures.map((message) =>
     issue("pointer_fixups", "bind_stream_decode_failed", message),
@@ -1530,7 +1430,6 @@ function* parseLegacyBindsSteps(
   };
 }
 
-/** Query retained legacy facts; never expand bind runs or read scalar padding. */
 const hasUnresolvedLegacyBytes = (
   segments: readonly Segment[],
   rebases: RebaseFacts,
@@ -1568,7 +1467,6 @@ const hasUnresolvedLegacyBytes = (
     } else {
       for (let slot = first; slot < end; slot++) {
         const state = legacyRebaseState(segments, rebases.membership, slot);
-        // Text rebases own four bytes; conflicting kinds may include a pointer.
         if (
           typeof state !== "number" ||
           state === REBASE_CONFLICT ||
@@ -1581,7 +1479,6 @@ const hasUnresolvedLegacyBytes = (
   return false;
 };
 
-/** A write starting elsewhere can cover part of an eight-byte pointer slot. */
 const hasPartialLegacyPointerWrite = (
   segments: readonly Segment[],
   rebases: RebaseFacts,
@@ -1627,7 +1524,6 @@ const hasPartialLegacyPointerWrite = (
   return false;
 };
 
-/** Resolve claims from legacy streams before considering any chained record. */
 const legacyPointerResolver =
   (segments: readonly Segment[], rebases: RebaseFacts, binds: BindFacts) =>
   (
@@ -1674,15 +1570,12 @@ const legacyPointerResolver =
     return legacyBind ?? legacyRebase;
   };
 
-/** Build pointer decoding for one slice from its fixup load commands. */
 export function* parsePointerFixupsSteps(
   bytes: Buffer,
   commands: FixupCommands,
   segments: readonly Segment[],
   baseAddress: bigint,
 ): Generator<void, PointerFixups, void> {
-  // Fixup offsets are relative to the declared segment base. These decoders
-  // currently require the backed bytes to begin at that base.
   if (
     (commands.chained !== null ||
       commands.rebases.length > 0 ||
@@ -1699,16 +1592,7 @@ export function* parsePointerFixupsSteps(
   if (commands.chained !== null) {
     return chainedFixups(image, commands.chained, rebases, binds);
   }
-  const applicabilityFailures = [...rebases.failures, ...binds.failures];
-  const applicabilityComplete = rebases.complete && binds.complete;
-  const rawPointer = (raw: bigint): PointerResolution =>
-    applicabilityComplete
-      ? { kind: "raw", target: raw }
-      : {
-          kind: "unknown",
-          raw,
-          reason: `LC_DYLD_INFO pointer-fixup applicability was not completely decoded: ${applicabilityFailures.join("; ")}`,
-        };
+  const applicability = legacyApplicability(rebases, binds);
   if (commands.binds.length === 0 && commands.rebases.length === 0)
     return {
       kind: "none",
@@ -1721,7 +1605,7 @@ export function* parsePointerFixupsSteps(
       legacyBindStreams: 0,
       unreadRebaseBytes: 0,
       hasUnresolvedLegacyBytes: () => false,
-      decode: (_address, raw) => rawPointer(raw),
+      decode: (_address, raw) => applicability.rawPointer(raw),
     };
   const resolveLegacy = legacyPointerResolver(segments, rebases, binds);
   const failures = [...rebases.failures, ...binds.failures];
@@ -1738,6 +1622,7 @@ export function* parsePointerFixupsSteps(
     unreadRebaseBytes: rebases.unreadBytes,
     hasUnresolvedLegacyBytes: (address, size) =>
       hasUnresolvedLegacyBytes(segments, rebases, binds, address, size),
-    decode: (address, raw) => resolveLegacy(address, raw) ?? rawPointer(raw),
+    decode: (address, raw) =>
+      resolveLegacy(address, raw) ?? applicability.rawPointer(raw),
   };
 }

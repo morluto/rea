@@ -3,6 +3,7 @@ import {
   int32LE as i32,
 } from "../native/BinaryInteger.fixture.js";
 import { createHash } from "node:crypto";
+import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { expect, it } from "vitest";
 import {
   inspectPythonPycInputSchema,
@@ -11,6 +12,8 @@ import {
 } from "../domain/python/pythonPyc.js";
 import {
   marshalCode,
+  marshalInt32 as marshalInt,
+  marshalUnicode,
   marshalSmallTuple as tuple,
   pythonPycFixture,
   pythonPycHeader,
@@ -36,6 +39,8 @@ const defaults = inspectPythonPycInputSchema.parse({
   path: "/artifacts/sample.pyc",
 });
 
+const pycArtifact = (bytes: Buffer) => fixtureArtifact(defaults.path, bytes);
+
 const root = (report: PythonPyc) => {
   const code = report.code_objects[0];
   if (code === undefined) throw new Error("Report lists no code object");
@@ -43,18 +48,8 @@ const root = (report: PythonPyc) => {
 };
 
 const parse = (bytes: Buffer, work?: PythonPycWork) =>
-  parsePythonPyc(
-    bytes,
-    {
-      path: defaults.path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    },
-    defaults,
-    work,
-  );
+  parsePythonPyc(bytes, pycArtifact(bytes), defaults, work);
 
-/** The report and the work the parser counted while building it. */
 const measure = (bytes: Buffer) => {
   const work = emptyPythonPycWork();
   return { report: parse(bytes, work), work };
@@ -340,8 +335,8 @@ const marshalSlice = (
   flagged = false,
 ): Buffer =>
   Buffer.concat([Buffer.from([flagged ? 0xba : 0x3a]), start, stop, step]);
-const marshalInt = (value: number): Buffer =>
-  Buffer.concat([Buffer.from([0x69]), i32(value)]);
+const setOf = (...members: Buffer[]): Buffer =>
+  Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
 const marshalFrozenset = (...members: Buffer[]): Buffer =>
   Buffer.concat([Buffer.from([0x3e]), u32(members.length), ...members]);
 const MARSHAL_NONE = Buffer.from([0x4e]);
@@ -350,14 +345,11 @@ it("decodes CPython 3.14 slice constants with Python slice equality", () => {
   const report = parse(
     withSliceConsts(3627, [
       marshalSlice(marshalInt(1), marshalInt(10), marshalInt(2)),
-      // 1 == True, so the first two slices are one member; the third differs
-      // in its step.
       marshalFrozenset(
         marshalSlice(marshalInt(1), marshalInt(2), MARSHAL_NONE),
         marshalSlice(Buffer.from([0x54]), marshalInt(2), MARSHAL_NONE),
         marshalSlice(marshalInt(1), marshalInt(2), marshalInt(1)),
       ),
-      // A slice never equals the tuple of its fields.
       marshalFrozenset(
         marshalSlice(marshalInt(1), marshalInt(2), MARSHAL_NONE),
         Buffer.concat([
@@ -415,7 +407,6 @@ it("rejects slice tags before magic 3608 and follows CPython on null members", (
   expect(root(parse(withSliceConsts(3627, [sliced]))).consts).toEqual([
     { kind: "slice" },
   ]);
-  // A TYPE_NULL member leaves no slice object; the enclosing tuple reports it.
   expect(() =>
     parse(
       withSliceConsts(3627, [
@@ -423,14 +414,11 @@ it("rejects slice tags before magic 3608 and follows CPython on null members", (
       ]),
     ),
   ).toThrow(/NULL object in marshal data for sequence/);
-  // A dictionary ends at that null key, and the slice's reserved slot stays
-  // invalid for a later reference, as in CPython.
   expect(() =>
     parse(
       withSliceConsts(3627, [Buffer.from([0x7b, 0xba, 0x30]), marshalRef(0)]),
     ),
   ).toThrow(/TYPE_REF index 0 is missing/);
-  // A reference back into a slice still being read is invalid too.
   expect(() =>
     parse(
       withSliceConsts(3627, [
@@ -496,13 +484,10 @@ const marshalLong = (digits: readonly number[], negative = false): Buffer =>
       return bytes;
     }),
   ]);
-const marshalUnicode = (bytes: Buffer): Buffer =>
-  Buffer.concat([Buffer.from([0x75]), u32(bytes.length), bytes]);
 const withConsts = (consts: Buffer[]): Buffer =>
   pythonPycWithCode(3531, "py311", { consts });
 const CO_VARARGS = 0x04;
 
-/** Each level keeps one flagged child and two TYPE_REF copies of it. */
 const sharedChain = (levels: number): Buffer => {
   const level = (index: number): Buffer =>
     index === levels
@@ -532,7 +517,6 @@ it("lists a code object shared through TYPE_REF once and refers to it by index",
   expect(small.coverage.code_objects).toBe(4);
   expect(pythonPycSchema.safeParse(small).success).toBe(true);
   const { report: deep, work } = measure(sharedChain(25));
-  // Each level references its child three times; every step stays one per level.
   expect(work.codeVisits).toBe(26);
   expect(work.constSummaries).toBe(26);
   expect(deep.coverage.code_objects).toBe(26);
@@ -550,15 +534,10 @@ it("bounds names repeated through TYPE_REF by what the report carries", () => {
   ]);
   const bytes = pythonPycWithCode(3531, "py311", { namesObject });
   expect(() =>
-    parsePythonPyc(
-      bytes,
-      {
-        path: defaults.path,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        bytes: bytes.length,
-      },
-      { ...defaults, max_file_bytes: bytes.length },
-    ),
+    parsePythonPyc(bytes, pycArtifact(bytes), {
+      ...defaults,
+      max_file_bytes: bytes.length,
+    }),
   ).toThrow(parserLimit("reported_string_bytes"));
 });
 
@@ -637,12 +616,7 @@ it("reads marshal one-byte string tags as Latin-1 with Unicode identity", () => 
       Buffer.from([0xe9]),
     ]);
     const sameUnicode = marshalUnicode(Buffer.from("é", "utf8"));
-    const set = Buffer.concat([
-      Buffer.from([0x3c]),
-      u32(2),
-      encoded,
-      sameUnicode,
-    ]);
+    const set = setOf(encoded, sameUnicode);
     const report = root(parse(withConsts([encoded, set])));
     expect(report.consts[0]).toMatchObject({
       kind: "str",
@@ -766,11 +740,7 @@ it("rejects constant tables whose copies exceed max_objects", () => {
       ),
     ],
   });
-  const artifact = {
-    path: defaults.path,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-  };
+  const artifact = pycArtifact(bytes);
   const allowed = parsePythonPyc(bytes, artifact, defaults);
   const entries = allowed.code_objects.reduce(
     (sum, code) => sum + code.consts.length,
@@ -837,15 +807,7 @@ const textComplex = (real: string, imag: string): Buffer =>
   ]);
 
 const parseLimited = (bytes: Buffer, max_file_bytes: number) =>
-  parsePythonPyc(
-    bytes,
-    {
-      path: defaults.path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    },
-    { ...defaults, max_file_bytes },
-  );
+  parsePythonPyc(bytes, pycArtifact(bytes), { ...defaults, max_file_bytes });
 
 it("charges every reported code-constant name against the file budget", () => {
   const name = Buffer.alloc(2000, 0x6e);
@@ -896,7 +858,6 @@ it("reuses a shared integer's bit length instead of converting every reference",
     ]),
   });
   const { report, work } = measure(bytes);
-  // One summary carries the bit length for the integer and all its references.
   expect(work.constSummaries).toBe(1);
   expect(root(report).consts[0]).toEqual({
     kind: "int",
@@ -1033,22 +994,21 @@ it("reports the marshal byte length of a string constant", () => {
 });
 
 it("applies Python container rules before reporting lengths", () => {
-  const setOf = (...members: Buffer[]): Buffer =>
-    Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
-  const int = (value: number): Buffer =>
-    Buffer.concat([Buffer.from([0x69]), i32(value)]);
-  expect(root(parse(withConsts([setOf(int(1), int(1))]))).consts[0]).toEqual({
+  expect(
+    root(parse(withConsts([setOf(marshalInt(1), marshalInt(1))]))).consts[0],
+  ).toEqual({
     kind: "set",
     length: 1,
   });
   expect(
-    root(parse(withConsts([setOf(Buffer.from([0x54]), int(1))]))).consts[0],
+    root(parse(withConsts([setOf(Buffer.from([0x54]), marshalInt(1))])))
+      .consts[0],
   ).toEqual({ kind: "set", length: 1 });
   expect(
     root(
       parse(
         withConsts([
-          setOf(int(1), Buffer.concat([Buffer.from([0x67]), f64(1)])),
+          setOf(marshalInt(1), Buffer.concat([Buffer.from([0x67]), f64(1)])),
         ]),
       ),
     ).consts[0],
@@ -1070,23 +1030,18 @@ it("applies Python container rules before reporting lengths", () => {
     root(parse(withConsts([setOf(sameNan, marshalRef(0))]))).consts[0],
   ).toEqual({ kind: "set", length: 1 });
   expect(
-    root(
-      parse(
-        withConsts([
-          Buffer.concat([Buffer.from([0x3e]), u32(2), int(1), int(1)]),
-        ]),
-      ),
-    ).consts[0],
+    root(parse(withConsts([marshalFrozenset(marshalInt(1), marshalInt(1))])))
+      .consts[0],
   ).toEqual({ kind: "frozenset", length: 1 });
   expect(
     root(parse(withConsts([Buffer.from([0x7b, 0x4e, 0x30])]))).consts[0],
   ).toEqual({ kind: "dict", length: 0 });
   const overwritten = Buffer.concat([
     Buffer.from([0x7b]),
-    int(1),
-    int(10),
-    int(1),
-    int(11),
+    marshalInt(1),
+    marshalInt(10),
+    marshalInt(1),
+    marshalInt(11),
     Buffer.from([0x30]),
   ]);
   expect(root(parse(withConsts([overwritten]))).consts[0]).toEqual({
@@ -1095,7 +1050,7 @@ it("applies Python container rules before reporting lengths", () => {
   });
   const complexOne = Buffer.concat([Buffer.from([0x79]), f64(1), f64(0)]);
   expect(
-    root(parse(withConsts([setOf(int(1), complexOne)]))).consts[0],
+    root(parse(withConsts([setOf(marshalInt(1), complexOne)]))).consts[0],
   ).toEqual({ kind: "set", length: 1 });
   expect(() =>
     parse(
@@ -1127,7 +1082,6 @@ it("rejects a shared tuple key before its expansion doubles without bound", () =
   ]);
   const work = emptyPythonPycWork();
   expect(() => parse(bytes, work)).toThrow(parserLimit("max_string_bytes"));
-  // Refused while the walk and its keys are still linear in the depth.
   expect(work.keySteps).toBeLessThanOrEqual(depth * 4);
   expect(work.keyBytes).toBeLessThanOrEqual(depth * 8);
   let shallow = Buffer.concat([Buffer.from([0xe9]), i32(1)]);
@@ -1159,7 +1113,6 @@ it("lists a shared container's code objects once per owner and charges each copy
     consts: [container, ...Array.from({ length: 7 }, () => marshalRef(0))],
   });
   const { report: shared, work } = measure(repeated);
-  // Eight owners share one walk of the container and its children.
   expect(work.listedChildren).toBe(copies);
   expect(work.nestedSteps).toBe(copies + 1);
   expect(shared.code_objects.map((code) => code.name)).toEqual([
@@ -1211,11 +1164,7 @@ it("lists a shared container's code objects once per owner and charges each copy
   );
   expect(relationships).toBe(owners + owners);
   expect(constants).toBeGreaterThan(report.coverage.objects);
-  const artifact = {
-    path: defaults.path,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-  };
+  const artifact = pycArtifact(bytes);
   expect(() =>
     parsePythonPyc(bytes, artifact, { ...defaults, max_objects: constants }),
   ).toThrow(parserLimit("reported_rows"));
@@ -1228,8 +1177,6 @@ it("lists a shared container's code objects once per owner and charges each copy
 });
 
 it("accepts code objects as set members and dictionary keys", () => {
-  const setOf = (...members: Buffer[]): Buffer =>
-    Buffer.concat([Buffer.from([0x3c]), u32(members.length), ...members]);
   const same = (filename: string): Buffer =>
     marshalCode("py311", { name: "f", filename, firstlineno: 3 });
   expect(
@@ -1293,8 +1240,6 @@ it("rejects code keys and members whose consts are unhashable", () => {
     ParseFailureError,
   );
 
-  // A set inside a tuple that reaches the unfinished tuple, directly, inside
-  // a code object's consts, or as those consts, before the list is read.
   for (const member of [
     marshalRef(0),
     marshalCode("py311", {
@@ -1384,7 +1329,6 @@ it("walks a wide dictionary once per child instead of copying it each step", () 
   pieces.push(Buffer.from([0x30]));
   const bytes = withConsts([Buffer.concat(pieces)]);
   const { report, work } = measure(bytes);
-  // The dictionary's key and value slots are listed once, not once per step.
   expect(work.listedChildren).toBe(2 * keys);
   expect(work.nestedSteps).toBe(2 * keys + 1);
   expect(root(report).consts[0]).toEqual({ kind: "dict", length: keys });
@@ -1396,15 +1340,7 @@ it("walks a wide dictionary once per child instead of copying it each step", () 
 });
 
 const parseWith = (bytes: Buffer, limits: Partial<typeof defaults> = {}) =>
-  parsePythonPyc(
-    bytes,
-    {
-      path: defaults.path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    },
-    { ...defaults, ...limits },
-  );
+  parsePythonPyc(bytes, pycArtifact(bytes), { ...defaults, ...limits });
 
 it("preflights expanded shared code-name keys before building their hex table", () => {
   const width = 1000;
@@ -1460,8 +1396,6 @@ it("keeps one descendant list when many wrappers share a container", () => {
   const before = process.memoryUsage().heapUsed;
   const report = parseWith(bytes, { max_objects: 65_536 });
   const retained = process.memoryUsage().heapUsed - before;
-  // 1,800 children and 14,000 wrappers: 49,612 reads. A copied list per wrapper
-  // previously retained ~181 MiB; retention, not host speed, shows the sharing.
   expect(retained).toBeLessThan(64 * 1024 * 1024);
   expect(report.coverage.objects).toBe(49_612);
   expect(report.code_objects).toHaveLength(children + 1);
@@ -1470,8 +1404,6 @@ it("keeps one descendant list when many wrappers share a container", () => {
 });
 
 it("keeps code objects whose consts differ only by tuple shape", () => {
-  const int = (value: number): Buffer =>
-    Buffer.concat([Buffer.from([0x69]), i32(value)]);
   const code = (consts: Buffer): Buffer =>
     marshalCode("py311", {
       name: "f",
@@ -1480,12 +1412,10 @@ it("keeps code objects whose consts differ only by tuple shape", () => {
       firstlineno: 1,
       constsObject: consts,
     });
-  const frozen = Buffer.concat([
-    Buffer.from([0x3e]),
-    u32(2),
-    code(tuple([tuple([int(1), int(2)])])),
-    code(tuple([tuple([int(1)]), int(2)])),
-  ]);
+  const frozen = marshalFrozenset(
+    code(tuple([tuple([marshalInt(1), marshalInt(2)])])),
+    code(tuple([tuple([marshalInt(1)]), marshalInt(2)])),
+  );
   const report = parse(withConsts([frozen]));
   expect(root(report).consts[0]).toEqual({ kind: "frozenset", length: 2 });
   expect(report.code_objects.map((code) => code.name)).toEqual([
@@ -1544,8 +1474,6 @@ it("reports code inside a container that the code also references", () => {
 });
 
 it("keeps distinct strings that JavaScript merges through surrogates", () => {
-  const unicode = (bytes: Buffer): Buffer =>
-    Buffer.concat([Buffer.from([0x75]), u32(bytes.length), bytes]);
   const first = Buffer.from([
     0xf0, 0x90, 0x80, 0x80, 0xed, 0xa0, 0x80, 0xed, 0xb0, 0x80,
   ]);
@@ -1554,9 +1482,9 @@ it("keeps distinct strings that JavaScript merges through surrogates", () => {
   ]);
   const dict = Buffer.concat([
     Buffer.from([0x7b]),
-    unicode(first),
+    marshalUnicode(first),
     marshalCode("py311", { name: "a", qualname: "a" }),
-    unicode(second),
+    marshalUnicode(second),
     marshalCode("py311", { name: "b", qualname: "b" }),
     Buffer.from([0x30]),
   ]);
@@ -1662,8 +1590,6 @@ it("rejects negative CPython code counts and keeps them out of the schema", () =
 });
 
 it("keeps code objects whose name tables differ only by boundaries", () => {
-  const frozen = (...members: Buffer[]): Buffer =>
-    Buffer.concat([Buffer.from([0x3e]), u32(members.length), ...members]);
   const code = (
     layout: "py311" | "py38",
     fields: Parameters<typeof marshalCode>[1],
@@ -1677,7 +1603,7 @@ it("keeps code objects whose name tables differ only by boundaries", () => {
     });
   const split = parse(
     withConsts([
-      frozen(
+      marshalFrozenset(
         code("py311", { names: [] }),
         code("py311", { names: [""] }),
         code("py311", { names: ["a\0b"] }),
@@ -1695,7 +1621,7 @@ it("keeps code objects whose name tables differ only by boundaries", () => {
   const tables = parse(
     pythonPycWithCode(3439, "py38", {
       consts: [
-        frozen(
+        marshalFrozenset(
           code("py38", { varnames: ["a"], cellvars: ["b"] }),
           code("py38", { varnames: ["a", "b"] }),
           code("py38", { varnames: ["a"], freevars: ["b"] }),
@@ -1710,8 +1636,6 @@ it("keeps code objects whose name tables differ only by boundaries", () => {
 
 it("hashes a long TYPE_REF tuple chain without recursing", () => {
   const links = 6000;
-  // Outer pair is (tuple chain, ref to the set) so the set length is visible.
-  // Small tuples are flagged in order; each one references the previous slot.
   const pieces: Buffer[] = [
     Buffer.from([0x29, 2, 0x28 | 0x80]),
     u32(links + 1),
@@ -1731,7 +1655,6 @@ it("hashes a long TYPE_REF tuple chain without recursing", () => {
   });
   expect(bytes.length).toBeLessThan(64_000);
   const { report, work } = measure(bytes);
-  // Two key steps per link: each tuple and its reference to the previous one.
   expect(work.keySteps).toBe(2 * links + 1);
   expect(root(report).consts[0]).toEqual({ kind: "tuple", length: links + 1 });
   expect(root(report).consts[1]).toEqual({ kind: "set", length: 1 });

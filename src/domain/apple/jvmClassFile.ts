@@ -1,20 +1,16 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
 
-/** Maximum complete class-file buffer retained for FAT/JVM disambiguation. */
 export const MAX_JVM_CLASS_IDENTITY_BYTES = 16 * 1024 * 1024;
 
 export const JVM_CLASS_IDENTITY_LIMIT_REASON =
   "FAT/JVM identity is unresolved because the class identity scan exceeds the 16 MiB limit";
 
-/** Class-file identity used to disambiguate JVM CAFEBABE from Mach-O FAT. */
 class ClassFileCursor {
   private offset = 0;
   private readonly reader: BinaryReader;
 
   constructor(bytes: Uint8Array) {
-    const view = Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const view = bufferView(bytes);
     this.reader = new BinaryReader(view, false, "JVM class");
   }
 
@@ -57,13 +53,10 @@ const readMajorVersion = (cursor: ClassFileCursor): number | null => {
   if (cursor.u4() !== 0xcafebabe) return null;
   const minor = cursor.u2();
   const major = cursor.u2();
-  // JVMS §4.1 permits arbitrary minors through major 55. Later releases
-  // use 0 for ordinary class files and 65535 for preview features.
   if (minor === null || major === null || major < 45) return null;
   return major < 56 || minor === 0 || minor === 65535 ? major : null;
 };
 
-/** Establish whether the fixed prefix warrants a complete JVM identity scan. */
 export const hasJvmClassHeader = (bytes: Uint8Array): boolean =>
   readMajorVersion(new ClassFileCursor(bytes)) !== null;
 
@@ -77,9 +70,6 @@ const readConstantPool = (
   cursor: ClassFileCursor,
   count: number,
 ): ConstantPool | null => {
-  // JVMS §4.4: the smallest entries take three bytes. A long or double
-  // consumes two pool slots in nine bytes, so that lower bound still holds.
-  // §4.1 also requires seven u2 fields after the pool, even with no members.
   if ((count - 1) * 3 + 14 > cursor.remaining) return null;
   const pool: ConstantPool = {
     tags: Array.from({ length: count }, () => null),
@@ -227,7 +217,6 @@ const readMembers = (cursor: ClassFileCursor, pool: ConstantPool): boolean => {
   return true;
 };
 
-/** Validate class-file framing and constant-pool references before FAT parsing. */
 export const isJvmClassFile = (bytes: Uint8Array): boolean => {
   const cursor = new ClassFileCursor(bytes);
   const major = readMajorVersion(cursor);
@@ -247,9 +236,6 @@ export const isJvmClassFile = (bytes: Uint8Array): boolean => {
     return false;
   const interfaces = cursor.u2();
   if (interfaces === null) return false;
-  // JVMS 4.1: every interface index must name CONSTANT_Class_info, just
-  // like this_class and nonzero super_class. Framing alone is insufficient
-  // to establish JVM identity when the same magic also identifies FAT.
   for (let index = 0; index < interfaces; index += 1) {
     const reference = cursor.u2();
     if (!poolHasTag(pool, reference, 7)) return false;

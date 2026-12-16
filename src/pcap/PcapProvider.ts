@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import type { BigIntStats } from "node:fs";
 import { stat } from "node:fs/promises";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
@@ -141,10 +142,8 @@ const pcapPartialEvidence = (
     locations: [{ kind: "artifact-path", path }],
   });
 
-/** Completed Pcap output whose only failure is its retained command cleanup. */
 class PcapCommandCleanupError extends ProviderCleanupError {}
 
-/** Report a probe whose owned command still needs cleanup after it returned. */
 const probeCleanupFailure = (
   operation: PcapOperation,
   cleanup: PcapCommandCleanup,
@@ -212,10 +211,6 @@ const assertValidPcapCommandText = (
   );
 };
 
-/**
- * What the failed DNS wire pass reported. An unrecognised command outcome
- * names its stage in `detail`, or else the examined outcome's reason.
- */
 const dnsFailureReason = (cause: AnalysisError): string => {
   if (!(cause instanceof UnclassifiedProviderFailure)) return cause.message;
   const detail = cause.diagnostics?.detail;
@@ -226,14 +221,9 @@ export interface PcapProviderOptions {
   readonly environment?: Readonly<Record<string, string | undefined>>;
   readonly launcher?: PcapCommandLauncher;
   readonly artifactReader?: typeof readStableArtifact;
-  /** The host the packet tools run on; defaults to the running host. */
   readonly platform?: NodeJS.Platform;
 }
 
-/**
- * One command whose process-family release is unconfirmed. Errors that report
- * it read the release when asked; it is never pushed to them.
- */
 class RetainedPcapCommand implements AnalysisCleanupReleaseClaim {
   #failure: AnalysisError | undefined;
   #released = false;
@@ -249,7 +239,6 @@ class RetainedPcapCommand implements AnalysisCleanupReleaseClaim {
     return this.#released;
   }
 
-  /** The latest error reporting this command's retained cleanup. */
   get failure(): AnalysisError | undefined {
     return this.#failure;
   }
@@ -264,14 +253,11 @@ class RetainedPcapCommand implements AnalysisCleanupReleaseClaim {
   }
 }
 
-/** Errors reporting one snapshot, complete once the snapshot closes. */
 class RetainedSnapshotFailure implements AnalysisCleanupReleaseClaim {
   #released = false;
 
   constructor(
-    /** Exact error returned to the caller for the originating analysis. */
     readonly returned: AnalysisError,
-    /** Snapshot-owned failure completed only by a successful snapshot close. */
     readonly snapshot: AnalysisError,
   ) {
     returned.bindCleanupReleaseClaim(this);
@@ -287,11 +273,6 @@ class RetainedSnapshotFailure implements AnalysisCleanupReleaseClaim {
   }
 }
 
-/** Inspect saved captures through bounded, owned tool processes and one stable input copy. */
-/**
- * Whether raising the DNS pass's limit can run it: not when the limit is
- * already at its maximum or the measured requirement is above it.
- */
 const dnsLimitRecovery = (limit: AnalysisParameterLimit): string =>
   limit.effective_value >= limit.maximum ||
   (limit.required_value !== undefined && limit.required_value > limit.maximum)
@@ -342,7 +323,6 @@ export class PcapProvider {
     );
   }
 
-  /** Selected-tool reads are configuration admission, independently of capture bytes. */
   private async readToolIdentity(
     operation: PcapOperation,
     path: string,
@@ -351,7 +331,6 @@ export class PcapProvider {
     try {
       return await this.#resources.read(path, 64 * 1024 * 1024, signal);
     } catch (cause) {
-      // The caller reports a cancelled read as the request's cancellation.
       if (
         cause instanceof ArtifactReaderFailure &&
         cause.reason === "cancelled"
@@ -458,16 +437,13 @@ export class PcapProvider {
       });
       commandReturned = true;
       if (selected !== undefined) {
-        await assertArtifactCommandPath(selected, operation, {
+        const options = {
           get capturedOutput() {
             return output.capturedOutput;
           },
-        });
-        await this.verifyWiresharkExecutable(operation, selected, {
-          get capturedOutput() {
-            return output.capturedOutput;
-          },
-        });
+        };
+        await assertArtifactCommandPath(selected, operation, options);
+        await this.verifyWiresharkExecutable(operation, selected, options);
       }
       assertValidPcapCommandText(operation, stage, output);
     } catch (cause) {
@@ -479,8 +455,6 @@ export class PcapProvider {
       ) {
         throw retainedCommand.retainFailure(cause);
       }
-      // Post-run validation can fail before the caller receives the command
-      // output. Carry its retained cleanup for both probes and capture reads.
       if (commandReturned && cleanup !== undefined) {
         const pending =
           inputPath === undefined
@@ -492,8 +466,6 @@ export class PcapProvider {
                 cleanup.capturedOutput,
               );
         retainedCommand?.retainFailure(pending);
-        // The classified failure may own its own cleanup, such as an
-        // executable re-read whose file close failed; keep both live.
         const primary = classifyProviderFailure(
           cause,
           this.#failureDialect(operation),
@@ -562,11 +534,7 @@ export class PcapProvider {
             signal,
           );
         } catch (cause) {
-          if (
-            cause instanceof Error &&
-            "code" in cause &&
-            (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-          )
+          if (isMissingPathError(cause))
             throw new PcapConfigurationFailure(
               `${name}_missing`,
               `The selected ${name} executable ${selected.command} could not be found at its configured path.`,
@@ -704,7 +672,6 @@ export class PcapProvider {
         code: "unsupported_host",
         reason: hostRefusal.reason,
         remediation: PCAP_CAPTURE_HOST_REMEDIATION,
-        // No tool is resolved on a host that no setting can support.
         diagnostics: {},
       };
     try {
@@ -731,8 +698,6 @@ export class PcapProvider {
             ? "executable_missing"
             : "version_unresolved",
         reason: errorMessage(cause),
-        // Keep the failing owner's repair, such as the limiter's; only an
-        // unattributed tool failure falls back to the Wireshark guidance.
         remediation:
           (cause instanceof AnalysisCapabilityUnavailableError
             ? cause.remediationAction
@@ -770,7 +735,6 @@ export class PcapProvider {
     }
   }
 
-  /** Refuse new work while a prior command or snapshot still has a cleanup owner. */
   private pendingCleanupFailure(
     operation: string,
   ): ProviderCleanupError | undefined {
@@ -901,7 +865,6 @@ export class PcapProvider {
     }, options?.signal);
   }
 
-  /** The pcap dialect for the shared provider failure classifier. */
   #failureDialect(operation: PcapOperation): ProviderFailureDialect {
     return {
       providerId: PCAP_PROVIDER_IDENTITY.id,
@@ -1137,7 +1100,6 @@ export class PcapProvider {
       readonly version: string | null;
     },
     client: unknown,
-    /** The selected `producer_limits.output_bytes` for each tshark JSON pass. */
     outputBytes: number,
   ) {
     const tsharkLimits = {
@@ -1252,7 +1214,6 @@ export class PcapProvider {
     let fields = prepared.fallback;
     let dnsDissected: typeof dissected | undefined;
     let dnsLimitation: string | undefined;
-    // The producer limit that stopped the DNS pass alone, kept as a fact.
     let dnsIdentityLimit: AnalysisParameterLimit | undefined;
     if (!prepared.hasDnsProtocol) {
       // Base pass observed no DNS/mDNS/LLMNR frames or fields; skip the second tshark pass.
@@ -1293,14 +1254,12 @@ export class PcapProvider {
       } catch (cause) {
         if (cause instanceof AnalysisError && cause.cleanupIncomplete)
           throw cause;
-        if (
-          !(
-            cause instanceof AnalysisResourceConstraintError ||
-            cause instanceof AnalysisProtocolError ||
-            cause instanceof AnalysisOutputError ||
-            cause instanceof UnclassifiedProviderFailure
-          )
-        )
+        if (!(
+          cause instanceof AnalysisResourceConstraintError ||
+          cause instanceof AnalysisProtocolError ||
+          cause instanceof AnalysisOutputError ||
+          cause instanceof UnclassifiedProviderFailure
+        ))
           throw cause;
         if (
           cause instanceof AnalysisResourceConstraintError &&

@@ -30,10 +30,6 @@ import {
 export const MQL_PROGRAM_FORMAT = "mql-program";
 export const MQL_PROGRAM_HEADER_BYTES = 0x2e8;
 export const MQL_PROGRAM_RESOURCE_RECORD_BYTES = 0x9c;
-/**
- * Resource records admitted from one program. Real programs embed tens; the
- * cap bounds retained inventory rows before the table is read.
- */
 export const MQL_PROGRAM_MAX_RESOURCES = 65_536;
 export const MQL_PROGRAM_RESOURCES_LIMIT = "mql_program_resources";
 
@@ -44,7 +40,6 @@ const MAGICS: Readonly<Record<Container, readonly number[]>> = {
   ex4: [0x45, 0x58, 0x2d],
   ex5: [0x45, 0x58, 0x35],
 };
-/** Type codes observed in each container; code 3 has only been seen in EX4. */
 const PROGRAM_TYPES: Readonly<
   Record<Container, Readonly<Record<number, ProgramType>>>
 > = {
@@ -59,10 +54,6 @@ const PROPERTY_SLOTS = {
 const RECORD_NAME_OFFSET = 0x1c;
 const RECORD_NAME_BYTES =
   MQL_PROGRAM_RESOURCE_RECORD_BYTES - RECORD_NAME_OFFSET;
-/**
- * Header fields outside the established ones and the opaque blocks. Only
- * nonzero values are reported.
- */
 const UNKNOWN_FIELDS: readonly (readonly [offset: number, width: 2 | 4])[] = [
   [0x04, 2],
   [0x08, 4],
@@ -75,7 +66,6 @@ const UNKNOWN_FIELDS: readonly (readonly [offset: number, width: 2 | 4])[] = [
   ),
 ];
 
-/** The container whose magic the leading bytes carry, if any. */
 export const mqlProgramContainer = (
   prefix: Uint8Array,
 ): Container | undefined =>
@@ -83,7 +73,6 @@ export const mqlProgramContainer = (
     MAGICS[container].every((byte, index) => prefix[index] === byte),
   );
 
-/** Whether the leading bytes carry the `EX-` or `EX5` magic. */
 export const hasMqlProgramMagic = (prefix: Uint8Array): boolean =>
   mqlProgramContainer(prefix) !== undefined;
 
@@ -98,37 +87,23 @@ export interface MqlProgramHeader {
   readonly unknownFields: MqlProgramMetadata["unknown_header_fields"];
 }
 
-/** Little-endian, range-checked reads over caller-sized bytes. */
 const reader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    MQL_PROGRAM_FORMAT,
-  );
+  BinaryReader.fromView(bytes, true, MQL_PROGRAM_FORMAT);
 
-/** Refuses lone surrogates instead of substituting U+FFFD. */
-// Slot text is declared content, so a leading U+FEFF is kept, not stripped.
 const STRICT_UTF16LE = new TextDecoder("utf-16le", {
   fatal: true,
   ignoreBOM: true,
 });
 
-/** UTF-16LE text up to the first NUL unit; null when not well-formed. */
-const utf16Text = (
-  bytes: Uint8Array,
-): { readonly text: string | null; readonly empty: boolean } => {
+const utf16Text = (bytes: Uint8Array): string | null => {
   const data = reader(bytes);
   let units = 0;
   while (units * 2 + 1 < bytes.length && data.u16(units * 2) !== 0) units += 1;
-  if (units === 0) return { text: "", empty: true };
+  if (units === 0) return "";
   try {
-    return {
-      text: STRICT_UTF16LE.decode(bytes.subarray(0, units * 2)),
-      empty: false,
-    };
+    return STRICT_UTF16LE.decode(bytes.subarray(0, units * 2));
   } catch {
-    // A lone surrogate: the stored value is not text, so none is reported.
-    return { text: null, empty: false };
+    return null;
   }
 };
 
@@ -136,8 +111,8 @@ const propertySlot = (
   header: Uint8Array,
   { offset, bytes }: { readonly offset: number; readonly bytes: number },
 ): MqlProgramMetadata["properties"]["copyright"] => {
-  const { text, empty } = utf16Text(header.subarray(offset, offset + bytes));
-  if (empty) return { offset, state: "empty", text: null };
+  const text = utf16Text(header.subarray(offset, offset + bytes));
+  if (text === "") return { offset, state: "empty", text: null };
   return text === null
     ? { offset, state: "malformed", text: null }
     : { offset, state: "declared", text };
@@ -263,11 +238,6 @@ export interface MqlProgramLayout {
 const resourcePath = (index: number): string =>
   `resources/${String(index).padStart(4, "0")}.stored`;
 
-/**
- * Describe the body and resource payloads as stored ranges. `table` holds the
- * bytes {@link mqlProgramResourceTableRange} named, or is undefined without
- * one.
- */
 export const parseMqlProgramLayout = (
   header: MqlProgramHeader,
   table: Uint8Array | undefined,
@@ -313,7 +283,7 @@ export const parseMqlProgramLayout = (
       const payloadOffset = data.u32(record);
       const unpackedSize = data.u32(record + 0x04);
       const storedSize = data.u32(record + 0x08);
-      const { text: name } = utf16Text(
+      const name = utf16Text(
         table.subarray(
           record + RECORD_NAME_OFFSET,
           record + RECORD_NAME_OFFSET + RECORD_NAME_BYTES,

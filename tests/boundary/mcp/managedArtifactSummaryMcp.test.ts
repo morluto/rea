@@ -7,19 +7,15 @@ import { writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished } from "vitest";
-import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
-import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { ManagedStaticProvider } from "../../../src/dotnet/ManagedStaticProvider.js";
 import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import {
-  managedArtifactSummaryViewResultSchema,
-  analysisViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { managedArtifactSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
 import { managedArtifactInspectionSchema } from "../../../src/domain/managed/managedArtifact.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { createManagedStaticTestSession } from "../../fixtures/managedStaticSession.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -28,9 +24,7 @@ import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mj
 import { createTestMcp } from "../../support/mcp/mcpFixture.js";
 
 const createHarness = async () => {
-  const session = composeBinarySession(new AnalysisProviderRegistry([]), [
-    new ManagedStaticProvider(),
-  ]);
+  const session = createManagedStaticTestSession();
   return createApplicationMcpHarness({ session });
 };
 

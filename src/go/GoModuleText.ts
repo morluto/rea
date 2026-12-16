@@ -1,7 +1,6 @@
-import { strictUtf8Decoder } from "../domain/strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { GoModule, GoModuleMetadata } from "../domain/go/goBinary.js";
 
-const utf8 = strictUtf8Decoder("preserve");
 const escapes = new Map([
   ["a", 7],
   ["b", 8],
@@ -14,7 +13,6 @@ const escapes = new Map([
   ['"', 34],
 ]);
 
-/** Index of the closing quote or line end of the double-quoted field at the start of `input`. */
 const quotedFieldEnd = (input: string): number => {
   for (let index = 1; index < input.length; index += 1) {
     const character = input[index];
@@ -32,21 +30,13 @@ const quoted = (input: string): { value: string; end: number } | null => {
       : { value: input.slice(1, end).replace(/\r/g, ""), end: end + 1 };
   }
   if (!input.startsWith('"')) return null;
-  // Each source UTF-16 unit decodes to at most three bytes, so the field's own
-  // extent bounds the output; the rest of the line does not.
   const output = Buffer.alloc(quotedFieldEnd(input) * 3);
   let length = 0;
   for (let index = 1; index < input.length;) {
     const character = input[index];
     if (character === '"') {
-      try {
-        return {
-          value: utf8.decode(output.subarray(0, length)),
-          end: index + 1,
-        };
-      } catch {
-        return null;
-      }
+      const value = decodeUtf8PreservingBomOrNull(output.subarray(0, length));
+      return value === null ? null : { value, end: index + 1 };
     }
     if (character === "\n") return null;
     if (character !== "\\") {
@@ -143,13 +133,8 @@ function* moduleSourceLines(source: Buffer): Generator<ModuleSourceLine> {
   while (start < source.length) {
     const newline = source.indexOf(10, start);
     const end = newline < 0 ? source.length : newline;
-    let line: string | Buffer;
     const bytes = source.subarray(start, end);
-    try {
-      line = utf8.decode(bytes);
-    } catch {
-      line = bytes;
-    }
+    const line = decodeUtf8PreservingBomOrNull(bytes) ?? bytes;
     yield { line, terminated: newline >= 0 };
     if (newline < 0) return;
     start = newline + 1;
@@ -160,7 +145,6 @@ const modulePrefixes = ["mod\t", "dep\t", "=>\t"].map((prefix) =>
   Buffer.from(prefix),
 );
 
-/** Decode an unframed Go module body while retaining non-UTF-8 line bytes exactly. */
 export const parseGoModuleBytes = (source: Buffer): GoModuleMetadata => {
   let path: string | null = null;
   let main: GoModule | null = null;

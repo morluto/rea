@@ -55,7 +55,6 @@ cliTest.for(
     const { graph } = result;
     const windows = graph.nodes.filter(({ kind }) => kind === "browser-window");
     expect(windows).toHaveLength(expectedRoles);
-    // Preload roles share the BrowserWindow identity owner.
     expect(
       graph.nodes.filter(
         ({ kind, observations }) =>

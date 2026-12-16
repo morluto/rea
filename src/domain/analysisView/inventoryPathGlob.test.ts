@@ -18,6 +18,11 @@ describe("inventory path globs", () => {
     ["classes?.dex", "classes2.dex", true],
     ["classes?.dex", "classes.dex", false],
     ["**/x.so", "x.so", true],
+    ["**/x.so", "lib/x.so/other", false],
+    ["**/a?.txt", "a😀.txt", true],
+    ["**/a?.txt", "dir/nested/a😀.txt", true],
+    ["**/a?.txt", "dir/a😀.txt/other.txt", false],
+    ["**/**", "a", true],
     ["a/**/x.so", "a/x.so", true],
     ["a/**/x.so", "a/b/c/x.so", true],
     ["a/**", "a", false],
@@ -26,13 +31,16 @@ describe("inventory path globs", () => {
     ["**", "a", true],
     ["a/**/**/x.so", "a/x.so", true],
     ["*/**", "a", false],
+    ["a/**/b/c", "a/b/x/b/c", true],
+    ["a/**/b/**/c", "a/b/x/b/c", true],
+    ["a/**/b/**", "a/b", false],
+    ["a/**/b/**", "a/b/x", true],
     ["lib/*", "lib/x/y", false],
     ["é?.txt", "é\u{1F600}.txt", true],
   ])("%s against %s is %s", (glob, path, expected) => {
     expect(matches(glob, path)).toBe(expected);
   });
 
-  // Repeated wildcards once backtracked polynomially in the name length.
   it("rejects repeated wildcard non-matches without backtracking", () => {
     const started = performance.now();
     expect(matches("*a*a*a*a*a*a*a*a*b", "a".repeat(20_000))).toBe(false);

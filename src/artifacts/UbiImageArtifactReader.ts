@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import type { FileHandle } from "node:fs/promises";
@@ -13,7 +14,7 @@ import {
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   copyArtifactEntry,
-  malformedArtifact,
+  malformedArtifactFor,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -46,14 +47,16 @@ type UbiEntry = ArtifactEntry & {
   readonly formatMetadata: UbiVolumeMetadata;
 };
 
-/** Inventory UBI volumes and reassemble them from their logical eraseblocks. */
 export class UbiImageArtifactReader implements ArtifactReader {
   readonly format = "ubi-image" as const;
   readonly #scope = new ArtifactResourceScope();
   readonly #entries = new Map<string, UbiEntry>();
   readonly #lifecycle = new ArtifactStreamLifecycle(LABEL);
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #image: UbiImage | undefined;
 
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
@@ -80,17 +83,16 @@ export class UbiImageArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
     options?.onCoverage?.({
       status:
-        this.#image?.volumeTable.copiesAgree === false ? "unknown" : "complete",
+        this.#image?.volumeTable.copiesAgree === false ||
+        (this.#image?.corruptPebCount ?? 0) > 0
+          ? "unknown"
+          : "complete",
       limitations: [...(this.#image?.limitations ?? [])],
     });
     let index = 0;
@@ -222,7 +224,7 @@ function volumeStream(
         try {
           while (true) {
             const result = await chunks.next();
-            if (signal.aborted || result.done) break;
+            if (isAborted(signal) || result.done) break;
             yield result.value;
           }
         } catch (cause) {
@@ -244,7 +246,6 @@ function volumeStream(
       return;
     }
     const { stream, closed } = active;
-    // The inner stream settles its descriptor read even while delivery is paused.
     abortFailure = closed.then(() => {
       const physical = stream.errored;
       return physical === null || physical === cancelled()
@@ -257,15 +258,11 @@ function volumeStream(
   };
   signal.addEventListener("abort", onAbort, { once: true });
   source.once("close", () => signal.removeEventListener("abort", onAbort));
-  if (signal.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   return source;
 }
 
-const formatFailure = (
-  detail: string,
-  options?: ErrorOptions,
-): ArtifactReaderFailure =>
-  malformedArtifact(FORMAT, `${LABEL} is malformed: ${detail}`, options);
+const formatFailure = malformedArtifactFor(FORMAT, LABEL);
 
 const parseFailure = (failure: UbiImageParseError): ArtifactReaderFailure => {
   switch (failure.kind) {
@@ -314,7 +311,6 @@ const volumeFacts = (volume: UbiVolume) => ({
   extractable: volume.extractRefusal === null,
 });
 
-/** The returned entry, without the reader's private LEB mapping. */
 const publicEntry = ({ volume: _volume, ...entry }: UbiEntry): ArtifactEntry =>
   entry;
 

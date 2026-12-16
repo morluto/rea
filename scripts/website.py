@@ -15,13 +15,12 @@ import subprocess
 import sys
 import tempfile
 from textwrap import indent
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from zipfile import ZIP_DEFLATED, ZipInfo
 
 
 SITE_ORIGIN = "https://rea.tools"
 NOTES_FIXTURES = {"examples/notes-electron/index.html", "examples/notes-web/index.html"}
-# Inspection fixtures stay minimal; a fixture declares only the regions it shares.
 FIXTURE_REGIONS = {"examples/notes-web/index.html": ("theme",)}
 NAVIGATION = (
     ("Get started", "get-started/"),
@@ -32,7 +31,6 @@ NAVIGATION = (
 )
 
 
-# Sources are shared with the figures on the corresponding reading pages.
 DEFAULT_IMAGE_ALT = "Blue REA lettering beside disassembly, hex data and an agent workflow."
 SOCIAL_FIGURES = {
     "showcase/": "docs/assets/rea-showcases.svg",
@@ -104,6 +102,14 @@ def ranked_contributors(data):
     return sorted(data["contributors"], key=lambda person: (-person["commits"], person["login"].casefold()))
 
 
+def sized_avatar(address, size):
+    """Ask GitHub for an avatar at display size instead of its full upload."""
+    url = urlsplit(address)
+    query = dict(parse_qsl(url.query))
+    query["s"] = str(size)
+    return urlunsplit(url._replace(query=urlencode(query)))
+
+
 def contributor_block(root):
     """Render equal-sized profile links from the checked GitHub snapshot."""
     path = root / "website/public/contributors/people.json"
@@ -112,7 +118,7 @@ def contributor_block(root):
     for person in ranked_contributors(data):
         login = escape(person["login"], quote=True)
         profile = escape(person["html_url"], quote=True)
-        avatar = escape(person["avatar_url"], quote=True)
+        avatar = escape(sized_avatar(person["avatar_url"], 112), quote=True)
         cards.append(
             f'  <li data-contributor="{login}"><a class="contributor-card" href="{profile}">\n'
             f'    <img src="{avatar}" alt="" width="56" height="56" loading="lazy" decoding="async" referrerpolicy="no-referrer" />\n'
@@ -255,7 +261,6 @@ def indexable_pages(site, excluded=()):
         source = path.read_text(encoding="utf-8")
         metadata = PageMetadata()
         metadata.feed(source)
-        # Drafts and English fallbacks keep their HTML indexing policy intact.
         if not metadata.noindex:
             yield path, source, metadata
 
@@ -389,7 +394,6 @@ def new_page(root, route, title, description):
     source = Template((root / "website/templates/page.html").read_text(encoding="utf-8")).substitute(
         title=escape(title, quote=True), description=escape(description, quote=True), base=base,
     )
-    # Render before writing, so invalid input cannot leave an incomplete page.
     blocks = shared_blocks(root, path, source)
     for name, block in blocks.items():
         source = source.replace(f"    <!-- website:{name}:start -->\n", f"    <!-- website:{name}:start -->\n{block}")
@@ -408,13 +412,15 @@ def preview_handler(site, prefix):
     """Serve one static directory at root or a Pages prefix, preserving redirects."""
     class Handler(SimpleHTTPRequestHandler):
         def send_head(self):
-            if not urlsplit(self.path).path.startswith(prefix):
+            route = urlsplit(self.path).path
+            if route != prefix.rstrip("/") and not route.startswith(prefix):
                 self.send_error(404)
                 return None
             return super().send_head()
 
         def translate_path(self, path):
-            return super().translate_path("/" + path[len(prefix):])
+            route = urlsplit(path).path
+            return super().translate_path("/" + route[len(prefix):])
 
     return partial(Handler, directory=str(site))
 
@@ -465,7 +471,11 @@ def main():
             sync_pages(root, check=True)
             for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py"):
                 run_script(root, name)
-            subprocess.run(["node", "--test", "website/worker.test.mjs"], cwd=root, check=True)
+            subprocess.run(
+                ["node", "--test", "website/worker.test.mjs", "website/language-suggestion.test.mjs"],
+                cwd=root,
+                check=True,
+            )
         elif args.command == "links":
             run_script(root, "audit-website-links.py", ["--report", args.report] if args.report else [])
         else:

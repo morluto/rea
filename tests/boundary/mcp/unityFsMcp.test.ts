@@ -1,7 +1,7 @@
 import { lstat, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -23,10 +23,7 @@ it.each(["compact"] as const)(
     try {
       expect((await call("open_binary", { path })).isError).not.toBe(true);
       const reply = await call("inspect_artifact", {});
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const inspection = artifactInspectionResultSchema.parse(
-        parseEvidence(reply.structuredContent).normalized_result,
-      );
+      const inspection = evidenceResult(reply, artifactInspectionResultSchema);
       expect(
         inspection.substeps[0]!.evidence.normalized_result.occurrences,
       ).toContainEqual(
@@ -37,10 +34,7 @@ it.each(["compact"] as const)(
         }),
       );
       const extracted = await call("extract_artifact", {});
-      expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-      const result = artifactExtractionResultSchema.parse(
-        parseEvidence(extracted.structuredContent).normalized_result,
-      );
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       expect((await readFile(join(outputRoot, "CAB"))).equals(payload)).toBe(
         true,
@@ -55,9 +49,9 @@ it.each(["compact"] as const)(
       );
       await call("open_binary", { path });
       const unknownReply = await call("inspect_artifact", {});
-      expect(unknownReply.isError, JSON.stringify(unknownReply)).not.toBe(true);
-      const unknown = artifactInspectionResultSchema.parse(
-        parseEvidence(unknownReply.structuredContent).normalized_result,
+      const unknown = evidenceResult(
+        unknownReply,
+        artifactInspectionResultSchema,
       ).substeps[0]!.evidence.normalized_result;
       expect(unknown.coverage).toMatchObject({ status: "unknown" });
       expect(unknown.occurrences).toMatchObject([
@@ -89,10 +83,8 @@ it.each(["compact"] as const)(
       );
       await call("open_binary", { path });
       const lzmaReply = await call("inspect_artifact", {});
-      expect(lzmaReply.isError, JSON.stringify(lzmaReply)).not.toBe(true);
-      const lzma = artifactInspectionResultSchema.parse(
-        parseEvidence(lzmaReply.structuredContent).normalized_result,
-      ).substeps[0]!.evidence.normalized_result;
+      const lzma = evidenceResult(lzmaReply, artifactInspectionResultSchema)
+        .substeps[0]!.evidence.normalized_result;
       expect(lzma.coverage).toMatchObject({ status: "complete" });
       expect(lzma.occurrences).toContainEqual(
         expect.objectContaining({

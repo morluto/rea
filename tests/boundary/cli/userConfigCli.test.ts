@@ -1,10 +1,115 @@
 import { lstat, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { expect } from "vitest";
+import { describe, expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { registrationEnvironment } from "../../support/cli/registrationEnvironment.js";
+
+cliTest(
+  "persists the WABT directory and reports configuration origins",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-wabt-config-");
+    const xdg = join(home, ".config");
+    const saved = join(home, "wabt", "bin");
+    const override = join(home, "override", "bin");
+    const run = (args: readonly string[], wabt?: string) =>
+      cli.run({
+        arguments: [...args, "--json"],
+        cwd: home,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: xdg,
+          REA_WABT_BIN_DIRECTORY: wabt,
+        },
+        freshProcess: true,
+      });
+
+    const setting = "REA_WABT_BIN_DIRECTORY";
+    const set = await run(["config", "--set", `${setting}=${saved}`]);
+    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+    const config = join(xdg, "rea", "rea.json");
+    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
+      [setting]: saved,
+    });
+
+    const invalid = await run(["config", "--set", `${setting}=relative/bin`]);
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.json).toMatchObject({
+      code: "configuration_invalid",
+      details: {
+        settings: [
+          { setting, constraint: expect.stringContaining("absolute") },
+        ],
+      },
+    });
+    for (const [wabt, value, source] of [
+      [undefined, saved, "config"],
+      [override, override, "env"],
+    ] as const) {
+      expect(
+        (await run(["config", "--get", setting], wabt)).json,
+      ).toMatchObject({
+        setting,
+        value,
+        source,
+      });
+      expect((await run(["doctor"], wabt)).json).toMatchObject({
+        staticProviderSettings: { [setting]: { value, source } },
+      });
+    }
+  },
+);
+
+cliTest(
+  "persists the Kuna command and reports its origin to the Kuna probe",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-kuna-config-");
+    const xdg = join(home, ".config");
+    const saved = join(home, "saved", "kuna");
+    const override = join(home, "override", "kuna");
+    const setting = "REA_KUNA_COMMAND";
+    const run = (args: readonly string[], kuna?: string) =>
+      cli.run({
+        arguments: [...args, "--json"],
+        cwd: home,
+        environment: {
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: xdg,
+          [setting]: kuna,
+        },
+        freshProcess: true,
+      });
+
+    const set = await run(["config", "--set", `${setting}=${saved}`]);
+    expect(set.exitCode, set.stdout + set.stderr).toBe(0);
+    expect(
+      JSON.parse(await readFile(join(xdg, "rea", "rea.json"), "utf8")),
+    ).toMatchObject({ [setting]: saved });
+
+    for (const [kuna, value, source] of [
+      [undefined, saved, "config"],
+      [override, override, "env"],
+    ] as const) {
+      expect(
+        (await run(["config", "--get", setting], kuna)).json,
+      ).toMatchObject({ setting, value, source });
+      expect(
+        (await run(["doctor", "--provider", "kuna"], kuna)).json,
+      ).toMatchObject({
+        providerInspections: expect.arrayContaining([
+          expect.objectContaining({
+            id: "kuna",
+            configured: true,
+            providerSettings: { [setting]: { value, source } },
+          }),
+        ]),
+      });
+    }
+  },
+);
 
 cliTest(
   "reports persisted setting origins and keeps startup recovery actionable",
@@ -19,6 +124,7 @@ cliTest(
       USERPROFILE: home,
       XDG_CONFIG_HOME: xdg,
       JAVA_HOME: undefined,
+      GHIDRA_INSTALL_DIR: undefined,
       HOPPER_LAUNCHER_PATH: undefined,
     };
     const run = (
@@ -44,6 +150,18 @@ cliTest(
     ).toMatchObject({
       value: override,
       source: "env",
+    });
+
+    const unsetGhidra = await run([
+      "config",
+      "--get",
+      "GHIDRA_INSTALL_DIR",
+      "--json",
+    ]);
+    expect(unsetGhidra.json).toEqual({
+      setting: "GHIDRA_INSTALL_DIR",
+      value: null,
+      source: "none",
     });
 
     const emptyOverride = { ...environment, JAVA_HOME: "" };
@@ -347,55 +465,6 @@ cliTest(
   },
 );
 
-cliTest(
-  "persists REA_WABT_BIN_DIRECTORY from the config command",
-  async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-user-config-wabt-");
-    const xdg = join(home, "xdg");
-    const saved = join(home, "wabt", "bin");
-    const environment: NodeJS.ProcessEnv = {
-      HOME: home,
-      USERPROFILE: home,
-      XDG_CONFIG_HOME: xdg,
-      REA_WABT_BIN_DIRECTORY: undefined,
-    };
-    const run = (arguments_: readonly string[]) =>
-      cli.run({
-        arguments: arguments_,
-        cwd: home,
-        environment,
-        freshProcess: true,
-      });
-
-    const set = await run([
-      "config",
-      "--set",
-      `REA_WABT_BIN_DIRECTORY=${saved}`,
-      "--json",
-    ]);
-    expect(set.exitCode, [set.stdout, set.stderr].join("\n")).toBe(0);
-    expect(
-      (await run(["config", "--get", "REA_WABT_BIN_DIRECTORY", "--json"])).json,
-    ).toMatchObject({ value: saved, source: "config" });
-
-    const relative = await run([
-      "config",
-      "--set",
-      "REA_WABT_BIN_DIRECTORY=relative/wabt",
-      "--json",
-    ]);
-    expect(relative.exitCode).toBe(1);
-    expect(relative.json).toMatchObject({
-      code: "configuration_invalid",
-      details: {
-        settings: [
-          expect.objectContaining({ setting: "REA_WABT_BIN_DIRECTORY" }),
-        ],
-      },
-    });
-  },
-);
-
 cliTest.skipIf(process.platform === "win32")(
   "refuses a saved configuration FIFO during reads and edits without waiting for a writer",
   async ({ cli, processes }) => {
@@ -429,8 +498,6 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-// Linux verifies a launcher against authenticated publisher metadata. The macOS
-// fixture can exercise selection with a local executable and no publisher access.
 cliTest.runIf(process.platform === "darwin")(
   "doctor uses the selected client file for Hopper and ILSpy probes",
   async ({ cli }) => {
@@ -528,3 +595,95 @@ cliTest.runIf(process.platform === "darwin")(
     });
   },
 );
+
+describe("rea config request recovery", () => {
+  const refusal = {
+    code: "configuration_invalid",
+    retry_class: "change_first",
+    remediation: { action: expect.stringContaining("rea config --help") },
+  };
+
+  cliTest("points conflicting options back to the request", async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-config-options-");
+    const run = (...args: string[]) =>
+      cli.run({
+        arguments: ["config", ...args, "--unset", "JAVA_HOME", "--json"],
+        cwd: home,
+        environment: { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home },
+        freshProcess: true,
+      });
+    const get = await run("--get", "JAVA_HOME");
+    expect(get.exitCode).toBe(1);
+    expect(get.json).toMatchObject({
+      ...refusal,
+      details: { settings: [{ setting: "--get" }] },
+    });
+    const set = await run("--set", `JAVA_HOME=${home}`);
+    expect(set.exitCode).toBe(1);
+    expect(set.json).toMatchObject({
+      ...refusal,
+      details: { settings: [{ setting: "JAVA_HOME" }] },
+    });
+  });
+
+  cliTest(
+    "distinguishes an invalid edit from environment and file errors",
+    async ({ cli }) => {
+      const home = await createTestTempDirectory("rea-config-origin-");
+      const run = (args: string[], java?: string) =>
+        cli.run({
+          arguments: [...args, "--json"],
+          cwd: home,
+          environment: {
+            HOME: home,
+            USERPROFILE: home,
+            XDG_CONFIG_HOME: home,
+            JAVA_HOME: java,
+          },
+          freshProcess: true,
+        });
+      const invalid = await run(
+        ["config", "--set", "JAVA_HOME=relative"],
+        home,
+      );
+      expect(invalid.exitCode).toBe(1);
+      expect(invalid.json).toMatchObject({
+        ...refusal,
+        details: {
+          settings: [
+            {
+              setting: "JAVA_HOME",
+              constraint: expect.stringContaining("absolute"),
+            },
+          ],
+        },
+      });
+      const retry = await run(["config", "--set", `JAVA_HOME=${home}`], home);
+      expect(retry.exitCode, retry.stderr).toBe(0);
+      const get = ["config", "--get", "JAVA_HOME"];
+      expect((await run(get)).json).toMatchObject({
+        value: home,
+        source: "config",
+      });
+
+      const environment = await run(["providers"], "relative");
+      expect(environment.exitCode).toBe(1);
+      expect(environment.json).toMatchObject({
+        error: {
+          code: "configuration_invalid",
+          remediation: { action: expect.stringContaining("environment") },
+          details: { settings: [{ setting: "JAVA_HOME" }] },
+        },
+      });
+      const path = join(home, "rea", "rea.json");
+      await writeFile(path, "{");
+      const file = await run(get);
+      expect(file.exitCode).toBe(1);
+      expect(file.json).toMatchObject({
+        code: "configuration_invalid",
+        remediation: { action: expect.stringContaining("file") },
+        details: { settings: [{ setting: path }] },
+      });
+    },
+  );
+});

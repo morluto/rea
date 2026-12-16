@@ -9,13 +9,19 @@ import {
 } from "./javascriptFeatureTraceSchemas.js";
 import type { JsonValue } from "../jsonValue.js";
 
-/** One explicit field that matched a feature seed. */
 export interface ApplicationFeatureSeedMatch {
   readonly node_id: string;
   readonly kind: ApplicationNode["kind"];
   readonly basis: "node-id" | "label" | "identity" | "property";
   readonly field: string;
 }
+
+const NODE_ID_MATCH: MatchedField = { basis: "node-id", field: "node_id" };
+
+const seedMatch = (
+  { node_id, kind }: ApplicationNode,
+  { basis, field }: MatchedField,
+): ApplicationFeatureSeedMatch => ({ node_id, kind, basis, field });
 
 interface SuffixPattern {
   readonly name: string;
@@ -74,13 +80,11 @@ const keyMatchesAny = (
   return false;
 };
 
-/** Locate every graph node matching a typed literal seed without regex execution. */
 export const findApplicationFeatureSeeds = (
   nodes: readonly ApplicationNode[],
   seed: ApplicationFeatureSeed,
 ): ApplicationFeatureSeedMatch[] => collectSeedMatches([nodes], seed);
 
-/** Locate matching seeds using immutable graph indexes when available. */
 export const findApplicationFeatureSeedsInGraph = (
   graph: JavaScriptApplicationGraph,
   seed: ApplicationFeatureSeed,
@@ -92,16 +96,7 @@ export const findApplicationFeatureSeedsInGraph = (
   if (seed.kind === "node-id" && mode === "exact") {
     const query = normalizeFeatureSeedText(seed.value, seed.case_sensitive);
     const node = index.nodesById.get(query);
-    return node === undefined
-      ? []
-      : [
-          {
-            node_id: node.node_id,
-            kind: node.kind,
-            basis: "node-id",
-            field: "node_id",
-          },
-        ];
+    return node === undefined ? [] : [seedMatch(node, NODE_ID_MATCH)];
   }
   return collectSeedMatches(
     candidateNodeBuckets(graph, index, seed.kind),
@@ -155,13 +150,7 @@ const collectSeedMatches = (
       )
         continue;
       const match = firstMatchingCandidate(node, seed.kind, matchesText);
-      if (match !== undefined)
-        matches.push({
-          node_id: node.node_id,
-          kind: node.kind,
-          basis: match.basis,
-          field: match.field,
-        });
+      if (match !== undefined) matches.push(seedMatch(node, match));
     }
   }
   if (matches.length > 1)
@@ -223,9 +212,7 @@ const firstMatchingCandidate = (
   matchesText: TextMatcher,
 ): MatchedField | undefined => {
   if (seedKind === "node-id")
-    return matchesText(node.node_id)
-      ? { basis: "node-id", field: "node_id" }
-      : undefined;
+    return matchesText(node.node_id) ? NODE_ID_MATCH : undefined;
   if (seedKind === "route") return firstMatchingRouteField(node, matchesText);
   const identityMatch = firstMatchingIdentityField(node, seedKind, matchesText);
   if (identityMatch !== undefined) return identityMatch;
@@ -338,16 +325,11 @@ const firstMatchingPropertyField = (
       for (let index = current.length - 1; index >= 0; index -= 1) {
         const item = current[index];
         if (item === null || item === undefined) continue;
-        if (typeof item === "string") {
-          if (seedKind === "string" || inMemberArray)
-            pending.push({
-              current: item,
-              path: `${path}[${String(index)}]`,
-              inMemberArray,
-            });
-          continue;
-        }
-        if (typeof item === "object")
+        if (
+          (typeof item === "string" &&
+            (seedKind === "string" || inMemberArray)) ||
+          typeof item === "object"
+        )
           pending.push({
             current: item,
             path: `${path}[${String(index)}]`,
@@ -394,7 +376,6 @@ const firstMatchingPropertyField = (
   return undefined;
 };
 
-/** Normalize literal matching identically across application and semantic labels. */
 export const normalizeFeatureSeedText = (
   value: string,
   caseSensitive: boolean,

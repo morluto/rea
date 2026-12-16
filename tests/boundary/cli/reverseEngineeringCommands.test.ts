@@ -80,8 +80,9 @@ const runObjdump = async (
   )?.definition;
   if (command === undefined)
     throw new Error("objdump CLI command was not registered");
-  return command.run({
+  const outcome = await command.run({
     structuredOutput: false,
+    stdoutIsTerminal: false,
     args: { path, operation: selection.operation ?? "file_headers" },
     options: {
       followDebugLinks: false,
@@ -94,6 +95,7 @@ const runObjdump = async (
         : { commandTimeoutMs: selection.commandTimeoutMs }),
     },
   });
+  return outcome.value;
 };
 
 it("forwards the selected native symbol to the shared workflow", async () => {
@@ -160,8 +162,9 @@ it("lists objdump architectures without inventing an artifact path", async () =>
   if (command === undefined)
     throw new Error("architecture command was not registered");
 
-  const result = await command.run({
+  const { value: result } = await command.run({
     structuredOutput: false,
+    stdoutIsTerminal: false,
     args: {},
     options: { detail: "complete" },
   });
@@ -304,7 +307,6 @@ it("preserves an operation timeout and unknown partial Evidence after cleanup re
     expect(timeout).toBeInstanceOf(AnalysisTimeoutError);
     expect(timeout?.cleanupIncomplete).toBe(false);
     expect(owner.stop).toHaveBeenCalledOnce();
-    // The service names the contract field; the CLI adds the flag that sets it.
     expect(timeout?.limit).toMatchObject({
       control_kind: "parameter",
       parameter: "command_timeout_ms",
@@ -394,18 +396,20 @@ it("returns cancellation with the completed observation when the caller interrup
   expect(process.exitCode).toBe(130);
 });
 
+const failObjdumpClose = async () => {
+  throw new ProviderCleanupError(
+    "objdump.command",
+    ["owned-run"],
+    { reason: "process cleanup remains incomplete" },
+    { operation: "inspect_with_objdump" },
+  );
+};
+
 it("retains completed objdump Evidence when final cleanup fails", async () => {
   const evidence = observation("complete");
   const result = await runObjdump({
     inspectWithObjdump: async () => ok(evidence),
-    close: async () => {
-      throw new ProviderCleanupError(
-        "objdump.command",
-        ["owned-run"],
-        { reason: "process cleanup remains incomplete" },
-        { operation: "inspect_with_objdump" },
-      );
-    },
+    close: failObjdumpClose,
   });
 
   expect(result).toMatchObject({
@@ -422,14 +426,7 @@ it("retains an unexpected operation failure and an independent cleanup failure",
     inspectWithObjdump: async () => {
       throw new AnalysisTimeoutError("inspect_with_objdump", 1_000);
     },
-    close: async () => {
-      throw new ProviderCleanupError(
-        "objdump.command",
-        ["owned-run"],
-        { reason: "process cleanup remains incomplete" },
-        { operation: "inspect_with_objdump" },
-      );
-    },
+    close: failObjdumpClose,
   });
 
   expect(result).toMatchObject({
@@ -506,6 +503,7 @@ it.each([false, true])(
 
     await command.run({
       structuredOutput: false,
+      stdoutIsTerminal: false,
       args: { path: "./sample.bin", command: "dr" },
       options: { inferiorTty: "/dev/pts/7" },
     });
@@ -555,7 +553,6 @@ it.each([false, true])(
   },
 );
 
-/** The one-shot command reports the retained debugger and why its stop is unconfirmed. */
 const retainedRizinCleanup = {
   retained_debugger_pids: [4242],
   debugger_cleanup_codes: ["stop-failed"],
@@ -657,8 +654,9 @@ it.each(["incomplete", "interrupt", "control"] as const)(
       throw new Error("Rizin CLI command was not registered");
     try {
       process.exitCode = 0;
-      const result = await command.run({
+      const { value: result } = await command.run({
         structuredOutput: false,
+        stdoutIsTerminal: false,
         args: { path: "./sample.bin", command: "dr" },
         options: { inferiorTty: "/dev/pts/7" },
       });

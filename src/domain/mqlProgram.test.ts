@@ -120,7 +120,6 @@ describe("MetaTrader program header", () => {
 
   it("keeps an unknown program type code and empty or ill-formed slots", () => {
     const bytes = mqlProgram({ programType: 7, copyright: "" });
-    // A lone high surrogate in the link slot.
     bytes.writeUInt16LE(0xd800, 0x1a8);
     bytes.writeUInt16LE(0x0041, 0x1aa);
     const { metadata } = layoutOf(bytes);

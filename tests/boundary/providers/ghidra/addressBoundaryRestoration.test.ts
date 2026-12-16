@@ -85,8 +85,9 @@ const fixture = (
     const operation =
       command === "read-bytes" ? "read_bytes" : "annotate_native_function";
     throw Object.assign(new Error("Rejected oversized address"), {
+      name: "VerifierCommandExitError",
       code: 1,
-      stdout: JSON.stringify(error(operation, address)),
+      snapshot: { stdout: { text: JSON.stringify(error(operation, address)) } },
     });
   };
   return {

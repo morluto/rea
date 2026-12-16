@@ -738,7 +738,6 @@ describe("Android super image metadata", () => {
     const extent = 4096 + 256 + 104;
     bytes.writeUInt32LE(1, extent + 8);
     bytes.writeBigUInt64LE(0n, extent + 12);
-    // AOSP accounts for physical bytes on disk when enforcing a group cap.
     bytes.writeBigUInt64LE(4096n, 4096 + 256 + 176 + 40);
     rehashSuperMetadata(bytes, 4096);
     expect(await read(bytes)).toMatchObject({

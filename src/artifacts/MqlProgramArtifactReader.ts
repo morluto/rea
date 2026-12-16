@@ -1,4 +1,6 @@
+import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import type { MqlProgramMetadata } from "../domain/formatMetadata/mqlProgramMetadata.js";
 import {
   MQL_PROGRAM_HEADER_BYTES,
@@ -13,32 +15,23 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
   artifactParseFailure,
-  artifactReaderLimitFailure,
-  malformedArtifact,
-  type ArtifactReaderFailure,
 } from "../resources/index.js";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
+  positionalRegionEntry,
   type PositionalArtifactEntries,
-  type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
-/** Stored bytes of the body or a resource, whose encoding REA does not decode. */
 const OPAQUE_ENTRY =
   "Stored bytes as found in the file. REA does not decode, decompress or decrypt them, and their encoding is unknown.";
 
-/**
- * MetaTrader 4 (`.ex4`) or MetaTrader 5 (`.ex5`) compiled program: header
- * facts, `#property` slots, and the opaque body and resource payloads as
- * stored byte ranges. Nothing is decrypted, decompressed or executed.
- */
 export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgramMetadata> {
   override readonly format = "mql-program" as const;
+  protected override readonly malformedEntryLabel = "MQL program region";
 
   readonly #expandedBytes: number | undefined;
 
-  /** `expandedBytes` is `artifact_limits.expanded_bytes`. */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
@@ -46,19 +39,6 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
   ) {
     super(path, "MQL program", admitted);
     this.#expandedBytes = expandedBytes;
-  }
-
-  formatMetadata(): MqlProgramMetadata | undefined {
-    return this.snapshotMetadata(structuredClone);
-  }
-
-  protected override entryEndedEarly(
-    entry: PositionalArtifactEntry,
-  ): ArtifactReaderFailure {
-    return malformedArtifact(
-      "mql-program",
-      `MQL program region ended early: ${entry.path}`,
-    );
   }
 
   protected override async prepareEntries(
@@ -99,41 +79,20 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
         );
       throw artifactParseFailure(cause, signal);
     }
-    // Resource records may share one payload range, but every entry is hashed
-    // and can be extracted separately, so charge each occurrence.
     const expansionBudget =
       this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
     const declaredBytes = layout.regions.reduce(
       (total, region) => total + region.length,
       0,
     );
-    if (declaredBytes > expansionBudget)
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declaredBytes,
-        "memory",
-      );
+    admitArtifactExpansion(declaredBytes, expansionBudget);
     return {
-      entries: layout.regions.map((region): PositionalArtifactEntry => ({
-        path: region.path,
-        kind: "file",
-        declaredSize: region.length,
-        compressedSize: null,
-        executable: false,
-        encrypted: false,
-        byteOffset: region.offset,
-        declaredIntegrity: null,
-        unpacked: false,
-        limitations: [OPAQUE_ENTRY],
-        adapterKey: `mql-program:${region.path}`,
-        formatMetadata: region.metadata,
-      })),
-      coverage: {
-        status: layout.limitations.length === 0 ? "complete" : "unknown",
-        limitations: [...layout.limitations],
-      },
+      entries: layout.regions.map((region) =>
+        positionalRegionEntry(region, "mql-program", region.metadata, [
+          OPAQUE_ENTRY,
+        ]),
+      ),
+      coverage: readerCoverageFromLimitations([...layout.limitations]),
       formatMetadata: layout.metadata,
     };
   }

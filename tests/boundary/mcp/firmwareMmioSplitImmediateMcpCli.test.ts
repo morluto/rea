@@ -1,17 +1,14 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
-import { silentLogger } from "../../../src/logger.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { analysisRefusalRemediation } from "../../../src/domain/analysisRefusal.js";
 import type { AdjustableBudget } from "../../../src/domain/analysisRefusal.js";
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
-import { createServer } from "../../../src/server/createServer.js";
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFirmwareInspectionClient } from "../../support/mcp/firmwareInspectionFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
@@ -19,7 +16,6 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-");
     const fwPath = join(dir, "riscv.bin");
     const img = Buffer.alloc(64, 0);
-    // LUI a5 (x15), 0x40013 (0x400137b7); LW a4 (x14), 0(a5) (0x0007a703); SW a4, 4(a5) (0x00e7a223)
     img.writeUInt32LE(0x400137b7, 0);
     img.writeUInt32LE(0x0007a703, 4);
     img.writeUInt32LE(0x00e7a223, 8);
@@ -28,26 +24,7 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
     const svdXml =
       "<device><peripherals><peripheral><name>USART1</name><baseAddress>0x40013000</baseAddress><registers><register><name>SR</name><addressOffset>0x0</addressOffset><size>32</size></register><register><name>DR</name><addressOffset>0x4</addressOffset><size>32</size></register></registers></peripheral></peripherals></device>";
 
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider should start");
-    });
-    const server = createServer(
-      { kind: "session", session },
-      { environment: {}, logger: silentLogger },
-    );
-    const client = new Client(
-      { name: "fw-mmio-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    onTestFinished(async () => {
-      await client.close();
-      await server.close();
-      await session.close();
-    });
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const client = await connectFirmwareInspectionClient("fw-mmio-test");
 
     const mcpRes = await client.callTool({
       name: "inspect_firmware_mmio",
@@ -117,10 +94,8 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
       },
     });
 
-    let cliStdout = "";
-    let cliExitCode = 0;
-    await createCli({}).serve(
-      [
+    const { stdout: cliStdout, exitCode: cliExitCode } =
+      await serveInProcessCli(createCli({}), [
         "inspect-firmware-mmio",
         fwPath,
         "--architecture",
@@ -131,17 +106,7 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
         svdXml,
         "--format",
         "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          cliExitCode = code;
-        },
-        stdout: (chunk) => {
-          cliStdout += chunk;
-        },
-      },
-    );
+      ]);
     expect(cliExitCode).toBe(0);
     const cliParsed = JSON.parse(cliStdout) as {
       limitations: string[];
@@ -152,7 +117,6 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
       mcpStructured.normalized_result,
     );
 
-    // MCP summary + inspect_analysis_view pagination
     const mcpSummaryRes = await client.callTool({
       name: "inspect_firmware_mmio",
       arguments: {
@@ -260,26 +224,10 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
     await writeFile(fwPath, img);
 
     const inspectWith = async (environment: NodeJS.ProcessEnv) => {
-      const session = createTestBinarySession(() => {
-        throw new Error("No deep provider should start");
-      });
-      const server = createServer(
-        { kind: "session", session },
-        { environment, logger: silentLogger },
+      const client = await connectFirmwareInspectionClient(
+        "fw-mmio-budget",
+        environment,
       );
-      const client = new Client(
-        { name: "fw-mmio-budget", version: "1" },
-        { jsonSchemaValidator: createMcpSchemaValidation() },
-      );
-      onTestFinished(async () => {
-        await client.close();
-        await server.close();
-        await session.close();
-      });
-      const [clientTransport, serverTransport] =
-        InMemoryTransport.createLinkedPair();
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       return client.callTool({
         name: "inspect_firmware_mmio",
         arguments: {

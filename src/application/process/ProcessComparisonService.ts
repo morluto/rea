@@ -30,7 +30,6 @@ interface ProcessComparisonExecution extends EvidenceWorkflowExecution {
   readonly unknown: RecordUnknownInput | undefined;
 }
 
-/** Shared exact-source selection and process-capture interpretation for CLI/MCP. */
 export const compareProcessEvidence = (
   input: unknown,
   lookup?: EvidenceLookup,
@@ -61,7 +60,6 @@ export const compareProcessEvidence = (
   });
 };
 
-/** Compare authenticated facts without reinterpreting or copying source carriers. */
 export const compareParsedProcessEvidence = (
   left: ParsedProcessCaptureEvidence,
   right: ParsedProcessCaptureEvidence,
@@ -91,7 +89,6 @@ export const compareParsedProcessEvidence = (
   }
 };
 
-/** Authenticate each selected capture before a caller admits its next source. */
 export const readProcessComparisonSource = (
   side: "left" | "right",
   value: unknown,
@@ -145,7 +142,6 @@ export const readProcessComparisonSource = (
   }
 };
 
-/** Report the same provider admission failure at both public adapters. */
 export const unsupportedProcessCaptureProvider = (
   side: "left" | "right",
   failure: Extract<
@@ -176,8 +172,6 @@ const comparisonUnknownInput = (
   const contradictory =
     comparison.status === "changed" &&
     parsed.left_evidence_id !== parsed.right_evidence_id;
-  // Unknown identity uses the question, not its supporting records. Bind the
-  // question to this comparison so distinct capture pairs and policies coexist.
   return {
     question: `${contradictory ? "Process captures disagree" : `Process comparison is ${comparison.status}`} across: ${differingScopes} (comparison ${parsed.comparison_evidence_id})`,
     severity: "high",

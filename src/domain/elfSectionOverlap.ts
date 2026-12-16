@@ -1,3 +1,4 @@
+import { hexLiteral } from "./hexLiteral.js";
 import type {
   ElfSectionExtent,
   ElfSectionOverlap,
@@ -14,16 +15,9 @@ const SHT_PROGBITS = 1;
 const SHT_NOBITS = 8;
 const SHF_ALLOC = 0x2n;
 const SHF_EXECINSTR = 0x4n;
-/** Names are display only; a larger section-name table is left unread. */
 const SECTION_NAMES_MAX_BYTES = 64 * 1024;
-/**
- * The allocated sections the sweep keeps: SHN_LORESERVE, from which ELF counts
- * sections through section zero. NOBITS headers take no file bytes, so the
- * file size alone would not bound the records.
- */
 const ALLOCATED_SECTIONS_MAX = 0xff00;
 
-/** One allocated, non-empty section: the only facts the sweep keeps. */
 interface Allocated {
   readonly index: number;
   readonly type: number;
@@ -36,12 +30,11 @@ interface Allocated {
 
 type Pair = readonly [Allocated, Allocated];
 
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 const overlaps = (first: Allocated, second: Allocated): boolean =>
   first.address < second.end && second.address < first.end;
 
-/** A NOBITS section that starts with executable PROGBITS and covers it. */
 const isReservation = ([code, reservation]: Pair): boolean =>
   code.type === SHT_PROGBITS &&
   code.executable &&
@@ -50,15 +43,8 @@ const isReservation = ([code, reservation]: Pair): boolean =>
   reservation.address === code.address &&
   reservation.end >= code.end;
 
-/**
- * The first two overlaps that involve an executable section, in address order.
- * Each pair is found once, when its later-starting section is visited, with the
- * executable section first. The sweep stops at the second pair, so its work
- * stays O(n log n) on any table.
- */
 const executableOverlaps = (sorted: readonly Allocated[]): Pair[] => {
   const pairs: Pair[] = [];
-  // reach[i]: the furthest end of sorted[0..i], which bounds the backward scan.
   const reach: bigint[] = [];
   let active: Allocated[] = [];
   let furthest = -1n;
@@ -84,14 +70,6 @@ const executableOverlaps = (sorted: readonly Allocated[]): Pair[] => {
   return pairs;
 };
 
-/**
- * Collect allocated sections during one section-table pass, then derive the
- * overlap fact. Section addresses are load addresses in `ET_EXEC` images and
- * fixed offsets from the load base in `ET_DYN` (PIE) images, so callers
- * collect for both. Overlaps between two
- * non-executable sections are outside the fact, unless one of them is the
- * reservation, which then departs from the verified shape.
- */
 export const elfSectionOverlapCollector = () => {
   const allocated: Allocated[] = [];
   let names: ElfSectionHeader | undefined;
@@ -142,7 +120,6 @@ export const elfSectionOverlapCollector = () => {
       if (first === undefined) return { status: "none" };
       const [code, reservation] = first;
       const shaped = isReservation(first);
-      // Only the reservation can reach a third section: the code overlaps one.
       const intruder =
         second === undefined && shaped
           ? sorted.find(
@@ -170,7 +147,6 @@ export const elfSectionOverlapCollector = () => {
         nobits: section.type === SHT_NOBITS,
         executable: section.executable,
       });
-      // Name the sections that cause the refusal, not a pair of the verified shape.
       const [left, right] =
         intruder !== undefined
           ? [reservation, intruder]
@@ -185,7 +161,6 @@ export const elfSectionOverlapCollector = () => {
   };
 };
 
-/** Section names for display, or null for each name when the table is unreadable. */
 function* readSectionNames(
   names: ElfSectionHeader | undefined,
   fileSize: number,

@@ -122,8 +122,6 @@ it("cancels during executable bytes without transferring descriptor cleanup or b
       vi.spyOn(handle, "read").mockImplementation(
         readAndCancel as typeof handle.read,
       );
-      // Exercise the same physical-read interleaving in the old native-stream
-      // implementation: abort after bytes arrive, while its iterator owns data.
       const stream = handle.createReadStream.bind(handle);
       vi.spyOn(handle, "createReadStream").mockImplementation((options) => {
         const source = stream(options);

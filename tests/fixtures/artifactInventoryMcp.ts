@@ -1,18 +1,12 @@
-import { expect } from "vitest";
 import type { AnalysisViewRequest } from "../../src/domain/analysisView/analysisViewRequest.js";
-import {
-  analysisViewResultSchema,
-  artifactInventorySummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import type { SharedMcpCall } from "../support/cli/cliFixture.js";
+import { evidenceResult } from "../support/mcp/toolResult.js";
 
 export async function inspectInventorySummary(call: SharedMcpCall) {
   const result = await call("inspect_artifact", { detail: "summary" });
-  expect(result.isError, JSON.stringify(result)).not.toBe(true);
-  return artifactInventorySummaryViewResultSchema.parse(
-    parseEvidence(result.structuredContent).normalized_result,
-  );
+  return evidenceResult(result, artifactInventorySummaryViewResultSchema);
 }
 
 export async function inspectRetainedOccurrences(
@@ -30,8 +24,5 @@ export async function inspectRetainedOccurrences(
     source: { kind: "retained-evidence", evidence_id: evidenceId },
     view: { kind: "inventory", collection: "occurrences", ...selection },
   });
-  expect(result.isError, JSON.stringify(result)).not.toBe(true);
-  return analysisViewResultSchema.parse(
-    parseEvidence(result.structuredContent).normalized_result,
-  );
+  return evidenceResult(result, analysisViewResultSchema);
 }

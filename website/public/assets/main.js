@@ -1,31 +1,4 @@
-// Put the saved star count in place before anything waits on the network,
-// and return the saved record so the later refresh can reuse it.
-function showSavedGitHubStars() {
-  try {
-    const count = document.querySelector(".nav-github .nav-github-count");
-    const saved = JSON.parse(
-      localStorage.getItem("rea-github-stars") ?? "null",
-    );
-    if (
-      count === null ||
-      !Number.isSafeInteger(saved?.stars) ||
-      saved.stars < 0
-    )
-      return null;
-    count.textContent = new Intl.NumberFormat(
-      document.documentElement.lang,
-    ).format(saved.stars);
-    count.hidden = false;
-    return saved;
-  } catch {
-    // Without storage the count appears once GitHub answers.
-    return null;
-  }
-}
-
-// Show the last known count at once so the navigation does not shift on
-// every page, and ask GitHub again at most once an hour.
-async function initializeGitHubStars(t, savedStars) {
+async function initializeGitHubStars(t) {
   const link = document.querySelector(".nav-github");
   const count = link?.querySelector(".nav-github-count");
   if (count === null || count === undefined) return;
@@ -41,7 +14,13 @@ async function initializeGitHubStars(t, savedStars) {
     link.setAttribute("title", label);
   };
   const valid = (stars) => Number.isSafeInteger(stars) && stars >= 0;
-  // The saved count is already on screen; refresh it once an hour.
+  let savedStars = null;
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (valid(saved?.stars)) savedStars = saved;
+  } catch {
+    // Without storage the count appears once GitHub answers.
+  }
   if (savedStars !== null) show(savedStars.stars);
   if (savedStars !== null && Date.now() - savedStars.time < 3_600_000) return;
 
@@ -67,7 +46,6 @@ async function initializeGitHubStars(t, savedStars) {
 }
 
 async function initializeWebsite() {
-  const savedStars = showSavedGitHubStars();
   const { t } = await import("./i18n.js");
 
   function initializeCopyButtons() {
@@ -117,6 +95,7 @@ async function initializeWebsite() {
   }
 
   initializeCopyButtons();
+  initializeSectionCopy(t);
 
   function initializeStepComparisons() {
     document
@@ -209,7 +188,51 @@ async function initializeWebsite() {
 
   initializeBackToTop();
 
-  return initializeGitHubStars(t, savedStars);
+  return initializeGitHubStars(t);
+}
+
+function initializeSectionCopy(t) {
+  const data = document.getElementById("section-markdown");
+  if (!data) return;
+  const sections = JSON.parse(data.textContent);
+  for (const [id, markdown] of Object.entries(sections)) {
+    const heading = document.getElementById(id)?.querySelector(":scope > h2");
+    if (!heading) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "section-copy";
+    const label = t("Copy section as Markdown");
+    button.textContent = label;
+    button.setAttribute("aria-live", "polite");
+    heading.after(button);
+
+    let reset;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(markdown);
+        button.textContent = t("Copied");
+        window.clearTimeout(reset);
+        reset = window.setTimeout(() => {
+          button.textContent = label;
+        }, 2000);
+      } catch {
+        window.clearTimeout(reset);
+        button.textContent = label;
+        const field = document.createElement("textarea");
+        field.className = "section-selection";
+        field.readOnly = true;
+        field.value = markdown;
+        field.setAttribute("aria-label", t("Copy manually"));
+        field.addEventListener("blur", () => field.remove());
+        field.addEventListener("keydown", (event) => {
+          if (event.key === "Escape") button.focus();
+        });
+        button.after(field);
+        field.focus();
+        field.select();
+      }
+    });
+  }
 }
 
 initializeWebsite().catch((cause) => {

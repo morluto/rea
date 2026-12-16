@@ -1,14 +1,13 @@
 import { z } from "zod";
 
 import { jsonObjectSchema } from "./jsonValue.js";
-import { digestSchema } from "./digests.js";
+import { artifactReportSourceSchema } from "./artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import {
   exportedWebScriptSchema,
   webScriptExportManifestSchema,
 } from "./webScriptExport.js";
 
-/** Inspect one captured script's native ES module relationships. */
 export const webModuleTraceInputSchema = z.strictObject({
   manifest_path: absoluteLocalPathStringSchema.describe(
     "Absolute path to an export_web_scripts manifest",
@@ -35,12 +34,7 @@ export const webModuleTraceInputSchema = z.strictObject({
 });
 export type WebModuleTraceInput = z.output<typeof webModuleTraceInputSchema>;
 
-/** Byte identity of one selected local artifact. */
-export const webModuleFileSchema = z.strictObject({
-  path: z.string().min(1),
-  sha256: digestSchema,
-  bytes: z.int().min(0),
-});
+export const webModuleFileSchema = artifactReportSourceSchema(z.int().min(0));
 export type WebModuleFile = z.output<typeof webModuleFileSchema>;
 
 const positionSchema = z.strictObject({
@@ -49,7 +43,6 @@ const positionSchema = z.strictObject({
   column: z.int().min(0),
 });
 
-/** Parser observations do not assert that a dependency was loaded. */
 export const webModuleImportSchema = z.strictObject({
   kind: z.enum(["static-import", "re-export", "dynamic-import"]),
   specifier: z.string().nullable(),
@@ -59,14 +52,12 @@ export const webModuleImportSchema = z.strictObject({
 });
 export type WebModuleImport = z.output<typeof webModuleImportSchema>;
 
-/** Native resolver output, including the engine's exact failure text. */
 export const webModuleResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("resolved"), url: z.string().min(1) }),
   z.strictObject({ state: z.literal("rejected"), message: z.string() }),
 ]);
 export type WebModuleResolution = z.output<typeof webModuleResolutionSchema>;
 
-/** Completed native resolution, shared by success and interrupted finalization. */
 export const webModuleResolutionBatchSchema = z.strictObject({
   engine: z.strictObject({ id: z.string().min(1), version: z.string().min(1) }),
   resolutions: z.array(webModuleResolutionSchema),
@@ -77,7 +68,6 @@ export type WebModuleResolutionBatch = z.output<
   typeof webModuleResolutionBatchSchema
 >;
 
-/** Result-affecting context of one local native resolver request. */
 export const webModuleResolutionRequestSchema = z.strictObject({
   importerUrl: z.string().min(1),
   importMap: z
@@ -89,7 +79,6 @@ export type WebModuleResolutionRequest = z.output<
   typeof webModuleResolutionRequestSchema
 >;
 
-/** A completed batch remains bound to the exact resolver request on failure. */
 export const webModuleResolutionObservationSchema = z.strictObject({
   kind: z.literal("web-module-resolution"),
   request: webModuleResolutionRequestSchema,
@@ -105,7 +94,6 @@ const candidateSchema = z.strictObject({
   script: exportedWebScriptSchema,
 });
 
-/** Complete outgoing imports with captured candidates and explicit unknowns. */
 export const webModuleTraceResultSchema = z.strictObject({
   manifest: webModuleFileSchema.extend({
     reported_output_directory: z.string(),

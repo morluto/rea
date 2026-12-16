@@ -10,19 +10,15 @@ import {
   fatImage,
   machoImage,
 } from "../../src/artifacts/apple/MachoImage.fixture.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
 import { javaClassFile } from "../fixtures/javaClassFile.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest.for(["jar", "zip"])(
   "distinguishes JVM classes from universal Mach-O files in %s inventory",
   async (extension, { cli }) => {
     const root = await createTestTempDirectory("rea-class-inventory-");
-    // The large class can hold the entire 65-entry table suggested by its
-    // version bytes. Checking only the table length does not distinguish it.
     const classes = [
       ["Hello.class", javaClassFile()],
       ["pkg/Big.class", javaClassFile(4_000)],
@@ -42,7 +38,6 @@ cliTest.for(["jar", "zip"])(
       }
     }
 
-    // Exercise a JAR without FAT controls as well as mixed JAR and ZIP files.
     const scenarios = extension === "jar" ? [false, true] : [true];
     for (const includeNative of scenarios) {
       const path = join(
@@ -66,13 +61,7 @@ cliTest.for(["jar", "zip"])(
       const reply = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
-      expect(reply.exitCode, reply.stdout + reply.stderr).toBe(0);
-      const inspection = artifactInspectionResultSchema.parse(
-        parseEvidence(reply.json).normalized_result,
-      );
-      const inventory = artifactInventoryResultSchema.parse(
-        inspection.substeps[0]?.evidence.normalized_result,
-      );
+      const { graph: inventory } = readArtifactInspection(reply);
       expect(
         inventory.occurrences
           .filter(({ logical_path }) => logical_path.endsWith(".class"))

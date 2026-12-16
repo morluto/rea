@@ -151,6 +151,66 @@ describe("analysis error projection: Hopper provider failures", () => {
       message: expect.stringContaining("Hopper analysis failed"),
     });
   });
+
+  it("names list_documents when an invalid_request names the document", () => {
+    expect(
+      projectAnalysisError(
+        new HopperRemoteError(7, "Unknown Hopper document", {
+          diagnosticType: "invalid_request",
+          operation: "xrefs",
+        }),
+      ),
+    ).toMatchObject({
+      code: "invalid_request",
+      remediation: {
+        action: expect.stringMatching(/list_documents.*document field/iu),
+      },
+      details: {
+        diagnostic_type: "invalid_request",
+        field: "document",
+        related_operations: ["list_documents"],
+      },
+    });
+  });
+
+  it("does not treat other document-bearing Hopper errors as document selection", () => {
+    for (const message of [
+      "Hopper document belongs to another target; use open_binary to select that target",
+      "Cannot rename symbol document: name already exists",
+    ]) {
+      const projected = projectAnalysisError(
+        new HopperRemoteError(7, message, {
+          diagnosticType: "invalid_request",
+          operation: "rename",
+        }),
+      );
+      expect(projected.details).not.toHaveProperty("field");
+      expect(projected.details).not.toMatchObject({
+        related_operations: ["list_documents"],
+      });
+    }
+  });
+
+  it("still names list_documents for a generic Hopper invalid_request", () => {
+    expect(
+      projectAnalysisError(
+        new HopperRemoteError(7, "Bad address spelling", {
+          diagnosticType: "invalid_request",
+        }),
+      ),
+    ).toMatchObject({
+      remediation: {
+        action: expect.stringMatching(/list_documents.*document/iu),
+      },
+    });
+    expect(
+      projectAnalysisError(
+        new HopperRemoteError(7, "Bad address spelling", {
+          diagnosticType: "invalid_request",
+        }),
+      ).details,
+    ).not.toHaveProperty("field");
+  });
 });
 
 describe("analysis error projection: Hopper startup failures", () => {
@@ -292,14 +352,12 @@ describe("Hopper retry and guidance by provider state", () => {
       retry_class: "same_call",
       details: { retry_action: "retry" },
     });
-    // An exited launch has no continuing caller to steer.
     expect(released.message).toBe(
       analysisErrorUserMessage(
         new HopperProcessError(9, { providerState: "exited", stage: "launch" }),
         "invocation",
       ),
     );
-    // A reported setup failure needs the setup changed first.
     expect(projectAnalysisError(new HopperProcessError(82))).toMatchObject({
       retryable: false,
       retry_class: "change_first",
@@ -342,8 +400,6 @@ describe("analysis error projection: operational diagnostics", () => {
       requestId: 4,
     });
     const exited = projectAnalysisError(exitedError);
-    // The same call does not relaunch the exited bridge; the caller restarts
-    // the owned provider first.
     expect(exited).toMatchObject({
       code: "provider_unavailable",
       retryable: false,
@@ -614,7 +670,6 @@ describe("Hopper error catalogue", () => {
       retry_class: "change_first",
       details: { retry_action: "unknown" },
     });
-    // A launch that failed for no declared reason may still succeed unchanged.
     expect(projectAnalysisError(new HopperStartError())).toMatchObject({
       retryable: true,
       retry_class: "same_call",

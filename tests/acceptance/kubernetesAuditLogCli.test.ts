@@ -144,6 +144,7 @@ test("recognizes an oversized first event and inventories only admitted lines", 
   const admitted = JSON.stringify({
     auditID: "admitted",
     stage: "ResponseComplete",
+    stageTimestamp: "2026-11-20T10:00:01.000007Z",
   });
   await writeFile(path, `${oversized}\n${admitted}\n`);
 
@@ -159,6 +160,19 @@ test("recognizes an oversized first event and inventories only admitted lines", 
     event_count: 1,
     oversized_line_count: 1,
     malformed_line_count: 0,
-    events: [{ audit_id: "admitted" }],
+    events: [
+      {
+        audit_id: "admitted",
+        stages: [
+          {
+            source_range: {
+              offset: Buffer.byteLength(oversized) + 1,
+              length: Buffer.byteLength(admitted),
+            },
+            stage_timestamp_raw: "2026-11-20T10:00:01.000007Z",
+          },
+        ],
+      },
+    ],
   });
 });

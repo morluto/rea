@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
+import { isGitHubId, isRecent, normalizeWorkflowRun } from "./workflow-run.mjs";
+import { sameGitHubRepository } from "./github-api.mjs";
 
 const TIER_EVENTS = ["push", "schedule", "workflow_dispatch"];
 const TIER_PROFILES = {
@@ -32,8 +33,6 @@ function findTimingRun({
   const profile = Object.hasOwn(TIER_PROFILES, tier)
     ? TIER_PROFILES[tier]
     : null;
-  // Reused and other tiers do not publish shard history. Missing history uses
-  // Vitest's own assignment rather than another tier's artifact.
   if (!profile) return EMPTY_SELECTION;
   const deadline = Date.now() + 20_000;
   const api = (...arguments_) => {
@@ -62,14 +61,11 @@ function findTimingRun({
     const candidates = artifacts
       .filter((artifact) => {
         const lineage = artifact?.workflow_run;
-        const age = now - Date.parse(artifact?.created_at);
+        const recent = isRecent(artifact?.created_at, now, MAX_AGE_MS);
         return (
           artifact?.name === artifactName &&
           artifact?.expired === false &&
-          typeof artifact?.created_at === "string" &&
-          Number.isFinite(age) &&
-          age >= 0 &&
-          age < MAX_AGE_MS &&
+          recent &&
           isGitHubId(lineage?.id) &&
           isGitHubId(lineage?.repository_id) &&
           isGitHubId(lineage?.head_repository_id) &&
@@ -86,12 +82,8 @@ function findTimingRun({
       );
 
     const accepts = (run, artifact) => {
-      const age = now - Date.parse(run?.created_at);
       return (
-        typeof run?.created_at === "string" &&
-        Number.isFinite(age) &&
-        age >= 0 &&
-        age < MAX_AGE_MS &&
+        isRecent(run?.created_at, now, MAX_AGE_MS) &&
         run.id === artifact.workflow_run.id &&
         run.head_sha === artifact.workflow_run.head_sha &&
         run.status === "completed" &&
@@ -99,7 +91,7 @@ function findTimingRun({
         run.workflowPath?.file === ".github/workflows/ci.yml" &&
         events.includes(run.event) &&
         run.head_branch === branch &&
-        run.head_repository?.full_name === repository
+        sameGitHubRepository(run.head_repository?.full_name, repository)
       );
     };
     for (const artifact of candidates.slice(0, MAX_CANDIDATES)) {
@@ -109,15 +101,11 @@ function findTimingRun({
           api(`repos/${repository}/actions/runs/${artifact.workflow_run.id}`),
         );
       } catch {
-        // A listed artifact can outlive its run or race a deletion. Its
-        // lineage remains unverified, but the next candidate may still work.
         continue;
       }
       if (accepts(run, artifact)) return String(run.id);
     }
     if (candidates.length > MAX_CANDIDATES) {
-      // Fast successes can fill the first page while older full runs still
-      // have eligible timing artifacts. Keep the lookup within the same budget.
       for (let page = 1; page <= MAX_SUCCESSFUL_RUN_PAGES; page += 1) {
         const { workflow_runs: runs } = api(
           `repos/${repository}/actions/workflows/ci.yml/runs`,

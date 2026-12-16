@@ -9,7 +9,7 @@ import {
 } from "../../src/domain/apkSignature/apkSigningBlock.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
-import { apkSignatureSummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { apkSignatureSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/apkSignatureSummarySchema.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -52,8 +52,6 @@ cliTest(
         const directoryOffset = malformed.readUInt32LE(
           malformed.length - 22 + 16,
         );
-        // The last pair has room for its ID only. Its declared value would
-        // cross into the 24-byte block footer.
         malformed.writeBigUInt64LE(5n, directoryOffset - 24 - 12);
         await writeFile(malformedPath, malformed);
       }
@@ -91,7 +89,6 @@ cliTest(
     const error = analysisErrorProjectionSchema.parse(reply.json);
     expect(error).toMatchObject(expected);
     expect(error.remediation.action).toContain("4096");
-    // A damaged signing block is the target's bytes, not the request.
     const malformedExpected = {
       code: "unsupported_target",
       details: {

@@ -1,3 +1,5 @@
+import { hexLiteral as hex } from "./hexLiteral.js";
+import { nulTerminatedPrintableAscii } from "./printableAscii.js";
 import type {
   PsxExeEntryMetadata,
   PsxExeMetadata,
@@ -7,14 +9,6 @@ import { malformedInput, truncatedInput } from "./parseFailure.js";
 
 export type { PsxExeMetadata };
 
-/**
- * PlayStation executable. A 2048-byte header starts with `PS-X EXE`, then
- * holds the initial PC at 0x10, GP at 0x14, text address and size at 0x18 and
- * 0x1C, data at 0x20, BSS at 0x28, stack base and offset at 0x30 and 0x34,
- * and an ASCII region marker from 0x4C. The text image follows at 0x800
- * (nocash PSX specifications, "CDROM File Formats"). Nothing here is
- * executed, decompressed or patched.
- */
 export const PSX_EXE_FORMAT = "psx-exe";
 
 export const PSX_EXE_MAGIC = "PS-X EXE";
@@ -37,7 +31,6 @@ export const PSX_EXE_FIELD = {
 export const PSX_EXE_HEADER_ENTRY = "header.bin";
 export const PSX_EXE_TEXT_ENTRY = "text.bin";
 
-// A Map, so a marker such as "constructor" cannot match an inherited key.
 const REGIONS: ReadonlyMap<
   string,
   NonNullable<PsxExeMetadata["region"]>
@@ -47,9 +40,6 @@ const REGIONS: ReadonlyMap<
   ["Sony Computer Entertainment Inc. for Europe area", "europe"],
 ]);
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
-
-/** Whether the prefix starts with the eight magic bytes. */
 export const hasPsxExeMagic = (prefix: Uint8Array): boolean =>
   prefix.length >= PSX_EXE_MAGIC.length &&
   Buffer.from(prefix.subarray(0, PSX_EXE_MAGIC.length)).toString("latin1") ===
@@ -70,10 +60,6 @@ export type PsxExeClaim =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
-/**
- * Claim a PS-X EXE by its magic. A file that ends inside the 2048-byte header
- * is refused with the offset where it ends.
- */
 export const psxExeRecognition = (
   prefix: Uint8Array,
   fileSize: number,
@@ -86,16 +72,6 @@ export const psxExeRecognition = (
       reason: truncatedHeader(fileSize).message.replace(/\.$/u, ""),
     };
   return { state: "recognized" };
-};
-
-const regionMarker = (header: Uint8Array): string => {
-  let text = "";
-  for (let at = PSX_EXE_FIELD.regionMarker; at < PSX_EXE_HEADER_BYTES; at++) {
-    const byte = header[at] ?? 0;
-    if (byte === 0) break;
-    text += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : "?";
-  }
-  return text;
 };
 
 export interface PsxExeRegion {
@@ -111,11 +87,6 @@ export interface PsxExeImage {
   readonly entries: readonly PsxExeRegion[];
 }
 
-/**
- * Interpret a PS-X EXE header. `header` holds the first 2048 bytes. A text
- * size that disagrees with the file is reported, and `text.bin` holds only
- * the bytes the file has.
- */
 export const parsePsxExe = (
   header: Uint8Array,
   fileSize: number,
@@ -139,12 +110,7 @@ export const parsePsxExe = (
       `The header needs ${String(PSX_EXE_HEADER_BYTES)} leading bytes; ${String(header.length)} were supplied.`,
       { offset: 0, field: "header" },
     );
-  // The length was checked above, so every field read stays in range.
-  const reader = new BinaryReader(
-    Buffer.from(header.buffer, header.byteOffset, header.byteLength),
-    true,
-    PSX_EXE_FORMAT,
-  );
+  const reader = BinaryReader.fromView(header, true, PSX_EXE_FORMAT);
   const word = (at: number): number => reader.u32(at);
   const limitations: string[] = [];
 
@@ -173,7 +139,9 @@ export const parsePsxExe = (
     base: word(PSX_EXE_FIELD.stackBase),
     offset: word(PSX_EXE_FIELD.stackOffset),
   };
-  const marker = regionMarker(header);
+  const marker = nulTerminatedPrintableAscii(
+    header.subarray(PSX_EXE_FIELD.regionMarker, PSX_EXE_HEADER_BYTES),
+  );
   const region = REGIONS.get(marker) ?? null;
   const textLength = Math.min(text.size, available);
 
