@@ -31,12 +31,12 @@ export const resolveTreePath = async (
   view: DylibTreeView,
   input: string,
 ): Promise<PathLookup> => {
-  const pending = segmentsOf(input);
+  const pending = segmentsOf(input).reverse();
   const resolved: string[] = [];
   let last: DylibTreeEntry | undefined;
   let hops = 0;
   while (pending.length > 0) {
-    const segment = pending.shift() ?? "";
+    const segment = pending.pop() ?? "";
     if (segment === ".") continue;
     if (segment === "..") {
       if (resolved.length === 0) return { kind: "escapes" };
@@ -53,7 +53,8 @@ export const resolveTreePath = async (
       hops += 1;
       if (hops > MAX_SYMLINK_HOPS) return { kind: "absent" };
       if (entry.target.startsWith("/")) return { kind: "escapes" };
-      pending.unshift(...segmentsOf(entry.target));
+      // Resolve the target before the unconsumed suffix without spreading it.
+      for (const part of segmentsOf(entry.target).reverse()) pending.push(part);
       continue;
     }
     if (entry.kind === "file" && pending.length > 0) return { kind: "absent" };
