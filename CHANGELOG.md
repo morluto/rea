@@ -224,7 +224,7 @@
 
 - Reject installed direct packages whose manifest version differs from the lockfile before a source build or cache restore. [#19916](https://github.com/morluto/rea/pull/19916). Thanks @Zarl-prog.
 
-- Use the recorded position of the original request to check the source of a linked create. Thanks @Plastic-time.
+- Use the recorded position of the original request to check the source of a linked create. [#20147](https://github.com/morluto/rea/pull/20147) Thanks @Plastic-time.
 - Resolve a retained summary's parent from the same Evidence bundle when a fresh session opens it. [#19479](https://github.com/morluto/rea/pull/19479). Thanks @ambujone.
 
 - Check for duplicate target IDs once per new pair when comparing list responses in the same collection. [#20041](https://github.com/morluto/rea/pull/20041) Thanks @Plastic-time.
