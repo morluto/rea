@@ -4,8 +4,10 @@ import {
 } from "../../tests/fixtures/evidenceSubject.js";
 import { artifactInventoryResultSchema } from "./artifactGraph.js";
 import {
+  artifactGraphDigest,
   artifactIdForContent,
   artifactManifestId,
+  occurrenceIdForLocation,
 } from "./artifactIdentity.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
@@ -253,6 +255,55 @@ it("keeps a commitment failure discovered across individually incomplete pages a
   expect(() => parseArtifactInventoryEvidence([nodes, occurrences])).toThrow(
     EvidenceIntegrityError,
   );
+});
+
+it("reassembles a committed inventory with duplicate paths across pages", () => {
+  const original = artifactInventoryResultSchema.parse(
+    inventoryEvidence.normalized_result,
+  );
+  const root = original.occurrences[0]!;
+  const rootArtifactId = original.manifest.root_artifact_id;
+  const member = (logicalPath: string, duplicateOrdinal?: number) => ({
+    ...root,
+    occurrence_id: occurrenceIdForLocation({
+      rootArtifactId,
+      logicalPath,
+      entryKind: root.entry_kind,
+      ...(duplicateOrdinal === undefined ? {} : { duplicateOrdinal }),
+    }),
+    parent_occurrence_id: root.occurrence_id,
+    logical_path: logicalPath,
+  });
+  const bmp = member("\uE000.bin");
+  const first = member("\u{10000}.bin");
+  const second = member(first.logical_path, 1);
+  const third = member(first.logical_path, 2);
+  const occurrences = [root, bmp, first, second, third];
+  const graphSha256 = artifactGraphDigest({
+    nodes: original.nodes,
+    occurrences,
+    edges: original.edges,
+    contradictions: original.integrity_contradictions,
+  });
+  const manifest = {
+    ...original.manifest,
+    occurrence_count: occurrences.length,
+    graph_sha256: graphSha256,
+    manifest_id: artifactManifestId(rootArtifactId, graphSha256),
+  };
+  const page = (rows: typeof occurrences) =>
+    createEvidence(fileSubjectTarget(target), inventoryEvidence.provider, {
+      operation: "inventory_artifact",
+      parameters: {},
+      result: { ...original, manifest, occurrences: rows },
+    });
+  const parsed = parseArtifactInventoryEvidence([
+    page([third, bmp, root]),
+    page([second, first]),
+  ]);
+  expect(parsed.inventory.complete).toBe(true);
+  expect(parsed.inventory.manifest.graph_sha256).toBe(graphSha256);
+  expect(parsed.inventory.occurrences).toEqual(occurrences);
 });
 
 it("reports incompatible independently valid manifests as caller composition", () => {
