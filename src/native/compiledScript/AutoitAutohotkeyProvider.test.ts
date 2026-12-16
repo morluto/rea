@@ -245,7 +245,6 @@ describe("failures", () => {
 
 describe("incomplete resource walks", () => {
   it("fails instead of reporting no markers when the walk is stopped early", async () => {
-    // The 1-entry allowance admits the root but not the RCDATA name directory.
     const result = await inspect(
       peResourceFixture(false, [
         rcdata(7, Buffer.from("a")),
@@ -266,7 +265,6 @@ describe("incomplete resource walks", () => {
     ]);
     const rva = bytes.readUInt32LE(directoryAt);
     const size = bytes.readUInt32LE(directoryAt + 4);
-    // Point the root at the last 8 file-backed bytes of the section.
     bytes.writeUInt32LE(rva + size - 8, directoryAt);
     const result = await inspect(bytes);
     if (result.ok) throw new Error("Expected a malformed target");
@@ -277,7 +275,6 @@ describe("incomplete resource walks", () => {
     const { bytes, directoryOffsets } = peResourceFixture(false, [
       rcdata(7, Buffer.from("a")),
     ]);
-    // An entry count past the section leaves the root rows unreadable.
     bytes.writeUInt16LE(0xffff, directoryOffsets[0]! + 14);
     const result = await inspect(bytes);
     if (result.ok) throw new Error("Expected a malformed target");

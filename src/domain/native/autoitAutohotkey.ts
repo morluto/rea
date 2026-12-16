@@ -14,35 +14,20 @@ import {
   localPathStringSchema,
 } from "../localPath.js";
 
-/** RT_RCDATA, the resource type both compilers store their payload under. */
 export const RT_RCDATA = 10;
-/** Ahk2Exe's resource name when it compiles from a `.bin` base. */
 export const AUTOHOTKEY_SCRIPT_RESOURCE_NAME = ">AUTOHOTKEY SCRIPT<";
-/** Ahk2Exe's resource ID when it compiles from an `.exe` base. */
 export const AUTOHOTKEY_SCRIPT_RESOURCE_ID = 1;
-/** Aut2Exe's resource name for the AU3 container (EA06 compilers). */
 export const AUTOIT_SCRIPT_RESOURCE_NAME = "SCRIPT";
-/** The first line Ahk2Exe writes before the compiled script. */
 export const AUTOHOTKEY_COMPILER_LINE =
   /^; <COMPILER: v([0-9][0-9A-Za-z.+-]{0,31})>(?:\r\n|\r|\n|$)/;
-/** Bytes that hold a UTF-8 signature and the longest compiler line. */
 export const AUTOHOTKEY_COMPILER_PROBE_BYTES = 64;
-/**
- * JSON code units of all script text one report keeps. Evidence hashing
- * serializes each text as one JSON string, where a control character takes six
- * code units, so the text must fit Node's single-string ceiling after
- * escaping. One mebibyte is reserved for the rest of the Evidence document.
- */
 export const AUTOHOTKEY_TEXT_JSON_CODE_UNITS =
   NODE_MAX_STRING_LENGTH - 1024 * 1024;
-/** AU3 container magic: 16 fixed bytes then `AU3!`; a 4-byte subtype follows. */
 export const AU3_CONTAINER_MAGIC = Buffer.concat([
   Buffer.from("a3484bbe986c4aa9994c530a86d6487d", "hex"),
   Buffer.from("AU3!", "latin1"),
 ]);
-/** Magic plus the 4-byte subtype. */
 export const AU3_CONTAINER_HEADER_BYTES = AU3_CONTAINER_MAGIC.length + 4;
-/** Section names the UPX and MPRESS packers leave in a packed image. */
 export const PACKER_SECTION_NAMES = [
   "UPX0",
   "UPX1",
@@ -80,38 +65,21 @@ const resourceKeySchema = z.discriminatedUnion("kind", [
 ]);
 
 const autohotkeyScriptSchema = z.strictObject({
-  /** The RT_RCDATA entry that holds the script. */
   resource: resourceKeySchema,
-  /** Artifact file offset of the resource data. */
   offset: uint,
   bytes: uint,
   sha256: digestSchema,
-  /** Version from Ahk2Exe's `; <COMPILER: vX>` first line; null without it. */
   compiler_version: z.string().min(1).nullable(),
-  /** The data starts with a UTF-8 byte order mark. */
   utf8_bom: z.boolean(),
-  /** `utf-8` when the data decodes as UTF-8; `not-utf-8` otherwise. */
   encoding: z.enum(["utf-8", "not-utf-8"]),
-  /**
-   * The complete script text, without a byte order mark; null when not UTF-8
-   * or when `text_omitted` says why it was left out.
-   */
   text: z.string().nullable(),
-  /**
-   * `exceeds-evidence-size` when UTF-8 text is left out because its JSON form,
-   * with the report's earlier scripts, would not fit one Evidence record.
-   */
   text_omitted: z.enum(["exceeds-evidence-size"]).nullable(),
 });
 
 const autoitContainerSchema = z.strictObject({
-  /** Where the AU3 container starts. */
   location: z.enum(["rcdata-script", "overlay", "file-start"]),
-  /** Artifact file offset of the container magic. */
   offset: uint,
-  /** Container bytes: the resource size, or the file bytes from the magic to the end. */
   bytes: uint,
-  /** The 4 bytes after `AU3!`, as ASCII when printable. */
   subtype: z.string().min(1),
   subtype_hex: z.string().regex(/^[0-9a-f]{8}$/),
 });
@@ -122,7 +90,6 @@ export const COMPILED_SCRIPT_UNKNOWN_REASONS = [
   "conflicting_markers",
 ] as const;
 
-/** Report fields without the cross-field checks, for projections that pick them. */
 export const autoitAutohotkeyFieldsSchema = z.strictObject({
   artifact: z.strictObject({
     path: localPathStringSchema,
@@ -139,7 +106,6 @@ export const autoitAutohotkeyFieldsSchema = z.strictObject({
   }),
   autohotkey_scripts: z.array(autohotkeyScriptSchema),
   autoit_containers: z.array(autoitContainerSchema),
-  /** UPX or MPRESS section names; a packed image's resources are compressed. */
   packer_sections: z.array(z.string().min(1)),
   limitations: z.array(z.string().min(1)).min(1),
 });
@@ -187,11 +153,6 @@ export type AutoitContainer =
   AutoitAutohotkeyReport["autoit_containers"][number];
 export type CompiledScriptVerdict = AutoitAutohotkeyReport["verdict"];
 
-/**
- * The verdict follows from the payloads alone: AutoHotkey scripts, AutoIt
- * containers, both (conflicting), or neither (packed when a packer's sections
- * are present, since a packer compresses the resources).
- */
 export const classifyCompiledScript = (
   report: Pick<
     AutoitAutohotkeyReport,
@@ -242,11 +203,6 @@ const hasUtf8Signature = (bytes: Buffer): boolean =>
   bytes[1] === 0xbb &&
   bytes[2] === 0xbf;
 
-/**
- * The version from Ahk2Exe's first line, read from the leading bytes alone:
- * the line is ASCII, so an undecodable byte later in the script does not hide
- * it. `bytes` may be just the first AUTOHOTKEY_COMPILER_PROBE_BYTES.
- */
 export const readAutohotkeyCompilerVersion = (bytes: Buffer): string | null => {
   const body = hasUtf8Signature(bytes) ? bytes.subarray(3) : bytes;
   const line = body
@@ -255,12 +211,6 @@ export const readAutohotkeyCompilerVersion = (bytes: Buffer): string | null => {
   return AUTOHOTKEY_COMPILER_LINE.exec(line)?.[1] ?? null;
 };
 
-/**
- * Script facts from one Ahk2Exe RT_RCDATA payload. UTF-8 text is kept only
- * when its JSON string fits `remainingTextCodeUnits`; otherwise `text` is null
- * and `text_omitted` says so. A UTF-8 sequence of up to three bytes decodes to
- * at least one code unit, so text that cannot fit is never decoded.
- */
 export const readAutohotkeyScript = (
   bytes: Buffer,
   remainingTextCodeUnits = AUTOHOTKEY_TEXT_JSON_CODE_UNITS,
@@ -269,7 +219,6 @@ export const readAutohotkeyScript = (
   "compiler_version" | "utf8_bom" | "encoding" | "text" | "text_omitted"
 > => {
   const utf8Bom = hasUtf8Signature(bytes);
-  // The signature is stripped here and reported as utf8_bom.
   const body = utf8Bom ? bytes.subarray(3) : bytes;
   const facts = {
     compiler_version: readAutohotkeyCompilerVersion(bytes),
@@ -292,10 +241,6 @@ export const readAutohotkeyScript = (
       };
 };
 
-/**
- * Text lines as an editor counts them: separated by CRLF, CR or LF, with a
- * final terminator not starting another line. One pass, no allocation.
- */
 export const countTextLines = (text: string): number => {
   if (text.length === 0) return 0;
   let lines = 1;
@@ -309,7 +254,6 @@ export const countTextLines = (text: string): number => {
   return lines;
 };
 
-/** The AU3 subtype after the magic, when `bytes` starts with a container header. */
 export const readAu3Subtype = (
   bytes: Buffer,
 ): Pick<AutoitContainer, "subtype" | "subtype_hex"> | undefined => {

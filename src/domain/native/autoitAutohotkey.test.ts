@@ -131,7 +131,6 @@ describe("AutoHotkey script payload", () => {
   });
 
   it("omits text whose escaped JSON exceeds the remaining Evidence allowance", () => {
-    // JSON.stringify("a\u0000") is 9 code units: quotes, "a" and a 6-unit escape.
     const bytes = Buffer.from("a\u0000");
     expect(readAutohotkeyScript(bytes, 9)).toMatchObject({
       text: "a\u0000",
@@ -209,7 +208,6 @@ describe("AU3 container header", () => {
   });
 
   it("requires the AU3! tag and a complete subtype", () => {
-    // Interpreter stubs carry the 16-byte magic without AU3!.
     const stub = Buffer.from(AU3_CONTAINER_MAGIC);
     stub.write("XXXX", 16, "latin1");
     expect(readAu3Subtype(Buffer.concat([stub, Buffer.from("EA06")]))).toBe(

@@ -42,8 +42,6 @@ describe("AutoIt and AutoHotkey stable filesystem boundary", () => {
   });
 
   it("omits script text whose JSON escaping would exceed one Evidence string", async () => {
-    // 90 MiB of NUL fits a 128 MiB max_file_bytes, but each NUL becomes a
-    // six-unit JSON escape, past Node's single-string ceiling.
     const root = await createTestTempDirectory("rea-autoit-ahk-escape-");
     const path = join(root, "nul.exe");
     const payload = Buffer.alloc(90 * 1024 * 1024);

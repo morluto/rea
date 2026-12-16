@@ -21,7 +21,6 @@ import {
 } from "./analysisViewShape.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
-/** Serialized bytes of each list; together at most half the default 32 KiB agent budget. */
 const SCRIPT_LIST_BYTES = 12 * 1024;
 const CONTAINER_LIST_BYTES = 3 * 1024;
 const PACKER_SECTION_BYTES = 1024;
@@ -35,10 +34,6 @@ const boundedItems = <Item extends z.ZodType>(item: Item, bytes: number) =>
       `Leading items within ${String(bytes)} serialized bytes; omitted counts the rest, which inspect_analysis_view evidence-json pages with the complete Evidence`,
     );
 
-/**
- * Verdict, containers and script facts; script text stays in the parent,
- * which inspect_analysis_view evidence-json pages.
- */
 export const autoitAutohotkeySummarySchema = autoitAutohotkeyFieldsSchema
   .pick({
     artifact: true,
@@ -68,7 +63,6 @@ export const autoitAutohotkeySummarySchema = autoitAutohotkeyFieldsSchema
         text_omitted:
           autoitAutohotkeyFieldsSchema.shape.autohotkey_scripts.element.shape
             .text_omitted,
-        /** Text lines; null when the report has no text for the script. */
         lines: count.nullable(),
       }),
       SCRIPT_LIST_BYTES,
@@ -81,7 +75,6 @@ const readReport = createAnalysisViewResultReader(autoitAutohotkeySchema);
 const lineCount = (script: AutohotkeyScript): number | null =>
   script.text === null ? null : countTextLines(script.text);
 
-/** Summarize retained compiled-script facts without reopening the image. */
 export const projectAutoitAutohotkeyView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

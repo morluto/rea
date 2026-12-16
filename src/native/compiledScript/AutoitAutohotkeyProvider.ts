@@ -72,7 +72,6 @@ type Source = {
   readRange(offset: number, length: number): Promise<Buffer>;
 };
 
-/** Portable reader for Ahk2Exe and Aut2Exe payloads, without executing the image. */
 export class AutoitAutohotkeyProvider {
   readonly identity = AUTOIT_AUTOHOTKEY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -180,7 +179,6 @@ const inspectSource = async (
     );
 
   const scripts: AutohotkeyScript[] = [];
-  // All kept text shares one Evidence record, so later scripts get what is left.
   let remainingTextCodeUnits = AUTOHOTKEY_TEXT_JSON_CODE_UNITS;
   for (const key of [
     AUTOHOTKEY_SCRIPT_RESOURCE_NAME,
@@ -188,8 +186,6 @@ const inspectSource = async (
   ] as const) {
     for (const range of await locate(key)) {
       signal?.throwIfAborted();
-      // ID 1 is a common resource ID; only Ahk2Exe's first line ties it to
-      // AutoHotkey, so an unrelated payload is ruled out before it is read.
       if (
         typeof key === "number" &&
         readAutohotkeyCompilerVersion(
@@ -248,9 +244,6 @@ const inspectSource = async (
     source.size,
     image.pe_data_directories[4],
   );
-  // Probe the image end and every other overlay range: an AU3 container
-  // appended after an Authenticode certificate table starts at that
-  // range, not at the image end.
   const overlayStarts = new Set<number>([overlay.image_end]);
   for (const range of overlay.ranges)
     if (range.role === "other") overlayStarts.add(range.offset);
@@ -346,8 +339,6 @@ const autoitAutohotkeyFailure = (
       },
     }),
   );
-  // A report verified against the file identity survives finalization
-  // failures (close errors, cancellation during close) as partial Evidence.
   if (completed !== undefined) primary.retainPartialObservation(completed);
   return projectStableArtifactFailure(
     cause,

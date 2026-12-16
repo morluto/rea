@@ -15,7 +15,6 @@ import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 
 const OPERATION = "inspect_autoit_autohotkey";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class AutoitAutohotkeyService {
   constructor(readonly provider: AutoitAutohotkeyPort) {}
 
@@ -61,7 +60,6 @@ export class AutoitAutohotkeyService {
   }
 }
 
-/** Every reported range lies inside the artifact. */
 const validReport = (report: AutoitAutohotkeyReport): boolean =>
   [...report.autohotkey_scripts, ...report.autoit_containers].every(
     insideArtifact(report.artifact.bytes),

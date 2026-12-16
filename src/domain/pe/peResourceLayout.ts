@@ -171,12 +171,6 @@ class PeResourceTree {
   }
 }
 
-/**
- * How a lookup treats what it could not examine. A `probe` reports no ranges
- * when the tree is unadmitted or never reaches the name; a `complete` lookup
- * is a claim of absence, so an unadmitted tree, an unreadable type branch or
- * an exhausted entry allowance fails even when nothing matched.
- */
 export type PeResourceLookup = "probe" | "complete";
 
 const openPeResourceTree = async (
@@ -189,8 +183,6 @@ const openPeResourceTree = async (
   try {
     const layout = await readPeResourceLayoutAt(prefix, fileSize, read);
     if (layout.size < PE_RESOURCE_DIRECTORY_BYTES) {
-      // A zero RVA declares no tree. A declared root too short for its
-      // directory header cannot establish that a resource is absent.
       if (lookup === "complete" && layout.rva !== 0)
         return peFailure(
           `PE resource root at RVA 0x${layout.rva.toString(16)} has ${String(layout.size)} file-backed bytes; a resource directory needs ${String(PE_RESOURCE_DIRECTORY_BYTES)}.`,

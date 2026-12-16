@@ -10,8 +10,7 @@ import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
 
-// distinct-adapter: MCP checks advertised annotations and source-range Evidence.
-// CLI checks script text, .a3x input, and budgeted summaries with saved Evidence.
+// distinct-adapter: MCP checks advertised annotations and source-range Evidence; CLI checks script text, .a3x input and budgeted summaries.
 const completeEvidence = toolContract(
   "inspect_autoit_autohotkey",
 ).outputSchema.safeExtend({ normalized_result: autoitAutohotkeySchema });

@@ -131,7 +131,7 @@ export const MAXIMUM_BRIDGE_MAX_REQUEST_BYTES = 536_870_888 - 1;
 
 export const DEFAULT_BRIDGE_MAX_REPLY_BYTES = 256 * 1024 * 1024;
 export const MINIMUM_BRIDGE_MAX_REPLY_BYTES = 1024 * 1024;
-/** @alias The setting maximum names Node's string ceiling for limit consumers. */
+/** @alias */
 export const MAXIMUM_BRIDGE_MAX_REPLY_BYTES = NODE_MAX_STRING_LENGTH;
 
 export const DEFAULT_JEB_MCP_TIMEOUT_MS = 60_000;
