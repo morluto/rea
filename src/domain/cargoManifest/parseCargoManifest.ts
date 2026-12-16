@@ -32,7 +32,6 @@ const stringArray = (value: unknown): string[] | undefined =>
     ? (value as string[])
     : undefined;
 
-/** Cargo's current and pre-2024 spellings of the same dependency tables. */
 const DEPENDENCY_TABLES = [
   "dependencies",
   "dev-dependencies",
@@ -41,7 +40,6 @@ const DEPENDENCY_TABLES = [
   "build_dependencies",
 ] as const;
 
-/** Every dependency table a single manifest can declare, with the target it is scoped to. */
 interface DependencyTable {
   readonly pointer: string;
   readonly target: string | null;
@@ -49,21 +47,17 @@ interface DependencyTable {
   readonly entries: Record<string, unknown>;
 }
 
-/** Report a present but unusable field instead of letting it look absent. */
 const tableFailure = (
   value: unknown,
 ): "absent" | "malformed" | Record<string, unknown> => {
-  // An absent field is omission; a present non-table is an explicit unknown.
   if (value === undefined) return "absent";
   const entries = record(value);
   if (entries === undefined) return "malformed";
   return entries;
 };
 
-/** One retained string, charged at its expanded UTF-16 length before it is kept. */
 const expandedBytes = (value: string): number => value.length * 2;
 
-/** The retained-facts allowance is a fixed ceiling; only a smaller manifest fits. */
 const retainedFactsRefusal = (
   attemptedBytes: number,
 ): AnalysisResourceConstraintError =>
@@ -83,11 +77,6 @@ const retainedFactsRefusal = (
     ).fixedAllowance,
   );
 
-/**
- * Expanded size of a retained value. Strings are charged directly; arrays and
- * objects are charged for the strings they hold, so a container cannot carry
- * values past the allowance just because only its own shape was counted.
- */
 const expandedBytesOf = (value: unknown, seen = new Set<object>()): number => {
   if (typeof value === "string") return expandedBytes(value);
   if (typeof value === "number" || typeof value === "boolean")
@@ -104,7 +93,6 @@ const expandedBytesOf = (value: unknown, seen = new Set<object>()): number => {
   return entries.reduce((total, bytes) => total + bytes, 0);
 };
 
-/** Strip transport userinfo so recorded evidence never carries credentials. */
 const credentialFree = (value: string): string => {
   const { credentials } = parseRecordedTransportUrl(value);
   if (credentials === "ambiguous") {
@@ -119,7 +107,6 @@ const credentialFree = (value: string): string => {
     : `${value.slice(0, credentials.start)}${value.slice(credentials.end)}`;
 };
 
-/** Classify one declaration by the source keys Cargo itself understands. */
 const classify = (
   declaration: Record<string, unknown>,
 ):
@@ -145,8 +132,6 @@ const classify = (
     };
   const path = declaration.path;
   if (typeof path === "string")
-    // A filesystem path is not a URL: redaction would rewrite directory names
-    // such as `//build@cache/helper` and send the reader elsewhere.
     return {
       source: "path",
       sourceDetail: path,
@@ -176,11 +161,6 @@ const classify = (
   return undefined;
 };
 
-/**
- * An inherited declaration takes `default-features` from the workspace entry,
- * which this reader deliberately does not open. Reporting `true` there would
- * claim a setting the manifest does not state.
- */
 const defaultFeatures = (
   declaration: Record<string, unknown>,
   source: CargoDependency["source"],
@@ -199,7 +179,6 @@ const defaultFeatures = (
   return source === "workspace" ? null : true;
 };
 
-/** Field-level problems that would otherwise be flattened into plausible facts. */
 const declarationProblems = (
   declaration: Record<string, unknown>,
   legacyStatus: "supported" | "unsupported" | "unknown",
@@ -256,30 +235,22 @@ const declarationProblems = (
   return problems;
 };
 
-/** Own declaration inventory and account for retained facts before allocation. */
 class CargoInventory {
   readonly packages: CargoManifest["packages"] = [];
   readonly dependencies: CargoDependency[] = [];
   readonly features: CargoManifest["features"] = [];
   readonly diagnostics: CargoManifest["diagnostics"] = [];
-  /** The same edition governs [project] and legacy dependency spellings. */
   packageLegacyStatus: "supported" | "unsupported" | "unknown" = "supported";
   readonly #retainedFacts = new Budget(CARGO_MANIFEST_FACT_BYTES);
 
   constructor(readonly artifact: CargoManifestArtifact) {}
 
-  /** Charge retained values by their expanded representation, not by their count. */
   retain(
     ...values: readonly (string | readonly string[])[]
   ): Result<void, AnalysisError> {
     return this.reserve(expandedBytesOf(values));
   }
 
-  /**
-   * Charge a value this inventory keeps from the source document without
-   * rewriting it. The expanded size of a container is the expanded size of the
-   * values inside it, which is what retention has to account for.
-   */
   retainSource(...values: readonly unknown[]): Result<void, AnalysisError> {
     return this.reserve(expandedBytesOf(values));
   }
@@ -317,9 +288,6 @@ class CargoInventory {
     pointer: string,
   ): Result<void, AnalysisError> {
     const declaredBy = table.declaredBy;
-    // Only the facts the report emits are charged. The declaration itself is
-    // discarded after classification, so charging it as well would count the
-    // same text twice and reject manifests whose report fits the allowance.
     const declaration =
       typeof value === "string" ? { version: value } : record(value);
     if (declaration === undefined) {
@@ -353,7 +321,6 @@ class CargoInventory {
     }
     const classified = classify(declaration);
     if (classified === undefined) {
-      // The diagnostic owns the only emitted text for this declaration.
       return this.diagnostic(
         "invalid-dependency-declaration",
         pointer,
@@ -412,10 +379,6 @@ class CargoInventory {
   }
 }
 
-/**
- * A document that parses as TOML but is not a Cargo manifest describes the
- * file, not the request, so it is reported as a malformed target of that path.
- */
 const rootFailure = (path: string, message: string) =>
   err(
     new AnalysisTargetFailureError(CARGO_MANIFEST_OPERATION, path, {
@@ -425,14 +388,6 @@ const rootFailure = (path: string, message: string) =>
     }),
   );
 
-/**
- * Inventory declarations in one already-parsed manifest; nothing is resolved or
- * executed.
- */
-// The body walks the manifest's independent optional sections (workspace,
-// package, dependency tables, target tables, features); each section delegates
-// its own semantics, so the length is structural rather than accumulated logic.
-// eslint-disable-next-line max-lines-per-function, complexity
 export const parseCargoManifest = (
   document: unknown,
   artifact: CargoManifestArtifact,
@@ -446,7 +401,6 @@ export const parseCargoManifest = (
 
   const inventory = new CargoInventory(artifact);
   const workspace = record(table.workspace);
-  // Cargo prefers the canonical spelling when both tables are present.
   const packageKey =
     table.package === undefined && table.project !== undefined
       ? "project"
@@ -470,12 +424,8 @@ export const parseCargoManifest = (
       "Manifest declares neither a [package] nor a [workspace] table.",
     );
 
-  // Members and exclusions are optional in Cargo; only a present wrong type is a
-  // diagnostic. The shipping field is workspace.exclude, singular.
   const members = stringArray(workspace?.members) ?? [];
   const excludes = stringArray(workspace?.exclude) ?? [];
-  // The workspace arrays are copied into the report verbatim, so they are
-  // charged before they are retained rather than left outside the allowance.
   const workspaceAdmitted = inventory.retainSource(members, excludes);
   if (!workspaceAdmitted.ok) return workspaceAdmitted;
   for (const [field, present] of [
@@ -572,16 +522,11 @@ export const parseCargoManifest = (
         artifact.path,
         `[${packageKey}].name is absent or is not a string.`,
       );
-    // `version.workspace = true` and siblings inherit from a parent manifest that
-    // this parser deliberately does not read; carry the intent instead of null.
     const inheritedSetting = (value: unknown): "inherited" | string | null => {
       if (typeof value === "string") return value;
       const nested = record(value);
       return nested?.workspace === true ? "inherited" : null;
     };
-    // A setting that is present but is neither a string nor an inheritance is a
-    // recorded value this parser cannot interpret. Nulling it would read as an
-    // omitted setting, so name each one and keep the report partial.
     for (const field of ["version", "edition", "rust-version"]) {
       const value = packageTable[field];
       if (value === undefined || inheritedSetting(value) !== null) continue;
@@ -676,9 +621,6 @@ export const parseCargoManifest = (
       });
     }
 
-  // `[patch]` and `[replace]` override dependency sources without appearing in
-  // any dependency table, and this parser does not inventory them. Their
-  // presence must make the scope partial rather than let it read complete.
   const uninventoriedOverrides = ["patch", "replace"].filter(
     (name) => table[name] !== undefined,
   );
@@ -691,9 +633,6 @@ export const parseCargoManifest = (
     if (!recorded.ok) return recorded;
   }
 
-  // One pass over the inventory: each dependency contributes to every
-  // summary bucket it matches, so five separate filters do not scan it five
-  // times for a manifest with many declarations.
   const summaryCounts = {
     workspace_dependencies: 0,
     inherited_dependencies: 0,

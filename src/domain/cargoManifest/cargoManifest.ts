@@ -2,7 +2,6 @@ import { z } from "zod";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { localPathStringSchema } from "../localPath.js";
 
-/** Resource allowances, not Cargo or TOML format limits. */
 export const CARGO_MANIFEST_MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const CARGO_MANIFEST_FACT_BYTES = 32 * 1024 * 1024;
 export const CARGO_MANIFEST_OPERATION = "inspect_cargo_manifest" as const;
@@ -21,7 +20,6 @@ export type CargoManifestArtifact = z.output<
   typeof cargoManifestArtifactSchema
 >;
 
-/** A declaration carries the manifest text that produced it, never a resolution. */
 export const cargoDependencySchema = z.strictObject({
   dependency_id: prefixedDigestSchema("cargo_dependency"),
   dependency_key: prefixedDigestSchema("cargo_dependency_key"),
@@ -30,17 +28,9 @@ export const cargoDependencySchema = z.strictObject({
   requirement: z.string().nullable(),
   source: z.enum(["registry", "git", "path", "workspace", "unknown"]),
   source_detail: z.string().nullable(),
-  /**
-   * The alternate registry named beside a `path`, `git` or version source.
-   * Absent when the declaration names none.
-   */
   registry: z.string().nullable(),
   declared_by: z.enum(["package", "workspace"]),
   optional: z.boolean(),
-  /**
-   * `null` when the setting depends on an unopened workspace declaration or
-   * its spelling or value cannot be interpreted for the declared edition.
-   */
   default_features: z.boolean().nullable(),
   features: z.array(z.string()),
   target: z.string().nullable(),

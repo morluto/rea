@@ -52,11 +52,6 @@ const inputFailure = (message: string, cause?: unknown) =>
     { path: ["path"], reason: "invalid_format", message },
   ]);
 
-/**
- * The file is TOML but not a Cargo manifest: malformed target bytes, not a
- * broken request. Calling it an input failure tells callers to inspect the
- * request contract when the file itself is what must change.
- */
 const manifestTargetFailure = (path: string, detail: string) =>
   new AnalysisTargetFailureError(operation, path, {
     format: "cargo-manifest",
@@ -66,7 +61,6 @@ const manifestTargetFailure = (path: string, detail: string) =>
 
 const UTF8 = strictUtf8Decoder("preserve");
 
-/** smol-toml is a dependency of the client-configuration owner, not of a Cargo workflow. */
 const decodeManifest = (
   bytes: Buffer,
   path: string,
@@ -77,8 +71,6 @@ const decodeManifest = (
         "Manifest bytes contain a NUL byte, so the file is not TOML text.",
       ),
     );
-  // Equal byte lengths do not prove valid UTF-8: a malformed sequence can decode to
-  // one replacement character that re-encodes to the same length. Decode fatally.
   let text: string;
   try {
     text = UTF8.decode(bytes);
@@ -96,16 +88,10 @@ const decodeManifest = (
   try {
     return ok(parseToml(text));
   } catch {
-    // Bytes that decode to text yet fail TOML syntax describe the file, so the
-    // failure is the target's: repair or replace it, do not edit the request.
     return err(manifestTargetFailure(path, "Manifest is not valid TOML."));
   }
 };
 
-/**
- * The caller's `max_file_bytes` control, reported beside the refusal so the
- * recovery names the value that admitted or refused this read.
- */
 const inputAllowanceLimit = (
   maxFileBytes: number,
   observedBytes: bigint | undefined,
@@ -124,12 +110,6 @@ const inputAllowanceLimit = (
     : {}),
 });
 
-/**
- * A refusal names the value that admitted or refused this read. The 32 MiB
- * release maximum is not a ceiling the caller can raise, so it is only
- * reported when that is the value that refused the file; a smaller
- * `input.max_file_bytes` is the caller's own budget and says how to raise it.
- */
 const manifestFileSizeRefusal = (
   maxFileBytes: number,
   cause: ArtifactReaderFailure,
@@ -168,7 +148,6 @@ const manifestFileSizeRefusal = (
         },
       );
 
-/** What a failure none of the shared classifications recognised reports. */
 const manifestReadRefusal = (cause: unknown, path: string) =>
   cause instanceof Error &&
   "code" in cause &&
@@ -226,10 +205,8 @@ const readManifest = async (
   }
 };
 
-/** Shared CLI/MCP import: one verified file read, no Cargo, network or build execution. */
 export interface CargoManifestInspection {
   readonly evidence: Evidence;
-  /** Observations completed before a cancellation, retained as partial evidence. */
   readonly observation: CargoManifest["artifact"];
 }
 
@@ -254,8 +231,6 @@ export const inspectCargoManifestEvidence = async (
   const source = await readManifest(input, resources, options.signal);
   if (!source.ok) return source;
   const { bytes, sha256 } = source.value;
-  // The verified read is a completed observation; keep it even when the later
-  // decode or inventory fails, so a malformed manifest still names its file.
   const retain = <T>(result: Result<T, AnalysisError>) => {
     if (!result.ok)
       result.error.retainPartialObservation({

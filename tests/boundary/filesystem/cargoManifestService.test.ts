@@ -66,9 +66,6 @@ it("reports the caller's own file-size budget rather than the release maximum", 
 });
 
 it("reports the release maximum as a fixed ceiling when that is what refused the file", async () => {
-  // A caller that omits max_file_bytes selects the release maximum, so an
-  // oversized manifest is refused at that ceiling and must not be reported as
-  // a budget the caller can raise.
   const file = await manifestFile();
   const path = `${file}.large`;
   const handle = await open(path, "w");

@@ -23,7 +23,6 @@ const required = <T>(result: Result<T, AnalysisError>): T => {
   return result.value;
 };
 
-/** The retained-facts refusal, which every over-allowance case must produce. */
 const retainedFactsRefusal = <T>(result: Result<T, AnalysisError>) => {
   if (result.ok) throw new Error("Expected the retained-facts refusal");
   const error = result.error;
@@ -188,8 +187,6 @@ tokio = { version = "1", package = "tokio-full" }
   });
 
   it("records an inherited dependency without claiming the workspace is missing", () => {
-    // A workspace member never declares its own [workspace]; the parent manifest is
-    // out of scope, so inheritance is recorded rather than diagnosed as an error.
     const value = required(
       parse(`
 [package]
@@ -387,7 +384,6 @@ criterion = "0.5"
 
 describe("parseCargoManifest retained-fact allowance", () => {
   it("charges retained array contents against the fact allowance", () => {
-    // 2 bytes per retained character: 170 members of 100k characters exceeds 32 MiB.
     const members = Array.from({ length: 170 }, () => "x".repeat(100_000));
     const result = parse(`
 [workspace]
@@ -397,8 +393,6 @@ members = [${members.map((m) => `"${m}"`).join(", ")}]
   });
 
   it("charges a dependency's inline features, not just its key", () => {
-    // The features are retained verbatim; an 18 MiB feature list has to count
-    // against the allowance even though the key is three characters.
     const features = Array.from({ length: 180 }, () => "x".repeat(100_000));
     const result = parse(`
 [package]
@@ -413,9 +407,6 @@ helper = { version = "1", features = [${features
   });
 
   it("charges an emitted feature list once, not the discarded declaration too", () => {
-    // 9 MiB of feature text expands to ~18 MiB of retained strings, which fits
-    // the 32 MiB allowance. Charging the declaration as well would count the
-    // same text twice and reject a report that fits.
     const features = Array.from({ length: 90 }, () => "x".repeat(100_000));
     const result = parse(`
 [package]
@@ -609,8 +600,6 @@ from_registry = { version = "2", registry = "internal" }
   });
 
   it("leaves an inherited default-features unstated instead of enabled", () => {
-    // The workspace declaration that decides the setting is not opened, so
-    // reporting `true` here would claim something the manifest does not state.
     const value = required(
       parse(`
 [workspace]
@@ -741,8 +730,6 @@ edition = 2024
 legacy = { version = "1", default_features = false }
 `),
     );
-    // A TOML integer is a recorded value, not an absent one: nulling it would
-    // read as an omitted setting and let the report stay complete.
     expect(value.packages[0]).toMatchObject({ version: null, edition: null });
     expect(value.diagnostics).toEqual(
       expect.arrayContaining([
@@ -750,8 +737,6 @@ legacy = { version = "1", default_features = false }
         expect.objectContaining({ source_pointer: "/package/edition" }),
       ]),
     );
-    // The edition was never established, so edition-dependent interpretation
-    // must not fall back to the pre-2024 default.
     expect(value.dependencies[0]?.default_features).toBeNull();
     expect(value.source_coverage.status).toBe("partial");
   });
@@ -871,8 +856,6 @@ helper = { git = "https://example.test/helper" }
   });
 
   it("keeps a dependency with a feature list that is too long to spread", () => {
-    // 200k short strings fit in the 32 MiB file allowance but exceed the
-    // argument limit a spread call hits.
     const features = Array.from({ length: 200_000 }, (_, i) => `f${i}`);
     const value = required(
       parse(`

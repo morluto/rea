@@ -74,7 +74,6 @@ cliTest(
 
     expect(report.summary).toMatchObject({
       packages: 1,
-      // Five package declarations plus the [workspace.dependencies] one.
       dependencies: 7,
       workspace_dependencies: 1,
       inherited_dependencies: 1,
@@ -148,7 +147,6 @@ cliTest(
     });
     const response = await call("inspect_cargo_manifest", { path });
     const failure = parseMcpToolError(response);
-    // The file must change, not the request, so this is a target failure.
     expect(failure.error).toMatchObject({
       code: "unsupported_target",
       category: "unsupported_target",
