@@ -1,3 +1,4 @@
+import { listElectronTargetsInputSchema } from "../domain/javascript/electronObservation.js";
 import { createServer } from "node:http";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { writeFile } from "node:fs/promises";
@@ -344,7 +345,7 @@ it.each(["completed", "read-failed", "cancelled"] as const)(
     const provider = new CdpElectronProvider();
     try {
       const result = await provider.listTargets(
-        { cdp_endpoint: endpoint },
+        listElectronTargetsInputSchema.parse({ cdp_endpoint: endpoint }),
         { signal: controller.signal },
       );
       if (result.ok) throw new Error("Expected ASAR finalization failure");

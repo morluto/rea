@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import {
   browserAllowedOriginsSchema,
-  browserEndpointSchema,
   inspectorEndpointSchema,
   recordedBrowserObservationEndpointSchema,
 } from "../browserObservation.js";
@@ -426,10 +425,7 @@ const assertRuntimeParameters = (
       .object({
         target_id: z.string().min(1),
         include_script_sources: z.boolean(),
-        cdp_endpoint:
-          expected.kind === "browser"
-            ? recordedBrowserObservationEndpointSchema
-            : browserEndpointSchema,
+        cdp_endpoint: recordedBrowserObservationEndpointSchema,
         ...(expected.kind === "browser"
           ? { allowed_origins: browserAllowedOriginsSchema }
           : {}),

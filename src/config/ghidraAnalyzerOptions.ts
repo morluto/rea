@@ -1,3 +1,4 @@
+import { compareUtf16Strings as compareNames } from "../domain/canonicalOrdering.js";
 import { z } from "zod";
 
 export const MAX_GHIDRA_ANALYZER_OPTIONS = 32;
@@ -49,15 +50,12 @@ const ghidraAnalyzerOptionsObjectSchema = z.record(
   z.record(ghidraOptionNameSchema, ghidraAnalyzerOptionValueSchema),
 );
 
-/** Sorted by analyzer, then option, so equal settings commit equal profiles. */
-const compareNames = (left: string, right: string): number =>
-  left < right ? -1 : left > right ? 1 : 0;
-
 /**
  * Parse `REA_GHIDRA_ANALYZER_OPTIONS`, a JSON object keyed by exact Ghidra
  * analyzer name and then exact option name, for example
  * `{"Non-Returning Functions - Discovered":{"Repair Flow Damage":false}}`.
  * An object without options selects no override.
+ * Sort analyzer and option names to keep profile identity stable.
  */
 export const ghidraAnalyzerOptionsSchema = z
   .string()
