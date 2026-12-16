@@ -640,6 +640,14 @@ describe("parseEvtxArchive file header", () => {
     const emptyZero = evtx([]);
     emptyZero.writeBigUInt64LE(0n, 0x10);
     expect(parsed(sealFileHeader(emptyZero)).diagnostics).toEqual([]);
+    const emptySpare = Buffer.concat([
+      sealFileHeader(emptyZero),
+      Buffer.alloc(CHUNK_BYTES),
+    ]);
+    expect(parsed(emptySpare).diagnostics).toEqual([]);
+    expect(parsed(emptySpare).source_coverage.status).toBe(
+      "complete-within-scope",
+    );
     expect(parsed(evtx([])).diagnostics).toEqual([]);
     expect(parsed(evtx([])).source_coverage.status).toBe(
       "complete-within-scope",
@@ -655,7 +663,7 @@ describe("parseEvtxArchive file header", () => {
       parsed(sealFileHeader(highBit)).diagnostics.map((entry) => entry.code),
     ).toEqual(["chunk-number-mismatch"]);
 
-    const pagedMax = evtx([chunk(0, [record(10)]), chunk(1, [record(2)])]);
+    const pagedMax = evtx([chunk(0, [record(2)]), chunk(1, [record(10)])]);
     expect(
       parsed(pagedMax, { maxRecords: 1 }).diagnostics.map(
         (entry) => entry.code,

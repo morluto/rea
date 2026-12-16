@@ -418,27 +418,15 @@ export const parseEvtxArchive = (
       ...LIMITATIONS,
       "The file header marks the log full; if it wrapped, earlier records may have been overwritten and file order may not be oldest first.",
     ];
-  const firstChunkNumber = header.word(0x08, 64);
-  const lastChunkNumber = header.word(0x10, 64);
-  const spanMatches =
-    declaredChunkCount === 0
-      ? firstChunkNumber === 0n &&
-        (lastChunkNumber === 0xffffffffffffffffn ||
-          (lastChunkNumber === 0n && bytes.length <= headerBlockBytes))
-      : lastChunkNumber - firstChunkNumber + 1n === BigInt(declaredChunkCount);
-  if (!spanMatches)
-    diagnose(
-      state,
-      null,
-      null,
-      "chunk-number-mismatch",
-      `The file header states first and last chunk numbers ${firstChunkNumber} and ${lastChunkNumber}, which do not span the declared ${declaredChunkCount} chunk(s).`,
-    );
-  if (headerBlockBytes < FILE_HEADER_BYTES) return finish();
-  const chunkCount = Math.max(
-    0,
-    Math.floor((bytes.length - headerBlockBytes) / EVTX_ARCHIVE_CHUNK_BYTES),
-  );
+  const chunkCount =
+    headerBlockBytes < FILE_HEADER_BYTES
+      ? 0
+      : Math.max(
+          0,
+          Math.floor(
+            (bytes.length - headerBlockBytes) / EVTX_ARCHIVE_CHUNK_BYTES,
+          ),
+        );
   const slot = (index: number) => {
     const start = headerBlockBytes + index * EVTX_ARCHIVE_CHUNK_BYTES;
     return bytes.subarray(start, start + EVTX_ARCHIVE_CHUNK_BYTES);
@@ -450,6 +438,23 @@ export const parseEvtxArchive = (
   for (let index = declaredChunkCount; index < chunkCount; index += 1)
     if (slot(index).equals(EMPTY_CHUNK_SLOT)) unusedSlots.add(index);
   const usedSlotCount = chunkCount - unusedSlots.size;
+  const firstChunkNumber = header.word(0x08, 64);
+  const lastChunkNumber = header.word(0x10, 64);
+  const spanMatches =
+    declaredChunkCount === 0
+      ? firstChunkNumber === 0n &&
+        (lastChunkNumber === 0xffffffffffffffffn ||
+          (lastChunkNumber === 0n && usedSlotCount === 0))
+      : lastChunkNumber - firstChunkNumber + 1n === BigInt(declaredChunkCount);
+  if (!spanMatches)
+    diagnose(
+      state,
+      null,
+      null,
+      "chunk-number-mismatch",
+      `The file header states first and last chunk numbers ${firstChunkNumber} and ${lastChunkNumber}, which do not span the declared ${declaredChunkCount} chunk(s).`,
+    );
+  if (headerBlockBytes < FILE_HEADER_BYTES) return finish();
   const headerDiagnostics = state.diagnostics.length;
   if (declaredChunkCount !== usedSlotCount)
     diagnose(
