@@ -158,8 +158,7 @@ export const projectSessionError = (
     primary.retainPartialObservation(failure.partialObservation);
   if (failure.capturedOutput !== undefined)
     primary.retainCapturedOutput(failure.capturedOutput);
-  const cleanup =
-    failure.cleanupFailure ?? (failure.cleanupIncomplete ? failure : undefined);
+  const cleanup = failure.cleanupIncomplete ? failure : failure.cleanupFailure;
   const projected =
     cleanup === undefined
       ? primary

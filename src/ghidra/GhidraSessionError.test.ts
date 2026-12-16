@@ -6,6 +6,8 @@ import {
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
 import { projectSessionError } from "./GhidraSessionErrorProjection.js";
+import { completeGhidraStartupHandshake } from "./GhidraClientStartup.js";
+import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -414,4 +416,45 @@ it("retains producer diagnostics when attributing a typed access refusal", () =>
     producer: "file inspection",
     stage: "startup",
   });
+});
+
+it("keeps the remaining cleanup owner across operation and startup handoffs", async () => {
+  const first = new ProviderCleanupError("ghidra", ["first-fixture"], {});
+  const second = new ProviderCleanupError("ghidra", ["second-fixture"], {});
+  const timeout = new GhidraTimeoutError(
+    "Startup exceeded its deadline",
+    { stage: "startup" },
+    { timeoutMs: 80, cleanupFailure: first },
+  ).bindCleanupDependencies([second]);
+  const ping = new GhidraRemoteSessionError(
+    "Import identity mismatch",
+    { stage: "startup" },
+    { remoteCode: "import_identity_mismatch", cleanupFailure: first },
+  ).bindCleanupDependencies([second]);
+  const projected = projectSessionError("list_documents", timeout, projection);
+  const deadline = new ProviderStartupDeadline(1_000);
+  try {
+    const admitted = await completeGhidraStartupHandshake({
+      deadline,
+      request: async () => ({ ok: false, error: ping }),
+      parseSessionInfo: () => {
+        throw new Error("An unsuccessful ping has no session info");
+      },
+      failure: bindGhidraSessionFailure(() => ({ stage: "startup" })),
+    });
+    if (admitted.ok) throw new Error("Expected an admission error");
+    expect(admitted.error).toBeInstanceOf(GhidraAdmissionSessionError);
+    expect(projected.cleanupPrimary).toBeInstanceOf(AnalysisTimeoutError);
+
+    releaseOwnedCleanup(first);
+    for (const failure of [timeout, ping, projected, admitted.error]) {
+      expect(failure.cleanupIncomplete).toBe(true);
+      expect(failure.cleanupResources).toEqual(["second-fixture"]);
+    }
+    releaseOwnedCleanup(second);
+    for (const failure of [timeout, ping, projected, admitted.error])
+      expect(failure.cleanupIncomplete).toBe(false);
+  } finally {
+    deadline.dispose();
+  }
 });

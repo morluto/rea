@@ -72,7 +72,7 @@ export async function completeGhidraStartupHandshake(
       );
       return err(
         failure.cleanupIncomplete
-          ? admitted.withCleanupFailure(failure.cleanupFailure ?? failure)
+          ? admitted.withCleanupFailure(failure)
           : admitted,
       );
     }
