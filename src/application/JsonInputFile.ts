@@ -8,17 +8,14 @@ import type { FileHandle } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { getHeapStatistics } from "node:v8";
 
-import {
-  asStream,
-  flushable,
-  getFunctionList,
-  getManyValues,
-  isFlushable,
-  isFunctionList,
-  none,
-} from "stream-chain";
+import { asStream, flushable, getManyValues, none } from "stream-chain";
 import fun from "stream-chain/fun.js";
-import parser, { jsonParser } from "stream-json/parser.js";
+import {
+  jsonParser,
+  type Token,
+  type TokenConsumer,
+  type TokenSource,
+} from "stream-json/parser.js";
 import streamValues from "stream-json/streamers/stream-values.js";
 import streamArray from "stream-json/streamers/stream-array.js";
 
@@ -275,7 +272,7 @@ export const readJsonObjectFile = (
         let depth = 0;
         let key: string | undefined;
         let consume:
-          | ((token: parser.Token) => typeof none | Promise<typeof none>)
+          | ((token: Token) => typeof none | Promise<typeof none>)
           | undefined;
         const pack = packJsonScalars(operation, stats.size, path);
         await withJsonInputPipeline(signal, (pipelineSignal) =>
@@ -371,10 +368,10 @@ const memberConsumer = (
   path: string,
 ) => {
   let admit = admitJsonAssembly(operation, size, path);
-  const streamer: parser.TokenConsumer<{ readonly value: unknown }> =
+  const streamer: TokenConsumer<{ readonly value: unknown }> =
     member.mode === "array" ? streamArray() : streamValues();
   const consume = fun(
-    (token: parser.Token) => admit(token),
+    (token: Token) => admit(token),
     streamer,
     (row: unknown): typeof none | Promise<typeof none> => {
       if (typeof row !== "object" || row === null || !("value" in row))
@@ -396,7 +393,7 @@ const memberConsumer = (
       return none;
     },
   );
-  return (token: parser.Token): typeof none | Promise<typeof none> => {
+  return (token: Token): typeof none | Promise<typeof none> => {
     const consumed = consume(token);
     return consumed instanceof Promise ? consumed.then(() => none) : none;
   };
@@ -513,7 +510,7 @@ const JSON_TOKENIZER_OPTIONS = {
 const createDecodedJsonTokenizer = () =>
   jsonParser(JSON_TOKENIZER_OPTIONS) as (
     chunk: string | typeof none,
-  ) => ReturnType<parser.TokenSource>;
+  ) => ReturnType<TokenSource>;
 
 const classifyJsonTokens = <Value>(
   tokenize: () => Value,
@@ -538,7 +535,7 @@ const selectedJsonTokenStream = (
   size: number,
   path: string,
   signal: AbortSignal | undefined,
-  consume: (token: parser.Token) => typeof none | Promise<typeof none>,
+  consume: (token: Token) => typeof none | Promise<typeof none>,
 ) => {
   // The tokenizer consumes stream-chain's sentinel when a stream finishes.
   const tokenize = createDecodedJsonTokenizer();
@@ -561,23 +558,6 @@ const selectedJsonTokenStream = (
       return none;
     }),
   );
-};
-
-const jsonTokenizers = (
-  operation: string,
-  size: number,
-  path: string,
-): parser.TokenSource => {
-  const tokenizer = parser(JSON_TOKENIZER_OPTIONS);
-  if (!isFunctionList(tokenizer))
-    throw new Error("JSON tokenizer does not expose its processor stages");
-  return fun(
-    ...getFunctionList(tokenizer).map((processor) => {
-      const tokenize = (value: unknown): unknown =>
-        classifyJsonTokens(() => processor(value), operation, size, path);
-      return isFlushable(processor) ? flushable(tokenize) : tokenize;
-    }),
-  ) as parser.TokenSource;
 };
 
 const jsonReadFailure = (
@@ -651,7 +631,7 @@ const packJsonScalars = (
     partLength = 0;
     return text;
   };
-  return (token: parser.Token): parser.Token | typeof none => {
+  return (token: Token): Token | typeof none => {
     if (typeof token !== "object" || token === null || !("name" in token))
       throw new Error("Unexpected JSON parser token");
     switch (token.name) {
@@ -718,7 +698,7 @@ const admitJsonAssembly = (
 ) => {
   let projectedBytes = 0;
   let nextCheck = 0;
-  return (token: parser.Token): parser.Token => {
+  return (token: Token): Token => {
     if (typeof token !== "object" || token === null || !("name" in token))
       throw new Error("Unexpected JSON assembly token");
     if (token.name === "startObject" || token.name === "startArray") {
