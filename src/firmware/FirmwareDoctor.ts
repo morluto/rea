@@ -39,6 +39,7 @@ import {
 } from "../providers/classifyProviderFailure.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { prlimitArgumentVector } from "../process/LinuxResourceLimits.js";
+import { launcherFailureOf } from "../process/launchFailure.js";
 import {
   firmwareLimiterPath,
   inspectFirmwareExecutable,
@@ -310,6 +311,22 @@ export class FirmwareDoctor {
       );
     } catch (cause: unknown) {
       this.#throwIfCancelled();
+      const launchFailure = launcherFailureOf(cause);
+      if (launchFailure?.kind === "host-exhausted")
+        return {
+          ...diagnostic(
+            "ps",
+            false,
+            errorMessage(cause),
+            "runtime_failure",
+            "Free up host resources and run rea doctor again.",
+          ),
+          details: {
+            reason: "host_capacity",
+            system_code: launchFailure.code,
+            resource: launchFailure.resource,
+          },
+        };
       if (
         cause instanceof LinuxOwnedProcessPrerequisiteError &&
         cause.outputLimitBytes !== undefined

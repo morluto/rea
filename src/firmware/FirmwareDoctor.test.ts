@@ -447,6 +447,46 @@ linuxIt(
   },
 );
 
+linuxIt.each([
+  ["EAGAIN", "processes"],
+  ["ENOMEM", "memory"],
+  ["EMFILE", "file-descriptors"],
+  ["ENFILE", "file-descriptors"],
+] as const)(
+  "reports %s starting ps as host capacity without launching firmware probes",
+  async (code, resource) => {
+    const { environment } = await fixture();
+    const run = vi.fn<NonNullable<FirmwareDoctorHost["runCommand"]>>();
+    const doctor = new FirmwareDoctor(environment, "linux", {
+      prepareOwnership: async () => {
+        throw Object.assign(new Error("ps could not start"), {
+          code,
+          path: "/usr/bin/ps",
+          syscall: "spawn /usr/bin/ps",
+        });
+      },
+      runCommand: run,
+    });
+    const inspections = await doctor.inspect();
+    expect(inspections).toHaveLength(2);
+    for (const inspection of inspections) {
+      expect(inspection.available).toBe(false);
+      expect(inspection.checks).toContainEqual(
+        expect.objectContaining({
+          name: "ps",
+          ok: false,
+          classification: "runtime_failure",
+          detail: "ps could not start",
+          remediation: "Free up host resources and run rea doctor again.",
+          details: { reason: "host_capacity", system_code: code, resource },
+        }),
+      );
+    }
+    expect(run).not.toHaveBeenCalled();
+    expect(await doctor.close()).toBeUndefined();
+  },
+);
+
 linuxIt(
   "accepts a renamed util-linux prlimit and probes the configured engines",
   async () => {
