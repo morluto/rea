@@ -2,7 +2,7 @@ import { readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
@@ -42,6 +42,20 @@ const occurrenceFacts = (inventory: ArtifactInventoryResult) =>
     .toSorted((left, right) =>
       left.logical_path.localeCompare(right.logical_path),
     );
+
+const extractCliRegions = async (
+  cli: TestCli,
+  source: string,
+  directory: string,
+) => {
+  const extracted = await cli.run({
+    arguments: ["extract-artifact", source, "--json"],
+    environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
+  });
+  const result = readTemporaryArtifactExtraction(extracted);
+  expect(result.containment_verified).toBe(true);
+  return result.output_root;
+};
 
 const cases = [
   {
@@ -167,12 +181,7 @@ cliTest.for(cases)(
     expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
       "open_binary",
     ]);
-    const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: directory, TMP: directory, TEMP: directory },
-    });
-    const result = readTemporaryArtifactExtraction(extracted);
-    expect(result.containment_verified).toBe(true);
+    const cliRoot = await extractCliRegions(cli, source, directory);
     const call = await cli.sharedMcpCall!();
     await callOk(call, "open_binary", { path: source });
     try {
@@ -189,7 +198,7 @@ cliTest.for(cases)(
       );
       expect(mcp.containment_verified).toBe(true);
       for (const [path, bytes] of Object.entries(regions)) {
-        const cliBytes = await readFile(join(result.output_root, path));
+        const cliBytes = await readFile(join(cliRoot, path));
         expect(cliBytes.equals(bytes)).toBe(true);
         const mcpBytes = await readFile(join(mcp.output_root, path));
         expect(mcpBytes.equals(cliBytes)).toBe(true);
@@ -224,6 +233,7 @@ cliTest(
       arguments: ["inspect-artifact", path, "--json"],
     });
     const { graph } = readArtifactInspection(cliInspected);
+    const cliRoot = await extractCliRegions(cli, path, root);
     const call = await cli.sharedMcpCall!();
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
@@ -259,11 +269,10 @@ cliTest(
       const result = evidenceResult(extracted, artifactExtractionResultSchema);
       outputRoot = result.output_root;
       expect(result.containment_verified).toBe(true);
-      expect(
-        (await readFile(join(result.output_root, region))).equals(
-          Buffer.from("deadbeef", "hex"),
-        ),
-      ).toBe(true);
+      const cliBytes = await readFile(join(cliRoot, region));
+      expect(cliBytes.equals(Buffer.from("deadbeef", "hex"))).toBe(true);
+      const mcpBytes = await readFile(join(outputRoot, region));
+      expect(mcpBytes.equals(cliBytes)).toBe(true);
       expect((await readFile(path)).equals(bytes)).toBe(true);
       await unlink(path);
 
