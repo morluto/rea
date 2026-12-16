@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Run fast CI source tests on Linux ARM64 to reduce wait time for x64 runners.
-
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
 - Name the type of failed GitHub request in release proposal logs.
@@ -87,6 +85,8 @@
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
+
+- Run fast CI source tests on Linux ARM64 to reduce wait time for x64 runners.
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
 
