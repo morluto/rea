@@ -7,8 +7,6 @@ import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { workspaceCliTest } from "../support/cli/workspaceCliFixture.js";
 
-// Only the encoder's document size and one admitted I/O completion are
-// controlled. The real dispatcher owns signals, stdout and staged resources.
 const stagingHook = (phase: "stage" | "delivery" | "cleanup") =>
   `data:text/javascript,${encodeURIComponent(`
 import fs from "node:fs/promises";
@@ -127,7 +125,6 @@ workspaceCliTest.skipIf(!["linux", "darwin"].includes(process.platform)).for(
         expect(bytes).toBeGreaterThan(0);
         expect(bytes).toBeLessThan(24 * (65536 + 1));
       }
-      // Cleanup starts only after the full controlled document was delivered.
       if (phase === "cleanup") expect(bytes).toBe(24 * (65536 + 1));
     } finally {
       if (!child.stdin.destroyed) child.stdin.end("release");

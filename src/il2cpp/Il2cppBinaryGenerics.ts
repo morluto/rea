@@ -1,9 +1,9 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import type { Il2cppGenericMethodInstance } from "../domain/il2cpp/il2cppMetadata.js";
 import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
 import {
   hasPointerArrayCoverage,
-  hexAddress as hex,
   isExecutable,
   readPointer,
   readSlot,
@@ -18,44 +18,24 @@ import type {
   Il2cppMetadataLinkFacts,
 } from "./Il2cppMetadataFile.js";
 
-/** A record that contradicts another table, located by the record's address. */
 export interface Il2cppGenericMethodIssue {
-  /** genericMethodTable index of the row the record leaves unknown. */
   readonly row: number;
   readonly address: string;
   readonly message: string;
 }
 
-/** Registration facts and rows of the linked genericMethodTable. */
 export interface Il2cppGenericMethodLink {
-  /**
-   * Address of CodeRegistration's genericMethodPointersCount field; null with
-   * its count and the row stride when the table is empty, since no row then
-   * tells the candidate layouts apart.
-   */
   readonly generic_method_pointers_field: bigint | null;
   readonly generic_method_pointers_count: number | null;
   readonly generic_method_table: bigint;
   readonly generic_method_table_count: number;
-  /** Bytes per genericMethodTable row: 12, or 16 with adjustor thunk indices. */
   readonly generic_method_table_stride: 12 | 16 | null;
   readonly method_specs_count: number;
   readonly generic_insts_count: number;
-  /** Report rows; position is the genericMethodTable index. */
   readonly instances: Il2cppGenericMethodInstance[];
   readonly issues: Il2cppGenericMethodIssue[];
 }
 
-/**
- * Distance from CodeRegistration's start to codeGenModulesCount, with the
- * genericMethodTable row size each layout implies (Il2CppDumper's
- * Il2CppCodeRegistration): 27.0 = 96, 27.1/27.2/29 = 104
- * (genericAdjustorThunks), 29.1/31 = 120 (unresolved call pointers). Header
- * versions do not separate these minor versions, so every listed layout is
- * tried and exactly one must agree with the tables. Version 24 is left out:
- * its type-definition container offset and generic class layout are unchecked
- * against a real build. Version 39 container records are not decoded.
- */
 const CODE_REGISTRATION_LAYOUTS: Readonly<
   Record<
     number,
@@ -76,7 +56,6 @@ const CODE_REGISTRATION_LAYOUTS: Readonly<
   ],
 };
 
-/** Refuse an undecoded version before any binary table is read. */
 export const genericMethodLayouts = (version: number) => {
   const layouts = CODE_REGISTRATION_LAYOUTS[version];
   if (layouts === undefined)
@@ -87,24 +66,15 @@ export const genericMethodLayouts = (version: number) => {
   return layouts;
 };
 
-/** Bounds a count read from the image before the budget is checked for it. */
 export const GENERIC_TABLE_LIMIT = 0x1000000;
 const BATCH = 256;
 const MAX_ADDRESS = 0xffffffffffffffffn;
 
-/**
- * Resolve every genericMethodTable row the way Il2CppDumper does:
- * genericMethodIndex selects an Il2CppMethodSpec, whose method definition and
- * class/method Il2CppGenericInst give the name, and indices.methodIndex
- * selects the genericMethodPointers slot. The CodeRegistration layout is the
- * one candidate whose pointer, invoker and table counts bound every row.
- */
 export function* linkGenericMethodsSteps(
   image: NativeImage,
   metadata: Il2cppMetadataDecoded,
   facts: Il2cppMetadataLinkFacts,
   modulesField: bigint | null,
-  /** Null when the type table was inferred without a static MetadataRegistration. */
   metadataRegistration: bigint | null,
   options: Il2cppBinaryReadOptions,
 ): Generator<void, Il2cppGenericMethodLink> {
@@ -127,10 +97,6 @@ export function* linkGenericMethodsSteps(
       ? null
       : Number(value);
   };
-  // Int32 record fields; null when not file backed or loader-unresolved.
-  // readUInt32 refuses plain zero-fill, so a .bss record never reads as index
-  // 0; only a relocated pointer written into zero-fill would read, as its low
-  // 32 bits.
   const i32 = (address: bigint) => {
     const value = readUInt32(image, address);
     return typeof value === "number" ? value | 0 : null;
@@ -155,8 +121,6 @@ export function* linkGenericMethodsSteps(
       "generic-method-registration-not-found",
       `MetadataRegistration at 0x${metadataRegistration.toString(16)} holds no readable genericInsts, genericMethodTable and methodSpecs fields`,
     );
-  // Check the smallest row for every table entry against the remaining budget
-  // before resolving any; each row is then admitted as it is retained.
   options.beforeText?.(tableCount * IL2CPP_GENERIC_INSTANCE_MINIMUM_BYTES);
   if (tableCount === 0)
     return {
@@ -182,10 +146,6 @@ export function* linkGenericMethodsSteps(
     const wrapperArray = word(start + 8n);
     const pointersCount = count(start + 16n);
     const pointers = word(start + 24n);
-    // genericMethodPointers coverage is not part of the layout: each row
-    // reads its own slot, so one unmapped slot leaves only that row unknown.
-    // genericAdjustorThunks sits between the pointers and the invokers in
-    // every layout whose table rows carry an adjustor thunk index.
     const invokers = count(start + (layout.stride === 16 ? 40n : 32n));
     if (
       wrappers === null ||
@@ -235,8 +195,6 @@ export function* linkGenericMethodsSteps(
   const chosen = candidates[0]!;
   const specTable = specs;
   const rowAt = (row: number) => table + BigInt(row * chosen.stride);
-  // Il2CppDumper keys pointers by method spec and refuses a second row, so
-  // a shared spec is a contradiction; find them before any row is admitted.
   const specRows = new Map<number, number[]>();
   for (let row = 0; row < tableCount; row++) {
     if (row % BATCH === 0) yield;
@@ -262,9 +220,6 @@ export function* linkGenericMethodsSteps(
     options.beforeText,
     options.maxNativeTypeTextBytes,
   );
-  // Arguments must fill the container their owner declares; a damaged spec
-  // would otherwise name an instance that cannot exist. A null instance is
-  // left to the namer, as Il2CppDumper names it. Null when consistent.
   const argumentMismatch = (
     kind: "type" | "method",
     owner: number,
@@ -275,18 +230,12 @@ export function* linkGenericMethodsSteps(
     const given = readUInt32(image, instance);
     const declared =
       container === -1 ? 0 : facts.genericContainer(container)?.count;
-    // An unread or loader-unresolved count is left to the namer, which
-    // refuses it with its own message.
     if (typeof given !== "number" || given === declared) return null;
-    // Versions with generic linking decode every container record, so a miss
-    // is a damaged index, not an unread layout.
     return declared === undefined
       ? `gives ${kind} ${owner} ${given} generic arguments, but its generic container ${container} is out of range`
       : `gives ${kind} ${owner} ${given} generic arguments, but it declares ${declared}`;
   };
   const unknown = { state: "unknown", address: null, rva: null } as const;
-  // Index arithmetic on a damaged table pointer can leave the 64-bit address
-  // space; such an entry is reported at its genericMethodTable row instead.
   const entryAt = (base: bigint, index: number, size: number) => {
     if (index < 0) return null;
     const address = base + BigInt(index * size);
@@ -302,7 +251,6 @@ export function* linkGenericMethodsSteps(
     const classIndex = specAt === null ? null : i32(specAt + 4n);
     const methodIndex = specAt === null ? null : i32(specAt + 8n);
     if (shared.length > 1) {
-      // Name one other row, not all of them, so k sharing rows cost O(k).
       issue(
         row,
         at,
@@ -315,8 +263,6 @@ export function* linkGenericMethodsSteps(
         ...unknown,
       };
     }
-    // A method spec that contradicts the metadata leaves the row unknown: its
-    // slot address would be reported under a definition nothing confirms.
     const base = { method_spec: spec, method };
     let name: string | null = null;
     if (specAt === null)
@@ -363,7 +309,6 @@ export function* linkGenericMethodsSteps(
           try {
             name = yield* methodSpecName(method, classInstance, methodInstance);
           } catch (cause) {
-            // Capacity is a budget refusal, never a fact about this row.
             if (
               !(cause instanceof Il2cppBinaryFormatFailure) ||
               cause.kind === "limit"

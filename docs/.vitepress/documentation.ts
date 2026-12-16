@@ -1,4 +1,3 @@
-// Authored guide ownership: physical sources and stable public routes.
 const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
 const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
   text,
@@ -34,6 +33,11 @@ export const documentationSections = [
       guideAtRoute(
         "Guided MCP prompts and completion",
         "/mcp-prompts",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "A temporary MCP session",
+        "/temporary-mcp-session",
         "getting-started/",
       ),
     ],
@@ -135,6 +139,11 @@ export const documentationSections = [
       guideAtRoute(
         "Acquired NTFS metadata",
         "/ntfs-metadata",
+        "guides/native/",
+      ),
+      guideAtRoute(
+        "Windows Prefetch files",
+        "/windows-prefetch",
         "guides/native/",
       ),
       guideAtRoute("Binary hardening", "/binary-hardening"),
@@ -306,6 +315,11 @@ export const documentationSections = [
         "guides/apple/",
       ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
+      guideAtRoute(
+        "Classic Mac OS PEF containers",
+        "/pef-containers",
+        "guides/apple/",
+      ),
     ],
   },
   {
@@ -386,6 +400,7 @@ export const documentationSections = [
         "guides/firmware/",
       ),
       guideAtRoute("UBI images", "/ubi-images", "guides/firmware/"),
+      guideAtRoute("Linux romfs images", "/romfs-images", "guides/firmware/"),
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       guideAtRoute("ESP-IDF NVS partitions", "/esp-nvs", "guides/firmware/"),
@@ -455,6 +470,11 @@ export const documentationSections = [
       ),
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
+      guideAtRoute(
+        "Python wheel inspection",
+        "/python-wheel",
+        "guides/artifacts/",
+      ),
       guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",
@@ -536,6 +556,11 @@ export const documentationSections = [
       guideAtRoute(
         "Packet capture summaries",
         "/pcap-analysis",
+        "guides/data/",
+      ),
+      guideAtRoute(
+        "Offline Cargo manifests",
+        "/cargo-manifests",
         "guides/data/",
       ),
       guideAtRoute(
@@ -627,6 +652,8 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
+      guideAtRoute("REA guide", "/rea-guide"),
+      guideAtRoute("Architecture patterns", "/architecture-patterns"),
     ],
   },
   {

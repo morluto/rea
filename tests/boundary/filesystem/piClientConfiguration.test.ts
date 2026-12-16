@@ -39,8 +39,6 @@ const piPath = (
   env: Parameters<typeof supportedClients>[2],
 ) => supportedClients(home, platform, env).find(({ name }) => name === "pi");
 
-// Catch fallback to OMP paths, loss of relative overrides, and normalization
-// that differs from Pi's public getAgentDir()/normalizePath boundary.
 const command = currentClientRegistrationCommand();
 
 const piLauncherEntry = (argv: readonly string[]) => ({
@@ -174,10 +172,80 @@ const trustPiProject = async (home: string, projectDir: string) => {
 };
 
 describe("Pi registration semantics", () => {
+  it.each([false, true])(
+    "preserves an explicit enabled setting (%s) and reports how to enable a disabled server",
+    async (enabled) => {
+      const { home, client } = await piClient();
+      await writeFile(
+        client.configPath,
+        JSON.stringify({
+          mcpServers: {
+            rea: { ...piLauncherEntry(command), enabled, timeout: 45 },
+          },
+        }),
+      );
+
+      const environment = { REA_GHIDRA_STARTUP_TIMEOUT_MS: "17000" };
+      expect(
+        await configureClientConfiguration(client, environment, command),
+      ).toMatchObject({ status: "configured" });
+      const saved = await readFile(client.configPath, "utf8");
+      expect(JSON.parse(saved).mcpServers.rea).toMatchObject({
+        enabled,
+        timeout: 45,
+        env: environment,
+      });
+      expect(
+        await configureClientConfiguration(client, environment, command),
+      ).toEqual({ status: "unchanged" });
+      expect(await readFile(client.configPath, "utf8")).toBe(saved);
+
+      const status = (await readStatusesWithEmptyEnvironment(home)).find(
+        ({ client: name }) => name === "pi",
+      );
+      if (!enabled)
+        expect(status).toMatchObject({
+          state: "stale",
+          remediation: "Open /mcp in Pi and enable the REA server.",
+        });
+    },
+  );
+
+  it("reports a missing launcher before advising how to enable Pi's server", async () => {
+    const { home, client } = await piClient();
+    const script = join(
+      home,
+      "npm-cache",
+      "_npx",
+      "af752b90495482d7",
+      "node_modules",
+      "rea-agents",
+      "scripts",
+      "rea.mjs",
+    );
+    await writeFile(
+      client.configPath,
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            ...piLauncherEntry([process.execPath, script, "mcp"]),
+            enabled: false,
+          },
+        },
+      }),
+    );
+
+    const status = (await readStatusesWithEmptyEnvironment(home)).find(
+      ({ client: name }) => name === "pi",
+    );
+    expect(status).toMatchObject({ state: "stale", command_identity: "owned" });
+    expect(status?.remediation).toMatch(
+      /npx cache entry that npm has removed.*Open \/mcp in Pi and enable the REA server\./u,
+    );
+  });
+
   it("preserves unrelated content and OMP-only lists during setup, repeat, and uninstall", async () => {
     const { home, client } = await piClient();
-    // Pi loads mcp.json with strict JSON, so the retained unrelated settings
-    // are valid strict JSON rather than the commented JSONC fixture.
     const original = `{"autoEnableCodemode": false,
   "mcpServers": { "other": { "command": "other-server" } },
   "enabledServers": ["other"],
@@ -903,7 +971,6 @@ describe("Pi project trust enforcement", () => {
       rea: { enabled: false },
     });
 
-    // Without trust decision in trust.json or settings.json, project is untrusted
     const statuses = await readStatusesWithEmptyEnvironment(home);
     const piStatus = statuses.find(({ client: c }) => c === "pi");
     expect(piStatus).toMatchObject({
@@ -913,7 +980,6 @@ describe("Pi project trust enforcement", () => {
       config_path: client.configPath,
     });
 
-    // Now trust the project and verify project configuration is selected
     await trustPiProject(home, projectDir);
     const trustedStatuses = await readStatusesWithEmptyEnvironment(home);
     const trustedPiStatus = trustedStatuses.find(({ client: c }) => c === "pi");

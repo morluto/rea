@@ -299,8 +299,6 @@ printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-cli\\n'
         filesystem_error: "EACCES",
       });
     }
-    // A parent component that is a file, a symlink loop and a missing path
-    // fail before any process starts, so no exit code is reported.
     const loop = workspace.path("adb-loop");
     await symlink(loop, loop);
     for (const [binary, filesystemError] of [

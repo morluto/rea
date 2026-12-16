@@ -10,7 +10,6 @@ import { HopperReleaseError } from "./HopperReleaseFeed.js";
 const suppliedCacheRoot = (environment: Readonly<NodeJS.ProcessEnv>) =>
   environment.XDG_CACHE_HOME || undefined;
 
-/** Settings consulted to locate the authenticated release cache. */
 export const linuxHopperReleaseCacheLocationSettings = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): readonly string[] => [
@@ -20,7 +19,6 @@ export const linuxHopperReleaseCacheLocationSettings = (
     : []),
 ];
 
-/** One owner for the selected cache location, shared with the approval plan. */
 export const linuxHopperReleaseCacheDirectory = (
   environment: Readonly<NodeJS.ProcessEnv>,
   selectedHome?: string,

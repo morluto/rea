@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { projectNibViewHierarchy } from "./NibViewHierarchy.js";
 import { InterfaceBuilderDecodeBudget } from "./InterfaceBuilderDecodeBudget.js";
 
-// Use the same budget and diagnostic accounting as Interface Builder's NIB owner.
 const projectFixture = (
   objects: Parameters<typeof projectNibViewHierarchy>[0],
   retainedIds: ReadonlySet<number>,

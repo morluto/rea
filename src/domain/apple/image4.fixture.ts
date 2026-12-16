@@ -1,11 +1,3 @@
-/**
- * Synthetic Image4 DER. Not a firmware image. The layout follows the public
- * Image4 descriptions: an IM4P keybag is an OCTET STRING wrapping a DER
- * SEQUENCE of keybags, compression is SEQUENCE { INTEGER algorithm, INTEGER
- * size }, and IM4M / IM4R entries sit in PRIVATE-class tags whose
- * high-tag number is the entry's four-character code.
- */
-
 export const derLength = (length: number): Buffer => {
   if (length < 0x80) return Buffer.from([length]);
   const bytes: number[] = [];
@@ -20,7 +12,6 @@ export const derLength = (length: number): Buffer => {
 export const tlv = (tag: number, content: Buffer): Buffer =>
   Buffer.concat([Buffer.from([tag]), derLength(content.length), content]);
 
-/** Identifier octets for a constructed PRIVATE tag numbered by a 4CC. */
 export const privateIdentifier = (fourCc: string): Buffer => {
   let number = Buffer.from(fourCc, "latin1").readUInt32BE(0);
   const groups: number[] = [];
@@ -36,7 +27,6 @@ export const privateIdentifier = (fourCc: string): Buffer => {
   ]);
 };
 
-/** `[PRIVATE fourCc] { content }`, as Image4 manifests and restore info use. */
 export const privateTagged = (fourCc: string, content: Buffer): Buffer =>
   Buffer.concat([
     privateIdentifier(fourCc),
@@ -120,7 +110,6 @@ export const keybag = (
     ),
   );
 
-/** IM4P compression algorithm 1 is LZFSE. */
 export const LZFSE_ALGORITHM = 1;
 
 export const compressionInfo = (
@@ -128,11 +117,9 @@ export const compressionInfo = (
   uncompressedSize: number,
 ): Buffer => sequence(integer(algorithm), integer(uncompressedSize));
 
-/** `[PRIVATE name] SEQUENCE { IA5String name, value }`. */
 export const property = (name: string, value: Buffer): Buffer =>
   privateTagged(name, sequence(ia5(name), value));
 
-/** `[PRIVATE name] SEQUENCE { IA5String name, SET { properties } }`. */
 export const manifestObject = (name: string, ...properties: Buffer[]): Buffer =>
   privateTagged(name, sequence(ia5(name), derSet(...properties)));
 
@@ -209,10 +196,6 @@ export const img4 = (
 ): Buffer =>
   sequence(ia5("IMG4"), payload, explicit(0, manifest), explicit(1, restore));
 
-/**
- * `complzss` header plus four stored bytes. Offset 8 is a big-endian adler32
- * that is not the size. Offset 12 is the big-endian uncompressed size.
- */
 export const complzssPayload = (uncompressed: number): Buffer => {
   const payload = Buffer.alloc(20);
   payload.write("complzss", 0, "ascii");

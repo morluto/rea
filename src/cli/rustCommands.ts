@@ -9,7 +9,6 @@ import { PRODUCER_LIMITS_HELP } from "./producerLimitsOption.js";
 import type { CliInstance } from "./types.js";
 import { UNIVERSAL_SLICE_ARCHITECTURE_FIELD } from "./universalSliceOption.js";
 
-/** Resolve caller paths and inspect embedded Rust dependencies through the shared workflow. */
 export const registerRustCommands = (
   cli: CliInstance,
   logger: Logger,

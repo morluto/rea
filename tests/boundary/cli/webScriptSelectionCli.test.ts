@@ -39,7 +39,7 @@ it("forwards an interrupt into the export workflow and reports cancellation", as
     });
   const previousExitCode = process.exitCode;
   try {
-    const output = await command.run({
+    const { value: output } = await command.run({
       structuredOutput: false,
       stdoutIsTerminal: false,
       options: {},
@@ -73,7 +73,7 @@ it.each(["cleanup failure", "cancellation during cleanup"] as const)(
       });
     const previousExitCode = process.exitCode;
     try {
-      const output = await command.run({
+      const { value: output } = await command.run({
         structuredOutput: false,
         stdoutIsTerminal: false,
         options: {},
@@ -106,7 +106,7 @@ it("closes export resources when the operation throws", async () => {
     .spyOn(ArtifactResourceScope.prototype, "close")
     .mockResolvedValue();
   try {
-    const output = await command.run({
+    const { value: output } = await command.run({
       structuredOutput: false,
       stdoutIsTerminal: false,
       options: {},
@@ -192,8 +192,6 @@ cliTest(
       expect(response.json).toMatchObject({
         code: "invalid_request",
         category: "invalid_input",
-        // A schema-valid path the filesystem refused: the fix is named,
-        // not the input schema.
         remediation: {
           action: expect.stringContaining(
             "Choose a different destination path",

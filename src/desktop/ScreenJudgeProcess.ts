@@ -7,7 +7,11 @@ import { z } from "zod";
 
 import type { ScreenJudge } from "../domain/desktop/appTaskScreen.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
-import { cancelledBy, carriedReason } from "../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  carriedReason,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -40,7 +44,6 @@ const readJudgeAnswer = (stdout: string): Awaited<ReturnType<ScreenJudge>> => {
   };
 };
 
-/** A failure whose cleanup completes when its owner's lease is released. */
 interface Retained {
   readonly lease: AnalysisCleanupLease;
   readonly failure: ProviderCleanupError;
@@ -56,7 +59,6 @@ const retained = (
   return { lease, failure };
 };
 
-/** Own the judge, its descendants and the screenshot until cleanup is confirmed. */
 export class ScreenJudgeProcess {
   readonly #retained = new Set<Retained>();
 
@@ -77,7 +79,7 @@ export class ScreenJudgeProcess {
         },
       );
     }
-    if (signal.aborted) throw cancelledBy("check_build_task", signal);
+    if (isAborted(signal)) throw cancelledBy("check_build_task", signal);
     const python = await agentEnvInterpreter(
       this.environment,
       "check_build_task",
@@ -212,7 +214,6 @@ export class ScreenJudgeProcess {
     return failure;
   }
 
-  /** Retry unconfirmed process and screenshot cleanup before releasing the computer. */
   async close(): Promise<ComputerRelease> {
     const failures: string[] = [];
     const resources: string[] = [];

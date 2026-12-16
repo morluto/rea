@@ -10,6 +10,7 @@ import type {
   JavaScriptSemanticFingerprint,
   JavaScriptSemanticGraphNode,
   JavaScriptSemanticGraphUnknown,
+  JavaScriptSemanticUnknownOmission,
 } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import {
   JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
@@ -117,20 +118,15 @@ interface FileContext extends SemanticFlowProjectionContext {
   >;
 }
 
-/** One prepared application fit; adopting it is the only mutation. */
 export interface PreparedJavaScriptSemanticFileProjection {
   readonly trimmed: boolean;
   readonly retainedProjection: JavaScriptSemanticFileProjection | null;
   readonly adopt: () => void;
 }
 
-/** File-local semantic projection that does not retain consumed source IR. */
 export interface JavaScriptSemanticGraphProjection {
-  /** Node capacity offered to the next independently analyzed source file. */
   readonly remainingFileCapacity: () => JavaScriptSemanticProjectionCapacity;
-  /** Order-independent per-file capacity for decoupled source analysis. */
   readonly perFileCapacity: () => JavaScriptSemanticProjectionCapacity;
-  /** Adopt decoded file-local facts; final validation and proof remain in this realm. */
   readonly adoptFileProjection: (
     projection: JavaScriptSemanticFileProjection,
   ) => void;
@@ -138,14 +134,12 @@ export interface JavaScriptSemanticGraphProjection {
     projection: JavaScriptSemanticFileProjection,
     sourceLimits?: JavaScriptSourceProjectionLimits,
   ) => PreparedJavaScriptSemanticFileProjection;
-  /** Fit a per-file-bounded projection into remaining application capacity deterministically. */
   readonly fitAndAdoptFileProjection: (
     projection: JavaScriptSemanticFileProjection,
   ) => {
     readonly trimmed: boolean;
     readonly retainedProjection: JavaScriptSemanticFileProjection | null;
   };
-  /** Preserve JavaScript-source unknowns; other file kinds have no semantic module. */
   readonly recordUnavailableFile: (
     file: JavaScriptArtifactFile,
     reason: string,
@@ -157,17 +151,11 @@ export interface JavaScriptSemanticGraphProjection {
     ir: JavaScriptSemanticIr,
     paths?: readonly ElectronCallPath[],
   ) => void;
-  /** Project one file in steps between its projection passes. */
   readonly projectFileSteps: (
     file: JavaScriptArtifactFile,
     ir: JavaScriptSemanticIr,
     paths?: readonly ElectronCallPath[],
   ) => Generator<void, void>;
-  /**
-   * Seal the graph. `precisionControls` are the `semantic_precision`
-   * budgets that limited its sources; coverage records them beside the
-   * retention ceilings that stopped it.
-   */
   readonly finish: (
     rootArtifactSha256: string,
     applicationGraph: ApplicationGraph,
@@ -180,19 +168,11 @@ export interface JavaScriptSemanticGraphProjection {
   ) => Generator<void, JavaScriptSemanticGraph>;
 }
 
-/** Ceilings whose offered budget actually stopped retention. */
 interface SemanticCeilingReached {
   total: boolean;
   perFile: boolean;
 }
 
-/**
- * Attribute a drop to the ceiling that bound this file's offer.
- *
- * The offer is the minimum of the per-file ceiling and the remaining
- * application room. Only that smaller ceiling stopped retention. When the
- * two values are equal, both did.
- */
 const noteSemanticCeilingReached = (
   reached: SemanticCeilingReached,
   totalRoom: number,
@@ -210,7 +190,6 @@ const semanticUnknownOccurrences = (
   return count;
 };
 
-/** Fit already-produced facts identically in the worker and application realm. */
 export const fitJavaScriptSemanticFileProjection = (
   projection: JavaScriptSemanticFileProjection,
   capacity: JavaScriptSemanticProjectionCapacity,
@@ -271,10 +250,12 @@ export const fitJavaScriptSemanticFileProjection = (
     projection,
     capacity.unknowns,
   );
-  const omissions = [
+  const omissions = new Map<string, JavaScriptSemanticUnknownOmission>();
+  for (const omission of [
     ...unknownPlan.omissions,
     ...(projection.omittedUnknownOccurrences ?? []),
-  ];
+  ])
+    recordSemanticUnknownOmission(omissions, omission);
   const contextIds = new Set<string>();
   for (const items of [
     keptNodes,
@@ -294,9 +275,9 @@ export const fitJavaScriptSemanticFileProjection = (
     projection: {
       roots: keptRoots,
       nodesTruncated: projection.nodesTruncated || nodesDroppedByApp,
-      ...(omissions.length === 0
+      ...(omissions.size === 0
         ? {}
-        : { omittedUnknownOccurrences: omissions }),
+        : { omittedUnknownOccurrences: [...omissions.values()] }),
       ...(Object.keys(unknownPlan.emissionCounts).length === 0
         ? {}
         : { unknownEmissionCounts: unknownPlan.emissionCounts }),
@@ -309,7 +290,6 @@ export const fitJavaScriptSemanticFileProjection = (
   };
 };
 
-/** Accumulate semantic nodes while each source IR is still file-local. */
 export const createJavaScriptSemanticGraphProjection = (
   limits: {
     readonly totalNodes?: number;
@@ -318,7 +298,6 @@ export const createJavaScriptSemanticGraphProjection = (
     readonly fileUnknowns?: number;
   } = {},
 ): JavaScriptSemanticGraphProjection => {
-  // Bound total and per-file work so a large dependency cannot starve the graph.
   const nodeCeiling =
     limits.totalNodes ?? JAVASCRIPT_ANALYSIS_RESOURCE_DEFAULTS.semanticNodes;
   const fileNodeCeiling =
@@ -384,9 +363,6 @@ export const createJavaScriptSemanticGraphProjection = (
     );
     for (const fingerprint of yield* projectFileSteps(file, ir, state, paths))
       fingerprints.push(fingerprint);
-    // Nodes were dropped only if the budget actually blocked creation. A file
-    // that exactly fills its share ends with a zero budget without dropping
-    // anything, so the remaining budget alone cannot decide truncation.
     if (state.fileNodesDropped) {
       truncatedFiles += 1;
       noteSemanticCeilingReached(
@@ -455,7 +431,6 @@ export const createJavaScriptSemanticGraphProjection = (
       evidence_contexts: state.evidenceContexts.ownedContexts,
       nodes: [...state.nodes.values()],
       relations,
-      // The input is transferred to the factory; `fingerprints` is cleared below.
       fingerprints: [...fingerprints],
       unknowns,
       coverage: {
@@ -599,7 +574,7 @@ export const createJavaScriptSemanticGraphProjection = (
         for (const unknown of result.unknowns)
           state.unknowns.set(unknown.unknown_id, unknown);
         for (const omission of omissions)
-          recordSemanticUnknownOmission(state, omission);
+          recordSemanticUnknownOmission(state.unknownOmissions, omission);
         if (sourceNodes || applicationNodes) truncatedFiles += 1;
         if (sourceNodes) nodeCeilingsReached.perFile = true;
         if (applicationNodes) nodeCeilingsReached.total = true;
@@ -624,8 +599,6 @@ export const createJavaScriptSemanticGraphProjection = (
       unknowns: fileUnknownCeiling,
     }),
     adoptFileProjection: (projection) => {
-      // Production offers remainingFileCapacity(), already the minimum of
-      // the per-file ceiling and the room left in the application total.
       const remainingNodes = nodeCeiling - state.nodes.size;
       const remainingUnknowns = unknownCeiling - state.unknowns.size;
       const newNodes = projection.nodes.filter(
@@ -649,7 +622,7 @@ export const createJavaScriptSemanticGraphProjection = (
           "Transferred semantic unknowns exceed the offered tree capacity",
         );
       for (const omission of projection.omittedUnknownOccurrences ?? [])
-        recordSemanticUnknownOmission(state, omission);
+        recordSemanticUnknownOmission(state.unknownOmissions, omission);
       for (const context of projection.evidenceContexts)
         state.evidenceContexts.adopt(context);
       for (const node of newNodes) {
@@ -685,8 +658,6 @@ export const createJavaScriptSemanticGraphProjection = (
       return plan;
     },
     recordUnavailableFile: (file, reason, limits, unknownReason) => {
-      // Both full and incremental construction enter here. Metadata/native
-      // processing gaps belong to the application graph, never JavaScript IR.
       if (file.kind !== "javascript") return;
       const retainedLimits = javaScriptAnalysisCoverageLimits(limits);
       for (const limit of retainedLimits) {
@@ -781,7 +752,6 @@ export const createJavaScriptSemanticGraphProjection = (
   };
 };
 
-/** Project one source with the parent's remaining retained capacities, retaining no full IR. */
 export function* projectJavaScriptSemanticFileSteps(
   file: JavaScriptArtifactFile,
   ir: JavaScriptSemanticIr,
@@ -879,8 +849,6 @@ function* projectFileWithEvidenceSteps(
       },
     });
   yield* projectElectronSemanticCallPaths(file, paths, state);
-  // Node creation keeps source order, which the per-file node budget relies
-  // on; yields between nodes do not change it.
   const callableNodes = new Map<string, JavaScriptSemanticGraphNode>();
   for (const [index, callable] of ir.callables.entries()) {
     if (index % 64 === 0) yield;
@@ -890,7 +858,6 @@ function* projectFileWithEvidenceSteps(
       location: callable.location,
       label: callable.name,
       functionNodeId: null,
-      // The label is display text; keep the exact name, which may be "".
       properties: { name: callable.name },
     });
     if (node !== null) callableNodes.set(callable.callableId, node);
@@ -954,8 +921,6 @@ function* projectFileWithEvidenceSteps(
       definitions.referenceNodes,
     ),
   };
-  // Each pass completes before the next starts, so yielding between passes
-  // keeps projection order and results unchanged.
   for (const project of FILE_PROJECTION_PASSES) {
     yield;
     const steps = project(context);
@@ -1044,9 +1009,6 @@ function* createCallSiteNodes(
       label: call.kind,
       functionNodeId: owner,
     };
-    // Include the complete node and worker JSON envelope before retaining any
-    // arguments. Each entry is charged by its encoded size and comma, so even
-    // worst-case escaping cannot overflow the worker's single-record ceiling.
     let recordBytes = 0;
     if (call.arguments.some((argument) => Object.hasOwn(argument, "literal"))) {
       const baseline = constructSemanticGraphNode(file, nodeInput, state);
@@ -1318,8 +1280,6 @@ const projectCalls = (context: FileContext): void => {
       context.callResolutions.get(flow.callSiteId) ?? "candidate";
     const target = context.bindingNodes.get(flow.bindingId);
     const returns = returnFlowsByCallSite.get(flow.callSiteId) ?? [];
-    // A literal argument may influence the invocation. The assigned value
-    // comes from modeled returns, so an ignored parameter does not reach it.
     if (returns.length === 0) {
       addRelation(context.state, {
         source: context.callSiteNodes.get(flow.callSiteId),
@@ -1364,7 +1324,6 @@ const createArgumentNode = (
       : {}),
   });
 
-/** Per-file projection passes, run in this order with a yield between each. */
 const FILE_PROJECTION_PASSES: readonly ((
   context: FileContext,
 ) => Iterator<void, void> | void)[] = [

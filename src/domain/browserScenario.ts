@@ -72,7 +72,6 @@ const secretReferencesInValue = (
   value: BrowserScenarioValue | undefined,
 ): readonly string[] => (value?.source === "secret" ? [value.secret_id] : []);
 
-/** A request step's header values, with Basic credentials as their two parts. */
 const headerValues = (
   action: Extract<BrowserScenarioAction, { action: "request" }>,
 ) =>
@@ -80,7 +79,6 @@ const headerValues = (
     value.source === "basic_credentials" ? value.parts : [value],
   );
 
-/** Every string in a JSON value, at any depth. */
 const jsonStrings = (value: JsonValue | undefined): readonly string[] => {
   if (typeof value === "string") return [value];
   if (Array.isArray(value)) return value.flatMap(jsonStrings);
@@ -89,7 +87,6 @@ const jsonStrings = (value: JsonValue | undefined): readonly string[] => {
   return [];
 };
 
-/** The saved values a step sends: `{saved:name}` in a request path, JSON string or goto URL, and saved header values and credential parts. */
 const sentSavedNames = (action: BrowserScenarioAction): readonly string[] => {
   if (action.action === "goto")
     return savedPlaceholderNames(action.destination.url, SAVED_URL_PLACEHOLDER);
@@ -104,7 +101,6 @@ const sentSavedNames = (action: BrowserScenarioAction): readonly string[] => {
   ];
 };
 
-/** The names a step saves: a request's `save`, or a UI step's `save_response`. */
 const savedNames = (action: BrowserScenarioAction): readonly string[] =>
   action.action === "request"
     ? action.save.map(({ name }) => name)
@@ -135,7 +131,6 @@ const actionSecretReferences = (
   return [];
 };
 
-/** Each saved value a step sends was saved by an earlier step. */
 const validateSavedValues = (
   scenario: ScenarioShape,
   context: z.RefinementCtx,
@@ -153,7 +148,6 @@ const validateSavedValues = (
   });
 };
 
-/** Request steps stay on the start origin and send a body only with methods that carry one. */
 const validateRequestSteps = (
   scenario: ScenarioShape,
   context: z.RefinementCtx,
@@ -215,7 +209,6 @@ const validateRequestSteps = (
           ["actions", index, "headers", position, "value", "parts", 0, "value"],
           "A Basic username cannot contain a colon, which separates the username from the password",
         );
-      // Evidence records literals as written, so a password must come from a reference.
       const password =
         header.value.source === "basic_credentials"
           ? header.value.parts[1]
@@ -290,7 +283,6 @@ const validateBrowserScenario = (
 
   validateRequestSteps(scenario, context);
   validateSavedValues(scenario, context);
-  // Reference identity is global; source uses remain in the parsed scenario.
   const references = new Set(scenario.actions.flatMap(actionSecretReferences));
   for (const reference of destinationSecretReferences(scenario.start_url))
     references.add(reference);
@@ -299,15 +291,16 @@ const validateBrowserScenario = (
   validateSecretReferences(scenario, references, context);
 };
 
-/** Strict provider-neutral contract for one controlled browser scenario. */
 export const browserScenarioSchema = browserScenarioInputSchema.superRefine(
   validateBrowserScenario,
 );
 export type BrowserScenario = z.infer<typeof browserScenarioSchema>;
 
-/** One literal transport credential a scenario supplies inline. */
+export const admittedBrowserScenarioSchema = z
+  .custom<ScenarioShape>()
+  .superRefine(validateBrowserScenario);
+
 export interface ScenarioLiteralCredential {
-  /** Redaction identity, shared by captured content and Evidence parameters. */
   readonly id: string;
   readonly value: string;
 }
@@ -318,13 +311,6 @@ const headerCredentialId = (stepId: string, name: string): string =>
 const cookieCredentialId = (index: number): string =>
   `literal:storage.cookies.${String(index)}`;
 
-/**
- * Literal Authorization values and cookie seeds, which are transport
- * credentials by protocol definition, to redact like declared secrets. A
- * header's credential is the text it sends, its prefix joined to the literal,
- * and the literal on its own.
- * Empty when the caller chose to retain them or none are supplied.
- */
 export const scenarioLiteralCredentials = (
   scenario: BrowserScenario,
 ): readonly ScenarioLiteralCredential[] => {
@@ -341,8 +327,6 @@ export const scenarioLiteralCredentials = (
         const id = headerCredentialId(action.step_id, header.name);
         const sent = `${header.prefix ?? ""}${header.value.value}`;
         if (sent !== "") credentials.push({ id, value: sent });
-        // The bare literal is protected too when the prefix composes it, so a
-        // page that echoes only the token is still redacted.
         if (header.value.value !== "" && header.value.value !== sent)
           credentials.push({ id: `${id}.value`, value: header.value.value });
       }
@@ -356,10 +340,6 @@ export const scenarioLiteralCredentials = (
   return credentials;
 };
 
-/**
- * The scenario as Evidence records it: literal credentials replaced by their
- * redaction markers unless the caller chose to retain them.
- */
 export const scenarioWithRedactedLiteralCredentials = (
   scenario: BrowserScenario,
 ): BrowserScenario => {
@@ -382,7 +362,6 @@ export const scenarioWithRedactedLiteralCredentials = (
               const id = headerCredentialId(action.step_id, header.name);
               if (header.value.source !== "literal" || !ids.has(id))
                 return header;
-              // The marker stands for the whole sent text, prefix included.
               const { prefix: _sent, ...rest } = header;
               return { ...rest, value: marked(header.value, id) };
             }),

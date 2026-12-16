@@ -3,7 +3,6 @@ import {
   type ArtifactResourceOwner,
 } from "../resources/index.js";
 
-/** Retain a cancelled response branch until its underlying cancellation settles. */
 export class ResponseBodyCleanup {
   readonly #scope = new ArtifactResourceScope();
 

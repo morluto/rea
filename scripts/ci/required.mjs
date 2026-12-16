@@ -49,7 +49,6 @@ if (
   );
 if (outputs.tier === "full" && selectedScopes.length !== CI_FLAGS.length)
   throw new Error("Full qualification requires every canonical CI scope");
-// Only a fast pull-request plan may run a selected test subset.
 const testMode = outputs.test_mode;
 if (
   !["full", "selected"].includes(testMode) ||
@@ -115,21 +114,33 @@ if (pendingWindowsTests) {
   if (
     report.version !== 1 ||
     report.success !== true ||
+    (report.reason !== undefined && report.reason !== "passed") ||
+    (report.unhandledErrors !== undefined && report.unhandledErrors !== 0) ||
     typeof report.root !== "string" ||
     !win32.isAbsolute(report.root) ||
-    !Array.isArray(report.files)
+    !Array.isArray(report.files) ||
+    report.files.some(
+      (file) =>
+        typeof file?.name !== "string" ||
+        file.name.length === 0 ||
+        !["passed", "skipped"].includes(file.state),
+    )
   )
     throw new Error("Invalid Windows test coverage report");
-  const passed = new Set(
-    report.files
-      .filter(({ state }) => state === "passed")
-      .map(({ name }) =>
-        win32
-          .relative(report.root, win32.resolve(report.root, name))
-          .replaceAll("\\", "/"),
-      ),
+  const statesByPath = new Map();
+  for (const { name, state } of report.files) {
+    const path = win32
+      .relative(report.root, win32.resolve(report.root, name))
+      .replaceAll("\\", "/");
+    if (statesByPath.has(path))
+      throw new Error(
+        "Duplicate Windows test coverage for " + JSON.stringify(path),
+      );
+    statesByPath.set(path, state);
+  }
+  const missing = expected.filter(
+    (file) => statesByPath.get(file) !== "passed",
   );
-  const missing = expected.filter((file) => !passed.has(file));
   if (missing.length)
     throw new Error(
       "Selected tests did not pass on Windows: " + missing.join(", "),

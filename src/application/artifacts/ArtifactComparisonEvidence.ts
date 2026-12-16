@@ -33,44 +33,26 @@ import {
 
 const OPERATION = "compare_artifacts";
 
-/** Both comparison sides, each resolved to its exact complete inventory owner. */
 export interface ArtifactComparisonSources {
   readonly left: Evidence;
   readonly right: Evidence;
-  /**
-   * Authenticated source records reachable from `left` and `right`, including
-   * nested `inspect_artifact` inventories and linked records from input bundles
-   * or the session ledger.
-   */
   readonly sourceEvidence?: readonly Evidence[];
 }
 
-/** A completed comparison and the derived Evidence citing both complete inputs. */
 export interface ArtifactComparisonOutcome {
   readonly comparison: ArtifactComparisonResult;
   readonly evidence: Evidence;
 }
 
-/** A caller-selected path inventoried in place for one comparison side. */
 export type ArtifactPathSource = z.output<typeof artifactPathSourceSchema>;
 
-/** How a comparison reads its sources: Evidence files, and paths to inventory. */
 export interface ArtifactComparisonSourceOptions extends EvidenceFileReadOptions {
-  /**
-   * Inventory a selected path and return its complete inventory Evidence.
-   * Absent, path sources are refused.
-   */
   readonly inventoryPath?: (
     source: ArtifactPathSource,
     signal: AbortSignal | undefined,
   ) => Promise<Result<Evidence, AnalysisError>>;
 }
 
-/**
- * Select both sides: inventory a path in place, or authenticate Evidence
- * through the shared source owner and resolve a summary to its exact
- * retained parent inventory.
- */
 export const resolveArtifactComparisonSources = async (
   input: unknown,
   evidenceById: EvidenceLookup | undefined,
@@ -143,7 +125,6 @@ export const resolveArtifactComparisonSources = async (
   const left = await resolveSide("left");
   if (!left.ok) return left;
   const right = await resolveSide("right");
-  // The completed left inventory survives the right side's failure.
   if (!right.ok)
     return err(
       right.error.retainArgumentObservation("left", left.value.evidence),
@@ -160,11 +141,6 @@ export const resolveArtifactComparisonSources = async (
   });
 };
 
-/**
- * The complete source closure for a comparison: every linked record collected
- * for `left` and `right` (including nested `inspect_artifact` inventories),
- * dependencies before dependents and deduplicated by `evidence_id`.
- */
 export const artifactComparisonSourceEvidence = (
   sources: ArtifactComparisonSources,
 ): readonly Evidence[] =>
@@ -175,7 +151,6 @@ export const artifactComparisonSourceEvidence = (
     undefined,
   );
 
-/** Compare resolved inventories and derive Evidence citing both complete owners. */
 export const compareArtifactEvidence = ({
   left,
   right,
@@ -187,7 +162,6 @@ export const compareArtifactEvidence = ({
   try {
     comparison = compareArtifacts(left, right);
   } catch (cause: unknown) {
-    // Typed causes already name the failed constraint; keep their issues.
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
   }
@@ -215,11 +189,6 @@ export const compareArtifactEvidence = ({
   });
 };
 
-/**
- * Compare resolved inventories for a session: the derived Evidence, both
- * sources to retain, and the residual question a changed, unknown or
- * truncated comparison leaves.
- */
 export const artifactComparisonExecution = (
   sources: ArtifactComparisonSources,
 ): Result<InvestigationWorkflowExecution, AnalysisError> => {

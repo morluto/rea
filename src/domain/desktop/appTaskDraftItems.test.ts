@@ -5,7 +5,6 @@ import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
 
 const FILE = "Documents/doc.xml";
 
-/** A notebook page as Xournal++ saves it: a rendered preview, and notes each placed on the layer by its own position. */
 const notebook = (preview: string, ...notes: (readonly [string, string])[]) =>
   `<xournal><preview>${preview}</preview><page><layer>${notes
     .map(

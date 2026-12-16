@@ -100,12 +100,10 @@ interface TerminalExitOptions {
   readonly started: number;
   readonly lastOutput: () => number;
   readonly signal: AbortSignal | undefined;
-  /** Identity-checked signal to the captured root, used only during finalization. */
   readonly signalTarget: (signal: FinalizationSignal) => Promise<{
     readonly delivery: FinalizationDelivery;
     readonly reason?: string | undefined;
   }>;
-  /** Receives the attempts so far, so a later failure keeps them. */
   readonly recordFinalization: (
     finalization: ProcessCaptureFinalization,
   ) => void;
@@ -121,7 +119,6 @@ type FinalizationSignal =
 type FinalizationDelivery =
   ProcessCaptureFinalization["signals"][number]["delivery"];
 
-/** The capture's exit, or the facts known when no exit could be observed. */
 export type TerminalExitResult =
   | {
       readonly unobserved?: false;
@@ -133,25 +130,15 @@ export type TerminalExitResult =
   | {
       readonly unobserved: true;
       readonly reason: "timeout" | "idle_timeout" | "cancelled";
-      /**
-       * Present after a finalization interval recorded attempts. A direct
-       * kill that throws before that interval has none: there was no SIGTERM
-       * and the result does not invent an exit.
-       */
       readonly finalization?: ProcessCaptureFinalization;
     };
 
-/**
- * The target's normal exit code. A signal-terminated process has none, so a
- * nonzero signal yields null even when the PTY reports a numeric code.
- */
 const normalExitCode = (exit: {
   readonly exitCode: number;
   readonly signal?: number;
 }): number | null =>
   exit.exitCode >= 0 && (exit.signal ?? 0) === 0 ? exit.exitCode : null;
 
-/** Project an observed exit; only an `exited` reason carries a normal code. */
 export const captureExitObservation = <
   Reason extends TerminalExitResult["reason"],
 >(exit: {
@@ -191,7 +178,6 @@ interface CaptureResultOptions {
   readonly eventJournal: readonly ProcessCaptureEventJournalEntry[];
 }
 
-/** Settlement observation before process-resource cleanup has completed. */
 export type ObservedProcessSettlement =
   | Pick<
       Extract<ProcessSettlement, { readonly state: "quiesced" }>,
@@ -202,7 +188,6 @@ export type ObservedProcessSettlement =
       "state" | "elapsed_ms"
     >;
 
-/** Capture observations before owned-resource cleanup has been verified. */
 export type PendingProcessCapture = Omit<
   UnverifiedProcessCapture,
   "cleanup" | "settlement"
@@ -210,7 +195,6 @@ export type PendingProcessCapture = Omit<
   readonly settlement: ObservedProcessSettlement;
 };
 
-/** Mutable collection of facts available if completion stops before a capture exists. */
 export interface ProcessCaptureObservationBuffer {
   target_pid: PartialProcessObservationField<number>;
   frames: PartialProcessObservationField<readonly TerminalFrame[]>;
@@ -234,14 +218,12 @@ export interface ProcessCaptureObservationBuffer {
   manifest: IncompleteProcessCaptureObservations["manifest"];
 }
 
-/** Seed explicit observation availability before capture completion begins. */
 export const createProcessCaptureObservationBuffer = (options: {
   readonly frames: readonly TerminalFrame[];
   readonly interactions: readonly InteractionEvent[];
   readonly samples: readonly ProcessSample[];
   readonly eventJournal: readonly ProcessCaptureEventJournalEntry[];
   readonly before: ProcessFilesystemSnapshot | undefined;
-  /** Seed a finalization observation only for a scenario with an interval. */
   readonly finalizationEnabled?: boolean;
 }): ProcessCaptureObservationBuffer => ({
   target_pid: {
@@ -323,7 +305,6 @@ const normalizePartialProcessObservations = (
   return { ...observations, target_pid, process_samples };
 };
 
-/** Wait for trailing PTY callbacks before the capture becomes immutable. */
 export const settleProcessCaptureJournal = async (
   journal: readonly ProcessCaptureEventJournalEntry[],
   quietMs = 25,
@@ -334,9 +315,6 @@ export const settleProcessCaptureJournal = async (
   let lastChangeAt = monotonicProcessCaptureClock();
   while (monotonicProcessCaptureClock() < deadline) {
     await delay(4);
-    // A stalled event loop can leave timer and poll callbacks that were already
-    // due queued behind this wake-up. Drain them before judging silence so a
-    // trailing observation is not dropped by an early settle.
     await setImmediate();
     if (journal.length !== observed) {
       observed = journal.length;
@@ -345,7 +323,6 @@ export const settleProcessCaptureJournal = async (
   }
 };
 
-/** POSIX PTY capture limitation when same-group children remain running at target exit. */
 export const POSIX_PTY_SESSION_LEADER_SIGHUP_LIMITATION =
   "The target runs as the capture PTY session leader; still-running children in its foreground process group receive terminal SIGHUP when it exits unless they leave the group or ignore SIGHUP.";
 
@@ -571,7 +548,6 @@ const filesystemFailure = (cause: unknown): string | undefined => {
   return `Executable file observation failed: ${cause.message}`;
 };
 
-/** Metadata IO seam for deterministic prelaunch cancellation and identity checks. */
 export interface SelectedExecutableFileSystem {
   open(path: string, flags: number): ReturnType<typeof open>;
   stat(path: string): Promise<BigIntStats>;
@@ -582,7 +558,6 @@ const selectedExecutableFileSystem: SelectedExecutableFileSystem = {
   stat: (path) => stat(path, { bigint: true }),
 };
 
-/** Sample the selected file without launching it; retain cancellation and file identity. */
 export const observeSelectedExecutable = async (
   path: string,
   signal?: AbortSignal,
@@ -620,9 +595,6 @@ export const observeSelectedExecutable = async (
               "Selected executable path changed while it was being opened.",
           };
 
-        // IO above can settle after cancellation. Native FileHandle streams can
-        // invalidate the descriptor on abort even with autoClose:false; borrowed
-        // positional reads leave its close exclusively with the capture owner.
         assertNotCancelled(signal);
         const hash = createHash("sha256");
         for await (const chunk of readFileHandleChunks(handle, {
@@ -668,7 +640,6 @@ export const observeSelectedExecutable = async (
   }
 };
 
-/** Compare the selected file metadata with the path immediately after PTY spawn. */
 export const observeLaunchedExecutable = (
   path: string,
   selected: SelectedExecutableObservation,
@@ -821,8 +792,6 @@ export const observeSettlement = async ({
     await delay(Math.min(50, settleMs - elapsed), undefined, { signal });
   }
   recordEvent("lifecycle", 1);
-  // A lone empty observation proves neither liveness nor quiescence; only an
-  // observed live member justifies alive_at_deadline.
   return sawLive
     ? {
         state: "alive_at_deadline",
@@ -834,7 +803,6 @@ export const observeSettlement = async ({
       };
 };
 
-/** Name why an attempt is unverified; a blank message never reaches the capture schema. */
 export const describeUnverifiedCause = (
   cause: unknown,
   fallback: string,
@@ -843,20 +811,6 @@ export const describeUnverifiedCause = (
   return message.trim() === "" ? fallback : message;
 };
 
-/**
- * Wait for the captured terminal to exit and report how it ended.
- *
- * A timeout or idle deadline kills the root at once when `finalization_ms` is
- * 0. With a positive interval it sends SIGTERM through `signalTarget`, keeps
- * observing, and sends SIGKILL once if the interval ends first; cancellation
- * during the interval sends that SIGKILL at once. Every attempt is recorded
- * with its delivery result before the delivery is awaited, and each wait is
- * bounded by the cleanup verification grace. If the SIGKILL cannot be
- * delivered the wait ends with `unobserved: true` and no invented exit, so the
- * caller can keep its observations and release the run through cleanup. A
- * direct `terminal.kill("SIGKILL")` that throws before the interval does the
- * same and omits finalization, because that path never sent SIGTERM.
- */
 export const awaitTerminalExit = async ({
   terminal,
   scenario,
@@ -872,16 +826,8 @@ export const awaitTerminalExit = async ({
   onLiveProgress,
 }: TerminalExitOptions): Promise<TerminalExitResult> =>
   new Promise((resolveExit) => {
-    // The kill caused by a deadline is observed later as an ordinary PTY exit.
-    // Keep the initiating lifecycle reason so comparisons distinguish a target
-    // exit from harness-owned timeout, idle-timeout, and cancellation cleanup.
     let reason: "exited" | "timeout" | "idle_timeout" | "cancelled" = "exited";
     onLiveProgress?.();
-    // A deadline with a finalization interval sends SIGTERM first and keeps
-    // observing; SIGKILL follows only when the interval elapses or the request
-    // is cancelled. Both go through the identity-checked signaller.
-    // The interval is measured on the monotonic clock so a wall-clock change
-    // cannot shorten it or produce a negative elapsed time.
     let finalizationStartedAt: number | undefined;
     let escalationSent = false;
     let killSent = false;
@@ -909,8 +855,6 @@ export const awaitTerminalExit = async ({
       for (const timer of timers) timer.cancel();
       timers.clear();
       const initiating = reason === "exited" ? "timeout" : reason;
-      // A direct kill can fail before any finalization attempt exists. End
-      // the wait without an exit code or a SIGKILL-only finalization record.
       if (finalizationStartedAt === undefined) {
         resolveExit({ unobserved: true, reason: initiating });
         return;
@@ -921,8 +865,6 @@ export const awaitTerminalExit = async ({
         finalization: snapshot(null),
       });
     };
-    // An attempt is recorded before its delivery is awaited, so a hung or
-    // failed delivery still leaves the attempt in the observations.
     const attempt = (finalizationSignal: FinalizationSignal): void => {
       if (finalizationStartedAt === undefined) return;
       const record: (typeof finalizationSignals)[number] = {
@@ -937,8 +879,6 @@ export const awaitTerminalExit = async ({
       finalizationSignals.push(record);
       recordFinalization(snapshot(null));
       const deliveryBound = new AbortController();
-      // The wait is bounded by the cleanup verification grace: a delivery that
-      // never settles is recorded as unverified instead of holding the capture.
       pendingDeliveries.push(
         Promise.race([
           signalTarget(finalizationSignal),
@@ -976,7 +916,6 @@ export const awaitTerminalExit = async ({
           )
           .then(() => {
             recordFinalization(snapshot(null));
-            // A kill that cannot reach the root leaves no exit to wait for.
             if (
               finalizationSignal === "SIGKILL" &&
               record.delivery !== "signaled" &&
@@ -1018,8 +957,6 @@ export const awaitTerminalExit = async ({
     terminal.onExit((exit) => {
       if (settled || exitObserved) return;
       exitObserved = true;
-      // Measures when the exit was observed, not when the operating system
-      // ended the process; the PTY layer can deliver the notification late.
       const finalizationElapsedMs =
         finalizationStartedAt === undefined
           ? undefined
@@ -1115,7 +1052,6 @@ export const awaitTerminalExit = async ({
     timers.add(timeout);
   });
 
-/** Host operations used when releasing one captured process run. */
 export interface ProcessCaptureCleanupHost {
   readonly platform: NodeJS.Platform;
   readonly cleanupProcessGroup: typeof cleanupOwnedProcessGroup;
@@ -1188,25 +1124,18 @@ export interface ProcessCaptureResourceCleanupOptions {
   readonly temporaryRoot: string;
   readonly captureBaseline?: ProcessOwnershipBaseline;
   readonly sampledProcessGroupIds?: readonly number[];
-  /** Shared with settlement observations for this exact captured run. */
   readonly ownershipEvidence?: ProcessOwnershipEvidenceOwner;
   readonly host?: ProcessCaptureCleanupHost;
-  /** Parsed facts from this captured run, never other concurrent captures. */
   readonly inspectionFailures?: readonly ProcessCaptureInspectionFailure[];
 }
 
-/** Historical cleanup facts and the exact authority that can confirm recovery. */
 export interface ProcessCaptureCleanupOutcome {
   readonly report: ProcessCaptureCleanupReport;
-  /** Missing historical or failed-attempt facts do not establish no signaling. */
   readonly ownedProcessesSignaled?: boolean;
-  /** Undefined means that only historical facts, not an owner, are available. */
   readonly cleanupLease: AnalysisCleanupLease | undefined;
-  /** Explicit failures observed by this cleanup owner, absent for plain historical reports. */
   readonly inspectionFailures?: readonly ProcessCaptureInspectionFailure[];
 }
 
-/** One capture's exact resource owner, with completion tracked per resource. */
 class ProcessCaptureResourceOwner {
   readonly cleanupLease: AnalysisCleanupLease;
   readonly #host: ProcessCaptureCleanupHost;
@@ -1265,7 +1194,6 @@ class ProcessCaptureResourceOwner {
   }
 
   get report(): ProcessCaptureCleanupReport {
-    // Reports are observations; consumers cannot edit the owner's completion state.
     return structuredClone({
       owned_process_group: this.#ownedProcessGroup ?? {
         state: "unverified",
@@ -1379,8 +1307,6 @@ class ProcessCaptureResourceOwner {
       this.#ownedProcessGroup = outcome.report;
       this.#recordSignaled(outcome.signaled);
     } catch (cause: unknown) {
-      // A thrown attempt keeps a signal it is known to have sent; otherwise
-      // whether it signaled before failing is unknown.
       this.#recordSignaled(
         cleanupFailureFollowedSignal(cause) ? true : undefined,
       );
@@ -1407,8 +1333,6 @@ class ProcessCaptureResourceOwner {
     );
   }
 
-  // Retain observed intervention across retries; an unknown attempt followed
-  // by a non-signaling retry cannot prove that no earlier signal was sent.
   #recordSignaled(signaled: boolean | undefined): void {
     this.#ownedProcessesSignaled =
       this.#ownedProcessesSignaled === true || signaled === true
@@ -1443,14 +1367,12 @@ class ProcessCaptureResourceOwner {
 const cleanupFailureMessage = (cause: unknown, fallback: string): string =>
   cause instanceof Error ? cause.message || cause.name || fallback : fallback;
 
-/** Run-local owner collection for resources whose first cleanup did not finish. */
 export class ProcessCaptureResourceScope {
   readonly #pending = new Set<AnalysisCleanupLease>();
   readonly #active = new Set<Promise<unknown>>();
   #draining: Promise<void> | undefined;
   #closed = false;
 
-  /** Admit one capture before it starts acquiring resources. */
   async run<T>(operation: () => Promise<T>): Promise<T> {
     while (true) {
       if (this.#closed)
@@ -1474,12 +1396,10 @@ export class ProcessCaptureResourceScope {
     }
   }
 
-  /** Retain an exact child owner acquired by an already admitted capture. */
   retain(lease: AnalysisCleanupLease): void {
     if (!lease.released) this.#pending.add(lease);
   }
 
-  /** Adopt only the inspection owner's exact leases into this capture lifetime. */
   retainInspectionFailure(
     cause: unknown,
   ): ProcessCaptureInspectionFailure | undefined {
@@ -1495,7 +1415,6 @@ export class ProcessCaptureResourceScope {
   ): Promise<ProcessCaptureCleanupOutcome> {
     const owner = new ProcessCaptureResourceOwner(options);
     this.#pending.add(owner.cleanupLease);
-    // The same child capabilities now follow this capture's resource owner.
     for (const inspection of options.inspectionFailures ?? [])
       for (const lease of inspection.cleanupLeases) this.#pending.delete(lease);
     const outcome = await owner.release();
@@ -1503,7 +1422,6 @@ export class ProcessCaptureResourceScope {
     return outcome;
   }
 
-  /** Drain active captures, then retry their retained resources without closing admission. */
   retryCleanup(): Promise<void> {
     if (this.#draining !== undefined) return this.#draining;
     this.#draining = this.#drainAndRetry().finally(() => {
@@ -1512,7 +1430,6 @@ export class ProcessCaptureResourceScope {
     return this.#draining;
   }
 
-  /** Stop admitting new captures, drain active runs, and retry all retained owners. */
   close(): Promise<void> {
     this.#closed = true;
     return this.retryCleanup();
@@ -1772,7 +1689,6 @@ const cleanupResidualUnknowns = (
     ? [...unknowns, PROCESS_CAPTURE_CLEANUP_INTERVENTION_UNKNOWN]
     : unknowns;
 
-/** Interpret settlement and observed cleanup action once for full/partial output. */
 export const processCaptureCleanupFacts = (
   capture: Pick<
     PendingProcessCapture | ProcessCapture,
@@ -2077,10 +1993,8 @@ export const prepareProcessCapture = async (
   }
 };
 
-/** Filesystem seam for allocating and cleaning a capture's temporary root. */
 export interface ProcessPreparationHost {
   prepareOwnershipInspector?(signal?: AbortSignal): Promise<void>;
-  /** Capture the process baseline with the caller's startup cancellation. */
   captureOwnershipBaseline?(
     signal?: AbortSignal,
   ): Promise<ProcessOwnershipBaseline>;

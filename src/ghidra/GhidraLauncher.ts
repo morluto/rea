@@ -94,29 +94,23 @@ export interface GhidraLaunchSession {
   readonly runId: string;
   readonly targetPath: string;
   readonly targetSha256: string;
-  /** Universal-file offset of the imported slice; Ghidra offsets are local to it. */
   readonly targetFileOffsetBase?: number;
-  /** Digest of the slice Ghidra's loader selects from an imported container. */
   readonly targetSourceSha256?: string;
   readonly providerVersion: string;
   readonly profileDigest: string;
   readonly packedProgram?: import("./GhidraCheckpoint.js").GhidraPackedProgram;
 }
 
-/** Process plus private log coordinates returned by a Ghidra launcher. */
 export type GhidraLaunch = ProviderProcessLaunch & {
   readonly projectRoot: string;
   readonly ghidraLogPath: string;
   readonly scriptLogPath: string;
-  /** Value supplied to the JVM as -Xmx, not a measurement of effective memory. */
   readonly configuredMaxHeap?: GhidraConfiguredMaxHeap;
   readonly launchSupport?: readonly GhidraLaunchSupportDiagnostic[];
 };
 
-/** Same per-stream projection budget for helper warnings and failed commands. */
 export const GHIDRA_LAUNCH_COMMAND_OUTPUT_BYTES = 8 * 1024;
 
-/** Successful helper stderr, retained independently of the analysis JVM output. */
 export type GhidraLaunchSupportDiagnostic = {
   readonly mode: "-envvars" | "-vmargs";
   readonly stderr: string;
@@ -124,7 +118,6 @@ export type GhidraLaunchSupportDiagnostic = {
   readonly stderr_truncated: boolean;
 };
 
-/** Provider-owned capability that starts one isolated headless analysis. */
 export interface GhidraLauncher {
   launch(
     session: GhidraLaunchSession,
@@ -135,21 +128,17 @@ export interface GhidraLauncher {
   ): Promise<Result<GhidraLaunch, GhidraLaunchError | AnalysisCancelledError>>;
 }
 
-/** A rollback attempt failed without releasing its process owner. */
 export type GhidraLaunchRollbackFailure =
   | { readonly kind: "incomplete"; readonly result: ProcessCleanupFailure }
   | { readonly kind: "rejected"; readonly cause: unknown };
 
-/** Local launch failure retained as the cause of a provider-neutral error. */
 export class GhidraLaunchError extends Error {
   readonly #partialLaunch: GhidraLaunch | undefined;
   readonly #capturedOutput: AnalysisCapturedOutput | undefined;
   readonly launchSupport: readonly GhidraLaunchSupportDiagnostic[];
   readonly rollbackFailure: GhidraLaunchRollbackFailure | undefined;
   readonly cleanupFailure: AnalysisError | undefined;
-  /** Known producer outcome, independent of a signal that changes during finalization. */
   readonly primaryFailure: AnalysisError | undefined;
-  /** The launch failed while copying or verifying the checkpoint's packed Program. */
   readonly checkpointRestoreFailed: boolean;
 
   constructor(
@@ -197,7 +186,6 @@ export class GhidraLaunchError extends Error {
             errorOptions.cause.cleanupIncomplete
           ? errorOptions.cause
           : undefined;
-    // An explicit cleanup projection already owns its complete dependency set.
     this.cleanupFailure = cleanupFailure ?? inherited;
     const output =
       capturedOutput ??
@@ -209,12 +197,10 @@ export class GhidraLaunchError extends Error {
     this.launchSupport = (launchSupport ?? []).map((output) => ({ ...output }));
   }
 
-  /** Process ownership retained for the client to retry an incomplete rollback. */
   get partialLaunch(): GhidraLaunch | undefined {
     return this.#partialLaunch;
   }
 
-  /** Launcher command outcome retained when a launch command reported one. */
   get capturedOutput(): AnalysisCapturedOutput | undefined {
     return this.#capturedOutput === undefined
       ? undefined
@@ -222,11 +208,6 @@ export class GhidraLaunchError extends Error {
   }
 }
 
-/**
- * Retain a failed launcher command's exit/signal and output in the shared
- * captured-output envelope. Bounds apply at projection; truncation there stays
- * explicit, matching the compiler-outcome diagnostics.
- */
 const ghidraLaunchCommandOutput = (
   cause: unknown,
 ): AnalysisCapturedOutput | undefined => {
@@ -237,30 +218,22 @@ const ghidraLaunchCommandOutput = (
   return execFileFailureCapturedOutput(failure);
 };
 
-/** An expanded caller project opened only through an owned private copy. */
 export interface GhidraExistingProject {
-  /** Directory holding the selected .gpr marker and .rep data directory. */
   readonly projectPath: string;
   readonly projectName: string;
   readonly sha256: string;
-  /** Imported program name selected with -process. */
   readonly programName: string;
 }
 
-/** Committed raw-binary import: language, file mapping and entry seed. */
 export interface GhidraRawBinaryImport {
   readonly languageId: string;
   readonly compilerSpecId: string;
-  /** Address of file offset 0. */
   readonly baseAddr: string;
   readonly entryPoint: string;
-  /** Context register value the entry must have, such as TMode for Thumb. */
   readonly entryContext?: { readonly register: string; readonly value: string };
-  /** False imports without the language's default labels; omitted keeps them. */
   readonly applyProcessorLabels?: false;
 }
 
-/** Static coordinates for an extracted Ghidra release and packaged script. */
 export interface GhidraHeadlessLauncherOptions {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly analyzeHeadlessPath: string;
@@ -270,49 +243,32 @@ export interface GhidraHeadlessLauncherOptions {
   readonly javaVmName?: string;
   readonly bridgeScriptPath: string;
   readonly platform?: NodeJS.Platform;
-  /** Open a pre-imported project copy instead of importing the target again. */
   readonly existingProject?: GhidraExistingProject;
   readonly comSpec?: string;
-  /** Select the admitted 16-bit real-mode MZ import instead of auto-detection. */
   readonly dosMz?: true;
-  /** DOS COM import selected from the committed analysis profile. */
   readonly dosCom?: { readonly loader: "ComLoader" | "BinaryLoader" };
   readonly rawBinary?: GhidraRawBinaryImport;
-  /** GameCube DOL import: committed language and the canonical section table text. */
   readonly gamecubeDol?: {
     readonly languageId: string;
     readonly compilerSpecId?: string;
     readonly sectionFile: string;
   };
-  /** Explicit import language committed by the analysis profile. */
   readonly languageOverride?: GhidraLanguageOverride;
-  /** Auto-analyzers disabled before default auto-analysis, as configured. */
   readonly disabledAnalyzers?: readonly string[];
-  /** Analyzer option overrides committed by the analysis profile. */
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
-  /** Per-function native decompiler limit passed to the bridge; absent is unbounded. */
   readonly decompileTimeoutSeconds?: number;
-  /** Caller seeds committed by the analysis profile, applied before analysis. */
   readonly analysisSeeds?: GhidraSeedCommitment;
   readonly analysisExtensions?: readonly GhidraExtension[];
   readonly pspExtension?: GhidraPspExtension;
-  /** Remap typed float storage for the soft-float o32 ABI after analysis. */
   readonly mipsSoftFloat?: true;
-  /** Assign the call0 prototype to every function after analysis. */
   readonly xtensaCall0?: true;
-  /** ELF image base (bare hex) committed by the analysis profile. */
   readonly elfImageBase?: string;
-  /** Apply this committed RISC-V calling-convention policy after analysis. */
   readonly riscvCallingConvention?: GhidraRiscvCallingConvention;
-  /** Prepare the memory map for this committed RISC-V section overlap before analysis. */
   readonly riscvLoadPreparation?: GhidraRiscvLoadPreparation;
-  /** Spawn seam for provider-boundary lifecycle tests. */
   readonly spawnProcess?: typeof spawnOwnedProviderProcess;
-  /** LaunchSupport probe seam for Java-free launcher fixtures. */
   readonly javaLaunch?: typeof ghidraJavaLaunch;
 }
 
-/** Launch Ghidra without copying scripts into or modifying its installation. */
 export class GhidraHeadlessLauncher implements GhidraLauncher {
   readonly options: GhidraHeadlessLauncherOptions;
   constructor(options: GhidraHeadlessLauncherOptions) {
@@ -338,8 +294,6 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
     const platform = this.options.platform ?? HOST_PLATFORM.platform;
     const existingProject = this.options.existingProject;
     let started: SpawnedOwnedProviderProcess | undefined;
-    // Set only while the private checkpoint restore runs, so a caller can
-    // tell a failed restore from any other launch failure.
     let restoringCheckpoint = false;
     let configuredMaxHeap: GhidraConfiguredMaxHeap | undefined;
     const launchSupport: GhidraLaunchSupportDiagnostic[] = [];
@@ -414,8 +368,6 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           );
         restoringCheckpoint = false;
       }
-      // Copy-first: open the caller's project only through the owned copy so
-      // Ghidra never touches the original project files.
       if (existingProject !== undefined)
         await copyExistingGhidraProject(
           existingProject.projectPath,
@@ -473,7 +425,6 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
           ...(extensions.length === 0
             ? {}
             : { analysis_extensions: extensions }),
-          // The bridge reports this entry-context register in load-image observations.
           ...(this.options.rawBinary?.entryContext === undefined
             ? {}
             : {
@@ -636,7 +587,6 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         },
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
-      // Windows starts the script wrapper rather than this inspected JVM command.
       configuredMaxHeap =
         platform === "win32"
           ? undefined
@@ -660,8 +610,6 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         command: command.command,
         arguments: command.arguments,
         runId: session.runId,
-        // POSIX launches the inspected JVM directly; script wrappers cannot
-        // preserve JVM property paths containing spaces as single arguments.
         expectedCommand: platform !== "win32" ? command.command : null,
         windowsVerbatimArguments: platform === "win32",
         platform,
@@ -819,13 +767,11 @@ const ownedGhidraProcess = (
   cleanup: () => cleanupStartedProcess(spawned, platform),
 });
 
-/** Exact executable and argv passed to shell-free process creation. */
 export interface GhidraHeadlessCommand {
   readonly command: string;
   readonly arguments: readonly string[];
 }
 
-/** Build a direct POSIX launch or a conservatively quoted Windows batch call. */
 export const ghidraHeadlessCommand = (options: {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly platform: NodeJS.Platform;
@@ -853,7 +799,6 @@ export const ghidraHeadlessCommand = (options: {
   return command;
 };
 
-/** Keep Ghidra's launch error type and P0 wording for shared batch checks. */
 const ghidraBatchStep = <T>(step: () => T): T => {
   try {
     return step();
@@ -881,13 +826,11 @@ const cleanupStartedProcess = (
         })
       : cleanupOwnedProcessGroup(started.ownership);
 
-/** Paths encoded into one bounded analyzeHeadless invocation. */
 export interface GhidraHeadlessArgumentOptions {
   readonly platform?: NodeJS.Platform;
   readonly projectRoot: string;
   readonly targetPath: string;
   readonly packedProgramPath?: string;
-  /** Open this pre-imported program with -process instead of importing. */
   readonly existingProject?: Pick<
     GhidraExistingProject,
     "programName" | "projectName"
@@ -910,13 +853,9 @@ export interface GhidraHeadlessArgumentOptions {
     readonly sectionFilePath: string;
   };
   readonly languageOverride?: GhidraLanguageOverride;
-  /** Bare-hex ElfLoader image base; the loader's default may shift the image. */
   readonly elfImageBase?: string;
-  /** Private runtime file listing auto-analyzers disabled by the pre-analysis options script. */
   readonly disabledAnalyzersPath?: string;
-  /** Canonical analyzer-option file passed to the pre-analysis options script. */
   readonly analyzerOptionsPath?: string;
-  /** Canonical seed snapshot passed to the pre-analysis seed script. */
   readonly seedPath?: string;
 }
 
@@ -943,7 +882,6 @@ type ExistingProjectOptions = Pick<
   readonly analyzerOptions?: readonly GhidraAnalyzerOption[];
 };
 
-/** Admit existing-project compatibility before any runtime writes. */
 const validateExistingProjectOptions = (
   options: ExistingProjectOptions,
 ): void => {
@@ -951,8 +889,6 @@ const validateExistingProjectOptions = (
   const rawBinary = options.rawBinary;
   const override = options.languageOverride;
   if (existing !== undefined) {
-    // The pre-imported project carries its own analysis; every import-time
-    // selection is therefore rejected instead of silently ignored.
     if ((options.platform ?? HOST_PLATFORM.platform) === "win32")
       throw new GhidraAdmissionError("existing_project_windows");
     if (existing.programName.trim() === "")
@@ -989,12 +925,9 @@ const validateExistingProjectOptions = (
   }
 };
 
-/** Build the complete read-only headless invocation in deterministic order. */
 export const ghidraHeadlessArguments = (
   options: GhidraHeadlessArgumentOptions,
 ): readonly string[] => {
-  // Bridge script paths use the target platform's syntax, which differs from
-  // the host when building a cross-platform invocation.
   const scriptPath =
     (options.platform ?? HOST_PLATFORM.platform) === "win32" ? win32 : posix;
   const bridgeDirectory = scriptPath.dirname(options.bridgeScriptPath);
@@ -1100,7 +1033,6 @@ export const ghidraHeadlessArguments = (
           options.packedProgramPath ?? options.targetPath,
           ...(gamecubeDol !== undefined
             ? [
-                // One BinaryLoader block at file offset 0; the pre-script rebuilds the DOL section map.
                 "-loader",
                 "BinaryLoader",
                 "-loader-baseAddr",
@@ -1124,8 +1056,6 @@ export const ghidraHeadlessArguments = (
                 ? [
                     "-loader",
                     options.dosCom.loader,
-                    // ComLoader owns 0000:0100. BinaryLoader is the explicit
-                    // fallback and still needs the real-mode segment base.
                     ...(options.dosCom.loader === "BinaryLoader"
                       ? ["-loader-baseAddr", "1000:0100"]
                       : []),
@@ -1178,8 +1108,6 @@ export const ghidraHeadlessArguments = (
                     ]),
         ]
       : ["-process", existing.programName]),
-    // An existing project opens with -noanalysis: its auto-analysis was paid
-    // when the project was imported, outside this session's startup deadline.
     ...(existing === undefined
       ? [
           ...(options.packedProgramPath === undefined ? [] : ["-noanalysis"]),
@@ -1218,7 +1146,6 @@ export const ghidraHeadlessArguments = (
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.prepareDol),
           gamecubeDol.sectionFilePath,
         ]),
-    // The memory map is final before seeds name addresses and analysis starts.
     ...(options.riscvLoadPreparation === undefined
       ? []
       : [
@@ -1234,7 +1161,6 @@ export const ghidraHeadlessArguments = (
           options.riscvLoadPreparation.reservation.address,
           options.riscvLoadPreparation.reservation.size,
         ]),
-    // Seeds follow any loader preparation and precede default auto-analysis.
     ...(options.seedPath === undefined
       ? []
       : [
@@ -1242,8 +1168,6 @@ export const ghidraHeadlessArguments = (
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.applySeeds),
           options.seedPath,
         ]),
-    // Analyzer options must apply before default auto-analysis and before the
-    // post-analysis repair and bridge scripts start serving.
     ...(options.disabledAnalyzersPath === undefined
       ? []
       : [
@@ -1272,14 +1196,12 @@ export const ghidraHeadlessArguments = (
           "-postScript",
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.noReturnFix),
         ]),
-    // After analysis and the no-return refit, before the bridge serves results.
     ...(options.mipsSoftFloat === true
       ? [
           "-postScript",
           scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.mipsSoftFloat),
         ]
       : []),
-    // A packed checkpoint retains its committed policy and caller conventions.
     ...(options.xtensaCall0 === true && options.packedProgramPath === undefined
       ? [
           "-postScript",
@@ -1297,8 +1219,6 @@ export const ghidraHeadlessArguments = (
           options.riscvCallingConvention,
         ]),
     "-postScript",
-    // Ghidra checks the caller's cwd before scriptPath for a basename. Select
-    // the packaged source explicitly so unrelated entries cannot shadow it.
     options.bridgeScriptPath,
     options.descriptorPath,
   ];
@@ -1317,14 +1237,6 @@ const ghidraRuntimePaths = (runtimeRoot: string) => ({
   scriptLogPath: join(runtimeRoot, "script.log"),
 });
 
-/**
- * Ghidra's launch support resolves its JDK before the headless run and then
- * persists that choice under `<config>/ghidra/<release directory>`. Inside
- * REA's Windows private runtime a child JVM cannot create those directories
- * itself, so startup aborted with "Failed to create directory" and reported
- * that no supported JDK was found. Create the release directory while this
- * process still owns the runtime, leaving Ghidra only a file write inside it.
- */
 const createGhidraRuntimeDirectories = async (
   paths: ReturnType<typeof ghidraRuntimePaths>,
   platform: NodeJS.Platform,
@@ -1341,8 +1253,6 @@ const createGhidraRuntimeDirectories = async (
       paths.dataRoot,
     ])
       runtime.mkdir(basename(path));
-    // Each level needs its parent first: the native owner opens every existing
-    // component and creates only the final one.
     const configRoot = basename(paths.configRoot);
     runtime.mkdir(win32.join(configRoot, "ghidra"));
     runtime.mkdir(win32.join(configRoot, "ghidra", configReleaseDirectory));
@@ -1375,8 +1285,6 @@ const ghidraLaunchEnvironment = (
     TMPDIR: paths.tempRoot,
     ...(platform === "win32"
       ? {
-          // Batch FOR /F launches another command interpreter through ComSpec.
-          // Use the same executable with the spelling consumed by cmd.exe.
           ComSpec: executable.replaceAll("/", "\\"),
           USERPROFILE: paths.homeRoot,
           APPDATA: paths.configRoot,
@@ -1391,7 +1299,6 @@ const ghidraLaunchEnvironment = (
   };
 };
 
-/** Encode provider-owned JVM paths for the platform launcher that consumes them. */
 export const ghidraHeadlessJavaOptions = (
   homeRoot: string,
   tempRoot: string,
@@ -1408,7 +1315,5 @@ export const ghidraHeadlessJavaOptions = (
         .join(" "),
       GHIDRA_HEADLESS_JAVA_OPTIONS: "",
     };
-  // POSIX launches the JVM directly, so these properties travel as separate
-  // argv items instead of the shell-split analyzeHeadless option list.
   return { JDK_JAVA_OPTIONS: "", GHIDRA_HEADLESS_JAVA_OPTIONS: "" };
 };

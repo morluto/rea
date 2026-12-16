@@ -37,7 +37,6 @@ import {
 } from "../domain/targetFailure.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 
-/** One rejected close, with facts and optional authority from its owner. */
 export interface ArtifactCleanupRejection {
   readonly cause: unknown;
   readonly cleanup: AnalysisCleanupObservation;
@@ -45,59 +44,41 @@ export interface ArtifactCleanupRejection {
 }
 
 export interface ArtifactReaderFailureOptions extends ErrorOptions {
-  /** Recovery guidance established by the producing adapter, separate from diagnostics. */
   readonly userMessage?: string | undefined;
-  /** Regular-file path observed behind a rejected selected symlink; retry still revalidates it. */
   readonly resolvedPath?: string | undefined;
   readonly cancellation?: { readonly reason: unknown } | undefined;
   readonly cleanup?: AnalysisCleanupObservation | undefined;
-  /** Exact authority for all reported cleanup; undefined leaves ownership unknown. */
   readonly cleanupLeases?: readonly AnalysisCleanupLease[] | undefined;
-  /** Independently rejected closes; retain their typed facts and ownership. */
   readonly cleanupRejections?: readonly ArtifactCleanupRejection[] | undefined;
   readonly partialObservation?: AnalysisPartialObservation | undefined;
   readonly secondaryFailures?: readonly ArtifactReaderFailure[];
-  /** The constrained resource bound for a limit failure. */
   readonly boundary?: ArtifactLimitBoundary;
-  /** For a `file-size` limit, the observed size the refused read needs. */
   readonly observedBytes?: bigint | undefined;
   /** Named admission whose recovery must not be inferred from other limit text. */
   readonly admission?: ArtifactAdmissionLimit;
   readonly readerLimit?: ArtifactReaderLimitFact;
   readonly parserLimit?: LimitRef;
-  /** For a `limit` failure, the release-fixed allowance that refused the input. */
   readonly fixedAllowance?: ArtifactFixedLimit;
-  /** For an `integrity` failure, the check that failed, when the reader names it. */
   readonly integrityCheck?: ArtifactIntegrityCheck | undefined;
-  /**
-   * For a `malformed`, `truncated` or `unsupported` failure, the format
-   * owner's facts. Set by {@link artifactFormatFailure}.
-   */
   readonly parseFailure?: FormatTargetFailure | undefined;
 }
 
-/** Archive-neutral entry metadata. Reader adapters never choose output paths. */
 export interface ArtifactEntry {
   readonly path: string;
-  /** Exact reader-source path or opaque key before logical path mapping. */
   readonly sourcePath?: string;
   readonly kind: "file" | "directory" | "symlink" | "slice" | "metadata";
   readonly declaredSize: number | null;
   readonly compressedSize: number | null;
-  /** null means the source did not provide readable permission bits. */
   readonly executable: boolean | null;
   readonly encrypted: boolean;
   readonly byteOffset: number | null;
-  /** Stored source extent; expanded size may differ for compressed members. */
   readonly byteLength?: number;
   readonly declaredIntegrity: ArtifactIntegrityClaim | null;
   readonly formatMetadata?: ArtifactFormatMetadata;
   readonly unpacked: boolean;
   readonly limitations: readonly string[];
   readonly adapterKey: string;
-  /** A symlink's stored target, when the adapter read it; never followed. */
   readonly linkTarget?: ArtifactLinkTarget;
-  /** Filesystem identity captured during traversal, when supplied by an adapter. */
   readonly sourceIdentity?: {
     readonly device: bigint;
     readonly inode: bigint;
@@ -108,7 +89,6 @@ export interface ArtifactEntry {
   };
 }
 
-/** Compare captured filesystem identity and mutable metadata at a read boundary. */
 export const sameArtifactSourceIdentity = (
   expected: ArtifactEntry["sourceIdentity"],
   observed: {
@@ -128,7 +108,6 @@ export const sameArtifactSourceIdentity = (
   observed.mtimeNs === expected.mtimeNs &&
   observed.ctimeNs === expected.ctimeNs;
 
-/** Snapshot mutable entry metadata before the producer later validates open(). */
 export const copyArtifactEntry = (entry: ArtifactEntry): ArtifactEntry => ({
   ...entry,
   limitations: [...entry.limitations],
@@ -145,11 +124,6 @@ export const copyArtifactEntry = (entry: ArtifactEntry): ArtifactEntry => ({
     : { linkTarget: { ...entry.linkTarget } }),
 });
 
-/**
- * Require that an opened entry is one this reader produced, unchanged. Throws
- * the `integrity` failure naming `foreign-entry` when the reader has no such
- * entry, or `entry-metadata` when the supplied facts differ from it.
- */
 export function assertProducedEntry<Produced extends ArtifactEntry>(
   entry: ArtifactEntry,
   produced: Produced | undefined,
@@ -161,7 +135,6 @@ export function assertProducedEntry<Produced extends ArtifactEntry>(
   });
 }
 
-/** Compare every portable and adapter-owned fact supplied with an entry. */
 export const sameArtifactEntry = (
   entry: ArtifactEntry,
   produced: ArtifactEntry,
@@ -202,7 +175,6 @@ const sameDeclaredIntegrity = (
     left.algorithm === right.algorithm &&
     left.digest === right.digest);
 
-/** Compare cloned JSON facts structurally while retaining the primitive fast path. */
 const sameFormatMetadata = (left: unknown, right: unknown): boolean => {
   if (left === right) return true;
   if (Array.isArray(left) || Array.isArray(right))
@@ -229,35 +201,24 @@ const sameFormatMetadata = (left: unknown, right: unknown): boolean => {
   );
 };
 
-/** One entry or subtree deliberately excluded from a traversal. */
 export interface ArtifactTraversalOmission {
   readonly path: string;
   readonly kind: ArtifactTraversalOmissionKind;
 }
 
-/** Facts from an exhausted traversal, separate from entry content certainty. */
 export interface ArtifactReaderTraversal {
   readonly status: ArtifactInventoryCoverage["status"];
   readonly limitations: readonly string[];
-  /** Number of directory entries examined, including names omitted before decoding. */
   readonly examinedEntries?: number;
 }
 
-/**
- * Per-iterator observation sink; adapters report intentional omissions without shared state.
- * A reader declares its coverage through `onCoverage` before its iterator ends,
- * including complete coverage; consumers that need a completeness claim
- * iterate through `declaredArtifactEntries`, which treats silence as unknown.
- */
 export interface ArtifactTraversalOptions {
   readonly onOmission?: (omission: ArtifactTraversalOmission) => void;
   readonly onCoverage?: (coverage: ArtifactReaderTraversal) => void;
 }
 
-/** The sink of a traversal whose coverage feeds a completeness claim. */
 export type ArtifactTraversalSink = Required<ArtifactTraversalOptions>;
 
-/** Read-only adapter over one directory, archive, or virtual container. */
 export interface ArtifactReader {
   readonly format:
     | "directory"
@@ -295,6 +256,7 @@ export interface ArtifactReader {
     | "android-sparse-image"
     | "android-super-image"
     | "ubi-image"
+    | "romfs"
     | "iso9660"
     | "uefi"
     | "pyinstaller"
@@ -312,10 +274,12 @@ export interface ArtifactReader {
     | "bflt"
     | "esp-flash-image"
     | "fit"
+    | "windows-prefetch"
     | "swf"
     | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
+    | "apple-pef"
     | "mql-program"
     | "esp8266-image"
     | "ntfs-mft"
@@ -331,9 +295,7 @@ export interface ArtifactReader {
   open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable>;
   provenance(): readonly ArtifactCommand[];
   formatMetadata?(): ArtifactFormatMetadata | undefined;
-  /** A checksum the container declares over its own bytes, with the observed value. */
   containerIntegrity?(): ArtifactContainerIntegrityPair | undefined;
-  /** Bind materialization to the exact inventoried carrier before creating outputs. */
   prepareContainer?(
     expectedSha256: string,
     signal?: AbortSignal,
@@ -341,13 +303,10 @@ export interface ArtifactReader {
   close(): Promise<void>;
 }
 
-/** Typed adapter failure translated at provider boundary. */
-/** A selected-file read whose own cleanup failed. */
 export type CleanupFailedRead = ArtifactReaderFailure & {
   readonly cleanup: AnalysisCleanupObservation;
 };
 
-/** Why an artifact reader failed. */
 export type ArtifactReaderFailureReason =
   | ArtifactOperationError["reason"]
   | FormatTargetFailure["kind"];
@@ -361,10 +320,8 @@ export class ArtifactReaderFailure extends Error {
   readonly cleanupRejections: readonly ArtifactCleanupRejection[] | undefined;
   partialObservation: AnalysisPartialObservation | undefined;
   secondaryFailures: readonly ArtifactReaderFailure[] | undefined;
-  /** The constrained bound for a `limit` reason, when the reader knows it. */
   readonly boundary: ArtifactLimitBoundary | undefined;
   readonly observedBytes: bigint | undefined;
-  /** Named admission for a limit whose public recovery is owned by the producer. */
   readonly admission: ArtifactAdmissionLimit | undefined;
   readonly readerLimit: ArtifactReaderLimitFact | undefined;
   readonly parserLimit: LimitRef | undefined;
@@ -372,7 +329,6 @@ export class ArtifactReaderFailure extends Error {
   readonly integrityCheck: ArtifactIntegrityCheck | undefined;
   readonly parseFailure: FormatTargetFailure | undefined;
 
-  /** An `integrity` failure names the check that failed. */
   constructor(
     reason: "integrity",
     message: string,
@@ -381,7 +337,6 @@ export class ArtifactReaderFailure extends Error {
     },
     details?: ArtifactIntegrityDetails,
   );
-  /** A format owner's refusal carries the owner's facts. */
   constructor(
     reason: FormatTargetFailure["kind"],
     message: string,
@@ -399,10 +354,6 @@ export class ArtifactReaderFailure extends Error {
     options?: ArtifactReaderFailureOptions,
     details?: ArtifactIntegrityDetails,
   );
-  /**
-   * A rebuild whose reason is not a literal carries the check explicitly, as
-   * {@link primaryFacts} does, so a rewrapped integrity failure keeps it.
-   */
   constructor(
     reason: ArtifactReaderFailureReason,
     message: string,
@@ -443,10 +394,6 @@ export class ArtifactReaderFailure extends Error {
       : undefined;
   }
 
-  /**
-   * Reader-owned facts a rebuilt failure must keep. Each rebuild chooses its
-   * own cause, cleanup, cancellation and partial observation.
-   */
   primaryFacts(): Pick<
     ArtifactReaderFailureOptions,
     | "userMessage"
@@ -491,7 +438,6 @@ export class ArtifactReaderFailure extends Error {
     };
   }
 
-  /** Retain completed facts when a later artifact step fails. */
   retainPartialObservation(observation: AnalysisPartialObservation): this {
     this.partialObservation ??= observation;
     return this;
@@ -502,7 +448,6 @@ export class ArtifactReaderFailure extends Error {
     return this;
   }
 
-  /** Preserve the primary failure and observation. Supplied leases must cover all merged cleanup. */
   static withCleanup(
     cause: unknown,
     cleanup: AnalysisCleanupObservation,
@@ -537,8 +482,6 @@ export class ArtifactReaderFailure extends Error {
       primary.message,
       {
         cause: primary,
-        // The constrained bound survives cleanup wrapping, or a file-size
-        // refusal would be reported as a memory constraint once a close fails.
         ...primary.primaryFacts(),
         cancellation: primary.cancellation,
         cleanup: sameCleanup
@@ -566,7 +509,6 @@ export class ArtifactReaderFailure extends Error {
     );
   }
 
-  /** Give otherwise opaque cleanup failures a concrete owned resource. */
   static cleanupObservation(
     cause: unknown,
     resource: string | readonly string[],
@@ -585,19 +527,11 @@ export class ArtifactReaderFailure extends Error {
   }
 }
 
-/**
- * A release-fixed reader ceiling. The reader states its value, so a consumer
- * that carries the ceiling to another process or projection keeps it.
- */
 export type ArtifactFixedLimit = FixedAllowance & {
   readonly limit: number;
   readonly unit: string;
 };
 
-/**
- * Refuse input above a release-fixed reader ceiling. `outcome` states what
- * exceeded it; CLI and MCP derive the recovery from the typed allowance.
- */
 export const artifactFixedLimitFailure = (
   allowance: ArtifactFixedLimit,
   outcome: string,
@@ -611,7 +545,6 @@ export const artifactFixedLimitFailure = (
     fixedAllowance: allowance,
   });
 
-/** Where in the format a structure failed, when the reader knows it. */
 export interface ArtifactFormatSite extends Omit<
   ArtifactReaderFailureOptions,
   "parseFailure"
@@ -620,17 +553,11 @@ export interface ArtifactFormatSite extends Omit<
   readonly field?: string;
 }
 
-/** A truncated structure's measured extents, when the reader measured them. */
 export interface ArtifactTruncationSite extends ArtifactFormatSite {
   readonly availableBytes?: number;
   readonly requiredBytes?: number;
 }
 
-/**
- * A container reader's byte-structure failure, raised once by the reader that
- * owns `format`. The reason is the failure's own kind, so no consumer has to
- * reinterpret the message.
- */
 export const artifactFormatFailure = (
   failure: FormatTargetFailure,
   options: Omit<ArtifactReaderFailureOptions, "parseFailure"> = {},
@@ -645,7 +572,6 @@ const located = (offset: number | undefined, field: string | undefined) => ({
   ...(field === undefined ? {} : { field }),
 });
 
-/** The bytes break `format`'s own rules. */
 export const malformedArtifact = (
   format: string,
   detail: string,
@@ -656,18 +582,11 @@ export const malformedArtifact = (
     options,
   );
 
-/** Bind the diagnostic used when bytes break a named format's rules. */
 export const malformedArtifactFor =
   (format: string, label: string) =>
   (detail: string, site?: ArtifactFormatSite): ArtifactReaderFailure =>
     malformedArtifact(format, `${label} is malformed: ${detail}`, site);
 
-/**
- * The throwable for a failure a reader established. Bytes that came up short
- * after the file's size was measured mean the file changed during the read,
- * a read-coverage integrity failure; any other kind is the owner's parse
- * failure, which a stable-file owner re-verifies before reporting.
- */
 export const readFailureError = (
   failure: FormatTargetFailure | TargetFailureOf<"changed">,
 ): ArtifactReaderFailure | ParseFailureError<FormatTargetFailureKind> =>
@@ -677,10 +596,6 @@ export const readFailureError = (
       })
     : new ParseFailureError(failure);
 
-/**
- * The bytes use a form outside what this reader of `format` decodes.
- * `undecodedContent` says the input holds the content in that form.
- */
 export const unsupportedArtifact = (
   format: string,
   detail: string,
@@ -702,7 +617,17 @@ export const unsupportedArtifact = (
     options,
   );
 
-/** The bytes end before a structure `format` declares. */
+export const truncatedArtifactFor =
+  (
+    format: string,
+    label: string,
+  ): ((
+    detail: string,
+    site?: ArtifactTruncationSite,
+  ) => ArtifactReaderFailure) =>
+  (detail, site) =>
+    truncatedArtifact(format, `${label} is truncated: ${detail}`, site);
+
 export const truncatedArtifact = (
   format: string,
   detail: string,
@@ -720,7 +645,6 @@ export const truncatedArtifact = (
       format,
       detail,
       ...located(offset, field),
-      // The model carries the measured end only as a complete pair.
       ...(availableBytes === undefined || requiredBytes === undefined
         ? {}
         : { extent: { availableBytes, requiredBytes } }),
@@ -728,7 +652,6 @@ export const truncatedArtifact = (
     options,
   );
 
-/** Read explicit source authority; unrelated domain cleanup remains unresolved. */
 export const artifactPrimaryCleanupLeases = (
   cause: unknown,
 ): readonly AnalysisCleanupLease[] | undefined =>
@@ -738,7 +661,6 @@ export const artifactPrimaryCleanupLeases = (
       ? undefined
       : [];
 
-/** Known member identities whose content cannot be read; never a reader shutdown. */
 export class ArtifactEntryContentUnavailable extends ArtifactReaderFailure {
   readonly traversal: ArtifactReaderTraversal | undefined;
   constructor(

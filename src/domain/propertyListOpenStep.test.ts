@@ -117,7 +117,6 @@ it("bounds compound keys and later siblings at their owning parse", () => {
     expect(() => decodeOpenStepPropertyList(source)).toThrow(
       /128 nesting levels/iu,
     );
-  // A scalar key identifies its parent's member rather than adding value depth.
   expect(decodeOpenStepPropertyList("{ key = (); }", 1)).toEqual({ key: [] });
   expect(() => decodeOpenStepPropertyList("{ (key) = (); }", 1)).toThrow(
     /1 nesting levels/iu,

@@ -39,12 +39,12 @@ const processCaptureHostUnavailableReason = (
 ): string | undefined => {
   if (platform === "win32")
     return "Windows PTY process capture is unavailable because this adapter does not yet verify descendant cleanup. Use Linux (including WSL for Linux commands) or macOS. Reinstalling the PTY backend does not enable native Windows capture.";
+  if (platform !== "linux" && platform !== "darwin")
+    return `Process capture does not support ${platform}. Use Linux or macOS to capture a new scenario. You can still compare saved captures here.`;
   if (
     platform === "linux" &&
     (HOST_PLATFORM.platform === "linux" || readRuntimeReport !== undefined)
   ) {
-    // The bundled PTY requires glibc. Loading a compatibility shim does not
-    // establish that the native fork is safe on a non-glibc runtime.
     const usesGlibc =
       readRuntimeReport === undefined
         ? (linuxRuntimeUsesGlibc ??= reportsGlibcRuntime(() =>
@@ -57,7 +57,6 @@ const processCaptureHostUnavailableReason = (
   return undefined;
 };
 
-/** Use the same host admission for probing, dry runs and capture. */
 export const processCaptureHostRefusal = (
   platform: NodeJS.Platform,
   readRuntimeReport?: () => object,
@@ -78,7 +77,6 @@ export const processCaptureHostRefusal = (
   );
 };
 
-/** Dependencies that make the native PTY probe's host boundary testable. */
 export interface ProcessCaptureProbeOptions {
   readonly platform?: NodeJS.Platform;
   readonly readRuntimeReport?: () => object;
@@ -86,7 +84,6 @@ export interface ProcessCaptureProbeOptions {
   readonly prepareOwnershipInspector?: () => Promise<void>;
 }
 
-/** Probe the native PTY seam and explain loader failures at their source. */
 const processCaptureProbeFailureReason = (cause: unknown): string => {
   const error = cause instanceof Error ? cause : new Error(String(cause));
   const code = "code" in error ? String(error.code) : "";
@@ -108,7 +105,6 @@ const processCaptureProbeFailureReason = (cause: unknown): string => {
   return `the native PTY probe failed (${diagnostic}); check the reported operating-system or process-startup error and reinstall REA for this host with optional dependencies enabled if the native binary is missing`;
 };
 
-/** Probe the actual native PTY seam instead of inferring support from the OS name. */
 export const probeProcessCaptureCapability = async (
   options: ProcessCaptureProbeOptions = {},
 ): Promise<ProcessCaptureCapability> => {

@@ -26,7 +26,6 @@ import {
   retainCompletedArtifactEvidence,
 } from "./ProviderOperationExecution.js";
 
-/** Provider boundary for a single-operation artifact inspection. */
 export interface ArtifactInspectionPort<TParameters, TReport> {
   readonly identity: ProviderIdentity;
   inspect(
@@ -35,7 +34,6 @@ export interface ArtifactInspectionPort<TParameters, TReport> {
   ): Promise<Result<TReport, AnalysisError>>;
 }
 
-/** Cooperative Evidence assembly preserving the validated report on cancellation. */
 interface CooperativeArtifactEvidenceSpec<TParameters, TReport> {
   readonly steps: (
     report: TReport,
@@ -45,7 +43,6 @@ interface CooperativeArtifactEvidenceSpec<TParameters, TReport> {
   readonly partialObservation: (report: TReport) => AnalysisPartialObservation;
 }
 
-/** Shared single-operation artifact inspection runner for CLI, MCP, and SDK services. */
 interface ArtifactInspectionSpec<TInput, TParameters, TReport> {
   readonly operation: string;
   readonly inputSchema: z.ZodType<TInput>;
@@ -64,14 +61,12 @@ interface ArtifactInspectionSpec<TInput, TParameters, TReport> {
         parameters: TParameters,
       ) => Evidence)
     | CooperativeArtifactEvidenceSpec<TParameters, TReport>;
-  /** The provider retains a complete report when finalization fails. */
   readonly retainCompletedReport?: true;
   readonly selectRetainedView?: (
     input: TInput,
   ) => AnalysisViewRequest | undefined;
 }
 
-/** Match the selected artifact path before checking provider-specific report facts. */
 export const reportAtPath =
   <Report extends { readonly artifact: { readonly path: string } }, Parameters>(
     validate: (report: Report, parameters: Parameters) => boolean,
@@ -116,7 +111,6 @@ const drainCooperativeEvidenceSteps = async (
   }
 };
 
-/** Execute a provider with the parsed caller input. */
 export const executeArtifactInspection = <TInput, TReport>(
   spec: ArtifactInspectionSpec<TInput, TInput, TReport> & {
     readonly toParameters?: never;
@@ -127,7 +121,6 @@ export const executeArtifactInspection = <TInput, TReport>(
 ): Promise<Result<Evidence, AnalysisError>> =>
   runArtifactInspection(spec, rawInput, (input) => input, options, retention);
 
-/** Execute through an explicit projection when provider parameters differ. */
 export const executeMappedArtifactInspection = <TInput, TParameters, TReport>(
   spec: ArtifactInspectionSpec<TInput, TParameters, TReport> & {
     readonly toParameters: (input: TInput) => TParameters;

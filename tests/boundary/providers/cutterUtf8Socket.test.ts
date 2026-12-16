@@ -52,8 +52,6 @@ it.each([
           return;
         }
         if (phase === "response" && invalid) {
-          // Preserve the existing peer's real HMAC over its logical payload, but
-          // replace one encoded scalar with a malformed byte on the socket wire.
           const end = connection.end.bind(connection);
           connection.end = (chunk: unknown) => {
             if (typeof chunk !== "string" && !(chunk instanceof Uint8Array))

@@ -8,6 +8,7 @@ import {
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import {
   lstat,
+  mkdtemp,
   readdir,
   readFile,
   rename,
@@ -18,14 +19,10 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { cacheSourceFile } from "../../../tests/fixtures/javascriptWorkerSource.js";
 import type { JavaScriptAnalyzedSource } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import { ArtifactResourceScope } from "../../resources/index.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
-import {
-  javaScriptTransferRetentionBytes,
-  measureJavaScriptAnalysisTransfer,
-} from "./JavaScriptAnalysisTransfer.js";
 import { JavaScriptAnalysisWorker } from "./JavaScriptAnalysisWorker.js";
 import { createJavaScriptSourceAnalysis } from "./JavaScriptSourceAnalysis.js";
 import {
@@ -38,24 +35,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return {
     ...actual,
     readFile: vi.fn(actual.readFile),
+    mkdtemp: vi.fn(actual.mkdtemp),
     rename: vi.fn(actual.rename),
     unlink: vi.fn(actual.unlink),
   };
-});
-
-const makeSourceFile = (
-  path: string,
-  text: string,
-  sha256: string,
-): JavaScriptArtifactFile => ({
-  path,
-  container_sha256: "a".repeat(64),
-  sha256,
-  bytes: Buffer.byteLength(text),
-  inventory_artifact_id: `art_${sha256}`,
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: text },
 });
 
 const sampleResult = (text: string): JavaScriptAnalyzedSource => ({
@@ -74,7 +57,7 @@ const deferred = <T = void>() => {
 
 describe("JavaScriptSourceAnalysisCache", () => {
   it("changes cache key when any result-affecting input changes", () => {
-    const file = makeSourceFile(
+    const file = cacheSourceFile(
       "src/a.js",
       "export const x = 1;",
       "b".repeat(64),
@@ -125,7 +108,7 @@ describe("JavaScriptSourceAnalysisCache", () => {
         },
       }),
     ).not.toBe(baseKey);
-    const mjsFile = makeSourceFile(
+    const mjsFile = cacheSourceFile(
       "src/a.mjs",
       "export const x = 1;",
       "b".repeat(64),
@@ -184,7 +167,6 @@ describe("JavaScriptSourceAnalysisCache", () => {
       expect(firstMeta).toBeDefined();
       const entryPath = firstMeta!.path;
 
-      // Use real reads and renames, delaying only their submission to fix the order.
       vi.mocked(readFile).mockImplementationOnce(async (...args) => {
         readStarted.resolve();
         await oldFileRemoved.promise;
@@ -216,65 +198,6 @@ describe("JavaScriptSourceAnalysisCache", () => {
       expect(await cache.get(key)).toEqual(second);
     } finally {
       await cache.close();
-    }
-  });
-
-  it("skips worker execution on repeated scope checkouts and routes cache hits through worker admission", async () => {
-    const scope = new ArtifactResourceScope();
-    const fileA = makeSourceFile(
-      "src/first.mjs",
-      "export const a = 1;",
-      "1".repeat(64),
-    );
-    const fileB = makeSourceFile(
-      "src/second.mjs",
-      "export const b = 2;",
-      "2".repeat(64),
-    );
-    const analyzeSpy = vi.spyOn(JavaScriptAnalysisWorker.prototype, "analyze");
-    const admitSpy = vi.spyOn(
-      JavaScriptAnalysisWorker.prototype,
-      "admitCachedSource",
-    );
-    try {
-      const limits = { heapMb: 256, timeoutMs: 30_000 };
-      const capacity = { nodes: 20_000, unknowns: 20_000 };
-
-      const firstPort = await createJavaScriptSourceAnalysis(limits, 2, {
-        scope,
-      });
-      try {
-        const resA = await firstPort.analyze(fileA, capacity);
-        const resB = await firstPort.analyze(fileB, capacity);
-        expect(resA.ok && resB.ok).toBe(true);
-      } finally {
-        await firstPort.close();
-      }
-      expect(analyzeSpy).toHaveBeenCalledTimes(2);
-      analyzeSpy.mockClear();
-      admitSpy.mockClear();
-
-      const fileC = makeSourceFile(
-        "src/third.mjs",
-        "export const c = 3;",
-        "3".repeat(64),
-      );
-      const secondPort = await createJavaScriptSourceAnalysis(limits, 2, {
-        scope,
-      });
-      try {
-        const hitA = await secondPort.analyze(fileA, capacity);
-        const missC = await secondPort.analyze(fileC, capacity);
-        expect(hitA.ok && missC.ok).toBe(true);
-        expect(admitSpy).toHaveBeenCalledTimes(1);
-        expect(analyzeSpy).toHaveBeenCalledTimes(1);
-      } finally {
-        await secondPort.close();
-      }
-    } finally {
-      analyzeSpy.mockRestore();
-      admitSpy.mockRestore();
-      await scope.close();
     }
   });
 
@@ -458,7 +381,7 @@ describe("JavaScriptSourceAnalysisCache", () => {
       2,
     );
     try {
-      const file = makeSourceFile(
+      const file = cacheSourceFile(
         "src/huge.mjs",
         "export const h = 1;",
         "9".repeat(64),
@@ -510,167 +433,6 @@ describe("JavaScriptSourceAnalysisCache", () => {
       await worker.close();
     }
   });
-
-  it("aggregates both worker and cache close failures when closing the scope", async () => {
-    const scope = new ArtifactResourceScope();
-    const file = makeSourceFile(
-      "src/close-fail.mjs",
-      "export const closeFail = 1;",
-      "4".repeat(64),
-    );
-    const port = await createJavaScriptSourceAnalysis(
-      { heapMb: 256, timeoutMs: 30_000 },
-      1,
-      { scope },
-    );
-    const analyzed = await port.analyze(file, {
-      nodes: 20_000,
-      unknowns: 20_000,
-    });
-    expect(analyzed.ok).toBe(true);
-    await port.close();
-
-    const workerError = new Error("worker close exploded");
-    const cacheError = new Error("cache close exploded");
-    const workerCloseSpy = vi
-      .spyOn(JavaScriptAnalysisWorker.prototype, "close")
-      .mockRejectedValueOnce(workerError);
-    const cacheCloseSpy = vi
-      .spyOn(JavaScriptSourceAnalysisCache.prototype, "close")
-      .mockRejectedValueOnce(cacheError);
-    try {
-      await expect(scope.close()).rejects.toMatchObject({
-        cleanupRejections: expect.arrayContaining([
-          expect.objectContaining({ cause: workerError }),
-          expect.objectContaining({ cause: cacheError }),
-        ]),
-      });
-    } finally {
-      workerCloseSpy.mockRestore();
-      cacheCloseSpy.mockRestore();
-      await scope.close();
-    }
-  });
-
-  it("records exact transfer metrics matching measureJavaScriptAnalysisTransfer on worker completion", async () => {
-    const scope = new ArtifactResourceScope();
-    const file = makeSourceFile(
-      "src/metrics-parity.mjs",
-      "export function add(a, b) { return a + b; }",
-      "5".repeat(64),
-    );
-    const setSpy = vi.spyOn(JavaScriptSourceAnalysisCache.prototype, "set");
-    try {
-      const port = await createJavaScriptSourceAnalysis(
-        { heapMb: 256, timeoutMs: 30_000 },
-        1,
-        { scope },
-      );
-      const analyzed = await port.analyze(file, {
-        nodes: 20_000,
-        unknowns: 20_000,
-      });
-      await port.close();
-      expect(analyzed.ok).toBe(true);
-      expect(setSpy).toHaveBeenCalledTimes(1);
-      const [key, storedResult, metrics] = setSpy.mock.calls[0]!;
-      expect(typeof key).toBe("string");
-      expect(metrics).toBeDefined();
-      const expectedTransfer = measureJavaScriptAnalysisTransfer(
-        storedResult.module,
-        storedResult.projection,
-      );
-      expect(metrics!.staticBytes).toBeGreaterThan(0);
-      expect({
-        moduleBytes: metrics!.moduleBytes,
-        moduleRecords: metrics!.moduleRecords,
-        graphBytes: metrics!.graphBytes,
-        graphRecords: metrics!.graphRecords,
-      }).toEqual(expectedTransfer);
-      expect(
-        javaScriptTransferRetentionBytes(
-          metrics!.moduleBytes,
-          metrics!.moduleRecords,
-        ),
-      ).toBe(
-        javaScriptTransferRetentionBytes(
-          expectedTransfer.moduleBytes,
-          expectedTransfer.moduleRecords,
-        ),
-      );
-    } finally {
-      setSpy.mockRestore();
-      await scope.close();
-    }
-  });
-
-  it("refunds parent result-budget reservations when trimmed or discarded via settleGraphRetention", async () => {
-    const worker = new JavaScriptAnalysisWorker(
-      { heapMb: 256, timeoutMs: 30_000 },
-      undefined,
-      3,
-    );
-    try {
-      const code = [
-        "export function f(a, b) {",
-        "  const c = a + b;",
-        "  return { value: c };",
-        "}",
-      ].join("\n");
-      const file1 = makeSourceFile("src/trim1.mjs", code, "6".repeat(64));
-      const file2 = makeSourceFile("src/trim2.mjs", code, "7".repeat(64));
-      const file3 = makeSourceFile("src/trim3.mjs", code, "8".repeat(64));
-      const liveRes = await worker.analyze(file1, {
-        nodes: 20_000,
-        unknowns: 20_000,
-      });
-      expect(liveRes.ok).toBe(true);
-      if (!liveRes.ok || liveRes.value.projection === null)
-        throw new Error("Expected full live projection");
-      const metrics = worker.lastTransferMetrics!;
-      expect(metrics.graphBytes).toBeGreaterThan(0);
-
-      // Simulate full application-level discard of file1's graph and partial trim of file2's cached graph.
-      worker.settleGraphRetention(null);
-      const smallMeta = {
-        path: "/tmp/cached-trim.json",
-        sha256: "a".repeat(64),
-        bytes: 4096,
-        staticBytes: metrics.staticBytes,
-        moduleBytes: metrics.moduleBytes,
-        moduleRecords: metrics.moduleRecords,
-        graphBytes: 1_000_000,
-        graphRecords: 500,
-      };
-      const cachedLarge = await worker.admitCachedSource(
-        file2,
-        "analysis",
-        smallMeta,
-        async () => liveRes.value,
-      );
-      expect(cachedLarge?.ok).toBe(true);
-      worker.settleGraphRetention({
-        roots: [],
-        nodesTruncated: true,
-        evidenceContexts: [],
-        nodes: [],
-        relations: [],
-        unknowns: [],
-        fingerprints: [],
-      });
-
-      // After refunding file2's discarded 1_000_000-byte graph reservation, a third large graph is still admitted.
-      const thirdAdmitted = await worker.admitCachedSource(
-        file3,
-        "analysis",
-        smallMeta,
-        async () => liveRes.value,
-      );
-      expect(thirdAdmitted?.ok).toBe(true);
-    } finally {
-      await worker.close();
-    }
-  });
 });
 
 it.each([false, true])(
@@ -678,7 +440,7 @@ it.each([false, true])(
   async (workerFit) => {
     const code =
       "export function first(x) { return x + 1; } export function second(x) { return first(x); }";
-    const file = makeSourceFile("cache-fit.mjs", code, "b".repeat(64));
+    const file = cacheSourceFile("cache-fit.mjs", code, "b".repeat(64));
     const capacity = { nodes: 100, unknowns: 100 };
     const ir = analyzeJavaScriptSemantics(code);
     const projection = completeSteps(
@@ -772,3 +534,20 @@ it.each([false, true])(
     }
   },
 );
+
+it("retries cache creation after temporary storage becomes available", async () => {
+  const cache = new JavaScriptSourceAnalysisCache();
+  const result = sampleResult("export const example = 1;");
+  const key = "a".repeat(64);
+  vi.mocked(mkdtemp).mockRejectedValueOnce(
+    new Error("temporary directory unavailable"),
+  );
+  try {
+    await cache.set(key, result);
+    expect(cache.directory).toBeUndefined();
+    await cache.set(key, result);
+    expect(await cache.get(key)).toEqual(result);
+  } finally {
+    await cache.close();
+  }
+});

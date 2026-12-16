@@ -16,7 +16,6 @@ import {
   hopperLeaseMessage,
 } from "../process/HopperLease.js";
 
-/** Keep two REA processes from opening duplicate Hopper documents for one target/profile. */
 export const acquireHopperTargetLease = async (input: {
   readonly targetPath: string;
   readonly targetKind: "executable" | "database";
@@ -25,8 +24,6 @@ export const acquireHopperTargetLease = async (input: {
   readonly directory?: string;
   readonly resources?: ArtifactResourceScope | undefined;
 }): Promise<LeaseAcquisition> => {
-  // Canonicalization is required for lease identity. A lexical fallback could
-  // let two aliases reserve independent sockets for the same Hopper document.
   let targetPath: string;
   try {
     targetPath = await realpath(input.targetPath);
@@ -47,7 +44,6 @@ export const acquireHopperTargetLease = async (input: {
   });
 };
 
-/** Reserve the Linux demo's singleton application before it can forward a target to another owner. */
 export const acquireLinuxHopperApplicationLease = (input: {
   readonly runId: string;
   readonly directory?: string;
@@ -59,7 +55,6 @@ export const acquireLinuxHopperApplicationLease = (input: {
     identity: { application: "linux-hopper-demo" },
   });
 
-/** A lease that could not be reserved stops Hopper from starting. */
 const hopperLeaseFailure = (
   failure: LeaseFailure,
   cause?: unknown,
