@@ -179,7 +179,6 @@ describe("merging a later create into a plan", () => {
     expect(merge(omitted!, shelved(6, "Sixth"))).toMatchObject({
       rules: expect.arrayContaining([reference]),
     });
-    // A call that sends the member yet stores no shelf contradicts the reference.
     expect(
       merge(added, unshelved(7, "Seventh", { shelf_id: 1 })),
     ).toBeUndefined();
@@ -263,7 +262,6 @@ describe("merging a later create's made object", () => {
   });
 
   it("makes no count of a member creates past the exemplar held alike", () => {
-    // Creates of 31 and 31 then 32 are no count: serving would make 31, 32, 33.
     expect(mergedCreatePlan(plan, exemplar, later, earlier(2))).toBeUndefined();
   });
 });

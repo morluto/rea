@@ -18,7 +18,6 @@ import {
 } from "./toolEffects.js";
 import { FUNCTION_WORKFLOW_TOOL_CONTRACTS } from "./functionWorkflowToolContracts.js";
 
-/** The contracts below that the CLI exposes as commands. */
 const ENHANCED_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "inspect_native_dispatch_metadata",
   "decompile_all",
@@ -47,7 +46,6 @@ const enhanced = <
     examples: examplesFor(name, inputSchema),
   }) satisfies ToolContract<Name, Schema>;
 
-/** Workflow tools composed from one or more provider operations. */
 export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "inspect_native_dispatch_metadata",

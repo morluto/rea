@@ -31,7 +31,6 @@ interface CliJsonLinesInput {
   readonly operationFailure: unknown;
   readonly command: string;
   readonly duration: string;
-  /** Flags of the per-call controls the result records, by contract field. */
   readonly cliControls?: CliResultControls;
   readonly fullOutput: boolean;
   readonly tokenCount: boolean;
@@ -39,7 +38,6 @@ interface CliJsonLinesInput {
   readonly filterPaths: readonly OutputFilterPath[] | undefined;
 }
 
-/** Render one already classified result, sharing a plan for output and counting. */
 export const writeCliJsonLines = async (
   options: CliJsonLinesInput,
   destination: Writable,
@@ -117,8 +115,6 @@ export const writeCliJsonLines = async (
       await writeFailure(error);
       return error;
     }
-    // Newlines split tokenx segments, so summing complete lines is
-    // identical to estimating the emitted stream, with one-line memory.
     count += estimateTokenCount(formatted.value);
   }
   await writeOutputText(destination, `${count}\n`);

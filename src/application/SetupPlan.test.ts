@@ -18,7 +18,6 @@ import { supportedClientRegistrationProfile } from "../../tests/fixtures/clientR
 
 const command = currentClientRegistrationCommand();
 
-/** Keep a workspace child under its root before any filesystem call. */
 const pathInside = (root: string, ...parts: string[]): string => {
   const candidate = resolve(root, ...parts);
   const displacement = relative(root, candidate);
@@ -31,7 +30,6 @@ const pathInside = (root: string, ...parts: string[]): string => {
   return candidate;
 };
 
-/** Admit the running entrypoint only when it stays inside its own directory. */
 const symlinkTarget = (entrypoint: string): string => {
   const target = resolve(entrypoint);
   const directory = resolve(dirname(target));

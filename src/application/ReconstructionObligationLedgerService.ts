@@ -13,7 +13,6 @@ import {
 
 const OPERATION = "build_reconstruction_obligation_ledger";
 
-/** Build portable ledger Evidence from a caller-selected request. */
 export const buildReconstructionObligationLedgerEvidence = (
   input: unknown,
 ): Result<Evidence, AnalysisError> => {
@@ -22,7 +21,6 @@ export const buildReconstructionObligationLedgerEvidence = (
   return ok(buildResolvedReconstructionObligationLedgerEvidence(request.value));
 };
 
-/** Generate and evaluate against the same authenticated bundle and record index. */
 export const buildResolvedReconstructionObligationLedgerEvidence = (
   request: ResolvedReconstructionObligationRequest,
 ): Evidence => {

@@ -41,7 +41,6 @@ const callWith = (
   body,
 });
 
-/** Generated values the store would supply, recording which rules asked. */
 const generator = () => {
   const asked: GeneratedRule[] = [];
   const values = {

@@ -33,7 +33,6 @@ type VbmetaEntry = PositionalArtifactEntry & {
     | AndroidVbmetaDescriptorEntryMetadata;
 };
 
-/** Read a standalone vbmeta image without verifying or modifying it. */
 export class AndroidVbmetaArtifactReader extends PositionalArtifactReader<AndroidVbmetaMetadata> {
   override readonly format = "android-vbmeta" as const;
   readonly #limits: AndroidVbmetaReaderLimits;

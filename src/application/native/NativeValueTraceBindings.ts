@@ -5,7 +5,6 @@ import type { createValueTraceBudget } from "./NativeValueTraceBudget.js";
 
 type Trace = z.output<typeof nativeValueTraceSchema>;
 
-/** Retained caller facts; callee remains the exact selector reported by resolution. */
 export interface NativeValueTraceCall {
   readonly caller: string;
   readonly callee: string;
@@ -16,7 +15,6 @@ export interface NativeValueTraceCall {
   readonly evidence_id: string;
 }
 
-/** Bind retained graph rows through procedure identities established by analyzed dossiers. */
 export const bindNativeValueTraceCalls = ({
   budget,
   calls,
@@ -81,8 +79,6 @@ export const bindNativeValueTraceCalls = ({
       boundInputs.add(ordinal + 1);
     }
     if (complete && !budget.edgesExhausted()) {
-      // One group of indices per call preserves positions without copying the
-      // already retained operands or repeating their provenance for each input.
       const inputIndices: number[] = [];
       for (let index = 1; index <= binding.argument_count; index++)
         if (!boundInputs.has(index)) inputIndices.push(index);

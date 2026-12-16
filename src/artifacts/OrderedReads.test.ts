@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { consumeWithOrderedReads } from "./OrderedReads.js";
 
-/** A read the test settles explicitly. */
 const controlled = <Value>() => {
   let resolve!: (value: Value) => void;
   let reject!: (error: unknown) => void;
@@ -20,10 +19,8 @@ const controlled = <Value>() => {
   return { promise, resolve, reject, settled: () => settled };
 };
 
-/** Let every queued continuation run. */
 const drain = () => new Promise((resolve) => setImmediate(resolve));
 
-/** Yield the items, then optionally fail; records whether it was closed early. */
 const enumeration = (
   items: readonly string[],
   failure?: Error,

@@ -17,7 +17,6 @@ const dfuSeRegions: RegionDecoding<DfuSeImage> = {
   createDecoder: createDfuSeDecoder,
   describe: (image) => ({
     metadata: image.metadata,
-    // Each element stays one region at its own file range, even beside others.
     regions: image.elements.map((element) => {
       const end = element.address + element.bytes.length - 1;
       return {
@@ -45,7 +44,6 @@ const dfuSeRegions: RegionDecoding<DfuSeImage> = {
   }),
 };
 
-/** Decode DfuSe targets into one entry per element, verifying the suffix CRC. */
 export class DfuSeArtifactReader extends DecodedRegionArtifactReader<DfuSeImage> {
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
     super(path, "dfuse", dfuSeRegions, admitted);
