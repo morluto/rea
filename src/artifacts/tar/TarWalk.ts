@@ -27,6 +27,7 @@ import {
   withoutCurrentDirectoryPrefix,
 } from "../../resources/index.js";
 import {
+  countNonZeroBytes,
   TarStreamEnded,
   type TarByteStream,
   type TrailingCarrierBytes,
@@ -225,7 +226,7 @@ const countTrailingNonZero = async (
     if (chunks % 64 === 63) await setImmediate();
     const chunk = await stream.read(SCAN_CHUNK_BYTES, signal);
     if (chunk.length === 0) return nonZero;
-    for (const byte of chunk) if (byte !== 0) nonZero++;
+    nonZero += countNonZeroBytes(chunk);
   }
 };
 
@@ -301,10 +302,7 @@ export const walkTar = async (
       const parsed = parseTarHeaderBlock(block);
       if (parsed.state === "zero") {
         const secondBlock = await stream.read(TAR_BLOCK_BYTES, signal);
-        const secondBlockNonZero = secondBlock.reduce(
-          (count, byte) => count + Number(byte !== 0),
-          0,
-        );
+        const secondBlockNonZero = countNonZeroBytes(secondBlock);
         if (secondBlock.length < TAR_BLOCK_BYTES) {
           stop(
             "truncated",
