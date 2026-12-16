@@ -526,5 +526,7 @@ export function parseTestSelection(value) {
 const shardsOf = (count) =>
   Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
 
-export const testShards = (_tier, plan) =>
-  shardsOf(plan.mode === "selected" ? plan.shards : 12);
+export function testShards(tier, plan) {
+  if (plan.mode === "selected") return shardsOf(plan.shards);
+  return shardsOf(tier === "fast" ? 10 : 12);
+}
