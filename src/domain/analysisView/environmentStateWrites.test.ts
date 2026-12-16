@@ -2687,8 +2687,12 @@ it("keeps projected reads in capture order across many whole list recordings", (
     ...rows,
     ["GET", "/api/books/1", FIRST_BOOK],
   ]).views.find((candidate) => candidate.tool === "get_books");
-  expect(view?.projected_record_ordinals).toEqual(
-    Array.from({ length: 64 }, (_, index) => index * 4),
-  );
-  expect(view?.checked_record_ordinals).toEqual([255]);
+  expect(view).toMatchObject({
+    shape: "list",
+    projected_record_ordinals: Array.from(
+      { length: 64 },
+      (_, index) => index * 4,
+    ),
+    checked_record_ordinals: [255],
+  });
 });
