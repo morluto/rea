@@ -11,6 +11,7 @@ import {
   classifyArtifactContent,
   createOccurrence,
   indexDestinationOccurrencesByPath,
+  materializeDirectoryNodes,
   resolveOccurrenceParents,
 } from "./ArtifactGraphConstruction.js";
 import {
@@ -22,6 +23,8 @@ import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { artifactIdForContent } from "../../domain/artifactIdentity.js";
+import type { ArtifactNode } from "../../domain/artifactGraph.js";
+import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import {
   dosMzWithHeaderPadding,
   pe,
@@ -320,6 +323,49 @@ describe("occurrence parent ownership", () => {
       "unavailable",
     ]);
   });
+});
+
+it("materializes nested directory identities from deepest to shallowest", () => {
+  const outer = createOccurrence(entry("outer", "directory"), "outer", null);
+  const inner = createOccurrence(
+    entry("outer/inner", "directory"),
+    "outer/inner",
+    outer.occurrence_id,
+  );
+  const file = createOccurrence(
+    entry("outer/inner/content", "file"),
+    "outer/inner/content",
+    inner.occurrence_id,
+  );
+  file.artifact_id = artifactIdForContent("a".repeat(64));
+  const nodes = new Map<string, ArtifactNode>();
+
+  materializeDirectoryNodes([outer, inner, file], nodes);
+
+  expect(inner.hash_status).toBe("verified");
+  expect(outer.hash_status).toBe("verified");
+  expect(inner.artifact_id).not.toBeNull();
+  expect(outer.artifact_id).not.toBeNull();
+  expect(nodes.get(inner.artifact_id!)?.sha256).toBe(
+    digestCanonicalValue({
+      kind: "directory",
+      children: [
+        { name: "content", artifact_id: file.artifact_id, entry_kind: "file" },
+      ],
+    }),
+  );
+  expect(nodes.get(outer.artifact_id!)?.sha256).toBe(
+    digestCanonicalValue({
+      kind: "directory",
+      children: [
+        {
+          name: "inner",
+          artifact_id: inner.artifact_id,
+          entry_kind: "directory",
+        },
+      ],
+    }),
+  );
 });
 
 describe("source-map artifact relationships", () => {

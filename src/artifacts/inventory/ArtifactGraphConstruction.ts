@@ -1,7 +1,4 @@
-import {
-  appendToMapList,
-  groupByNonNullKey,
-} from "../../domain/appendToMapList.js";
+import { groupByNonNullKey } from "../../domain/appendToMapList.js";
 import { artifactFormatDescriptor } from "../artifactFormats.js";
 import {
   isStandaloneArtifactFormat,
@@ -146,25 +143,30 @@ export const materializeDirectoryNodes = (
   occurrences: ArtifactOccurrence[],
   nodes: Map<string, ArtifactNode>,
 ): void => {
-  const directories = occurrences
-    .filter(
-      ({ entry_kind: kind, hash_status }) =>
-        kind === "directory" && hash_status !== "unavailable",
-    )
-    .sort(
-      (left, right) => depth(right.logical_path) - depth(left.logical_path),
-    );
+  const directories: { directory: ArtifactOccurrence; depth: number }[] = [];
   const childrenByParent = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    if (occurrence.parent_occurrence_id === null) continue;
-    appendToMapList(
-      childrenByParent,
-      occurrence.parent_occurrence_id,
-      occurrence,
-    );
+  for (const directory of occurrences) {
+    if (
+      directory.entry_kind !== "directory" ||
+      directory.hash_status === "unavailable"
+    )
+      continue;
+    directories.push({
+      directory,
+      depth: directory.logical_path.split("/").length,
+    });
+    childrenByParent.set(directory.occurrence_id, []);
   }
-  for (const directory of directories) {
-    const children = (childrenByParent.get(directory.occurrence_id) ?? [])
+  if (directories.length === 0) return;
+
+  for (const occurrence of occurrences) {
+    if (occurrence.parent_occurrence_id !== null)
+      childrenByParent.get(occurrence.parent_occurrence_id)?.push(occurrence);
+  }
+  directories.sort((left, right) => right.depth - left.depth);
+  for (const { directory } of directories) {
+    const children = childrenByParent
+      .get(directory.occurrence_id)!
       .map(({ logical_path, artifact_id, entry_kind }) => ({
         name: logical_path.slice(directory.logical_path.length + 1),
         artifact_id,
@@ -691,5 +693,3 @@ const classifyFatArtifact = (
 
 const relationFor = (path: string): ArtifactEdge["relation"] =>
   path.toLowerCase().includes(".framework/") ? "embeds" : "contains";
-
-const depth = (path: string): number => path.split("/").length;
