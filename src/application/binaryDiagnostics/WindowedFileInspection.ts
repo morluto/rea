@@ -243,7 +243,6 @@ export class WindowedFileInspection<
           });
           const end = input.offset + length;
           const outsideWindow = Math.max(input.offset, size - end);
-          // Keep selected scanner steps bounded independently of read-ahead.
           const buffer = Buffer.alloc(
             Math.max(
               SELECTED_READ_BYTES,
