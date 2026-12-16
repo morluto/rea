@@ -67,7 +67,7 @@ export const BROWSER_PAGE_URL_CREDENTIALS_RULE =
 export const browserPageUrlSchema = z
   .string()
   .min(1)
-  .transform((value, context) => {
+  .superRefine((value, context) => {
     let url: URL;
     try {
       url = new URL(value);
@@ -78,21 +78,19 @@ export const browserPageUrlSchema = z
         code: "custom",
         message: BROWSER_PAGE_URL_ABSOLUTE_RULE,
       });
-      return z.NEVER;
+      return;
     }
     if (
       (url.protocol !== "http:" && url.protocol !== "https:") ||
       url.username !== "" ||
       url.password !== ""
-    ) {
+    )
       context.addIssue({
         code: "custom",
         message: BROWSER_PAGE_URL_CREDENTIALS_RULE,
       });
-      return z.NEVER;
-    }
-    return url.toString();
-  });
+  })
+  .transform((value) => new URL(value).toString());
 
 /** Already-normalized HTTP(S) origin retained in provider output. */
 export const recordedBrowserOriginSchema = z
