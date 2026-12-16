@@ -37,7 +37,6 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 
 const resources: Array<{ close(): Promise<unknown> }> = [];
 
-// createTestTempDirectory owns each directory's removal.
 afterEach(async () => {
   await Promise.all(resources.splice(0).map((resource) => resource.close()));
 });
@@ -223,7 +222,6 @@ describe("native dispatch availability at the public MCP boundary", () => {
       "rea-native-dispatch-fallback-",
     );
     const path = join(directory, "armv7");
-    // A complete thin 32-bit armv7 MH_EXECUTE header with no load commands.
     const header = Buffer.alloc(28);
     header.writeUInt32LE(0xfeedface, 0);
     header.writeUInt32LE(12, 4);
@@ -290,11 +288,6 @@ describe("native dispatch availability at the public MCP boundary", () => {
   });
 });
 
-/**
- * Compose dispatch inspection with the real native reader and provider
- * registry: Mach-O targets open without a deep provider, and the only
- * `list_names` candidate is not configured. Calls to that candidate are recorded.
- */
 const connectUnconfiguredSymbolFallback = async (
   calls: Operation[],
 ): Promise<Client> => {
@@ -325,7 +318,6 @@ const connectUnconfiguredSymbolFallback = async (
       "auto",
       isAppleDispatchMetadataTarget,
     ),
-    // The real byte reader, with Darwin host support injected on any host.
     [new NativeMacOSProvider({}, new NativeFixtureRunner(), "darwin")],
   );
   const server = createServer(

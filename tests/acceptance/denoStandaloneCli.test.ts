@@ -51,7 +51,6 @@ cliTest.for(carriers)(
       )?.evidence.normalized_result,
     );
     expect(graph.manifest.root_format).toBe("deno-standalone");
-    // The carrier's own readers follow the package reader.
     expectCarrierProbes(inspection.next_probes, carrier, ["extract_artifact"]);
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")
@@ -110,11 +109,6 @@ cliTest(
       },
     });
 
-    // Resource trees are read at their RVA whatever the directory Size
-    // declares, so damage the framing itself: the type directory's entry
-    // names a language directory outside the file-backed resource bytes. Its
-    // header cannot be read, which the reader reports before it counts rows
-    // against the entry allowance.
     const [, typeDirectory] = fixture.directoryOffsets;
     if (typeDirectory === undefined)
       throw new Error("Missing resource fixture directories");

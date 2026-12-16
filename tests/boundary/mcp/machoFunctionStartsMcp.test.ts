@@ -116,7 +116,6 @@ fileInspectionTest(
   },
 );
 
-/** Rewrite the arm64 slice's LC_FUNCTION_STARTS `dataoff` and `datasize`. */
 const redirectStarts = (
   image: Buffer,
   dataoff: number,
@@ -165,7 +164,6 @@ fileInspectionTest(
         ),
       };
     };
-    // The arm64 slice spans [0x1000, 0x6000); the x86_64 slice starts at 0x6000.
     const outside = await ranges(redirectStarts(arm, arm.length, 4), "past");
     expect(outside.report.function_starts).toMatchObject({
       dataoff: arm.length,

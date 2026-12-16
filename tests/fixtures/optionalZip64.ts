@@ -1,4 +1,3 @@
-/** Give a small classic writer's archive the optional ZIP64 tail torch.save emits. */
 export const optionalZip64Archive = (
   input: Uint8Array,
   {
@@ -75,7 +74,6 @@ export const optionalZip64Archive = (
   };
 };
 
-/** A classic ZIP comment can contain ZIP-like records without another directory. */
 export const zip64TailInsideClassicComment = (input: Uint8Array): Buffer => {
   const classic = Buffer.from(input);
   const optional = optionalZip64Archive(classic);

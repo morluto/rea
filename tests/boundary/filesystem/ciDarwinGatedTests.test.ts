@@ -19,7 +19,6 @@ const script = fileURLToPath(
 
 const DIRECTORY = "tests/boundary/filesystem";
 
-// Each fixture is one test module; the name says whether macOS gates it.
 const FIXTURES = {
   "darwinSkip.test.ts": `it.skipIf(process.platform !== "darwin")("runs", () => {});`,
   "darwinRun.test.ts": `describe.runIf(process.platform === "darwin")("runs", () => {});`,
@@ -76,7 +75,6 @@ it("lists exactly the tracked tests that run on macOS but never on Linux", async
       ]),
     ),
   );
-  // An untracked module is not part of the revision under test.
   await writeFile(
     join(directory, DIRECTORY, "untracked.test.ts"),
     FIXTURES["darwinSkip.test.ts"],

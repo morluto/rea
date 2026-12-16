@@ -148,7 +148,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-elf-notes-storage-cli-");
     const path = join(root, "aliased.o");
     const bytes = compressedElfNoteSectionFixture(64, true, "both");
-    // The program starts inside the compressed section and ends beyond it.
     bytes.writeBigUInt64LE(bytes.readBigUInt64LE(64 + 8) + 4n, 64 + 8);
     await writeFile(path, bytes);
     const result = await cli.run({

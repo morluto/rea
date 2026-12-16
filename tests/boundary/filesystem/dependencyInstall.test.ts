@@ -236,7 +236,6 @@ const createBuildCacheFixture = async (): Promise<string> => {
       await copyFile(join(sourceRoot, path), destination);
     }),
   );
-  // The check and the package scripts it runs spawn these entry points.
   await copyScriptsWithImports(
     [
       "scripts/check-dependency-install.mjs",

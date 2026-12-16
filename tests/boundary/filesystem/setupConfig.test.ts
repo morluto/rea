@@ -204,7 +204,6 @@ describe("JSON client configuration transaction: Windows-owned config symlinks",
     }
   };
 
-  // Windows stats carry no uid; omit the field instead of spelling undefined.
   const windowsSymlinkFileSystem = (targetIsFile: boolean) => ({
     lstat: async (path: string) => ({
       isFile: () => path === "/target/config.json" && targetIsFile,

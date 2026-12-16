@@ -79,7 +79,6 @@ fileInspectionTest(
       unit: "bytes",
     });
     expect(limit).not.toHaveProperty("cli_flag");
-    // The CLI exposes the option in both the limit and recovery guidance.
     expect(result.json).toEqual({
       ...error,
       details: { ...error.details, limit: { ...limit, cli_flag: flag } },
