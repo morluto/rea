@@ -1,4 +1,10 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   projectProtobufCapturePage,
   protobufViewRequestSchema,
@@ -25,7 +31,7 @@ import {
 } from "../webNetworkCapture.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -42,7 +48,6 @@ import {
 import { evidenceFileTarget } from "../evidence.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** Offsets page the parent's retained record order, preserving producer ordinals. */
 export const captureViewRequestSchema = z.strictObject({
   kind: z.literal("capture"),
   // detail-level: how much of the capture the caller asks to see, not what was examined.
@@ -78,7 +83,6 @@ export const captureViewItemsSchema = z.array(
   z.union([webNetworkCaptureRecordSchema, previewSchema]),
 );
 
-/** Count/identity overview; bodies and the archive member inventory stay in the parent. */
 export const captureSummarySchema = z.strictObject({
   protobuf_coverage: protobufCaptureCoverageSchema.exactOptional(),
   artifact: webNetworkCaptureArtifactSchema,
@@ -94,8 +98,6 @@ export const captureSummarySchema = z.strictObject({
 const object = (value: JsonValue): Readonly<Record<string, JsonValue>> | null =>
   isRecord(value) ? value : null;
 
-// Field names have different meanings across producers. In particular, HAR
-// entry extensions named `name` or `type` are not qlog or mitmproxy headlines.
 const RECORD_HEADLINES: Readonly<Record<string, readonly string[]>> = {
   har: ["time", "startedDateTime"],
   qlog: ["name", "time"],
@@ -120,18 +122,6 @@ const HTTP_HEADLINES: Readonly<
 };
 const scalar = (value: JsonValue): boolean =>
   value === null || typeof value !== "object";
-// Native mitmproxy flows report the request target in parts and the status
-// as status_code. They are previewed only for mitmproxy records and only when
-// each value has its field's well-formed shape, which also bounds the
-// serialized size of every record (at most ~4 KiB for an escape-heavy path).
-// The path must be origin or asterisk form without control characters and
-// without any "@": native redaction misses absolute and ambiguous spellings,
-// and URL parsing can fail before it recognises their userinfo, so a preview
-// fails closed on the marker every userinfo needs. Host and authority never
-// carry a userinfo marker either.
-// Target fields come only from the request and the status only from the
-// response, and integer slots require the producer's own integer type.
-// Excluded values stay in complete record pages.
 const MITMPROXY_HEADLINE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   request: ["scheme", "host", "port", "authority", "path"],
   response: ["status_code"],
@@ -142,7 +132,6 @@ const integerIn = (value: JsonValue, min: number, max: number): boolean =>
   Number.isInteger(value) &&
   value >= min &&
   value <= max;
-/** True when a code unit is C0, DEL or (optionally) a space. */
 const hasControl = (value: string, includeSpace: boolean): boolean => {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
@@ -151,7 +140,6 @@ const hasControl = (value: string, includeSpace: boolean): boolean => {
   }
   return false;
 };
-// An unpaired surrogate has no UTF-8 form, so no producer reported it as text.
 const LONE_SURROGATE = /\p{Cs}/u;
 const hostLike = (value: JsonValue, maxLength: number): boolean =>
   typeof value === "string" &&
@@ -162,15 +150,12 @@ const hostLike = (value: JsonValue, maxLength: number): boolean =>
 type NumericSidecar = WebNetworkCaptureRecord["numeric_literals"][number];
 type BinaryField = WebNetworkCaptureRecord["binary_fields"][number];
 const MITMPROXY_INTEGER_FIELDS = new Set(["port", "status_code"]);
-/** Retained native producer bytes whose content, length and digest are all the text's UTF-8. */
 const describesText = (descriptor: BinaryField, text: string): boolean => {
   if (
     descriptor.representation !== "producer-bytes" ||
     descriptor.state !== "retained"
   )
     return false;
-  // An unpaired surrogate has no UTF-8 form; Buffer.from would invent
-  // replacement-character bytes that no producer value could have had.
   const utf8 = Buffer.from(text, "utf8");
   return (
     utf8.toString("utf8") === text &&
@@ -179,13 +164,6 @@ const describesText = (descriptor: BinaryField, text: string): boolean => {
     descriptor.sha256 === sha256Hex(utf8)
   );
 };
-/**
- * Integer slots need exactly one integer sidecar whose literal is the value's
- * canonical decimal, and no byte descriptor. String slots need no sidecar and
- * at most one byte descriptor, which must describe the value's own UTF-8.
- * Selecting a field also selects its sidecars, so this keeps every copied
- * literal small and consistent.
- */
 const representationMatches = (
   field: string,
   value: JsonValue,
@@ -238,18 +216,6 @@ const headlineShape = (field: string, value: JsonValue): boolean => {
       return false;
   }
 };
-/** Strict ancestors of a JSON pointer, from the root down. */
-const ancestorsOf = (pointer: string): string[] => {
-  const ancestors: string[] = [];
-  for (
-    let at = pointer.indexOf("/");
-    at !== -1;
-    at = pointer.indexOf("/", at + 1)
-  )
-    ancestors.push(pointer.slice(0, at));
-  return ancestors;
-};
-/** The only coordinates a mitmproxy headline check asks about. */
 const HEADLINE_POINTERS: ReadonlySet<string> = new Set([
   "/type",
   ...Object.entries(MITMPROXY_HEADLINE_FIELDS).flatMap(([side, fields]) =>
@@ -259,46 +225,30 @@ const HEADLINE_POINTERS: ReadonlySet<string> = new Set([
 const HEADLINE_CHILD_PREFIXES = [...HEADLINE_POINTERS].map(
   (pointer) => [pointer, `${pointer}/`] as const,
 );
-/** Headline coordinates and their ancestors: the only pointers whose own facets matter. */
 const INDEXED_POINTERS: ReadonlySet<string> = new Set(
   [...HEADLINE_POINTERS].flatMap((pointer) => [
     pointer,
-    ...ancestorsOf(pointer),
+    ...slashPrefixes(pointer),
   ]),
 );
-/** Mark the headline coordinates a facet lies beneath, without deriving strings from its pointer. */
 const markContainers = (pointer: string, into: Set<string>): void => {
   for (const [coordinate, prefix] of HEADLINE_CHILD_PREFIXES)
     if (pointer.startsWith(prefix)) into.add(coordinate);
 };
-/** Two entries already decide every representation check, so keep no more. */
 const keep = <T>(groups: Map<string, T[]>, pointer: string, facet: T): void => {
   const group = groups.get(pointer);
   if (group === undefined) groups.set(pointer, [facet]);
   else if (group.length < 2) group.push(facet);
 };
 
-/** A record's facets at headline coordinates and their ancestors, indexed once. */
 type FacetIndex = {
-  /** At most two facets per pointer; a second already fails every check. */
   readonly sidecars: ReadonlyMap<string, readonly NumericSidecar[]>;
   readonly bytes: ReadonlyMap<string, readonly BinaryField[]>;
-  /** The producer held a number or bytes here. */
   readonly scalars: ReadonlySet<string>;
-  /** Headline coordinates with a facet beneath: the producer held a container there. */
   readonly containers: ReadonlySet<string>;
-  /**
-   * Withheld by a value redaction or a redacted byte descriptor; either facet
-   * withholds the value even when the other one is missing.
-   */
   readonly withheld: ReadonlySet<string>;
-  /** The parent of an omitted property name; it hides no sibling values. */
   readonly omittedNames: ReadonlySet<string>;
 };
-/**
- * Facets elsewhere in the record only mark containers, so the index holds a
- * fixed number of entries however many facets an admitted record carries.
- */
 const indexFacets = (record: WebNetworkCaptureRecord): FacetIndex => {
   const sidecars = new Map<string, NumericSidecar[]>();
   const bytes = new Map<string, BinaryField[]>();
@@ -328,15 +278,8 @@ const indexFacets = (record: WebNetworkCaptureRecord): FacetIndex => {
     omittedNames,
   };
 };
-/**
- * A value the record marks as redacted, or that lies under a redacted value,
- * is never promoted even if it is still present (imported or caller-supplied
- * Evidence). A scalar is also inconsistent when a numeric sidecar or byte
- * descriptor sits on an ancestor (the producer held a scalar there) or any
- * facet sits beneath it (the producer held a container at it).
- */
 const usableScalar = (index: FacetIndex, pointer: string): boolean => {
-  const ancestors = ancestorsOf(pointer);
+  const ancestors = slashPrefixes(pointer);
   return (
     !index.omittedNames.has(pointer) &&
     !index.containers.has(pointer) &&
@@ -346,13 +289,8 @@ const usableScalar = (index: FacetIndex, pointer: string): boolean => {
     )
   );
 };
-/**
- * The container format alone does not make a flow HTTP; its own type does,
- * when the producer supplied that type as text rather than a number or bytes.
- */
 const textualFlowType = (index: FacetIndex): boolean =>
   usableScalar(index, "/type") && !index.scalars.has("/type");
-/** Shape checks run first, so the representation check only sees bounded values. */
 const mitmproxyHeadline = (
   index: FacetIndex,
   pointer: string,
@@ -368,7 +306,6 @@ const mitmproxyHeadline = (
     index.bytes.get(pointer) ?? [],
   );
 
-/** Copy one message side's headlines; mitmproxy fields need the record's facet index. */
 const selectHeadlines = (
   fields: Readonly<Record<string, JsonValue>>,
   key: string,
@@ -401,7 +338,6 @@ const selectHeadlines = (
   return selected;
 };
 
-/** Select already parsed producer facts without interpreting HTTP or payload bytes again. */
 const preview = (record: WebNetworkCaptureRecord, format: string) => {
   const source = object(record.reported);
   const reported: Record<string, JsonValue> = {};
@@ -427,7 +363,6 @@ const preview = (record: WebNetworkCaptureRecord, format: string) => {
       if (!Object.hasOwn(source, key) || value === undefined) continue;
       const fields = object(value);
       if (fields === null) {
-        // Preserve a reported null/scalar instead of inventing HTTP fields.
         reported[key] = value;
         continue;
       }
@@ -460,7 +395,6 @@ const preview = (record: WebNetworkCaptureRecord, format: string) => {
   };
 };
 
-/** Authenticate the retained report and its subject at one owning boundary. */
 const parseCaptureParent = (
   parent: AnalysisViewParent,
 ): Result<WebNetworkCapture, AnalysisError> => {
@@ -481,33 +415,25 @@ const parseCaptureParent = (
   return ok(report);
 };
 
-/** Page immutable retained facts; no capture file, provider or network is consulted. */
 export const projectWebNetworkCaptureView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (
-    view.kind !== "summary" &&
-    view.kind !== "capture" &&
-    view.kind !== "protobuf" &&
-    view.kind !== "qlog"
-  )
-    return invalidAnalysisView(
-      "Historical captures support summary, capture record pages, qlog fact pages and admitted api-surface, environment-manifest, environment-state or environment-coverage views.",
-    );
-  assertOwnedView<
+  const view = ownedView<
     | SummaryAnalysisView
     | z.output<typeof captureViewRequestSchema>
     | z.output<typeof protobufViewRequestSchema>
     | z.output<typeof qlogViewRequestSchema>
-  >(view, "summary", "capture", "protobuf", "qlog");
+  >(admitted, "summary", "capture", "protobuf", "qlog");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Historical captures support summary, capture record pages, qlog fact pages and admitted api-surface, environment-manifest, environment-state or environment-coverage views.",
+    );
   const parsed = parseCaptureParent(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_web_network_capture" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_web_network_capture"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: [
       ...new Set([
@@ -524,9 +450,8 @@ export const projectWebNetworkCaptureView = (
     ],
   };
   if (view.kind === "protobuf")
-    return ok({
+    return projectProtobufCapturePage(report, view, {
       ...shared,
-      ...projectProtobufCapturePage(report, view),
       unknowns: [
         ...shared.unknowns,
         "Decoding covers selected retained bodies only. Exhausting wire fields does not establish schema completeness or business meaning; compressed bodies and unsupported schema facets remain unknown.",
@@ -562,35 +487,18 @@ export const projectWebNetworkCaptureView = (
         "Qlog fact views require retained qlog Evidence.",
         "kind",
       );
-    const projected = projectQlogCapturePage(report.qlog, view);
-    return projected.ok
-      ? ok({
-          kind: "qlog" as const,
-          view,
-          ...shared,
-          ...projected.value,
-          limitations: [
-            ...shared.limitations,
-            "Qlog fact pages retain all-recorded-events-before-selection scope. Exhausting a page does not establish network completeness, body recovery, retransmission or actual loss.",
-          ],
-        })
-      : projected;
+    return projectQlogCapturePage(report.qlog, view, {
+      ...shared,
+      limitations: [
+        ...shared.limitations,
+        "Qlog fact pages retain all-recorded-events-before-selection scope. Exhausting a page does not establish network completeness, body recovery, retransmission or actual loss.",
+      ],
+    });
   }
-  const records = report.records.slice(view.offset, view.offset + view.limit);
-  return ok({
+  const envelope = {
     kind: "capture" as const,
     view,
     ...shared,
-    items: captureViewItemsSchema.parse(
-      view.detail === "complete"
-        ? records
-        : records.map((record) => preview(record, report.format)),
-    ),
-    coverage: pageViewCoverage(
-      view.offset,
-      records.length,
-      report.records.length,
-    ),
     limitations: [
       ...shared.limitations,
       ...(view.detail === "preview"
@@ -599,5 +507,21 @@ export const projectWebNetworkCaptureView = (
           ]
         : []),
     ],
+  };
+  const selected = selectByteBoundedViewRowsWithSingleRowFallback(
+    report.records,
+    view,
+    {
+      matches: undefined,
+      project: (record) =>
+        view.detail === "complete" ? record : preview(record, report.format),
+    },
+    itemsPageOwner(parent.evidenceId, "capture record", envelope),
+  );
+  const { rows, total } = selected;
+  return ok({
+    ...envelope,
+    items: captureViewItemsSchema.parse(rows),
+    coverage: pageViewCoverage(view.offset, rows.length, total),
   });
 };

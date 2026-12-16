@@ -63,7 +63,9 @@ describe("CaptureFile", () => {
     const captureFile = new CaptureFile(output);
     await mkdir(join(output, "capture.json", "occupied"), { recursive: true });
 
-    await expect(captureFile.publish(evidence)).rejects.toThrow();
+    await expect(captureFile.publish(evidence)).rejects.toMatchObject({
+      code: "EISDIR",
+    });
     expect((await readdir(output)).sort()).toEqual([
       "capture.json",
       "capture.json.partial",
@@ -74,7 +76,6 @@ describe("CaptureFile", () => {
   });
 });
 
-/** The prototype every `open` handle shares, so a test can fail its writes. */
 const fileHandlePrototype = async (directory: string): Promise<FileHandle> => {
   const probe = await open(join(directory, "probe"), "w");
   await probe.close();

@@ -3,7 +3,6 @@ import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import type { GhidraSessionInfo } from "./GhidraSessionValues.js";
 
-/** Preserve saved Program reports once as historical facts, not fresh overrides. */
 export const ghidraProjectHistoryEvidence = (
   target: BinaryTarget,
   profile: AnalysisProfileCommitment,
@@ -16,9 +15,15 @@ export const ghidraProjectHistoryEvidence = (
     ...(info.disabled_analyzers === undefined
       ? {}
       : { disabled_analyzers: info.disabled_analyzers }),
+    ...(info.analyzer_options === undefined
+      ? {}
+      : { analyzer_options: info.analyzer_options }),
     ...(info.mips_soft_float_storage === undefined
       ? {}
       : { mips_soft_float_storage: info.mips_soft_float_storage }),
+    ...(info.xtensa_calling_convention === undefined
+      ? {}
+      : { xtensa_calling_convention: info.xtensa_calling_convention }),
     ...(info.riscv_calling_convention === undefined
       ? {}
       : { riscv_calling_convention: info.riscv_calling_convention }),

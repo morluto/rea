@@ -14,6 +14,7 @@ import { z } from "zod";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
+import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import type {
   ProviderAvailability,
@@ -46,9 +47,6 @@ const unusedHostToolExecution = async (): Promise<never> => {
   throw new Error("Host-tool execution is outside the target-free fixture");
 };
 
-// These fixed ports keep this fake-session harness independent of whichever
-// Android tools happen to be installed on the test host. The dedicated public
-// availability test below continues to exercise status projection separately.
 const androidAnalysis: AndroidAnalysisPort = {
   inspectAvailability: async () => HOST_TOOLS_NOT_CONFIGURED,
   close: async () => {},
@@ -73,6 +71,13 @@ export interface SessionMcpHarness {
   readonly second: string;
   readonly closed: string[];
 }
+
+export const readInventory = async (mcp: Client) => {
+  const result = await mcp.callTool({ name: "binary_session", arguments: {} });
+  return toolContract("binary_session").outputSchema.parse(
+    result.structuredContent,
+  );
+};
 
 export const createSessionMcpHarness = async (
   root: string,

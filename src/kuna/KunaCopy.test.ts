@@ -135,6 +135,7 @@ it.each(["read", "write"] as const)(
     controller.abort(reason);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
+    expect(handles.length).toBeGreaterThan(0);
     expect(handles.every(({ fd }) => fd >= 0)).toBe(true);
     held.release();
     const failure = await result;
@@ -265,6 +266,7 @@ it("keeps staging until both copy descriptors close, then retires the exact work
     sha256: "0".repeat(64),
     bytes: 0,
     script: false,
+    externalSpecIdentities: [],
     configuration: {
       command: join(root, "never-launched"),
       cacheRoot,
@@ -274,6 +276,8 @@ it("keeps staging until both copy descriptors close, then retires the exact work
       projectTimeoutSource: "default",
       functionTimeoutMs: 1000,
       functionTimeoutSource: "default",
+      platform: "linux",
+      externalSpecs: [],
     },
   };
   const cache = new KunaProjectCache(cacheRoot, { maxBytes: 1024 * 1024 });

@@ -70,21 +70,23 @@ export async function requireCompleteReleaseHistory(run) {
     );
 }
 
+export async function resolveReleaseCommit(run, ref) {
+  return sha.parse(
+    (
+      await run("git", [
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        `${ref}^{commit}`,
+      ])
+    ).trim(),
+  );
+}
+
 export async function readReleaseHistory(run, base, target) {
   await requireCompleteReleaseHistory(run);
-  const resolve = async (ref) =>
-    sha.parse(
-      (
-        await run("git", [
-          "rev-parse",
-          "--verify",
-          "--end-of-options",
-          `${ref}^{commit}`,
-        ])
-      ).trim(),
-    );
-  const baseSha = await resolve(base);
-  const targetSha = await resolve(target);
+  const baseSha = await resolveReleaseCommit(run, base);
+  const targetSha = await resolveReleaseCommit(run, target);
   await run("git", ["merge-base", "--is-ancestor", baseSha, targetSha]);
   const text = await run("git", [
     "log",
@@ -109,10 +111,7 @@ export async function readReleaseHistory(run, base, target) {
   return { base: baseSha, target: targetSha, commits };
 }
 
-// GitHub maps these coding-agent trailers to ordinary User actors.
-// Keep those source identities in the inventory while excluding automation credit.
 const AGENT_ACCOUNTS = new Set(["claude", "cursoragent", "codex", "copilot"]);
-// REA's maintainer requested external-contributor thanks without self-credit.
 const MAINTAINER_ACCOUNTS = new Set(["morluto"]);
 const human = (value) =>
   value?.__typename === "User" &&
@@ -177,7 +176,6 @@ export function contributionRecord(raw) {
   return `${lines.join("\n")}\n`;
 }
 
-/** Keep the full authorship snapshot available without duplicating public thanks. */
 export function contributionSummary(raw) {
   const inventory = releaseInventorySchema.parse(raw);
   return `Full contribution record: [${inventory.commits.length} commits and ${inventory.pullRequests.length} merged PR${inventory.pullRequests.length === 1 ? "" : "s"}](https://github.com/${inventory.repository}/blob/rea-agents-${inventory.version}/docs/releases/${inventory.version}.contributions.json).\n`;
@@ -263,18 +261,14 @@ function requiredCredits(inventory, { references, links, prose }) {
 }
 
 function verifyEditorialCredits(inventory, bullets) {
-  const known = new Set(inventory.pullRequests.map((pr) => pr.number));
-  const issues = new Set(
-    inventory.pullRequests.flatMap((pr) =>
-      pr.issues
-        .filter(
-          (item) =>
-            item.repository.nameWithOwner.toLowerCase() ===
-            inventory.repository.toLowerCase(),
-        )
-        .map((item) => item.number),
-    ),
-  );
+  const referencesInRelease = new Set();
+  const repository = inventory.repository.toLowerCase();
+  for (const pr of inventory.pullRequests) {
+    referencesInRelease.add(pr.number);
+    for (const issue of pr.issues)
+      if (issue.repository.nameWithOwner.toLowerCase() === repository)
+        referencesInRelease.add(issue.number);
+  }
   const eligible = new Set(
     unique([
       ...inventory.pullRequests.flatMap((pr) => prCredits(inventory, pr)),
@@ -290,7 +284,7 @@ function verifyEditorialCredits(inventory, bullets) {
     const bullet = bulletCredits(parts, inventory.repository);
     const { references, thanked } = bullet;
     for (const number of references)
-      if (!known.has(number) && !issues.has(number))
+      if (!referencesInRelease.has(number))
         errors.push(`Unknown release reference #${number}`);
     for (const { handle, context } of requiredCredits(inventory, bullet)) {
       const required = requiredByContext.get(context) ?? new Set();
@@ -312,16 +306,14 @@ function verifyEditorialCredits(inventory, bullets) {
 }
 
 function editorialReleaseBlocks(notes, blocks, inventory) {
-  const record = contributionRecord(inventory).trim();
   const summary = contributionSummary(inventory).trim();
-  const summaryOffset = notes.length - summary.length;
-  const expected = notes.endsWith(summary) ? summary : record;
-  const contributionStart =
-    expected === summary
-      ? blocks.find(({ offset }) => offset === summaryOffset)
-      : blocks.find(
-          ({ heading }) => heading === "### Complete contribution record",
-        );
+  const compact = notes.endsWith(summary);
+  const expected = compact ? summary : contributionRecord(inventory).trim();
+  const contributionStart = compact
+    ? blocks.find(({ offset }) => offset === notes.length - summary.length)
+    : blocks.find(
+        ({ heading }) => heading === "### Complete contribution record",
+      );
   const start = contributionStart?.offset;
   if (start === undefined || notes.slice(start).trim() !== expected)
     throw new Error(
@@ -334,7 +326,6 @@ export function verifyReleaseNotes(raw, text, body) {
   const inventory = releaseInventorySchema.parse(raw);
   const { source, blocks } = readReleaseSection(text, inventory.version);
   const notes = source.trim();
-  // Release Please's inline issue/PR body limit (pull-request-overflow-handler).
   if (notes.length > 65_536 || (body !== undefined && body.length > 65_536))
     throw new Error(
       "Release notes exceed GitHub's inline PR body limit; overflow-link bodies are not supported by this checker",
@@ -349,8 +340,6 @@ export function verifyReleaseNotes(raw, text, body) {
     if (!editorial.some((block) => block.heading === `### ${heading}`))
       errors.push(`Missing ${heading} section`);
   if (body !== undefined) {
-    // Use the publisher's parser: finding a heading alone does not establish
-    // that Release Please will extract notes from its PR envelope.
     const { PullRequestBody } = createRequire(import.meta.url)(
       "release-please/build/src/util/pull-request-body.js",
     );
@@ -381,6 +370,10 @@ export function verifyReleaseNotes(raw, text, body) {
   };
 }
 
+const GITHUB_ACTIONS_EXAMPLE = "examples/github-actions/rea-analysis.yml";
+const GITHUB_ACTIONS_EXAMPLE_PIN =
+  /(?<=--save-exact rea-agents@)\S+(?= # x-release-please-version$)/mu;
+
 const VERSION_ONLY_PLUGIN_METADATA = new Set([
   ".claude-plugin/plugin.json",
   ".codex-plugin/plugin.json",
@@ -391,7 +384,6 @@ const VERSION_ONLY_PLUGIN_METADATA = new Set([
   ".agents/plugins/marketplace.json",
 ]);
 
-/** Serialize plugin metadata with only its release-owned version fields blanked. */
 function pluginMetadataWithoutVersions(path, text) {
   const manifest = JSON.parse(text);
   if (manifest === null || typeof manifest !== "object") return text;
@@ -409,9 +401,6 @@ function pluginMetadataWithoutVersions(path, text) {
   }
   if ("version" in manifest) manifest.version = "";
   const launch = manifest.mcpServers?.rea?.args;
-  // Only the scalar pinned version is release-owned. Blank that version and
-  // keep a package name such as rea-agents@ so a renamed package still counts
-  // as a product change. The executable and path remain product behavior.
   if (Array.isArray(launch) && typeof launch[1] === "string")
     launch[1] = launch[1].replace(
       /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?/u,
@@ -420,29 +409,28 @@ function pluginMetadataWithoutVersions(path, text) {
   return JSON.stringify(manifest);
 }
 
-/**
- * Plugin metadata also carries behavior, so a release may change only
- * its version, pinned server launch, and exact REA marketplace version. Any other difference, an unreadable
- * side, or a manifest added by the release counts as a product change.
- */
-async function changesOnlyPluginVersions(run, path, from, to) {
+async function changesOnlyReleaseVersions(run, path, from, to, version) {
   try {
+    const before = await run("git", ["show", `${from}:${path}`]);
+    const after = await run("git", ["show", `${to}:${path}`]);
+    if (path === GITHUB_ACTIONS_EXAMPLE) {
+      const pin = GITHUB_ACTIONS_EXAMPLE_PIN.exec(before)?.[0];
+      return (
+        pin !== undefined &&
+        valid(pin) === pin &&
+        pin !== version &&
+        after === before.replace(GITHUB_ACTIONS_EXAMPLE_PIN, version)
+      );
+    }
     return (
-      pluginMetadataWithoutVersions(
-        path,
-        await run("git", ["show", `${from}:${path}`]),
-      ) ===
-      pluginMetadataWithoutVersions(
-        path,
-        await run("git", ["show", `${to}:${path}`]),
-      )
+      pluginMetadataWithoutVersions(path, before) ===
+      pluginMetadataWithoutVersions(path, after)
     );
   } catch {
     return false;
   }
 }
 
-/** Reject stale inventories and product changes made after the editorial target. */
 export async function verifyInventoryHistory(run, raw, source) {
   const inventory = releaseInventorySchema.parse(raw);
   const history = await readReleaseHistory(
@@ -467,16 +455,7 @@ export async function verifyInventoryHistory(run, raw, source) {
       if (!numbers.has(number))
         throw new Error(`Commit refers to missing PR #${number}`);
   if (source !== undefined) {
-    const resolved = sha.parse(
-      (
-        await run("git", [
-          "rev-parse",
-          "--verify",
-          "--end-of-options",
-          `${source}^{commit}`,
-        ])
-      ).trim(),
-    );
+    const resolved = await resolveReleaseCommit(run, source);
     const parent = (await run("git", ["rev-parse", `${resolved}^1`])).trim();
     if (parent !== inventory.target)
       throw new Error(
@@ -495,7 +474,7 @@ export async function verifyInventoryHistory(run, raw, source) {
       "package-lock.json",
       "server.json",
       "src/generatedPackageMetadata.ts",
-      "docs/installation.md", // Historical releases before documentation organization.
+      "docs/installation.md",
       "docs/getting-started/installation.md",
       `docs/releases/${inventory.version}.contributions.json`,
     ]);
@@ -515,8 +494,15 @@ export async function verifyInventoryHistory(run, raw, source) {
     for (const path of paths) {
       if (allowed.has(path)) continue;
       if (
-        VERSION_ONLY_PLUGIN_METADATA.has(path) &&
-        (await changesOnlyPluginVersions(run, path, inventory.target, resolved))
+        (VERSION_ONLY_PLUGIN_METADATA.has(path) ||
+          path === GITHUB_ACTIONS_EXAMPLE) &&
+        (await changesOnlyReleaseVersions(
+          run,
+          path,
+          inventory.target,
+          resolved,
+          inventory.version,
+        ))
       )
         continue;
       product.push(path);

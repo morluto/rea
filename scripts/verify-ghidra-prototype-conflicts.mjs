@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Decode source-owned x86 bytes with the installed Ghidra, then run the bridge
-// producer's frame/cleanup checks. The temporary project is isolated outside
-// the checkout so failed verification cannot affect an analyst's database.
 import assert from "node:assert/strict";
 import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -11,6 +8,7 @@ import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
 } from "../dist/process/ProviderProcess.js";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
 import { verifierFailureReasons } from "./lib/verifier-cleanup.mjs";
 import {
   VerifierFixture,
@@ -23,10 +21,6 @@ if (!install) throw new Error("Set GHIDRA_INSTALL_DIR to Ghidra 12.1.4");
 const root = resolve(import.meta.dirname, "..");
 const run = createVerifierRun();
 
-// The fixture owns the workspace root: Ghidra's headless launcher writes the
-// project beneath it, so it is a plain temporary root, and it is removed only
-// after the owned process confirms cleanup — otherwise it is retained and
-// named for diagnosis.
 const fixture = await VerifierFixture.open({
   prefix: "rea-prototype-conflicts-",
   private: false,
@@ -74,7 +68,6 @@ const probe = async () => {
   );
   const image = Buffer.alloc(0x0b00, 0xcc);
   for (const [offset, hex] of [
-    // JNE skips the early LEAVE; RET and reaches MOV ECX, [EBP + 8].
     [0x000, "5589e583f8007502c9c38b4d08c9c3"],
     [0x100, "5589e587e88b4d08c9c3"], // XCHG EAX, EBP
     [0x200, "5589e56689c58b4d08c9c3"], // MOV BP, AX
@@ -83,8 +76,8 @@ const probe = async () => {
     [0x500, "c20000"], // RET 0
     [0x600, "5589e58b6d088b4d08c9c3"], // MOV EBP,[EBP+8], then a stale-frame read
     [0x700, "5589e58f4508c9c3"], // POP [EBP+8] reads [ESP], not the destination
-    [0x800, "5589e58b4d08c9c3"], // Entry frame whose owned block sits below it.
-    [0xa00, "90c3"], // A decoded lower block that precedes the entry in the scan.
+    [0x800, "5589e58b4d08c9c3"],
+    [0xa00, "90c3"],
   ]) {
     Buffer.from(hex, "hex").copy(image, offset);
   }
@@ -113,7 +106,10 @@ const probe = async () => {
     runId: run.run_id,
     expectedCommand: null,
     cwd: scratch,
-    env: { JAVA_HOME: process.env.JAVA_HOME },
+    env: {
+      JAVA_HOME: process.env.JAVA_HOME,
+      ...(await ghidraFixtureHome(join(scratch, "ghidra-home"))),
+    },
     signal: controller.signal,
   });
   supervisor = new ProviderProcessSupervisor(
@@ -144,15 +140,9 @@ const probe = async () => {
 };
 
 try {
-  // The shared owner releases the fixture only after the registered cleanup
-  // confirms. A combined failure keeps the probe error as its cause and the
-  // retained root as its cleanup lease, so neither failure nor the owner of
-  // an unsafe tree is dropped from the error the caller receives.
   await withVerifierFixture(fixture, probe);
 } catch (cause) {
   if (!fixture.released) {
-    // Retain cleanup diagnostics and possible evidence instead of replacing
-    // the cleanup failure with an interruption or deleting an unsafe tree.
     console.error(
       `Ghidra verifier failed during ${cleanupStep}: ${verifierFailureReasons(
         cause,
@@ -165,8 +155,6 @@ try {
   }
   throw cause;
 } finally {
-  // Keep cleanup handlers installed until release has finished, so an
-  // interrupt cannot terminate the verifier before its owner resumes.
   process.off("SIGINT", handleSigint);
   process.off("SIGTERM", handleSigterm);
 }

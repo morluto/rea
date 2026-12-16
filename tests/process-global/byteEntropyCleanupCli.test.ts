@@ -45,8 +45,6 @@ afterEach(async () => {
   closeState.failures = 0;
   closeState.attempts = 0;
   process.exitCode = exitCode;
-  // Injected failures leave the real descriptor open; release it before the
-  // fixture directory is removed.
   await Promise.all(closeState.release.splice(0).map((close) => close()));
 });
 
@@ -92,7 +90,6 @@ it.each([
       code: "cleanup_incomplete",
       details: {
         cleanup: "incomplete",
-        // The completed observation survives the cleanup failure at the top.
         partial_observation: {
           provider: { id: BYTE_ENTROPY_PROVIDER.id },
           subject: {

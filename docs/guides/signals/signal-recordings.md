@@ -12,7 +12,7 @@ does not search `PATH`. REA does not acquire samples or communicate with hardwar
 ```sh
 export REA_SIGROK_COMMAND=/absolute/path/to/sigrok-cli
 rea decode-signal-recording /artifacts/uart.vcd \
-  --decoders uart:rx=RX:baudrate=9600 --input_format vcd \
+  --decoders uart:rx=RX:baudrate=9600 --input-format vcd \
   --annotations uart=rx-data --format json
 ```
 
@@ -63,7 +63,7 @@ selected sigrok/prlimit configuration guidance. See the
 stacking and annotation selectors. No arbitrary command flags are accepted.
 
 Output defaults to 50 literal LF-separated lines. Use `line_offset` and
-`line_limit` for later pages, or MCP `line_limit: null` / CLI `--all_lines`
+`line_limit` for later pages, or MCP `line_limit: null` / CLI `--all-lines`
 for all remaining output. `output_window` reports `total_lines`, `returned_lines`
 and `has_more`; these count display lines, **not annotations or samples**.
 Line endings, blank lines and text within the selected window stay unchanged.

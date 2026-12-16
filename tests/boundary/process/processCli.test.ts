@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { expectProcessRunning } from "../../support/process/observePosixProcess.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 import { captureProcessScenarioFile } from "../../../src/application/process/ProcessCli.js";
@@ -37,8 +38,6 @@ const waiting = setInterval(() => {
 `;
 
 const writeUnavailableOwnershipCompiler = async (root: string) => {
-  // Controlled protocol facts force the refusal independently of native
-  // platform-binary visibility. No token ever authorizes a signal.
   const helper = `#!${process.execPath}
 const arguments_ = process.argv.slice(2);
 const identities = arguments_[0] === "--identities";
@@ -143,8 +142,6 @@ describe("process CLI cleanup errors", () => {
         }),
       );
       try {
-        // A retained PTY can keep its CLI process alive. Read the completed
-        // compiled command result before releasing the child and joining exit.
         const result = await cli.run({
           arguments: ["capture-process", scenario, "--json"],
           environment: {
@@ -156,9 +153,7 @@ describe("process CLI cleanup errors", () => {
         });
         const targetPid = Number(await readFile(marker, "utf8"));
         expect(Number.isSafeInteger(targetPid) && targetPid > 0).toBe(true);
-        expect(process.kill(targetPid, 0), "the target remains alive").toBe(
-          true,
-        );
+        await expectProcessRunning(targetPid);
         expect(result.exitCode, result.stdout || result.stderr).toBe(1);
         const retained = (await readdir(root)).filter((name) =>
           /^rea-process-(?!token-)/u.test(name),
@@ -180,8 +175,6 @@ describe("process CLI cleanup errors", () => {
           },
         });
       } finally {
-        // Release even when the CLI or an assertion fails. A target starting
-        // after this point also sees the release and exits without a signal.
         await writeFile(release, "release");
         const targetPid = await readFile(marker, "utf8").then(
           (value) => Number(value),
@@ -257,7 +250,6 @@ describe("process CLI errors", () => {
         });
       }
 
-      // The comparison reads its captures as JSON inputs, naming the file.
       const missingLeft = join(root, "missing-left.json");
       const compared = await cli.run({
         arguments: [

@@ -50,8 +50,6 @@ it("preserves both shutdown failures and retries provider cleanup after onclose"
 });
 
 it("retries only the failed injected capability after its peer has closed", async () => {
-  // Compose the real typed owners without starting browser observation or EVM
-  // analysis. Only their close outcomes are controlled by this regression.
   const browser = createBrowserObservationProvider();
   const evm = createEvmInterfaceService({});
   const failure = new Error("Controlled browser shutdown refusal");

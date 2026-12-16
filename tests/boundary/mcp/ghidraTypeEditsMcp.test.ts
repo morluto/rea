@@ -14,7 +14,6 @@ import {
 import { GhidraRemoteError } from "../../../src/ghidra/protocol.js";
 import { connectGhidraMcp, ghidraFixtureResult } from "./ghidraMcpHarness.js";
 
-/** A bridge refusal as the client receives it, with the value the bridge measured. */
 const bridgeRefusal = (
   remoteCode: string,
   message: string,
@@ -93,7 +92,6 @@ it("returns caller-defined type readback and refuses a reply outside the contrac
       operation: "define_native_data_types",
       normalized_result: { types: [SESSION_TYPE], effects: DEFINITION_EFFECTS },
     });
-    // The caller's text reaches the bridge unchanged.
     expect(requests).toEqual([{ declarations: DECLARATIONS }]);
     for (const value of [
       { types: [], effects: DEFINITION_EFFECTS },
@@ -150,9 +148,7 @@ it("reports the applied prototype and its source with the annotation readback", 
         },
       },
     });
-    // A signature is a complete edit on its own and is forwarded verbatim.
     expect(requests).toEqual([{ procedure, signature: SIGNATURE }]);
-    // A reply without prototype readback cannot prove what was applied.
     const { annotations, ...rest } = annotationReply(
       "int f(void)",
       "analysis",
@@ -248,15 +244,12 @@ it.each([
         });
       } else {
         expect(error.remediation.action).toMatch(recovery.action);
-        // Recovery names contract operations only; each adapter renders its spelling.
         expect(error.remediation.action).not.toMatch(/\bCLI\b|\brea \b|MCP/u);
         expect(error.details).toMatchObject({
           related_operations: recovery.operations,
         });
-        // The text satisfies the schema, so rereading it cannot correct the call.
         expect(error.recovery).toBeUndefined();
       }
-      // The refusal leaves the session usable.
       const next = await harness.mcp.callTool({
         name: "procedure_info",
         arguments: { procedure: "0x401000" },
@@ -320,7 +313,6 @@ it.each([
         });
       }
       if (operation === "annotate_native_function") {
-        // A bound without the text it bounds is an ignored option.
         const { error } = parseMcpToolError(
           await call({ name: "renamed", [parameter]: 64 }),
         );
@@ -330,7 +322,6 @@ it.each([
         });
       }
       expect(harness.calls.length).toBe(before);
-      // The bridge measures the text, so a long one is the producer's to refuse.
       const long = "x".repeat(rangeMaximum + 1);
       expect((await call({ [field]: long })).isError).not.toBe(true);
       expect(
@@ -531,7 +522,6 @@ it.each([
           },
         },
       });
-      // An adjustable budget, not a fixed ceiling.
       expect(error.details).toMatchObject({
         refusal: {
           kind: "adjustable_budget",
@@ -594,7 +584,6 @@ it("reports a type chained deeper than Ghidra's stack admits as a fixed ceiling"
       /only fewer nested pointer, array, typedef or member levels does/u,
     );
     expect(error.remediation.action).not.toMatch(/Split the chain/u);
-    // The refusal leaves the session usable.
     const next = await harness.mcp.callTool({
       name: "procedure_info",
       arguments: { procedure: "0x401000" },
@@ -607,7 +596,6 @@ it("reports a type chained deeper than Ghidra's stack admits as a fixed ceiling"
 
 it("returns the qualifiers each edit could not record", async () => {
   const qualifier = { qualifier: "const", line: 1, column: 14 };
-  // Every other pure qualifier the bridge reports.
   const PURE_QUALIFIERS = ["restrict", "__unaligned", "__w64"].map(
     (name, index) => ({ qualifier: name, line: 2, column: 1 + index }),
   );
@@ -838,7 +826,6 @@ it("reports the prototype of a function-pointer member's function type", async (
         function_definition: prototype,
       },
     });
-    // A prototype outside the contract is not delivered as an observation.
     functionDefinition = jsonValueSchema.parse({
       ...prototype,
       varargs: "yes",

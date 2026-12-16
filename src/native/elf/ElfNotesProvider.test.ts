@@ -1,3 +1,4 @@
+import { zstdByteFrame } from "../../../tests/fixtures/zstandardByteFrame.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
@@ -58,9 +59,6 @@ const inspect = async (
     await service.close();
   }
 };
-
-const zstdByteFrame = (byte: number): Buffer =>
-  Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x01, 0x09, 0x00, 0x00, byte]);
 
 it("projects a Zstandard frame-cap on section names as an adjustable limit", async () => {
   const root = await createTestTempDirectory("rea-elf-note-zstd-frames-");
@@ -137,7 +135,6 @@ describe("ELF note provider failures", () => {
     await writeFile(path, elfNoteTablePastEnd());
     const result = await inspect(path);
     if (result.ok) throw new Error("Expected a malformed target");
-    // The image's bytes, not the request, are at fault.
     expect(result.error).toMatchObject({
       _tag: "AnalysisTargetFailureError",
       operation: "inspect_elf_notes",
@@ -164,8 +161,6 @@ describe("ELF note provider failures", () => {
     });
     const projected = projectAnalysisError(error);
     expect(projected.retryable).toBe(false);
-    // The ceiling is the image length plus decoded section names; this
-    // program-only fixture has no section names.
     expect(projected.details?.refusal).toMatchObject({
       kind: "fixed_ceiling",
       allowance_kind: "parser",

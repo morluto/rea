@@ -23,7 +23,6 @@ interface CompletionContext {
   readonly arguments?: Readonly<Record<string, string>>;
 }
 
-/** Read-only session projection used by MCP prompt argument completers. */
 export interface PromptCompletionSource {
   complete(
     kind: PromptCompletionKind,
@@ -32,7 +31,6 @@ export interface PromptCompletionSource {
   ): Promise<readonly string[]>;
 }
 
-/** Build live completion over the active provider and session ledger. */
 export const createPromptCompletionSource = (
   analysis: AnalysisOperationPort,
   session?: BinarySessionPort,
@@ -103,7 +101,6 @@ const procedureCandidates = async (
   document: string | undefined,
 ): Promise<readonly string[]> => {
   const addresses = new Set<string>();
-  // null records proven ambiguity; later rows cannot restore uniqueness.
   const addressByName = new Map<string, string | null>();
   const input =
     document === undefined || document.length === 0 ? {} : { document };
@@ -173,7 +170,7 @@ const evidenceCandidates = (
 ): readonly string[] => {
   if (session === undefined) return [];
   const candidates: string[] = [];
-  for (const evidence of session.immutableEvidenceBundle().records)
+  for (const evidence of session.recordsForAnalysis())
     for (const value of evidenceValues(kind, evidence)) candidates.push(value);
   return candidates;
 };

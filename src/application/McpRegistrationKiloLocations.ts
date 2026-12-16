@@ -1,6 +1,7 @@
 import { dirname, join, relative } from "node:path";
 import { err, ok, type Result } from "../domain/result.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
+import { isPathWithinRoot } from "../domain/localPath.js";
 import {
   directoryFiles,
   kiloExplicitDirectory,
@@ -14,10 +15,7 @@ import {
   type KiloFileLayer,
   type KiloLocationContext,
 } from "./KiloClientLocation.js";
-import {
-  resolveKiloRegistrationWorktree,
-  pathWithin,
-} from "./McpRegistrationGit.js";
+import { resolveKiloRegistrationWorktree } from "./McpRegistrationGit.js";
 import {
   selectedPath,
   rootContext,
@@ -26,7 +24,6 @@ import {
   type McpRegistrationLocationResult,
 } from "./McpRegistrationLocations.js";
 
-/** `rea mcp add` resolves configured paths against its working directory. */
 const kiloContext = (
   context: McpRegistrationLocationContext,
 ): KiloLocationContext => ({
@@ -68,7 +65,6 @@ const projectDirectories = async (
   return ok(found);
 };
 
-/** Native project read order, with global/primary authorities retained read-only. */
 export const kiloProjectLocation = async (
   context: McpRegistrationLocationContext,
 ): Promise<McpRegistrationLocationResult> => {
@@ -98,10 +94,11 @@ export const kiloProjectLocation = async (
     if (!exists.ok) return exists;
     layers.push({
       path: explicit,
-      authority: pathWithin(worktree.root, explicit) ? "project" : "readonly",
+      authority: isPathWithinRoot(worktree.root, explicit)
+        ? "project"
+        : "readonly",
     });
   }
-  // ConfigPaths.files reverses nearest-first [jsonc,json] matches, first Kilo then OpenCode.
   for (const name of ["kilo", "opencode"])
     for (const directory of [...active.value].reverse()) {
       const files = await observedFiles(
@@ -142,7 +139,9 @@ export const kiloProjectLocation = async (
   if (custom !== undefined)
     directories.push({
       path: custom,
-      authority: pathWithin(worktree.root, custom) ? "project" : "readonly",
+      authority: isPathWithinRoot(worktree.root, custom)
+        ? "project"
+        : "readonly",
     });
   const directoryLayers = await directoryFiles(directories, custom);
   if (!directoryLayers.ok) return directoryLayers;
@@ -151,7 +150,6 @@ export const kiloProjectLocation = async (
   );
   let configPath = writable.at(-1)?.path;
   if (configPath === undefined) {
-    // Native updateProjectConfig's creation target must enter its future native position.
     const planned = join(worktree.activeDirectory, ".kilo");
     const activeIndex = directories.findIndex(
       (directory) => directory.authority === "project",
@@ -181,7 +179,11 @@ export const kiloProjectLocation = async (
   const inlineConfiguration = inline.value;
   return ok({
     configPath,
+    projectRoot: worktree.root,
     configPaths: layers.map((layer) => layer.path),
+    readOnlyConfigPaths: layers
+      .filter(({ authority }) => authority === "readonly")
+      .map(({ path }) => path),
     ...(inlineConfiguration === undefined ? {} : { inlineConfiguration }),
   });
 };

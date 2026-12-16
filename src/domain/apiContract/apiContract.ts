@@ -2,7 +2,6 @@ import { z } from "zod";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { localPathStringSchema } from "../localPath.js";
 
-/** Resource allowances, not OpenAPI format limits. */
 export const API_CONTRACT_MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const API_CONTRACT_FACT_BYTES = 32 * 1024 * 1024;
 export const API_CONTRACT_OPERATION = "inspect_api_contract" as const;
@@ -18,7 +17,6 @@ export const apiContractArtifactSchema = z.strictObject({
   bytes: z.int().nonnegative(),
 });
 
-/** Identity is source-scoped; operation_key separately survives source revisions. */
 export const apiContractOperationSchema = z.strictObject({
   operation_id: prefixedDigestSchema("api_operation"),
   operation_key: prefixedDigestSchema("api_operation_key"),
@@ -37,7 +35,18 @@ export const apiContractPathReferenceSchema = z.strictObject({
   source_pointer: z.string(),
   reference: z.string().nullable(),
   credential_redacted: z.boolean(),
-  state: z.enum(["unresolved", "malformed"]),
+  state: z.enum(["unresolved", "malformed", "resolved"]),
+  target_pointer: z.string().optional(),
+  reason: z
+    .enum([
+      "external-reference",
+      "invalid-fragment",
+      "missing-target",
+      "invalid-target",
+      "cyclic-reference",
+      "conflicting-fields",
+    ])
+    .optional(),
 });
 export const apiContractDiagnosticSchema = z.strictObject({
   diagnostic_id: prefixedDigestSchema("api_contract_diagnostic"),
@@ -77,11 +86,11 @@ export const apiContractSchema = z.strictObject({
     diagnostics: z.int().nonnegative(),
   }),
   source_coverage: z.strictObject({
-    scope: z.literal("inline-path-operations"),
+    scope: z.enum(["inline-path-operations", "path-operations"]),
     status: z.enum(["complete-within-scope", "partial"]),
     paths_state: z.enum(["object", "absent", "malformed"]),
     path_entries_examined: z.int().nonnegative(),
-    reference_resolution: z.literal("not-attempted"),
+    reference_resolution: z.enum(["not-attempted", "same-document-path-items"]),
     schema_validation: z.literal("not-performed"),
     duplicate_json_members: z.literal("last-value-wins"),
   }),

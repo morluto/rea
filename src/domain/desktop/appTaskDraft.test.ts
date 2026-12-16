@@ -4,14 +4,41 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import type { DesktopTaskCheck } from "./appTask.js";
-import { evaluateTaskChecks } from "./appTaskChecks.js";
 import { draftTaskFiles, type TaskDraftFile } from "./appTaskDraft.js";
-import { xml } from "./appTaskDraft.fixture.js";
+import {
+  draftOf,
+  expectedValueCheck,
+  passing as passingChecks,
+  statePath,
+  xml,
+} from "./appTaskDraft.fixture.js";
+import { innermost } from "./appTaskDraftNamed.js";
 import { leftOutFiles } from "./appExportUnowned.js";
 import type { DesktopStatePath } from "./desktopState.js";
 import { xmlView } from "./stateFormats.js";
 import { locatePointer } from "./viewPointer.js";
+
+describe("innermost draft pointers", () => {
+  it("keeps empty and single-pointer inputs", () => {
+    expect(innermost([])).toEqual([]);
+    expect(innermost([""])).toEqual([""]);
+  });
+
+  it("drops listed containers and keeps duplicate leaves in input order", () => {
+    expect(
+      innermost(["/ab", "/a/x", "/a", "", "/a/x/deep", "/a/z", "/a/x/deep"]),
+    ).toEqual(["/ab", "/a/x/deep", "/a/z", "/a/x/deep"]);
+  });
+
+  it("uses slash boundaries while preserving escaped separators", () => {
+    expect(innermost(["/a~1b", "/a", "/a/b", "/a~0b", "/ab"])).toEqual([
+      "/a~1b",
+      "/a/b",
+      "/a~0b",
+      "/ab",
+    ]);
+  });
+});
 
 type Format = DesktopStatePath["format"];
 
@@ -35,15 +62,8 @@ const path = (
   format: Format,
   before: JsonValue | null,
   after: JsonValue | null,
-): DesktopStatePath => ({
-  path: "/home/ada/x",
-  home_path: "x",
-  role,
-  reasons: [],
-  format,
-  versions: [version(0, format, before), version(1, format, after)],
-  changes: [],
-});
+): DesktopStatePath =>
+  statePath(role, format, before, after, ["baseline", "saved"]);
 
 const text = (...lines: string[]) => ({
   lines,
@@ -52,12 +72,7 @@ const text = (...lines: string[]) => ({
 });
 
 const draft = (files: Record<string, DesktopStatePath>) =>
-  draftTaskFiles(
-    new Map(Object.entries(files)),
-    (home) => home !== "elsewhere",
-    { seed: 0, end: 1 },
-    leftOutFiles(new Map(Object.entries(files)), [], []),
-  );
+  draftOf(files, [], [], (home) => home !== "elsewhere");
 
 it("omits checks for a lock left out of a selected folder but retains an explicitly selected lock", () => {
   const files = new Map(
@@ -186,12 +201,11 @@ describe("draftTaskFiles for structured views", () => {
     });
 
     expect(settings?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: ".config/app/app.ini",
-        pointer: "/groups/ui~1main/wrap",
-        value: "true",
-      },
+      expectedValueCheck(
+        ".config/app/app.ini",
+        "/groups/ui~1main/wrap",
+        "true",
+      ),
       {
         kind: "value_absent",
         file: ".config/app/app.ini",
@@ -217,26 +231,15 @@ describe("draftTaskFiles for structured views", () => {
     });
 
     expect(settings?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: ".config/app/app.ini",
-        pointer: "/groups/ui/size~1w",
-        value: "2",
-      },
+      expectedValueCheck(".config/app/app.ini", "/groups/ui/size~1w", "2"),
     ]);
     expect(document?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: ".config/app/state.json",
-        pointer: "/recent/[name=a.txt]/name",
-        value: "a.txt",
-      },
-      {
-        kind: "value_equals",
-        file: ".config/app/state.json",
-        pointer: "/items",
-        value: [],
-      },
+      expectedValueCheck(
+        ".config/app/state.json",
+        "/recent/[name=a.txt]/name",
+        "a.txt",
+      ),
+      expectedValueCheck(".config/app/state.json", "/items", []),
     ]);
   });
 
@@ -411,7 +414,6 @@ describe("draftTaskFiles for an AbiWord document", () => {
       "pointer" in check ? [check.pointer] : [],
     );
     expect(pointers).toHaveLength(suggested.length);
-    // AbiWord stamps its save time as asctime does: Thu Nov  5 09:20:31 2026.
     expect(
       suggested.filter(
         (check) =>
@@ -420,7 +422,6 @@ describe("draftTaskFiles for an AbiWord document", () => {
           check.value.includes("09:20:31"),
       ),
     ).toEqual([]);
-    // Every check names the elements it goes through, so a reordered save keeps it.
     for (const pointer of pointers) {
       const located = locatePointer(after, pointer, "xml");
       expect([pointer, located.byPosition]).toEqual([pointer, []]);
@@ -595,20 +596,12 @@ describe("draftTaskFiles for runs with attributes", () => {
   });
 });
 
-/** Whether each check a draft suggests passes on a view of its file, XML unless another format is given. */
 const passing = (
   file: string,
   suggested: TaskDraftFile["suggested"] | undefined,
   view: JsonValue,
   format: Format = "xml",
-) =>
-  evaluateTaskChecks(
-    (suggested ?? []).map((check, index) => ({
-      ...check,
-      id: `c${String(index)}`,
-    })) as DesktopTaskCheck[],
-    new Map([[file, { format, view }]]),
-  ).map(({ passed }) => passed);
+) => passingChecks(file, view, suggested ?? [], format);
 
 describe("draftTaskFiles for runs added or removed whole", () => {
   it("suggests the paragraph's text where an edit adds or removes a run holding text, which other text in the run fails", () => {
@@ -712,7 +705,6 @@ describe("draftTaskFiles for runs added or removed whole", () => {
 
 describe("draftTaskFiles for text in an element its tag names alone", () => {
   const LAYER = "/root/children/[name=g][@inkscape:label=Layer 1]";
-  // Body text that makes the layer's whole text longer than a draft compares.
   const BODY = "The bake sale opens at nine in the school hall. ".repeat(50);
   const poster = (
     attributes: Record<string, string>,
@@ -766,7 +758,6 @@ describe("draftTaskFiles for text in an element its tag names alone", () => {
       ),
     ).toEqual([[true], [true], [false]]);
 
-    // An attribute the edit changed names nothing, so no text check is drafted.
     const [renamed] = draft({
       "Pictures/poster.svg": path(
         "document",
@@ -821,7 +812,6 @@ describe("draftTaskFiles for text in an element its tag names alone", () => {
       ),
     );
 
-    // Inkscape's own save names its headline by the id among two texts, ahead of its tspan's id.
     const [before, after] = await Promise.all(
       ["before", "after"].map(async (end) =>
         xmlView(
@@ -932,7 +922,6 @@ describe("draftTaskFiles for elements added whole holding text", () => {
         pointer,
         value,
       });
-      // A paragraph the section's own check covers is a run of its text; one checked apart is counted.
       expect(file?.suggested.slice(1)).toEqual(
         pointer.endsWith("[@xid=7]")
           ? [
@@ -1392,14 +1381,12 @@ describe("draftTaskFiles with partial evidence", () => {
   });
 });
 
-/** An element of REA's XML view. */
 const xmlElement = (
   name: string,
   attributes: Record<string, string> = {},
   children: JsonValue[] = [],
 ): JsonValue => ({ name, attributes, children });
 
-/** A zip view's entry, read, under a name. */
 const zipEntry = (
   name: string,
   format: string,
@@ -1433,12 +1420,13 @@ describe("draftTaskFiles archives added to whole", () => {
       [file]: path("document", "zip", before, saved("keep")),
     });
     const checks = result?.suggested ?? [];
-    expect(checks).toContainEqual({
-      kind: "value_equals",
-      file,
-      pointer: "/entries/[name=a.json]/view/element/label",
-      value: "keep",
-    });
+    expect(checks).toContainEqual(
+      expectedValueCheck(
+        file,
+        "/entries/[name=a.json]/view/element/label",
+        "keep",
+      ),
+    );
     expect(passing(file, checks, saved("keep"), "zip").every(Boolean)).toBe(
       true,
     );
@@ -1466,24 +1454,21 @@ describe("draftTaskFiles archives added to whole", () => {
     });
 
     expect(file?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: "Documents/a.zip",
-        pointer: "/entries/[name=new.xml]/view/root/name",
-        value: "doc",
-      },
-      {
-        kind: "value_equals",
-        file: "Documents/a.zip",
-        pointer: "/entries/[name=a.json]/view/added/x",
-        value: 1,
-      },
-      {
-        kind: "value_equals",
-        file: "Documents/a.zip",
-        pointer: "/entries/[name=new.json]/view/y/0",
-        value: 2,
-      },
+      expectedValueCheck(
+        "Documents/a.zip",
+        "/entries/[name=new.xml]/view/root/name",
+        "doc",
+      ),
+      expectedValueCheck(
+        "Documents/a.zip",
+        "/entries/[name=a.json]/view/added/x",
+        1,
+      ),
+      expectedValueCheck(
+        "Documents/a.zip",
+        "/entries/[name=new.json]/view/y/0",
+        2,
+      ),
     ]);
   });
 
@@ -1505,18 +1490,16 @@ describe("draftTaskFiles archives added to whole", () => {
     });
 
     expect(file?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: "Documents/a.zip",
-        pointer: "/entries/[name=a.json]/view/items",
-        value: [],
-      },
-      {
-        kind: "value_equals",
-        file: "Documents/a.zip",
-        pointer: "/entries/[name=a.json]/view/meta",
-        value: {},
-      },
+      expectedValueCheck(
+        "Documents/a.zip",
+        "/entries/[name=a.json]/view/items",
+        [],
+      ),
+      expectedValueCheck(
+        "Documents/a.zip",
+        "/entries/[name=a.json]/view/meta",
+        {},
+      ),
     ]);
   });
 
@@ -1580,12 +1563,11 @@ describe("draftTaskFiles archive elements by identity", () => {
 
     const objects = "/entries/[name=Document.xml]/view/root/children";
     expect(file?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: "Documents/plate.zip",
-        pointer: `${objects}/[name=Object][@name=Hole001]/attributes/type`,
-        value: "Part::Cylinder",
-      },
+      expectedValueCheck(
+        "Documents/plate.zip",
+        `${objects}/[name=Object][@name=Hole001]/attributes/type`,
+        "Part::Cylinder",
+      ),
       {
         kind: "value_absent",
         file: "Documents/plate.zip",
@@ -1611,18 +1593,15 @@ describe("draftTaskFiles archive elements by identity", () => {
     });
 
     expect(file?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: "Documents/list.zip",
-        pointer:
-          "/entries/[name=list.xml]/view/root/children/[name=item][@id=1]/attributes/color",
-        value: "green",
-      },
+      expectedValueCheck(
+        "Documents/list.zip",
+        "/entries/[name=list.xml]/view/root/children/[name=item][@id=1]/attributes/color",
+        "green",
+      ),
     ]);
   });
 });
 
-/** The checks drafted for `list.xml` in an archive whose `item` elements change. */
 const itemChecks = (before: JsonValue[], after: JsonValue[]) => {
   const list = (items: JsonValue[]) =>
     listing([
@@ -1653,12 +1632,11 @@ describe("draftTaskFiles archive elements beside identified ones", () => {
         ],
       ),
     ).toEqual([
-      {
-        kind: "value_equals",
-        file: "Documents/list.zip",
-        pointer: `${ITEMS}/[name=item][@id=1]/attributes/color`,
-        value: "blue",
-      },
+      expectedValueCheck(
+        "Documents/list.zip",
+        `${ITEMS}/[name=item][@id=1]/attributes/color`,
+        "blue",
+      ),
     ]);
   });
 
@@ -1683,12 +1661,11 @@ describe("draftTaskFiles archive elements beside identified ones", () => {
     const id = xmlElement("item", { id: "1", class: "common" });
 
     expect(itemChecks([id, second("red")], [id, second("blue")])).toEqual([
-      {
-        kind: "value_equals",
-        file: "Documents/list.zip",
-        pointer: `${ITEMS}/[name=item][@role=second]/attributes/color`,
-        value: "blue",
-      },
+      expectedValueCheck(
+        "Documents/list.zip",
+        `${ITEMS}/[name=item][@role=second]/attributes/color`,
+        "blue",
+      ),
     ]);
   });
 });
@@ -1716,12 +1693,11 @@ describe("draftTaskFiles archive entries without a view, and type changes", () =
     });
 
     expect(file?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: "Documents/a.zip",
-        pointer: "/entries/[name=null.json]/view",
-        value: null,
-      },
+      expectedValueCheck(
+        "Documents/a.zip",
+        "/entries/[name=null.json]/view",
+        null,
+      ),
     ]);
   });
 
@@ -1749,12 +1725,11 @@ describe("draftTaskFiles archive entries without a view, and type changes", () =
     });
 
     expect(file?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: "Documents/a.zip",
-        pointer: "/entries/[name=a.json]/view/items/[name=x]/name",
-        value: "x",
-      },
+      expectedValueCheck(
+        "Documents/a.zip",
+        "/entries/[name=a.json]/view/items/[name=x]/name",
+        "x",
+      ),
     ]);
   });
 });
@@ -1817,23 +1792,21 @@ describe("draftTaskFiles archives", () => {
     const objects =
       "/entries/[name=Document.xml]/view/root/children/[name=Objects]/children";
     expect(document?.suggested).toEqual([
-      {
-        kind: "value_equals",
-        file: "Documents/plate.FCStd",
-        pointer: `${objects}/[name=Object][@name=Hole]/attributes/type`,
-        value: "Part::Cylinder",
-      },
+      expectedValueCheck(
+        "Documents/plate.FCStd",
+        `${objects}/[name=Object][@name=Hole]/attributes/type`,
+        "Part::Cylinder",
+      ),
       {
         kind: "value_absent",
         file: "Documents/plate.FCStd",
         pointer: `${objects}/[name=Object][@name=Sketch]`,
       },
-      {
-        kind: "value_equals",
-        file: "Documents/plate.FCStd",
-        pointer: `${objects}/[name=Object][@name=Plate]/attributes/count`,
-        value: "2",
-      },
+      expectedValueCheck(
+        "Documents/plate.FCStd",
+        `${objects}/[name=Object][@name=Plate]/attributes/count`,
+        "2",
+      ),
     ]);
   });
 

@@ -12,6 +12,7 @@ import { runPcapCommand } from "../../../src/pcap/PcapCommand.js";
 import { runOwnedCommand } from "../../../src/process/OwnedCommand.js";
 import { prepareProcessOwnershipInspection } from "../../../src/process/ProcessOwnershipObservation.js";
 import { providerOutcomeOf } from "../../../src/process/ProviderOutcome.js";
+import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 
 const node = (script: string) => ({
   command: process.execPath,
@@ -104,8 +105,6 @@ it("reads a refused launch with the operating system's code", async () => {
 it.skipIf(process.platform === "win32")(
   "reads a real oversized argument list as an argument-list launch failure",
   async () => {
-    // One 4 MiB argument exceeds the POSIX launch limit (ARG_MAX on macOS,
-    // MAX_ARG_STRLEN on Linux), so the operating system refuses the exec.
     const outcome = await outcomeOf(
       { ...node(""), arguments: ["-e", "", "x".repeat(4 * 1024 * 1024)] },
       { timeoutMs: 10_000, diagnosticBytes: 1024 },
@@ -139,10 +138,15 @@ it("does not read a file errno as a launch failure", async () => {
 it.skipIf(process.platform === "win32")(
   "reads an inherited resource-limit signal separately from an ordinary exit",
   async () => {
-    const outcome = await outcomeOf(
-      node('process.kill(process.pid, "SIGXCPU")'),
-      { timeoutMs: 10_000, diagnosticBytes: 1024 },
-    );
+    const spawn = node('process.kill(process.pid, "SIGXCPU")');
+    const launch =
+      process.platform === "linux"
+        ? { ...spawn, ...linuxResourceFailureFixture("SIGXCPU") }
+        : spawn;
+    const outcome = await outcomeOf(launch, {
+      timeoutMs: 10_000,
+      diagnosticBytes: 1024,
+    });
     expect(outcome).toMatchObject({
       kind: "resource-signal",
       signal: "SIGXCPU",
@@ -232,7 +236,6 @@ it("observes a JVM out-of-memory report past the retained output budget", async 
     kind: "runtime-exhausted",
     exhaustion: { runtime: "jvm", area: "heap", stream: "stderr" },
   });
-  // Without the runtime opt-in the same output is only an overflow.
   const unscanned = await runOwnedCommand(node(script), {
     timeoutMs: 10_000,
     diagnosticBytes: 64,

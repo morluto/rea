@@ -8,6 +8,7 @@ import { traverseFast } from "@babel/types";
 
 import { projectForTest } from "../lib/test-projects.mjs";
 import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
+import { parseTestSelection } from "./test-selection.mjs";
 
 // Tests gated to macOS never run on the Linux lanes, so the macOS lane runs
 // every one of them. A gate is a Vitest `skipIf`/`runIf` condition, or a
@@ -21,7 +22,6 @@ const UNKNOWN = Symbol("unknown");
 
 const known = (value) => value !== UNKNOWN;
 
-/** Top-level `const name = expression` bindings, the only names a gate may use. */
 const moduleConstants = (program) => {
   const constants = new Map();
   for (const statement of program.body) {
@@ -37,15 +37,18 @@ const moduleConstants = (program) => {
   return constants;
 };
 
-const isProcessPlatform = (node) =>
+const directMemberName = (node) =>
   node.type === "MemberExpression" &&
   !node.computed &&
-  node.object.type === "Identifier" &&
-  node.object.name === "process" &&
-  node.property.type === "Identifier" &&
-  node.property.name === "platform";
+  node.property.type === "Identifier"
+    ? node.property.name
+    : undefined;
 
-/** Evaluate `node` on `platform`, returning UNKNOWN where syntax cannot decide. */
+const isProcessPlatform = (node) =>
+  directMemberName(node) === "platform" &&
+  node.object.type === "Identifier" &&
+  node.object.name === "process";
+
 const evaluate = (node, platform, constants, resolving = new Set()) => {
   const visit = (child) => evaluate(child, platform, constants, resolving);
   switch (node.type) {
@@ -95,13 +98,9 @@ const evaluate = (node, platform, constants, resolving = new Set()) => {
       return UNKNOWN;
     }
     case "CallExpression": {
-      // `["darwin", "linux"].includes(process.platform)`
       const { callee } = node;
       if (
-        callee.type !== "MemberExpression" ||
-        callee.computed ||
-        callee.property.type !== "Identifier" ||
-        callee.property.name !== "includes" ||
+        directMemberName(callee) !== "includes" ||
         callee.object.type !== "ArrayExpression" ||
         node.arguments.length !== 1
       )
@@ -118,7 +117,6 @@ const evaluate = (node, platform, constants, resolving = new Set()) => {
   }
 };
 
-/** Whether a gate certainly skips on `platform`. */
 const skipsOn = (gate, platform, constants) => {
   const value = evaluate(gate.condition, platform, constants);
   return gate.kind === "skipIf" ? value === true : value === false;
@@ -128,17 +126,8 @@ const isEmptyArray = (node) =>
   node.type === "ArrayExpression" && node.elements.length === 0;
 
 const calleeMethod = (node) =>
-  node.type === "CallExpression" &&
-  node.callee.type === "MemberExpression" &&
-  !node.callee.computed &&
-  node.callee.property.type === "Identifier"
-    ? node.callee.property.name
-    : undefined;
+  node.type === "CallExpression" ? directMemberName(node.callee) : undefined;
 
-/**
- * Whether one test module has a test that runs on macOS but never on Linux.
- * `source` is TypeScript module text; a syntax error is thrown, not ignored.
- */
 export const isDarwinGatedTestSource = (source) => {
   if (!mayGateTestToDarwin(source)) return false;
   const tree = parse(source, { sourceType: "module", plugins: ["typescript"] });
@@ -156,8 +145,6 @@ export const isDarwinGatedTestSource = (source) => {
     }
     if ((method === "for" || method === "each") && node.arguments[0])
       traverseFast(node.arguments[0], (child) => {
-        // `...(process.platform === "darwin" ? [cases] : [])`. The candidate
-        // filter admits only a conditional that names the platform literal.
         if (gated || child.type !== "ConditionalExpression") return;
         const linux = evaluate(child.test, "linux", constants);
         const darwin = evaluate(child.test, "darwin", constants);
@@ -171,7 +158,6 @@ export const isDarwinGatedTestSource = (source) => {
   return gated;
 };
 
-/** Tracked test paths in `root` whose modules gate a test to macOS, sorted. */
 export const darwinGatedTests = (root) => {
   const tracked = execFileSync("git", ["ls-files", "-z", "--", "*.test.ts"], {
     cwd: root,
@@ -186,7 +172,6 @@ export const darwinGatedTests = (root) => {
     try {
       source = readFileSync(join(root, path), "utf8");
     } catch (cause) {
-      // A tracked deletion that is not yet committed has nothing to run.
       if (cause?.code === "ENOENT") continue;
       throw cause;
     }
@@ -197,8 +182,6 @@ export const darwinGatedTests = (root) => {
       throw new Error(`Could not parse ${path}`, { cause });
     }
     if (!isGated) continue;
-    // A test path the runner cannot select by shell word, or that no Vitest
-    // project owns, would silently drop from the run.
     if (/\s/u.test(path))
       throw new Error(`Darwin-gated test path contains whitespace: ${path}`);
     projectForTest(path);
@@ -208,6 +191,21 @@ export const darwinGatedTests = (root) => {
 };
 
 const main = () => {
+  if (process.argv[2] === "--confirm-selected") {
+    const selection = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
+    if (selection.mode !== "selected")
+      throw new Error("Expected a selected test inventory");
+    const gated = selection.files.find((path) =>
+      isDarwinGatedTestSource(readFileSync(path, "utf8")),
+    );
+    console.error(
+      gated
+        ? `macOS-gated test: ${gated}`
+        : "No selected test is gated to macOS",
+    );
+    console.log(`apple=${gated !== undefined}`);
+    return;
+  }
   const tests = darwinGatedTests(process.cwd());
   if (tests.length === 0)
     throw new Error("No darwin-gated test files were discovered.");

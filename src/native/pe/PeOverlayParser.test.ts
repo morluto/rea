@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { androidSuperFixture } from "../../../tests/fixtures/androidSuperImage.js";
 import { computeBlockEntropy } from "../../domain/native/byteEntropy.js";
 import {
   computePeOverlay,
@@ -64,7 +65,6 @@ describe("parsePeOverlay ranges", () => {
 
   it("keeps the header anomaly when SizeOfHeaders ends before the section table", () => {
     const bytes = peOverlayImage({ trailing: ZIP_LOCAL_HEADER });
-    // OPTIONAL_HEADER_OFFSET (0x98) + 60 holds SizeOfHeaders.
     bytes.writeUInt32LE(0x100, 0x98 + 60);
     const report = parse(bytes);
     expect(report.size_of_headers).toBe(0x100);
@@ -75,6 +75,15 @@ describe("parsePeOverlay ranges", () => {
 
   it("reports no header anomalies for consistent headers", () => {
     expect(parse(peOverlayImage()).header_anomalies).toEqual([]);
+  });
+
+  it("recognizes an EVTX header in an overlay without decoding its records", () => {
+    const trailing = Buffer.from("ElfFile\0");
+    expect(parse(peOverlayImage({ trailing })).ranges[0]).toMatchObject({
+      role: "other",
+      leading_format: "evtx",
+      size: trailing.length,
+    });
   });
 
   it("reports one zip range after an unsigned image", () => {
@@ -98,6 +107,32 @@ describe("parsePeOverlay ranges", () => {
       },
     ]);
   });
+
+  it.each([
+    { name: "raw", backupOnly: false },
+    { name: "backup-only", backupOnly: true },
+  ])(
+    "recognizes a $name Android super overlay with fixed measurements",
+    ({ backupOnly }) => {
+      const trailing = androidSuperFixture("raw");
+      if (backupOnly) trailing.fill(0, 4096, 8192);
+      const report = parse(peOverlayImage({ trailing }));
+      expect(report.ranges).toMatchObject([
+        {
+          role: "other",
+          offset: 0x400,
+          size: trailing.length,
+          leading_format: "android-super-image",
+          prefix_hex: "00".repeat(16),
+          entropy: {
+            window_bytes: 4096,
+            sampled_bytes: 4096,
+            shannon_bits: 0,
+          },
+        },
+      ]);
+    },
+  );
 
   it("keeps a short prefix and samples only the fixed entropy window", () => {
     const tiny = Buffer.from([0x01, 0x02, 0x03, 0x04]);
@@ -393,7 +428,6 @@ describe("parsePeOverlay section budget", () => {
       declared,
       reported: PE_OVERLAY_MAX_REPORTED_SECTIONS,
     });
-    // The image end comes from the last, unlisted section.
     expect(report.image_end).toBe(0x2000 + declared * 0x200);
     expect(report.ranges).toEqual([
       expect.objectContaining({
@@ -465,7 +499,6 @@ describe("parsePeOverlay section budget", () => {
       reported: PE_OVERLAY_MAX_REPORTED_SECTIONS,
     });
 
-    // A bad section stops the stream where it sits, not after the whole table.
     const failingIndex = PE_OVERLAY_MAX_REPORTED_SECTIONS + 4;
     yielded = 0;
     expect(() =>

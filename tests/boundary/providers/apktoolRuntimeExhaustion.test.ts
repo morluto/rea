@@ -8,7 +8,6 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 
 const it = test.skipIf(process.platform === "win32");
 
-/** A launcher whose decode prints the given stderr and exits with status 1. */
 const failingDecode = async (stderr: string) => {
   const root = await createTestTempDirectory("rea-apktool-oom-");
   const command = join(root, "apktool");
@@ -53,18 +52,18 @@ it("reports the decoder JVM's heap exhaustion as memory, not a target refusal", 
 });
 
 it.each([
-  ["Metaspace", "metaspace", "memory"],
-  ["Requested array size exceeds VM limit", "array-size", "memory"],
-  ["unable to create native thread", "native-thread", "capacity"],
-])(
+  ["Metaspace", "metaspace", "memory", false],
+  ["Requested array size exceeds VM limit", "array-size", "memory", false],
+  ["unable to create native thread", "native-thread", "capacity", true],
+] as const)(
   "names the memory area a %s report exhausted",
-  async (detail, area, resource) => {
+  async (detail, area, resource, retryable) => {
     const projected = await failingDecode(
       `printf 'Exception in thread "main" java.lang.OutOfMemoryError: ${detail}\\n' >&2`,
     );
     expect(projected).toMatchObject({
       code: "resource_constraint",
-      retryable: false,
+      retryable,
       details: {
         resource,
         diagnostics: {
@@ -76,7 +75,6 @@ it.each([
 );
 
 it("observes the heap report while output streams, even past the capture allowance", async () => {
-  // A stack trace longer than the 4 MiB capture allowance follows the report.
   const projected = await failingDecode(
     `${OOM_LINE}\nhead -c 5000000 /dev/zero | tr '\\0' 'x' >&2`,
   );
@@ -89,7 +87,6 @@ it("observes the heap report while output streams, even past the capture allowan
       },
     },
   });
-  // The retained stderr tail no longer holds the report; the claim keeps it.
   expect(projected.details).toMatchObject({
     diagnostics: {
       runtime_exhaustion_report: {

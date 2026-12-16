@@ -47,7 +47,13 @@ it.each(["direct", "symlink"] as const)(
     const result = await withArtifactClient(target.value, (client) =>
       client.execute("extract_artifact", { output_root: output }),
     );
-    expect(result).toMatchObject({ ok: false, error: { reason: "path" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [expect.objectContaining({ path: ["output_root"] })],
+      },
+    });
     expect((await readdir(source)).sort()).toEqual([
       "Info.plist",
       "Main",

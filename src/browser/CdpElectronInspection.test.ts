@@ -227,7 +227,6 @@ it.each([
   },
 );
 
-/** Raw lifecycle messages exercised by the final file-validation race. */
 const documentIdentityEvent = (
   kind: string,
   mainUrl: string,
@@ -337,8 +336,6 @@ it.each([
                   : reads === 2;
           if (trigger && !fired) {
             fired = true;
-            // The reply is parsed and its documents seeded in microtasks;
-            // inject during the later asynchronous file checks.
             setImmediate(inject);
           }
           return {
@@ -959,8 +956,7 @@ it.each([
       await expect(result).rejects.toMatchObject({ reason: "target_changed" });
     else {
       const value = await result;
-      if (loaders[0] !== undefined)
-        expect(value.completeness.attach_limited_sections).toContain("frames");
+      expect(value.completeness.attach_limited_sections).toContain("frames");
     }
   },
 );
@@ -999,7 +995,6 @@ it("captures only the scripts parsed before script capture starts", async () => 
     }),
     scripts,
     frameScopeForScript: (script) => {
-      // A script parsed while capture awaits must not join this capture.
       if (scripts.length === 1) scripts.push(draft(first, "2"));
       return { state: "unknown", frameId: script.frameId };
     },
@@ -1027,6 +1022,7 @@ it("reports scripts parsed after script capture as omitted, not silently absent"
       method: "Debugger.scriptParsed",
       params: { scriptId, url: pathToFileURL(path).href, hash: scriptId },
     });
+  let inventories = 0;
   const connection = {
     onEvent: events.onEvent,
     send: fakeCdpSend(async (method) => {
@@ -1039,10 +1035,8 @@ it("reports scripts parsed after script capture as omitted, not silently absent"
         };
       if (method === "DOMSnapshot.captureSnapshot")
         return { strings: [], documents: [] };
-      // Worker capture runs after scripts were captured; the page keeps
-      // loading code meanwhile.
       if (method === "Target.getTargets") {
-        parsed("late", late);
+        if (++inventories === 2) parsed("late", late);
         return { targetInfos: [] };
       }
       return {};

@@ -192,7 +192,6 @@ it.each([["app.js", "App.js"], ["other.js"]])(
   },
 );
 
-/** The reader failure a registry call throws. */
 const pathFailure = (run: () => void): ArtifactReaderFailure => {
   try {
     run();
@@ -209,7 +208,6 @@ it("refuses a deeper path at path_parts without claiming a required value", () =
     maxParts: 2,
     maxNodes: 100,
   });
-  // A later path may be deeper still, so this one's depth is a lower bound.
   const failure = pathFailure(() => registry.reservePath("a/b/c"));
   expect(failure.readerLimit).toMatchObject({
     parameter: "artifact_limits.deno.path_parts",
@@ -225,7 +223,6 @@ it("reserves prefix capacity atomically without declaring destination kinds", ()
     maxNodes: 3,
   });
   registry.reservePath("a/b");
-  // Unvisited paths may add nodes, so no required value is claimed.
   const failure = pathFailure(() => registry.reservePath("a/c/d"));
   expect(failure.readerLimit).toMatchObject({
     parameter: "artifact_limits.deno.path_nodes",
@@ -235,7 +232,10 @@ it("reserves prefix capacity atomically without declaring destination kinds", ()
   expect(() => registry.reservePath("z")).not.toThrow();
   expect(() => registry.reservePath("a/b")).not.toThrow();
   registry.add("a/b", "file");
-  expect(() => registry.add("a/b", "directory")).toThrow();
+  const collision = pathFailure(() => registry.add("a/b", "directory"));
+  expect(collision).toMatchObject({ reason: "path" });
+  expect(collision.message).toBe('Artifact path collision: "a/b"');
+  expect(collision.readerLimit).toBeUndefined();
 });
 
 it("reports a file prefix conflict without inserting the candidate", () => {
@@ -250,5 +250,10 @@ it("reports a file prefix conflict without inserting the candidate", () => {
   expect(registry.conflicts("a/b/c")).toBe(true);
   expect(registry.conflicts("a/c")).toBe(false);
   expect(registry.conflicts("z")).toBe(false);
-  expect(() => registry.reservePath("z")).toThrow();
+  const refused = pathFailure(() => registry.reservePath("z"));
+  expect(refused.reason).toBe("limit");
+  expect(refused.readerLimit).toMatchObject({
+    parameter: "artifact_limits.deno.path_nodes",
+    effective_value: 2,
+  });
 });

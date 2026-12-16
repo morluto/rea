@@ -8,7 +8,7 @@ import {
 } from "./javascriptAstValues.js";
 import { semanticIdentifierRole } from "./javascriptSemanticProjection.js";
 import {
-  resolveSemanticBindingState,
+  identifierBindingId,
   semanticStableInitializer,
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
@@ -17,31 +17,19 @@ import { evaluateSemanticExpression } from "./javascriptSemanticValues.js";
 
 type Bootstrap = NonNullable<ReturnType<typeof javascriptBootstrapAt>>;
 
-/** Slots a visible write may have replaced; the rest stay as declared. */
 export interface JavaScriptBootstrapIntegrity {
   readonly replacedKeys: ReadonlySet<string>;
 }
 
 interface LoaderShape {
   readonly parameterId: string;
-  /** The single unconditional `table[key](...)` call. */
   readonly dispatch: t.CallExpression;
   readonly dispatches: ReadonlySet<t.Node>;
   readonly moduleId: string;
   readonly cacheId: string | undefined;
-  /** Cache reads, cache writes and deletes the loader itself performs. */
   readonly cacheSites: ReadonlySet<t.Node>;
 }
 
-/**
- * Prove that `loader(key)` returns the exports of the factory declared at
- * `table[key]`: every normal completion of the loader returns the dispatched
- * module's exports or a cache entry it created for that module, the table has
- * only literal keys, and the table and cache are referenced only by the loader
- * or through the runtime's `loader.m`/`loader.c` exposure. Writes with finite keys
- * through that exposure invalidate each affected slot. Returns undefined when any of this
- * is unproven.
- */
 export const proveJavaScriptBootstrapIntegrity = (
   call: t.CallExpression,
   bootstrap: Bootstrap,
@@ -61,7 +49,7 @@ export const proveJavaScriptBootstrapIntegrity = (
       t.isFunctionDeclaration(statement) &&
       statement.id !== null &&
       statement.id !== undefined &&
-      bindingOf(state, statement.id) === bootstrap.loaderBindingId,
+      identifierBindingId(state, statement.id) === bootstrap.loaderBindingId,
   );
   const shape =
     loader === undefined
@@ -78,10 +66,8 @@ const loaderShape = (
 ): LoaderShape | undefined => {
   const [parameter] = loader.params;
   const parameterId = t.isIdentifier(parameter)
-    ? bindingOf(state, parameter)
+    ? identifierBindingId(state, parameter)
     : undefined;
-  // A rewritten key would dispatch a different slot than the caller named,
-  // and falling off the end returns undefined instead of the exports.
   if (
     parameterId === undefined ||
     state.bindingsById.get(parameterId)?.definitions.length !== 1 ||
@@ -137,10 +123,6 @@ const loaderShape = (
     : undefined;
 };
 
-/**
- * Whether control may reach the end of `statement`. Loops, switches and labels
- * can absorb a `break`, so they are assumed to complete.
- */
 const completesNormally = (statement: t.Statement): boolean => {
   if (t.isReturnStatement(statement) || t.isThrowStatement(statement))
     return false;
@@ -166,7 +148,6 @@ const completesNormally = (statement: t.Statement): boolean => {
   return true;
 };
 
-/** `table[key](module, ...)` or `table[key].call(thisArg, module, ...)`. */
 const tableDispatch = (
   call: t.CallExpression,
   tableId: string,
@@ -186,23 +167,19 @@ const tableDispatch = (
     !slot.computed ||
     !t.isIdentifier(slot.object) ||
     !t.isIdentifier(slot.property) ||
-    bindingOf(state, slot.object) !== tableId ||
-    bindingOf(state, slot.property) !== parameterId
+    identifierBindingId(state, slot.object) !== tableId ||
+    identifierBindingId(state, slot.property) !== parameterId
   )
     return undefined;
   const module = call.arguments[viaCall ? 1 : 0];
   const moduleId = t.isIdentifier(module)
-    ? bindingOf(state, module)
+    ? identifierBindingId(state, module)
     : undefined;
   return moduleId === undefined
     ? { table: slot.object }
     : { table: slot.object, moduleId };
 };
 
-/**
- * The module object is a fresh literal, optionally stored as `cache[key]`.
- * Undefined means no cache; null means the module binding is not proven.
- */
 const moduleCache = (
   moduleId: string,
   parameterId: string,
@@ -229,7 +206,6 @@ const moduleCache = (
     : null;
 };
 
-/** A pre-populated cache could answer the early return without a dispatch. */
 const startsEmpty = (
   cacheId: string,
   state: JavaScriptSemanticAnalysisState,
@@ -244,7 +220,6 @@ const startsEmpty = (
   );
 };
 
-/** An object literal of ordinary data properties, so `exports` stores plainly. */
 const isPlainObject = (node: t.Node): boolean =>
   t.isObjectExpression(node) &&
   node.properties.every(
@@ -254,7 +229,6 @@ const isPlainObject = (node: t.Node): boolean =>
       semanticStaticPropertyKey(property.key, false) !== "__proto__",
   );
 
-/** Every ancestor up to the loader body executes whenever the loader runs. */
 const runsUnconditionally = (
   dispatch: t.Node,
   loader: t.FunctionDeclaration,
@@ -278,10 +252,6 @@ const runsUnconditionally = (
   return child === loader.body;
 };
 
-/**
- * The module object reaches only the dispatch, `.exports` reads after it, and
- * writes to members other than `exports`, so nothing swaps its exports.
- */
 const moduleObjectContained = (
   loader: t.FunctionDeclaration,
   moduleId: string,
@@ -300,7 +270,7 @@ const moduleObjectContained = (
       const ancestors = readAncestors();
       if (semanticIdentifierRole(node, parent, () => ancestors) === null)
         return;
-      if (bindingOf(state, node) !== moduleId) return;
+      if (identifierBindingId(state, node) !== moduleId) return;
       contained =
         !ancestors.some((ancestor) => t.isFunction(ancestor)) &&
         moduleUse(node, parent, dispatch, writtenTargets.has(parent));
@@ -320,14 +290,12 @@ const moduleUse = (
   const key = semanticStaticPropertyKey(parent.property, parent.computed);
   if (written) return key !== null && key !== "exports";
   if (key !== "exports") return false;
-  // `module.exports` passed to the factory, or read after the dispatch ran.
   return (
     dispatch.arguments.some((argument) => argument === parent) ||
     (parent.start ?? -1) > (dispatch.end ?? Number.POSITIVE_INFINITY)
   );
 };
 
-/** Record `cache[key]` reads that initialize the loader's early-return binding. */
 const withCacheReads = (
   loader: t.FunctionDeclaration,
   shape: LoaderShape,
@@ -353,7 +321,6 @@ const withCacheReads = (
   return contained ? { ...shape, cacheSites: sites } : undefined;
 };
 
-/** Accept `module.exports` or `cache[key].exports` read through a stable binding. */
 const returnsModuleExports = (
   argument: t.Expression | null | undefined,
   shape: LoaderShape,
@@ -377,7 +344,7 @@ const returnsModuleExports = (
     semanticStaticPropertyKey(value.property, value.computed) !== "exports"
   )
     return false;
-  const id = bindingOf(state, value.object);
+  const id = identifierBindingId(state, value.object);
   if (id === shape.moduleId) return true;
   if (id === undefined || shape.cacheId === undefined) return false;
   const binding = state.bindingsById.get(id);
@@ -389,7 +356,6 @@ const returnsModuleExports = (
   );
 };
 
-/** The dispatch itself, or a write to a module member other than `exports`. */
 const sideEffectBeforeReturn = (
   expression: t.Expression,
   shape: LoaderShape,
@@ -400,7 +366,7 @@ const sideEffectBeforeReturn = (
     !t.isAssignmentExpression(expression) ||
     !t.isMemberExpression(expression.left) ||
     !t.isIdentifier(expression.left.object) ||
-    bindingOf(state, expression.left.object) !== shape.moduleId
+    identifierBindingId(state, expression.left.object) !== shape.moduleId
   )
     return false;
   const key = semanticStaticPropertyKey(
@@ -410,7 +376,6 @@ const sideEffectBeforeReturn = (
   return key !== null && key !== "exports";
 };
 
-/** The binding of `owner` in `owner[key]` when `key` is the loader parameter. */
 const keyedSlot = (
   node: t.Node,
   parameterId: string,
@@ -420,8 +385,8 @@ const keyedSlot = (
   node.computed &&
   t.isIdentifier(node.object) &&
   t.isIdentifier(node.property) &&
-  bindingOf(state, node.property) === parameterId
-    ? bindingOf(state, node.object)
+  identifierBindingId(state, node.property) === parameterId
+    ? identifierBindingId(state, node.object)
     : undefined;
 
 const referencesAreContained = (
@@ -461,7 +426,7 @@ const referencesAreContained = (
       const ancestors = readAncestors();
       if (semanticIdentifierRole(node, parent, () => ancestors) === null)
         return;
-      const id = bindingOf(state, node);
+      const id = identifierBindingId(state, node);
       const role = id === undefined ? undefined : tracked.get(id);
       if (role === undefined) return;
       const use: Use = { node, parent, ancestors, shape, loaderIds, state };
@@ -480,12 +445,6 @@ const referencesAreContained = (
   return contained ? { replacedKeys } : undefined;
 };
 
-/**
- * A function stored on the confined runtime cannot execute until its member is
- * read. Keep this proof local to the bootstrap's existing loader/table def-use
- * boundary: aliases, dynamic member reads and escapes invalidate it. Merely
- * defining Webpack's chunk installer does not install any chunks.
- */
 const unreadRuntimeDefinitions = (
   call: t.CallExpression,
   shape: LoaderShape,
@@ -497,14 +456,12 @@ const unreadRuntimeDefinitions = (
   let confined = true;
   traverseJavaScriptValueAst(call, state.erasedSyntaxNodes, {
     enter: (node, parent, readAncestors) => {
-      // A helper invoked as `loader.helper()` can obtain the namespace through
-      // its receiver instead of a tracked loader identifier.
       if (t.isThisExpression(node)) confined = false;
       if (!t.isIdentifier(node) || parent === null) return;
       const ancestors = readAncestors();
       if (
         semanticIdentifierRole(node, parent, () => ancestors) === null ||
-        !loaderIds.has(bindingOf(state, node) ?? "")
+        !loaderIds.has(identifierBindingId(state, node) ?? "")
       )
         return;
       if (
@@ -557,14 +514,12 @@ interface Use {
   readonly state: JavaScriptSemanticAnalysisState;
 }
 
-/** The table is read only by the dispatch; the cache only by the loader's own slot operations. */
 const containedUse = (role: "table" | "cache", use: Use): boolean => {
   if (role === "table" && use.shape.dispatches.has(use.node)) return true;
   if (role === "cache" && use.shape.cacheSites.has(use.parent)) return true;
   return isRuntimeExposure(use, role === "table" ? "m" : "c");
 };
 
-/** `loader.m = table` or `loader.c = cache`, the runtime's own exposure. */
 const isRuntimeExposure = (use: Use, key: "m" | "c"): boolean => {
   const { parent, node, loaderIds, state } = use;
   return (
@@ -574,16 +529,10 @@ const isRuntimeExposure = (use: Use, key: "m" | "c"): boolean => {
     t.isIdentifier(parent.left.object) &&
     semanticStaticPropertyKey(parent.left.property, parent.left.computed) ===
       key &&
-    loaderIds.has(bindingOf(state, parent.left.object) ?? "")
+    loaderIds.has(identifierBindingId(state, parent.left.object) ?? "")
   );
 };
 
-/**
- * `loader.m`/`loader.c` may only be assigned (the exposure) or indexed
- * directly; any other use, such as `const a = loader.m`, lets later writes
- * escape this proof. Writing a member of an indexed entry, such as
- * `loader.c[id].exports = value`, can replace what the loader returns.
- */
 const exposedTableUse = (use: Use): "other" | "contained" | "escaped" => {
   const { parent, ancestors } = use;
   if (
@@ -612,7 +561,6 @@ const exposedTableUse = (use: Use): "other" | "contained" | "escaped" => {
   return entryWritten ? "escaped" : "contained";
 };
 
-/** Retain all finite written keys. An unknown key leaves every slot uncertain. */
 const exposedSlotWrite = (use: Use, replacedKeys: Set<string>): boolean => {
   const { parent, ancestors, state } = use;
   const slot = ancestors.at(-2);
@@ -656,9 +604,3 @@ const exposedSlotWrite = (use: Use, replacedKeys: Set<string>): boolean => {
   for (const key of keys) replacedKeys.add(String(key));
   return true;
 };
-
-const bindingOf = (
-  state: JavaScriptSemanticAnalysisState,
-  identifier: t.Identifier,
-): string | undefined =>
-  resolveSemanticBindingState(state, identifier, identifier.name)?.bindingId;

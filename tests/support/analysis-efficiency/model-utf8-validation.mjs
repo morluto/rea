@@ -1,4 +1,3 @@
-/** Equivalent model tasks; inputs, expected reports and raw receipts stay outside Git. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";

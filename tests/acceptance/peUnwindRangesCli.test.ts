@@ -72,7 +72,6 @@ cliTest(
     expect(mcpEvidence.normalized_result).toEqual(evidence.normalized_result);
     expect((await readFile(path)).equals(bytes)).toBe(true);
 
-    // A cut-off directory is a refusal on both adapters, with the same error.
     const truncated = join(root, "truncated.exe");
     await writeFile(truncated, bytes.subarray(0, 0x2400 + 6));
     const refused = await cli.run({

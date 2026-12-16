@@ -1,8 +1,6 @@
-/** Small synthetic DTB writer shared by parser and public workflow tests. */
 export interface FixtureNode {
   name: string;
   properties?: Record<string, Buffer>;
-  /** Written after `properties`, in order, so a name may repeat. */
   repeatedProperties?: readonly (readonly [string, Buffer])[];
   children?: FixtureNode[];
 }
@@ -42,6 +40,7 @@ export const devicetreeFixture = (
     ],
   },
   version = 17,
+  lastCompatibleVersion = 16,
 ): Buffer => {
   const names = new Map<string, number>(),
     strings: Buffer[] = [],
@@ -79,7 +78,7 @@ export const devicetreeFixture = (
     72 + body.length,
     40,
     version,
-    16,
+    lastCompatibleVersion,
     0,
     namesBlock.length,
     body.length,
@@ -90,7 +89,6 @@ export const devicetreeFixture = (
   return Buffer.concat([header, reservations, body, namesBlock]);
 };
 
-/** Minimal valid FDT whose empty strings range starts at the reservation map. */
 export const emptyStringsAtReservationBoundaryFixture = (
   version: 16 | 17,
 ): Buffer => {

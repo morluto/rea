@@ -1,5 +1,6 @@
 import { constants as bufferConstants } from "node:buffer";
 
+import { flagNames as knownFlagNames } from "../../kernel/flagNames.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type {
   AndroidVbmetaDescriptor,
@@ -21,18 +22,14 @@ import {
 import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
-/** Four-byte magic at offset 0 of a standalone vbmeta image. */
 export const AVB_MAGIC = "AVB0";
 const AVB_MAGIC_BYTES = Buffer.from(AVB_MAGIC);
-/** Fixed vbmeta header size, including the release string and reserved tail. */
 export const AVB_HEADER_SIZE = 256;
 const AVB_RELEASE_STRING_SIZE = 48;
 const AVB_BLOCK_ALIGNMENT = 64;
 const AVB_DESCRIPTOR_ALIGNMENT = 8;
 
-/** Distinct unknown descriptor tags named in the aggregate limitation. */
 export const AVB_UNKNOWN_TAGS_NAMED = 8;
-/** The only required libavb major version whose layout this reader knows. */
 const AVB_SUPPORTED_MAJOR = 1;
 
 export const AVB_ALGORITHM = {
@@ -113,7 +110,6 @@ const CMDLINE_FLAGS: readonly (readonly [number, string])[] = [
 
 const FORMAT = "android-vbmeta";
 
-/** One caller-selected vbmeta admission budget. */
 export interface AndroidVbmetaLimitSetting {
   readonly setting: keyof AndroidVbmetaReaderLimits;
   readonly unit: "bytes" | "count";
@@ -125,16 +121,10 @@ const DESCRIPTOR_BYTES_LIMIT = "Android vbmeta descriptor bytes";
 const DESCRIPTOR_COUNT_LIMIT = "Android vbmeta descriptor count";
 const HEX_FIELD_LIMIT = "Android vbmeta hex field bytes";
 
-/** Host string bound for hex-encoded fields; tests lower it to avoid huge allocations. */
 export const androidVbmetaHostBounds = {
   maxStringLength: bufferConstants.MAX_STRING_LENGTH,
 };
 
-/**
- * Parser limit names and the admission setting each one reports. libavb and
- * avbtool cap none of these sizes: block sizes are u64 header fields and the
- * descriptor table carries no count, so every budget is caller-selectable.
- */
 export const ANDROID_VBMETA_LIMIT_SETTINGS: ReadonlyMap<
   string,
   AndroidVbmetaLimitSetting
@@ -155,10 +145,8 @@ export const ANDROID_VBMETA_LIMITATIONS = {
     "Release strings, property values, kernel command lines, and partition names are target-derived and untrusted.",
 } as const;
 
-/** How parsing a vbmeta image failed. */
 export type AndroidVbmetaParseError = ParseFailureError;
 
-/** One stored range the reader exposes as a child. */
 export type AndroidVbmetaChild = {
   readonly offset: number;
   readonly size: number;
@@ -181,11 +169,6 @@ export type AndroidVbmetaChild = {
     }
 );
 
-/**
- * Header, descriptors, and the non-empty stored ranges. When a malformed
- * descriptor stopped the walk, `metadata.descriptor_failure` names it and
- * `metadata.descriptors` holds the decoded prefix.
- */
 export interface AndroidVbmetaImage {
   readonly metadata: Omit<AndroidVbmetaMetadata, "kind">;
   readonly layoutSupported: boolean;
@@ -194,7 +177,6 @@ export interface AndroidVbmetaImage {
   readonly imageSize: number;
 }
 
-/** True when the first four bytes are AVB0. */
 export const hasAndroidVbmetaMagic = (prefix: Buffer): boolean =>
   prefix.length >= 4 && prefix.subarray(0, 4).equals(AVB_MAGIC_BYTES);
 
@@ -232,7 +214,6 @@ const requireFileSize = (fileSize: number): void => {
     malformed("file size is not a safe nonnegative integer", "file_size");
 };
 
-// One big-endian reader per buffer, reused by every field read from it.
 const readers = new WeakMap<Buffer, BinaryReader>();
 
 const readerFor = (bytes: Buffer): BinaryReader => {
@@ -250,10 +231,6 @@ const u32 = (bytes: Buffer, offset: number): number =>
 const u64 = (bytes: Buffer, offset: number): bigint =>
   readerFor(bytes).word(offset, 64);
 
-/**
- * Apply an admission budget to a size the structure already accepted, so an
- * input that cannot be repaired by a larger budget never reports a limit.
- */
 const requireAdmitted = (
   value: number,
   offset: number,
@@ -270,7 +247,6 @@ const requireAdmitted = (
     );
 };
 
-/** Metadata-only u64, never used to address bytes, kept as a decimal string. */
 const u64Decimal = (bytes: Buffer, offset: number): string =>
   u64(bytes, offset).toString();
 
@@ -310,17 +286,13 @@ const flagNames = (
   flags: number,
   table: readonly (readonly [number, string])[],
 ): string[] => {
-  const bits = flags >>> 0;
-  const names = table
-    .filter(([bit]) => (bits & bit) !== 0)
-    .map(([, name]) => name);
+  const names = knownFlagNames(flags, table);
   const known = table.reduce((mask, [bit]) => mask | bit, 0);
-  const unknown = (bits & ~known) >>> 0;
+  const unknown = (flags & ~known) >>> 0;
   if (unknown !== 0) names.push(`0x${unknown.toString(16)}`);
   return names;
 };
 
-/** Hex needs two characters per byte, so check before encoding. */
 const hexField = (bytes: Buffer, field: string, at: number): string => {
   const maximum = Math.floor(androidVbmetaHostBounds.maxStringLength / 2);
   if (bytes.length > maximum)
@@ -342,7 +314,6 @@ const textField = (
   return { text: decodeUtf8PreservingBomOrNull(bytes), hex };
 };
 
-/** NUL-terminated fixed field. The hex is the whole field, including padding. */
 const cStringField = (
   field: Buffer,
   name: string,
@@ -382,11 +353,6 @@ interface HeaderFields {
   readonly reservedNonZero: boolean;
 }
 
-/**
- * Read the 256-byte header and accept its block sizes. The caller reads the
- * image body only after this returns, so an oversize block is a limit rather
- * than a read.
- */
 export const androidVbmetaImageExtent = (
   bytes: Buffer,
   fileSize: number,
@@ -464,7 +430,6 @@ export const androidVbmetaImageExtent = (
         fileSize,
       );
     const imageSize = Number(declaredEnd);
-    // Budgets apply only once the declared extents fit the file and blocks.
     requireAdmitted(
       authenticationSize,
       12,
@@ -486,7 +451,6 @@ export const androidVbmetaImageExtent = (
       limits.descriptor_bytes,
       DESCRIPTOR_BYTES_LIMIT,
     );
-    // libavb rejects a header unless the release field's last byte is NUL.
     const releaseEnd = 128 + AVB_RELEASE_STRING_SIZE - 1;
     if (bytes[releaseEnd] !== 0)
       malformed(
@@ -541,12 +505,9 @@ const requireBody = (
 interface DeclaredLength {
   readonly length: number;
   readonly field: string;
-  /** Offset of the length field within the descriptor body. */
   readonly bodyOffset: number;
 }
 
-// The descriptor body starts after the 8-byte tag and 8-byte
-// num_bytes_following fields, so body offsets map to file offsets at + 16.
 const tailParts = (
   body: Buffer,
   fixed: number,
@@ -633,108 +594,89 @@ const parseProperty = (body: Buffer, at: number): AndroidVbmetaDescriptor => {
   };
 };
 
-const parseHashtree = (
+const parseHashDescriptor = (
   body: Buffer,
   at: number,
+  kind: "hash" | "hashtree",
 ): {
   readonly descriptor: AndroidVbmetaDescriptor;
-  readonly reserved: Buffer;
+  readonly reservedNonZero: boolean;
 } => {
-  requireBody(body, 164, "hashtree", at);
-  const nameLength = u32(body, 88);
-  const saltLength = u32(body, 92);
-  const digestLength = u32(body, 96);
+  const algorithmOffset = kind === "hash" ? 8 : 56;
+  const lengthsOffset = algorithmOffset + 32;
+  const flagsOffset = lengthsOffset + 12;
+  const reservedOffset = flagsOffset + 4;
+  const tailOffset = reservedOffset + 60;
+  requireBody(body, tailOffset, kind, at);
+  const lengthFields = [
+    "partition name length",
+    "salt length",
+    kind === "hash" ? "digest length" : "root digest length",
+  ];
   const [name, salt, digest] = tailParts(
     body,
-    164,
-    [
-      { length: nameLength, field: "partition name length", bodyOffset: 88 },
-      { length: saltLength, field: "salt length", bodyOffset: 92 },
-      { length: digestLength, field: "root digest length", bodyOffset: 96 },
-    ],
-    "hashtree",
+    tailOffset,
+    lengthFields.map((field, index) => {
+      const bodyOffset = lengthsOffset + index * 4;
+      return { length: u32(body, bodyOffset), field, bodyOffset };
+    }),
+    kind,
     at,
   );
   const algorithm = cStringField(
-    body.subarray(56, 88),
+    body.subarray(algorithmOffset, lengthsOffset),
     "hash algorithm",
-    at + 16 + 56,
+    at + 16 + algorithmOffset,
   );
   const partition = partitionName(name!, at);
-  return {
-    reserved: body.subarray(104, 164),
-    descriptor: {
-      tag: AVB_DESCRIPTOR_TAG.HASHTREE,
-      tag_name: "HASHTREE",
-      offset: at,
-      num_bytes_following: body.length,
-      partition_name: partition.text,
-      partition_name_bytes_hex: partition.hex,
-      dm_verity_version: u32(body, 0),
-      image_size: u64Decimal(body, 4),
-      tree_offset: u64Decimal(body, 12),
-      tree_size: u64Decimal(body, 20),
-      data_block_size: u32(body, 28),
-      hash_block_size: u32(body, 32),
-      fec_num_roots: u32(body, 36),
-      fec_offset: u64Decimal(body, 40),
-      fec_size: u64Decimal(body, 48),
-      hash_algorithm: algorithm.text,
-      hash_algorithm_bytes_hex: algorithm.hex,
-      salt_hex: hexField(salt!, "salt", at),
-      root_digest_hex: hexField(digest!, "digest", at),
-      flags: u32(body, 100),
-      flag_names: flagNames(u32(body, 100), HASHTREE_FLAGS),
-    },
+  const identity = {
+    offset: at,
+    num_bytes_following: body.length,
+    partition_name: partition.text,
+    partition_name_bytes_hex: partition.hex,
   };
-};
-
-const parseHash = (
-  body: Buffer,
-  at: number,
-): {
-  readonly descriptor: AndroidVbmetaDescriptor;
-  readonly reserved: Buffer;
-} => {
-  requireBody(body, 116, "hash", at);
-  const nameLength = u32(body, 40);
-  const saltLength = u32(body, 44);
-  const digestLength = u32(body, 48);
-  const [name, salt, digest] = tailParts(
-    body,
-    116,
-    [
-      { length: nameLength, field: "partition name length", bodyOffset: 40 },
-      { length: saltLength, field: "salt length", bodyOffset: 44 },
-      { length: digestLength, field: "digest length", bodyOffset: 48 },
-    ],
-    "hash",
-    at,
-  );
-  const algorithm = cStringField(
-    body.subarray(8, 40),
-    "hash algorithm",
-    at + 16 + 8,
-  );
-  const partition = partitionName(name!, at);
-  const flags = u32(body, 52);
+  const hash = {
+    hash_algorithm: algorithm.text,
+    hash_algorithm_bytes_hex: algorithm.hex,
+    salt_hex: hexField(salt!, "salt", at),
+  };
+  const digestHex = hexField(digest!, "digest", at);
+  const flags = u32(body, flagsOffset);
+  const flagFields = {
+    flags,
+    flag_names: flagNames(flags, kind === "hash" ? HASH_FLAGS : HASHTREE_FLAGS),
+  };
+  const descriptor: AndroidVbmetaDescriptor =
+    kind === "hash"
+      ? {
+          tag: AVB_DESCRIPTOR_TAG.HASH,
+          tag_name: "HASH",
+          ...identity,
+          image_size: u64Decimal(body, 0),
+          ...hash,
+          digest_hex: digestHex,
+          ...flagFields,
+        }
+      : {
+          tag: AVB_DESCRIPTOR_TAG.HASHTREE,
+          tag_name: "HASHTREE",
+          ...identity,
+          dm_verity_version: u32(body, 0),
+          image_size: u64Decimal(body, 4),
+          tree_offset: u64Decimal(body, 12),
+          tree_size: u64Decimal(body, 20),
+          data_block_size: u32(body, 28),
+          hash_block_size: u32(body, 32),
+          fec_num_roots: u32(body, 36),
+          fec_offset: u64Decimal(body, 40),
+          fec_size: u64Decimal(body, 48),
+          ...hash,
+          root_digest_hex: digestHex,
+          ...flagFields,
+        };
   return {
-    reserved: body.subarray(56, 116),
-    descriptor: {
-      tag: AVB_DESCRIPTOR_TAG.HASH,
-      tag_name: "HASH",
-      offset: at,
-      num_bytes_following: body.length,
-      partition_name: partition.text,
-      partition_name_bytes_hex: partition.hex,
-      image_size: u64Decimal(body, 0),
-      hash_algorithm: algorithm.text,
-      hash_algorithm_bytes_hex: algorithm.hex,
-      salt_hex: hexField(salt!, "salt", at),
-      digest_hex: hexField(digest!, "digest", at),
-      flags,
-      flag_names: flagNames(flags, HASH_FLAGS),
-    },
+    descriptor,
+    reservedNonZero: nonzero(body.subarray(reservedOffset, tailOffset)),
   };
 };
 
@@ -771,7 +713,6 @@ const parseChain = (
 } => {
   requireBody(body, 76, "chain partition", at);
   const rollbackIndexLocation = u32(body, 0);
-  // libavb's chain descriptor validator requires a location of at least 1.
   if (rollbackIndexLocation < 1)
     malformed(
       "chain partition rollback index location is 0; libavb requires at least 1",
@@ -820,20 +761,10 @@ const parseDescriptor = (
 } => {
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.PROPERTY))
     return { descriptor: parseProperty(body, at), reservedNonZero: false };
-  if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASHTREE)) {
-    const parsed = parseHashtree(body, at);
-    return {
-      descriptor: parsed.descriptor,
-      reservedNonZero: nonzero(parsed.reserved),
-    };
-  }
-  if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASH)) {
-    const parsed = parseHash(body, at);
-    return {
-      descriptor: parsed.descriptor,
-      reservedNonZero: nonzero(parsed.reserved),
-    };
-  }
+  if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASHTREE))
+    return parseHashDescriptor(body, at, "hashtree");
+  if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASH))
+    return parseHashDescriptor(body, at, "hash");
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.KERNEL_CMDLINE))
     return { descriptor: parseCmdline(body, at), reservedNonZero: false };
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.CHAIN_PARTITION)) {
@@ -854,11 +785,6 @@ const parseDescriptor = (
   };
 };
 
-/**
- * One limitation for every unknown descriptor. It names at most
- * AVB_UNKNOWN_TAGS_NAMED distinct tags and counts the rest; each descriptor's
- * tag and offset stay in the descriptor Evidence.
- */
 const unknownTagsLimitation = (
   count: number,
   tags: ReadonlySet<string>,
@@ -874,16 +800,12 @@ const unknownTagsLimitation = (
   return `${subject} (${named}) ${count === 1 ? "is" : "are"} retained with ${count === 1 ? "its" : "their"} tag, size, and file offset.`;
 };
 
-/** Where a descriptor walk stopped on a malformed descriptor. */
 export interface AndroidVbmetaDescriptorFailure {
   readonly kind: "malformed" | "truncated";
   readonly detail: string;
   readonly field: string | null;
-  /** File offset of the failing structure, or of its descriptor when unnamed. */
   readonly offset: number;
-  /** File offset of the descriptor the walk could not decode. */
   readonly descriptor_offset: number;
-  /** Descriptor-table bytes from that descriptor on, none of them decoded. */
   readonly unexamined_bytes: number;
 }
 
@@ -893,10 +815,6 @@ const descriptorFailureLimitation = (
 ): string =>
   `Descriptor walk stopped at file offset ${String(failure.descriptor_offset)}: ${failure.detail}. ${decoded === 1 ? "The 1 descriptor" : `The ${String(decoded)} descriptors`} before it ${decoded === 1 ? "is" : "are"} decoded; the remaining ${String(failure.unexamined_bytes)} bytes of the descriptor table were not examined.`;
 
-/**
- * Count the well-formed descriptor headers from `cursor` on without decoding
- * their bodies. The table is already admitted, so the scan is bounded by it.
- */
 const countDescriptorHeaders = (table: Buffer, start: number): number => {
   let count = 0;
   let cursor = start;
@@ -913,7 +831,6 @@ const countDescriptorHeaders = (table: Buffer, start: number): number => {
   return count;
 };
 
-/** Decode one descriptor at `cursor`, or throw where it is malformed. */
 const readDescriptor = (
   table: Buffer,
   cursor: number,
@@ -963,12 +880,6 @@ const readDescriptor = (
   };
 };
 
-/**
- * Walk the descriptor table. A malformed descriptor stops the walk; the
- * descriptors before it are kept and the failure is reported, so the header
- * and the decoded prefix survive. The descriptor-count admission still
- * refuses the image.
- */
 const walkDescriptors = (
   table: Buffer,
   fileOffset: number,
@@ -1039,7 +950,6 @@ const walkDescriptors = (
   return { descriptors, children, limitations, failure };
 };
 
-/** Decode one vbmeta image. `bytes` must cover the declared header and blocks. */
 export const parseAndroidVbmeta = (
   bytes: Buffer,
   fileSize: number,

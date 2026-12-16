@@ -3,6 +3,7 @@ import {
   type AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import {
+  analysisErrorRetry,
   childFailureDiagnostics,
   projectAnalysisError,
 } from "../domain/analysisErrorProjection.js";
@@ -24,16 +25,11 @@ import { withEvidenceCallerInputPath } from "../domain/evidence.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
 import { isRecord } from "../kernel/isRecord.js";
 
-/**
- * Project a one-shot failure for its invocation, which has released its
- * provider session and runtime settings by the time the caller reads it.
- */
 export const projectInvocationFailure = (
   error: AnalysisError,
 ): ReturnType<typeof projectAnalysisError> =>
   projectAnalysisError(error, "invocation");
 
-/** Add the actual outer request path to authenticated partial Evidence. */
 export const projectDirectAnalysisFailure = (
   error: AnalysisError,
   callerInputPath: string,
@@ -41,8 +37,6 @@ export const projectDirectAnalysisFailure = (
   const projection = projectInvocationFailure(error);
   const partial = projection.details?.partial_observation;
   const wrapped = isRecord(partial) && partial.kind === "unretained-evidence";
-  // Only authenticated Evidence gains the request path; a record that fails
-  // authentication is projected as the owner reported it, never as absent.
   const observation = recognizeEvidence(wrapped ? partial.evidence : partial);
   const rebound =
     !observation.ok || observation.value === undefined
@@ -88,12 +82,11 @@ export const projectDirectAnalysisFailure = (
   };
 };
 
-/** Await one-shot cleanup and retain either the outcome or both failures. */
-export const withSessionCleanup = async <Value>(
+export const withSessionCleanup = async <Value, CleanupFailure = Value>(
   session: Pick<BinarySessionPort, "close">,
   operation: () => Promise<Value>,
-  onCleanupFailure: (value: Value, error: AnalysisError) => Value,
-): Promise<Value> => {
+  onCleanupFailure: (value: Value, error: AnalysisError) => CleanupFailure,
+): Promise<Value | CleanupFailure> => {
   let value: Value;
   try {
     value = await operation();
@@ -111,7 +104,11 @@ export const withSessionCleanup = async <Value>(
   return closed.ok ? value : onCleanupFailure(value, closed.error);
 };
 
-/** Project typed one-shot outcomes only after execution and cleanup settle. */
+const cleanupIncompleteRetry = (failure: AnalysisError) => {
+  const retry = analysisErrorRetry(failure);
+  return retry === "same_call" ? "change_first" : retry;
+};
+
 export const directAnalysisCleanupFailure = (
   result: Result<JsonValue, AnalysisError>,
   error: AnalysisError,
@@ -130,11 +127,10 @@ export const directAnalysisCleanupFailure = (
       ...primary,
       code: "cleanup_incomplete",
       retryable: false,
+      retry_class: cleanupIncompleteRetry(combined),
       remediation: cleanup.remediation,
       details: {
         ...primary.details,
-        // The domain composition owns the union of still-retained resources;
-        // neither projection may overwrite the other owner's cleanup state.
         resources: [...combined.cleanupResources],
         cleanup: "incomplete",
         execution_failure: primary.details?.execution_failure ?? primary.code,
@@ -147,6 +143,7 @@ export const directAnalysisCleanupFailure = (
     ...cleanup,
     code: "cleanup_incomplete",
     retryable: false,
+    retry_class: cleanupIncompleteRetry(error),
     details: {
       ...cleanup.details,
       cleanup: "incomplete",
@@ -155,7 +152,6 @@ export const directAnalysisCleanupFailure = (
   };
 };
 
-/** Preserve managed observations or the original typed failure in diagnostics. */
 export const managedAnalysisCleanupFailure = (
   result: Result<AnalysisExecution, AnalysisError>,
   error: AnalysisError,

@@ -1,5 +1,8 @@
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { normalizeArtifactPath } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  normalizeArtifactPath,
+} from "../resources/index.js";
 import type {
   ArtifactReader,
   ArtifactReaderTraversal,
@@ -7,7 +10,19 @@ import type {
   ArtifactTraversalSink,
 } from "../resources/index.js";
 
-/** A reader whose traversal reports through a sink; its format names it in limitations. */
+export const readerCoverageFromLimitations = (
+  limitations: readonly string[],
+): ArtifactReaderTraversal =>
+  limitations.length === 0
+    ? { status: "complete", limitations: [] }
+    : { status: "unknown", limitations };
+
+export class ArtifactTraversalLimitFailure extends ArtifactReaderFailure {
+  constructor(cause: ArtifactReaderFailure) {
+    super("limit", cause.message, { ...cause.primaryFacts(), cause });
+  }
+}
+
 interface TraversableArtifactReader<Entry, Options> {
   readonly format: ArtifactReader["format"];
   entries(
@@ -16,14 +31,6 @@ interface TraversableArtifactReader<Entry, Options> {
   ): AsyncIterable<Entry>;
 }
 
-/**
- * Iterate one reader traversal whose completeness the reader must declare.
- * A traversal that ends without a coverage declaration, or that its consumer
- * stops before the reader finished, reports unknown coverage naming the
- * reader. A failed traversal reports nothing here; its failure is the result.
- * The returned iterator forwards `next` and `return` unchanged, so callers
- * keep unwinding the reader's iterator exactly as they would without it.
- */
 export const declaredArtifactEntries = <
   Entry,
   Options extends ArtifactTraversalSink,
@@ -80,23 +87,16 @@ export const declaredArtifactEntries = <
   };
 };
 
-/**
- * Retain coverage and omissions across one or more reader traversals. Each
- * traversal must declare its own coverage; one declared-complete traversal
- * never covers another that stayed silent.
- */
 export class ArtifactTraversalObservation {
   readonly #limitations = new Set<string>();
   #unknown = false;
 
-  /** Record coverage a reader declared or a consumer established itself. */
   readonly record = (coverage: ArtifactReaderTraversal): void => {
     this.#unknown ||= coverage.status === "unknown";
     for (const limitation of coverage.limitations)
       this.#limitations.add(limitation);
   };
 
-  /** Record an entry or subtree a traversal deliberately excluded. */
   readonly omit = (omission: ArtifactTraversalOmission): void => {
     const path = normalizeArtifactPath(omission.path);
     this.#unknown = true;
@@ -105,7 +105,6 @@ export class ArtifactTraversalObservation {
     );
   };
 
-  /** Iterate one reader traversal into this observation. */
   entries<Entry>(
     reader: TraversableArtifactReader<Entry, ArtifactTraversalSink>,
     signal: AbortSignal | undefined,

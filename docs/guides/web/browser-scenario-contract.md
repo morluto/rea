@@ -220,8 +220,9 @@ That cleanup requires REA to remain running. Abrupt termination, including
 Windows process-tree termination or POSIX `SIGKILL`, can leave the launch
 profile and Playwright artifacts behind. A profile can retain cookies, history,
 cache and origin storage. Later REA runs currently do not reclaim these paths.
-Playwright 1.58.2 can also leave an artifacts directory when launch preparation
-fails before a browser process exists, such as for a missing executable.
+REA supplies an artifacts directory inside the owned launch profile. When no
+artifacts directory is supplied, Playwright 1.65.2 can leave its default
+directory after a launch preparation failure, such as a missing executable.
 POSIX wrappers can request awaited cancellation with `SIGINT` or `SIGTERM`;
 Windows process termination is not an equivalent graceful-cancellation channel.
 Do not identify owned artifacts by directory prefix or creation time alone.
@@ -254,6 +255,14 @@ cookie or local storage value from the page, and request steps and `goto`
 destinations can send [saved values](#saved-values). Raw URL userinfo credentials are rejected.
 Captured credential-header
 values are not retained, and declared secret values are redacted automatically.
+A literal `Authorization` header value or cookie seed is a transport credential,
+so it is redacted the same way: Evidence parameters and the scenario digest
+record `[REDACTED:literal:<step_id>.authorization]` or
+`[REDACTED:literal:storage.cookies.<index>]`, and captured content that echoes
+the value is redacted with that marker. Set `retain_literal_credentials: true`
+to keep such literals in Evidence as written, for example a disposable test
+token. Other literal values are ordinary evidence; secrecy is not inferred from
+names.
 A secret may be declared solely to
 redact matching observed content; every secret reference in an action, URL,
 storage value still needs a declaration. Ordinary query values

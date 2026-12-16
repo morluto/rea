@@ -3,13 +3,19 @@ import { createHash } from "node:crypto";
 import { open, stat, rename, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   byteEntropySchema,
   byteEntropyWindowLimit,
 } from "../../domain/native/byteEntropy.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { ByteEntropyService } from "./ByteEntropyService.js";
+
+const zeroFilledFile = (purpose: string, size: number) =>
+  createTestTempFile(`rea-entropy-${purpose}-`, "bytes", Buffer.alloc(size));
 
 it.each([256, 4096, 65536])(
   "keeps %i-byte blocks relative to an unaligned window across short physical reads",
@@ -19,8 +25,6 @@ it.each([256, 4096, 65536])(
     const bytes = Buffer.alloc(3 * 65536 + 256);
     const selectedOffset = 3;
     const fullBlockBytes = 2 * 65536;
-    // The selected blocks are uniform over all 256 values. The zero-filled
-    // prefix and suffix make file-wide entropy distinct from window entropy.
     const values = Buffer.from(Array.from({ length: 256 }, (_, byte) => byte));
     bytes.fill(values, selectedOffset, selectedOffset + fullBlockBytes);
     await writeFile(path, bytes);
@@ -91,8 +95,6 @@ it.each([256, 4096, 65536])(
       expect(report.artifact).toEqual({ path, bytes: bytes.length, sha256 });
       expect(fileIdentity(result.value.subject).sha256).toBe(sha256);
       expect(result.value.confidence).toBe("observed");
-      // Even with 3,571-byte short reads, finer report resolution does not
-      // require hundreds of asynchronous reads of this 193 KiB file.
       expect(shortReads).toBeGreaterThan(0);
       expect(reads).toBeLessThan(100);
     } finally {
@@ -159,11 +161,13 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
           ],
         });
         const projected = projectAnalysisError(result.error);
+        expect(projected.recovery).toBeUndefined();
         expect(projected).toMatchObject({
           code: "invalid_request",
-          recovery: {
-            kind: "inspect_input_contract",
-            operation: "inspect_byte_entropy",
+          message: expect.stringContaining(code),
+          remediation: {
+            action:
+              "Select an existing, readable regular file as path, then retry.",
           },
           details: {
             operation: "inspect_byte_entropy",
@@ -189,9 +193,7 @@ it.each([
   [{ offset: 2048, length: 0 }, "offset"],
   [{ offset: 512, length: 1024 }, "length"],
 ])("names the selector that puts %o past EOF", async (window, field) => {
-  const root = await createTestTempDirectory("rea-entropy-window-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(1024));
+  const path = await zeroFilledFile("window", 1024);
   const result = await new ByteEntropyService().inspect({ path, ...window });
   if (result.ok) throw new Error("Expected an out-of-file window to fail");
   expect(projectAnalysisError(result.error)).toMatchObject({
@@ -223,9 +225,7 @@ it.each([
 ] as const)(
   "honors cancellation %s and closes any admitted descriptor",
   async (stage, stats, opens, reads, closes) => {
-    const root = await createTestTempDirectory("rea-entropy-cancel-");
-    const path = join(root, "bytes");
-    await writeFile(path, Buffer.alloc(2 * 65_536));
+    const path = await zeroFilledFile("cancel", 2 * 65_536);
     const controller = new AbortController();
     const reason = { request: "opaque cancellation" };
     const inspectStat = vi.fn(async (...args: Parameters<typeof stat>) => {
@@ -282,9 +282,7 @@ it.each([
 it.each([false, true])(
   "retains completed Evidence when final close is cancelled (close fails: %s)",
   async (closeFails) => {
-    const root = await createTestTempDirectory("rea-entropy-finalizer-cancel-");
-    const path = join(root, "bytes");
-    await writeFile(path, Buffer.alloc(512));
+    const path = await zeroFilledFile("finalizer-cancel", 512);
     const controller = new AbortController();
     const reason = new Error("cancelled during close");
     const closeFailure = new Error("injected close failure");
@@ -390,9 +388,7 @@ it("reports a changed artifact when its parent directory moves during streaming"
 });
 
 it("refuses a block series above the output-row limit before scanning", async () => {
-  const root = await createTestTempDirectory("rea-entropy-block-limit-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(32_768 * 256 + 1));
+  const path = await zeroFilledFile("block-limit", 32_768 * 256 + 1);
   let reads = 0;
   const service = new ByteEntropyService({
     stat,
@@ -459,16 +455,13 @@ it("names length when no block_size admits the window", () => {
     default_value: 32_768 * 65536 + 1,
     applies_at: "next_call",
   });
-  // The reported maximum is the window this call's block_size admits.
   expect(
     byteEntropyWindowLimit(4096, 3 * 1024 ** 3, 3 * 1024 ** 3).maximum,
   ).toBe(32_768 * 4096);
 });
 
 it("retains a failed descriptor close and retries it before opening another file", async () => {
-  const root = await createTestTempDirectory("rea-entropy-close-retry-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(512));
+  const path = await zeroFilledFile("close-retry", 512);
   let failClose = true;
   let opens = 0;
   const service = new ByteEntropyService({
@@ -515,9 +508,7 @@ it("retains a failed descriptor close and retries it before opening another file
 });
 
 it("preserves a primary read failure through failed close and resolves it on retry", async () => {
-  const root = await createTestTempDirectory("rea-entropy-primary-close-");
-  const path = join(root, "bytes");
-  await writeFile(path, Buffer.alloc(512));
+  const path = await zeroFilledFile("primary-close", 512);
   const readFailure = new Error("injected read failure");
   let failClose = true;
   let failRead = true;
@@ -559,9 +550,7 @@ it("preserves a primary read failure through failed close and resolves it on ret
 it.each(["stat", "open"] as const)(
   "preserves %s access failure when the signal aborts before rejection is consumed",
   async (stage) => {
-    const root = await createTestTempDirectory("rea-entropy-physical-failure-");
-    const path = join(root, "bytes");
-    await writeFile(path, Buffer.alloc(512));
+    const path = await zeroFilledFile("physical-failure", 512);
     const controller = new AbortController();
     const failure = Object.assign(new Error("access denied"), {
       code: "EACCES",
@@ -589,9 +578,7 @@ it.each(["stat", "open"] as const)(
 it.each([false, true])(
   "preserves read access failure through late cancellation (close fails: %s)",
   async (closeFails) => {
-    const root = await createTestTempDirectory("rea-entropy-read-access-");
-    const path = join(root, "bytes");
-    await writeFile(path, Buffer.alloc(512));
+    const path = await zeroFilledFile("read-access", 512);
     const controller = new AbortController();
     const failure = Object.assign(new Error("read access denied"), {
       code: "EACCES",
@@ -633,8 +620,6 @@ it("reads an admitted file even when Windows casing lookup is unavailable", asyn
   const root = await createTestTempDirectory("rea-entropy-casing-unavailable-");
   const path = join(root, "readable.bin");
   await writeFile(path, Buffer.from([1, 2, 3, 4]));
-  // The injected descriptor represents a readable share while the optional
-  // host spelling lookup has no path on this filesystem.
   const selected = join(root, "share-selection.bin");
   const service = new ByteEntropyService(
     {

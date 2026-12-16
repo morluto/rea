@@ -9,33 +9,17 @@ import {
   type TestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 
-/**
- * Parity goldens for the CLI layer REA is moving off incur (#11654). Each case
- * runs the compiled `rea` and compares its exit code, stdout and stderr with a
- * reviewed file in tests/fixtures/cli-parity. A replacement of the parser,
- * help, completions, formatter or dispatch must keep every file unchanged
- * unless the owner approves the difference.
- *
- * Record after an approved change with
- * `REA_RECORD_CLI_PARITY=1 npm run test:focused -- tests/boundary/cli/cliParityGoldens.test.ts`
- * and review the diff.
- */
-
 const GOLDEN_DIRECTORY = new URL("../../fixtures/cli-parity/", import.meta.url);
 const RECORD = process.env.REA_RECORD_CLI_PARITY === "1";
 
-/** Bytes whose entropy, length and digest the output cases select. */
 const SAMPLE = Buffer.from("REA\x00\x01\x02parity-golden\n", "latin1");
 const SENSITIVE = "secret-literal";
 
 interface ParityCase {
   readonly name: string;
   readonly arguments: (workspace: TestWorkspace) => readonly string[];
-  /** Shell completion protocol requests. */
   readonly complete?: "bash" | "zsh" | "fish" | "nushell";
-  /** Run with stdout on a pseudo-terminal, as a user's terminal would. */
   readonly terminal?: boolean;
-  /** Environment beyond the workspace's for this case. */
   readonly environment?: (workspace: TestWorkspace) => NodeJS.ProcessEnv;
 }
 
@@ -54,6 +38,13 @@ const fixed =
   (...arguments_: readonly string[]) =>
   (): readonly string[] =>
     arguments_;
+const entropyDiscoveryCase = (
+  name: string,
+  ...flags: readonly string[]
+): ParityCase => ({
+  name,
+  arguments: fixed("inspect-byte-entropy", ...flags),
+});
 const completion = (
   shell: NonNullable<ParityCase["complete"]>,
   name: string,
@@ -64,13 +55,6 @@ const completion = (
   arguments: fixed("--", "rea", ...words),
 });
 
-/**
- * Terminal ("human") cases. incur treats a terminal stdout as a person
- * reading: help instead of an error for a bare command, errors followed by
- * usage, agent-only results (setup) hidden, and an update notice. Notices are
- * off except in the notice case, whose fresh cache names a newer version so
- * no registry check is scheduled.
- */
 const terminal = (
   name: string,
   arguments_: ParityCase["arguments"],
@@ -103,13 +87,11 @@ const TERMINAL_CASES: readonly ParityCase[] = [
   terminal("setup-dry-run", fixed("setup", "--dry-run")),
   terminal("update-notice", fixed("no-such-command"), (w) => ({
     XDG_CACHE_HOME: w.path(UPDATE_CACHE),
-    // A refresh, if one were scheduled, stays on this host.
     npm_config_registry: "http://127.0.0.1:9/",
   })),
 ];
 
 const CASES: readonly ParityCase[] = [
-  // Help and manifests
   { name: "help-root-bare", arguments: fixed() },
   { name: "help-root", arguments: fixed("--help") },
   { name: "help-root-short", arguments: fixed("-h") },
@@ -118,14 +100,8 @@ const CASES: readonly ParityCase[] = [
     arguments: fixed("--help", "--format", "json"),
   },
   { name: "version", arguments: fixed("--version") },
-  {
-    name: "version-after-command",
-    arguments: fixed("inspect-byte-entropy", "--version"),
-  },
-  {
-    name: "help-contract-command",
-    arguments: fixed("inspect-byte-entropy", "--help"),
-  },
+  entropyDiscoveryCase("version-after-command", "--version"),
+  entropyDiscoveryCase("help-contract-command", "--help"),
   {
     name: "help-contract-optional-positional",
     arguments: fixed("instructions", "--help"),
@@ -157,58 +133,36 @@ const CASES: readonly ParityCase[] = [
   { name: "help-mcp-doctor", arguments: fixed("mcp", "doctor", "--help") },
   { name: "help-completions", arguments: fixed("completions", "--help") },
   { name: "help-completions-bare", arguments: fixed("completions") },
-  {
-    name: "schema-command",
-    arguments: fixed("inspect-byte-entropy", "--schema"),
-  },
-  {
-    name: "schema-command-json",
-    arguments: fixed("inspect-byte-entropy", "--schema", "--format", "json"),
-  },
-  {
-    name: "schema-command-md",
-    arguments: fixed("inspect-byte-entropy", "--schema", "--format", "md"),
-  },
+  entropyDiscoveryCase("schema-command", "--schema"),
+  entropyDiscoveryCase("schema-command-json", "--schema", "--format", "json"),
+  entropyDiscoveryCase("schema-command-md", "--schema", "--format", "md"),
   {
     name: "schema-unknown-command",
     arguments: fixed("inspect-byte-entropi", "--schema"),
   },
-  { name: "llms-command", arguments: fixed("inspect-byte-entropy", "--llms") },
-  {
-    name: "llms-command-json",
-    arguments: fixed("inspect-byte-entropy", "--llms", "--format", "json"),
-  },
-  // Which discovery document wins when several are asked for.
-  {
-    name: "discovery-llms-over-help",
-    arguments: fixed("inspect-byte-entropy", "--llms", "--help"),
-  },
-  {
-    name: "discovery-llms-over-version",
-    arguments: fixed("inspect-byte-entropy", "--llms", "--version"),
-  },
-  {
-    name: "discovery-llms-full-over-llms",
-    arguments: fixed("inspect-byte-entropy", "--llms", "--llms-full"),
-  },
-  {
-    name: "discovery-version-over-schema",
-    arguments: fixed("inspect-byte-entropy", "--schema", "--version"),
-  },
-  {
-    name: "discovery-help-over-schema",
-    arguments: fixed("inspect-byte-entropy", "--schema", "--help"),
-  },
-  {
-    name: "llms-full-command-yaml",
-    arguments: fixed("inspect-byte-entropy", "--llms-full", "--format", "yaml"),
-  },
-  {
-    name: "llms-full-command",
-    arguments: fixed("inspect-byte-entropy", "--llms-full"),
-  },
+  entropyDiscoveryCase("llms-command", "--llms"),
+  entropyDiscoveryCase("llms-command-json", "--llms", "--format", "json"),
+  entropyDiscoveryCase("discovery-llms-over-help", "--llms", "--help"),
+  entropyDiscoveryCase("discovery-llms-over-version", "--llms", "--version"),
+  entropyDiscoveryCase(
+    "discovery-llms-full-over-llms",
+    "--llms",
+    "--llms-full",
+  ),
+  entropyDiscoveryCase(
+    "discovery-version-over-schema",
+    "--schema",
+    "--version",
+  ),
+  entropyDiscoveryCase("discovery-help-over-schema", "--schema", "--help"),
+  entropyDiscoveryCase(
+    "llms-full-command-yaml",
+    "--llms-full",
+    "--format",
+    "yaml",
+  ),
+  entropyDiscoveryCase("llms-full-command", "--llms-full"),
 
-  // Completion scripts and the completion protocol
   { name: "completions-bash", arguments: fixed("completions", "bash") },
   { name: "completions-zsh", arguments: fixed("completions", "zsh") },
   { name: "completions-fish", arguments: fixed("completions", "fish") },
@@ -248,7 +202,6 @@ const CASES: readonly ParityCase[] = [
   completion("fish", "described-commands", "inspect-pe-"),
   completion("nushell", "described-commands", "inspect-pe-"),
 
-  // Command resolution and argument errors
   { name: "error-unknown-command", arguments: fixed("no-such-command") },
   { name: "error-empty-command", arguments: fixed("") },
   {
@@ -347,7 +300,6 @@ const CASES: readonly ParityCase[] = [
     ],
   },
 
-  // Output formats, filtering and global output controls
   { name: "output-toon", arguments: (w) => entropy(w, ...SELECTION) },
   {
     name: "output-json",
@@ -414,7 +366,6 @@ const CASES: readonly ParityCase[] = [
   },
 ];
 
-/** Rows of the root command list kept in the golden; the rest are elided. */
 const ROOT_HELP_ROWS: ReadonlySet<string> = new Set([
   "address-to-file-offset",
   "build-reconstruction-obligation-ledger",
@@ -425,13 +376,6 @@ const ROOT_HELP_ROWS: ReadonlySet<string> = new Set([
 ]);
 const ELIDED_ROWS = "  <registered command rows elided>";
 
-/**
- * The root command list grows with every new command. Check its layout here
- * (sorted, every description starting two columns after the longest name)
- * and keep only sample rows in the golden, written with a two-space gap
- * instead of the measured padding, so adding a command, including one with a
- * longer name, does not change the goldens.
- */
 const elideRootCommandRows = (stdout: string): string => {
   const lines = stdout.split("\n");
   const start = lines.indexOf("Commands:");
@@ -456,7 +400,6 @@ const elideRootCommandRows = (stdout: string): string => {
   );
 };
 
-/** Visible, reviewable text for protocol control bytes. */
 const visible = (text: string): string =>
   text.replace(
     // oxlint-disable-next-line no-control-regex -- the completion protocol separates records with control bytes.
@@ -493,7 +436,6 @@ const render = (
         ? JSON.stringify(argument)
         : argument,
     );
-  // The root page, whichever invocation printed it, opens with `rea@<version>`.
   const stdout = result.stdout.startsWith(
     `rea@${PRODUCT_IDENTITY.packageVersion} `,
   )
@@ -515,8 +457,6 @@ const render = (
 };
 
 describe("CLI parity goldens", () => {
-  // One workspace and environment for the file, so the shared CLI process
-  // serves every non-completion case instead of restarting per case.
   let workspace: TestWorkspace;
   beforeAll(async () => {
     workspace = await createTestWorkspace("rea-cli-parity-");
@@ -530,7 +470,6 @@ describe("CLI parity goldens", () => {
     await removeTestWorkspace(workspace.root);
   });
 
-  // Recording writes the files of new cases, so only orphans fail then.
   cliTest("every golden belongs to a case", async () => {
     const files = (await readdir(GOLDEN_DIRECTORY)).filter((file) =>
       file.endsWith(".txt"),
@@ -567,7 +506,6 @@ describe("CLI parity goldens", () => {
   };
 
   cliTest.for(CASES)("$name", (testCase, { cli }) => check(testCase, cli));
-  // Windows has no POSIX pseudo-terminal for the terminal driver.
   cliTest.skipIf(process.platform === "win32").for(TERMINAL_CASES)(
     "$name",
     (testCase, { cli }) => check(testCase, cli),

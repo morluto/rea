@@ -37,26 +37,11 @@ type PresentTable = {
   readonly unparsedCount: number;
 };
 type UnavailableTable =
-  | {
-      readonly status: "missing";
-      readonly totalCount: 0;
-      readonly unparsedCount: 0;
-    }
-  | {
-      readonly status: "oversized";
-      readonly totalCount: null;
-      readonly unparsedCount: null;
-      readonly byteBudget: number;
-    }
-  | {
-      readonly status: "malformed";
-      readonly totalCount: null;
-      readonly unparsedCount: null;
-      readonly message: string;
-    };
+  | { readonly status: "missing" }
+  | { readonly status: "oversized"; readonly byteBudget: number }
+  | { readonly status: "malformed"; readonly message: string };
 type PhysicalTable = PresentTable | UnavailableTable;
 
-/** One physical read owns parsed counts independently of output allocation. */
 const readTable = async (
   resources: Pick<ApktoolWorkspace, "readText">,
   path: string,
@@ -69,15 +54,13 @@ const readTable = async (
   if (source.text === null)
     return {
       bytes: 0,
-      fact: { status: "missing", totalCount: 0, unparsedCount: 0 },
+      fact: { status: "missing" },
     };
   if (source.truncated)
     return {
       bytes: source.sourceBytes,
       fact: {
         status: "oversized",
-        totalCount: null,
-        unparsedCount: null,
         byteBudget: budget,
       },
     };
@@ -88,8 +71,6 @@ const readTable = async (
       bytes,
       fact: {
         status: "malformed",
-        totalCount: null,
-        unparsedCount: null,
         message: parsed.error.message,
       },
     };
@@ -97,8 +78,6 @@ const readTable = async (
     bytes,
     fact: {
       status: "present",
-      // Cache only the requested page for aliases. Counts describe the whole
-      // examined table, independently of selection and output allocation.
       entries: parsed.value.entries.slice(
         offset,
         offset +
@@ -137,7 +116,6 @@ export interface ApktoolStringProjection {
   readonly coverage: "complete" | "partial";
 }
 
-/** Project caller labels from shared physical facts for both request shapes. */
 export const projectApktoolStringTables = async (
   resources: Pick<ApktoolWorkspace, "readText">,
   workspace: string,
@@ -254,21 +232,20 @@ export const projectApktoolStringTables = async (
         physical.set(directory, fact);
       }
       if (fact.status !== "present") {
+        const missing = fact.status === "missing";
         tables.push({
           locale,
           status: fact.status,
           strings: [],
-          total_count: fact.totalCount,
-          unparsed_count: fact.unparsedCount,
-          coverage: fact.status === "missing" ? "complete" : "partial",
+          total_count: missing ? 0 : null,
+          unparsed_count: missing ? 0 : null,
+          coverage: missing ? "complete" : "partial",
         });
         limitations.add(
           unavailableTableLimitation(fact, directory, locale, input),
         );
         continue;
       }
-      // The default batch shape repeats primary entries in strings and tables;
-      // table-only output charges one copy. Account before selecting entries.
       const copies =
         index === 0 && includeTables && input.string_tables_only !== true
           ? 2
@@ -283,7 +260,6 @@ export const projectApktoolStringTables = async (
         locale,
         status: skipped ? "skipped" : "present",
         strings: selected,
-        // Output exhaustion cannot erase counts from an already examined table.
         total_count: fact.totalCount,
         unparsed_count: fact.unparsedCount,
         ...(includePage

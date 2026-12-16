@@ -1,6 +1,7 @@
 import { crc32 } from "node:zlib";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { floatingPointText } from "../floatingPointText.js";
 import { decodeStrictUtf8, isStrictUtf8 } from "../strictUtf8.js";
 import {
   BinaryReader,
@@ -21,11 +22,9 @@ export const MAX_BLOB_PREVIEW_BYTES = 128;
 export const EMPTY_SHA256 = sha256Hex(Buffer.alloc(0));
 const itemHeaderCrcScratch = Buffer.allocUnsafe(28);
 
-/** Compute ESP-IDF `esp_rom_crc32_le(0xffffffff, buf, len)`. */
 export const espIdfCrc32 = (bytes: Uint8Array): number =>
   crc32(bytes, CRC_SEED) >>> 0;
 
-/** Compute ESP-IDF NVS 32-byte item header CRC over `[0..4) || [8..32)`. */
 export const computeNvsItemHeaderCrc = (slot32: Uint8Array): number => {
   itemHeaderCrcScratch.set(slot32.subarray(0, 4), 0);
   itemHeaderCrcScratch.set(slot32.subarray(8, 32), 4);
@@ -45,22 +44,15 @@ export const readBitmapSlotState = (
   return "illegal";
 };
 
-/** Decode bytes as UTF-8, keeping a leading U+FEFF as stored, or null when malformed. */
 const utf8OrNull = (bytes: Uint8Array): string | null =>
   isStrictUtf8(bytes) ? decodeStrictUtf8(bytes, "preserve") : null;
 
 export interface DecodedNvsKey {
   readonly key: string;
-  /** Canonical byte-exact lookup identity so distinct byte encodings never merge. */
   readonly keyId: string;
   readonly problem?: string;
 }
 
-/**
- * Decode a 16-byte NVS key. ESP-IDF writes at most 15 bytes and a NUL, so a
- * key without a NUL or with invalid UTF-8 is reported; its display text falls
- * back to Latin-1 while lookup keeps the exact stored byte sequence before NUL.
- */
 export const decodeNvsKey = (bytes16: Uint8Array): DecodedNvsKey => {
   const nul = bytes16.indexOf(0);
   const slice = nul === -1 ? bytes16 : bytes16.subarray(0, nul);
@@ -81,35 +73,34 @@ export type PendingNvsEntry = Omit<EspNvsEntry, "namespace"> & {
   readonly keyId: string;
 };
 
-export interface RawBlobChunk {
-  readonly pageIndex: number;
+type NvsSlotSource = Readonly<
+  Pick<
+    PendingNvsEntry,
+    | "page_index"
+    | "entry_index"
+    | "file_offset"
+    | "namespace_id"
+    | "key"
+    | "keyId"
+  >
+>;
+
+export interface RawBlobChunk extends NvsSlotSource {
   readonly pageSeqNo: number;
-  readonly entryIndex: number;
-  readonly fileOffset: number;
-  readonly nsIndex: number;
-  readonly key: string;
-  readonly keyId: string;
   readonly chunkIndex: number;
   readonly span: number;
   readonly payload: Buffer;
   readonly crcValid: boolean;
 }
 
-export interface RawBlobIndex {
-  readonly pageIndex: number;
+export interface RawBlobIndex extends NvsSlotSource {
   readonly pageSeqNo: number;
-  readonly entryIndex: number;
-  readonly fileOffset: number;
-  readonly nsIndex: number;
-  readonly key: string;
-  readonly keyId: string;
   readonly totalSize: number;
   readonly chunkCount: number;
   readonly chunkStart: number;
   readonly headerCrcValid: boolean;
 }
 
-/** ESP-IDF `ItemType` codes (`nvs_handle.hpp`, `nvs.h`). */
 export const ITEM_TYPE = {
   SZ: 0x21,
   BLOB: 0x41,
@@ -117,57 +108,26 @@ export const ITEM_TYPE = {
   BLOB_IDX: 0x48,
   U8: 0x01,
 } as const;
-/** ESP-IDF `Item::CHUNK_ANY`: the chunk index of every item that is not `BLOB_DATA`. */
 const CHUNK_ANY = 0xff;
-/** Namespace index 0 holds namespace definitions (`NVS_CONST_NS_INDEX`). */
 const NAMESPACE_INDEX = 0;
 
-type PrimitiveValue =
-  | { readonly dataType: EspNvsDataType; readonly integerText: string }
-  | { readonly dataType: EspNvsDataType; readonly floatText: string };
-
-const integer = (
-  dataType: EspNvsDataType,
-  read: (reader: BinaryReader, offset: number) => bigint | number,
-) => ({
-  dataType,
-  read: (reader: BinaryReader, offset: number): PrimitiveValue => ({
-    dataType,
-    integerText: String(read(reader, offset)),
-  }),
-});
-const formatFloat = (value: number): string =>
-  Object.is(value, -0) ? "-0" : String(value);
-
-const float = (
-  dataType: EspNvsDataType,
-  read: (reader: BinaryReader, offset: number) => number,
-) => ({
-  dataType,
-  read: (reader: BinaryReader, offset: number): PrimitiveValue => ({
-    dataType,
-    floatText: formatFloat(read(reader, offset)),
-  }),
-});
-
-/** The one-entry item types and their little-endian 8-byte value encodings. */
 const PRIMITIVE_TYPES: ReadonlyMap<
   number,
-  {
-    readonly dataType: EspNvsDataType;
-    readonly read: (reader: BinaryReader, offset: number) => PrimitiveValue;
-  }
+  readonly [
+    dataType: EspNvsDataType,
+    read: (reader: BinaryReader, offset: number) => number | bigint,
+  ]
 > = new Map([
-  [0x01, integer("u8", (r, o) => r.u8(o))],
-  [0x11, integer("i8", (r, o) => r.i8(o))],
-  [0x02, integer("u16", (r, o) => r.u16(o))],
-  [0x12, integer("i16", (r, o) => r.i16(o))],
-  [0x04, integer("u32", (r, o) => r.u32(o))],
-  [0x14, integer("i32", (r, o) => r.i32(o))],
-  [0x08, integer("u64", (r, o) => r.word(o, 64))],
-  [0x18, integer("i64", (r, o) => r.i64(o))],
-  [0x24, float("float", (r, o) => r.f32(o))],
-  [0x28, float("double", (r, o) => r.f64(o))],
+  [0x01, ["u8", (r, o) => r.u8(o)]],
+  [0x11, ["i8", (r, o) => r.i8(o)]],
+  [0x02, ["u16", (r, o) => r.u16(o)]],
+  [0x12, ["i16", (r, o) => r.i16(o)]],
+  [0x04, ["u32", (r, o) => r.u32(o)]],
+  [0x14, ["i32", (r, o) => r.i32(o)]],
+  [0x08, ["u64", (r, o) => r.word(o, 64)]],
+  [0x18, ["i64", (r, o) => r.i64(o)]],
+  [0x24, ["float", (r, o) => r.f32(o)]],
+  [0x28, ["double", (r, o) => r.f64(o)]],
 ]);
 
 export interface DecodedSingleSlotResult {
@@ -181,26 +141,16 @@ export interface DecodedSingleSlotResult {
   readonly immediateEntry?: PendingNvsEntry;
   readonly blobChunk?: RawBlobChunk;
   readonly blobIndex?: RawBlobIndex;
-  /** The item header failed CRC32 or ESP-IDF's consistency rules, so none of its fields were trusted. */
   readonly inconsistentHeader?: boolean;
-  /** The header was trusted but the item itself is damaged or unusable. */
   readonly damagedItem?: boolean;
   readonly anomalies: readonly string[];
 }
 
 const ENTRY_BYTES = ESP_NVS_ENTRY_BYTES;
 const ENTRIES_PER_PAGE = ESP_NVS_ENTRY_COUNT;
-/** ESP-IDF `(UINT8_MAX / 2) * (ENTRY_COUNT - 1) * ENTRY_SIZE`: two version ranges of chunk indexes. */
 const MAX_BLOB_INDEX_DATA_BYTES =
   Math.floor(255 / 2) * (ENTRIES_PER_PAGE - 1) * ENTRY_BYTES;
 
-/**
- * ESP-IDF `Item::checkHeaderConsistency` after the CRC32: one-entry types use
- * span 1, `BLOB_IDX` uses span 1 and chunk index 0xff with a bounded size,
- * `BLOB_DATA` never uses chunk index 0xff, and a variable item's span is one
- * header entry plus its data rounded up to whole entries, within the page.
- * Every other type is invalid. Returns the reason, or undefined when consistent.
- */
 const itemHeaderInconsistency = (
   slot: Uint8Array,
   entryIndex: number,
@@ -239,7 +189,6 @@ const itemHeaderInconsistency = (
   return `has unrecognized item type ${typeText}`;
 };
 
-/** ESP-IDF `isVariableLengthType`: SZ, BLOB (v1) and BLOB_DATA carry a length and data CRC32. */
 const isVariableLengthType = (typeCode: number): boolean =>
   typeCode === ITEM_TYPE.SZ ||
   typeCode === ITEM_TYPE.BLOB ||
@@ -288,24 +237,20 @@ export const blobValues = (payload: Buffer) => ({
   blob_sha256: sha256Hex(payload),
 });
 
-/** Decode a consistent SZ, BLOB (v1) or BLOB_DATA item and its payload entries. */
 const decodeVariableSpanItem = (
   context: SlotContext,
   header: {
-    readonly nsIndex: number;
+    readonly source: NvsSlotSource;
     readonly typeCode: number;
     readonly span: number;
     readonly chunkIndex: number;
-    readonly key: string;
-    readonly keyId: string;
     readonly data8: Uint8Array;
   },
   anomalies: string[],
 ): DecodedSingleSlotResult => {
-  const { nsIndex, typeCode, span, chunkIndex, key, keyId, data8 } = header;
-  const { pageBytes, pageIndex, pageSeqNo, pageFileOffset, entryIndex } =
-    context;
-  // The consistency check bounds the declared size by the page.
+  const { source, typeCode, span, chunkIndex, data8 } = header;
+  const { key } = source;
+  const { pageBytes, pageSeqNo, entryIndex } = context;
   const dataSize = readUint16At(data8, 0, true);
   const declaredDataCrc = readUint32At(data8, 4, true);
   const payloadStart =
@@ -314,8 +259,6 @@ const decodeVariableSpanItem = (
     pageBytes.subarray(payloadStart, payloadStart + dataSize),
   );
   const crcValid = espIdfCrc32(payload) === declaredDataCrc;
-  const fileOffset =
-    pageFileOffset + ESP_NVS_ENTRY_DATA_OFFSET + entryIndex * ENTRY_BYTES;
   if (!crcValid)
     anomalies.push(
       `${slotLabel(context, key)} failed its data CRC32${typeCode === ITEM_TYPE.BLOB_DATA ? ` (chunk ${String(chunkIndex)})` : ""}.`,
@@ -325,13 +268,8 @@ const decodeVariableSpanItem = (
     return {
       consumedSlots: span,
       blobChunk: {
-        pageIndex,
+        ...source,
         pageSeqNo,
-        entryIndex,
-        fileOffset,
-        nsIndex,
-        key,
-        keyId,
         chunkIndex,
         span,
         payload,
@@ -341,52 +279,34 @@ const decodeVariableSpanItem = (
       anomalies,
     };
   }
-  const base = {
-    page_index: pageIndex,
-    entry_index: entryIndex,
-    file_offset: fileOffset,
-    namespace_id: nsIndex,
-    key,
-    keyId,
-    raw_type_code: typeCode,
-    span,
-    crc_valid: crcValid,
-    completeness: entryCompleteness(crcValid, true),
-    superseded: false,
-  };
-  if (typeCode === ITEM_TYPE.SZ) {
+  let text: string | null = null;
+  const isString = typeCode === ITEM_TYPE.SZ;
+  if (isString) {
     const nul = payload.indexOf(0);
-    const text = utf8OrNull(nul === -1 ? payload : payload.subarray(0, nul));
+    text = utf8OrNull(nul === -1 ? payload : payload.subarray(0, nul));
     if (text === null)
       anomalies.push(
         `${slotLabel(context, key)} stores a string that is not valid UTF-8; its bytes are reported as a blob digest and preview.`,
       );
-    return {
-      consumedSlots: span,
-      immediateEntry: {
-        ...base,
-        data_type: "sz",
-        ...emptyValues,
-        ...(text === null ? blobValues(payload) : { value_text: text }),
-      },
-      ...(crcValid ? {} : { damagedItem: true }),
-      anomalies,
-    };
   }
   return {
     consumedSlots: span,
     immediateEntry: {
-      ...base,
-      data_type: "blob_v1",
+      ...source,
+      raw_type_code: typeCode,
+      span,
+      crc_valid: crcValid,
+      completeness: entryCompleteness(crcValid, true),
+      superseded: false,
+      data_type: isString ? "sz" : "blob_v1",
       ...emptyValues,
-      ...blobValues(payload),
+      ...(text === null ? blobValues(payload) : { value_text: text }),
     },
     ...(crcValid ? {} : { damagedItem: true }),
     anomalies,
   };
 };
 
-/** Decode one written NVS entry starting at `entryIndex` (0..125). */
 export const decodeWrittenNvsSlot = (
   context: SlotContext,
 ): DecodedSingleSlotResult => {
@@ -431,8 +351,6 @@ export const decodeWrittenNvsSlot = (
   if (decodedKey.problem !== undefined)
     anomalies.push(`${slotLabel(context, key)} ${decodedKey.problem}.`);
 
-  // Every continuation slot of a multi-slot item must also be marked WRITTEN in
-  // the page's 2-bit entry-state bitmap; otherwise the write or erase was torn.
   if (span > 1) {
     for (let offset = 1; offset < span; offset += 1) {
       const continuationSlot = entryIndex + offset;
@@ -467,17 +385,21 @@ export const decodeWrittenNvsSlot = (
     return { consumedSlots: span, damagedItem: true, anomalies };
   }
 
+  const source: NvsSlotSource = {
+    page_index: pageIndex,
+    entry_index: entryIndex,
+    file_offset: slotFileOffset,
+    namespace_id: nsIndex,
+    key,
+    keyId,
+  };
+
   if (typeCode === ITEM_TYPE.BLOB_IDX) {
     return {
       consumedSlots: 1,
       blobIndex: {
-        pageIndex,
+        ...source,
         pageSeqNo,
-        entryIndex,
-        fileOffset: slotFileOffset,
-        nsIndex,
-        key,
-        keyId,
         totalSize: readUint32At(data8, 0, true),
         chunkCount: data8[4]!,
         chunkStart: data8[5]!,
@@ -490,32 +412,24 @@ export const decodeWrittenNvsSlot = (
   if (isVariableLengthType(typeCode)) {
     return decodeVariableSpanItem(
       context,
-      { nsIndex, typeCode, span, chunkIndex, key, keyId, data8 },
+      { source, typeCode, span, chunkIndex, data8 },
       anomalies,
     );
   }
 
-  // The consistency check admits only one-entry primitive types here.
-  const prim = PRIMITIVE_TYPES.get(typeCode)!.read(
-    pageReader,
-    slotOffset + ITEM_DATA_OFFSET,
-  );
+  const [dataType, read] = PRIMITIVE_TYPES.get(typeCode)!;
+  const value = read(pageReader, slotOffset + ITEM_DATA_OFFSET);
   return {
     consumedSlots: 1,
     immediateEntry: {
-      page_index: pageIndex,
-      entry_index: entryIndex,
-      file_offset: slotFileOffset,
-      namespace_id: nsIndex,
-      key,
-      keyId,
-      data_type: prim.dataType,
+      ...source,
+      data_type: dataType,
       raw_type_code: typeCode,
       span: 1,
       ...emptyValues,
-      ...("integerText" in prim
-        ? { value_integer: prim.integerText }
-        : { value_float: prim.floatText }),
+      ...(dataType === "float" || dataType === "double"
+        ? { value_float: floatingPointText(value) }
+        : { value_integer: String(value) }),
       crc_valid: true,
       completeness: "complete",
       superseded: false,

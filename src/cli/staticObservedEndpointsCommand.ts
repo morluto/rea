@@ -9,7 +9,6 @@ import {
 } from "./evidenceInputCommand.js";
 import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 
-/** Reuse standard CLI publication so summaries keep their complete source closure on disk. */
 export const registerStaticObservedEndpointsCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -50,10 +49,7 @@ export const registerStaticObservedEndpointsCommand = (
       return publishCliAnalysisEvidence(result, {
         operation,
         signal,
-        detail: delivery.detail,
-        evidenceOutput: delivery.evidenceOutput,
-        rerunRecoversResult: delivery.rerunRecoversResult,
-        ...(delivery.view === undefined ? {} : { view: delivery.view }),
+        ...delivery,
         sourceEvidence: sources,
       });
     },

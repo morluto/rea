@@ -8,7 +8,7 @@ import {
 } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
 import { MCP_TRANSPORT_EVIDENCE_LINKS } from "../../../src/domain/analysisErrorPresentation.js";
@@ -43,7 +43,6 @@ const record = (operation: string, evidenceLinks: readonly string[] = []) =>
     evidenceLinks,
   });
 
-// top -> middle -> absent source; top -> leaf; unrelated stands alone.
 const source = record("xrefs");
 const leaf = record("procedure_address");
 const middle = record("trace_feature", [source.evidence_id]);
@@ -53,6 +52,14 @@ const top = record("analyze_function_summary", [
 ]);
 const unrelated = record("list_names");
 const PARTIAL = [top, middle, leaf, unrelated];
+
+const expectedMissingSourceRows = () => [
+  {
+    evidence_id: middle.evidence_id,
+    linked_evidence_id: source.evidence_id,
+    status: "missing",
+  },
+];
 
 const connect = async (
   options: {
@@ -81,7 +88,6 @@ const connect = async (
   });
   for (const retained of options.records ?? PARTIAL)
     expect(session.recordEvidence(retained).ok).toBe(true);
-  // Every delivered result must satisfy what this profile actually advertises.
   const { tools } = await client.listTools();
   const advertised = tools.find(({ name }) => name === "get_evidence_bundle");
   if (advertised === undefined)
@@ -141,7 +147,6 @@ it.each(["compact"] as const)(
   async (profile) => {
     const { links, summary } = await connect({ profile });
 
-    // A retained-but-unselected source is retained, and direct makes no closure claim.
     const selected = await links(exactly(top));
     expect(selected).toEqual({
       kind: "evidence-link-inspection",
@@ -163,19 +168,11 @@ it.each(["compact"] as const)(
       ],
     });
 
-    // The record that names the absent source reports it without any payload.
     const missing = await links(exactly(middle));
     expect(missing.links).toEqual({ total: 1, retained: 0, missing: 1 });
-    expect(missing.rows).toEqual([
-      {
-        evidence_id: middle.evidence_id,
-        linked_evidence_id: source.evidence_id,
-        status: "missing",
-      },
-    ]);
+    expect(missing.rows).toEqual(expectedMissingSourceRows());
     expect(JSON.stringify(missing)).not.toContain("trace_feature");
 
-    // The summary counts direct links only for its matching records.
     expect(await summary()).toMatchObject({
       matching_records: 4,
       direct_links: 3,
@@ -189,11 +186,37 @@ it.each(["compact"] as const)(
   },
 );
 
+it("reads exact direct links from the current ledger without a snapshot", async () => {
+  const { links, session } = await connect();
+  const inspect = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    expect(await links(exactly(source))).toMatchObject({
+      total_retained_records: 4,
+      matching_records: 0,
+      examined_records: 0,
+      rows: [],
+    });
+    expect((await links(exactly(middle))).rows).toEqual(
+      expectedMissingSourceRows(),
+    );
+    expect(session.recordEvidence(source).ok).toBe(true);
+    expect(await links(exactly(middle))).toMatchObject({
+      total_retained_records: 5,
+      matching_records: 1,
+      examined_records: 1,
+      links: { total: 1, retained: 1, missing: 0 },
+      rows: [],
+    });
+    expect(inspect).not.toHaveBeenCalled();
+  } finally {
+    inspect.mockRestore();
+  }
+});
+
 it("follows retained links only when asked and leaves the rest unknown", async () => {
   const { links } = await connect();
   const walk = { traversal: "retained-closure" };
 
-  // Top looks closed directly, but its closure reaches the absent source.
   const closure = await links({ ...exactly(top), ...walk });
   expect(closure).toMatchObject({
     traversal: "retained-closure",
@@ -201,23 +224,15 @@ it("follows retained links only when asked and leaves the rest unknown", async (
     examined_records: 3,
     links: { total: 3, retained: 2, missing: 1 },
     retained_closure: "incomplete",
-    rows: [
-      {
-        evidence_id: middle.evidence_id,
-        linked_evidence_id: source.evidence_id,
-        status: "missing",
-      },
-    ],
+    rows: expectedMissingSourceRows(),
   });
 
-  // A branch without an absent link is complete, including a record with no links.
   expect(await links({ ...exactly(leaf), ...walk })).toMatchObject({
     examined_records: 1,
     links: { total: 0, retained: 0, missing: 0 },
     retained_closure: "complete",
   });
 
-  // Selecting nothing supports no claim about a closure.
   expect(
     await links({ filters: { operation: "absent_operation" }, ...walk }),
   ).toMatchObject({
@@ -226,6 +241,77 @@ it("follows retained links only when asked and leaves the rest unknown", async (
     links: { total: 0 },
     retained_closure: null,
     rows: [],
+  });
+});
+
+it("pages reconvergent closures from overlapping roots without hiding a missing leaf", async () => {
+  const missing = record("find_strings");
+  const shared = record("get_project_health", [missing.evidence_id]);
+  const left = record("trace_feature", [shared.evidence_id]);
+  const right = record("procedure_address", [shared.evidence_id]);
+  const first = record("analyze_function_summary", [
+    left.evidence_id,
+    right.evidence_id,
+    shared.evidence_id,
+  ]);
+  const second = record("analyze_function_summary", [
+    first.evidence_id,
+    right.evidence_id,
+    shared.evidence_id,
+  ]);
+  const { links } = await connect({
+    records: [second, shared, unrelated, left, first, right],
+  });
+  const expected = [
+    [first, left],
+    [first, right],
+    [first, shared],
+    [second, first],
+    [second, right],
+    [second, shared],
+    [left, shared],
+    [right, shared],
+    [shared, missing],
+  ] as const;
+  const rows = expected
+    .map(([from, to]) => ({
+      evidence_id: from.evidence_id,
+      linked_evidence_id: to.evidence_id,
+      status: to === missing ? ("missing" as const) : ("retained" as const),
+    }))
+    .sort((a, b) => {
+      const leftKey = `${a.evidence_id}>${a.linked_evidence_id}`;
+      const rightKey = `${b.evidence_id}>${b.linked_evidence_id}`;
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+    });
+  const selection = {
+    filters: { operation: "analyze_function_summary" },
+    traversal: "retained-closure",
+    link_status: "all",
+  } as const;
+  for (const offset of [0, 2, 4, 6, 8]) {
+    expect(await links({ ...selection, offset, limit: 2 })).toMatchObject({
+      total_retained_records: 6,
+      matching_records: 2,
+      examined_records: 5,
+      links: { total: 9, retained: 8, missing: 1 },
+      retained_closure: "incomplete",
+      matching_links: 9,
+      next_offset: offset < 8 ? offset + 2 : null,
+      rows: rows.slice(offset, offset + 2),
+    });
+  }
+  expect(
+    await links({
+      ...selection,
+      linked_evidence_id: shared.evidence_id,
+      link_status: "retained",
+    }),
+  ).toMatchObject({
+    links: { total: 4, retained: 4, missing: 0 },
+    retained_closure: "incomplete",
+    matching_links: 4,
+    rows: rows.filter((row) => row.linked_evidence_id === shared.evidence_id),
   });
 });
 
@@ -271,7 +357,6 @@ it("pages selected link rows in a stable order without skips or duplicates", asy
       limit: 1,
     });
     expect(page.rows).toHaveLength(1);
-    // Counts describe every inspected link on every page.
     expect(page.links.total).toBe(3);
     paged.push(...page.rows.map(key));
     offset = page.next_offset;
@@ -336,7 +421,6 @@ it("reports the source a composed workflow refuses, and clears it on import", as
         ],
       },
     });
-  // The inspection predicts the same absent ID the workflow refuses.
   expect(JSON.stringify(parseMcpToolError(await callPath()))).toContain(
     health.evidence_id,
   );
@@ -350,7 +434,6 @@ it("reports the source a composed workflow refuses, and clears it on import", as
   });
   expect(imported.isError, JSON.stringify(imported)).not.toBe(true);
 
-  // Membership changes, the original record does not, and the workflow proceeds.
   expect(await links(walk)).toMatchObject({
     examined_records: 2,
     links: { total: 1, retained: 1, missing: 0 },
@@ -400,7 +483,6 @@ it.each(["off", "compact"] as const)(
     expect(last.next_offset).toBeNull();
     expect(last.links).toEqual(first.links);
 
-    // Existing filters still describe source records, not the cited target.
     expect(await links({ ...target, ...exactly(top) })).toMatchObject({
       matching_records: 1,
       examined_records: 1,
@@ -420,19 +502,12 @@ it.each(["off", "compact"] as const)(
       await links({ linked_evidence_id: source.evidence_id }),
     ).toMatchObject({
       links: { total: 1, retained: 0, missing: 1 },
-      rows: [
-        {
-          evidence_id: middle.evidence_id,
-          linked_evidence_id: source.evidence_id,
-          status: "missing",
-        },
-      ],
+      rows: expectedMissingSourceRows(),
     });
     expect(
       await links({ linked_evidence_id: unrelated.evidence_id }),
     ).toMatchObject({ matching_links: 0, rows: [] });
 
-    // The hidden missing source still prevents an outgoing closure claim.
     expect(
       await links({
         ...target,
@@ -537,7 +612,6 @@ it("refuses link selections outside link delivery and names a smaller page", asy
     ).error,
   ).toMatchObject({ code: "invalid_request" });
 
-  // Many links on one record overflow a small response budget with a named step.
   const many = Array.from(
     { length: 64_000 },
     (_, index) => `ev_${index.toString(16).padStart(64, "0")}`,

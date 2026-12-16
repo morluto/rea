@@ -1,3 +1,4 @@
+import { zstdByteFrame } from "../../tests/fixtures/zstandardByteFrame.js";
 import { expect, it } from "vitest";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import { runWithAnalysisOperationSnapshot } from "../domain/analysisOperationSnapshot.js";
@@ -31,9 +32,6 @@ it.each(["zlib", "zstd"] as const)(
     ).rejects.toMatchObject({ kind: "malformed" });
   },
 );
-const zstdByteFrame = (byte: number): Buffer =>
-  Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x01, 0x09, 0x00, 0x00, byte]);
-
 it("stops a many-frame Zstandard payload when the read is cancelled", async () => {
   const frame = zstdByteFrame(0x61);
   const count = 32;

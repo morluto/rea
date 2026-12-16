@@ -9,8 +9,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execute = promisify(execFile);
 
-// A recording port checks the experimental producer/consumer representation.
-// Real provider verification remains in the separate native experiment receipts.
 const generate = `
 import {measureNativeEntry} from './tests/support/analysis-efficiency/native-entry.mjs';
 const sha='0'.repeat(64);
@@ -50,8 +48,6 @@ it.each([
 ])(
   "binds the DOS model grade to its observed load image: %s",
   async (scenario) => {
-    // Synthetic transcripts exercise grading; they are not real-provider or
-    // resource measurements. Real DOS transcripts are replayed separately.
     const root = await createTestTempDirectory("rea-dos-grader-");
     const trial = join(root, "trial");
     const referenceDirectory = join(root, "reference");

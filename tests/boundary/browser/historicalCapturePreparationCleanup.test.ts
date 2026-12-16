@@ -89,7 +89,10 @@ it.each(["descriptor", "compiler", "cancelled"] as const)(
       expect(prepare).toHaveBeenCalledTimes(1);
       expect(file.closes()).toBe(2);
 
-      await expect(service.close()).rejects.toThrow();
+      await expect(service.close()).rejects.toMatchObject({
+        reason: "unavailable",
+        cleanup: { reason: "controlled inspection descriptor close failure" },
+      });
       expect(removed).toEqual([]);
       await file.handle.stat();
       file.allow();

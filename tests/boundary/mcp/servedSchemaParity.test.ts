@@ -1,0 +1,901 @@
+import { Ajv2020 } from "ajv/dist/2020.js";
+import { fc } from "@fast-check/vitest";
+import { expect, it } from "vitest";
+import type { z } from "zod";
+
+import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
+import { windowsAbsolutePathPattern } from "../../../src/domain/localPath.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
+import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { resolveReference } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
+import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
+
+type JsonRecord = Record<string, unknown>;
+type PathToken = string | number;
+
+interface Finding {
+  readonly tool: string;
+  readonly path: string;
+  readonly keyword: string;
+}
+
+const CONSTRAINT_KEYWORDS = [
+  "pattern",
+  "enum",
+  "const",
+  "minLength",
+  "maxLength",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+  "minItems",
+] as const;
+type ConstraintKeyword =
+  | (typeof CONSTRAINT_KEYWORDS)[number]
+  | (typeof ARRAY_KEYWORDS)[number]
+  | "required"
+  | "generated";
+
+const PATTERN_CANDIDATES = [
+  "relative/x",
+  "x",
+  "X Y",
+  "0",
+  "-",
+  "zz:zz",
+  "\u0000",
+  "",
+];
+
+const numericBound = (
+  schema: JsonRecord,
+  keyword: ConstraintKeyword,
+): number | undefined => {
+  const bound = schema[keyword];
+  return typeof bound === "number" &&
+    (schema.type === "integer" || schema.type === "number")
+    ? bound
+    : undefined;
+};
+
+const step = (schema: JsonRecord): number =>
+  schema.type === "integer" ? 1 : 0.5;
+
+const patternViolation = (schema: JsonRecord): unknown => {
+  if (typeof schema.pattern !== "string") return undefined;
+  let pattern: RegExp;
+  try {
+    pattern = new RegExp(schema.pattern, "u");
+  } catch {
+    return undefined;
+  }
+  const minLength = typeof schema.minLength === "number" ? schema.minLength : 0;
+  const maxLength =
+    typeof schema.maxLength === "number"
+      ? schema.maxLength
+      : Number.POSITIVE_INFINITY;
+  return PATTERN_CANDIDATES.find(
+    (candidate) =>
+      candidate.length >= minLength &&
+      candidate.length <= maxLength &&
+      !pattern.test(candidate),
+  );
+};
+
+const literalViolation = (allowed: unknown): unknown => {
+  if (!Array.isArray(allowed)) return undefined;
+  if (allowed.every((value) => typeof value === "string"))
+    return "__not_an_allowed_value__";
+  if (allowed.every((value) => typeof value === "number"))
+    return Math.max(...allowed) + 1;
+  return undefined;
+};
+
+const multipleOfViolation = (schema: JsonRecord): unknown => {
+  const bound = numericBound(schema, "multipleOf");
+  if (bound === undefined) return undefined;
+  const lowest =
+    typeof schema.minimum === "number"
+      ? schema.minimum
+      : typeof schema.exclusiveMinimum === "number"
+        ? schema.exclusiveMinimum + step(schema)
+        : 0;
+  const value =
+    Math.ceil(lowest / bound) * bound +
+    (schema.type === "integer" ? 1 : bound / 2);
+  const highest =
+    typeof schema.maximum === "number"
+      ? schema.maximum
+      : Number.MAX_SAFE_INTEGER;
+  return value <= highest && value % bound !== 0 ? value : undefined;
+};
+
+const lengthViolation = (bound: unknown, offset: number): unknown =>
+  typeof bound === "number" && bound + offset >= 0 && bound < 100_000
+    ? "a".repeat(bound + offset)
+    : undefined;
+
+const offsetBound = (
+  schema: JsonRecord,
+  keyword: ConstraintKeyword,
+  offset: number,
+): unknown => {
+  const bound = numericBound(schema, keyword);
+  return bound === undefined || !Number.isSafeInteger(Math.ceil(bound + offset))
+    ? undefined
+    : bound + offset;
+};
+
+const ARRAY_KEYWORDS = ["maxItems", "uniqueItems"] as const;
+
+const ARRAY_VIOLATIONS: Readonly<
+  Record<
+    (typeof ARRAY_KEYWORDS)[number],
+    (schema: JsonRecord, items: readonly unknown[]) => unknown
+  >
+> = {
+  maxItems: (schema, [first]) =>
+    typeof schema.maxItems === "number" && schema.maxItems < 100_000
+      ? Array.from({ length: schema.maxItems + 1 }, () => first)
+      : undefined,
+  uniqueItems: (schema, [first]) =>
+    schema.uniqueItems === true ? [first, first] : undefined,
+};
+
+const VIOLATIONS: Readonly<
+  Record<(typeof CONSTRAINT_KEYWORDS)[number], (schema: JsonRecord) => unknown>
+> = {
+  pattern: patternViolation,
+  enum: (schema) => literalViolation(schema.enum),
+  const: (schema) => literalViolation([schema.const]),
+  minLength: (schema) =>
+    schema.minLength === 0 ? undefined : lengthViolation(schema.minLength, -1),
+  maxLength: (schema) => lengthViolation(schema.maxLength, 1),
+  minimum: (schema) => offsetBound(schema, "minimum", -step(schema)),
+  maximum: (schema) => offsetBound(schema, "maximum", step(schema)),
+  exclusiveMinimum: (schema) => offsetBound(schema, "exclusiveMinimum", 0),
+  exclusiveMaximum: (schema) => offsetBound(schema, "exclusiveMaximum", 0),
+  multipleOf: multipleOfViolation,
+  minItems: (schema) => (schema.minItems === 1 ? [] : undefined),
+};
+
+const BOUND_PHRASES: Partial<
+  Record<ConstraintKeyword, (value: string) => string>
+> = {
+  minLength: (value) => `at least ${value} character`,
+  maxLength: (value) => `at most ${value} character`,
+  minItems: (value) => `at least ${value} entr`,
+  maxItems: (value) => `at most ${value} entr`,
+  minimum: (value) => `at least ${value}`,
+  maximum: (value) => `at most ${value}`,
+  exclusiveMinimum: (value) => `greater than ${value}`,
+  exclusiveMaximum: (value) => `less than ${value}`,
+  multipleOf: (value) => `multiple of ${value}`,
+};
+
+const statesToken = (sentence: string, token: string): boolean =>
+  new RegExp(
+    `${token.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![0-9.]*[0-9])`,
+    "u",
+  ).test(sentence);
+
+const ruleTokens = (
+  schema: JsonRecord,
+  keyword: ConstraintKeyword,
+): readonly string[] | undefined => {
+  const bound = schema[keyword];
+  if (keyword === "required") return [];
+  if (keyword === "enum" && Array.isArray(bound)) return bound.map(String);
+  if (keyword === "const") return [String(bound)];
+  if (typeof bound === "number") {
+    const phrase = BOUND_PHRASES[keyword];
+    return phrase === undefined ? undefined : [phrase(String(bound))];
+  }
+  if (keyword === "uniqueItems" && bound === true) return ["distinct"];
+  return undefined;
+};
+
+interface Mutation {
+  readonly path: readonly PathToken[];
+  readonly keyword: ConstraintKeyword;
+  readonly schema: JsonRecord;
+  readonly value?: unknown;
+  readonly delete?: true;
+}
+
+interface ValueSite {
+  readonly value: unknown;
+  readonly present: boolean;
+  readonly path: readonly PathToken[];
+}
+
+class MutationCollector {
+  readonly mutations: Mutation[] = [];
+
+  constructor(private readonly root: JsonRecord) {}
+
+  visit(
+    schema: unknown,
+    site: ValueSite,
+    seen: ReadonlySet<string> = new Set(),
+  ): void {
+    if (!isRecord(schema)) return;
+    const { $ref } = schema;
+    if (typeof $ref === "string" && !seen.has($ref))
+      this.visit(
+        resolveReference(this.root, $ref),
+        site,
+        new Set([...seen, $ref]),
+      );
+    for (const combinator of ["anyOf", "oneOf", "allOf"] as const) {
+      const members = schema[combinator];
+      if (Array.isArray(members))
+        for (const member of members) this.visit(member, site, seen);
+    }
+    for (const keyword of CONSTRAINT_KEYWORDS) {
+      if (!Object.hasOwn(schema, keyword)) continue;
+      const value = VIOLATIONS[keyword](schema);
+      if (value !== undefined)
+        this.mutations.push({ path: site.path, keyword, schema, value });
+    }
+    if (site.present && Array.isArray(site.value) && site.value.length > 0)
+      for (const keyword of ARRAY_KEYWORDS) {
+        if (!Object.hasOwn(schema, keyword)) continue;
+        const value = ARRAY_VIOLATIONS[keyword](schema, site.value);
+        if (value !== undefined)
+          this.mutations.push({ path: site.path, keyword, schema, value });
+      }
+    if (site.present) this.visitChildren(schema, site, seen);
+  }
+
+  private visitChildren(
+    schema: JsonRecord,
+    { value, path }: ValueSite,
+    seen: ReadonlySet<string>,
+  ): void {
+    if (isRecord(value) && isRecord(schema.properties)) {
+      const required = Array.isArray(schema.required) ? schema.required : [];
+      for (const [key, property] of Object.entries(schema.properties)) {
+        const present = Object.hasOwn(value, key);
+        if (present && required.includes(key))
+          this.mutations.push({
+            path: [...path, key],
+            keyword: "required",
+            schema,
+            delete: true,
+          });
+        this.visit(
+          property,
+          { value: value[key], present, path: [...path, key] },
+          seen,
+        );
+      }
+    }
+    if (Array.isArray(value) && value.length > 0)
+      this.visit(
+        schema.items,
+        { value: value[0], present: true, path: [...path, 0] },
+        seen,
+      );
+  }
+}
+
+const applyMutation = (input: unknown, mutation: Mutation): unknown => {
+  const copy: unknown = structuredClone(input);
+  let parent: unknown = copy;
+  for (const token of mutation.path.slice(0, -1))
+    parent = (parent as Record<PathToken, unknown>)[token];
+  const last = mutation.path.at(-1);
+  if (last === undefined) return copy;
+  if (mutation.delete === true)
+    delete (parent as Record<PathToken, unknown>)[last];
+  else (parent as Record<PathToken, unknown>)[last] = mutation.value;
+  return copy;
+};
+
+const describePath = (path: readonly PathToken[]): string =>
+  path.map((token) => (typeof token === "number" ? "[]" : token)).join(".");
+
+const guidanceLabel = (path: readonly PathToken[]): string =>
+  path
+    .map((token) => (typeof token === "number" ? "[]" : `.${token}`))
+    .join("")
+    .slice(1);
+
+const guidanceNamesRule = (
+  description: string,
+  mutation: Mutation,
+): boolean => {
+  const tokens = ruleTokens(mutation.schema, mutation.keyword);
+  const key = mutation.path.at(-1);
+  if (tokens === undefined || key === undefined) return false;
+  const field = `\`${guidanceLabel(mutation.path)}\``;
+  const statesKey = (sentence: string, name: string): boolean =>
+    new RegExp(`(?<![\\w"])"?${name}"?:`, "u").test(sentence);
+  const labels =
+    mutation.keyword === "required"
+      ? (sentence: string) =>
+          (sentence.includes(field) && REQUIREMENT.test(sentence)) ||
+          (Array.isArray(mutation.schema.required) &&
+            mutation.schema.required.every(
+              (name) => typeof name === "string" && statesKey(sentence, name),
+            ))
+      : (sentence: string) =>
+          sentence.includes(field) ||
+          (typeof key === "string" && statesKey(sentence, key));
+  return (description.split("Example arguments: ")[0] ?? "")
+    .split(/(?<=\.)\s+/u)
+    .some(
+      (sentence) =>
+        labels(sentence) &&
+        tokens.every((token) => statesToken(sentence, token)),
+    );
+};
+
+const REQUIREMENT =
+  /\b(?:requires?|required|must (?:be )?(?:given|provided|supplied|include)|always (?:give|provide))\b/iu;
+
+interface ParitySite {
+  readonly tool: string;
+  readonly canonical: {
+    safeParse(
+      input: unknown,
+    ):
+      | { readonly success: true }
+      | { readonly success: false; readonly error: z.ZodError };
+  };
+  readonly description: string;
+  readonly validate: (input: unknown) => readonly string[];
+  readonly example: unknown;
+  readonly mutation: Mutation;
+}
+
+let cachedSites: Promise<readonly ParitySite[]> | undefined;
+
+const paritySites = (): Promise<readonly ParitySite[]> =>
+  (cachedSites ??= (async () => {
+    const served = new Map(
+      (await servedToolCatalog()).map((tool) => [tool.name, tool]),
+    );
+    const ajv = new Ajv2020({
+      strict: false,
+      validateFormats: false,
+      allErrors: true,
+      inlineRefs: false,
+      code: { optimize: false },
+    });
+    const sites: ParitySite[] = [];
+    for (const contract of TOOL_CONTRACTS) {
+      const tool = served.get(contract.name);
+      if (tool === undefined) throw new Error(`${contract.name} is not served`);
+      const compiled = ajv.compile(tool.inputSchema);
+      const validate = (input: unknown): readonly string[] =>
+        compiled(input)
+          ? []
+          : (compiled.errors ?? []).map(({ keyword }) => keyword);
+      const canonical = canonicalInputSchema(contract.name);
+      for (const example of contract.examples) {
+        const collector = new MutationCollector(canonical);
+        collector.visit(canonical, {
+          value: example.input,
+          present: true,
+          path: [],
+        });
+        for (const mutation of collector.mutations)
+          if (mutation.path.length > 0)
+            sites.push({
+              tool: contract.name,
+              canonical: contract.inputSchema,
+              description: tool.description ?? "",
+              validate,
+              example: example.input,
+              mutation,
+            });
+      }
+    }
+    return sites;
+  })());
+
+const SERVED_KEYWORDS: Readonly<
+  Partial<Record<ConstraintKeyword, readonly string[]>>
+> = {
+  enum: ["enum", "const"],
+  const: ["enum", "const"],
+  exclusiveMinimum: ["exclusiveMinimum", "minimum"],
+  exclusiveMaximum: ["exclusiveMaximum", "maximum"],
+};
+
+const servedRejects = (
+  failed: readonly string[],
+  keyword: ConstraintKeyword,
+): boolean =>
+  keyword === "generated"
+    ? failed.length > 0
+    : failed.some((served) =>
+        (SERVED_KEYWORDS[keyword] ?? [keyword]).includes(served),
+      );
+
+const descriptionStatesRefusal = (
+  description: string,
+  issues: readonly z.core.$ZodIssue[],
+  key: PathToken | undefined,
+): boolean =>
+  typeof key === "string" &&
+  issues.length > 0 &&
+  issues.every(
+    ({ code, message }) =>
+      code === "custom" &&
+      new RegExp(`\\b${key}\\b`, "u").test(message) &&
+      description.includes(message),
+  );
+
+const inputGroupsOmitKey = (
+  description: string,
+  issues: readonly z.core.$ZodIssue[],
+  path: readonly PathToken[],
+  input: unknown,
+): boolean => {
+  const [key] = path;
+  const groups = /Provide a complete input group: (.*?)\.(?:\s|$)/su
+    .exec(description)?.[1]
+    ?.split("; ")
+    .map((group) => group.split(" + "));
+  if (
+    path.length !== 1 ||
+    typeof key !== "string" ||
+    !isRecord(input) ||
+    groups === undefined ||
+    issues.length === 0 ||
+    !issues.every(
+      (issue) => issue.code === "unrecognized_keys" && issue.keys.includes(key),
+    )
+  )
+    return false;
+  const opened = groups.filter((parts) => {
+    const selectors = parts.flatMap((part) => {
+      const match = /^(\w+)=(.+)$/u.exec(part);
+      return match === null ? [] : [match];
+    });
+    return (
+      selectors.length > 0 &&
+      selectors.every(([, name = "", values = ""]) =>
+        values.split("|").includes(String(input[name])),
+      )
+    );
+  });
+  return (
+    opened.length > 0 &&
+    opened.every((parts) => !parts.includes(key) && !parts.includes(`[${key}]`))
+  );
+};
+
+const judge = (
+  site: ParitySite,
+  generated?: { readonly value: unknown },
+): Finding | boolean => {
+  const mutation: Mutation =
+    generated === undefined
+      ? site.mutation
+      : {
+          path: site.mutation.path,
+          schema: site.mutation.schema,
+          keyword: "generated",
+          value: generated.value,
+        };
+  const input = applyMutation(site.example, mutation);
+  const parsed = site.canonical.safeParse(input);
+  if (parsed.success) return false;
+  if (
+    servedRejects(site.validate(input), mutation.keyword) ||
+    guidanceNamesRule(site.description, mutation) ||
+    (generated !== undefined &&
+      (descriptionStatesRefusal(
+        site.description,
+        parsed.error.issues,
+        mutation.path.at(-1),
+      ) ||
+        inputGroupsOmitKey(
+          site.description,
+          parsed.error.issues,
+          mutation.path,
+          input,
+        )))
+  )
+    return true;
+  return {
+    tool: site.tool,
+    path: describePath(mutation.path),
+    keyword: mutation.keyword,
+  };
+};
+
+const servedParityFindings = async (): Promise<{
+  readonly findings: readonly Finding[];
+  readonly checked: number;
+}> => {
+  const findings = new Map<string, Finding>();
+  let checked = 0;
+  for (const site of await paritySites()) {
+    const verdict = judge(site);
+    if (verdict === false) continue;
+    checked += 1;
+    if (verdict !== true) findings.set(findingKey(verdict), verdict);
+  }
+  return { findings: [...findings.values()], checked };
+};
+
+const findingKey = ({ tool, path, keyword }: Finding): string =>
+  `${tool} ${path} ${keyword}`;
+
+interface KnownGap {
+  readonly reason: string;
+  readonly findings: readonly string[];
+}
+
+const matchesKnownGap = (entry: string, finding: Finding): boolean => {
+  if (!entry.endsWith(".*")) return entry === findingKey(finding);
+  const prefix = entry.slice(0, -2);
+  const at = `${finding.tool} ${finding.path}`;
+  return at === prefix || at.startsWith(`${prefix}.`);
+};
+
+const KNOWN_GAPS: Readonly<Record<string, KnownGap>> = {
+  evidenceRecordAlternative: {
+    reason:
+      "An Evidence field also accepts a complete record, advertised as an open object, so a malformed reference matches that alternative.",
+    findings: [
+      "compare_web_captures after_scenario.evidence_id pattern",
+      "compare_web_captures before_scenario.evidence_id pattern",
+    ],
+  },
+  reducedRootProperty: {
+    reason:
+      "#15311: a reduced schema keeps the rules of scalar root properties, but not array rules or a literal that differs between root union branches.",
+    findings: [
+      "analyze_javascript_application source_paths minItems",
+      "analyze_javascript_application source_paths.[] minLength",
+      "capture_browser_scenario actions minItems",
+      "export_build_environment tasks maxItems",
+      "export_build_environment tasks minItems",
+      "extract_artifact occurrence_ids minItems",
+    ],
+  },
+  reducedInput: {
+    reason:
+      "#15311, #13302: a reduced schema omits everything below its root properties.",
+    findings: [
+      "build_reconstruction_obligation_ledger evidence_bundle.*",
+      "build_reconstruction_obligation_ledger manifest.*",
+      "capture_browser_scenario actions.[].*",
+      "capture_browser_scenario browser.*",
+      "capture_browser_scenario start_url.*",
+      "compare_artifacts left.*",
+      "compare_artifacts right.*",
+      "compare_source_to_bundle reference.*",
+      "evaluate_reconstruction_coverage coverage.*",
+      "export_build_environment tasks.[].*",
+      "inspect_analysis_view source.*",
+      "inspect_analysis_view view.*",
+      "inspect_api_contract view.*",
+      "trace_application_feature seed.*",
+      "trace_javascript_semantics query.*",
+    ],
+  },
+  depthPruned: {
+    reason:
+      "#15311: depth pruning replaces nested structure with a type placeholder.",
+    findings: [
+      "check_build_task task.checks.[].*",
+      "correlate_static_and_runtime mappings.[].static.selector.*",
+      "start_build_computer source.install.*",
+      "verify_reconstruction specification.claims.[].*",
+    ],
+  },
+};
+
+const knownGapEntries = Object.values(KNOWN_GAPS).flatMap(
+  ({ findings }) => findings,
+);
+
+it("serves every canonical input constraint as a schema rule or guidance", async () => {
+  const { findings, checked } = await servedParityFindings();
+  expect(checked).toBeGreaterThan(10_000);
+  expect(
+    findings
+      .filter(
+        (finding) =>
+          !knownGapEntries.some((entry) => matchesKnownGap(entry, finding)),
+      )
+      .map(findingKey),
+    "served schemas accept these canonical violations without guidance",
+  ).toEqual([]);
+  expect(
+    knownGapEntries.filter(
+      (entry) => !findings.some((finding) => matchesKnownGap(entry, finding)),
+    ),
+    "these known gaps are fixed; remove them",
+  ).toEqual([]);
+});
+
+const ABSOLUTE_PATH_FIELDS = [
+  "analyze_javascript_application input_path",
+  "binary_session expected_server_path",
+  "capture_browser_scenario browser.executable_path",
+  "capture_electron_scenario application_path",
+  "capture_electron_scenario application_root",
+  "capture_electron_scenario executable_path",
+  "close_binary snapshot_path",
+  "compare_bundles left_bundle_path",
+  "compare_bundles right_bundle_path",
+  "decompile_all output_directory",
+  "export_evidence_bundle path",
+  "export_web_scripts capture_path",
+  "export_web_scripts output_directory",
+  "extract_artifact output_root",
+  "extract_uefi_firmware output_directory",
+  "extract_uefi_firmware path",
+  "extract_firmware output_directory",
+  "extract_firmware path",
+  "import_evidence_bundle path",
+  "inspect_analysis_view source.path",
+  "inspect_api_contract operations_path",
+  "inspect_api_contract path",
+  "inspect_apple_ips path",
+  "inspect_baml path",
+  "inspect_byte_entropy path",
+  "inspect_deb_package path",
+  "inspect_devicetree path",
+  "inspect_elf_debug_link candidate_path",
+  "inspect_elf_debug_link path",
+  "inspect_elf_notes path",
+  "inspect_elf_unwind_ranges path",
+  "inspect_firmware_regions path",
+  "inspect_go_binary path",
+  "inspect_kernel_module path",
+  "inspect_macho_function_starts path",
+  "inspect_managed_artifact path",
+  "inspect_maven_gradle_metadata path",
+  "inspect_nuget_nupkg path",
+  "inspect_oci_image_layout path",
+  "inspect_playwright_trace path",
+  "inspect_python_pyc path",
+  "inspect_python_wheel path",
+  "inspect_uefi_firmware path",
+  "inspect_uefi_nvram path",
+  "inspect_uniffi_library path",
+  "inspect_v8_code_cache path",
+  "inspect_vsix_package path",
+  "inspect_yara_matches path",
+  "inspect_yara_matches rule_paths.[]",
+  "inventory_managed_features path",
+  "open_binary path",
+  "open_binary snapshot_path",
+  "recover_javascript_sources additional_paths.[]",
+  "recover_javascript_sources output_directory",
+  "recover_javascript_sources path",
+  "recover_protobuf_descriptors path",
+] as const;
+
+it("derives violations for root, nested and array path fields", async () => {
+  const visited = new Set(
+    (await paritySites())
+      .filter(({ mutation }) => mutation.keyword === "pattern")
+      .map(({ tool, mutation }) => `${tool} ${describePath(mutation.path)}`),
+  );
+  expect(ABSOLUTE_PATH_FIELDS.filter((field) => !visited.has(field))).toEqual(
+    [],
+  );
+});
+
+const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
+  "check_build_task task.prompt": " ",
+  "compare_web_captures normalization.rules.[].rule_id": " ",
+  "correlate_static_and_runtime mappings.[].hypothesis.statement": " ",
+  "execute_rizin_command command": "\u0000",
+  "export_environment_bundle name": "0",
+  "measure_build_task task": "0",
+  "start_build_capture state_paths.[]": "~5 ",
+  "verify_reconstruction specification.name": " ",
+};
+
+it("keeps the refinement gaps current", async () => {
+  const sites = await paritySites();
+  const fixed = Object.entries(REFINEMENT_GAPS).filter(
+    ([field, value]) =>
+      !sites.some(
+        (site) =>
+          `${site.tool} ${describePath(site.mutation.path)}` === field &&
+          typeof judge(site, { value }) !== "boolean",
+      ),
+  );
+  expect(fixed, "these refinement gaps are fixed; remove them").toEqual([]);
+});
+
+const STATED_RULES: readonly {
+  readonly field: string;
+  readonly value: string;
+  readonly unstate: (description: string) => string;
+}[] = [
+  ["inspect_native_data_type address", "jpc^!", "Supply exactly one"],
+  ["instrument_with_frida program", "a", "mode attach requires"],
+  ["start_frida_session program", "a", "mode attach requires"],
+].map(([field = "", value = "", rule = ""]) => ({
+  field,
+  value,
+  unstate: (description) => description.replaceAll(rule, ""),
+}));
+const STATED_INPUT_GROUPS = [
+  ["inspect_with_objdump path", "a"],
+  ["inspect_with_objdump symbol", "."],
+].map(([field = "", value = ""]) => ({
+  field,
+  value,
+  unstate: (description: string) => description.replaceAll(/=[\w|]+/gu, ""),
+}));
+
+it("credits a cross-field rule only while the description states it", async () => {
+  const sites = await paritySites();
+  for (const { field, value, unstate } of [
+    ...STATED_RULES,
+    ...STATED_INPUT_GROUPS,
+  ]) {
+    const at = sites.filter(
+      (site) => `${site.tool} ${describePath(site.mutation.path)}` === field,
+    );
+    expect(
+      at.filter((site) => typeof judge(site, { value }) !== "boolean"),
+      field,
+    ).toEqual([]);
+    expect(
+      at.filter(
+        (site) =>
+          typeof judge(
+            { ...site, description: unstate(site.description) },
+            { value },
+          ) !== "boolean",
+      ).length,
+      field,
+    ).toBeGreaterThan(0);
+  }
+});
+
+const STRING_VIOLATIONS: readonly string[] = [
+  "",
+  ".",
+  "..",
+  "a",
+  "\u0000",
+  " ",
+  "C:",
+  "\\\\",
+  ...fc.sample(
+    fc.oneof(
+      fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}(?:\/[a-z0-9_.-]{1,8}){0,2}$/u),
+      fc.string({ maxLength: 24 }),
+    ),
+    { seed: 15_328, numRuns: 48 },
+  ),
+];
+
+it("serves string constraints for generated values", async () => {
+  const sites = (await paritySites()).filter(
+    ({ mutation }) =>
+      mutation.keyword !== "required" &&
+      mutation.keyword !== "enum" &&
+      mutation.keyword !== "const" &&
+      (mutation.schema.type === "string" || mutation.keyword === "pattern"),
+  );
+  const known = (finding: Finding): boolean =>
+    Object.hasOwn(REFINEMENT_GAPS, `${finding.tool} ${finding.path}`) ||
+    knownGapEntries.some(
+      (entry) =>
+        matchesKnownGap(entry, finding) ||
+        entry.startsWith(`${finding.tool} ${finding.path} `),
+    );
+  const hostAbsolute = (site: ParitySite, value: string): boolean =>
+    typeof site.mutation.schema.pattern === "string" &&
+    site.mutation.schema.pattern.startsWith(
+      windowsAbsolutePathPattern.source,
+    ) &&
+    windowsAbsolutePathPattern.test(value);
+  const findings = new Map<string, string>();
+  for (const site of sites)
+    for (const value of STRING_VIOLATIONS) {
+      if (hostAbsolute(site, value)) continue;
+      const verdict = judge(site, { value });
+      if (typeof verdict !== "boolean" && !known(verdict))
+        findings.set(`${verdict.tool} ${verdict.path}`, value);
+    }
+  expect(
+    Object.fromEntries([...findings].sort()),
+    "served schemas accept these canonical string violations",
+  ).toEqual({});
+});
+
+it("states a pattern whose served form is wider than the canonical rule", async () => {
+  const tool = (await servedToolCatalog()).find(
+    ({ name }) => name === "search_guidance",
+  );
+  const input = { query: "\u00a0" };
+  expect(
+    new Ajv2020({ strict: false }).compile(tool?.inputSchema ?? {})(input),
+  ).toBe(true);
+  expect(
+    TOOL_CONTRACTS.find(
+      ({ name }) => name === "search_guidance",
+    )?.inputSchema.safeParse(input).success,
+  ).toBe(false);
+  expect(tool?.description).toContain("`query` must match the pattern \\S.");
+});
+
+it("counts guidance only when one sentence labels the field and its rule", () => {
+  const entries: Mutation = {
+    path: ["filesystem_observation_paths", 0],
+    keyword: "minLength",
+    schema: { type: "string", minLength: 1 },
+    value: "",
+  };
+  const distinct: Mutation = {
+    path: ["type_names"],
+    keyword: "uniqueItems",
+    schema: { type: "array", uniqueItems: true },
+    value: ["a", "a"],
+  };
+  for (const description of [
+    "Lists filesystem_observation_paths. Stops after 1 terminal event.",
+    "`filesystem_observation_paths` must contain at least 1 item.",
+    'Defaults: filesystem_observation_paths=["1"].',
+    'Example arguments: {"filesystem_observation_paths":["1"]}',
+  ])
+    expect(guidanceNamesRule(description, entries), description).toBe(false);
+  expect(
+    guidanceNamesRule(
+      "Observes files. `filesystem_observation_paths[]` must be at least 1 character.",
+      entries,
+    ),
+  ).toBe(true);
+  const minimumLength: Mutation = {
+    path: ["decoders"],
+    keyword: "minLength",
+    schema: { type: "string", minLength: 1, maxLength: 8192 },
+    value: "",
+  };
+  for (const description of [
+    "`decoders` must have at most 8192 characters.",
+    "`decoders` must have at least 10 characters.",
+  ])
+    expect(guidanceNamesRule(description, minimumLength), description).toBe(
+      false,
+    );
+  expect(
+    guidanceNamesRule(
+      "`decoders` must have at least 1 characters.",
+      minimumLength,
+    ),
+  ).toBe(true);
+  expect(servedRejects(["pattern"], "maxLength")).toBe(false);
+  expect(servedRejects(["maxLength", "pattern"], "maxLength")).toBe(true);
+  expect(servedRejects(["minimum"], "exclusiveMinimum")).toBe(true);
+  const pid: Mutation = {
+    path: ["pid"],
+    keyword: "required",
+    schema: { type: "object", required: ["mode", "pid"] },
+    delete: true,
+  };
+  for (const description of [
+    "`pid` is optional.",
+    'Pass {"target":{"pid":1}} to select a child.',
+  ])
+    expect(guidanceNamesRule(description, pid), description).toBe(false);
+  for (const description of [
+    "`pid` is required when attaching.",
+    'Give {"mode":"attach","pid":1}.',
+  ])
+    expect(guidanceNamesRule(description, pid), description).toBe(true);
+  expect(
+    guidanceNamesRule("`type_names` entries must be distinct.", distinct),
+  ).toBe(true);
+  expect(guidanceNamesRule("`type_names` lists names.", distinct)).toBe(false);
+});

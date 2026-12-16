@@ -29,7 +29,6 @@ describe("incremental canonical digest", () => {
     const shared = { key: "value" };
     const sparse: unknown[] = [undefined, Symbol("omit"), () => undefined];
     sparse.length = 6;
-    // Frozen canonicalize 3 output for data outside the strict JSON profile.
     const fixtures: [unknown, string][] = [
       [
         { "\uE000": "BMP", "\u{10000}": "supplementary" },
@@ -88,7 +87,9 @@ describe("incremental canonical digest", () => {
       expect(failure).toBeInstanceOf(CanonicalDigestError);
       expect(failure).toMatchObject({ _tag: "CanonicalDigestError", code });
     }
-    expect(() => digestCanonicalValue(1n)).toThrow();
+    expect(() => digestCanonicalValue(1n)).toThrow(
+      new TypeError("Do not know how to serialize a BigInt"),
+    );
   });
 
   it("preserves canonical bytes across large keys, repeated leaves and buffer flushes", () => {
@@ -96,10 +97,17 @@ describe("incremental canonical digest", () => {
     for (let i = 0; i < 2000; i += 1) manyKeys[`k${i}`] = i;
     const value = {
       keys: manyKeys,
+      rows: [
+        { 'escaped"key': 1 },
+        manyKeys,
+        { ["k".repeat(9000)]: 2 },
+        { 'escaped"key': 3 },
+      ],
       payload: Array.from({ length: 64 }, () => "x".repeat(16_384)),
       tail: ["€", "😀", "x".repeat(9000)],
     };
     expect(digestCanonicalValue(value)).toBe(strictDigest(value));
+    expect(serializeCanonicalValue(value)).toBe(canonicalize(value));
   });
 
   it("preserves canonicalize property access and toJSON cycle behavior", () => {
