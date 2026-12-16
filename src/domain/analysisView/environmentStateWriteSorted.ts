@@ -308,12 +308,15 @@ export class SortedArrays {
 
   /** Sort the fields in every view of the type that could sort them. */
   #adopt(type: string, fields: readonly string[]): void {
+    const adopting = new Set(fields);
     for (const [tool, entry] of this.#candidates) {
       if (entry.type !== type) continue;
-      const taken = entry.fields.filter((field) => fields.includes(field));
+      const taken: string[] = [];
+      const left: string[] = [];
+      for (const field of entry.fields)
+        (adopting.has(field) ? taken : left).push(field);
       if (taken.length === 0) continue;
       this.#adopted.set(tool, [...(this.#adopted.get(tool) ?? []), ...taken]);
-      const left = entry.fields.filter((field) => !taken.includes(field));
       if (left.length === 0) this.#candidates.delete(tool);
       else this.#candidates.set(tool, { ...entry, fields: left });
     }
