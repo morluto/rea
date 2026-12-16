@@ -780,7 +780,9 @@ const fromLinkedSource = (
   step: WriteStep,
 ): boolean => {
   if (anyLinkedSource(draft.plan, step.tool.path_template)) return true;
-  const index = context.chronology.positions.get(draft.plan.exemplar_ordinal!);
+  const ordinal = draft.plan.exemplar_ordinal;
+  const index =
+    ordinal === null ? undefined : context.chronology.positions.get(ordinal);
   return sameLinkedSource(
     step.tool.path_template,
     index === undefined ? undefined : context.records[index]!.path,

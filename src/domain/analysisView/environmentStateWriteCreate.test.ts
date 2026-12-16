@@ -22,7 +22,7 @@ const publish = (ordinal: number, project: number): StateRecordFacts => ({
 
 const replay = (
   records: StateRecordFacts[],
-  exemplar: number,
+  exemplar: number | null,
   start: number,
   shared = false,
 ) => {
@@ -116,6 +116,13 @@ it("uses position zero for a matching project and rejects a missing exemplar", (
   expect(replay(calls(), 17, 1).observed).toEqual([42]);
   expect(replay([publish(3, 12), ...calls()], 17, 2).observed).toEqual([42]);
   expect(replay(calls(), 99, 1).observed).toEqual([]);
+});
+
+it("observes a linked create without looking up a source when the exemplar is null", () => {
+  expect(replay([publish(17, 12), publish(42, 11)], null, 1)).toEqual({
+    reads: 0,
+    observed: [42],
+  });
 });
 
 it("skips the exemplar for a shared collection with a rule for each path parameter", () => {
