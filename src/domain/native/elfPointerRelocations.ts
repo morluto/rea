@@ -29,25 +29,13 @@ import {
 } from "../binaryContainer.js";
 import { ParseFailureError } from "../parseFailure.js";
 
-/** The ParseFailure format of ELF loader pointer interpretation. */
 export const ELF_POINTER_RELOCATION_FORMAT = "elf-pointer-relocations";
 
-/**
- * Limit name of the caller-selected virtual pointer index allowance, so a
- * consumer can name its own control for it. The loader's fixed allowances keep
- * `native-index-capacity` as their limit name.
- */
 export const ELF_VIRTUAL_POINTER_INDEX_LIMIT = "virtual-pointer-index-bytes";
 
-/**
- * Shared loader interpretation; language adapters choose their public errors.
- * The stable `reason` names the loader rule; `native-index-capacity` is a
- * ParseFailure `limit` carrying the exceeded maximum.
- */
 export class ElfPointerRelocationFailure extends ParseFailureError<
   "malformed" | "unsupported" | "limit"
 > {
-  /** What the limit's maximum counts, set only for `native-index-capacity`. */
   readonly unit: "entries" | "bytes" | undefined;
   constructor(
     reason:
@@ -83,7 +71,6 @@ export class ElfPointerRelocationFailure extends ParseFailureError<
           : {
               ...facts,
               kind: "unsupported",
-              // A pointer the loader encodes in an unread form still ships.
               undecodedContent: reason === "unsupported-pointer-encoding",
             },
     );
@@ -93,10 +80,8 @@ export class ElfPointerRelocationFailure extends ParseFailureError<
 }
 export interface ElfPointerRelocationSource {
   readonly encoding: "rel" | "rela" | "relr";
-  /** Fixed record start, or the APS2 group header identified by `packing`. */
   readonly record_file_offset: number;
   readonly kind: number | null;
-  /** APS2 records share their group's header offset; the index identifies its member. */
   readonly packing?: {
     readonly format: "aps2";
     readonly group_entry_index: number;
@@ -105,21 +90,11 @@ export interface ElfPointerRelocationSource {
 export interface ElfPointerWrite {
   readonly address: bigint;
   readonly width: number;
-  /** null: a symbolic/indirect relocation whose value is not established. */
   readonly value: bigint | null;
   readonly file_offset: number | null;
   readonly source: ElfPointerRelocationSource;
-  /** Decoded REL/RELA `r_sym`; null for RELR. */
   readonly symbol_index: number | null;
-  /** Decoded RELA `r_addend`; null for REL (implicit in place) and RELR. */
   readonly addend: bigint | null;
-  /**
-   * True only under image-definitions resolution, for a null `value` whose
-   * relocation binds, with no addend, an undefined symbol that has no value.
-   * Neither glibc nor bionic accepts such an entry as a definition, so the
-   * bound value is another loaded object's definition, or zero for an unbound
-   * weak reference: never an address of this image.
-   */
   readonly imported: boolean;
 }
 export interface ElfOverlayPointer {
@@ -134,7 +109,6 @@ export interface ElfPointerOverlay {
   readonly dynamic_present: boolean;
   readonly pointer_coverage_known: boolean;
   readonly hasWrites: (address: bigint, size: number) => boolean;
-  /** Unknown/partially overwritten words are undefined, never their stored zero. */
   readonly pointerAt: (address: bigint) => ElfOverlayPointer | undefined;
 }
 export interface ElfPointerRelocationInput {
@@ -147,21 +121,10 @@ export interface ElfPointerRelocationInput {
   >[];
   readonly mappings: readonly FileMapping[];
   readonly zeroFills: readonly ZeroFillMapping[];
-  /**
-   * The caller's `max_structure_bytes` for the dynamic directory and Android
-   * packed relocation tables. Callers that own that control pass it and
-   * receive its failure; the JNI loader omits it and keeps its
-   * native-index-capacity failure.
-   */
   readonly structureBytes?: number | undefined;
 }
 
-// JNI sparse consumers retain per-write provenance; streaming materializers do not.
 const MAX_RELOCATION_RECORDS = 65_536;
-/** Conservative logical reservation for three Map entries and one imported-set
- * entry, boxed coordinates and values, and finish-time tuples/ranges/reach/sort
- * storage including growth slack.
- * This is allocation accounting, not a measurement of a JavaScript VM's RSS. */
 const ELF_POINTER_INDEX_ENTRY_BYTES = 2 * 1024;
 const DT_RELA = 7n,
   DT_RELASZ = 8n,
@@ -181,9 +144,6 @@ const DT_SYMTAB = 6n,
   DT_SYMENT = 11n,
   DT_HASH = 4n,
   DT_GNU_HASH = 0x6ffffef5n;
-// Android's pre-standard RELR uses the same address/bitmap encoding. Resolve
-// its dynamic-tag aliases here so every consumer shares validation, duplicate
-// detection and relocation provenance with standard RELR.
 const RELR_TAG_ALIASES = new Map<bigint, bigint>([
   [ELF_RELR_DYNAMIC_TAGS.android.address, DT_RELR],
   [ELF_RELR_DYNAMIC_TAGS.android.size, DT_RELRSZ],
@@ -203,13 +163,10 @@ const UNIQUE_TAGS = new Set([
   DT_PLTREL,
   ...ELF_ANDROID_PACKED_RELOCATION_TAGS,
 ]);
-// Ambiguous symbol declarations leave symbolic writes unknown without
-// rejecting independently decoded relative relocations.
 const SYMBOL_TABLE_TAGS = new Set([DT_SYMTAB, DT_SYMENT, DT_HASH, DT_GNU_HASH]);
 const malformed = (message: string): never => {
   throw new ElfPointerRelocationFailure("malformed-container", message);
 };
-/** Bound packed input and equivalent expanded REL/RELA work before iteration. */
 const ANDROID_PACKED_TABLE_BYTES = 16 * 1024 * 1024;
 type PackedRelocation = {
   readonly offset: bigint;
@@ -219,7 +176,6 @@ type PackedRelocation = {
   readonly source: ElfPointerRelocationSource;
 };
 
-/** LLVM/AOSP APS2 group grammar; yields records without retaining an expanded table. */
 function* androidPackedRelocations(
   bytes: Buffer,
   fileOffset: number,
@@ -295,7 +251,6 @@ function* androidPackedRelocations(
     const entriesInGroup = Number(groupCount);
     for (let index = 0; index < entriesInGroup; index++, read++) {
       if (read % 4096 === 0) yield;
-      // The loader assigns these values to ELF-word fields, including signed deltas.
       offset = BigInt.asUintN(
         bits,
         offset + (groupedOffset ? offsetDelta : signed()),
@@ -321,7 +276,6 @@ function* androidPackedRelocations(
       };
     }
   }
-  // LLD keeps zero padding when layout convergence would otherwise shrink a section.
   for (; cursor < bytes.length; cursor++) {
     if (cursor % 65536 === 0) yield;
     if (bytes[cursor] !== 0)
@@ -344,7 +298,6 @@ const RELOCATION_KINDS = [
       [260, 8],
       [261, 4],
       [262, 2],
-      // Link-time kinds that patch one 32-bit instruction.
       [273, 4], // LD_PREL_LO19
       [274, 4], // ADR_PREL_LO21
       [275, 4], // ADR_PREL_PG_HI21
@@ -470,31 +423,28 @@ const RELOCATION_KINDS = [
     ]),
   },
   ...([32, 64] as const).map((bits) => ({
-    machine: 243, // EM_RISCV: its pointer relocation kinds depend on ELF class.
+    machine: 243,
     bits,
     absolute: bits === 64 ? 2 : 1,
     relative: 3,
     copy: 4,
-    // RISC-V has no GLOB_DAT. In particular, type 6 is TLS_DTPMOD32.
     globalData: null,
-    // JUMP_SLOT (5) binds S without an addend; its image-definition value is
-    // not established here, so it stays an unknown write.
     jumpSlot: null,
     widths: new Map([
       [1, 4], // R_RISCV_32
       [2, 8], // R_RISCV_64
       [5, bits / 8], // JUMP_SLOT
       [6, 4],
-      [7, 8], // TLS_DTPMOD32/64
+      [7, 8],
       [8, 4],
-      [9, 8], // TLS_DTPREL32/64
+      [9, 8],
       [10, 4],
-      [11, 8], // TLS_TPREL32/64
-      [12, bits / 4], // TLSDESC: two pointer words
+      [11, 8],
+      [12, bits / 4],
       [18, 8],
-      [19, 8], // CALL/CALL_PLT: two instructions
-      [57, 4], // 32_PCREL
-      [58, bits / 8], // IRELATIVE: resolver result is unknown
+      [19, 8],
+      [57, 4],
+      [58, bits / 8],
     ]),
   })),
 ];
@@ -515,32 +465,27 @@ const RELOCATION_KINDS_64 = new Map(
 const relocationKinds = (machine: number, bits: 32 | 64) =>
   (bits === 64 ? RELOCATION_KINDS_64 : RELOCATION_KINDS_32).get(machine);
 
-/** R_*_RELATIVE type for a supported ELF machine, or undefined when unsupported. */
 export const elfRelativeRelocationType = (
   machine: number,
   bits: 32 | 64,
 ): number | undefined => relocationKinds(machine, bits)?.relative;
 
-/** Word-sized absolute (S + A) relocation type for a supported ELF machine. */
 export const elfAbsoluteRelocationType = (
   machine: number,
   bits: 32 | 64,
 ): number | undefined => relocationKinds(machine, bits)?.absolute;
 
-/** COPY relocation type, whose write is as wide as its symbol's `st_size`. */
 export const elfCopyRelocationType = (
   machine: number,
   bits: 32 | 64,
 ): number | undefined => relocationKinds(machine, bits)?.copy;
 
-/** Relocation-kind width table for a supported `(machine, bits)` pair, hoisted outside loops. */
 export const elfRelocationWidthLookup = (
   machine: number,
   bits: 32 | 64,
 ): ReadonlyMap<number, number> | undefined =>
   relocationKinds(machine, bits)?.widths;
 
-/** Bytes written by a relocation; type zero is a no-op and unknown types remain undefined. */
 export const elfRelocationWidth = (
   machine: number,
   type: number,
@@ -550,7 +495,6 @@ export const elfRelocationWidth = (
 
 type DynamicTags = {
   readonly values: ReadonlyMap<bigint, bigint>;
-  /** An omitted value can mean an absent or an ambiguous declaration. */
   readonly ambiguous: ReadonlySet<bigint>;
 };
 
@@ -634,20 +578,10 @@ export interface ElfRelocationStreamResult {
 type RelocationOptions = {
   readonly unsupported?: "reject" | "record";
   readonly requireDynamic?: boolean;
-  /**
-   * Static link-image arithmetic using this file's definitions, not proof of
-   * runtime symbol binding. Unset, symbolic pointer values remain unknown.
-   */
   readonly symbolResolution?: "image-definitions";
-  /**
-   * Yield COPY and TLS descriptor records as writes of unknown value over
-   * their whole extent, which can exceed one pointer. Unset, they stay
-   * undecoded kinds, for consumers that track one pointer per write.
-   */
   readonly wholeExtents?: boolean;
 };
 
-/** Decode once from immutable bytes; consumers choose streaming or sparse retention. */
 export function* readElfRelocationWritesSteps(
   bytes: Buffer,
   input: ElfPointerRelocationInput,
@@ -752,7 +686,6 @@ export function* readElfRelocationWritesSteps(
     (address: bigint): ElfHashWordReader =>
     (offset) => {
       try {
-        // Hash walks skip bloom/bucket words; their whole prefix must be mapped.
         const at = index.offset(address, offset + 4) + offset;
         return ok(reader.u32(at));
       } catch (cause) {
@@ -782,7 +715,6 @@ export function* readElfRelocationWritesSteps(
         count = value;
       }
     }
-    // Mapping a complete declared table bounds every later indexed read.
     if (symbolTable === undefined || count === undefined || count === 0)
       return undefined;
     try {
@@ -806,8 +738,6 @@ export function* readElfRelocationWritesSteps(
       return undefined;
     return dynamicSymbol(symbolIndex);
   }
-  /** A defined symbol's link-image value, "imported" for an undefined entry
-   * no loader lookup can accept, or undefined when not established. */
   function* symbolLinkValue(
     symbolIndex: number,
   ): Generator<undefined, bigint | "imported" | undefined> {
@@ -815,20 +745,10 @@ export function* readElfRelocationWritesSteps(
     const symbol = yield* boundedDynamicSymbol(symbolIndex);
     if (symbol === undefined) return undefined;
     const { section_index, type, value } = symbol;
-    // Reserved sections, TLS offsets and IFUNC resolvers do not supply an
-    // ordinary link-image address for this file.
     if (!(type === 0 || type === 1 || type === 2)) return undefined;
-    // glibc and bionic skip an undefined entry without a value. One with a
-    // value is an executable's canonical PLT address, which non-PLT lookups
-    // can bind inside this image, so it stays unknown.
     if (section_index === 0) return value === 0n ? "imported" : undefined;
     return section_index < 0xff00 ? value : undefined;
   }
-  /**
-   * Bytes a COPY relocation can write: the loader copies at most the size this
-   * image's own dynamic symbol records. Undefined when that size is unreadable
-   * or the span leaves the address space.
-   */
   function* copyWidth(
     destination: bigint,
     symbolIndex: number,
@@ -841,11 +761,8 @@ export function* readElfRelocationWritesSteps(
       ? Number(size)
       : undefined;
   }
-  // Consumers do work across each COPY span, which repeated or overlapping
-  // records would multiply, so the spans together are limited to the file size.
   let copyAllowance = bytes.length;
 
-  /** One owner applies fixed and packed REL/RELA records to loader pointer facts. */
   function* applyRelocation(
     parsed: {
       readonly type: number;
@@ -887,9 +804,6 @@ export function* readElfRelocationWritesSteps(
       ) {
         const value = yield* symbolLinkValue(symbolIndex);
         if (value !== undefined) {
-          // AArch64 ABS64/GLOB_DAT/JUMP_SLOT and x86-64 R_X86_64_64 use
-          // S + A. x86-64 GLOB_DAT and JUMP_SLOT ignore the addend.
-          // JUMP_SLOT describes the bound value, not a lazy-binding trampoline.
           const slot =
             explicitAddend === undefined ? target(destination, word) : null;
           const addend =
@@ -1109,33 +1023,26 @@ export function* readElfRelocationWritesSteps(
   };
 }
 
-/** Loader values and overlap ownership, independent of retained relocation provenance. */
 export interface ElfVirtualPointerWrites {
   readonly hasWrites: (address: bigint, size: number) => boolean;
-  /** Sorted, coalesced mapping-relative `[start, end)` byte intervals overlapping loader writes. */
   readonly writeIntervalsIn: (
     address: bigint,
     size: number,
   ) => readonly { readonly start: number; readonly end: number }[];
-  /** Undefined when a write leaves the selected field unresolved or partly overwritten. */
   readonly unsignedAt: (address: bigint, width: 4 | 8) => bigint | undefined;
-  /** True when only imported whole-word writes cover the word at `address`. */
   readonly importedAt: (address: bigint) => boolean;
 }
 
-/** Both sparse consumers use virtual coordinates; physical aliases never merge writes. */
 class ElfVirtualWriteIndex {
   readonly #values = new Map<bigint, bigint>();
   readonly #widths = new Map<bigint, number>();
   readonly #unresolved = new Map<bigint, number>();
-  /** Addresses whose every write is an imported whole-word binding. */
   readonly #imported = new Set<bigint>();
   #reservedBytes = 0;
   constructor(
     readonly word: 4 | 8,
     readonly little: boolean,
     readonly maximumBytes: number,
-    /** Set when the caller selected `maximumBytes` and names its own control. */
     readonly selectedLimit?: typeof ELF_VIRTUAL_POINTER_INDEX_LIMIT,
   ) {}
   add({
@@ -1146,8 +1053,6 @@ class ElfVirtualWriteIndex {
   }: Pick<ElfPointerWrite, "address" | "width" | "value" | "imported">): void {
     const first = !this.#widths.has(address);
     if (first) {
-      // Reserve retained containers and finish-time lookup expansion before
-      // the first insertion. Repeated declarations of one VA share its charge.
       if (
         ELF_POINTER_INDEX_ENTRY_BYTES >
         this.maximumBytes - this.#reservedBytes
@@ -1161,7 +1066,6 @@ class ElfVirtualWriteIndex {
         );
       this.#reservedBytes += ELF_POINTER_INDEX_ENTRY_BYTES;
     }
-    // Any other write at this address can bind a value of this image.
     if (!imported || width !== this.word) this.#imported.delete(address);
     else if (first) this.#imported.add(address);
     this.#widths.set(address, Math.max(this.#widths.get(address) ?? 0, width));
@@ -1192,8 +1096,6 @@ class ElfVirtualWriteIndex {
     let previousEnd: bigint | undefined;
     let previousBefore = 0;
     const before = (end: bigint): number => {
-      // Sequential field scans reuse the immutable interval cursor. Large or
-      // backward jumps keep binary lookup, so random queries cannot rescan it.
       if (
         previousEnd !== undefined &&
         end >= previousEnd &&
@@ -1333,7 +1235,6 @@ class ElfVirtualWriteIndex {
   }
 }
 
-/** Retain provenance-bearing facts for bounded metadata queries. */
 export function* readElfPointerRelocationsSteps(
   bytes: Buffer,
   input: ElfPointerRelocationInput,
@@ -1395,11 +1296,6 @@ export function* readElfPointerRelocationsSteps(
   };
 }
 
-/** Value-only consumers keep input-bounded file-backed writes without per-record
- * provenance, with a separate allowance for unresolved and zero-fill state.
- * `maximumIndexBytes` is the caller's selected allowance: its refusal carries
- * `ELF_VIRTUAL_POINTER_INDEX_LIMIT` so the caller can name its control.
- */
 export function* readElfPointerValuesSteps(
   bytes: Buffer,
   input: ElfPointerRelocationInput,

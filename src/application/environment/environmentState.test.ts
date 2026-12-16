@@ -16,6 +16,8 @@ import {
   environmentStateServeInputs,
 } from "../../../tests/fixtures/environmentServe.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
+import { evidenceSemanticContent } from "../../domain/evidence.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
@@ -126,6 +128,44 @@ describe("loadEnvironmentState", () => {
       },
     });
     expect(refused.message).toContain("different template rules");
+  });
+
+  it("refuses a state defining one collection template twice", () => {
+    const duplicated = structuredClone(
+      fixture.state,
+    ) as typeof fixture.state & {
+      normalized_result: {
+        types: { collection_template: string; id_field: string }[];
+      };
+    };
+    const [first] = duplicated.normalized_result.types;
+    if (first === undefined) throw new Error("Expected a seeded type");
+    duplicated.normalized_result.types.push({
+      ...first,
+      id_field: "different_field",
+    });
+    duplicated.evidence_id = `ev_${digestCanonicalValue(
+      evidenceSemanticContent(duplicated),
+      "Evidence",
+    )}`;
+    const error = refusal(duplicated);
+    expect(error).toMatchObject({
+      details: {
+        issues: [
+          {
+            path: [
+              "state",
+              "normalized_result",
+              "types",
+              duplicated.normalized_result.types.length - 1,
+              "collection_template",
+            ],
+            reason: "invalid_value",
+          },
+        ],
+      },
+    });
+    expect(JSON.stringify(error)).not.toContain(first.collection_template);
   });
 
   it("refuses a state whose views name a tool the manifest lacks", () => {

@@ -25,8 +25,6 @@ const beforeDeadline = async (promise, label, timeoutMs = 2_000) => {
   }
 };
 
-// Real loopback proxy: Playwright's first transport is forwarded to Chrome,
-// then only the policy owner's discovery/handshake is deliberately withheld.
 export const startProxy = async (endpoint, mode, ownerOnly = false) => {
   const upstream = new URL(endpoint);
   const sockets = new Set();
@@ -149,8 +147,6 @@ export const verifyScenarioPolicySetup = async (
   page,
 ) => {
   const result = {};
-  // Exercise a caller-selected handshake deadline within the existing teardown
-  // guard; the default command deadline may legitimately outlast that guard.
   const setupCommandTimeoutMs = 2_000;
   for (const mode of ["http-websocket", "http-discovery", "deadline"]) {
     const proxy = await startProxy(endpoint, mode);

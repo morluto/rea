@@ -1,10 +1,5 @@
 import ghidra.app.util.headless.HeadlessScript;
 
-/**
- * Runs the production analyzer sub-option pre-script on a file it must refuse,
- * then reads back a valid entry of that file in the same program, so a script
- * that set earlier entries before refusing a later one fails this probe.
- */
 public final class ReaAnalyzerSubOptionAtomicityProbe extends HeadlessScript {
     @Override
     public void run() throws Exception {

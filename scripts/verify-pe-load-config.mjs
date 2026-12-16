@@ -1,4 +1,3 @@
-/** Build real PE TLS samples with Zig, then inspect through the public CLI. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";

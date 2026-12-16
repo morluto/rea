@@ -131,7 +131,6 @@ export function browserScenario(browser, origin) {
   });
 }
 
-/** Run scenario capture through the public one-shot CLI. */
 export async function runScenarioCli(scenario) {
   const { stdout } = await execute(
     process.execPath,
@@ -152,7 +151,6 @@ export async function runScenarioCli(scenario) {
   return JSON.parse(stdout);
 }
 
-/** Verify failed real navigation retains observations through both public adapters. */
 export async function verifyScenarioFailureEvidence(executable, origin) {
   const scenario = browserScenarioSchema.parse({
     browser: { mode: "launch", executable_path: executable },
@@ -214,7 +212,6 @@ const assertFailedNavigation = (error, requestedUrl) => {
   );
 };
 
-/** Snapshot provider-owned profile names for cleanup comparison. */
 export async function scenarioProfiles() {
   return new Set(
     (await readdir(tmpdir())).filter((entry) =>
@@ -223,7 +220,6 @@ export async function scenarioProfiles() {
   );
 }
 
-/** Assert full real-browser scenario evidence and cleanup prerequisites. */
 export function assertScenarioCapture(capture) {
   if (
     capture.steps.length !== 3 ||
@@ -287,8 +283,6 @@ export function assertScenarioCapture(capture) {
   const unfinished = capture.events.items.filter(
     ({ kind }) => kind === "request-unfinished",
   );
-  // This fixture polls continuously. A request crossing the capture cutoff
-  // makes later activity unknown even when no response body was selected.
   const expectedMissing = [
     ...(unfinished.length === 0 ? [] : ["events"]),
     "screenshot",

@@ -37,7 +37,6 @@ export default class TestProgressReporter {
 
   /** @param {Pick<TestModule, "id" | "relativeModuleId">} module */
   onTestModuleQueued(module) {
-    // Enqueue precedes collection, so a stuck import appears in the log too.
     const first = this.#active.size === 0 && this.#completed === 0;
     this.#active.set(module.id, {
       file: module.relativeModuleId,
@@ -60,7 +59,6 @@ export default class TestProgressReporter {
   #record(event, file) {
     if (!this.#journal) return;
     try {
-      // No end-of-run flush is guaranteed on cancellation.
       appendFileSync(
         this.#journal,
         JSON.stringify({ event, file, ms: Math.floor(performance.now()) }) +
@@ -89,7 +87,6 @@ export default class TestProgressReporter {
       file,
       seconds: Math.floor((now - since) / 1_000),
     }));
-    // Keep each snapshot on one line even when a path contains control characters.
     console.log(
       `[test-shard] ${this.#completed}/${this.#total} modules completed, ${this.#active.size} active. Oldest active: ${JSON.stringify(oldestActive)}`,
     );

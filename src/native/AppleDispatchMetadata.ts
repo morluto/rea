@@ -37,6 +37,7 @@ import {
   AnalysisResourceConstraintError,
   cancelledBy,
   carriedReason,
+  isAborted,
   AnalysisTargetFailureError,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -514,7 +515,7 @@ export const inspectAppleDispatchMetadata = async (
     async ({ handle, initial: before }) => {
       if (before.size > maximumBytes)
         throw inputBudgetExceeded(admission, before.size);
-      if (signal?.aborted) throw cancelled();
+      if (isAborted(signal)) throw cancelled();
       const read = await readBoundedFileBytes(handle, maximumBytes, {
         signal,
         expectedSize: before.size,
@@ -542,7 +543,7 @@ export const inspectAppleDispatchMetadata = async (
   let next = steps.next();
   while (!next.done) {
     await immediate();
-    if (signal?.aborted) throw cancelled();
+    if (isAborted(signal)) throw cancelled();
     next = steps.next();
   }
   const envelope = nativeDispatchMetadataEnvelopeSchema.parse({

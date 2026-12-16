@@ -195,8 +195,6 @@ it("keeps the same event identity apart across different nodes", async () => {
       `node=host2 ${record("SYSCALL", 1700000000, 123, 1000, "success=yes")}`,
     ].join("\n"),
   );
-  // An unqualified record and a node=host2 record share a timestamp and serial
-  // but belong to different hosts, so they must not be joined.
   expect(metadata.event_count).toBe(3);
   expect(metadata.events.map((event) => event.node)).toEqual([
     null,
@@ -296,8 +294,6 @@ it("reports the tail event total as an upper bound when a run repeats", async ()
   const lines = Array.from({ length: 4096 }, (_unused, index) =>
     record("SYSCALL", 1700000000, 100, 1000 + index, "success=yes"),
   );
-  // A, B, A: the second run of A is the same event counted again, so the total
-  // over-counts and must not be presented as an exact count.
   lines.push(
     record("SYSCALL", 1700000000, 200, 5000, "success=yes"),
     record("SYSCALL", 1700000000, 300, 6000, "success=yes"),
@@ -385,8 +381,6 @@ it("counts omitted type labels once however many records carry them", async () =
 });
 
 it("bounds the whole-file type table once the retained window fills", async () => {
-  // The window holds 4096 events; a log past it that names a fresh type per
-  // record must not grow the totals table with the file.
   const lines = Array.from({ length: 4096 }, (_unused, index) =>
     record("SYSCALL", 1700000000, 100, 1000 + index, "success=yes"),
   );
@@ -503,9 +497,6 @@ it("reports UTF-8 header text as written and raw bytes when it is not UTF-8", as
 });
 
 it("judges record order within each node rather than across hosts", async () => {
-  // Two hosts emit at the same millisecond with unrelated serials. Node `a`
-  // follows with a lower serial than its own earlier event: out of order. Node
-  // `b`'s low serial says nothing about `a`, so it must not be counted.
   const metadata = await metadataOf(
     [
       "node=a type=SYSCALL msg=audit(1700000000.007:900): x=1",
