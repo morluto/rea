@@ -10,6 +10,8 @@ import {
   evidenceBundleForTarget,
   parseEvidenceBundle,
   safeParseEvidenceBundle,
+  safeParseImmutableEvidenceBundle,
+  safeParseOwnedImmutableEvidenceBundle,
 } from "./evidenceBundle.js";
 import {
   createResidualUnknown,
@@ -49,6 +51,36 @@ describe("artifact manifest projection", () => {
     expect(restored.records[0]?.evidence_id).toBe(record.evidence_id);
     expect(evidenceBundleForTarget(restored, targetDigest)).toEqual(bundle);
   });
+});
+
+it("seals owned bundle payloads in place while keeping caller input detached", () => {
+  const record = createEvidence(unknownTarget("not-observed"), provider, {
+    operation: "inspect_artifact",
+    parameters: { selection: { offset: 7 } },
+    rawResult: { rows: [{ value: 1 }] },
+    result: { rows: [{ value: 2 }] },
+  });
+  const encoded = JSON.stringify(createEvidenceBundle([record]));
+  const owned = JSON.parse(encoded) as EvidenceBundle;
+  const borrowed = JSON.parse(encoded) as EvidenceBundle;
+  const ownedResult = safeParseOwnedImmutableEvidenceBundle(owned);
+  const borrowedResult = safeParseImmutableEvidenceBundle(borrowed);
+  if (!ownedResult.ok) throw ownedResult.error.cause;
+  if (!borrowedResult.ok) throw borrowedResult.error.cause;
+  expect(ownedResult.value).toEqual(borrowedResult.value);
+  for (const field of [
+    "parameters",
+    "raw_result",
+    "normalized_result",
+  ] as const) {
+    const sealed = ownedResult.value.records[0]?.[field];
+    expect(sealed).toBe(owned.records[0]?.[field]);
+    expect(Object.isFrozen(sealed)).toBe(true);
+    expect(borrowedResult.value.records[0]?.[field]).not.toBe(
+      borrowed.records[0]?.[field],
+    );
+    expect(Object.isFrozen(borrowed.records[0]?.[field])).toBe(false);
+  }
 });
 
 describe("evidence bundle failure classification", () => {

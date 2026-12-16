@@ -43,6 +43,8 @@ import {
   jsonValueSchema,
   jsonValueValidationIssue,
   jsonValueValidationSteps,
+  ownedJsonObjectSchema,
+  ownedJsonValueSchema,
   type JsonValue,
 } from "./jsonValue.js";
 import {
@@ -267,6 +269,15 @@ export const detachedEvidenceSchema = evidenceBaseSchema
     parameters: detachedJsonObjectSchema,
     raw_result: detachedJsonValueSchema.nullable(),
     normalized_result: detachedJsonValueSchema,
+  })
+  .superRefine(validateAnalysisProfileProvider);
+
+/** Validate a record from an exclusively owned JSON tree before sealing it. */
+export const ownedEvidenceSchema = evidenceBaseSchema
+  .safeExtend({
+    parameters: ownedJsonObjectSchema,
+    raw_result: ownedJsonValueSchema.nullable(),
+    normalized_result: ownedJsonValueSchema,
   })
   .superRefine(validateAnalysisProfileProvider);
 

@@ -8,6 +8,7 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { describeValidationFailure } from "../domain/validationFailure.js";
 import {
   safeParseImmutableEvidenceBundle,
+  safeParseOwnedImmutableEvidenceBundle,
   safeParseEvidenceBundle,
   isImmutableEvidenceBundle,
   type EvidenceBundle,
@@ -122,18 +123,34 @@ const readBundle = async (
   if (signal?.aborted) return err(cancelledBy(operation, signal));
   if (evidenceFileEnvelopeKind(loaded.value) === "analysis-snapshot")
     return err(snapshotWrongEvidenceKind(path, operation, "bundle"));
-  return authenticateEvidenceBundleValue(loaded.value, path, {
+  return authenticateBundlePayload(
+    loaded.value,
+    path,
     operation,
-    immutable,
-  });
+    immutable ? safeParseOwnedImmutableEvidenceBundle : safeParseEvidenceBundle,
+  );
 };
 
 export const authenticateEvidenceBundleValue = (
   value: unknown,
   path: string,
   options: { readonly operation: string; readonly immutable?: boolean },
+): Result<EvidenceBundle, EvidenceBundleFileFailure> =>
+  authenticateBundlePayload(
+    value,
+    path,
+    options.operation,
+    options.immutable === true
+      ? safeParseImmutableEvidenceBundle
+      : safeParseEvidenceBundle,
+  );
+
+const authenticateBundlePayload = (
+  value: unknown,
+  path: string,
+  operation: string,
+  parse: typeof safeParseEvidenceBundle,
 ): Result<EvidenceBundle, EvidenceBundleFileFailure> => {
-  const { operation } = options;
   const headroom = requireAuthenticationHeadroom(value, {
     operation,
     path: absoluteCallerPath(path),
@@ -141,10 +158,7 @@ export const authenticateEvidenceBundleValue = (
       "Insufficient heap headroom to authenticate the Evidence bundle",
   });
   if (!headroom.ok) return headroom;
-  const parsed =
-    options.immutable === true
-      ? safeParseImmutableEvidenceBundle(value)
-      : safeParseEvidenceBundle(value);
+  const parsed = parse(value);
   if (!parsed.ok) {
     const failure = parsed.error;
     if (failure.kind === "single-record")

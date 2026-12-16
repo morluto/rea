@@ -24,6 +24,7 @@ import {
   evidenceSchema,
   immutableEvidence,
   indexEvidenceById,
+  ownedEvidenceSchema,
   parseEvidence,
   providerSchema,
   type Evidence,
@@ -73,6 +74,10 @@ export const evidenceBundleSchema = z.strictObject({
 
 export const detachedEvidenceBundleSchema = evidenceBundleSchema.extend({
   records: z.array(detachedEvidenceSchema),
+});
+
+const ownedEvidenceBundleSchema = evidenceBundleSchema.extend({
+  records: z.array(ownedEvidenceSchema),
 });
 
 export type EvidenceBundle = z.infer<typeof evidenceBundleSchema>;
@@ -327,13 +332,23 @@ export const safeParseImmutableEvidenceBundle = (
   input: unknown,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => readBundle(input, true);
 
-const parseBundle = (input: unknown, seal: boolean): EvidenceBundle => {
+/** Consume a freshly decoded JSON tree and seal its authenticated records. */
+export const safeParseOwnedImmutableEvidenceBundle = (
+  input: unknown,
+): Result<EvidenceBundle, EvidenceBundleFailure> =>
+  readBundle(input, true, ownedEvidenceBundleSchema);
+
+const parseBundle = (
+  input: unknown,
+  seal: boolean,
+  schema: { parse(input: unknown): EvidenceBundle } = evidenceBundleSchema,
+): EvidenceBundle => {
   if (typeof input === "object" && input !== null) {
     const owned = immutableBundles.get(input);
     if (owned !== undefined) return owned;
   }
   admitEvidenceBundleFormat(input);
-  return authenticateBundle(evidenceBundleSchema.parse(input), seal);
+  return authenticateBundle(schema.parse(input), seal);
 };
 
 export const singleEvidenceRecordIssue = (
@@ -375,11 +390,10 @@ export const readEvidenceBundle = (
 const readBundle = (
   input: unknown,
   seal: boolean,
+  schema: { parse(input: unknown): EvidenceBundle } = evidenceBundleSchema,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => {
   try {
-    return ok(
-      seal ? parseImmutableEvidenceBundle(input) : parseEvidenceBundle(input),
-    );
+    return ok(parseBundle(input, seal, schema));
   } catch (cause: unknown) {
     if (
       !isUnsupportedEvidenceFormat(cause) &&
