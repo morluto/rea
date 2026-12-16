@@ -1683,9 +1683,11 @@ Program is retained:
   (`REA_GHIDRA_CHECKPOINT_DIR`) save completed analysis automatically for supported
   stock native ELF, PE and Mach-O imports on Linux/macOS. Initial analysis must
   finish once; later invocations restore the saved Program without auto-analysis.
-  This mode excludes analysis overrides. For customized analysis, reuse a project
-  already analyzed with the desired settings rather than discarding those choices
-  to enable checkpoints.
+  Analyzer overrides (`REA_GHIDRA_DISABLED_ANALYZERS` and
+  `REA_GHIDRA_ANALYZER_OPTIONS`) can be combined with checkpoints and key each
+  checkpoint separately. Language, seed, NativeAOT and existing-project overrides
+  remain excluded; for those, reuse a project already analyzed with the desired
+  settings.
 - [An existing Ghidra project](#reuse-an-existing-ghidra-project)
   (`REA_GHIDRA_PROJECT_PATH`, with `REA_GHIDRA_PROGRAM_NAME` when needed) reuses a
   Program already analyzed and saved in Ghidra. REA opens a private copy without

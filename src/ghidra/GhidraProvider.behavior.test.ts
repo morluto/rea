@@ -6226,6 +6226,50 @@ describe("the checkpoint save wait launch control", () => {
         "configuration_invalid",
       );
   });
+
+  it("keys Ghidra checkpoints separately when combined with analyzer overrides", async () => {
+    const root = await createTestTempDirectory("rea-checkpoint-overrides-");
+    const target = executableTarget("elf", "x86_64");
+    const resolveFor = async (environment: Record<string, string>) => {
+      const ghidra = provider(
+        installationHost(),
+        () => ({
+          start: async () => ok(sessionInfo()),
+          callTool: async () => ok([]),
+          close: async () => ok(null),
+        }),
+        { REA_GHIDRA_CHECKPOINT_DIR: root, ...environment },
+      );
+      onTestFinished(async () => {
+        await ghidra.closeOwnedResources();
+      });
+      const resolved = await ghidra.resolveAnalysisProfile(target);
+      if (!resolved.ok || resolved.value.profile === null)
+        throw new Error("Expected Ghidra analysis profile");
+      return resolved.value.profile.parameters.owned_checkpoint as {
+        key: string;
+        base_profile_digest: string;
+        directory: string;
+      };
+    };
+    const stock = await resolveFor({});
+    const disabled = await resolveFor({
+      REA_GHIDRA_DISABLED_ANALYZERS: "Create Address Tables",
+    });
+    const optioned = await resolveFor({
+      REA_GHIDRA_ANALYZER_OPTIONS:
+        '{"Non-Returning Functions - Discovered":{"Repair Flow Damage":false}}',
+    });
+    const sameDisabled = await resolveFor({
+      REA_GHIDRA_DISABLED_ANALYZERS: "Create Address Tables",
+    });
+    expect(disabled.key).not.toBe(stock.key);
+    expect(optioned.key).not.toBe(stock.key);
+    expect(disabled.key).not.toBe(optioned.key);
+    expect(sameDisabled.key).toBe(disabled.key);
+    expect(sameDisabled.base_profile_digest).toBe(disabled.base_profile_digest);
+    expect(sameDisabled.directory).toBe(disabled.directory);
+  });
 });
 
 const startFailure = async (
