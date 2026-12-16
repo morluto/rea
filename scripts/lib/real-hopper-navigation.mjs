@@ -1,5 +1,17 @@
 import assert from "node:assert/strict";
 
+/** Match the rejected address and the provider's reported half-open bounds. */
+export function unmappedHopperAddressMessage(address) {
+  const rejected = "0x" + BigInt(address).toString(16);
+  return new RegExp(
+    "Address " +
+      rejected +
+      " is outside every segment\\. " +
+      "Overall segment bounds are \\[0x[0-9a-f]+, 0x[0-9a-f]+\\)\\.",
+    "u",
+  );
+}
+
 /** Verify native cursor readback and reject unrepresentable text before mutations. */
 export async function verifyHopperNavigationAndText(call, invalid, address) {
   const cursor = await call("current_address");
@@ -118,12 +130,9 @@ async function verifyNavigation(
   );
   assert.equal(await call("prev_address", { address: interior }), containing);
   for (const unmapped of ["0x0", "0xfffffffffffffffe"]) {
+    const refusal = unmappedHopperAddressMessage(unmapped);
     for (const operation of ["goto_address", "next_address", "prev_address"])
-      await invalid(
-        operation,
-        { address: unmapped },
-        /Address is outside every segment/u,
-      );
+      await invalid(operation, { address: unmapped }, refusal);
     assert.equal(await call("current_address"), containing);
     for (const operation of [
       "set_address_name",
@@ -142,12 +151,12 @@ async function verifyNavigation(
               ? { comment: "must_not_apply" }
               : { name: "must_not_apply" }),
         },
-        /Address is outside every segment/u,
+        refusal,
       );
     await invalid(
       "set_addresses_names",
       { names: { [address]: "must_not_apply", [unmapped]: "unmapped" } },
-      /Address is outside every segment/u,
+      refusal,
     );
     assert.equal(await call("address_name", { address }), originalName);
     assert.equal(await call("comment", { address }), originalComment);
