@@ -22,10 +22,8 @@ import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
-import {
-  gitRepository,
-  planChanges,
-} from "../../../scripts/ci/change-plan.mjs";
+import { planChanges } from "../../../scripts/ci/change-plan.mjs";
+import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import {
   executeWorkflowFixture as execFileAsync,
   workflowGit as git,
