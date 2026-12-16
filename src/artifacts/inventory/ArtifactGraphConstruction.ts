@@ -409,17 +409,17 @@ export interface ArtifactParentResolution {
 
 export const resolveOccurrenceParents = (
   occurrences: readonly ArtifactOccurrence[],
-  byPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   expandedContainerIds: ReadonlySet<string>,
 ): ArtifactParentResolution => {
+  const parentsByPath = groupByNonNullKey(occurrences, (occurrence) =>
+    hasDestinationPath(occurrence.entry_kind) &&
+    (occurrence.entry_kind === "directory" ||
+      expandedContainerIds.has(occurrence.occurrence_id))
+      ? occurrence.logical_path
+      : null,
+  );
   const root: ArtifactParentIndex = { children: new Map() };
-  for (const matches of byPath.values()) {
-    const parents = matches.filter(
-      (occurrence) =>
-        occurrence.entry_kind === "directory" ||
-        expandedContainerIds.has(occurrence.occurrence_id),
-    );
-    if (parents.length === 0) continue;
+  for (const [path, parents] of parentsByPath) {
     if (parents.length > 1)
       for (const parent of parents)
         if (parent.entry_kind === "directory") {
@@ -429,8 +429,6 @@ export const resolveOccurrenceParents = (
             "This directory occurrence cannot be materialized because multiple directory entries share its logical path.",
           );
         }
-    const path = matches[0]?.logical_path;
-    if (path === undefined) continue;
     let branch = root;
     for (const segment of path.split("/")) {
       let child = branch.children.get(segment);
@@ -459,11 +457,11 @@ export const resolveOccurrenceParents = (
       if (child === undefined) break;
       branch = child;
       prefix = prefix.length === 0 ? segment : `${prefix}/${segment}`;
-      const candidates = branch.occurrences ?? [];
-      if (candidates.length === 1) {
+      const candidates = branch.occurrences;
+      if (candidates?.length === 1) {
         parent = candidates[0];
         ambiguousParentPath = undefined;
-      } else if (candidates.length > 1) {
+      } else if (candidates !== undefined && candidates.length > 1) {
         parent = undefined;
         ambiguousParentPath = prefix;
       }
