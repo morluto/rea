@@ -11,20 +11,28 @@ import {
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
 import { composeBinarySession } from "../../../src/application/binary/BinarySessionComposition.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
+import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { ghidraProfileInstallationHost } from "../../../src/ghidra/GhidraInstallation.fixture.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import type { GhidraProviderClientFactory } from "../../../src/ghidra/GhidraProviderClient.js";
+import { defaultGhidraTransport } from "../../../src/ghidra/GhidraTransport.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 
 import { GhidraFixtureLauncher } from "../providers/ghidra/ghidraClient.fixture.js";
 import { waitFor } from "../../support/testWait.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 
 it.each([0, 1])(
   "releases cancelled MCP startup caller %s while its peer completes and stays warm",
   async (cancelledIndex) => {
+    const target = await createTestTempFile(
+      "rea-shared-startup-mcp-",
+      "target.elf",
+      elf(2, 1, 62, { type: 2 }),
+    );
     const ghidraStartup = phaseGate();
     const admitted = [phaseArrival(), phaseArrival()];
     const fixture = new GhidraFixtureLauncher();
@@ -40,6 +48,8 @@ it.each([0, 1])(
     const factory: GhidraProviderClientFactory = (options) => {
       const raw = new GhidraClient({
         ...options,
+        platform: process.platform,
+        transport: defaultGhidraTransport(process.platform),
         launcher: {
           async launch(launch, launchOptions) {
             producerSignal = launchOptions?.signal;
@@ -100,7 +110,7 @@ it.each([0, 1])(
       await mcp.connect(clientTransport);
       const opened = await mcp.callTool({
         name: "open_binary",
-        arguments: { path: process.execPath, provider_id: "ghidra" },
+        arguments: { path: target, provider_id: "ghidra" },
       });
       expect(opened.isError).not.toBe(true);
       for (const [index, controller] of controllers.entries()) {
