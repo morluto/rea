@@ -9,6 +9,7 @@ import {
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
 import {
+  compressXz,
   replaceXzBindingForTests,
   XZ_DICTIONARY_MAX_BYTES,
 } from "../compression/xzDecoder.js";
@@ -417,7 +418,7 @@ it.each([
   },
 );
 
-it("charges decoded tar bytes equally across gzip and Zstandard encodings", async () => {
+it("charges decoded tar bytes equally across compressed encodings", async () => {
   const payload = Buffer.from("package documentation", "utf8");
   const block = Buffer.alloc(512);
   payload.copy(block);
@@ -436,11 +437,16 @@ it("charges decoded tar bytes equally across gzip and Zstandard encodings", asyn
   metadata.writeUInt32LE(tar.length, 4);
   const paddedZstd = Buffer.concat([metadata, zstd]);
   expect(paddedZstd.length).toBeGreaterThan(tar.length);
+  const xz = compressXz(tar);
+  const paddedXz = Buffer.concat([xz, Buffer.alloc(tar.length)]);
+  expect(paddedXz.length).toBeGreaterThan(tar.length);
   const encodings = [
     { name: "data.tar.gz", bytes: compressed },
     { name: "data.tar.gz", bytes: stored },
     { name: "data.tar.zst", bytes: zstd },
     { name: "data.tar.zst", bytes: paddedZstd },
+    { name: "data.tar.xz", bytes: xz },
+    { name: "data.tar.xz", bytes: paddedXz },
   ];
   for (const [index, { name, bytes }] of encodings.entries()) {
     const packageBytes = Buffer.concat([

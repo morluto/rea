@@ -3,7 +3,11 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { constants, createZstdDecompress } from "node:zlib";
 
-import { decodeXz, type XzDecodeFailure } from "../compression/xzDecoder.js";
+import {
+  decodeXz,
+  XzInputChangedError,
+  type XzDecodeFailure,
+} from "../compression/xzDecoder.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { Budget } from "../domain/budget.js";
 import { ZSTANDARD_WINDOW_LOG_MAX } from "../domain/compression/zstandardExactFrame.js";
@@ -160,23 +164,42 @@ const expandZstdData = async (
 };
 
 const expandXzData = async (
-  name: string,
-  bytes: Uint8Array,
+  member: DebDataMemberRange,
+  handle: FileHandle,
   maxBytes: number,
   signal: AbortSignal | undefined,
 ): Promise<Uint8Array> => {
+  const read = createExactArtifactRead(
+    "deb",
+    handle,
+    member.start + member.size,
+    signal,
+  );
   let out;
   try {
-    out = await decodeXz(bytes, maxBytes, signal);
+    out = await decodeXz(
+      {
+        length: member.size,
+        read: (offset, length) => read(member.start + offset, length),
+      },
+      maxBytes,
+      signal,
+    );
   } catch (cause: unknown) {
     assertArtifactReadActive(signal);
+    if (cause instanceof XzInputChangedError)
+      throw new ArtifactReaderFailure(
+        "integrity",
+        `${member.name} changed after XZ preflight.`,
+        { cause, integrityCheck: "read-coverage" },
+      );
     if (cause instanceof AnalysisCancelledError)
       throw new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
         cause: cause.cause ?? cause,
       });
     throw cause;
   }
-  if (!out.ok) throw mapXzFailure(name, out.error, maxBytes);
+  if (!out.ok) throw mapXzFailure(member.name, out.error, maxBytes);
   return out.value;
 };
 
@@ -251,14 +274,10 @@ export const expandDebDataArchive = async (
     return expandGzipData(member, handle, maxBytes, signal);
   if (compression === "zstd")
     return { bytes: await expandZstdData(member, handle, maxBytes, signal) };
-  const { name, start, size } = member;
-  if (size > maxBytes) throw debExpandedBytesLimitFailure(maxBytes, size);
-  const read = createExactArtifactRead("deb", handle, start + size, signal);
-  const bytes = await read(start, size);
   if (compression === "xz")
-    return { bytes: await expandXzData(name, bytes, maxBytes, signal) };
+    return { bytes: await expandXzData(member, handle, maxBytes, signal) };
   throw unsupportedArtifact(
     "deb",
-    `Unsupported .deb data archive compression (${compression}) for ${name}.`,
+    `Unsupported .deb data archive compression (${compression}) for ${member.name}.`,
   );
 };
