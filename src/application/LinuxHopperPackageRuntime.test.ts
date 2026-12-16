@@ -102,6 +102,13 @@ const packageInvocation = (
   return ["/bin/sh", ["-c", linuxPackageTerminalShell, "sh", inner]];
 };
 
+const interactiveCaller = async (): Promise<boolean> => {
+  const probe = await callerTerminalAvailable();
+  if (probe.available && probe.terminalClose !== undefined)
+    throw probe.terminalClose.cause;
+  return probe.available;
+};
+
 const boundedLaunchOptions = async (): Promise<
   | { readonly timeoutMs: number }
   | {
@@ -110,7 +117,7 @@ const boundedLaunchOptions = async (): Promise<
       readonly relayTerminal: true;
     }
 > =>
-  process.getuid?.() === 0 || !(await callerTerminalAvailable())
+  process.getuid?.() === 0 || !(await interactiveCaller())
     ? { timeoutMs: 15 * 60_000 }
     : {
         timeoutMs: 15 * 60_000,
@@ -332,7 +339,8 @@ describe("Linux Hopper package runtime", () => {
       const result = await host.installPackage("rpm", archive);
       const args = command.mock.calls[0]?.[1] ?? [];
       const isRoot = process.getuid?.() === 0;
-      if (isRoot) expect(args).toContain(archive);
+      const interactive = !isRoot && (await interactiveCaller());
+      if (isRoot || !interactive) expect(args).toContain(archive);
       else {
         expect(args).not.toContain(archive);
         expect(args.join("\n")).toContain(
@@ -419,7 +427,7 @@ describe("Linux Hopper package runtime", () => {
             "apt-get",
             ["install", "-y", "libpython3.14"],
             process.getuid?.() === 0,
-            await callerTerminalAvailable(),
+            await interactiveCaller(),
           ),
         );
     } finally {
@@ -651,8 +659,8 @@ describe("Linux Hopper package cancellation and disclosure", () => {
     expect(linuxHopperInstallDisclosure("rpm", false).commands).toHaveLength(1);
   });
 
-  it("authorizes through pkexec when the caller has no terminal", async () => {
-    if (await callerTerminalAvailable()) return;
+  it("authorizes without a terminal wrapper when the caller has no terminal", async () => {
+    if (await interactiveCaller()) return;
     const directory = await createTestTempDirectory("rea-hopper-no-tty-");
     const host = systemLinuxHopperInstallHost(
       { XDG_CACHE_HOME: directory },
@@ -663,11 +671,11 @@ describe("Linux Hopper package cancellation and disclosure", () => {
       .mockResolvedValue(commandSuccess);
     try {
       await host.installPackage("rpm", "/tmp/verified-hopper.rpm");
+      const args = command.mock.calls[0]?.[1] ?? [];
       expect(command.mock.calls[0]?.[0]).toBe("/usr/bin/timeout");
-      expect(command.mock.calls[0]?.[1]).toContain("pkexec");
-      expect(command.mock.calls[0]?.[1]).not.toContain(
-        linuxPackageTerminalShell,
-      );
+      if (process.getuid?.() === 0) expect(args).not.toContain("pkexec");
+      else expect(args).toContain("pkexec");
+      expect(args).not.toContain(linuxPackageTerminalShell);
       expect(command.mock.calls[0]?.[2]).not.toHaveProperty("relayTerminal");
     } finally {
       command.mockRestore();

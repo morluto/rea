@@ -11,6 +11,7 @@ import {
   readFile,
   rm,
   writeFile,
+  type FileHandle,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
@@ -1026,8 +1027,14 @@ const installSystemPackage = async (
     cause: signal?.reason,
   });
   const isRoot = process.getuid?.() === 0;
-  const interactive = isRoot ? false : await callerTerminalAvailable();
-  let hold: PackageArchiveHold = {};
+  const probe = isRoot
+    ? ({ available: false } as const)
+    : await callerTerminalAvailable();
+  const interactive = probe.available;
+  let hold: PackageArchiveHold =
+    probe.available && probe.terminalClose !== undefined
+      ? { terminalCloses: [probe.terminalClose] }
+      : {};
   for (const command of linuxPackageManagerCommands(
     family,
     archive,
@@ -1249,16 +1256,25 @@ const terminalAuthorizedCommand = (
   };
 };
 
-/** True when this process can open the caller's controlling terminal. */
-export const callerTerminalAvailable = async (): Promise<boolean> => {
-  let terminal: OwnedFileHandle | undefined;
+/**
+ * Open the caller terminal once. A failed close stays with the handle so
+ * setup can retry it. Absence is only a failure to open.
+ */
+export const callerTerminalAvailable = async (): Promise<
+  | { readonly available: false }
+  | { readonly available: true; readonly terminalClose?: BoundedTerminalClose }
+> => {
+  let terminal: OwnedFileHandle<FileHandle> | undefined;
   try {
     terminal = new OwnedFileHandle(await open("/dev/tty", "r+"));
-    return true;
   } catch {
-    return false;
-  } finally {
-    await terminal?.close().catch(() => undefined);
+    return { available: false };
+  }
+  try {
+    await terminal.close();
+    return { available: true };
+  } catch (cause) {
+    return { available: true, terminalClose: { handle: terminal, cause } };
   }
 };
 

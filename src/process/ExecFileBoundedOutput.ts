@@ -7,6 +7,7 @@ import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { BoundedOutputExcerpt } from "./BoundedOutputExcerpt.js";
+import { execFileOutput } from "./ExecFileOutput.js";
 import { launcherFailureOf } from "./launchFailure.js";
 import {
   parseLinuxProcessStat,
@@ -835,33 +836,30 @@ const openCallerTerminal = async (
   }
 };
 
-const runStty = (
+const STTY_TIMEOUT_MS = 5_000;
+
+const runStty = async (
   fd: number,
   args: readonly string[],
-): Promise<{ readonly code: number | null; readonly stdout: string }> =>
-  new Promise((resolve) => {
-    let child;
-    try {
-      child = spawn("/bin/stty", [...args], {
-        stdio: [fd, "pipe", "ignore"],
-        windowsHide: true,
-      });
-    } catch {
-      resolve({ code: null, stdout: "" });
-      return;
-    }
-    const out: Buffer[] = [];
-    child.stdout?.on("data", (chunk: Buffer) => {
-      out.push(chunk);
+): Promise<{ readonly code: number | null; readonly stdout: string }> => {
+  try {
+    const output = await execFileOutput("/bin/stty", args, {
+      stdio: [fd, "pipe", "pipe"],
+      timeout: STTY_TIMEOUT_MS,
+      stopSignal: "SIGKILL",
+      windowsHide: true,
     });
-    child.on("error", () => resolve({ code: null, stdout: "" }));
-    child.on("close", (code) =>
-      resolve({
-        code,
-        stdout: Buffer.concat(out).toString("utf8").trim(),
-      }),
-    );
-  });
+    return { code: 0, stdout: output.stdout.trim() };
+  } catch (cause) {
+    const stdout = cause instanceof Error ? Reflect.get(cause, "stdout") : "";
+    const exit =
+      cause instanceof Error ? Reflect.get(cause, "code") : undefined;
+    return {
+      code: typeof exit === "number" ? exit : null,
+      stdout: typeof stdout === "string" ? stdout.trim() : "",
+    };
+  }
+};
 
 const prepareCallerTerminal = async (
   terminal: OwnedFileHandle<FileHandle> | undefined,
