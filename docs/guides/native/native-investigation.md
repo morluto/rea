@@ -858,8 +858,12 @@ handlers, permissions or network behavior, that ATS is disabled for apps
 linked against an SDK older than iOS 9.0 or macOS 10.11, and that localized
 `InfoPlist.strings` overrides are not merged. Any other file name or plist
 root reports why interpretation was not applied; its `value` is still
-returned unchanged. The same `interpretation` shape is returned by CLI
-`inspect-plist` and MCP `inspect_plist`.
+returned unchanged. Interpretation is also not applied when its estimated
+derived section, including generated defaults and the schema copies made while
+validating the result, would exceed the fixed 16 MiB representation allowance;
+the report names that reason and leaves `value` unchanged. The same
+`interpretation` shape is returned by CLI `inspect-plist` and MCP
+`inspect_plist`.
 
 Source input is limited to 64 MiB. Binary and direct XML decoding reserve an
 estimated 64 MiB decode budget before parsing; this is not a hard process-memory

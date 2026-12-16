@@ -704,6 +704,97 @@ const isPlatform = (value: string): value is Platform =>
 const isDevice = (value: string): value is Device =>
   (DEVICES as readonly string[]).includes(value);
 
+const MAX_INTERPRETATION_REPRESENTATION_BYTES = 16 * 1024 * 1024;
+const REPRESENTATION_SCHEMA_COPIES = 2;
+const REPRESENTATION_FIXED_BYTES = 64 * 1024;
+const REPRESENTATION_VARIANT_BYTES = 1024;
+const REPRESENTATION_FOLD_RECORD_BYTES = 1024;
+const REPRESENTATION_RECORD_BYTES = 2048;
+const REPRESENTATION_ARRAY_BYTES = 512;
+const REPRESENTATION_SCALAR_BYTES = 512;
+const REPRESENTATION_STRING_BYTES_PER_CHAR = 16;
+
+const exceedsInterpretationRepresentation = (record: JsonRecord): boolean => {
+  const limit =
+    MAX_INTERPRETATION_REPRESENTATION_BYTES / REPRESENTATION_SCHEMA_COPIES;
+  let spent = REPRESENTATION_FIXED_BYTES;
+  const exceeded = (): boolean => spent > limit;
+  const charge = (bytes: number): void => {
+    spent += bytes;
+  };
+  const measureValue = (value: JsonValue): void => {
+    if (exceeded()) return;
+    if (typeof value === "string") {
+      charge(
+        REPRESENTATION_SCALAR_BYTES +
+          value.length * REPRESENTATION_STRING_BYTES_PER_CHAR,
+      );
+      return;
+    }
+    if (Array.isArray(value)) {
+      charge(REPRESENTATION_ARRAY_BYTES);
+      for (const item of value) {
+        if (exceeded()) return;
+        measureValue(item);
+      }
+      return;
+    }
+    if (value !== null && typeof value === "object") {
+      charge(REPRESENTATION_RECORD_BYTES);
+      for (const key of Object.keys(value)) {
+        if (exceeded()) return;
+        charge(key.length * REPRESENTATION_STRING_BYTES_PER_CHAR);
+        const child = ownValue(value as JsonRecord, key);
+        if (child !== undefined) measureValue(child);
+      }
+      return;
+    }
+    charge(REPRESENTATION_SCALAR_BYTES);
+  };
+  for (const key of Object.keys(record)) {
+    if (exceeded()) break;
+    const value = ownValue(record, key);
+    if (value === undefined) continue;
+    const suffix = parseSuffixedKey(key);
+    const baseKey = suffix?.baseKey ?? key;
+    const validSuffix =
+      suffix === null ||
+      ((suffix.platform === null || isPlatform(suffix.platform)) &&
+        (suffix.device === null || isDevice(suffix.device)));
+    if (suffix !== null) {
+      charge(REPRESENTATION_FOLD_RECORD_BYTES);
+      measureValue(value);
+      if (exceeded()) break;
+    }
+    if (!validSuffix) continue;
+    const covered = (COVERED_KEY_FAMILIES as readonly string[]).includes(
+      baseKey,
+    );
+    const usage = USAGE_DESCRIPTION_KEY.test(baseKey);
+    if (!covered && !usage) continue;
+    charge(REPRESENTATION_VARIANT_BYTES);
+    measureValue(value);
+    if (
+      baseKey === "UTImportedTypeDeclarations" &&
+      Array.isArray(value) &&
+      !exceeded()
+    ) {
+      for (const item of value) {
+        if (exceeded()) break;
+        const entry = plistDictionary(item);
+        if (entry === undefined) continue;
+        const identifier = ownValue(entry, "UTTypeIdentifier");
+        if (typeof identifier !== "string") continue;
+        charge(
+          REPRESENTATION_VARIANT_BYTES +
+            identifier.length * REPRESENTATION_STRING_BYTES_PER_CHAR,
+        );
+      }
+    }
+  }
+  return exceeded();
+};
+
 const collectRootKeys = (
   record: JsonRecord,
   wrappedScalars?: PlistWrappedScalars,
@@ -963,17 +1054,21 @@ const readBooleanFact = (
   return makeFact(value, key, childPath(itemPath, key), appleKey, meaning);
 };
 
-const readJsonFieldFact = (
+const DECIMAL_STRING = /^-?\d+$/u;
+
+const readServiceTimeoutFact = (
   record: JsonRecord,
   key: string,
   itemPath: string,
   meaning: string,
   sink: IssueSink,
-  expected?: "number",
 ): Fact | undefined => {
   if (!hasKey(record, key)) return undefined;
   const value = ownValue(record, key);
-  if (expected === "number" && typeof value !== "number") {
+  const valid =
+    typeof value === "number" ||
+    (typeof value === "string" && DECIMAL_STRING.test(value));
+  if (!valid) {
     addMalformed(
       sink,
       key,
@@ -981,11 +1076,10 @@ const readJsonFieldFact = (
       key,
       meaning,
       value ?? null,
-      `Expected a number for ${key}`,
+      `Expected a number or decimal string for ${key}`,
     );
     return undefined;
   }
-  if (value === undefined) return undefined;
   return makeFact(value, key, childPath(itemPath, key), key, meaning);
 };
 
@@ -1339,13 +1433,12 @@ const interpretServiceItem = (
     context.sink,
     context.wrappedScalars,
   );
-  const timeout = readJsonFieldFact(
+  const timeout = readServiceTimeoutFact(
     dictionary,
     "NSTimeout",
     context.sourcePath,
     "Service timeout in milliseconds.",
     context.sink,
-    "number",
   );
   const userData = readStringFact(
     dictionary,
@@ -2302,6 +2395,13 @@ export const interpretInfoPlist = (
       applied: false,
       reason:
         "This section is interpreted only when Info.plist has a dictionary root; this value is not a dictionary.",
+      covered_key_families: [...COVERED_KEY_FAMILIES],
+      limitations: [...LIMITATIONS],
+    };
+  if (exceedsInterpretationRepresentation(dictionary))
+    return {
+      applied: false,
+      reason: `Interpretation was not applied because its derived output, including generated defaults and schema copies, would exceed the fixed ${String(MAX_INTERPRETATION_REPRESENTATION_BYTES / (1024 * 1024))} MiB representation allowance; the raw plist value is still returned unchanged.`,
       covered_key_families: [...COVERED_KEY_FAMILIES],
       limitations: [...LIMITATIONS],
     };
