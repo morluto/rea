@@ -5,6 +5,7 @@ import { err, ok } from "../result.js";
 import type { JsonObject, StateEntity } from "./environmentStateRules.js";
 import {
   bodyProblem,
+  optionalFields,
   storedKinds,
   createdFields,
   renewUuids,
@@ -805,4 +806,32 @@ it("validates a wide generated body in caller order and reports the first unknow
       entity: {},
     }),
   ).toContain("Member extra ");
+});
+
+it("checks references by input member and applies defaults only to echoes", () => {
+  expect(
+    optionalFields({
+      effect: "create",
+      body: {
+        ...CONTRACT,
+        accepted: ["title", "owner_id", "note", "tags"],
+        defaults: [
+          { member: "owner_id", value: null },
+          { member: "note", value: "" },
+        ],
+      },
+      rules: [
+        {
+          rule: "reference",
+          field: "owner",
+          member: "owner_id",
+          type: "user",
+          fields: [],
+        },
+        { rule: "echo", field: "note" },
+        { rule: "echo", field: "title" },
+        { rule: "echo", field: "tags" },
+      ],
+    }),
+  ).toEqual(["owner", "tags"]);
 });

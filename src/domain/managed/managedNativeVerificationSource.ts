@@ -36,7 +36,8 @@ export interface ManagedNativeVerificationSource {
   readonly nativeObservations: readonly ManagedNativeObservationFacts[];
 }
 
-export type ManagedNativePlatform = "pe" | "elf" | "mach-o" | null;
+export const MANAGED_NATIVE_PLATFORMS = ["pe", "elf", "mach-o", null] as const;
+export type ManagedNativePlatform = (typeof MANAGED_NATIVE_PLATFORMS)[number];
 
 export interface ManagedNativeObservationFacts {
   readonly evidence: Evidence;

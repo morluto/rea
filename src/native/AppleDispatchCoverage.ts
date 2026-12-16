@@ -24,7 +24,8 @@ const describeFixups = (fixups: PointerFixups): string => {
     : descriptions.join("; ");
 };
 
-export const pushDispatchCoverage = (input: {
+/** The facts of one Apple dispatch metadata decode that its coverage reports. */
+export interface DispatchCoverageInput {
   readonly result: ObjcSwiftMetadata;
   readonly failures: readonly string[];
   readonly categoryIssues: readonly DecodeIssue[];
@@ -37,7 +38,9 @@ export const pushDispatchCoverage = (input: {
   readonly declarations: FacetDecodeFacts;
   readonly vtables: FacetDecodeFacts;
   readonly swift: FacetDecodeFacts;
-}): void => {
+}
+
+export const pushDispatchCoverage = (input: DispatchCoverageInput): void => {
   const {
     result,
     failures,
