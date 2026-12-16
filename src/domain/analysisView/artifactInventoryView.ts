@@ -5,6 +5,7 @@ import {
 } from "./analysisViewErrors.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   artifactGraphManifestSchema,
@@ -667,13 +668,10 @@ const indicesForOrderedValues = <Key extends string>(
     return indices;
   }
   for (const value of targets) {
-    let start = 0;
-    let end = rows.length;
-    while (start < end) {
-      const mid = start + Math.floor((end - start) / 2);
-      if (compareUnicodeCodePoints(rows[mid]![key], value) < 0) start = mid + 1;
-      else end = mid;
-    }
+    const start = partitionPoint(
+      rows.length,
+      (index) => compareUnicodeCodePoints(rows[index]![key], value) < 0,
+    );
     for (let index = start; rows[index]?.[key] === value; index++)
       indices.push(index);
   }
