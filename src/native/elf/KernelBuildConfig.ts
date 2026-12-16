@@ -1,4 +1,4 @@
-import { isPrintableAsciiByte as isPrintable } from "../../domain/printableAscii.js";
+import { isPrintableAsciiByte } from "../../domain/printableAscii.js";
 import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import { createHash } from "node:crypto";
 import { setImmediate as nextTurn } from "node:timers/promises";
@@ -696,7 +696,7 @@ const findBanner = async (
       let stopped = false;
       for (let i = 0; i < chunk.length; i += 1) {
         const byte = chunk[i] ?? 0;
-        if (!isPrintable(byte)) {
+        if (!isPrintableAsciiByte(byte)) {
           end += i;
           terminatorByte = byte;
           stopped = true;

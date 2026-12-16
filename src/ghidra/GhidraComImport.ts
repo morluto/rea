@@ -1,4 +1,4 @@
-import { isPrintableAsciiByte as isPrintable } from "../domain/printableAscii.js";
+import { isPrintableAsciiByte } from "../domain/printableAscii.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { hasDosMzMagic } from "../domain/dosMz.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
@@ -104,12 +104,12 @@ const countDollarStrings = (data: Uint8Array): number => {
   const limit = data.length - minLength;
   let index = 0;
   while (index < limit && count < 3) {
-    if (!isPrintable(data[index]!)) {
+    if (!isPrintableAsciiByte(data[index]!)) {
       index += 1;
       continue;
     }
     let end = index + 1;
-    while (end < data.length && isPrintable(data[end]!)) end += 1;
+    while (end < data.length && isPrintableAsciiByte(data[end]!)) end += 1;
     let start = index;
     while (start < limit && start < end && count < 3) {
       let dollar = start + minLength;

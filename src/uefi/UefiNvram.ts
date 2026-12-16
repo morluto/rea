@@ -1,4 +1,4 @@
-import { isPrintableAsciiByte as isPrintableAscii } from "../domain/printableAscii.js";
+import { isPrintableAsciiByte } from "../domain/printableAscii.js";
 import { Budget } from "../domain/budget.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { formatGuidLittleEndian, GUID_LENGTH } from "./UefiGuid.js";
@@ -99,7 +99,7 @@ const readNvarName = (
     }
     if (
       ascii
-        ? !isPrintableAscii(unit)
+        ? !isPrintableAsciiByte(unit)
         : unit < 0x20 || (unit >= 0xd800 && unit <= 0xdfff)
     )
       return null;
