@@ -155,21 +155,16 @@ export const planLaunch = (
     application.application_working_directory === undefined
       ? undefined
       : unwrapDesktopCommand(application.argv).chdir;
-  const argv =
-    chdir !== undefined
-      ? [
-          ...application.argv.slice(0, chdir.start),
-          ...(chdir.includesClearEnvironment ? ["-i"] : []),
-          "-C",
-          workingDirectory,
-          ...application.argv.slice(chdir.end),
-        ]
-      : application.argv;
-  const launch = openSeedDocument(electronLaunchArguments(argv, electron), {
+  const launch = openSeedDocument(application.argv, {
     home: host.home,
     workingDirectory: capturedDirectory,
     launchDirectory: workingDirectory,
     exec: application.desktop_entry?.exec ?? null,
+    execContext: {
+      name: application.desktop_entry?.name ?? null,
+      icon: application.desktop_entry?.icon ?? null,
+      location: application.desktop_entry?.path ?? null,
+    },
     documents: [...seeds.keys()].filter(isDocument).sort(),
     isDocument,
     isCaptured: capturedLaunchPaths(capture, files, homeOf),
@@ -177,12 +172,30 @@ export const planLaunch = (
     mapOutside: homeOf,
     mapTraversal,
   });
+  const argv =
+    chdir !== undefined
+      ? [
+          ...launch.argv.slice(0, chdir.start),
+          ...(chdir.includesClearEnvironment ? ["-i"] : []),
+          "-C",
+          workingDirectory,
+          ...launch.argv.slice(chdir.end),
+        ]
+      : launch.argv;
+  const finalArgv = electronLaunchArguments(argv, electron);
+  const embeddedSeed = launch.embeddedSeed;
   return {
     command: launchCommand(
-      launch.argv,
+      finalArgv,
       host.home,
       seedDirectory(application.working_directory),
       chdir === undefined ? undefined : workingDirectory,
+      embeddedSeed === undefined
+        ? undefined
+        : {
+            ...embeddedSeed,
+            index: embeddedSeed.index + finalArgv.length - launch.argv.length,
+          },
     ),
     opens: launch.opens,
   };

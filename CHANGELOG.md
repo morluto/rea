@@ -756,6 +756,8 @@
 
 - Update the optional Frida binding to 17.31.1 with a newer Go runtime. [#19002](https://github.com/morluto/rea/pull/19002). Thanks @Zhong-fan.
 
+- Preserve caller arguments when reading desktop entry Exec fields, place the seed document inside the recorded file argument, and refuse unknown field codes. [#19858](https://github.com/morluto/rea/pull/19858). Thanks @SwintexD.
+
 - Cancel desktop build checks promptly while the agentenv helper is still starting. [#19782](https://github.com/morluto/rea/pull/19782). Thanks @ShuaixinHuang01.
 
 - Wait for active desktop build work before shutdown and finish cleaning up other helpers when one stop fails. [#19819](https://github.com/morluto/rea/pull/19819). Thanks @ShuaixinHuang01.

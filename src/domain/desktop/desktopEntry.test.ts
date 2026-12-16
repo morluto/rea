@@ -228,21 +228,71 @@ describe("expandDesktopExec", () => {
         context,
         ["/home/ada/notes.txt"],
       ),
-    ).toEqual([
-      "editor",
-      "--icon",
-      "editor",
-      "--class=Editor",
-      "--from=/e.desktop",
-      "100%",
-      "/home/ada/notes.txt",
-    ]);
+    ).toEqual({
+      ok: true,
+      value: {
+        argv: [
+          "editor",
+          "--icon",
+          "editor",
+          "--class=Editor",
+          "--from=/e.desktop",
+          "100%",
+          "/home/ada/notes.txt",
+        ],
+        fileArgument: { kind: "standalone" },
+      },
+    });
   });
 
   it("leaves out %i when the entry has no icon", () => {
     expect(
       expandDesktopExec(["editor", "%i"], { ...context, icon: null }, []),
-    ).toEqual(["editor"]);
+    ).toMatchObject({ ok: true, value: { argv: ["editor"] } });
+  });
+
+  it.each(["%f", "%u"])(
+    "keeps caller arguments separate from an embedded %s",
+    (field) => {
+      expect(
+        expandDesktopExec(
+          ["editor", `--file=${field}`, "--title=Notes"],
+          context,
+          ["--read-only"],
+        ),
+      ).toEqual({
+        ok: true,
+        value: {
+          argv: ["editor", "--file=", "--title=Notes", "--read-only"],
+          fileArgument: {
+            kind: "embedded",
+            index: 1,
+            prefix: "--file=",
+            suffix: "",
+          },
+        },
+      });
+    },
+  );
+
+  it("removes deprecated codes and keeps literal percent sequences", () => {
+    expect(
+      expandDesktopExec(
+        ["editor", "%d", "%D", "%n", "%N", "%v", "%m", "%%u", "title=%dnotes"],
+        context,
+        [],
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: { argv: ["editor", "%u", "title=notes"] },
+    });
+  });
+
+  it("refuses an unlisted code", () => {
+    expect(expandDesktopExec(["editor", "--name=%q"], context, [])).toEqual({
+      ok: false,
+      error: { code: "%q" },
+    });
   });
 });
 
