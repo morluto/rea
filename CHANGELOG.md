@@ -124,6 +124,8 @@
 
 - Reject malformed PE signer attributes, including missing required signed attributes and a content type that disagrees with the enclosing data. [#9006](https://github.com/morluto/rea/pull/9006). Thanks @Plastic-time.
 
+- Report partial managed Protobuf descriptor coverage when the same file name has different decoded bytes, preserving the first definition and identical repeats. Thanks @Plastic-time.
+
 - Allocate fragmented control-line storage based on bytes received. [#19437](https://github.com/morluto/rea/pull/19437). Thanks @ShuaixinHuang01.
 
 - Keep Supabase endpoint findings and payload field names when analyzing large generated bulk inserts. [#19789](https://github.com/morluto/rea/pull/19789). Thanks @ShuaixinHuang01.
