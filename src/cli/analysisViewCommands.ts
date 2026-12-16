@@ -10,8 +10,8 @@ import {
 } from "../contracts/sessionToolSchemas.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
-import { logProjected } from "../cliLogging.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { logCliResult } from "../cliLogging.js";
+import { err } from "../domain/result.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { Logger } from "pino";
 import { registerCliCommand } from "./commandRegistry.js";
@@ -66,38 +66,31 @@ export const registerAnalysisViewCommands = (
     }),
     run: ({ args }) =>
       withCommandCancellation((signal) =>
-        logProjected(logger, CLI_COMMANDS.inspectEvidenceBundle, async () => {
-          const input = await parseCliJsonInput(
-            args.inputJson,
-            CLI_COMMANDS.inspectEvidenceBundle,
-            signal,
-          );
-          if (!input.ok) return input.error;
-          const parsed = inspectEvidenceBundleCliInputSchema.safeParse(
-            input.value,
-          );
-          if (!parsed.success)
-            return {
-              error: "Evidence bundle inspection failed",
-              ...projectAnalysisError(
+        logCliResult(
+          logger,
+          CLI_COMMANDS.inspectEvidenceBundle,
+          "Evidence bundle inspection failed",
+          async () => {
+            const input = await parseCliJsonInput(
+              args.inputJson,
+              CLI_COMMANDS.inspectEvidenceBundle,
+              signal,
+            );
+            if (!input.ok) return input;
+            const parsed = inspectEvidenceBundleCliInputSchema.safeParse(
+              input.value,
+            );
+            if (!parsed.success)
+              return err(
                 analysisInputErrorFromIssues(
                   CLI_COMMANDS.inspectEvidenceBundle,
                   parsed.error.issues,
                   input.value,
                 ),
-              ),
-            };
-          const result = await inspectEvidenceBundleCommand(
-            parsed.data,
-            signal,
-          );
-          return result.ok
-            ? result.value
-            : {
-                error: "Evidence bundle inspection failed",
-                ...projectAnalysisError(result.error),
-              };
-        }),
+              );
+            return inspectEvidenceBundleCommand(parsed.data, signal);
+          },
+        ),
       ),
   });
   registerContractDocumentCommand(
