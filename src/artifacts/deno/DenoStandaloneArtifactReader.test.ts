@@ -5,7 +5,10 @@ import { open } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
-import { collectArtifactTraversal as collect } from "../../../tests/fixtures/artifactEntries.js";
+import {
+  collectArtifactTraversal as collect,
+  collectEntriesWithCoverage,
+} from "../../../tests/fixtures/artifactEntries.js";
 import { writeMinimalElfHeader } from "../../../tests/fixtures/nativeHeaders.js";
 
 import {
@@ -472,6 +475,112 @@ it("reports unknown coverage when the virtual filesystem cannot be listed", asyn
       expect.stringContaining("virtual filesystem could not be listed"),
     ]),
   );
+  expect(snapshot.limitations).not.toContainEqual(
+    expect.stringContaining("outside every Deno virtual filesystem member"),
+  );
+});
+
+/** Absolute start of the virtual filesystem file-data region. */
+const vfsDataStart = (metadata: {
+  readonly section_offset: number;
+  readonly section_length: number;
+  readonly vfs_file_data_byte_length: number;
+}): number =>
+  // The region sits before the closing marker, its u64 length before it.
+  metadata.section_offset +
+  metadata.section_length -
+  metadata.vfs_file_data_byte_length -
+  8;
+
+it("keeps complete coverage when listed members tile the virtual filesystem region", async () => {
+  const contents = Buffer.from("console.log('deno')\n");
+  const path = await writeCarrier(
+    "tiled-vfs",
+    denoElf(buildDenoSection({ vfsFileData: contents })),
+  );
+  const reader = new DenoStandaloneArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+    const metadata = reader.formatMetadata();
+    const member = entries.find((entry) => entry.path === "main.ts");
+    expect(member).toMatchObject({
+      byteOffset: metadata && vfsDataStart(metadata),
+      declaredSize: contents.length,
+    });
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports virtual filesystem bytes outside every member as unaccounted", async () => {
+  const filler = Buffer.alloc(4096, 0x41);
+  const path = await writeCarrier(
+    "vfs-gap",
+    denoElf(
+      buildDenoSection({
+        vfsFileData: filler,
+        vfs: [{ File: { n: "main.ts", o: [0, 100], u: true } }],
+      }),
+    ),
+  );
+  const reader = new DenoStandaloneArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    const dataStart = vfsDataStart(reader.formatMetadata()!);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(filler.length - 100)} byte(s) in 1 range(s), the first at offset ${String(dataStart + 100)}, lie outside every Deno virtual filesystem member and were not exposed as entries.`,
+        ],
+      },
+    ]);
+    const member = entries.find((entry) => entry.path === "main.ts");
+    expect(member).toMatchObject({ byteOffset: dataStart, declaredSize: 100 });
+    expect(
+      (await buffer(await reader.open(member!))).equals(
+        filler.subarray(0, 100),
+      ),
+    ).toBe(true);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("reports the declared npm snapshot as bytes outside the inventory", async () => {
+  const contents = Buffer.from("console.log('deno')\n");
+  const npmSnapshot = Buffer.alloc(512, 0x41);
+  const path = await writeCarrier(
+    "npm-snapshot",
+    denoElf(buildDenoSection({ npmSnapshot, vfsFileData: contents })),
+  );
+  const reader = new DenoStandaloneArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    const metadata = reader.formatMetadata();
+    expect(metadata?.npm_snapshot_byte_length).toBe(npmSnapshot.length);
+    // The snapshot follows the opening marker, the u64 metadata JSON length,
+    // the metadata JSON itself and the u64 snapshot length.
+    const snapshotStart =
+      metadata!.section_offset +
+      24 +
+      Buffer.byteLength(JSON.stringify(defaultDenoMetadata()));
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(npmSnapshot.length)} byte(s) of declared npm snapshot, starting at offset ${String(snapshotStart)}, were not decoded and were not exposed as entries.`,
+        ],
+      },
+    ]);
+    const member = entries.find((entry) => entry.path === "main.ts");
+    expect((await buffer(await reader.open(member!))).equals(contents)).toBe(
+      true,
+    );
+  } finally {
+    await reader.close();
+  }
 });
 
 it("indexes a remote specifier whose component exceeds the filesystem name limit", async () => {

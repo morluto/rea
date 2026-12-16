@@ -188,7 +188,7 @@ export const processInspectionCancellationError = (
     return undefined;
   const failure = processInspectionFailure(cause);
   if (failure instanceof DarwinProcessOwnershipInspectionError)
-    return failure.cancellation === undefined
+    return failure.origin !== "cancelled" || failure.cancellation === undefined
       ? undefined
       : new ProcessInspectionAnalysisCancelledError(
           operation,

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 
 const OPERATION = "capture_electron_scenario" as const;
@@ -17,7 +18,7 @@ export const runWithExecutionLimits = async <Value>(
   }
   if (signal === undefined && deadline === undefined) return operation;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let abortListener: (() => void) | undefined;
+  let subscription: Disposable | undefined;
   const interruptions: Promise<never>[] = [];
   if (deadline !== undefined)
     interruptions.push(
@@ -31,13 +32,13 @@ export const runWithExecutionLimits = async <Value>(
   if (signal !== undefined)
     interruptions.push(
       new Promise<never>((_, reject) => {
-        abortListener = () =>
+        subscription = addAbortListener(signal, () =>
           reject(
             new BrowserObservationError(OPERATION, "cancelled", {
               cause: signal.reason,
             }),
-          );
-        signal.addEventListener("abort", abortListener, { once: true });
+          ),
+        );
       }),
     );
   try {
@@ -51,7 +52,6 @@ export const runWithExecutionLimits = async <Value>(
     return value;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
-    if (abortListener !== undefined)
-      signal?.removeEventListener("abort", abortListener);
+    subscription?.[Symbol.dispose]();
   }
 };

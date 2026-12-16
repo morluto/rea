@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -283,15 +284,14 @@ export class ComputerHelper {
   /** The handshake, or undefined when the helper ended without one; cancellation rejects with its reason. */
   async handshake(signal: AbortSignal): Promise<Handshake | undefined> {
     signal.throwIfAborted();
-    let onAbort!: () => void;
+    let subscription: Disposable | undefined;
     const aborted = new Promise<never>((_, reject) => {
-      onAbort = () => reject(signal.reason);
-      signal.addEventListener("abort", onAbort, { once: true });
+      subscription = addAbortListener(signal, () => reject(signal.reason));
     });
     try {
       return await Promise.race([this.#handshake, aborted]);
     } finally {
-      signal.removeEventListener("abort", onAbort);
+      subscription?.[Symbol.dispose]();
     }
   }
 

@@ -15,7 +15,7 @@ import {
   artifactParseFailure,
   malformedArtifact,
   malformedArtifactFor,
-  truncatedArtifact,
+  truncatedArtifactFor,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -82,9 +82,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
     const payloadEnd = header.headerSize + header.imageSize;
     const protectedEnd = payloadEnd + header.protectedTlvSize;
     if (initial.size < protectedEnd)
-      throw truncatedArtifact(
-        "mcuboot",
-        `MCUboot image is truncated: header (${String(header.headerSize)} B), payload (${String(header.imageSize)} B) and protected TLVs (${String(header.protectedTlvSize)} B) require ${String(protectedEnd)} bytes, found ${String(initial.size)}`,
+      throw truncatedArtifactFor("mcuboot", "MCUboot image")(
+        `header (${String(header.headerSize)} B), payload (${String(header.imageSize)} B) and protected TLVs (${String(header.protectedTlvSize)} B) require ${String(protectedEnd)} bytes, found ${String(initial.size)}`,
         {
           availableBytes: initial.size,
           requiredBytes: protectedEnd,
@@ -124,9 +123,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
         );
         if (!info.ok) throw artifactParseFailure(info.error, signal);
         if (initial.size < protectedEnd + info.value.totalBytes)
-          throw truncatedArtifact(
-            "mcuboot",
-            `MCUboot image is truncated: unprotected TLV area at offset ${String(protectedEnd)} declares ${String(info.value.totalBytes)} bytes, but file ends at ${String(initial.size)}`,
+          throw truncatedArtifactFor("mcuboot", "MCUboot image")(
+            `unprotected TLV area at offset ${String(protectedEnd)} declares ${String(info.value.totalBytes)} bytes, but file ends at ${String(initial.size)}`,
             {
               availableBytes: initial.size,
               requiredBytes: protectedEnd + info.value.totalBytes,

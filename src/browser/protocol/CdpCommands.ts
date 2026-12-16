@@ -204,6 +204,7 @@ const CDP_COMMAND_REPLIES = {
   "Page.removeScriptToEvaluateOnNewDocument": acknowledgement,
   "Page.setLifecycleEventsEnabled": acknowledgement,
   "Page.stopLoading": acknowledgement,
+  "Performance.disable": acknowledgement,
   "Performance.enable": acknowledgement,
   "Performance.getMetrics": z.object({
     metrics: z.array(z.object({ name: z.string(), value: z.number() })),
@@ -264,6 +265,17 @@ type DomainOf<C, Verb extends string> = C extends `${infer Domain}.${Verb}`
  * name fails to compile.
  */
 export type CdpDomainWith<Verb extends string> = DomainOf<CdpCommand, Verb>;
+
+export type CdpDomainDisableCommand = Extract<CdpCommand, `${string}.disable`>;
+
+/** Match an enable command to its registered domain cleanup command. */
+export const cdpDomainDisableFor = (
+  method: CdpCommand,
+): CdpDomainDisableCommand | undefined => {
+  if (!method.endsWith(".enable")) return undefined;
+  const disable = `${method.slice(0, -".enable".length)}.disable` as const;
+  return isCdpCommand(disable) ? disable : undefined;
+};
 
 export type CdpCommandParams<M extends CdpCommand> = NonNullable<
   Parameters<typeof protocolSend<M>>[1]

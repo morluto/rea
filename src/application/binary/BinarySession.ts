@@ -1,3 +1,7 @@
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 import { finalizedResult, runOwned } from "../../providers/runOwned.js";
 import {
   bindSessionEvidenceExecution,
@@ -1449,13 +1453,9 @@ export class BinarySession
         ),
       );
     const generation = this.#transitionGeneration;
-    const call = this.#execute(
-      name,
-      arguments_,
-      options,
-      this.#transition,
+    const call = this.#execute(name, arguments_, options, this.#transition, {
       recoveryParameters,
-    );
+    });
     this.#calls.set(call, generation);
     return call.finally(() => this.#calls.delete(call));
   }
@@ -1520,8 +1520,11 @@ export class BinarySession
       return ok(
         await operation({
           resourceScope: this.resourceScope,
+          isOperationAvailable: (name) => this.#currentlyAvailable(name),
           execute: (name, arguments_, options) =>
-            this.#execute(name, arguments_, options, Promise.resolve()),
+            this.#execute(name, arguments_, options, Promise.resolve(), {
+              callerOperation: operationName,
+            }),
           lookupCachedExecution: (name, arguments_, options) =>
             this.lookupCachedExecution(name, arguments_, options),
           retainResolvedExecution: (name, arguments_, execution, options) =>
@@ -1539,7 +1542,15 @@ export class BinarySession
     arguments_: Readonly<Record<string, JsonValue>>,
     options: ExecutionOptions | undefined,
     transition: Promise<void>,
-    recoveryParameters?: Readonly<Record<string, JsonValue>>,
+    {
+      callerOperation,
+      recoveryParameters,
+    }: {
+      readonly callerOperation?: string;
+      readonly recoveryParameters?:
+        | Readonly<Record<string, JsonValue>>
+        | undefined;
+    } = {},
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const transitioned = await this.#waitForTransition(
       name,
@@ -1567,6 +1578,7 @@ export class BinarySession
     const prepared = prepareSessionExecution({
       active: sessionBinding,
       operation: name,
+      callerOperation,
       parameters: arguments_,
       snapshotContext: options?.snapshotContext,
       nativeSourceAdmitted: sessionBinding?.nativeSourceAdmitted === true,
@@ -2092,23 +2104,10 @@ export class BinarySession
     signal: AbortSignal | undefined,
     transition: Promise<void>,
   ): Promise<Result<undefined, AnalysisCancelledError>> {
-    if (signal?.aborted === true) return err(cancelledBy(operation, signal));
-    if (signal === undefined) {
-      await transition;
-      return ok(undefined);
-    }
-    return new Promise((resolve) => {
-      const onAbort = (): void => {
-        resolve(err(cancelledBy(operation, signal)));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      const finish = (): void => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(
-          signal.aborted ? err(cancelledBy(operation, signal)) : ok(undefined),
-        );
-      };
-      transition.then(finish, finish);
-    });
+    const waited = await waitForAbortable(transition, signal);
+    if (waited instanceof AbortedWait)
+      return err(cancelledBy(operation, waited));
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
+    return ok(undefined);
   }
 }

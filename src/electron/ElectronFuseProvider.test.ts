@@ -8,7 +8,7 @@ import {
   rename,
   stat,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -1006,3 +1006,21 @@ it("retains the identity of a directory removed by a terminal parent segment", a
     readElectronFuseImage(located.file.path, { selection: located.file }),
   ).rejects.toBeInstanceOf(RegularFileChangedError);
 });
+
+// Only Windows distinguishes the two spellings; elsewhere "/" is the separator.
+it.runIf(sep !== "/")(
+  "accepts a forward-slash spelling of the same framework target",
+  async () => {
+    const root = await createTestTempDirectory("rea-electron-fuses-fwdslash-");
+    const framework = join(root, "Electron Framework.framework");
+    await mkdir(join(framework, "Versions", "A"), { recursive: true });
+    const binary = join(framework, "Versions", "A", "Electron Framework");
+    await writeFile(binary, thinFuseImage([0x31]).bytes);
+    // Windows accepts either separator for the same file; the fused target
+    // selected with forward slashes must not read as a symlink escape.
+    const forwardPath = binary.split(sep).join("/");
+    expect(forwardPath).not.toBe(binary);
+    const report = await inspect(forwardPath);
+    expect(report.slices[0]?.sentinels[0]?.fuses[0]?.state).toBe("enabled");
+  },
+);

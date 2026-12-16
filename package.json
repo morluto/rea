@@ -419,7 +419,7 @@
     "graphql": "17.1.0",
     "har-schema": "2.0.0",
     "ignore": "7.0.17",
-    "isomorphic-git": "1.45.0",
+    "isomorphic-git": "1.45.3",
     "jsonc-parser": "3.3.1",
     "lossless-json": "4.3.4",
     "lzma-purejs": "0.9.3",
@@ -433,7 +433,7 @@
     "smol-toml": "1.9.1",
     "stream-chain": "4.4.2",
     "stream-json": "3.9.0",
-    "tokenx": "2.2.2",
+    "tokenx": "2.3.0",
     "write-file-atomic": "8.0.0",
     "ws": "8.23.2",
     "yaml": "2.9.1",
@@ -444,6 +444,9 @@
       "glob": "14.0.6"
     },
     "@stryker-mutator/core": {
+      "minimatch": "11.0.10"
+    },
+    "frida": {
       "minimatch": "11.0.10"
     },
     "release-please": {
@@ -470,16 +473,16 @@
     "husky": "9.1.7",
     "jscpd": "5.4.3",
     "knip": "6.50.0",
-    "lint-staged": "17.6.3",
+    "lint-staged": "17.7.0",
     "markdown-it": "15.0.3",
-    "oxfmt": "0.81.0",
-    "oxlint": "1.96.0",
+    "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
     "release-please": "17.11.2",
     "rolldown": "1.4.0",
-    "tsrs": "7.1.0-beta.tsrs8",
+    "tsrs": "7.1.0-rc.1",
     "tsx": "4.23.15",
-    "turbo": "2.11.13",
+    "turbo": "2.11.14",
     "typescript": "7.0.2",
     "typescript-termux": "npm:typescript@5.9.3",
     "typescript6": "npm:typescript@6.0.3",

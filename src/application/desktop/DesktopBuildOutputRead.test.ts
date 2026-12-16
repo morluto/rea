@@ -5,7 +5,10 @@ import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { redactSecrets } from "../../domain/desktop/buildSecrets.js";
 import { createEvidence } from "../../domain/evidence.js";
-import { guestFileAnswerCeiling } from "../../desktop/AgentEnvComputer.js";
+import {
+  guestFileAnswerCeiling,
+  guestFileAnswerWorkingBytes,
+} from "../../desktop/AgentEnvComputer.js";
 import { readOutput } from "./DesktopBuildCommands.js";
 import { endedCapture } from "./DesktopBuildCaptureFailure.js";
 import {
@@ -129,6 +132,14 @@ describe("endedCapture", () => {
     const projected = projectAnalysisError(failure);
     expect(projected.retry_class).toBe("change_first");
     expect(projected.remediation.action).toContain("--max-old-space-size");
+    expect(projected.details).toMatchObject({
+      refusal: {
+        kind: "host_capacity",
+        operation: "data/get",
+        effective_value: guestFileAnswerWorkingBytes(guestFileAnswerCeiling()),
+        unit: "bytes",
+      },
+    });
     expect(failure.reportedLimits).toMatchObject({
       guest_file_bytes: Number.MAX_SAFE_INTEGER,
       file_count: 1,

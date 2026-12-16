@@ -43,6 +43,28 @@ const compilerTimeout = (timeoutMs?: number): DarwinCompilerOutcome => ({
 });
 
 describe("translateNativeCommandFailure", () => {
+  it("retains the timed-out native tool and the selected deadline", () => {
+    const error = translateNativeCommandFailure(
+      "inspect_macho",
+      new NativeCommandFailure("dyld_info", "timeout"),
+      new ArtifactResourceScope(),
+      1_500,
+    );
+
+    expect(projectAnalysisError(error)).toMatchObject({
+      code: "provider_timeout",
+      details: {
+        operation: "inspect_macho",
+        timeout_ms: 1_500,
+        diagnostics: { tool: "dyld_info" },
+        limit: {
+          parameter: "native_command_timeout_ms",
+          effective_value: 1_500,
+        },
+      },
+    });
+  });
+
   it("projects an ownership-helper compiler deadline as a retryable provider timeout", () => {
     const error = translateNativeCommandFailure(
       "inspect_macho",

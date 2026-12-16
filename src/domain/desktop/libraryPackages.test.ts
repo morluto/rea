@@ -761,3 +761,19 @@ describe("absolute dependency lookup reuse", () => {
     expect(result.unreadable[0]?.path).toBe("/native/shared.so");
   });
 });
+
+it("resolves the first matching library even with a large expanded RPATH", async () => {
+  const directories = Array.from(
+    { length: 150_000 },
+    (_, index) => "/lib/" + String(index),
+  );
+  const closure = await libraryClosure(
+    app(elf(["libfirst.so"], directories)),
+    [],
+    host({ "/lib/0/libfirst.so": elf([]), "/lib/1/libfirst.so": elf([]) }),
+    10,
+  );
+  expect(closure.libraries).toEqual([
+    expectedLibrary("libfirst.so", "/lib/0/libfirst.so"),
+  ]);
+});

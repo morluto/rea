@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -14,7 +15,7 @@ import {
   readArtifactFileChunks,
   artifactReaderLimitFailure,
   malformedArtifact,
-  truncatedArtifact,
+  truncatedArtifactFor,
   unsupportedArtifact,
   copyArtifactEntry,
   assertProducedEntry,
@@ -178,8 +179,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
           ),
         );
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      output.once("close", () => signal?.removeEventListener("abort", onAbort));
+      const subscription = signal && addAbortListener(signal, onAbort);
+      output.once("close", () => subscription?.[Symbol.dispose]());
       output.on("error", () => undefined);
       this.#streams.add(output);
       output.once("close", () => this.#streams.delete(output));
@@ -315,9 +316,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
           `${label} is malformed: ${failure.message}`,
         );
       case "truncated":
-        return truncatedArtifact(
-          this.format,
-          `${label} is truncated: ${failure.message}`,
+        return truncatedArtifactFor(this.format, label)(
+          failure.message,
           failure.extent ?? {},
         );
       case "unsupported":
