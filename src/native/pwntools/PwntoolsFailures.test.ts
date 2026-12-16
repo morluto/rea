@@ -11,7 +11,6 @@ import {
 } from "../../domain/native/pwntoolsResourceLimits.js";
 import { DEFAULT_PWNTOOLS_TIMEOUT_MS } from "../../domain/native/nativeDeadlines.js";
 
-// The bridge's omitted file-size cap follows its omitted output allowance.
 const DEFAULT_FILE_BYTES = PWNTOOLS_LIMITS.output_bytes;
 
 const pwntoolsDecoderFailure = (
@@ -61,8 +60,6 @@ it("keeps the caller-selected pwntools input-limit source", () => {
       },
     ),
   );
-  // The per-call parameter stopped the read, so the limit names it and the
-  // ceiling that applies when it is omitted, not the registered setting.
   expect(projected.details?.limit).toStrictEqual({
     control_kind: "parameter",
     parameter: "producer_limits.input_bytes",
@@ -100,8 +97,6 @@ it("keeps the setting limit when omitting the per-call ceiling would fail config
       },
     ),
   );
-  // No usable default exists, so no parameter limit with an invented
-  // default_value is reported.
   expect(projected.details?.limit).not.toHaveProperty("control_kind");
   expect(projected.details?.limit).toMatchObject({
     setting: "pwntools.max_input_bytes",
@@ -138,7 +133,6 @@ it("names a runtime pwntools ceiling instead of the built-in default", () => {
     update_mode: "runtime",
     parameter: "producer_limits.input_bytes",
   });
-  // The operation that changes a runtime setting is part of the recovery.
   expect(projected.remediation.action).toContain("update_analysis_settings");
 });
 
@@ -171,8 +165,6 @@ it("distinguishes the wall deadline from caller-selected producer resource budge
       },
     },
   });
-  // The independent producer budgets have no structured field on a deadline
-  // failure, so the recovery states their selected values.
   expect(projected.remediation.action).toContain(
     `cpu_seconds=${String(PWNTOOLS_LIMITS.cpu_seconds)}`,
   );
@@ -205,8 +197,6 @@ it("names the reported file-size allowance instead of address space", () => {
       },
     ),
   );
-  // Signals preserve reported limits without proving the selected policy
-  // caused exhaustion; inherited limits can be tighter.
   expect(projected).toMatchObject({
     code: "resource_constraint",
     details: {
@@ -273,7 +263,6 @@ it("binds diagnostic_bytes as the only control of the command output budget", ()
       },
     ),
   );
-  // output_bytes bounds the reply file, not this budget.
   expect(projected).toMatchObject({
     code: "resource_constraint",
     details: {
@@ -338,7 +327,6 @@ it("names memory in the marker recovery for an allocation failure", () => {
     code: "resource_constraint",
     details: { resource: "memory", reported_limits: null },
   });
-  // No structured limit names the memory budget, so the recovery states it.
   expect(projected.remediation.action).toContain(
     `address_space_bytes=${String(PWNTOOLS_LIMITS.address_space_bytes)}`,
   );
@@ -353,8 +341,6 @@ it("retains legacy owner causes without guessing cancellation from error text", 
     "decoder",
     "/selected",
   );
-  // The shared outcome owner keeps the unannotated failure itself as the
-  // reason, so the owner's cause stays one step down.
   expect(result.cause).toBeInstanceOf(OwnedCommandFailure);
   expect((result.cause as OwnedCommandFailure).cause).toBe(reason);
   const physical = Object.assign(new Error("physical failure"), {
@@ -368,7 +354,6 @@ it("retains legacy owner causes without guessing cancellation from error text", 
 it.each(["ENOEXEC", "EACCES"])(
   "reports a launcher's %s refusal as the selected Python being unavailable",
   (code) => {
-    // Node throws ENOEXEC with a bare `spawn` syscall; the launcher names it.
     const refusal = Object.assign(new Error(`spawn ${code}`), {
       code,
       syscall: "spawn /python",

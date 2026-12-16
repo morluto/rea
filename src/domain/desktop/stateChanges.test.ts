@@ -240,7 +240,6 @@ describe("diffStateViews fidelity", () => {
     expect(
       diffStateViews("keyfile", { groups: nested }, { groups: flat }),
     ).toMatchObject({ added: ["a/b~1c"], removed: ["a/b/c"], changed: [] });
-    // Both spellings in one file stay two entries rather than one replacing the other.
     expect(
       diffStateViews(
         "keyfile",
@@ -306,7 +305,6 @@ describe("diffStateViews fidelity", () => {
   });
 });
 
-/** An archive holding one JSON entry, `a.json`, whose view is `{items}`. */
 const jsonArchive = (items: JsonValue): JsonValue => ({
   entries: [
     {
@@ -322,11 +320,6 @@ const jsonArchive = (items: JsonValue): JsonValue => ({
   truncated: false,
 });
 
-/**
- * Diff an object of selector keys, each naming one of `size` members named
- * n0, n1 and on, against them, and expect a few reads of each member, not a
- * pass over the array per key.
- */
 const expectFewReads = (keyed: Record<string, JsonValue>, size: number) => {
   let reads = 0;
   const listed = new Proxy(
@@ -381,7 +374,6 @@ describe("diffStateViews selector lookups", () => {
   });
 
   it("resolves selectors that repeat a condition as one, in one pass over the array", () => {
-    // An index per spelling of the same selector read the 800 members once for each of the 160.
     expectFewReads(
       Object.fromEntries(
         Array.from({ length: 160 }, (_, index) => [
@@ -396,7 +388,6 @@ describe("diffStateViews selector lookups", () => {
   it("compares a wide object of selector keys with an array in one pass over the array, not one per key", () => {
     const size = 2000;
 
-    // A scan of the array per key read its members about size * size times.
     expectFewReads(
       Object.fromEntries(
         Array.from({ length: size }, (_, index) => [

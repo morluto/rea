@@ -63,7 +63,6 @@ it("recovers a descriptor from a static constructor's literals byte for byte", (
       sha256: createHash("sha256").update(bytes).digest("hex"),
     },
   ]);
-  // The set holds the original bytes and builds a registry.
   const set = fromBinary(
     FileDescriptorSetSchema,
     Buffer.from(result.descriptor_set!.base64, "base64"),
@@ -102,7 +101,6 @@ it("lists decode sites that are not descriptors as rejected", () => {
   expect(notBase64.rejected[0]?.reason).toBe(
     "the concatenated literals are not base64",
   );
-  // Literals passed to another method are not a decode site.
   const otherCall = recover(
     assembly(splitBase64(descriptor()), { decodeName: "ToString" }),
   );
@@ -147,7 +145,6 @@ it("recovers descriptors joined through either String.Concat form", () => {
 });
 
 it("charges a descriptor's nested messages before decoding it", () => {
-  // name, then 20,000 empty DescriptorProto entries (field 4).
   const name = Buffer.from("many.proto");
   const bytes = Buffer.concat([
     Buffer.of(0x0a, name.length),
@@ -174,7 +171,6 @@ it("charges a descriptor's nested messages before decoding it", () => {
     }
     return undefined;
   })();
-  // The default budget admits the same descriptor.
   expect(
     recover(
       assembly(
@@ -191,7 +187,6 @@ it("charges a descriptor's nested messages before decoding it", () => {
 });
 
 it("refuses a descriptor nested deeper than max_descriptor_depth by name", () => {
-  // message_type (field 4), then nested_type (field 3) ten levels deep.
   const nested = (depth: number): Buffer =>
     depth === 0
       ? Buffer.alloc(0)

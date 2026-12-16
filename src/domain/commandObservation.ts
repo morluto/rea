@@ -2,10 +2,6 @@ import { z } from "zod";
 
 import { analysisParameterLimitSchema } from "./analysisSettingDefinitions.js";
 
-/**
- * A completed provider's own refusal of the command, read from the exact
- * diagnostic line it logged. Present only with completion_status rejected.
- */
 export const commandRefusalSchema = z
   .strictObject({
     reason: z
@@ -31,13 +27,11 @@ export const commandRefusalSchema = z
   );
 export type CommandRefusal = z.infer<typeof commandRefusalSchema>;
 
-/** A completed command's refusal and the limitation it places on the capture. */
 export interface CommandRejection {
   readonly refusal: CommandRefusal;
   readonly limitation: string;
 }
 
-/** Opaque producer text and the command capture's explicit completion facts. */
 export const commandObservationSchema = z.strictObject({
   stdout: z.string(),
   stderr: z.string(),
@@ -46,10 +40,6 @@ export const commandObservationSchema = z.strictObject({
   output_budget_bytes: z.int().positive().exactOptional(),
   output_budget_source: z.enum(["default", "request"]).exactOptional(),
   output_truncated: z.boolean(),
-  /**
-   * The request parameter whose budget stopped output collection, present
-   * only when the capture reached it.
-   */
   output_limit: analysisParameterLimitSchema.exactOptional(),
   // lifecycle-state: whether the provider process finished the command.
   completion_status: z
@@ -65,21 +55,18 @@ export const commandObservationSchema = z.strictObject({
   artifact_changed: z.boolean().nullable(),
 });
 
-/** Exact producer admission that omitted command output; kinds define the unit. */
 export const gdbOutputLimitSchema = z.strictObject({
   kind: z.enum(["command_bytes", "command_records", "mi_line_bytes"]),
   maximum: z.int().positive(),
 });
 export type GdbOutputLimit = z.infer<typeof gdbOutputLimitSchema>;
 
-/** The MI stream record prefix of each GDB console, target and log record. */
 const GDB_STREAM_RECORD_PREFIXES = {
   console: "~",
   target: "@",
   log: "&",
 } as const;
 
-/** Whether one ordered MI record belongs to the named stream grouping. */
 export const isGdbStreamRecord = (
   record: string,
   stream?: keyof typeof GDB_STREAM_RECORD_PREFIXES,
@@ -90,7 +77,6 @@ export const isGdbStreamRecord = (
       )
     : record.startsWith(GDB_STREAM_RECORD_PREFIXES[stream]);
 
-/** The GDB owner retains ordered records and derives its stream groupings. */
 export const gdbCommandResultSchema = z.strictObject({
   command: z.string(),
   mi: z
@@ -112,7 +98,6 @@ export const gdbCommandResultSchema = z.strictObject({
   completion_status: z.enum(["complete", "unknown"]),
 });
 
-/** Read-only capture facts; protocol interpretation stays with the provider. */
 export type GdbCommandResult = Readonly<
   Omit<z.infer<typeof gdbCommandResultSchema>, "records">
 > & { readonly records: readonly string[] };

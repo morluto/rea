@@ -2,7 +2,6 @@ import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 
-/** Cancellation observed by the descriptor read, retaining the caller's exact reason. */
 export class FileReadCancelled extends Error {
   constructor(readonly reason: unknown) {
     super("File read cancelled", { cause: reason });
@@ -17,7 +16,6 @@ export interface FileHandleChunkOptions {
   readonly cancellationFailure?: (reason: unknown) => Error;
 }
 
-/** Physical descriptor coverage is separate from delivery of buffered stream bytes. */
 export type FileHandleReadCoverage =
   | { readonly kind: "incomplete"; readonly bytes: bigint }
   | {
@@ -30,7 +28,6 @@ export type FileHandleChunkStream = Readable & {
   readCoverage(): FileHandleReadCoverage;
 };
 
-/** Stream positional reads while leaving descriptor cleanup to its owner. */
 export const readFileHandleChunks = (
   handle: Pick<FileHandle, "read">,
   options: FileHandleChunkOptions = {},
@@ -72,8 +69,6 @@ export const readFileHandleChunks = (
           ({ bytesRead } = await handle.read(chunk, 0, chunk.length, position));
           readState = "idle";
         } catch (cause: unknown) {
-          // The generator's rejection still has to reach Readable.from. Keep
-          // it primary while cancellation races that asynchronous forwarding.
           readState = "failed";
           throw cause;
         }
@@ -93,7 +88,6 @@ export const readFileHandleChunks = (
         assertActive();
         if (bytesRead === 0) return;
         position += BigInt(bytesRead);
-        // A retained short read should not pin the full descriptor buffer.
         if (bytesRead <= chunk.length / 2) {
           const compact = Buffer.allocUnsafeSlow(bytesRead);
           chunk.copy(compact, 0, 0, bytesRead);
@@ -108,8 +102,6 @@ export const readFileHandleChunks = (
     },
   );
   const onAbort = (): void => {
-    // A native descriptor read cannot be interrupted. Its rejection remains
-    // primary; a fulfilled read observes cancellation before yielding bytes.
     if (readState === "idle" && !source.destroyed)
       source.destroy(cancellationFailure());
   };
