@@ -8,7 +8,6 @@ import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 
 const ABSOLUTE_DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
 
-// Match an empty, "." or ".." segment at a path boundary.
 const NONCANONICAL_ARTIFACT_SEGMENT = /(?:^|\/)\.{0,2}(?:\/|$)/u;
 
 const PATH_DIAGNOSTIC_CODE_UNITS = 128;
