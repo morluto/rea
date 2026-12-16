@@ -8,7 +8,6 @@ import { FIXTURE_TOOLS, fixtureCommand } from "./fixture-toolchain.mjs";
 
 const execute = promisify(execFile);
 
-/** Build a source-owned freestanding ELF; never execute its target code. */
 export async function buildMipsFixture(
   directory,
   byteOrder,
@@ -65,7 +64,6 @@ export async function buildMipsFixture(
     },
     run,
   );
-  // Retype the ABI record independently of the ABI declared by the ELF header.
   let attested = compiled;
   if (legacy) {
     const raw = await readFile(path);
@@ -101,9 +99,6 @@ export async function buildMipsFixture(
       const offset = sectionOffset + index * 40;
       if (read32(offset + 4) === 0x7000002a) write32(offset + 4, 1);
     }
-    // GNU readelf resolves the record by section name, not type, so a retyped
-    // header alone keeps a named declaration. Replace the name in the string
-    // table in place, preserving every remaining name and offset.
     const stringTableIndex = read16(50);
     const stringTableOffset =
       stringTableIndex < sectionCount
@@ -158,11 +153,6 @@ export async function buildMipsFixture(
   };
 }
 
-/**
- * Build the source-owned ET_REL object. `-G0` keeps gp-relative relocations
- * out, and `kernelModule` adds the soft-float long-call options Linux MIPS
- * modules use, so every call becomes a HI16/LO16 pair.
- */
 export async function buildMipsRelocatableFixture(
   directory,
   byteOrder,
@@ -184,7 +174,6 @@ export async function buildMipsRelocatableFixture(
     "-mno-abicalls",
     "-fno-pic",
     "-G0",
-    // Keeps powf(1.5f, 2.5f) a real external call instead of a folded constant.
     "-fno-builtin",
     "-O1",
     "-c",
@@ -202,13 +191,6 @@ export async function buildMipsRelocatableFixture(
   };
 }
 
-/**
- * Build the source-owned PIC shared library (ET_DYN) with LLD, which records
- * the MIPS GOT layout in MIPS_LOCAL_GOTNO/MIPS_GOTSYM. `softFloat` builds the
- * same library for a soft-float o32 system. Like GNU ld output, text shares
- * the first segment (page zero, so its local GOT page entry is zero) and
- * PIC calls stay `jalr $25` through the GOT instead of relaxing to `bal`.
- */
 export async function buildMipsSharedFixture(
   directory,
   byteOrder,
@@ -253,7 +235,6 @@ export async function buildMipsSharedFixture(
   };
 }
 
-/** Compile and attest the shared ELF32/o32/MIPS32r2 fixture boundary. */
 async function compileMipsFixture(
   path,
   byteOrder,

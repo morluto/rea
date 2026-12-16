@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { matchesGlob } from "node:path";
 import { verifiedCommentRemovals } from "./comment-removals.mjs";
 import { isLivingProsePath } from "../lib/docs-facts.mjs";
@@ -11,7 +10,6 @@ import {
   SHARED_BOUNDARY,
 } from "./scopes.mjs";
 import { planTestSelection, testShards } from "./test-selection.mjs";
-import { isGitAncestor } from "./git-ancestry.mjs";
 
 // Actionlint validates workflow syntax only. The semantic suite asserts these
 // workflows' release, publication and self-hosted runner safeguards.
@@ -579,75 +577,3 @@ export function planChanges(request, repository) {
     typedLintFiles,
   };
 }
-
-/** Answer the plan's Git questions from the repository in `cwd`. */
-export const gitRepository = (cwd = process.cwd()) => {
-  const git = (...args) =>
-    execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
-  return {
-    mergeBase: (base, head) => git("merge-base", base, head),
-    isAncestor: (ancestor, head) => isGitAncestor(ancestor, head, cwd),
-    // Disable rename detection so both the removed and added paths participate.
-    changedFiles: (base, head) =>
-      git("diff", "--name-only", "--no-renames", "-z", base, head)
-        .split("\0")
-        .filter(Boolean),
-    readFile: (revision, path) => git("show", `${revision}:${path}`),
-    listFiles: (revision, directories) =>
-      git("ls-tree", "-r", "-z", "--name-only", revision, "--", ...directories)
-        .split("\0")
-        .filter(Boolean),
-    readFiles: (revision, paths) => {
-      if (!paths.length) return new Map();
-      const maxBuffer = 512 * 1024 * 1024;
-      const objects = new Map();
-      // Resolve small changed-test batches directly at their pinned revision.
-      // Read symbolic refs once and index the tree for large test graph reads.
-      const smallSnapshot =
-        paths.length <= 32 && /^[0-9a-f]{40}$/iu.test(revision);
-      if (!smallSnapshot) {
-        const tree = execFileSync("git", ["ls-tree", "-rz", revision], {
-          cwd,
-          encoding: "utf8",
-          maxBuffer,
-        });
-        for (const entry of tree.split("\0")) {
-          // Let Git resolve replacement characters so invalid UTF-8 bytes
-          // cannot alias a requested path when the listing is decoded.
-          if (!entry || entry.includes("\uFFFD")) continue;
-          // Git separates the header from the raw path at the first tab.
-          const tab = entry.indexOf("\t");
-          const [, , oid] = entry.slice(0, tab).split(" ");
-          objects.set(entry.slice(tab + 1), oid);
-        }
-      }
-      const requests = paths.map(
-        (path) => objects.get(path) ?? `${revision}:${path}`,
-      );
-      const output = execFileSync(
-        "git",
-        ["cat-file", "--batch", "--buffer", "-z"],
-        {
-          cwd,
-          input: requests.join("\0") + "\0",
-          maxBuffer,
-        },
-      );
-      const contents = new Map();
-      let offset = 0;
-      for (const path of paths) {
-        const end = output.indexOf(10, offset);
-        const [, type, size] = output.toString("utf8", offset, end).split(" ");
-        if (type !== "blob")
-          throw new Error(`Git could not read ${revision}:${path}`);
-        const start = end + 1;
-        contents.set(
-          path,
-          output.toString("utf8", start, start + Number(size)),
-        );
-        offset = start + Number(size) + 1;
-      }
-      return contents;
-    },
-  };
-};

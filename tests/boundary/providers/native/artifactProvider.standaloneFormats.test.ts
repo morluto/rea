@@ -39,10 +39,9 @@ import { buildRomfsImage } from "../../../../src/domain/firmware/romfs.fixture.j
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
-/** A v17 FDT holding only an empty root node. */
 const devicetreeBlob = (): Buffer => {
   const structure = Buffer.alloc(16);
-  structure.writeUInt32BE(1, 0); // FDT_BEGIN_NODE, empty name padded to 4
+  structure.writeUInt32BE(1, 0);
   structure.writeUInt32BE(2, 8); // FDT_END_NODE
   structure.writeUInt32BE(9, 12); // FDT_END
   const reservations = Buffer.alloc(16);
@@ -64,7 +63,6 @@ const devicetreeBlob = (): Buffer => {
   return Buffer.concat([header, reservations, structure]);
 };
 
-/** A CPython 3.11 pyc header followed by a marshalled None. */
 const pythonPyc = (): Buffer => {
   const bytes = Buffer.alloc(17);
   bytes.writeUInt16LE(3495, 0);
@@ -73,7 +71,6 @@ const pythonPyc = (): Buffer => {
   return bytes;
 };
 
-/** A 4096-byte active ESP-IDF v2 NVS page with a valid header CRC32. */
 const espNvsPartition = (): Buffer => {
   const page = Buffer.alloc(4096, 0xff);
   page.writeUInt32LE(0xffff_fffe, 0);
@@ -157,7 +154,6 @@ it.each([
     operation: "inspect_esp_nvs",
   },
   {
-    // An NVRAM variable store declares a file-system GUID REA does not walk.
     name: "a UEFI variable-store volume",
     create: writeBytes(
       "vars.fd",
@@ -203,7 +199,6 @@ it.each([
 it("keeps bytes that only resemble a pyc frame unsupported", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");
   const path = join(directory, "data.pyc");
-  // CR LF framing with a magic no pinned CPython release uses.
   await writeFile(path, Buffer.from([0x01, 0x00, 0x0d, 0x0a, 0, 0, 0, 0]));
 
   await expect(

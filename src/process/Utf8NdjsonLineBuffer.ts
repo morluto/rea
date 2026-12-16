@@ -56,7 +56,6 @@ export class Utf8NdjsonLineBuffer {
         yield err(refused);
         return;
       }
-      // Grow owned storage geometrically instead of retaining a view per read.
       if (this.#fragmentBytes > this.#fragment.length) {
         const capacity = Math.max(
           this.#fragmentBytes,

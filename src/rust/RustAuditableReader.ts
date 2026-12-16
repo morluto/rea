@@ -42,10 +42,8 @@ const documentVersionSchema = z.object({
   format: z.int().nonnegative().max(0xffff_ffff).optional(),
 });
 
-/** The ParseFailure format of `cargo auditable` dependency sections. */
 export const RUST_AUDITABLE_FORMAT = "rust-auditable";
 
-/** Malformed section bytes, keeping the decoder or schema failure that showed it. */
 const malformedSection = (detail: string, cause: unknown) =>
   new ParseFailureError(
     { kind: "malformed", format: RUST_AUDITABLE_FORMAT, detail },
@@ -90,8 +88,6 @@ const assertAuditableSectionSize = (
 ): void => {
   if (sectionBytes === 0)
     throw malformedInput(RUST_AUDITABLE_FORMAT, "Dependency section is empty");
-  // PE storage includes alignment padding, so the compressed length is known
-  // only after inflate. Other containers declare the zlib stream length.
   if (sectionBytes > budgets.compressedBytes && peFileAlignment === undefined)
     throw compressedSectionLimit(budgets, sectionBytes);
 };
@@ -99,11 +95,8 @@ const assertAuditableSectionSize = (
 interface AuditableSectionOptions {
   readonly peFileAlignment?: number | undefined;
   readonly maxOutputBytes?: number | undefined;
-  /** `max_compressed_dependency_bytes`; omitted keeps the default. */
   readonly compressedBytes?: number | undefined;
-  /** `max_inflated_dependency_bytes`; omitted keeps the default. */
   readonly inflatedBytes?: number | undefined;
-  /** `max_dependency_inflate_ratio`; omitted keeps the default. */
   readonly inflateRatio?: number | undefined;
 }
 
@@ -112,7 +105,6 @@ type InflatedDependency = {
   readonly compressedBytes: number;
 };
 
-/** Decode a bounded zlib prefix and verify the remaining PE storage in chunks. */
 export const readAuditableSectionFromReader = async (
   sectionName: RustAuditableMetadata["section_name"],
   { offset, size }: { readonly offset: number; readonly size: number },
@@ -196,9 +188,6 @@ const inflateSectionPrefix = (
   peFileAlignment: number | undefined,
   budgets: RustDependencyBudgets,
 ): InflatedDependency => {
-  // Inflate must be bounded before the consumed length is known. PE storage
-  // includes alignment padding, so this uses the stored extent; the ratio
-  // check after decoding uses the consumed stream.
   const allocationMaximum = cappedInflateBytes(
     storedBytes,
     budgets.inflateRatio,
@@ -287,9 +276,6 @@ const inflateFailure = (
   const code =
     cause instanceof Error && "code" in cause ? String(cause.code) : "";
   if (code === "ERR_BUFFER_TOO_LARGE") {
-    // The consumed length is unknown until inflate finishes. A stored extent
-    // below the absolute cap is the ratio applied to that extent, including
-    // PE alignment padding; otherwise the absolute cap stopped allocation.
     if (storageBounded)
       return decodeLimit(
         RUST_AUDITABLE_FORMAT,
@@ -333,7 +319,6 @@ const parseDocument = (
     throw malformedSection("Dependency JSON is not valid UTF-8", cause);
   }
   assertDepth(text);
-  // JSON.parse keeps the last of a repeated field; the format allows one.
   const decoded = parseJsonWithDuplicatePolicy(text, "reject");
   if (!decoded.ok) {
     if (decoded.duplicate !== undefined)
@@ -351,14 +336,9 @@ const parseDocument = (
       version.error,
     );
   admitGraphExpansion(value, maxOutputBytes);
-  // Validate top-level shape and every package in a single pass without a
-  // redundant Zod re-validation and deep clone of the packages array.
   return parseValidatedDocument(value, version.data.format);
 };
 
-// These are lower bounds on the required normalized representation, not
-// guessed per-object heap sizes. Count source arrays before Zod clones them,
-// normalization builds edge objects, or SCC analysis creates reverse edges.
 const MIN_PACKAGE_OUTPUT_BYTES = JSON.stringify({
   name: "a",
   version: "a",
@@ -399,13 +379,10 @@ const admitGraphExpansion = (value: unknown, maxOutputBytes: number): void => {
     edges * MIN_EDGE_OUTPUT_BYTES + Math.max(0, edges - 1);
   admit();
   for (const pkg of packages) {
-    // Shape and index validity remain owned by documentSchema/rootIndex.
     if (typeof pkg !== "object" || pkg === null) continue;
-    // An explicit empty array is the smallest feature record. Omission
-    // becomes null; valid explicit arrays only add to the initial bound.
     const features = "features" in pkg ? pkg.features : undefined;
     if (features === undefined) {
-      minimumBytes += 2; // "null" is two bytes longer than "[]".
+      minimumBytes += 2;
     } else if (
       Array.isArray(features) &&
       features.every((feature) => typeof feature === "string")
