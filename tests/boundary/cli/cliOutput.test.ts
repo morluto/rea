@@ -814,6 +814,9 @@ describe("CLI update root alias", () => {
 
 describe("version report requests", () => {
   it.each([
+    [["--version"], "bare"],
+    [["--timings=false", "--version"], "bare"],
+    [["--version", "--help"], undefined],
     [["--version", "--format=toon"], "toon"],
     [["--version", "--json", "--", "--no-timings"], undefined],
     [["--version", "--json", "--filter-output", "--no-timings"], undefined],
