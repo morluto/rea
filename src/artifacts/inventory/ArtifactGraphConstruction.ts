@@ -310,14 +310,23 @@ export const rekeyOccurrences = (
   }
 };
 
+export const indexArtifactOccurrencesById = (
+  occurrences: readonly ArtifactOccurrence[],
+): ReadonlyMap<string, ArtifactOccurrence> => {
+  const byId = new Map<string, ArtifactOccurrence>();
+  for (const occurrence of occurrences)
+    byId.set(occurrence.occurrence_id, occurrence);
+  return byId;
+};
+
 export const createArtifactEdges = (
   rootArtifactId: string,
   occurrences: ArtifactOccurrence[],
+  byId: ReadonlyMap<string, ArtifactOccurrence>,
   traversalStatus: ArtifactReaderTraversal["status"],
   producer?: ArtifactCommand,
 ): { readonly edges: ArtifactEdge[]; readonly limitations: string[] } => {
-  const byId = new Map(occurrences.map((item) => [item.occurrence_id, item]));
-  const byPath = indexDestinationOccurrencesByPath(occurrences);
+  let byPath: ReturnType<typeof indexDestinationOccurrencesByPath> | undefined;
   const edges: ArtifactEdge[] = [];
   const limitations: string[] = [];
   for (const occurrence of occurrences) {
@@ -331,21 +340,25 @@ export const createArtifactEdges = (
         ? occurrence.logical_path.slice(0, -".map".length)
         : undefined;
     const sourceCandidates =
-      sourcePath === undefined ? [] : (byPath.get(sourcePath) ?? []);
+      sourcePath === undefined
+        ? undefined
+        : (byPath ??= indexDestinationOccurrencesByPath(occurrences)).get(
+            sourcePath,
+          );
     const mappedSource =
-      sourceCandidates.length === 1 &&
+      sourceCandidates?.length === 1 &&
       sourceCandidates[0]?.entry_kind === "file" &&
       sourceCandidates[0].artifact_id !== null
         ? sourceCandidates[0]
         : undefined;
     if (sourcePath !== undefined) {
       const unknownMapping =
-        sourceCandidates.length > 1
+        (sourceCandidates?.length ?? 0) > 1
           ? {
               occurrence: `Source-map target is unknown because multiple occurrences share ${JSON.stringify(sourcePath)}.`,
               coverage: `Source-map relationships are unknown because multiple occurrences share ${JSON.stringify(sourcePath)}.`,
             }
-          : sourceCandidates.length === 1 &&
+          : sourceCandidates?.length === 1 &&
               sourceCandidates[0]?.entry_kind === "file" &&
               mappedSource === undefined
             ? {
@@ -409,17 +422,17 @@ export interface ArtifactParentResolution {
 
 export const resolveOccurrenceParents = (
   occurrences: readonly ArtifactOccurrence[],
-  byPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
   expandedContainerIds: ReadonlySet<string>,
 ): ArtifactParentResolution => {
+  const parentsByPath = groupByNonNullKey(occurrences, (occurrence) =>
+    hasDestinationPath(occurrence.entry_kind) &&
+    (occurrence.entry_kind === "directory" ||
+      expandedContainerIds.has(occurrence.occurrence_id))
+      ? occurrence.logical_path
+      : null,
+  );
   const root: ArtifactParentIndex = { children: new Map() };
-  for (const matches of byPath.values()) {
-    const parents = matches.filter(
-      (occurrence) =>
-        occurrence.entry_kind === "directory" ||
-        expandedContainerIds.has(occurrence.occurrence_id),
-    );
-    if (parents.length === 0) continue;
+  for (const [path, parents] of parentsByPath) {
     if (parents.length > 1)
       for (const parent of parents)
         if (parent.entry_kind === "directory") {
@@ -429,8 +442,6 @@ export const resolveOccurrenceParents = (
             "This directory occurrence cannot be materialized because multiple directory entries share its logical path.",
           );
         }
-    const path = matches[0]?.logical_path;
-    if (path === undefined) continue;
     let branch = root;
     for (const segment of path.split("/")) {
       let child = branch.children.get(segment);
@@ -459,11 +470,11 @@ export const resolveOccurrenceParents = (
       if (child === undefined) break;
       branch = child;
       prefix = prefix.length === 0 ? segment : `${prefix}/${segment}`;
-      const candidates = branch.occurrences ?? [];
-      if (candidates.length === 1) {
+      const candidates = branch.occurrences;
+      if (candidates?.length === 1) {
         parent = candidates[0];
         ambiguousParentPath = undefined;
-      } else if (candidates.length > 1) {
+      } else if (candidates !== undefined && candidates.length > 1) {
         parent = undefined;
         ambiguousParentPath = prefix;
       }

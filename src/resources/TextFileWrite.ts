@@ -1,3 +1,9 @@
+import {
+  isAborted,
+  AnalysisCancelledError,
+  cancelledBy,
+  carriedReason,
+} from "../domain/analysisErrorCore.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -20,11 +26,6 @@ import {
   type EvidenceFileErrorOptions,
   type HardlinkPublicationRecovery,
 } from "../domain/evidenceErrors.js";
-import {
-  AnalysisCancelledError,
-  cancelledBy,
-  carriedReason,
-} from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
@@ -218,7 +219,7 @@ const writeTextPartsOwned = async (
       );
     }
     if (
-      cancellation?.signal.aborted === true &&
+      isAborted(cancellation?.signal) &&
       cause instanceof AnalysisCancelledError &&
       cause.operation === cancellation.operation
     )
@@ -585,6 +586,6 @@ const writeStagedParts = async (
 };
 
 const assertWriteActive = (cancellation?: TextWriteCancellation): void => {
-  if (cancellation?.signal.aborted === true)
+  if (isAborted(cancellation?.signal))
     throw cancelledBy(cancellation.operation, cancellation.signal);
 };

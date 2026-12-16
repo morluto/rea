@@ -7,6 +7,7 @@ import type { BinarySessionPort } from "../application/binary/BinarySessionPort.
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   cancelledBy,
+  isAborted,
   type CallerAbort,
   type OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
@@ -115,9 +116,10 @@ export class McpToolRequest {
     if (existing !== undefined)
       return existing.then(async (binding) => {
         if (!binding.ok) return binding;
-        const cancellation =
-          signal?.aborted === true ? signal : this.cancellation.signal;
-        if (cancellation.aborted)
+        const cancellation = isAborted(signal)
+          ? signal
+          : this.cancellation.signal;
+        if (isAborted(cancellation))
           return err(cancelledBy(operationName, cancellation));
         return ok(await operation(binding.value));
       });

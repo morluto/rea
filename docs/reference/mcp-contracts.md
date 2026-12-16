@@ -876,8 +876,10 @@ after target content was read.
 
 ## Offline API contract declarations
 
-`inspect_api_contract` reads local OpenAPI 3.0/3.1/3.2 JSON (default) or
-GraphQL SDL (`format: "graphql-sdl"`) without an active target or network requests.
+`inspect_api_contract` reads local OpenAPI 3.0/3.1/3.2 JSON (default,
+`format: "openapi-json"`), the same declarations from OpenAPI YAML
+(`format: "openapi-yaml"`), or GraphQL SDL (`format: "graphql-sdl"`) without
+an active target or network requests.
 OpenAPI inventories inline path operations and unresolved Path Items. GraphQL
 inventories type/field declarations; optional `operations_path` adds operation
 owners, aliases, SDL field bindings and explicit fragment-spread edges without
@@ -889,22 +891,37 @@ Coverage describes examined declarations and does not establish runtime behavior
 or full specification/operation validity. See [offline API contracts](../api-contracts.md)
 for source identities, parser allowances, supported scope and CLI publication.
 
+## Offline Cargo manifest declarations
+
+`inspect_cargo_manifest` reads one local `Cargo.toml` without an active target,
+a lockfile read, or any registry, network or build-script execution. Registry,
+Git, path and workspace-inherited declarations stay distinct, and a renamed
+dependency keeps its manifest key apart from its package name. Target-specific
+tables retain their declared condition unevaluated. See
+[offline Cargo manifests](../guides/data/cargo-manifests.md) for identities, source pointers
+and resource bounds.
+
 ## Offline Windows event log records
 
 `inspect_evtx_archive` lists the records of one local Windows Event Log
 (`.evtx`) file without contacting a live Event Log service or executing
 event-provided content. File and chunk headers, chunk numbers, event record
 numbers, record-header timestamps and declared record sizes are reported in file
-order, and each chunk reports whether its header checksum matched. Embedded
-event XML is not decoded in this version, so channel, provider, event ID, level
-and `EventData` values are absent rather than inferred. Typed payload values and
-event templates are not resolved. Truncated records, undecodable chunks and
-disagreeing chunk numbers remain diagnostics instead of ending the inventory
-silently. Each call lists up to `max_records` records from the zero-based
-`offset`; `page` reports `total` and `next_offset`, and coverage describes parse
-loss rather than the selected page. See
-[offline Windows event logs](../guides/data/evtx-archives.md) for identities,
-paging and resource bounds.
+order, and each chunk reports whether its header checksum matched. Each listed
+record's embedded event XML is read for channel, provider, event ID, level,
+`EventData` values and the other `System` fields; a record whose document is
+undecodable keeps its header facts and reports why in `xml_problem`. An
+ordinary Windows record's BinXML token stream reports `xml_problem:
+"binary-xml"` (unsupported, not a text-encoding fault), and a document past the
+8,192-node projection ceiling reports `xml_problem: "node-limit"` with the
+ceiling and measured count in `xml_node_limit`. Typed
+payload values, `UserData` contents and event templates are not resolved.
+Truncated records, undecodable chunks and disagreeing chunk numbers remain
+diagnostics instead of ending the inventory silently. Each call lists up to
+`max_records` records from the zero-based `offset`; `page` reports `total` and
+`next_offset`, and coverage describes parse loss rather than the selected page.
+See [offline Windows event logs](../guides/data/evtx-archives.md) for
+identities, paging and resource bounds.
 
 ## Retained application Evidence inputs
 

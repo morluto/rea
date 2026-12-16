@@ -1,9 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { crc32, gzipSync } from "node:zlib";
 
-import { arArchive } from "../domain/arFormat.fixture.js";
+import { arArchive, arMemberHeader } from "../domain/arFormat.fixture.js";
 import { writeTarChecksum } from "../../tests/fixtures/tar.js";
-import { inspectDebPackageInputSchema } from "../domain/deb/debPackage.js";
+import {
+  debPackageSchema,
+  inspectDebPackageInputSchema,
+} from "../domain/deb/debPackage.js";
 import { projectDebPackageView } from "../domain/analysisView/debPackageView.js";
 import {
   DebPackageAllowanceFailure,
@@ -1633,4 +1636,63 @@ it("preserves GNU ar filename whitespace and rejects unterminated name tables", 
     DebPackageFormatFailure,
   );
   expect(error.message).toContain("Invalid GNU ar name reference");
+});
+
+it("records a malformed Depends issue instead of emitting schema-invalid empty architecture names", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        "Package: hello\nVersion: 1.0\nArchitecture: all\nDepends: foo [!], libc6 (>= 2.34)\n",
+    }),
+  );
+  expect(debPackageSchema.safeParse(report).success).toBe(true);
+  expect(report.control?.relationships.depends).toEqual([
+    [
+      {
+        name: "libc6",
+        arch_qualifier: null,
+        operator: ">=",
+        version: "2.34",
+        arch_restriction: null,
+      },
+    ],
+  ]);
+  expect(report.issues).toContainEqual({
+    kind: "malformed",
+    member: "control.tar",
+    field: "Depends",
+    detail: unreadableRelationshipsDetail("Depends", 1, "foo [!]"),
+    offset: null,
+  });
+});
+
+it("rejects empty short and BSD inline ar member names instead of emitting schema-invalid output", async () => {
+  const emptyShort = Buffer.concat([
+    debPackageFixture(),
+    arMemberHeader("", 1, true),
+    Buffer.from("x\n", "ascii"),
+  ]);
+  const shortError = await expectFailure(
+    () => parse(emptyShort),
+    DebPackageFormatFailure,
+  );
+  expect(shortError.kind).toBe("malformed");
+
+  const emptyBsd = debPackageFixture({
+    extraMembers: [{ name: "", data: Buffer.from("x"), bsdName: true }],
+  });
+  const bsdError = await expectFailure(
+    () => parse(emptyBsd),
+    DebPackageFormatFailure,
+  );
+  expect(bsdError.kind).toBe("malformed");
+
+  const nulBsd = debPackageFixture({
+    extraMembers: [{ name: "\0\0", data: Buffer.from("x"), bsdName: true }],
+  });
+  const nulBsdError = await expectFailure(
+    () => parse(nulBsd),
+    DebPackageFormatFailure,
+  );
+  expect(nulBsdError.kind).toBe("malformed");
 });
