@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
+import { isWordCharacter } from "../wordCharacter.js";
 import type { JsonValue } from "../jsonValue.js";
 import { readRecordedDateTime } from "../offsetDateTime.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
@@ -317,9 +318,6 @@ export const slugSpellings = (
     ? [{ slug: slugOf(text) }, { slug: slugOf(text, "and"), ampersand: "and" }]
     : [{ slug: slugOf(text) }];
 
-const isAlphanumeric = (character: string | undefined): boolean =>
-  character !== undefined && /[\p{L}\p{N}]/u.test(character);
-
 /** Source offsets stay UTF-16, while delimiter classification reads complete code points. */
 const previousCharacter = (text: string, at: number): string | undefined => {
   if (at === 0) return undefined;
@@ -334,11 +332,11 @@ const nextCharacter = (text: string, at: number): string | undefined => {
 
 /** Whether the character before UTF-16 offset `at` is a letter or digit, joining text that starts there to its left. */
 export const joinsBefore = (text: string, at: number): boolean =>
-  isAlphanumeric(previousCharacter(text, at));
+  isWordCharacter(previousCharacter(text, at));
 
 /** Whether the character at UTF-16 offset `at` is a letter or digit, joining text that ends there to its right. */
 export const joinsAfter = (text: string, at: number): boolean =>
-  isAlphanumeric(nextCharacter(text, at));
+  isWordCharacter(nextCharacter(text, at));
 
 /** Start offsets of `token` in `text` where neither neighbour is a letter or digit. */
 export const delimitedOffsets = (text: string, token: string): number[] => {
