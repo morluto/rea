@@ -80,3 +80,24 @@ policy enforcement. Incoming references are recovered static relationships;
 reflection, dynamic loading, and unresolved calls remain unknown. Preserve
 artifact digests, locations, diagnostics, and incomplete coverage. For archive
 members rather than code analysis, use `open_binary` and `inspect_artifact`.
+
+## Android bugreports
+
+Use `inspect_android_bugreport` for an explicit local bugreport ZIP when the
+question concerns which device and build produced it, what the report contains,
+or where a section or service dump is. No device, ADB, `open_binary`, or target
+execution is required. The CLI equivalent is `inspect-android-bugreport PATH`.
+The result is an index, not the text: each section and `DUMP OF SERVICE` has a
+`line`, `byte_offset`, `line_count` and `byte_length` in the main report. Read
+the text by extracting that member and reading the range: `open_binary` the
+ZIP, `inspect_artifact` to find the entry whose `logical_path` equals
+`main_report.path`, then `extract_artifact` with that entry's `occurrence_id`.
+This tool does not make the ZIP the active target. Do not load the whole
+report, which is often tens of megabytes.
+`duration_seconds` is what dumpstate or dumpsys printed. Members under
+`FS/data/tombstones/` and `FS/data/anr/` are listed by role and not parsed.
+Preserve the artifact SHA-256 and report `partial` coverage: it means no main
+report was selected, or a marker or header line exceeded `max_line_bytes`. A bugreport is
+the device's own snapshot at collection time, not its current or complete
+state. See
+[Android bugreport inspection](https://github.com/morluto/rea/blob/main/docs/guides/android/android-bugreport.md).

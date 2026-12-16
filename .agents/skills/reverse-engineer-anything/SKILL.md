@@ -134,6 +134,10 @@ explicit path or endpoint and do not need it.
   executable digest or binary snapshot; use `open_binary` for native code.
 - Android APK code, classes, methods, or incoming references:
   `inspect_android_package`, then focused Android tools when advertised.
+- Android bugreport ZIP (`adb bugreport`, `collect_adb_bugreport`):
+  `inspect_android_bugreport` for the build header and an index of dumpstate
+  sections and `dumpsys` service dumps, without a device. See
+  [Android bugreports](references/android-applications.md#android-bugreports).
   Archive member inventory still uses the archive route above.
 - Managed PE/CLI assembly: `inspect_managed_artifact`. One that embeds
   manifest resources also inventories them with `inspect_artifact` as

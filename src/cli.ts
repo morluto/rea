@@ -39,6 +39,7 @@ import * as protobufDescriptorsModule from "./cli/protobufDescriptorCommands.js"
 import * as managedFeatureInventoryModule from "./cli/managedFeatureInventoryCommands.js";
 import * as debPackageModule from "./cli/debPackageCommands.js";
 import * as nugetNupkgModule from "./cli/nugetNupkgCommands.js";
+import * as androidBugreportModule from "./cli/androidBugreportCommands.js";
 import * as vsixPackageModule from "./cli/vsixPackageCommands.js";
 import * as ociImageLayoutModule from "./cli/ociImageLayoutCommands.js";
 import * as yaraModule from "./cli/yaraCommands.js";
@@ -111,6 +112,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   managedFeatureInventory: managedFeatureInventoryModule,
   debPackage: debPackageModule,
   nugetNupkg: nugetNupkgModule,
+  androidBugreport: androidBugreportModule,
   vsixPackage: vsixPackageModule,
   ociImageLayout: ociImageLayoutModule,
   yara: yaraModule,

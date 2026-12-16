@@ -715,6 +715,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "extract_firmware path",
   "import_evidence_bundle path",
   "inspect_analysis_view source.path",
+  "inspect_android_bugreport path",
   "inspect_api_contract operations_path",
   "inspect_api_contract path",
   "inspect_apple_ips path",
