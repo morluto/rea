@@ -1,3 +1,5 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
+import { sortByStringKey } from "../../domain/canonicalOrdering.js";
 import { selectViewRows } from "../../domain/analysisView/selectViewRows.js";
 import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import { InvalidResidualUnknownGraphError } from "../../domain/residualUnknownGraphError.js";
@@ -89,6 +91,7 @@ export class EvidenceLedger {
   #recordBytes = new Map<string, number>();
   #cachedImmutableBundle: EvidenceBundle | undefined;
   #cachedInspectionRecords: EvidenceInspectionRecords | undefined;
+  #recordsByOperation: Map<string, Evidence[]> | undefined;
   readonly #retained: Budget;
   constructor(
     private readonly retentionPolicy: InvestigationRetentionPolicy = {},
@@ -314,16 +317,33 @@ export class EvidenceLedger {
     return [...this.#records.values()];
   }
 
-  evidenceInspectionRecords(): EvidenceInspectionRecords {
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
+    if (operation !== undefined) {
+      const records = this.#inspectionRecordsByOperation().get(operation) ?? [];
+      if (!Object.isFrozen(records))
+        Object.freeze(sortByStringKey(records, "evidence_id"));
+      return Object.freeze({
+        records,
+        unknownRevisions: this.#unknownRevisions.size,
+      });
+    }
     this.#cachedInspectionRecords ??= Object.freeze({
       records: Object.freeze(
-        [...this.#records.values()].sort((left, right) =>
-          compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
-        ),
+        sortByStringKey([...this.#records.values()], "evidence_id"),
       ),
       unknownRevisions: this.#unknownRevisions.size,
     });
     return this.#cachedInspectionRecords;
+  }
+
+  #inspectionRecordsByOperation(): Map<string, Evidence[]> {
+    if (this.#recordsByOperation === undefined) {
+      const groups = new Map<string, Evidence[]>();
+      for (const record of this.#records.values())
+        appendToMapList(groups, record.operation, record);
+      this.#recordsByOperation = groups;
+    }
+    return this.#recordsByOperation;
   }
 
   has(evidenceId: string): boolean {
@@ -566,6 +586,7 @@ export class EvidenceLedger {
     this.#unknownRevisions.clear();
     this.#cachedImmutableBundle = undefined;
     this.#cachedInspectionRecords = undefined;
+    this.#recordsByOperation = undefined;
     this.#unknownHeads.clear();
     this.#sortedUnknownHeads = undefined;
     this.#retained.restore(0);
@@ -751,6 +772,7 @@ export class EvidenceLedger {
   #commitAccounting(changes: RetentionChanges): void {
     this.#cachedImmutableBundle = undefined;
     this.#cachedInspectionRecords = undefined;
+    this.#recordsByOperation = undefined;
     for (const [id, bytes] of changes.recordBytes)
       this.#recordBytes.set(id, bytes);
     // #admitChanges admitted the delta against the same, unchanged allowance.

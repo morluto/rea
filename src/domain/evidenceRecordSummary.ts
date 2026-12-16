@@ -192,7 +192,7 @@ export interface EvidenceRecordLookup {
   evidenceForAnalysis(id: string): Evidence | undefined;
   hasEvidence(id: string): boolean;
   investigationStatistics(): InvestigationStatistics;
-  evidenceInspectionRecords(): EvidenceInspectionRecords;
+  evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords;
 }
 
 type EvidenceRecordSource =
@@ -207,8 +207,14 @@ const recordSource = (
   if ("evidenceForAnalysis" in source) {
     const hasEvidence = (link: string) => source.hasEvidence(link);
     if (filters.evidence_id === undefined) {
-      const { records, unknownRevisions } = source.evidenceInspectionRecords();
-      return { records, total: records.length, unknownRevisions, hasEvidence };
+      const { operation } = filters;
+      const { records, unknownRevisions } =
+        source.evidenceInspectionRecords(operation);
+      const total =
+        operation === undefined
+          ? records.length
+          : source.investigationStatistics().evidence_records;
+      return { records, total, unknownRevisions, hasEvidence };
     }
     const record = source.evidenceForAnalysis(filters.evidence_id);
     const statistics = source.investigationStatistics();
