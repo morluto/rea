@@ -1,3 +1,4 @@
+import { appendAll } from "../domain/appendAll.js";
 import { CordisDocumentError } from "./DshCordisYaml.js";
 import {
   parseClientToml,
@@ -939,7 +940,7 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
         const child = effective.get(key);
         if (child === undefined)
           added.push(`${JSON.stringify(key)}:${JSON.stringify(next)}`);
-        else edits.push(...jsonValueEdits(text, child, next));
+        else appendAll(edits, jsonValueEdits(text, child, next));
       }
       if (added.length > 0)
         edits.push({
@@ -960,7 +961,7 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
       children.slice(value.length),
     );
     for (const [index, child] of children.slice(0, value.length).entries())
-      edits.push(...jsonValueEdits(text, child, value[index] ?? null));
+      appendAll(edits, jsonValueEdits(text, child, value[index] ?? null));
     if (value.length > children.length) {
       const previous = children.at(-1);
       edits.push({
