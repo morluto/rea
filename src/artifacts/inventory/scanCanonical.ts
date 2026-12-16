@@ -608,12 +608,10 @@ const buildInventorySnapshot = async (
     "artifact_id",
   );
   const orderedOccurrences = sortByStringKey(input.occurrences, "logical_path");
-  const orderedEdges = sortByStringKey(edges, "edge_id").map(
-    (edge, ordinal) => ({
-      ...edge,
-      ordinal,
-    }),
-  );
+  const orderedEdges = sortByStringKey(edges, "edge_id");
+  orderedEdges.forEach((edge, ordinal) => {
+    edge.ordinal = ordinal;
+  });
 
   try {
     await verifyRootDigest(
