@@ -10,7 +10,7 @@ import {
 
 const limit = (
   maximumBytes: number,
-  source: BridgeMaxRequestBytes["source"] = "setting",
+  source: BridgeMaxReplyBytes["source"] = "setting",
 ): BridgeMaxReplyBytes => ({ maximumBytes, source });
 
 const PROOF = "ab".repeat(32);
@@ -122,7 +122,7 @@ it("reports the configured ceiling when a response frame does not fit", () => {
   expect(caught).toBeInstanceOf(AnalysisResourceConstraintError);
   const error = caught as AnalysisResourceConstraintError;
   expect(error._tag).toBe("AnalysisResourceConstraintError");
-  expect(error.operation).toBe("cutter_command");
+  expect(error.operation).toBe("cutter_bridge_reply");
   expect(error.resource).toBe("transport");
   expect(error.reportedLimits).toMatchObject({
     max_reply_bytes: 64,
