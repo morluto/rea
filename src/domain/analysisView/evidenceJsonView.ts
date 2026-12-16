@@ -291,7 +291,6 @@ const budgetedPageEnd = (
   while (end < last) {
     const chunk = doc.chunks[chunkIndex]!;
     const units = chunk.length - inChunk;
-    // jsonParts keeps surrogate pairs together within a chunk.
     if (units <= remaining && units <= last - end) {
       const text = inChunk === 0 ? chunk : chunk.slice(inChunk);
       const bytes = Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
