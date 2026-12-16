@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 
 import { compileIbtoolFixture } from "../fixtures/ibtool.js";
 
@@ -37,8 +37,21 @@ beforeEach(() => {
   command.cleanupResources.length = 0;
 });
 
+const silentExitAfter = (elapsed: number) => {
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  onTestFinished(() => {
+    now.mockRestore();
+  });
+  const exit = compilerExit(255);
+  command.exec.mockImplementationOnce(async () => {
+    now.mockReturnValue(elapsed);
+    throw exit;
+  });
+  return exit;
+};
+
 it("retries a silent exit once with the remaining compile budget", async () => {
-  command.exec.mockRejectedValueOnce(compilerExit(255));
+  silentExitAfter(37_500);
 
   await compileIbtoolFixture(source, output);
 
@@ -47,8 +60,18 @@ it("retries a silent exit once with the remaining compile budget", async () => {
   const [first, second] = command.exec.mock.calls;
   expect(second?.slice(0, 2)).toEqual(first?.slice(0, 2));
   expect(first?.[2]).toEqual({ timeout: 90_000 });
-  expect(second?.[2].timeout).toBeGreaterThan(0);
-  expect(second?.[2].timeout).toBeLessThanOrEqual(90_000);
+  expect(second?.[2]).toEqual({ timeout: 52_500 });
+  expect(command.close).toHaveBeenCalledTimes(1);
+});
+
+it("stops when the silent exit consumes the compile budget", async () => {
+  const exit = silentExitAfter(90_000);
+
+  await expect(compileIbtoolFixture(source, output)).rejects.toHaveProperty(
+    "cause",
+    exit,
+  );
+  expect(command.exec).toHaveBeenCalledTimes(1);
   expect(command.close).toHaveBeenCalledTimes(1);
 });
 
