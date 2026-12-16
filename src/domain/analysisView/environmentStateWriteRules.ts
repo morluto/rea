@@ -13,12 +13,12 @@ import {
   sortedStrings,
   type Ampersand,
   type ClockFormat,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 import {
   showsFixedWidth,
   trimmedLike,
   type ClockPattern,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 
 /** What a write tool does to the state, by method and the target its path names. */
 export type WriteEffect = "create" | "update" | "delete" | "document" | "none";
@@ -315,6 +315,8 @@ export interface StateWritePlan {
   readonly target: string | null;
   readonly served: boolean;
   readonly reason: WriteReason | null;
+  /** Evidence-based explanation when a write could not be linked to a state target. */
+  readonly reason_detail?: string;
   readonly exemplar_ordinal: number | null;
   /** The record whose response showed the written entity or document, and where; a create's later read whose fields the entity adds to the response's. */
   readonly observation: {

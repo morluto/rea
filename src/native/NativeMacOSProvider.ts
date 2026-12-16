@@ -22,6 +22,7 @@ import {
   AnalysisCleanupLeaseGroup,
   ArtifactResourceScope,
   withArtifactTargetIdentity,
+  withMachoTargetSource,
 } from "../resources/index.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
@@ -136,7 +137,6 @@ import {
 } from "./NativeMachoInspection.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
-import { withNativeMachoSource } from "./NativeMachoSource.js";
 import { readMachoCommandNames } from "../domain/apple/machoCommandNames.js";
 import {
   assertSelectedMachoSlice,
@@ -393,6 +393,9 @@ class NativeMacOSClient implements AnalysisClient {
             createAnalysisExecution(observation.value.result, IDENTITY, {
               limitations: observation.value.limitations,
               locations: observation.value.locations,
+              ...(observation.value.subject === undefined
+                ? {}
+                : { subject: observation.value.subject }),
             }),
           )
         : err(resolvedAnalysisError(observation.error));
@@ -536,7 +539,7 @@ class NativeMacOSClient implements AnalysisClient {
       );
     try {
       return await this.#machoResources.run(() =>
-        withNativeMachoSource(
+        withMachoTargetSource(
           this.target,
           this.#machoResources,
           signal,
@@ -835,6 +838,7 @@ class NativeMacOSClient implements AnalysisClient {
           : { bundle_provenance: bundleProvenance }),
         designated_requirement: requirementText,
         entitlements: entitlementValue.value,
+        carplay: entitlementValue.carplay,
         slices: {
           described,
           architectures,
@@ -1308,7 +1312,7 @@ class NativeMacOSClient implements AnalysisClient {
       basename(this.target.path),
     );
     const inspect = (privateOperand?: string) =>
-      withNativeMachoSource(
+      withMachoTargetSource(
         this.target,
         this.#machoResources,
         signal,

@@ -296,16 +296,7 @@ export class ExportResources {
       this.#cleanup.bindCleanupError(error);
       if (!this.#retained && this.scope !== undefined) {
         this.#retained = true;
-        const cleanup = this.#cleanup;
-        this.scope.retain(
-          {
-            close: () => cleanup.release(),
-            get cleanupResources() {
-              return cleanup.cleanupResources;
-            },
-          },
-          this.root,
-        );
+        this.scope.retain(this.#cleanup.asCloseOwner(), this.root);
       }
       return err(error);
     }

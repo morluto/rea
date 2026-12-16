@@ -23,12 +23,22 @@ export class UpdateCommandProgress {
     this.#sink = new Writable({
       write: (chunk: Buffer, encoding, callback) => {
         this.#pendingWrites++;
-        destination.write(chunk, encoding, (cause) => {
+        let settled = false;
+        const acknowledge = (cause?: Error | null): void => {
+          if (settled) return;
+          settled = true;
           this.#pendingWrites--;
           callback(cause);
           // A destination can emit its write error after invoking the callback.
           setImmediate(() => this.#releaseDestination());
-        });
+        };
+        try {
+          destination.write(chunk, encoding, acknowledge);
+        } catch (cause: unknown) {
+          acknowledge(
+            cause instanceof Error ? cause : new Error(String(cause)),
+          );
+        }
       },
     });
     this.#finished = finished(this.#sink, { cleanup: true }).then(

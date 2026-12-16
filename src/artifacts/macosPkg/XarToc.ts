@@ -42,6 +42,8 @@ export interface XarTocFile {
   readonly id: string | null;
   readonly path: string;
   readonly type: string;
+  /** The `<type>` element's `link` attribute: `original` or a file id for hard links. */
+  readonly typeLink: string | null;
   /** Octal `<mode>` as a uint32, or null when absent, malformed or out of range. */
   readonly mode: number | null;
   readonly data: XarFileData | null;
@@ -292,7 +294,8 @@ const walkFiles = (
       );
     state.totalPathBytes += pathBytes;
     const path = prefix === "" ? name : `${prefix}/${name}`;
-    const type = (childText(file, "type") ?? "file").trim() || "file";
+    const typeElement = childElement(file, "type");
+    const type = (typeElement?.textContent ?? "file").trim() || "file";
     const data = parseData(file);
     if (!data.ok) {
       state.refusals.push({ path, error: data.error });
@@ -301,6 +304,7 @@ const walkFiles = (
         id: file.getAttribute("id") || null,
         path,
         type,
+        typeLink: typeElement?.getAttribute("link")?.trim() || null,
         mode: parseMode(childText(file, "mode")),
         data: data.value,
         link: childText(file, "link") ?? null,
@@ -403,6 +407,13 @@ const parseXarTocDocument = (
     refusals: state.refusals,
   });
 };
+
+/** A regular file, or the original member of a hard-link set, carries heap data. */
+export const xarRecordCarriesData = (
+  file: Pick<XarTocFile, "type" | "typeLink">,
+): boolean =>
+  file.type === "file" ||
+  (file.type === "hardlink" && file.typeLink === "original");
 
 export const heapRangeRefusal = (
   file: XarTocFile,

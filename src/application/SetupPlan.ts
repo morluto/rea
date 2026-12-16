@@ -5,7 +5,7 @@ import type { LinuxPackageFamily } from "./HopperReleaseFeed.js";
 import {
   hopperSetupSupport,
   linuxHopperInstallDisclosure,
-  type LinuxDistribution,
+  type HopperSetupSupport,
 } from "./LinuxHopper.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
 import { macHopperUserApplicationPath } from "../hopperPaths/MacHopperPaths.js";
@@ -28,22 +28,11 @@ import type { DoctorReport } from "./Doctor.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { registrationEnvironmentProposal } from "./UserConfigurationLocation.js";
 
-/**
- * Whether automated Hopper installation can run on this host, and why not.
- * `unknown`: the host meets REA's own prerequisites, but the selected release
- * declares its minimum macOS version only in metadata the installer reads
- * after approval, so planning cannot claim the release supports this host.
- */
-export type HopperInstallEligibility =
-  | { readonly supported: true }
-  | { readonly supported: "unknown" }
-  | { readonly supported: false; readonly remediation: string };
-
 /** Read-only setup facts shared by client selection and preflight. */
 export interface SetupDiscovery {
   readonly initialDoctor: Awaited<ReturnType<SetupHost["doctor"]>>;
   readonly installHopper: boolean;
-  readonly hopperInstall: HopperInstallEligibility;
+  readonly hopperInstall: HopperSetupSupport;
   readonly clients: readonly SetupClient[];
   readonly detectedClientIds: readonly string[];
   readonly defaultClientIds: readonly string[];
@@ -76,8 +65,8 @@ export const discoverSetupState = async (input: {
     input.host.platform === "linux"
       ? await input.host.linuxDistribution()
       : undefined;
-  const hopperInstall = hopperInstallEligibility(
-    input.host.platform,
+  const hopperInstall = hopperSetupSupport(
+    input.host,
     input.host.platform === "darwin"
       ? await input.host.macosVersion()
       : undefined,
@@ -152,6 +141,16 @@ export const discoverSetupState = async (input: {
   };
 };
 
+const blockedSetupPlan = (
+  selectedClients: readonly SetupClient[],
+  blocker: string,
+) => ({
+  plannedActions: [],
+  selectedClients,
+  clientsToConfigure: [],
+  blocker,
+});
+
 /** Preflight exactly the selected clients and produce their concrete actions. */
 export const planSetupActions = async (input: {
   readonly discovery: SetupDiscovery;
@@ -176,12 +175,7 @@ export const planSetupActions = async (input: {
   );
   const unknownClient = input.clientIds.find((id) => !byId.has(id));
   if (unknownClient !== undefined) {
-    return {
-      plannedActions: [],
-      selectedClients: [],
-      clientsToConfigure: [],
-      blocker: `Unsupported setup client: ${unknownClient}.`,
-    };
+    return blockedSetupPlan([], `Unsupported setup client: ${unknownClient}.`);
   }
   const selectedClients = input.clientIds.flatMap((id) => {
     const client = byId.get(id);
@@ -189,22 +183,15 @@ export const planSetupActions = async (input: {
   });
   const hopperCache = input.host.linuxHopperReleaseCache;
   if (input.discovery.installHopper && hopperCache?.ok === false)
-    return {
-      plannedActions: [],
-      selectedClients,
-      clientsToConfigure: [],
-      blocker: hopperCache.error.message,
-    };
+    return blockedSetupPlan(selectedClients, hopperCache.error.message);
   if (
     selectedClients.length > 0 &&
     input.host.registrationCommandBlocker !== undefined
   )
-    return {
-      plannedActions: [],
+    return blockedSetupPlan(
       selectedClients,
-      clientsToConfigure: [],
-      blocker: input.host.registrationCommandBlocker,
-    };
+      input.host.registrationCommandBlocker,
+    );
   // Selecting both Windsurf and Devin grants one write to the Cortex row.
   const registrationOwners = new Set<string>();
   const writeClients = selectedClients.filter((client) => {
@@ -215,24 +202,14 @@ export const planSetupActions = async (input: {
   });
   const inspections = await inspectSelectedClients(input, writeClients);
   if ("blocker" in inspections)
-    return {
-      plannedActions: [],
-      selectedClients,
-      clientsToConfigure: [],
-      blocker: inspections.blocker,
-    };
+    return blockedSetupPlan(selectedClients, inspections.blocker);
   let skillDestinations: readonly SkillDestination[] = [];
   try {
     if (input.installSkill)
       skillDestinations = input.host.skillDestinations(input.skillClientIds);
   } catch (cause: unknown) {
     if (!(cause instanceof SetupSkillInstallError)) throw cause;
-    return {
-      plannedActions: [],
-      selectedClients,
-      clientsToConfigure: [],
-      blocker: cause.remediation,
-    };
+    return blockedSetupPlan(selectedClients, cause.remediation);
   }
   const clientPlans = plannedClientWrites(
     inspections,
@@ -452,24 +429,6 @@ export const hopperInstallRefusal = (
   discovery.installHopper && discovery.hopperInstall.supported === false
     ? discovery.hopperInstall.remediation
     : undefined;
-
-/**
- * The setup-planning view of the shared Hopper install decision. Discovery
- * already read the platform facts; this collapses the macOS release-minimum
- * check into the `unknown` state setup planning carries.
- */
-const hopperInstallEligibility = (
-  platform: NodeJS.Platform,
-  macosVersion: string | undefined,
-  linuxDistribution: LinuxDistribution | undefined,
-): HopperInstallEligibility => {
-  const support = hopperSetupSupport(platform, macosVersion, linuxDistribution);
-  return support.supported === "unknown"
-    ? { supported: "unknown" }
-    : support.supported === true
-      ? { supported: true }
-      : { supported: false, remediation: support.remediation };
-};
 
 const clientConfigurationDetail = (
   client: SetupClient,

@@ -1,3 +1,7 @@
+import type {
+  StateRecordFacts,
+  StateTimeline,
+} from "../environment/StateRecordChronology.js";
 import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { parseExactJson } from "../exactJsonNumber.js";
@@ -26,8 +30,6 @@ import {
   STATE_BODY_LIMIT_BYTES,
   type ParsedBody,
   type ParsedRequestBody,
-  type StateRecordFacts,
-  type StateTimeline,
 } from "./environmentStateRules.js";
 import {
   base64PrefixChars,

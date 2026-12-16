@@ -16,11 +16,11 @@ import {
   slugOf,
   slugSpellings,
   zoneMinutesForFormat,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 import {
   CLOCK_PATTERNS,
   clockDigits,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 
 type SourcePart = Exclude<ComposedPart, { readonly text: string }>;
 

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Logger } from "pino";
 
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { withCommandCancellation } from "./commandCancellation.js";
@@ -354,7 +354,7 @@ export const registerRoutedCommand = (
           (key) => values[key] !== undefined,
         );
         return withCommandCancellation((signal) =>
-          logCliCommand(logger, name, async () => {
+          logProjected(logger, name, async () => {
             const shared = await readJsonInputs(
               routes[0]!.description,
               values,

@@ -9,6 +9,7 @@ import {
   carriedReason,
 } from "../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { referenceEdgeSchema } from "../domain/native/nativeReference.js";
@@ -648,10 +649,16 @@ export const reconcileHopperCallers = async (
           "memory",
           describeScan(scan),
           { allowance_bytes: HOPPER_CALLER_SCAN_RETENTION_BYTES },
-          {
-            retryable: false,
-            remediationAction: hopperCallerScanRecovery(scan, scanBudget),
-          },
+          fixedAllowanceOptions(
+            "The Hopper caller reconciliation retention allowance",
+            "report",
+            {
+              limit: HOPPER_CALLER_SCAN_RETENTION_BYTES,
+              unit: "bytes",
+              narrowing:
+                "Select a procedure with fewer expanded references, or use another provider; hopper.caller_scan_budget_ms does not raise this allowance.",
+            },
+          ),
         ),
         { scan, destinations: index.destinations },
       ),

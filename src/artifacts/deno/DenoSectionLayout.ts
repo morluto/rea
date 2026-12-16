@@ -109,7 +109,8 @@ export interface DenoRemoteTable extends DenoCountedRegion {
 
 export interface DenoParsedSection {
   readonly metadata: DenoObservedMetadata;
-  readonly npmSnapshotByteLength: number;
+  /** The declared-but-unexamined npm snapshot region: its length and its byte account. */
+  readonly npmSnapshot: DenoByteRange;
   readonly specifiers: DenoCountedRegion;
   readonly redirects: DenoCountedRegion;
   readonly remoteModules: DenoRemoteTable;
@@ -201,7 +202,7 @@ export const parseDenoSection = async (
     "metadata JSON",
   );
   const metadata = observeMetadata(decodeJson(metadataBytes, "metadata JSON"));
-  const npmSnapshotByteLength = takeRange(await u64(), "npm snapshot").length;
+  const npmSnapshot = takeRange(await u64(), "npm snapshot");
 
   const specifierStart = cursor;
   const specifierCount = await u32();
@@ -359,7 +360,7 @@ export const parseDenoSection = async (
     throw denoFormatFailure("closing marker does not match d3n0l4nd");
   return {
     metadata,
-    npmSnapshotByteLength,
+    npmSnapshot,
     specifiers,
     redirects,
     remoteModules,

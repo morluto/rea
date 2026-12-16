@@ -434,7 +434,7 @@ it("rejects invalid tool input before reaching the provider", async () => {
 
   const rejected = await client.callTool({
     name: "inspect_adb_device",
-    arguments: { serial: "bad serial" },
+    arguments: { serial: "bad'serial" },
   });
   expect(rejected.isError).toBe(true);
   expect(parseMcpToolError(rejected)).toMatchObject({

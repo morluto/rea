@@ -365,3 +365,168 @@ describe("parameters that ask for an order", () => {
     expect(explainLine(line("?reverse=true", [1, 2, 3, 4]))).toBeUndefined();
   });
 });
+
+it("declines unsupported PostgREST filters before selecting rows", () => {
+  const parameters = {
+    id: { role: "filter", field: "id", syntax: "postgrest" },
+    other: { role: "filter", field: "id", syntax: "postgrest" },
+  } as const;
+  const rows = [entity({ id: 1 }), entity({ id: 2 }), entity({ id: null })];
+  for (const bad of [
+    "eq.otherBad",
+    "neq.otherBad",
+    "in.(1,otherBad)",
+    "gt.otherBad",
+    "not.eq.otherBad",
+  ])
+    for (const prefix of [[], [["other", "eq.99"]]] as const)
+      expect(
+        evaluateQuery(parameters, new Map([...prefix, ["id", bad]]), rows),
+      ).toBeUndefined();
+  expect(
+    evaluateQuery(parameters, new Map([["id", "eq.1"]]), rows)?.page.map(
+      (row) => row.fields["id"],
+    ),
+  ).toEqual([1]);
+  expect(
+    evaluateQuery(parameters, new Map([["id", "is.null"]]), rows)?.page,
+  ).toEqual([rows[2]]);
+  expect(
+    evaluateQuery(parameters, new Map([["id", "eq.otherBad"]]), [
+      entity({ id: null }),
+    ]),
+  ).toBeUndefined();
+});
+
+it("keeps PostgREST numeric ordering without guessing text collation", () => {
+  const parameters = { order: { role: "sort", syntax: "postgrest" } } as const;
+  const rows = [
+    entity({ id: 1, title: "a" }),
+    entity({ id: 2, title: "B" }),
+    entity({ id: null, title: "c" }),
+  ];
+  expect(
+    evaluateQuery(parameters, new Map([["order", "title.asc"]]), rows),
+  ).toBeUndefined();
+  expect(
+    evaluateQuery(parameters, new Map([["order", "id.asc"]]), rows)?.page.map(
+      (row) => row.fields["id"],
+    ),
+  ).toEqual([1, 2, null]);
+  expect(
+    evaluateQuery(parameters, new Map([["order", "id.desc"]]), rows)?.page.map(
+      (row) => row.fields["id"],
+    ),
+  ).toEqual([null, 2, 1]);
+  expect(
+    evaluateQuery(
+      parameters,
+      new Map([["order", "id.desc.nullslast"]]),
+      rows,
+    )?.page.map((row) => row.fields["id"]),
+  ).toEqual([2, 1, null]);
+  expect(
+    evaluateQuery(
+      { order: { role: "sort" } },
+      new Map([["order", "title:asc"]]),
+      rows,
+    )?.page.map((row) => row.fields["title"]),
+  ).toEqual(["a", "B", "c"]);
+});
+
+it("requires Boolean evidence for Boolean IS predicates and decimal evidence for decimal operands", () => {
+  const parameters = {
+    id: { role: "filter", field: "id", syntax: "postgrest" },
+  } as const;
+  for (const value of [
+    "is.true",
+    "is.false",
+    "is.unknown",
+    "not.is.false",
+    "eq.1.0",
+    "eq.1e0",
+    "in.(1,2e0)",
+  ])
+    expect(
+      evaluateQuery(parameters, new Map([["id", value]]), [
+        entity({ id: 1 }),
+        entity({ id: 2 }),
+      ]),
+    ).toBeUndefined();
+  for (const value of ["is.true", "is.false", "is.unknown"])
+    for (const id of ["text", null])
+      expect(
+        evaluateQuery(parameters, new Map([["id", value]]), [entity({ id })]),
+      ).toBeUndefined();
+  const booleans = [
+    entity({ id: true }),
+    entity({ id: false }),
+    entity({ id: null }),
+  ];
+  for (const [value, index] of [
+    ["is.true", 0],
+    ["is.false", 1],
+    ["is.unknown", 2],
+  ] as const)
+    expect(
+      evaluateQuery(parameters, new Map([["id", value]]), booleans)?.page,
+    ).toEqual([booleans[index]]);
+  expect(
+    evaluateQuery(parameters, new Map([["id", "eq.1.50"]]), [
+      entity({ id: 1.5 }),
+      entity({ id: 2 }),
+    ])?.page.map((row) => row.fields["id"]),
+  ).toEqual([1.5]);
+});
+
+it("retains PostgREST operand evidence after the final row disappears", () => {
+  const filter = (
+    observed_types: readonly ("string" | "integer" | "decimal" | "boolean")[],
+  ) =>
+    ({
+      field: {
+        role: "filter",
+        field: "field",
+        syntax: "postgrest",
+        observed_types: Array.from(observed_types),
+      },
+    }) as const;
+  for (const [types, value] of [
+    [["string"], "eq.new"],
+    [["string"], "like.*new*"],
+    [["integer"], "eq.2"],
+    [["boolean"], "is.true"],
+    [["decimal"], "eq.1.5"],
+  ] as const)
+    expect(
+      evaluateQuery(filter(types), new Map([["field", value]]), [])?.page,
+    ).toEqual([]);
+  for (const [types, value] of [
+    [["integer"], "eq.1.5"],
+    [["integer"], "in.(1,2e0)"],
+    [["integer"], "is.true"],
+    [["boolean"], "eq.not-a-boolean"],
+  ] as const)
+    expect(
+      evaluateQuery(filter(types), new Map([["field", value]]), []),
+    ).toBeUndefined();
+  expect(
+    evaluateQuery(filter(["integer"]), new Map([["field", "eq.2"]]), [
+      entity({ field: "new-type" }),
+    ])?.page,
+  ).toEqual([]);
+  expect(
+    evaluateQuery(filter(["boolean"]), new Map([["field", "is.true"]]), [
+      entity({ field: "new-type" }),
+    ]),
+  ).toBeUndefined();
+  expect(
+    evaluateQuery(
+      {
+        field: { role: "filter", field: "field", syntax: "postgrest" },
+      },
+      new Map([["field", "eq.new"]]),
+      [],
+    ),
+  ).toBeUndefined();
+});

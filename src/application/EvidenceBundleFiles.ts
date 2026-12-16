@@ -16,6 +16,7 @@ import {
   EvidenceFileError,
   EvidenceIntegrityError,
   type PublishedEvidenceFile,
+  type EvidencePublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -211,6 +212,7 @@ export const writeEvidenceBundle = async (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
   operation = "export_evidence_bundle",
+  recovery?: EvidencePublicationRecovery,
 ): Promise<
   Result<
     { readonly path: string; readonly bytes: number },
@@ -250,5 +252,6 @@ export const writeEvidenceBundle = async (
     overwrite,
     resources,
     signal === undefined ? undefined : { signal, operation },
+    recovery,
   );
 };

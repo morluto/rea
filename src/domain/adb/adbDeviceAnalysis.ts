@@ -16,18 +16,20 @@ export const ADB_DEVICE_OBSERVATION_AUTHORITY: EvidenceAuthority =
   "external-service";
 
 /**
- * Device serials as adb prints them: emulator-5554, USB identifiers, and
- * host:port transports. The pattern keeps arguments free of whitespace and
- * quotes; argv is positional in the provider, so this is admission hygiene
- * rather than injection defense.
+ * Device serials as adb prints them: emulator-5554, USB identifiers, host:port
+ * transports, and wireless-debugging mDNS instances, whose name keeps the space
+ * of a renamed instance (`adb-<serial>-<id> (2)._adb-tls-connect._tcp`). The
+ * pattern admits spaces only between other characters and keeps arguments free
+ * of other whitespace and quotes; argv is positional in the provider, so this
+ * is admission hygiene rather than injection defense.
  */
 const deviceSerialSchema = z
   .string()
   .min(1)
   .max(256)
   .regex(
-    /^[^\x00\s"']+$/u,
-    "Device serial cannot contain whitespace or quotes",
+    /^[^\x00\s"']+(?: +[^\x00\s"']+)*$/u,
+    "Device serial cannot contain quotes, or whitespace other than inner spaces",
   );
 
 /**

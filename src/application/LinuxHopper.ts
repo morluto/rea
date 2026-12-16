@@ -1,4 +1,4 @@
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import { macosMajorVersion } from "../domain/macosVersion.js";
 import { unsupportedHopperHostAdvice } from "../hopperPaths/HopperLauncherDiscovery.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
@@ -74,10 +74,11 @@ export type HopperSetupSupport =
  * release's minimum is unknown until the installer reads it.
  */
 export const hopperSetupSupport = (
-  platform: NodeJS.Platform,
+  host: HostPlatform,
   macosVersion: string | undefined,
   linuxDistribution: LinuxDistribution | undefined,
 ): HopperSetupSupport => {
+  const { platform } = host;
   if (platform === "darwin") {
     const major = macosMajorVersion(macosVersion);
     if (major === undefined)
@@ -98,9 +99,10 @@ export const hopperSetupSupport = (
           remediation:
             unsupportedLinuxHopperSetupRemediation(linuxDistribution),
         };
+  const advice = unsupportedHopperHostAdvice(host);
   return {
     supported: false,
-    remediation: `${unsupportedHopperHostAdvice(platform).reason} Run rea setup without --install-hopper. ${unsupportedHopperHostAdvice(platform).alternative}.`,
+    remediation: `${advice.reason} Run rea setup without --install-hopper. ${advice.alternative}.`,
   };
 };
 

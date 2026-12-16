@@ -100,6 +100,8 @@ interface SettingDefinition {
   readonly relatedProviders?: readonly string[];
   readonly operations: readonly string[];
   readonly parameter?: string;
+  /** Operation-specific guidance that accompanies an adjustable budget refusal. */
+  readonly budgetRecoveryContext?: string;
 }
 const timer = {
   minimum: 1,
@@ -534,6 +536,8 @@ export const ANALYSIS_SETTINGS = {
     appliesAt: "next_operation",
     provider: "rea-function-comparison",
     operations: ["match_native_functions"],
+    budgetRecoveryContext:
+      "This allowance bounds retained representation. Splitting inventories changes global name and body uniqueness and can change the match results.",
   },
   "bridge.max_request_bytes": {
     updateMode: "runtime",
@@ -565,6 +569,8 @@ export const ANALYSIS_SETTINGS = {
     provider: "hopper",
     relatedProviders: ["ghidra"],
     operations: hopperAndGhidraBridgeOperations,
+    budgetRecoveryContext:
+      "Request a smaller page or narrower selection. The oversized reply ended the bridge connection. Start a new provider session before retrying.",
   },
   "debugger.command_deadline_ms": {
     updateMode: "runtime",

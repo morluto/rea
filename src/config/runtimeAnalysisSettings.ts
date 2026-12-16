@@ -1,4 +1,7 @@
-import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
+import type {
+  AnalysisSettingId,
+  AnalysisSettingsReader,
+} from "../domain/analysisSettings.js";
 import {
   currentAnalysisOperationSnapshot,
   currentAnalysisSettingOverride,
@@ -61,144 +64,128 @@ export const runtimeAnalysisConfig = (
     (read === undefined
       ? currentAnalysisOperationSnapshot()?.overrides
       : read().overrides) ?? {};
-  const admit = (id: keyof NonNullable<AppConfig["invalidRuntimeSeeds"]>) => {
+  const admit = (id: AnalysisSettingId) => {
     const error = config.invalidRuntimeSeeds?.[id];
     if (error !== undefined) throw error;
   };
+  const settingOverride = (id: AnalysisSettingId) => {
+    const value = overrides()[id];
+    if (value === undefined) admit(id);
+    return value;
+  };
+  // Only nullable limits can use null in place of a launch seed.
+  const numberOverride = (id: AnalysisSettingId) => {
+    const value = settingOverride(id);
+    if (value === null) admit(id);
+    return value;
+  };
+  const bridgeLimit = (
+    id: "bridge.max_request_bytes" | "bridge.max_reply_bytes",
+    seed: AppConfig["bridgeMaxRequestBytes"],
+  ) => ({
+    get maximumBytes() {
+      return numberOverride(id) ?? seed.maximumBytes;
+    },
+    get source() {
+      return settingOverride(id) === undefined ? seed.source : "runtime";
+    },
+  });
   return {
     ...config,
     get ghidraStartupTimeoutMs() {
       return (
-        overrides()["ghidra.startup_timeout_ms"] ??
-        (admit("ghidra.startup_timeout_ms"), config.ghidraStartupTimeoutMs)
+        numberOverride("ghidra.startup_timeout_ms") ??
+        config.ghidraStartupTimeoutMs
       );
     },
     get hopperStartupTimeoutMs() {
       return (
-        overrides()["hopper.startup_timeout_ms"] ??
-        (admit("hopper.startup_timeout_ms"), config.hopperStartupTimeoutMs)
+        numberOverride("hopper.startup_timeout_ms") ??
+        config.hopperStartupTimeoutMs
       );
     },
     get hopperStartupTimeoutSource() {
-      if (overrides()["hopper.startup_timeout_ms"] !== undefined)
-        return "runtime";
-      admit("hopper.startup_timeout_ms");
-      return config.hopperStartupTimeoutSource;
+      return settingOverride("hopper.startup_timeout_ms") === undefined
+        ? config.hopperStartupTimeoutSource
+        : "runtime";
     },
     get ghidraDecompileTimeoutSeconds() {
-      const value = overrides()["ghidra.decompile_timeout_seconds"];
-      if (value !== undefined) return value === null ? undefined : value;
-      admit("ghidra.decompile_timeout_seconds");
-      return config.ghidraDecompileTimeoutSeconds;
+      const value = settingOverride("ghidra.decompile_timeout_seconds");
+      return value === null
+        ? undefined
+        : (value ?? config.ghidraDecompileTimeoutSeconds);
     },
     get ghidraDecompileMaxPayloadMiB() {
-      const value = overrides()["ghidra.decompile_max_payload_mib"];
-      if (value !== undefined) return value === null ? undefined : value;
-      admit("ghidra.decompile_max_payload_mib");
-      return config.ghidraDecompileMaxPayloadMiB;
+      const value = settingOverride("ghidra.decompile_max_payload_mib");
+      return value === null
+        ? undefined
+        : (value ?? config.ghidraDecompileMaxPayloadMiB);
     },
     get ghidraValueFlowMaxOperations() {
       return (
-        overrides()["ghidra.value_flow_max_operations"] ??
-        (admit("ghidra.value_flow_max_operations"),
+        numberOverride("ghidra.value_flow_max_operations") ??
         config.ghidraValueFlowMaxOperations ??
-          DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS)
+        DEFAULT_GHIDRA_VALUE_FLOW_MAX_OPERATIONS
       );
     },
     get ghidraValueFlowMaxInputsPerOperation() {
       return (
-        overrides()["ghidra.value_flow_max_inputs_per_operation"] ??
-        (admit("ghidra.value_flow_max_inputs_per_operation"),
+        numberOverride("ghidra.value_flow_max_inputs_per_operation") ??
         config.ghidraValueFlowMaxInputsPerOperation ??
-          DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION)
+        DEFAULT_GHIDRA_VALUE_FLOW_MAX_INPUTS_PER_OPERATION
       );
     },
     get ghidraValueFlowMaxEdges() {
       return (
-        overrides()["ghidra.value_flow_max_edges"] ??
-        (admit("ghidra.value_flow_max_edges"),
-        config.ghidraValueFlowMaxEdges ?? DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES)
+        numberOverride("ghidra.value_flow_max_edges") ??
+        config.ghidraValueFlowMaxEdges ??
+        DEFAULT_GHIDRA_VALUE_FLOW_MAX_EDGES
       );
     },
     get ghidraInstructionSearchMaxInstructions() {
       return (
-        overrides()["ghidra.instruction_search_max_instructions"] ??
-        (admit("ghidra.instruction_search_max_instructions"),
+        numberOverride("ghidra.instruction_search_max_instructions") ??
         config.ghidraInstructionSearchMaxInstructions ??
-          DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS)
+        DEFAULT_GHIDRA_INSTRUCTION_SEARCH_MAX_INSTRUCTIONS
       );
     },
     regexMatchingDeadline: {
       get deadlineMs() {
         return (
-          overrides()["regex.matching_deadline_ms"] ??
-          (admit("regex.matching_deadline_ms"), deadline.deadlineMs)
+          numberOverride("regex.matching_deadline_ms") ?? deadline.deadlineMs
         );
       },
       get source() {
-        if (overrides()["regex.matching_deadline_ms"] !== undefined)
-          return "runtime";
-        admit("regex.matching_deadline_ms");
-        return deadline.source;
+        return settingOverride("regex.matching_deadline_ms") === undefined
+          ? deadline.source
+          : "runtime";
       },
     },
     regexWorkerHeapRequest: {
       get heapMiB() {
-        return (
-          overrides()["regex.worker_heap_request_mib"] ??
-          (admit("regex.worker_heap_request_mib"), heap.heapMiB)
-        );
+        return numberOverride("regex.worker_heap_request_mib") ?? heap.heapMiB;
       },
       get source() {
-        if (overrides()["regex.worker_heap_request_mib"] !== undefined)
-          return "runtime";
-        admit("regex.worker_heap_request_mib");
-        return heap.source;
+        return settingOverride("regex.worker_heap_request_mib") === undefined
+          ? heap.source
+          : "runtime";
       },
     },
     hopperCallerScanBudget: {
       ...scan,
       get milliseconds() {
         return (
-          overrides()["hopper.caller_scan_budget_ms"] ??
-          (admit("hopper.caller_scan_budget_ms"), scan.milliseconds)
+          numberOverride("hopper.caller_scan_budget_ms") ?? scan.milliseconds
         );
       },
       get source() {
-        if (overrides()["hopper.caller_scan_budget_ms"] !== undefined)
-          return "runtime";
-        admit("hopper.caller_scan_budget_ms");
-        return scan.source;
+        return settingOverride("hopper.caller_scan_budget_ms") === undefined
+          ? scan.source
+          : "runtime";
       },
     },
-    bridgeMaxRequestBytes: {
-      get maximumBytes() {
-        return (
-          overrides()["bridge.max_request_bytes"] ??
-          (admit("bridge.max_request_bytes"), bridge.maximumBytes)
-        );
-      },
-      get source() {
-        if (overrides()["bridge.max_request_bytes"] !== undefined)
-          return "runtime";
-        admit("bridge.max_request_bytes");
-        return bridge.source;
-      },
-    },
-    bridgeMaxReplyBytes: {
-      get maximumBytes() {
-        return (
-          overrides()["bridge.max_reply_bytes"] ??
-          (admit("bridge.max_reply_bytes"), bridgeReply.maximumBytes)
-        );
-      },
-      get source() {
-        if (overrides()["bridge.max_reply_bytes"] !== undefined)
-          return "runtime";
-        admit("bridge.max_reply_bytes");
-        return bridgeReply.source;
-      },
-    },
+    bridgeMaxRequestBytes: bridgeLimit("bridge.max_request_bytes", bridge),
+    bridgeMaxReplyBytes: bridgeLimit("bridge.max_reply_bytes", bridgeReply),
   };
 };
 

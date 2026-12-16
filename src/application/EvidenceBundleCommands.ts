@@ -4,6 +4,7 @@ import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import {
   EvidenceFileError,
   type PublishedEvidenceFile,
+  type EvidencePublicationRecovery,
 } from "../domain/evidenceErrors.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
@@ -88,6 +89,7 @@ export const exportEvidenceBundleCommand = async (
         overwrite,
         signal,
         "export_evidence_bundle",
+        { operation: "export_evidence_bundle" },
       ),
     {
       providerId: "rea",
@@ -187,6 +189,7 @@ const persistEvidenceBundleCommand = async (
   overwrite: boolean,
   signal?: AbortSignal,
   operation?: string,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<Result<PublishedEvidenceFile, AnalysisError>> => {
   const resources = new ArtifactResourceScope();
   const written = await writeEvidenceBundle(
@@ -196,6 +199,7 @@ const persistEvidenceBundleCommand = async (
     resources,
     signal,
     operation,
+    recovery,
   );
   if (written.ok) return written;
 

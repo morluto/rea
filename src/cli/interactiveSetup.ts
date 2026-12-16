@@ -17,8 +17,8 @@ import {
   type SetupProgressEvent,
   type SetupResult,
 } from "../application/SetupTypes.js";
+import { clientDisplayName } from "../application/SupportedClients.js";
 import {
-  clientDisplayName,
   humanList,
   readySetupClients,
   type SetupNextStep,

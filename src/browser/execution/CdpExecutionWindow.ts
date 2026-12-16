@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { cancelledBy, carriedReason } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { WebExecution } from "../../domain/webExecution.js";
@@ -20,7 +21,7 @@ export class CdpExecutionWindow {
   #resolve: ((reason: EndReason) => void) | undefined;
   #reject: ((error: AnalysisError) => void) | undefined;
   #failure: AnalysisError | undefined;
-  #removeAbort: (() => void) | undefined;
+  #abortListener: ReturnType<typeof addAbortListener> | undefined;
   readonly #removeNavigation: () => void;
   constructor(
     readonly session: Pick<CdpRuntimeSession, "operation" | "options"> & {
@@ -98,9 +99,9 @@ export class CdpExecutionWindow {
           cancelledBy(this.session.operation, carriedReason(signal?.reason)),
         );
       };
-      this.#removeAbort = () => signal?.removeEventListener("abort", abort);
-      signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
+      else if (signal !== undefined)
+        this.#abortListener = addAbortListener(signal, abort);
     });
   }
 
@@ -127,7 +128,7 @@ export class CdpExecutionWindow {
   /** Release local timer and abort listener on every setup/failure path. */
   dispose(): void {
     if (this.#timer !== undefined) clearTimeout(this.#timer);
-    this.#removeAbort?.();
+    this.#abortListener?.[Symbol.dispose]();
     this.#removeNavigation();
   }
 }

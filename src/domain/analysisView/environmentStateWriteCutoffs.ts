@@ -1,9 +1,6 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
-import {
-  isParam,
-  rootOf,
-  type StateRecordFacts,
-} from "./environmentStateRules.js";
+import { isParam, rootOf } from "./environmentStateRules.js";
 
 interface WriteRootNode {
   readonly children: Map<string, WriteRootNode>;

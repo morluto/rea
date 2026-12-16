@@ -163,6 +163,7 @@ export const registerCoreNativeCommands = (
         "Read provider memory bytes; Ghidra memory may include loader fixups and differ from file bytes",
       sessionTarget: executable,
       positionals: ["address"],
+      evidenceDelivery: true,
       omit: noDocument,
       fields: {
         address: { description: "Exact provider memory address" },

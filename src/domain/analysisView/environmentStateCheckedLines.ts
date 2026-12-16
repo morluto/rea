@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import {
   compareUnicodeCodePoints as compare,
   compositeKey,
@@ -13,7 +14,6 @@ import {
   isParam,
   listsAll,
   segmentsOf,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateView,
 } from "./environmentStateRules.js";

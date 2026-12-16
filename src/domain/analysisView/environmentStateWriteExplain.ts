@@ -33,7 +33,7 @@ import {
   sortedStrings,
   type ClockFormat,
   type ClockReading,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 import {
   composedValue,
   createdComposer,
@@ -42,7 +42,7 @@ import { referenceRule } from "./environmentStateWriteReferences.js";
 import {
   fittedClockFormat,
   showsFixedWidth,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 import {
   COPY_MIN_LENGTH,
   instantMembers,
@@ -571,19 +571,18 @@ export const explainUpdate = (
     else if (rule.rule !== "constant") generated.add(member);
   }
   // Serving keeps every field an update does not write, so one a read shows the update removed is a change no rule models.
-  if (evidence.readFields !== undefined)
+  if (evidence.readFields !== undefined) {
+    const readFields = new Set(evidence.readFields);
     for (const field of Object.keys(evidence.before))
-      if (
-        evidence.readFields.includes(field) &&
-        !Object.hasOwn(evidence.after, field)
-      )
+      if (readFields.has(field) && !Object.hasOwn(evidence.after, field))
         unexplained.push(field);
+  }
+  const shownFields = new Set(evidence.shown);
   const slugs = echoedSlugs(body, echoed);
   for (const field of Object.keys(evidence.after)) {
     if (
       Object.hasOwn(body, field) ||
-      (!Object.hasOwn(evidence.before, field) &&
-        !(evidence.shown ?? []).includes(field))
+      (!Object.hasOwn(evidence.before, field) && !shownFields.has(field))
     )
       continue;
     if (

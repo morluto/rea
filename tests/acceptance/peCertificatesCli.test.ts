@@ -54,6 +54,16 @@ cliTest(
               details: {
                 resource: "capacity",
                 reported_limits: { max_entries: 1 },
+                limit: {
+                  control_kind: "parameter",
+                  parameter: "max_entries",
+                  effective_value: 1,
+                  default_value: 8,
+                  minimum: 1,
+                  maximum: 64,
+                  unit: "count",
+                  applies_at: "next_call",
+                },
               },
             }
           : {

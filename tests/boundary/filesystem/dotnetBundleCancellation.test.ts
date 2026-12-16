@@ -265,6 +265,9 @@ it.each(cases)(
       const entries = [];
       for await (const entry of reader.entries()) entries.push(entry);
       const controller = new AbortController();
+      controller.signal.addEventListener("abort", (event) => {
+        event.stopImmediatePropagation();
+      });
       const output = await reader.open(entries[0]!, controller.signal);
       const settled = finished(output).catch((cause: unknown) => cause);
       const errors: Error[] = [];

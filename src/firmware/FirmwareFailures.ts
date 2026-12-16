@@ -1,7 +1,14 @@
 import { decodeLimit } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
-import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import {
+  DEFAULT_FIRMWARE_ANALYSIS_TIMEOUT_MS,
+  DEFAULT_FIRMWARE_PUBLICATION_TIMEOUT_MS,
+} from "../domain/firmware/firmwareAnalysis.js";
+import {
+  deadlineParameterLimit,
+  MAX_NODE_TIMER_DELAY_MS,
+} from "../domain/analysisResourceLimits.js";
 import {
   type AnalysisCleanupLease,
   type ArtifactReaderFailure,
@@ -161,13 +168,22 @@ const timeoutFailure = (
     },
     ...(deadline.phase === "publication"
       ? {
+          limit: deadlineParameterLimit(
+            "publication_timeout_ms",
+            deadline.timeoutMs,
+            DEFAULT_FIRMWARE_PUBLICATION_TIMEOUT_MS,
+          ),
           userMessage: `Firmware publication exceeded its ${deadline.timeoutMs}ms budget. Extraction already completed.`,
-          remediationAction:
-            "Read any retained publication receipt first. For a retry, choose an absent local output directory or increase publication_timeout_ms (--publication-timeout-ms in the CLI).",
+          remediationAction: `Read any retained publication receipt first. For a retry, choose an absent local output directory. ${deadline.timeoutMs < MAX_NODE_TIMER_DELAY_MS ? "You can increase publication_timeout_ms (--publication-timeout-ms in the CLI)." : "publication_timeout_ms is already at the maximum. Increasing analysis_timeout_ms cannot extend publication."}`,
         }
       : {
+          limit: deadlineParameterLimit(
+            "analysis_timeout_ms",
+            deadline.timeoutMs,
+            DEFAULT_FIRMWARE_ANALYSIS_TIMEOUT_MS,
+          ),
           userMessage: `Firmware analysis exceeded its ${deadline.timeoutMs}ms wall-clock budget${operation === "extract_firmware" ? " before publication" : " during inspection or its final workspace cleanup"}.`,
-          remediationAction: `Retry the same operation and preserve the selected input and analysis question. ${deadline.timeoutMs < MAX_NODE_TIMER_DELAY_MS ? `Increase analysis_timeout_ms (--analysis-timeout-ms in the CLI), an integer from 1 to ${MAX_NODE_TIMER_DELAY_MS} (default 120000).` : `analysis_timeout_ms (--analysis-timeout-ms in the CLI) is already at the maximum ${MAX_NODE_TIMER_DELAY_MS}; do not increase it further.`} Set the client tool-call timeout above the analysis budget plus publication and cleanup headroom. publication_timeout_ms only controls the later publication phase and cannot repair this analysis timeout. Fixed per-process CPU, memory and byte limits are unchanged. If cleanup is incomplete, resolve the reported owned resources before retrying; no server restart is needed after confirmed cleanup.`,
+          remediationAction: `Retry the same operation and preserve the selected input and analysis question. ${deadline.timeoutMs < MAX_NODE_TIMER_DELAY_MS ? `Increase analysis_timeout_ms (--analysis-timeout-ms in the CLI), an integer from 1 to ${MAX_NODE_TIMER_DELAY_MS} (default ${DEFAULT_FIRMWARE_ANALYSIS_TIMEOUT_MS}).` : `analysis_timeout_ms (--analysis-timeout-ms in the CLI) is already at the maximum ${MAX_NODE_TIMER_DELAY_MS}; do not increase it further.`} Set the client tool-call timeout above the analysis budget plus publication and cleanup headroom. publication_timeout_ms only controls the later publication phase and cannot repair this analysis timeout. Fixed per-process CPU, memory and byte limits are unchanged. If cleanup is incomplete, resolve the reported owned resources before retrying; no server restart is needed after confirmed cleanup.`,
         }),
   });
 

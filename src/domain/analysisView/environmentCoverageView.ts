@@ -85,6 +85,12 @@ export const environmentCoverageSchema = z.strictObject({
           .describe(
             "What to record next; advice that never changes what is served.",
           ),
+        detail: z
+          .string()
+          .exactOptional()
+          .describe(
+            "Specific evidence-based explanation when available for why this write could not be linked or served.",
+          ),
         exemplar_ordinal: ordinalSchema
           .nullable()
           .describe(
@@ -131,6 +137,9 @@ export const summarizeEnvironmentCoverage = (state: {
         effect: plan.effect,
         reason: plan.reason,
         hint: WITHHELD_WRITE_HINTS[plan.reason],
+        ...(plan.reason_detail === undefined
+          ? {}
+          : { detail: plan.reason_detail }),
         exemplar_ordinal: plan.exemplar_ordinal,
         contradicted_by: plan.contradicted_by,
       });

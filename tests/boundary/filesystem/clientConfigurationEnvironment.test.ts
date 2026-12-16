@@ -28,7 +28,10 @@ import { snapshotEnvironment } from "../../../src/process/snapshotEnvironment.js
 
 import { ok } from "../../../src/domain/result.js";
 import { MCP_STARTUP_POLICY } from "../../../src/config/mcpStartupPolicy.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../../fixtures/clientRegistrationProfile.js";
 
 const staleOwnedCommand = ["npx", "-y", "rea-agents@6.6.0", "mcp"] as const;
 
@@ -430,12 +433,7 @@ it.skipIf(process.platform !== "win32")(
     });
     await writeFile(configPath, original);
     const result = await configureClientConfiguration(
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath,
-      },
+      cursorJsonClient(configPath),
       {},
       staleOwnedCommand,
     );
@@ -1055,12 +1053,7 @@ it.each([
     await mkdir(directory);
     const original = registrationWithEnvironment(env);
     await writeFile(configPath, original);
-    const client = {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      format: "json",
-      configPath,
-    } as const;
+    const client = cursorJsonClient(configPath);
     expect(
       await inspectClientConfiguration(client, {}, staleOwnedCommand),
     ).toMatchObject({

@@ -4,7 +4,10 @@ import { appendToMapList } from "../appendToMapList.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
+  byteBoundedAnalysisTextPage,
 } from "./analysisViewText.js";
+import { WIDEST_VIEW_PAGE_COVERAGE } from "./analysisViewPageBudget.js";
+import type { JsonValue } from "../jsonValue.js";
 import { z } from "zod";
 import {
   playwrightTraceSchema,
@@ -103,12 +106,9 @@ export const playwrightTraceViewItemsSchema = z.union([
   z.array(traceDiagnosticSchema.partial().required(requiredFields.diagnostics)),
 ]);
 type View = z.output<typeof playwrightTraceViewRequestSchema>;
-const eventTextPage = (text: string, offset: number, limit: number) =>
-  analysisTextPage(text, offset, limit, "Recorded event text");
-
 const eventTextPreview = (text: string | null) => {
   if (text === null) return null;
-  const page = eventTextPage(text, 0, 256);
+  const page = analysisTextPage(text, 0, 256, "Recorded event text");
   if (!page.ok) throw page.error;
   return { ...page.value.item, coverage: page.value.coverage };
 };
@@ -286,6 +286,7 @@ const selectRows = (
 const selectEventText = (
   report: PlaywrightTrace,
   view: Extract<View, { collection: "event-text" }>,
+  envelope: Record<string, unknown>,
 ) => {
   const candidates = candidateIndices(
     report,
@@ -304,12 +305,20 @@ const selectEventText = (
       "Choose a retained event with interpreted text; events without a text value remain unknown.",
       "event_id",
     );
-  const page = eventTextPage(event.text, view.offset, view.limit);
+  const itemMeta = { event_id: event.event_id, source: event.source };
+  const page = byteBoundedAnalysisTextPage(
+    event.text,
+    view,
+    {
+      ...envelope,
+      items: [{ text: "", unit: "utf16-code-units" as const, ...itemMeta }],
+      coverage: WIDEST_VIEW_PAGE_COVERAGE,
+    } as JsonValue,
+    "Recorded event text",
+  );
   if (!page.ok) return page;
   return ok({
-    items: [
-      { ...page.value.item, event_id: event.event_id, source: event.source },
-    ],
+    items: [{ ...page.value.item, ...itemMeta }],
     coverage: page.value.coverage,
   });
 };
@@ -352,7 +361,7 @@ export const projectPlaywrightTraceView = createReportProjector(
       view,
     };
     if (view.collection === "event-text") {
-      const text = selectEventText(retainedReport, view);
+      const text = selectEventText(retainedReport, view, page);
       return text.ok ? ok({ ...page, ...text.value }) : text;
     }
     return ok({ ...page, ...selectRows(retainedReport, view, page) });

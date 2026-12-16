@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
 import {
@@ -186,3 +187,41 @@ it.each(["cancellation", "completion"] as const)(
     }
   },
 );
+
+it("terminates the Unity LZMA worker when another abort listener stops propagation", async () => {
+  const plain = Buffer.alloc(2 * 1024 * 1024, 0x61);
+  const controller = new AbortController();
+  const reason = new Error("cancel past stopImmediatePropagation");
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const pending = decodeUnityLzmaBlock(
+    encodeUnityLzma(plain),
+    plain.length,
+    64 * 1024 * 1024,
+    controller.signal,
+  );
+  globalThis.setImmediate(() => {
+    controller.abort(reason);
+  });
+  await expect(pending).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+  expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+});
+
+it("disposes its abort listener after a Unity LZMA decode completes normally", async () => {
+  const plain = Buffer.from("unityfs lzma cleanup ".repeat(4));
+  const controller = new AbortController();
+  const decoded = await decodeUnityLzmaBlock(
+    encodeUnityLzma(plain),
+    plain.length,
+    64 * 1024 * 1024,
+    controller.signal,
+  );
+  expect(decoded.equals(plain)).toBe(true);
+  expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+});

@@ -494,3 +494,27 @@ artifactPreparationRecoveryCases({
   createReader: (path, admitted) =>
     new HexRecordArtifactReader(path, "intel-hex", admitted),
 });
+
+it("retires an unread region when another subscriber stops the abort event", async () => {
+  const path = await writeImage("image.hex", INTEL_HEX_I32_GAP);
+  const reader = new HexRecordArtifactReader(path, "intel-hex");
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  try {
+    const output = await reader.open(
+      await firstRegion(reader),
+      controller.signal,
+    );
+    const reason = new Error("stop unread region");
+    controller.abort(reason);
+    expect(output.destroyed).toBe(true);
+    expect(output.errored).toMatchObject({
+      reason: "cancelled",
+      cause: reason,
+    });
+  } finally {
+    await reader.close();
+  }
+});

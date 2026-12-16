@@ -12,9 +12,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 
-import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
+import * as analysisView from "../../../src/application/analysisView/AnalysisViewService.js";
 import { createCli } from "../../../src/cli.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
 import {
@@ -28,6 +28,7 @@ import {
   retainedEvidenceDigest,
 } from "../../../src/cli/cliEvidenceRetention.js";
 import { createByteEntropyService } from "../../../src/composition/binaryDiagnostics/byteEntropy.js";
+import * as budgetFailure from "../../../src/domain/agentBudgetFailure.js";
 import { PARTIAL_OBSERVATION_DELIVERY } from "../../../src/domain/agentResultBudget.js";
 import { CLI_RETAINED_EVIDENCE_MAX_AGE_MS } from "../../../src/domain/analysisResourceLimits.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
@@ -121,7 +122,12 @@ const files = (directory: string) =>
 
 it("keeps an over-budget CLI result in the private cache, pages it, and reuses it", async () => {
   const { run, runOn, serve, directory, target } = await workspace();
+  const summarize = vi.spyOn(analysisView, "summarizeOverBudgetEvidence");
+  onTestFinished(() => {
+    summarize.mockRestore();
+  });
   const first = await run();
+  expect(summarize).toHaveBeenCalledOnce();
   expect(parseEvidence(first.summary).operation).toBe("inspect_analysis_view");
   const id = first.delivery.evidence_id;
   const sha256 = first.evidence_bundle!.record_sha256;
@@ -146,7 +152,7 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   }
 
   // The retained file pages through the existing file source.
-  const page = await inspectAnalysisView({
+  const page = await analysisView.inspectAnalysisView({
     ...first.delivery.next!.arguments,
     view: { kind: "evidence-json", offset: 0, limit: 1_048_576 },
   });
@@ -192,6 +198,40 @@ it("keeps an over-budget CLI result in the private cache, pages it, and reuses i
   expect((await files(directory)).sort()).toEqual(
     [basename(path), basename(spelled.evidence_bundle!.path)].sort(),
   );
+});
+
+it("does not renew or issue a receipt for a retained bundle with a mismatched digest", async () => {
+  const { run, serve } = await workspace();
+  const first = await run();
+  const path = first.evidence_bundle!.path;
+  const original = await readFile(path);
+  const old = new Date(Math.floor(Date.now() / 1_000) * 1_000 - 60_000);
+
+  // A parseable but changed file is still an explicit input to the view.
+  await writeFile(path, Buffer.concat([original, Buffer.from("\n")]));
+  await utimes(path, old, old);
+  const viewed = (await serve([
+    "inspect-analysis-view",
+    JSON.stringify(first.delivery.next!.arguments),
+    "--json",
+  ])) as { readonly evidence_id: string };
+  expect(viewed.evidence_id).toEqual(expect.any(String));
+  expect((await stat(path)).mtimeMs).toBe(old.getTime());
+
+  // The cache must detect same-size corruption before claiming the file.
+  const corrupt = Buffer.alloc(original.length, 0);
+  await writeFile(path, corrupt);
+  await utimes(path, old, old);
+  const repeat = await run();
+  expect(repeat.delivery).toMatchObject({
+    retained: "not-retained",
+    retention_failure:
+      "The retained Evidence bundle no longer matches its SHA-256 digest.",
+    rerun: expect.any(Object),
+  });
+  expect(repeat.evidence_bundle).toBeUndefined();
+  expect((await stat(path)).mtimeMs).toBe(old.getTime());
+  expect((await readFile(path)).equals(corrupt)).toBe(true);
 });
 
 it.each([
@@ -296,12 +336,30 @@ it("falls back to the rerun arguments when the cache cannot be used", async () =
   expect(output.delivery.rerun).toBeDefined();
   expect(output.delivery.retention_failure).toEqual(expect.any(String));
   expect(output.evidence_bundle).toBeUndefined();
+});
 
-  // A record larger than the cache is not kept either.
+it("skips both digests when complete Evidence exceeds the cache cap", async () => {
+  const retention = await import("../../../src/cli/cliEvidenceRetention.js");
+  const recordDigest = vi.spyOn(retention, "retainedEvidenceDigest");
+  const bundleDigest = vi.spyOn(retention, "retainedEvidenceBundleDigest");
+  onTestFinished(() => {
+    recordDigest.mockRestore();
+    bundleDigest.mockRestore();
+  });
   const small = await workspace({ REA_CLI_RETAINED_EVIDENCE_BYTES: "1024" });
   const capped = await small.run();
-  expect(capped.delivery.retention_failure).toContain("larger than");
+  expect(capped.delivery).toMatchObject({
+    retained: "not-retained",
+    retention_failure: `The complete Evidence (${String(capped.delivery.complete_bytes)} bytes) is larger than the retained-Evidence cache (1024 bytes).`,
+  });
   expect(await files(small.directory)).toEqual([]);
+  expect(recordDigest).not.toHaveBeenCalled();
+  expect(bundleDigest).not.toHaveBeenCalled();
+
+  const admitted = await workspace();
+  expect((await admitted.run()).delivery.retained).toBe("cache-file");
+  expect(recordDigest).toHaveBeenCalledOnce();
+  expect(bundleDigest).toHaveBeenCalledOnce();
 });
 
 it("removes records past their age, then the least recently used over the cap", async () => {
@@ -634,7 +692,7 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
   });
 
   // Reading the retained file yields the exact complete partial observation.
-  const page = await inspectAnalysisView({
+  const page = await analysisView.inspectAnalysisView({
     ...delivery.next!.arguments,
     view: { kind: "evidence-json", offset: 0, limit: 1_048_576 },
   });
@@ -731,6 +789,40 @@ it("retains an over-budget partial observation from a failed CLI run, pages it, 
   ).toContain("larger than");
   expect(cappedFailure.details.diagnostics?.evidence_bundle).toBeUndefined();
   expect(await files(smallCap.directory)).toEqual([]);
+});
+
+it("builds over-budget failure Evidence only when retention is enabled", async () => {
+  const buildEvidence = vi.spyOn(budgetFailure, "failureEvidence");
+  onTestFinished(() => {
+    buildEvidence.mockRestore();
+  });
+  const failure = {
+    code: "provider_timeout",
+    message: "Analysis timed out.",
+    category: "timeout",
+    retryable: true,
+    remediation: { action: "Increase the timeout." },
+    details: { diagnostics: { report: "x".repeat(256 * 1024) } },
+  };
+  const publish = () =>
+    publishCliAnalysisEvidence(err(failure), {
+      operation: "inspect_byte_entropy",
+      signal: new AbortController().signal,
+      detail: undefined,
+      evidenceOutput: undefined,
+    });
+
+  expect(await withCliEvidencePublication(publish)).toEqual(failure);
+  expect(buildEvidence).not.toHaveBeenCalled();
+
+  const directory = await createTestTempDirectory(
+    "rea-retain-failure-control-",
+  );
+  await withCliEvidencePublication(publish, {
+    retention: { directory, capBytes: 1024 * 1024 },
+  });
+  expect(buildEvidence).toHaveBeenCalledOnce();
+  expect(await files(directory)).toHaveLength(1);
 });
 
 it("preserves failure facts, source closure, sensitive-path redaction, receipt withdrawal, and cancellation no-publication", async () => {

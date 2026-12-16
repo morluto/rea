@@ -23,9 +23,6 @@ export const parseRecordedTransportUrl = (
     readonly credentialBaseUrl?: string;
   } = {},
 ): RecordedTransportUrl => {
-  const prefix = /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u.exec(
-    value,
-  );
   const absolute = URL.parse(value);
   const credentialBase =
     options.credentialBaseUrl === undefined
@@ -46,6 +43,18 @@ export const parseRecordedTransportUrl = (
     parsed !== null && (parsed.username !== "" || parsed.password !== "");
   const origin =
     absolute !== null && absolute.origin !== "null" ? absolute.origin : null;
+  // Special-scheme references can open the authority with slashes or
+  // backslashes. The base is used to recognize credentials, never to
+  // serialize the authority or discard an explicit port.
+  const relativePrefix =
+    absolute === null &&
+    (credentialBase === null ||
+      /^(?:https?|wss?|ftp|file):$/u.test(credentialBase.protocol))
+      ? /^[\x00-\x20]*[/\\]{2,}/u.exec(value)
+      : null;
+  const prefix =
+    relativePrefix ??
+    /^[\x00-\x20]*(?:([A-Za-z][A-Za-z0-9+.-]*):)?\/\//u.exec(value);
   if (prefix === null)
     return {
       origin,

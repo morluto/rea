@@ -1715,6 +1715,9 @@ describe("saved response limits and deadlines", () => {
         },
       ]);
       const cancel = new AbortController();
+      cancel.signal.addEventListener("abort", (event) => {
+        event.stopImmediatePropagation();
+      });
       const outcome = perform(
         page,
         parsed.actions[0]!,

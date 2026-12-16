@@ -20,12 +20,54 @@ import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import type { TestProcesses } from "../../support/process/processFixture.js";
 
 const registrationSchema = z.object({
   mcpServers: z.object({
     rea: z.object({ command: z.string(), args: z.array(z.string()) }),
   }),
 });
+
+const offlineNpmEnvironment = (root: string, home: string) => ({
+  ...process.env,
+  HOME: home,
+  USERPROFILE: home,
+  npm_config_cache: join(root, "cache"),
+  npm_config_prefix: join(root, "prefix"),
+  npm_config_userconfig: join(root, "user.npmrc"),
+  npm_config_globalconfig: join(root, "global.npmrc"),
+  npm_config_update_notifier: "false",
+});
+
+const runOfflineSetup = async (
+  processes: TestProcesses,
+  cwd: string,
+  environment: NodeJS.ProcessEnv,
+) => {
+  const npm = npmInvocation(
+    [
+      "exec",
+      "--offline",
+      "--ignore-scripts",
+      "--yes",
+      `--package=file:${resolve(".")}`,
+      "--",
+      "rea",
+      "setup",
+      "--client",
+      "omp",
+      "--no-skill",
+      "--yes",
+      "--json",
+    ],
+    environment,
+  );
+  const setup = await processes.run(npm.command, npm.arguments, {
+    cwd,
+    env: environment,
+  });
+  expect(setup.exitCode, setup.stderr).toBe(0);
+};
 
 cliTest.skipIf(process.platform === "win32")(
   "real offline npm setup binds an installation across project starts and cache restoration",
@@ -41,39 +83,8 @@ cliTest.skipIf(process.platform === "win32")(
       join(project, "node_modules", PRODUCT_IDENTITY.packageName),
     ])
       await mkdir(path, { recursive: true });
-    const environment = {
-      ...process.env,
-      HOME: home,
-      USERPROFILE: home,
-      npm_config_cache: join(root, "cache"),
-      npm_config_prefix: join(root, "prefix"),
-      npm_config_userconfig: join(root, "user.npmrc"),
-      npm_config_globalconfig: join(root, "global.npmrc"),
-      npm_config_update_notifier: "false",
-    };
-    const npm = npmInvocation(
-      [
-        "exec",
-        "--offline",
-        "--ignore-scripts",
-        "--yes",
-        `--package=file:${resolve(".")}`,
-        "--",
-        "rea",
-        "setup",
-        "--client",
-        "omp",
-        "--no-skill",
-        "--yes",
-        "--json",
-      ],
-      environment,
-    );
-    const setup = await processes.run(npm.command, npm.arguments, {
-      cwd: trusted,
-      env: environment,
-    });
-    expect(setup.exitCode, setup.stderr).toBe(0);
+    const environment = offlineNpmEnvironment(root, home);
+    await runOfflineSetup(processes, trusted, environment);
     const configPath = join(home, ".omp", "agent", "mcp.json");
     const original = await readFile(configPath, "utf8");
     const registration = registrationSchema.parse(JSON.parse(original))
@@ -186,41 +197,10 @@ cliTest.skipIf(process.platform === "win32")(
       trusted = join(root, "trusted"),
       cache = join(root, "cache");
     for (const path of [home, trusted]) await mkdir(path, { recursive: true });
-    const environment = {
-      ...process.env,
-      HOME: home,
-      USERPROFILE: home,
-      npm_config_cache: cache,
-      npm_config_prefix: join(root, "prefix"),
-      npm_config_userconfig: join(root, "user.npmrc"),
-      npm_config_globalconfig: join(root, "global.npmrc"),
-      npm_config_update_notifier: "false",
-    };
+    const environment = offlineNpmEnvironment(root, home);
     const configPath = join(home, ".omp", "agent", "mcp.json");
     const npxSetup = async () => {
-      const npm = npmInvocation(
-        [
-          "exec",
-          "--offline",
-          "--ignore-scripts",
-          "--yes",
-          `--package=file:${resolve(".")}`,
-          "--",
-          "rea",
-          "setup",
-          "--client",
-          "omp",
-          "--no-skill",
-          "--yes",
-          "--json",
-        ],
-        environment,
-      );
-      const setup = await processes.run(npm.command, npm.arguments, {
-        cwd: trusted,
-        env: environment,
-      });
-      expect(setup.exitCode, setup.stderr).toBe(0);
+      await runOfflineSetup(processes, trusted, environment);
       return registrationSchema.parse(
         JSON.parse(await readFile(configPath, "utf8")),
       ).mcpServers.rea;

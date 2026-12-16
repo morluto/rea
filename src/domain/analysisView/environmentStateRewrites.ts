@@ -1,8 +1,8 @@
-import {
-  writeSpanIndex,
-  type StateRecordFacts,
-} from "./environmentStateRules.js";
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import { writeSpanIndex } from "./environmentStateRules.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 
 /** Two recordings of a type that disagree across a write. */
 export interface RewriteSpan {

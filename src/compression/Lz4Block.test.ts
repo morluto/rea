@@ -27,3 +27,13 @@ it("refuses a declared length above the caller's output budget", async () => {
   await expect(refusal).rejects.toBeInstanceOf(BinaryResourceFailure);
   await expect(refusal).rejects.toMatchObject({ maximum_bytes: 8 });
 });
+
+it("observes cancellation before decoding an empty block while retaining budget precedence", async () => {
+  const signal = AbortSignal.abort(new Error("stopped"));
+  await expect(
+    decodeLz4Block(Buffer.alloc(0), 8, 8, signal),
+  ).rejects.toMatchObject({ reason: "cancelled", cause: signal.reason });
+  await expect(
+    decodeLz4Block(Buffer.alloc(0), 9, 8, signal),
+  ).rejects.toBeInstanceOf(BinaryResourceFailure);
+});

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
 import type {
   AnalysisError,
@@ -141,13 +142,16 @@ export class OwnedDebuggerSessionRegistry<
       callerAbortWon = true;
       controller.abort(callerSignal?.reason);
     };
-    callerSignal?.addEventListener("abort", relayAbort, { once: true });
+    const listener =
+      callerSignal === undefined
+        ? undefined
+        : addAbortListener(callerSignal, relayAbort);
     // An abort dispatched while the listener was being added never reaches it.
     if (callerSignal?.aborted) relayAbort();
     const started = Promise.resolve()
       .then(() => run(controller.signal))
       .finally(() => {
-        callerSignal?.removeEventListener("abort", relayAbort);
+        listener?.[Symbol.dispose]();
         this.#starts.delete(controller);
       });
     this.#starts.set(controller, started);

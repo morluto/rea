@@ -17,6 +17,7 @@ import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { unaccountedBytes } from "../../domain/unaccountedBytes.js";
 import { asRecord } from "../../kernel/isRecord.js";
 
 export type GpuAssetRegion = AssetRegion<GpuAssetRegionMetadata["role"]>;
@@ -620,6 +621,96 @@ export const ktxLayout = async (
 
 const KTX2_SUPERCOMPRESSION = ["none", "BasisLZ", "Zstandard", "ZLIB"];
 
+/** Mip alignment lcm(texel block size, 4) by highest vkFormat in each run. */
+const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
+  [22, 4],
+  [36, 12],
+  [83, 4],
+  [90, 12],
+  [97, 8],
+  [100, 4],
+  [103, 8],
+  [106, 12],
+  [109, 16],
+  [112, 8],
+  [115, 16],
+  [118, 24],
+  [121, 32],
+  [129, 4],
+  [134, 8],
+  [138, 16],
+  [140, 8],
+  [146, 16],
+  [150, 8],
+  [152, 16],
+  [154, 8],
+  [184, 16],
+];
+
+const ktx2LevelAlignment = (vkFormat: number): number | undefined =>
+  vkFormat === 0
+    ? undefined
+    : KTX2_LEVEL_ALIGNMENTS.find(([highest]) => vkFormat <= highest)?.[1];
+
+const ktx2ExtentLimitations = async (
+  headerEnd: number,
+  gapEnd: number,
+  fileSize: number,
+  levelAlignment: number | undefined,
+  regions: readonly GpuAssetRegion[],
+  read: AssetRead,
+): Promise<readonly string[]> => {
+  let reach = headerEnd;
+  let overlaps = 0;
+  let firstOverlap: number | null = null;
+  const padding: { offset: number; size: number }[] = [];
+  for (const region of regions
+    .filter((region) => region.length > 0)
+    .sort((left, right) => left.offset - right.offset)) {
+    if (region.offset < reach) {
+      overlaps += 1;
+      firstOverlap ??= region.offset;
+    } else if (region.offset > reach) {
+      const alignment =
+        region.role === "supercompression-global-data"
+          ? 8
+          : region.role === "level"
+            ? levelAlignment
+            : undefined;
+      if (
+        alignment !== undefined &&
+        Math.ceil(reach / alignment) * alignment === region.offset
+      ) {
+        const bytes = await read(reach, region.offset - reach);
+        if (
+          bytes.length === region.offset - reach &&
+          bytes.every((byte) => byte === 0)
+        )
+          padding.push({ offset: reach, size: region.offset - reach });
+      }
+    }
+    reach = Math.max(reach, region.offset + region.length);
+  }
+  const gap = unaccountedBytes(headerEnd, gapEnd, [
+    ...regions
+      .filter((region) => region.offset <= fileSize)
+      .map((region) => ({ offset: region.offset, size: region.length })),
+    ...padding,
+  ]);
+  return [
+    ...(gap.firstOffset === null
+      ? []
+      : [
+          `${String(gap.bytes)} byte(s) in ${String(gap.ranges)} range(s), the first at offset ${String(gap.firstOffset)}, lie outside the header, level index and every declared region and were not exposed as entries.`,
+        ]),
+    ...(firstOverlap === null
+      ? []
+      : [
+          `${String(overlaps)} declared KTX2 region(s), the first at offset ${String(firstOverlap)}, overlap bytes already claimed by the header, level index or another declared region.`,
+        ]),
+  ];
+};
+
 /** KTX 2.0: header, index, level index and the regions they declare. */
 export const ktx2Layout = async (
   header: Buffer,
@@ -684,12 +775,23 @@ export const ktx2Layout = async (
     ),
     ...levelRows.map((row, level) => ktxLevel(level, row.offset, row.length)),
   ];
+  const headerEnd = indexOffset + levels * 24;
   const declaredEnd = Math.max(
-    80 + levels * 24,
-    ...regions.map((region) => region.offset + region.length),
+    headerEnd,
+    ...regions
+      .filter((region) => region.length > 0)
+      .map((region) => region.offset + region.length),
   );
   const fit = fitRegions("KTX2", regions, fileSize, declaredEnd);
   const scheme = fields.u32(44);
+  const extentLimitations = await ktx2ExtentLimitations(
+    headerEnd,
+    fit.extent === "trailing-bytes" ? declaredEnd : fileSize,
+    fileSize,
+    scheme === 0 ? ktx2LevelAlignment(fields.u32(12)) : undefined,
+    regions,
+    read,
+  );
   return {
     metadata: {
       kind: "ktx2",
@@ -710,7 +812,7 @@ export const ktx2Layout = async (
       extent_check: fit.extent,
     },
     regions: fit.regions,
-    limitations: fit.limitations,
-    regionsExamined: "complete",
+    limitations: [...fit.limitations, ...extentLimitations],
+    regionsExamined: extentLimitations.length === 0 ? "complete" : "unknown",
   };
 };

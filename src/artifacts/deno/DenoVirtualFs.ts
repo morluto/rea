@@ -2,6 +2,7 @@ import { copyOwnRecord } from "../../kernel/isRecord.js";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   artifactFixedLimitFailure,
   artifactReaderLimitFailure,
   normalizeArtifactPath,
@@ -75,6 +76,22 @@ export interface DenoVfsWalk {
   readonly listing: "listed" | "unsupported";
   readonly members: readonly DenoVfsMember[];
 }
+
+/**
+ * The stored member extents a section byte account can use. Member offsets
+ * are relative to the file-data region, so each is rebased onto the section
+ * offset the caller passes; symlinks own no bytes and empty regions cover
+ * nothing.
+ */
+export const denoVfsMemberExtents = (
+  sectionOffset: number,
+  members: readonly DenoVfsMember[],
+): { readonly offset: number; readonly size: number }[] =>
+  members.flatMap((member) =>
+    member.offset === null || member.length === null
+      ? []
+      : [{ offset: sectionOffset + member.offset, size: member.length }],
+  );
 
 class UnsupportedVfsShape {
   readonly kind = "unsupported-vfs-shape" as const;
@@ -479,9 +496,8 @@ const readRange = (
   )
     return undefined;
   if (BigInt(offset) + BigInt(length) > BigInt(fileDataLength))
-    throw malformedArtifact(
-      "deno-standalone",
-      `Deno compile section is malformed: vfs ${label} region overruns vfs file data`,
+    throw malformedArtifactFor("deno-standalone", "Deno compile section")(
+      `vfs ${label} region overruns vfs file data`,
       { field: `vfs.${label}` },
     );
   return { offset, length };

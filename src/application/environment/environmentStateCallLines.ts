@@ -44,7 +44,7 @@ export const callSegments = (
   return segments;
 };
 
-/** The checked recorded line a list or document call names exactly, chosen among them as replay chooses; later or filtered recordings never qualify. */
+/** The exact recorded line among the caller's eligible ordinals, using replay's selection order. */
 export const checkedLine = (
   source: EnvironmentSource,
   tool: EnvironmentManifestTool,

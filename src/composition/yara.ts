@@ -12,6 +12,7 @@ import { posixPathCandidates } from "../process/executableSearch.js";
 import {
   YARA_COMMAND_REMEDIATION,
   YARA_COMMAND_SETTING,
+  YARA_DEFAULT_COMMANDS,
   YARA_PROVIDER_IDENTITY,
 } from "../yara/YaraProviderIdentity.js";
 import {
@@ -34,6 +35,20 @@ const commandUnavailable = (
     },
   );
 
+/** Why a command could not be resolved: absent, or refused outright. */
+type CommandResolution = Result<
+  string,
+  | { readonly kind: "not_found" }
+  | {
+      readonly kind: "refused";
+      readonly error: AnalysisCapabilityUnavailableError;
+    }
+>;
+
+const notFound: CommandResolution = err({ kind: "not_found" });
+const refused = (reason: string): CommandResolution =>
+  err({ kind: "refused", error: commandUnavailable(reason) });
+
 /**
  * Resolve a POSIX command to the executable file the launch would run. A path
  * is resolved against the caller's working directory; a bare name is searched
@@ -44,17 +59,15 @@ const resolvePosixYaraCommand = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
-): Result<string, AnalysisCapabilityUnavailableError> => {
+): CommandResolution => {
   if (command.includes("/")) {
     const path = posix.isAbsolute(command)
       ? command
       : absoluteCallerPath(command, { platform });
     return isExecutableFileSync(path)
       ? ok(path)
-      : err(
-          commandUnavailable(
-            `The yara command ${path} was not found or is not an executable file.`,
-          ),
+      : refused(
+          `The yara command ${path} was not found or is not an executable file.`,
         );
   }
   // Match Node's Unix default search path when PATH is absent; an empty
@@ -65,9 +78,24 @@ const resolvePosixYaraCommand = (
     { relativeEntries: "resolve", workingDirectory: posix.sep },
   ))
     if (isExecutableFileSync(path)) return ok(path);
-  return err(
-    commandUnavailable(`The yara command ${command} was not found on PATH.`),
-  );
+  return notFound;
+};
+
+/** Resolve one command for the host, as the launch would find it. */
+const resolveYaraCommand = (
+  command: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): CommandResolution => {
+  if (platform !== "win32")
+    return resolvePosixYaraCommand(command, environment, platform);
+  const resolved = resolveWindowsProviderExecutable(command, environment);
+  if (resolved.ok) return resolved;
+  return resolved.error.kind === "not_found"
+    ? notFound
+    : refused(
+        `PATHEXT contains an invalid extension (${resolved.error.extension}).`,
+      );
 };
 
 /**
@@ -75,6 +103,8 @@ const resolvePosixYaraCommand = (
  * missing command never costs a private copy of the target. Relative paths
  * are resolved against the caller's working directory before the provider
  * switches the child to the filesystem root; bare names are resolved on PATH.
+ * Without REA_YARA_COMMAND, `yara` is searched first and then YARA-X's `yr`,
+ * so a host with only YARA-X needs no setting.
  */
 const selectYaraCommand =
   (
@@ -82,20 +112,23 @@ const selectYaraCommand =
     platform: NodeJS.Platform,
   ): YaraCommandSelection =>
   () => {
-    const command = environment[YARA_COMMAND_SETTING] ?? "yara";
-    if (command.trim() === "")
+    const configured = environment[YARA_COMMAND_SETTING];
+    if (configured?.trim() === "")
       return err(
         commandUnavailable(`${YARA_COMMAND_SETTING} is set but empty.`),
       );
-    if (platform !== "win32")
-      return resolvePosixYaraCommand(command, environment, platform);
-    const resolved = resolveWindowsProviderExecutable(command, environment);
-    if (resolved.ok) return resolved;
+    for (const command of configured === undefined
+      ? YARA_DEFAULT_COMMANDS
+      : [configured]) {
+      const resolved = resolveYaraCommand(command, environment, platform);
+      if (resolved.ok) return resolved;
+      if (resolved.error.kind === "refused") return err(resolved.error.error);
+    }
     return err(
       commandUnavailable(
-        resolved.error.kind === "not_found"
-          ? `The yara command ${command} was not found on PATH.`
-          : `PATHEXT contains an invalid extension (${resolved.error.extension}).`,
+        configured === undefined
+          ? `Neither the yara command nor the YARA-X yr command was found on PATH.`
+          : `The yara command ${configured} was not found on PATH.`,
       ),
     );
   };

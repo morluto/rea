@@ -39,9 +39,9 @@ const inputCleanupFailure = (cause: unknown): unknown => {
   return error.cause;
 };
 
-const mockDryRunOwnershipAdmission = (): void => {
+const mockDryRunHostAdmission = (): void => {
   const probe = vi
-    .spyOn(captureCapability, "processCaptureOwnershipUnavailableReason")
+    .spyOn(captureCapability, "processCaptureHostRefusal")
     .mockReturnValue(undefined);
   onTestFinished(() => {
     probe.mockRestore();
@@ -365,7 +365,7 @@ describe("process CLI final cleanup cancellation", () => {
   ] as const)(
     "preserves the $kind outcome through final input cleanup (cancelled: $cancel)",
     async ({ kind, cancel }) => {
-      if (kind === "plan") mockDryRunOwnershipAdmission();
+      if (kind === "plan") mockDryRunHostAdmission();
       const root = await createTestTempDirectory(
         "rea-process-cli-final-close-",
       );
@@ -621,7 +621,7 @@ it.each([
 ])(
   "keeps the typed plan failure through final input close (fails: $cleanupFails; cancelled: $cancel)",
   async ({ cleanupFails, cancel }) => {
-    mockDryRunOwnershipAdmission();
+    mockDryRunHostAdmission();
     const root = await createTestTempDirectory(
       "rea-process-cli-primary-close-",
     );
@@ -717,7 +717,7 @@ it.each([
 it.each(["plan", "invalid"] as const)(
   "retains %s and cancellation while final descriptor cleanup fails",
   async (kind) => {
-    mockDryRunOwnershipAdmission();
+    mockDryRunHostAdmission();
     const root = await createTestTempDirectory("rea-process-mixed-final-");
     const path = join(root, "scenario.json");
     await writeFile(
@@ -850,7 +850,7 @@ it("retains both prior process and input cleanup authority", async () => {
 });
 
 it("retains prior error and late cancellation with successful cleanup", async () => {
-  mockDryRunOwnershipAdmission();
+  mockDryRunHostAdmission();
   const root = await createTestTempDirectory("rea-process-cli-late-success-");
   const path = join(root, "scenario.json");
   await writeFile(

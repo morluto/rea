@@ -17,6 +17,8 @@ export type NativeStdioIncompatibility =
       readonly kind: "required-enum" | "optional-enum";
       readonly field: string;
       readonly values: readonly string[];
+      /** Remove a legacy selector when the writer emits its canonical equivalent. */
+      readonly preserveOnRewrite?: boolean;
     }
   | { readonly kind: "equals"; readonly field: string; readonly value: string }
   | {
@@ -68,6 +70,7 @@ export const stdioSelectingFields = (
         condition.kind !== "optional-enum"
       )
         return [];
+      if (condition.preserveOnRewrite === false) return [];
       const value = Object.hasOwn(source, condition.field)
         ? source[condition.field]
         : undefined;

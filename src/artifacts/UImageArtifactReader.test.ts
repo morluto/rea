@@ -225,7 +225,7 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
     "uimage-multi",
     buildUImage({
       type: 4,
-      name: "multi",
+      name: "multi-test",
       payload: buildMultiPayload([partA, partB]),
     }),
   );
@@ -234,6 +234,7 @@ it("splits multi images and keeps compressed payloads as stored", async () => {
   const root = snapshot.occurrences.find((row) => row.logical_path === ".");
   expect(root?.format_metadata).toMatchObject({
     type_name: "multi",
+    name: "multi-test",
     sub_image_count: 2,
   });
   expect(snapshot.limitations.join(" ")).toContain("size table");
@@ -332,7 +333,9 @@ it("fails closed on corrupt header CRC, truncation, and default-policy data CRC 
     [
       "truncated payload",
       buildUImage({ payload: Buffer.from("twelve-bytes") }).subarray(0, 70),
-      /truncated/u,
+      // The sentence names the reason the reader established: a payload that runs
+      // past the file is short, not structurally wrong.
+      /^uImage is truncated:/u,
     ],
   ];
   for (const [label, bytes, pattern] of formatCases) {

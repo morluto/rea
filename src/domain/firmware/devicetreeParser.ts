@@ -273,11 +273,23 @@ export const parseDevicetree = (
       : [
           `FDT structure padding contains ${String(nonzeroPaddingBytes)} nonzero ${nonzeroPaddingBytes === 1 ? "byte" : "bytes"}. The first is at file offset ${String(firstNonzeroPadding)}.`,
         ];
+  // A conformant FDT sizes itself to its declared totalsize; any surplus bytes
+  // trail an unexamined region. Disclose them instead of reporting complete
+  // coverage (the BEAM form precedent).
+  const trailingBytes = bytes.length - header.totalsize;
+  const trailingLimitations =
+    trailingBytes > 0
+      ? [
+          `The FDT header declares totalsize ${String(header.totalsize)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
+        ]
+      : [];
   // Padding and the capability notes describe examined bytes, so they do not
   // change coverage. An undecoded property records its limitation and the gap
-  // together.
+  // together. Trailing bytes change coverage: the scan walks the declared
+  // extent only.
   const limitations = [
     ...structureLimitations,
+    ...trailingLimitations,
     `Raw property previews are limited to ${String(DEVICETREE_PROPERTY_PREVIEW_BYTES)} bytes; offsets and lengths identify complete values in the hashed artifact.`,
     "Phandle references cover only single-cell interrupt-parent, remote-endpoint and msi-parent; binding-specific arrays and overlays are not resolved.",
   ];
@@ -417,11 +429,16 @@ export const parseDevicetree = (
     },
     coverage: {
       status: knownCoverage(
-        coverageComplete,
-        "a property was not decoded; see limitations",
+        coverageComplete && trailingBytes === 0,
+        trailingBytes > 0
+          ? coverageComplete
+            ? "bytes trail the declared totalsize; see limitations"
+            : "a property was not decoded and bytes trail the declared totalsize; see limitations"
+          : "a property was not decoded; see limitations",
       ),
       examined_nodes: nodes.length,
       examined_properties: properties,
+      ...(trailingBytes > 0 ? { trailing_bytes: trailingBytes } : {}),
     },
     limitations,
   };

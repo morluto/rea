@@ -37,6 +37,7 @@ import {
   machoImage,
 } from "../../../src/artifacts/apple/MachoImage.fixture.js";
 import { locateGodotPck } from "../../../src/artifacts/GodotPckLocation.js";
+import { bufferByteSource } from "../../../src/domain/byteSource.js";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
@@ -316,16 +317,11 @@ it.each([4, 19, 20])(
     trailer.write("GDPC", 8);
     const bytes = Buffer.concat([carrier, pack, trailer]);
     await writeFile(path, bytes);
-    const handle = await open(path, "r");
-    try {
-      expect(await locateGodotPck(handle, bytes.length)).toEqual({
-        start: carrier.length,
-        end: carrier.length + packBytes,
-        embedded: true,
-      });
-    } finally {
-      await handle.close();
-    }
+    expect(await locateGodotPck(bufferByteSource(bytes, 4))).toEqual({
+      start: carrier.length,
+      end: carrier.length + packBytes,
+      embedded: true,
+    });
     const { report } = await inspect(root);
     const file = report.files.find((row) => row.path === "game.exe");
     expect(file).toBeDefined();

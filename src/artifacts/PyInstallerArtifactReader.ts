@@ -40,6 +40,7 @@ import {
   observePyInstallerCookie,
   readCArchiveToc,
   type CArchiveEntry,
+  type CArchiveToc,
   type PyInstallerCookie,
 } from "./pyinstaller/CArchiveLayout.js";
 import {
@@ -390,7 +391,12 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     const cookie =
       this.#admission?.cookie ?? (await this.#cookie(handle, size, signal));
     state.budget = artifactExpansionBudgetBytes(cookie.packageLength);
-    const toc = await this.#toc(handle, cookie, size, signal);
+    const { entries: toc, gaps } = await this.#toc(
+      handle,
+      cookie,
+      size,
+      signal,
+    );
     for (const entry of toc) {
       this.#charge(state, entry.uncompressedSize);
       this.#reserveMetadata(state, { ...entry }, false);
@@ -420,17 +426,26 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     let opaqueImages = 0;
     for (const image of images.values())
       if (image.archive.kind === "opaque") opaqueImages++;
+    // Member offsets are archive-relative, so the account's offsets are
+    // rebased onto the archive start the entries themselves are reported at.
+    const limitations = [
+      ...(opaqueImages === 0
+        ? []
+        : [
+            `${String(opaqueImages)} PYZ archives remain opaque; module traversal is unknown. See opaque PYZ occurrences for source magic and per-archive limitations.`,
+          ]),
+      ...(gaps.firstOffset === null
+        ? []
+        : [
+            `The PyInstaller CArchive table of contents does not account for ${String(gaps.bytes)} byte(s) in ${String(gaps.ranges)} range(s) before it, first at offset ${String(cookie.archiveStart + gaps.firstOffset)}; members it does not list may exist there.`,
+          ]),
+    ];
     return {
       state,
       members,
       traversal: {
-        status: opaqueImages === 0 ? "complete" : "unknown",
-        limitations:
-          opaqueImages === 0
-            ? []
-            : [
-                `${String(opaqueImages)} PYZ archives remain opaque; module traversal is unknown. See opaque PYZ occurrences for source magic and per-archive limitations.`,
-              ],
+        status: limitations.length === 0 ? "complete" : "unknown",
+        limitations,
       },
     };
   }
@@ -487,7 +502,7 @@ export class PyInstallerArtifactReader implements ArtifactReader {
     cookie: PyInstallerCookie,
     fileSize: number,
     signal?: AbortSignal,
-  ): Promise<readonly CArchiveEntry[]> {
+  ): Promise<CArchiveToc> {
     const toc = await readCArchiveToc(handle, cookie, signal, fileSize);
     if (!toc.ok) throw failure(toc.error);
     return toc.value;

@@ -205,8 +205,8 @@ it("names the reported file-size allowance instead of address space", () => {
       },
     ),
   );
-  // The file-size resource and its cap identify the exhausted allowance; the
-  // reported address-space value stays a reported fact, not the control.
+  // Signals preserve reported limits without proving the selected policy
+  // caused exhaustion; inherited limits can be tighter.
   expect(projected).toMatchObject({
     code: "resource_constraint",
     details: {
@@ -215,12 +215,6 @@ it("names the reported file-size allowance instead of address space", () => {
         address_space_bytes: 1_111,
         cpu_seconds: 2,
         file_size_bytes: 4_096,
-      },
-      limit: {
-        control_kind: "parameter",
-        parameter: "producer_limits.file_bytes",
-        effective_value: DEFAULT_FILE_BYTES,
-        default_value: DEFAULT_FILE_BYTES,
       },
     },
   });
@@ -247,11 +241,11 @@ it("reports the selected output allowance as the omitted file-size default", () 
       },
     ),
   );
-  expect(projected.details?.limit).toMatchObject({
-    parameter: "producer_limits.file_bytes",
-    effective_value: outputBytes,
-    default_value: outputBytes,
-  });
+  expect(projected.details?.limit).toBeUndefined();
+  expect(projected.remediation.action).toContain(String(outputBytes));
+  expect(projected.remediation.action).toContain(
+    "only when that requested policy was limiting",
+  );
 });
 
 it("binds diagnostic_bytes as the only control of the command output budget", () => {
@@ -295,7 +289,7 @@ it("binds diagnostic_bytes as the only control of the command output budget", ()
   });
 });
 
-it("names the file-size cap when SIGXFSZ has no reported limit", () => {
+it("keeps the configured file-size cap separate from an unknown effective EFBIG limit", () => {
   const projected = projectAnalysisError(
     pwntoolsDecoderFailure(
       new OwnedCommandFailure("process", "efbig", {
@@ -315,12 +309,14 @@ it("names the file-size cap when SIGXFSZ has no reported limit", () => {
     details: {
       resource: "file-size",
       reported_limits: null,
-      limit: {
-        parameter: "producer_limits.file_bytes",
-        effective_value: DEFAULT_FILE_BYTES,
-      },
+      diagnostics: { configured_file_bytes: DEFAULT_FILE_BYTES },
     },
   });
+  expect(projected.details?.limit).toBeUndefined();
+  expect(projected.details?.refusal).toBeUndefined();
+  expect(projected.remediation.action).toContain(
+    "effective file_size_bytes limit was not reported",
+  );
 });
 
 it("names memory in the marker recovery for an allocation failure", () => {
@@ -456,3 +452,52 @@ it("restricts the verified host profile to Linux x64", () => {
   expect(pwntoolsHostSupported("linux", "arm64")).toBe(false);
   expect(pwntoolsHostSupported("darwin", "x64")).toBe(false);
 });
+
+it.each(["SIGXCPU", "SIGXFSZ"] as const)(
+  "keeps %s recovery conditional when inherited limits may be tighter",
+  (signal) => {
+    for (const effective of [
+      undefined,
+      {
+        address_space_bytes: 1024,
+        cpu_seconds: 1,
+        file_size_bytes: 1,
+      },
+    ]) {
+      const error = pwntoolsDecoderFailure(
+        new OwnedCommandFailure("process", signal, {
+          stdout: { text: "", bytes: 0, observedBytes: 0 },
+          stderr: { text: "", bytes: 0, observedBytes: 0 },
+          exitCode: null,
+          signal,
+        }),
+        "decoder",
+        "/selected",
+        "/python",
+        effective === undefined
+          ? {}
+          : { limits: { limits: effective, failure: null } },
+        {
+          operation: "inspect_binary_layout",
+          providerId: "pwntools",
+          producerLimits: resolvePwntoolsLimits({
+            cpu_seconds: 30,
+            file_bytes: 30,
+          }),
+        },
+      );
+      for (const lifetime of ["continuing", "invocation"] as const) {
+        const projected = projectAnalysisError(error, lifetime);
+        expect(projected.details?.reported_limits).toEqual(effective ?? null);
+        expect(projected.details?.limit).toBeUndefined();
+        expect(projected.details?.refusal).toBeUndefined();
+        expect(projected.message).toContain("not independently established");
+        expect(projected.remediation.action).toContain(
+          "signal alone does not establish exhaustion",
+        );
+        expect(projected.remediation.action).toContain("inherited limit");
+        expect(projected.remediation.action).not.toContain("reached its");
+      }
+    }
+  },
+);

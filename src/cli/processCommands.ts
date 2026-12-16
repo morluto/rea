@@ -15,7 +15,7 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { registerCliCommand } from "./commandRegistry.js";
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
@@ -37,7 +37,7 @@ export const registerProcessCommands = (
       }),
       run: ({ args }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, "capture-process", () =>
+          logProjected(logger, "capture-process", () =>
             captureProcessScenarioFile(
               args.scenario,
               environment,

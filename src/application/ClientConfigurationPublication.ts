@@ -16,7 +16,7 @@ import {
 } from "../filesystem/RegularFile.js";
 import type { RegularFileOperationOutcome } from "../filesystem/OwnedRegularFile.js";
 import { readRegularFileTextSnapshot } from "../process/RegularFileRead.js";
-import { publicationPathMatchesSelection } from "./PublicationFileSelection.js";
+import { publicationPathMatchesSelection } from "../filesystem/PublicationFileSelection.js";
 import { ClientConfigurationPublicationFailure } from "./ClientConfigurationCleanup.js";
 import {
   isEnoentError,

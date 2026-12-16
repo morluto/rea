@@ -1,3 +1,4 @@
+import { hexLiteral } from "./hexLiteral.js";
 import type {
   ElfSectionExtent,
   ElfSectionOverlap,
@@ -36,7 +37,7 @@ interface Allocated {
 
 type Pair = readonly [Allocated, Allocated];
 
-const hex = (value: bigint): string => `0x${value.toString(16)}`;
+const hex = hexLiteral;
 
 const overlaps = (first: Allocated, second: Allocated): boolean =>
   first.address < second.end && second.address < first.end;

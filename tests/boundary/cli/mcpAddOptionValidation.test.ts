@@ -58,6 +58,27 @@ cliTest(
 );
 
 cliTest(
+  "mcp add reports invalid options before deciding project scope",
+  async ({ cli }) => {
+    const { home, run, settingsPath } = await isolatedRegistration(cli);
+    const project = join(home, "project");
+    await mkdir(project);
+    for (const [options, field, flag] of [
+      [["--agent="], "agent", "--agent"],
+      [["--agents", "cursor"], "arguments", "--agents"],
+      [["--agent", "amp", "--command"], "command", "--command"],
+    ] as const) {
+      const result = await run(["--no-global", ...options], project);
+      expect(result, options.join(" ")).toMatchObject(optionError(field, flag));
+      expect(await readdir(project)).toEqual([]);
+      await expect(access(settingsPath)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+  },
+);
+
+cliTest(
   "mcp add leaves existing settings untouched on refusal and stores the exact valid launcher",
   async ({ cli }) => {
     const { run, settingsPath } = await isolatedRegistration(cli);

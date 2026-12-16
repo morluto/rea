@@ -1,4 +1,5 @@
 import type { RequestAnalysisPort } from "../ports/AnalysisProvider.js";
+import type { HostPlatform } from "../platform/HostPlatform.js";
 import type { ApktoolRequest } from "../domain/apktool/apktoolResourceAnalysis.js";
 import type { FlutterRequest } from "../domain/flutter/flutterBuildAnalysis.js";
 import type { PcapRequest } from "../domain/pcap/pcapAnalysis.js";
@@ -54,6 +55,7 @@ import { createProtobufDescriptorsService } from "./protobufDescriptors.js";
 import { createManagedFeatureInventoryService } from "./managedFeatureInventory.js";
 import { createDebPackageService } from "./debPackage.js";
 import { createNugetNupkgService } from "./nugetNupkg.js";
+import { createPythonWheelService } from "./pythonWheel.js";
 import { createVsixPackageService } from "./vsixPackage.js";
 import { createOciImageLayoutService } from "./ociImageLayout.js";
 import { createYaraMatchesService } from "./yara.js";
@@ -64,6 +66,8 @@ import { createWebRuntimeService } from "./webRuntime.js";
 import { createJavaScriptRecoveryProvider } from "./javascriptRecovery.js";
 import { wakaruHostSupported } from "../javascript/recovery/WakaruCommand.js";
 import { ArtifactResourceScope } from "../resources/index.js";
+import { inspectOwnedProcessPrerequisites } from "../providers/ownedProcessAvailability.js";
+import { processCaptureHostRefusal } from "../process/capture/ProcessCaptureCapability.js";
 import { createReverseEngineeringService } from "./reverseEngineering.js";
 import type {
   ReverseEngineeringService,
@@ -132,6 +136,7 @@ import type { ProtobufDescriptorsService } from "../application/managed/Protobuf
 import type { ManagedFeatureInventoryService } from "../application/managed/ManagedFeatureInventoryService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
+import type { PythonWheelService } from "../application/python/PythonWheelService.js";
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
@@ -176,6 +181,7 @@ export interface CapabilityServiceOptions {
   readonly managedFeatureInventory?: ManagedFeatureInventoryService;
   readonly debPackage?: DebPackageService;
   readonly nugetNupkg?: NugetNupkgService;
+  readonly pythonWheel?: PythonWheelService;
   readonly vsixPackage?: VsixPackageService;
   readonly ociImageLayout?: OciImageLayoutService;
   readonly yaraMatches?: YaraMatchesService;
@@ -236,6 +242,7 @@ export interface CapabilityHostContext {
   readonly providerEnvironment: Readonly<NodeJS.ProcessEnv>;
   readonly settings: AnalysisSettingsReader;
   readonly options: CapabilityServiceOptions;
+  readonly host: HostPlatform;
   readonly platform: NodeJS.Platform;
   readonly arch: NodeJS.Architecture;
 }
@@ -478,6 +485,9 @@ const modules = {
   nugetNupkg: service(
     ({ options }) => options.nugetNupkg ?? createNugetNupkgService(),
   ),
+  pythonWheel: service(
+    ({ options }) => options.pythonWheel ?? createPythonWheelService(),
+  ),
   vsixPackage: service(
     ({ options }) => options.vsixPackage ?? createVsixPackageService(),
   ),
@@ -517,7 +527,29 @@ const modules = {
       },
     }),
   ),
-  artifactResources: service(() => new ArtifactResourceScope()),
+  artifactResources: service(
+    () => new ArtifactResourceScope(),
+    ({ host }, resources) => ({
+      probes: {
+        processPrerequisites: async (signal, tools) => {
+          const capture =
+            tools.capture &&
+            processCaptureHostRefusal(host.platform) === undefined;
+          if (!capture && !tools.javascript) return {};
+          const ownedProcessAvailability =
+            await inspectOwnedProcessPrerequisites(
+              host,
+              resources,
+              signal,
+              "binary_session",
+            );
+          return ownedProcessAvailability === undefined
+            ? {}
+            : { ownedProcessAvailability };
+        },
+      },
+    }),
+  ),
   reverseEngineering: service(
     ({ providerEnvironment, options }) =>
       options.reverseEngineering ??
@@ -795,7 +827,14 @@ export type CapabilityServices = {
 };
 
 /** Compose every service and its cleanup together, retaining precise typed ports. */
-export const createCapabilityServices = (context: CapabilityHostContext) => {
+export const createCapabilityServices = (
+  hostContext: Omit<CapabilityHostContext, "platform" | "arch">,
+) => {
+  const context: CapabilityHostContext = {
+    ...hostContext,
+    platform: hostContext.host.platform,
+    arch: hostContext.host.architecture,
+  };
   const scope = new CapabilityScope();
   const hostUnsupported: NonNullable<
     CapabilityAvailabilityFacts["hostUnsupported"]

@@ -1,5 +1,9 @@
 import { appendToMapList } from "../appendToMapList.js";
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+  type StateTimeline,
+} from "../environment/StateRecordChronology.js";
 import { jsonByteLength } from "../jsonSerialization.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
@@ -41,8 +45,6 @@ import {
   requestJson,
   type StateDocument,
   type StateEntity,
-  type StateRecordFacts,
-  type StateTimeline,
   type StateToolFacts,
   type StateType,
   type StateView,
@@ -238,7 +240,12 @@ export class EnvironmentStateExtraction {
     for (const [index, plan] of this.#plans.entries()) {
       const split = withoutVariants(plan, {
         shapeOf: (record) => shapes.get(record.ordinal),
-        queryOf: (ordinal) => this.#byOrdinal.get(ordinal)?.query,
+        queryOf: (ordinal) => {
+          const record = this.#byOrdinal.get(ordinal);
+          return record !== undefined && succeeded(record)
+            ? record.query
+            : undefined;
+        },
         position: (ordinal) => this.#chronology.positions.get(ordinal)!,
         retain: (bytes) => this.#retain(bytes),
         checkpoint: () => this.#budget.checkpoint(),
@@ -291,7 +298,12 @@ export class EnvironmentStateExtraction {
             this.#withRequestBody(ordinal, use),
           emptyResponse: (ordinal) => this.#budget.emptyResponse(ordinal),
           retain: (bytes) => this.#retain(bytes),
-          queryOf: (ordinal) => this.#byOrdinal.get(ordinal)?.query,
+          queryOf: (ordinal) => {
+            const record = this.#byOrdinal.get(ordinal);
+            return record !== undefined && succeeded(record)
+              ? record.query
+              : undefined;
+          },
         },
       }),
     };
@@ -620,7 +632,12 @@ export class EnvironmentStateExtraction {
     const initial = this.#initRecordingsOf(candidate);
     if (initial === undefined) return;
     // Beside a line showing whole entities, one asking for some fields only is replayed and proves nothing; one asking for all is whole.
-    const whole = initial.filter((record) => !selectsSomeFields(record.query));
+    const whole: StateRecordFacts[] = [];
+    const projected: number[] = [];
+    for (const record of initial) {
+      if (selectsSomeFields(record.query)) projected.push(record.ordinal);
+      else whole.push(record);
+    }
     const recordings = whole.length > 0 ? whole : initial;
     const proved = this.#identity.get(type)?.field;
     const fieldsOf = (items: readonly JsonObject[]): string[] =>
@@ -673,9 +690,7 @@ export class EnvironmentStateExtraction {
       this.#identity.set(type, { field, basis: "field-name" });
     this.#retain(ENTRY_BYTES * (initial.length - recordings.length));
     this.#addPlan(candidate, pointer, recordings, {
-      projected: initial
-        .filter((record) => !recordings.includes(record))
-        .map((record) => record.ordinal),
+      projected: whole.length > 0 ? projected : [],
     });
   }
 
@@ -843,6 +858,12 @@ export class EnvironmentStateExtraction {
       },
       volatileOf: (type) => this.#volatileOf(type),
       idField: (type) => this.#identity.get(type)!.field,
+      queryOf: (ordinal) => {
+        const record = this.#byOrdinal.get(ordinal);
+        return record !== undefined && succeeded(record)
+          ? record.query
+          : undefined;
+      },
     };
   }
 

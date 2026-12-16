@@ -1,3 +1,4 @@
+import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
@@ -34,11 +35,14 @@ import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
 import { byteEntropySchema } from "../native/byteEntropy.js";
+import { fileStringsSchema } from "../native/fileStrings.js";
+import { projectFileStringsView } from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
 import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
+import { projectPythonWheelView } from "./pythonWheelView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
 import { projectBamlDocumentView } from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
@@ -178,7 +182,7 @@ const unsupportedParent = (
       conformsToInputContract: true,
       userMessage: `Parent Evidence operation ${JSON.stringify(parent.operation)} does not support the ${JSON.stringify(view.kind)} analysis view.`,
       remediationAction:
-        'To read this record, retry with view {"kind": "evidence-json"} and follow coverage.next_offset; the pages joined in offset order are the complete record. For a summary receipt, use its normalized_result.parent_evidence_id.',
+        'To read this record, retry with view {"kind": "evidence-json"} and follow coverage.next_offset; the pages joined in offset order are the complete record. For a view record, use its normalized_result.parent_evidence_id.',
     },
     [{ path: ["view", "kind"], reason: "invalid_value" }],
   );
@@ -212,6 +216,7 @@ const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
+  inspect_file_strings: parsed(fileStringsSchema, projectFileStringsView),
   inspect_binary_layout: parsed(
     { safeParse: safeParseOwnedBinaryLayout },
     projectBinaryLayoutView,
@@ -225,6 +230,7 @@ const retainedViewProjectors: {
   inspect_pcap_capture: projectPcapCaptureView,
   inspect_evtx_archive: projectEvtxArchiveView,
   procedure_pseudo_code: projectProcedurePseudocodeView,
+  read_bytes: projectNativeByteReadView,
   inspect_native_instruction: projectNativeInstructionReferencesView,
   trace_feature: projectNativeFeatureTraceView,
   ...eachOf(NATIVE_OBSERVATION_OPERATIONS, projectNativeObservationView),
@@ -247,6 +253,7 @@ const retainedViewProjectors: {
   inspect_deb_package: projectDebPackageView,
   inspect_sqlite_database: projectSqliteDatabaseView,
   inspect_nuget_nupkg: projectNugetNupkgView,
+  inspect_python_wheel: projectPythonWheelView,
   inspect_vsix_package: projectVsixPackageView,
   inspect_baml: projectBamlDocumentView,
   inspect_uniffi_library: projectUniffiLibraryView,

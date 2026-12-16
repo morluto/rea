@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 
@@ -92,7 +93,14 @@ export const readFileHandleChunks = (
         assertActive();
         if (bytesRead === 0) return;
         position += BigInt(bytesRead);
-        yield chunk.subarray(0, bytesRead);
+        // A retained short read should not pin the full descriptor buffer.
+        if (bytesRead <= chunk.length / 2) {
+          const compact = Buffer.allocUnsafeSlow(bytesRead);
+          chunk.copy(compact, 0, 0, bytesRead);
+          yield compact;
+        } else {
+          yield chunk.subarray(0, bytesRead);
+        }
       }
     })(),
     {
@@ -105,11 +113,12 @@ export const readFileHandleChunks = (
     if (readState === "idle" && !source.destroyed)
       source.destroy(cancellationFailure());
   };
-  options.signal?.addEventListener("abort", onAbort, { once: true });
-  source.once("close", () =>
-    options.signal?.removeEventListener("abort", onAbort),
-  );
-  if (options.signal?.aborted) onAbort();
+  const signal = options.signal;
+  if (signal?.aborted) onAbort();
+  else if (signal !== undefined) {
+    const subscription = addAbortListener(signal, onAbort);
+    source.once("close", () => subscription[Symbol.dispose]());
+  }
   return Object.assign(source, {
     readCoverage: (): FileHandleReadCoverage =>
       coverage ?? Object.freeze({ kind: "incomplete", bytes: totalBytes }),

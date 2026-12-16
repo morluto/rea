@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { createLoadImageChecks } from "./GhidraLoadImageChecks.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -54,7 +55,6 @@ type FileFacts = {
   readonly executable: boolean;
 };
 type BssFacts = Omit<FileFacts, "file_offset" | "sha256" | "source_file_index">;
-const hex = (value: number): string => `0x${value.toString(16)}`;
 const byStart = <
   T extends { readonly start: string; readonly address_space: string },
 >(

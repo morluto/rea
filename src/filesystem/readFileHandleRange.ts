@@ -1,5 +1,21 @@
 import type { FileHandle } from "node:fs/promises";
 
+const assertReadRange = (
+  position: number,
+  length: number,
+  destination?: Buffer,
+): void => {
+  if (
+    !Number.isSafeInteger(position) ||
+    position < 0 ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    !Number.isSafeInteger(position + length) ||
+    (destination !== undefined && destination.length !== length)
+  )
+    throw new RangeError("Invalid file read range");
+};
+
 /**
  * Fill a positional window until its end or explicit EOF, without owning the descriptor.
  * Checkpoints receive cumulative acquired bytes so an owner can defer cancellation
@@ -13,15 +29,7 @@ export const readFileHandleRange = async (
   assertActive: (bytesRead: number) => void = () => {},
   destination?: Buffer,
 ): Promise<Buffer> => {
-  if (
-    !Number.isSafeInteger(position) ||
-    position < 0 ||
-    !Number.isSafeInteger(length) ||
-    length < 0 ||
-    !Number.isSafeInteger(position + length) ||
-    (destination !== undefined && destination.length !== length)
-  )
-    throw new RangeError("Invalid file read range");
+  assertReadRange(position, length, destination);
   assertActive(0);
   const bytes = destination ?? Buffer.alloc(length);
   let filled = 0;
@@ -54,16 +62,16 @@ export const createCachedPrefixReader =
     assertActive: (bytesRead: number) => void = () => {},
   ): ((position: number, length: number) => Promise<Buffer>) =>
   async (position, length) => {
+    assertReadRange(position, length);
     assertActive(0);
-    if (position >= 0 && length >= 0) {
-      if (position + length <= prefix.length)
-        return prefix.subarray(position, position + length);
-      if (prefix.length >= fileSize)
-        return prefix.subarray(
-          Math.min(position, fileSize),
-          Math.min(position + length, fileSize),
-        );
-    }
+
+    if (position + length <= prefix.length)
+      return prefix.subarray(position, position + length);
+    if (prefix.length >= fileSize)
+      return prefix.subarray(
+        Math.min(position, fileSize),
+        Math.min(position + length, fileSize),
+      );
     const bytes = await readFileHandleRange(
       handle,
       position,

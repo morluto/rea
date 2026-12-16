@@ -3,6 +3,7 @@ import type { Writable } from "node:stream";
 import { estimateTokenCount } from "tokenx";
 
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import {
   projectAnalysisError,
   type AnalysisErrorProjection,
@@ -15,6 +16,7 @@ import {
 } from "./jsonLines.js";
 import {
   jsonLineParts,
+  jsonTextForTokenCount,
   writeJsonOutput,
   writeOutputParts,
   writeOutputText,
@@ -87,9 +89,8 @@ export const writeCliJsonLines = async (
 
   let count = 0;
   for (const record of jsonLinesRecords(plan.value)) {
-    let characters = 0;
-    for (const part of jsonLineParts(record)) characters += part.length;
-    if (characters > constants.MAX_STRING_LENGTH) {
+    const formatted = jsonTextForTokenCount(() => jsonLineParts(record));
+    if (!formatted.ok) {
       const error = projectAnalysisError(
         retainCliPublicationOnError(
           new AnalysisResourceConstraintError(
@@ -97,13 +98,19 @@ export const writeCliJsonLines = async (
             "memory",
             "A JSON Lines record exceeds the token estimator's runtime string limit.",
             {
-              formatted_characters: characters,
+              formatted_characters: formatted.error,
               max_string_characters: constants.MAX_STRING_LENGTH,
             },
-            {
-              remediationAction:
-                "Remove --token-count to stream the records, or select smaller fields with --filter-output.",
-            },
+            fixedAllowanceOptions(
+              "The JavaScript runtime single-string length limit",
+              "output",
+              {
+                limit: constants.MAX_STRING_LENGTH,
+                unit: "code_units",
+                narrowing:
+                  "Remove --token-count to stream the records, or select smaller fields with --filter-output.",
+              },
+            ),
           ),
         ),
       );
@@ -112,7 +119,7 @@ export const writeCliJsonLines = async (
     }
     // Newlines split tokenx segments, so summing complete lines is
     // identical to estimating the emitted stream, with one-line memory.
-    count += estimateTokenCount([...jsonLineParts(record)].join(""));
+    count += estimateTokenCount(formatted.value);
   }
   await writeOutputText(destination, `${count}\n`);
   return undefined;

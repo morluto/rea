@@ -1473,3 +1473,27 @@ describe("duplicate in-flight request IDs", () => {
     }
   });
 });
+
+it("settles every MCP close hook when one throws synchronously", async () => {
+  const server = new EvidenceMcpServer(
+    { name: "close-test", version: "1" },
+    { capabilities: {} },
+    undefined,
+    createToolResultDelivery(4096),
+  );
+  const first = new Error("first close");
+  const second = new Error("second close");
+  let finished = false;
+  server.registerCloseHook(() => {
+    throw first;
+  });
+  server.registerCloseHook(async () => {
+    await Promise.resolve();
+    finished = true;
+    throw second;
+  });
+  const result: unknown = await server.close().catch((cause: unknown) => cause);
+  expect(finished).toBe(true);
+  expect(result).toBeInstanceOf(AggregateError);
+  expect((result as AggregateError).errors).toEqual([first, second]);
+});

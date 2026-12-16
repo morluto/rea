@@ -7,7 +7,7 @@ import {
   type JsonObject,
 } from "./environmentStateRules.js";
 import { storedKinds } from "./environmentStateWriteApply.js";
-import { fittedClockFormat } from "./environmentStateWriteClockFormats.js";
+import { fittedClockFormat } from "../environment/environmentStateWriteClockFormats.js";
 import { composedValue } from "./environmentStateWriteComposed.js";
 import { emptyReference } from "./environmentStateWriteReferences.js";
 import {
@@ -22,7 +22,7 @@ import {
   sequenceNumber,
   slugOf,
   type Ampersand,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 
 type Default = { readonly member: string; readonly value: JsonValue };
 type Blank = NonNullable<WriteBody["blank"]>[number];

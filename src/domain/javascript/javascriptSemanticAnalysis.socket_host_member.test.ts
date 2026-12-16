@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import { socketResourceOperations } from "./javascriptSocketResource.fixture.js";
 
 /**
  * `net`/`tls` read `options.host` and throw `ERR_INVALID_ARG_TYPE` from the call itself
@@ -19,10 +20,7 @@ import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
  * static truthiness are decided; the other rejected shapes above (`/x/`, boxed
  * values, `!0`, `Infinity`, intrinsic calls) keep the acquisition.
  */
-const acquisitionsFor = (body: string) =>
-  analyzeJavaScriptSemantics(
-    `import net from "node:net";\nimport tls from "node:tls";\nfunction g() { ${body}; }`,
-  ).resourceOperations.map(({ kind, method }) => ({ kind, method }));
+const acquisitionsFor = (body: string) => socketResourceOperations(body, "");
 
 it("keeps the socket acquisition when a later argument mutates the prototype", () => {
   // JavaScript evaluates the second argument before invoking, so the assignment lands

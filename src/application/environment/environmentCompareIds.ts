@@ -1,7 +1,7 @@
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import type { JsonObject } from "../../domain/analysisView/environmentStateRules.js";
 import type { BodyAddress } from "../../domain/analysisView/environmentStateWriteRules.js";
-import { isUuid } from "../../domain/analysisView/environmentStateWriteValues.js";
+import { isUuid } from "../../domain/environment/environmentStateWriteValues.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { ProbeToolCall } from "./environmentCompareMatch.js";
 import { isRecord } from "../../kernel/isRecord.js";

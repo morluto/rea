@@ -2,7 +2,7 @@ import { z } from "zod";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import type { Logger } from "pino";
 
-import { logCliCommand } from "../cliLogging.js";
+import { CliOutcome, logProjected } from "../cliLogging.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -161,27 +161,32 @@ export const callerTargetPath = ({
  * flags (`projectCliInputFields`), and the flags of controls its result
  * records, which the CLI renders in its own envelope.
  */
-export const projectCliResult = <Output>(
-  output: Output,
+export const projectCliResult = (
+  result: unknown,
   outputSchema: z.ZodType | undefined,
   binding: Parameters<typeof projectCliInputFields>[1],
-): Output => {
+): unknown => {
+  const output = result instanceof CliOutcome ? result.value : result;
   // A command without flags, or without a result schema that declares
   // recorded controls, has no control to render.
   if (outputSchema !== undefined && Object.keys(binding.flags).length > 0)
     recordCliResultControls(() =>
-      // A wrapped delivery recorded its complete Evidence, which the
-      // contract's output schema describes; so does a failure's partial
-      // Evidence of the same operation.
+      // Prefer the complete delivered Evidence. A typed success can contain
+      // captured partial_observation fields unrelated to this invocation.
       cliResultControlsIn(
         cliDeliveredEvidence() ??
-          failurePartialObservation(output, binding.operation) ??
+          failurePartialObservation(
+            result instanceof CliOutcome ? result.failurePayload : output,
+            binding.operation,
+          ) ??
           output,
         outputSchema,
         binding,
       ),
     );
-  return projectCliInputFields(output, binding);
+  return result instanceof CliOutcome
+    ? result.projectFailure((value) => projectCliInputFields(value, binding))
+    : projectCliInputFields(output, binding);
 };
 
 /**
@@ -325,7 +330,7 @@ export const registerContractCommand = <
             : (chosen.get(values[projection.operationBy.option]) ??
               description);
         return withCommandCancellation((signal) =>
-          logCliCommand(logger, description.command, async () => {
+          logProjected(logger, description.command, async () => {
             const options = selected.admitDeliveryOptions(values);
             if (!options.ok) return projectAnalysisError(options.error);
             const read = await readJsonInputs(selected, options.value, signal);

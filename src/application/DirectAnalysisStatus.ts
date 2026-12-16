@@ -14,7 +14,7 @@ import {
   projectInvocationFailure,
   withSessionCleanup,
 } from "./DirectAnalysisCleanup.js";
-import { ok } from "../domain/result.js";
+import { err, ok, type Result } from "../domain/result.js";
 import {
   COMPACT_INPUT_SCHEMA_PRESENTATION,
   resolveMcpOutputSchemaProfile,
@@ -27,11 +27,11 @@ export const runSessionStatus = async (
     "createBinarySession" | "readConfiguration"
   >,
   logger: Logger = silentLogger,
-): Promise<JsonValue> => {
+): Promise<Result<JsonValue, JsonValue>> => {
   const config = dependencies.readConfiguration();
-  if (!config.ok) return { error: projectInvocationFailure(config.error) };
+  if (!config.ok) return err({ error: projectInvocationFailure(config.error) });
   const session = await dependencies.createBinarySession(config.value, logger);
-  return withSessionCleanup<JsonValue>(
+  return withSessionCleanup(
     session,
     async () => {
       const status = jsonObjectSchema.parse(await session.status());
@@ -42,7 +42,7 @@ export const runSessionStatus = async (
           ? undefined
           : new Set(config.value.mcpToolFamilies),
       );
-      return {
+      return ok<JsonValue>({
         ...status,
         capabilities: [
           ...providerCapabilitySet.array().parse(status.capabilities),
@@ -58,8 +58,8 @@ export const runSessionStatus = async (
               ? progressiveCatalogIdentity(catalog)
               : catalog,
         }),
-      };
+      });
     },
-    (status, cleanup) => directAnalysisCleanupFailure(ok(status), cleanup),
+    (status, cleanup) => err(directAnalysisCleanupFailure(status, cleanup)),
   );
 };

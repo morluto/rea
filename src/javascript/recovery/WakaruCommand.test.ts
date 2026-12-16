@@ -62,7 +62,7 @@ it("refuses an unsupported host before reading the Wakaru configuration", async 
       "Wakaru recovery runs only on Linux x64; this host is darwin arm64.",
     remediation: {
       action:
-        "Run recover_javascript_sources on a Linux x64 host with REA_WAKARU_COMMAND set; no setting enables it on this host.",
+        "Run recover_javascript_sources on Linux x64 with REA_WAKARU_COMMAND set, or analyze an externally recovered modules directory on this host with analyze_javascript_application. See docs/guides/javascript/javascript-recovery.md#unsupported-hosts-and-manual-recovery-example-windows.",
     },
   });
 });

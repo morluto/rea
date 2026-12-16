@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type {
   AnalysisExecution,
   AnalysisOperation,
@@ -200,7 +201,8 @@ export const inspectAddressContext = async (
     );
     completed.push(err(signalCancellation));
   };
-  signal?.addEventListener("abort", cancelled, { once: true });
+  const subscription =
+    signal === undefined ? undefined : addAbortListener(signal, cancelled);
   let results: Result<AnalysisExecution, AnalysisError>[];
   try {
     results = await Promise.all(
@@ -215,7 +217,7 @@ export const inspectAddressContext = async (
       }),
     );
   } finally {
-    signal?.removeEventListener("abort", cancelled);
+    subscription?.[Symbol.dispose]();
   }
   const fatal = contextFailure(completed, signalCancellation);
   if (fatal !== undefined) return err(fatal);

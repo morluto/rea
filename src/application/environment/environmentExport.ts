@@ -9,6 +9,7 @@ import {
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
   cancelledBy,
   type AnalysisInputIssue,
 } from "../../domain/analysisErrorCore.js";
@@ -216,9 +217,8 @@ const headroomRefusal = (
   const requiredBytes = nativeJsonParseRequiredBytes(inputBytes, true);
   return requiredBytes <= heap.total_available_size
     ? undefined
-    : new AnalysisResourceConstraintError(
+    : measuredHeapConstraint(
         operation,
-        "memory",
         "Insufficient heap headroom to read, parse and seal the complete JSON file",
         {
           input_path: path,
@@ -227,7 +227,7 @@ const headroomRefusal = (
           available_heap_bytes: heap.total_available_size,
           heap_size_limit_bytes: heap.heap_size_limit,
         },
-        { remediationAction: JSON_INPUT_RESOURCE_REMEDIATION },
+        JSON_INPUT_RESOURCE_REMEDIATION,
       );
 };
 
@@ -470,7 +470,7 @@ export const exportEnvironmentBundle = async (
   input: EnvironmentExportInput,
 ): Promise<Result<EnvironmentExportResult, AnalysisError>> => {
   // The bundle's server prepares the state at startup; preparing it here, once the name is checked, predicts what it serves.
-  const plan = planEnvironmentBundle(input.source, {
+  const plan = await planEnvironmentBundle(input.source, {
     name: input.name,
     packageTarball: input.packageTarball,
     served: (name) =>

@@ -167,21 +167,12 @@ jsonClientRegistrationContract({
 });
 
 describe("FreeBuff shared-row activation", () => {
-  const freebuffClient = async () => {
+  const clientWithDisabledRegistration = async () => {
     const home = await createTestTempDirectory("rea-freebuff-");
     const client = freebuffPath(home, process.platform);
     if (client === undefined) throw new Error("missing FreeBuff client");
     await mkdir(dirname(client.configPath), { recursive: true });
     await mkdir(client.markerPath!, { recursive: true });
-    return { home, client };
-  };
-
-  it("preserves a shared-row enable:false while repairing FreeBuff", async () => {
-    // The shared file doubles as ZCode's fallback: its `enable: false` binds
-    // every reader, so a FreeBuff repair must not silently re-enable the row
-    // it does not own. Doctor reports the disabled row as stale for FreeBuff;
-    // the repair rewrites the registration but keeps the activation fact.
-    const { client } = await freebuffClient();
     await writeFile(
       client.configPath,
       JSON.stringify(
@@ -194,6 +185,15 @@ describe("FreeBuff shared-row activation", () => {
         2,
       ),
     );
+    return { home, client };
+  };
+
+  it("preserves a shared-row enable:false while repairing FreeBuff", async () => {
+    // The shared file doubles as ZCode's fallback: its `enable: false` binds
+    // every reader, so a FreeBuff repair must not silently re-enable the row
+    // it does not own. Doctor reports the disabled row as stale for FreeBuff;
+    // the repair rewrites the registration but keeps the activation fact.
+    const { client } = await clientWithDisabledRegistration();
     expect(["configured", "unchanged"]).toContain(
       (await configureClientConfiguration(client, {}, command)).status,
     );
@@ -209,19 +209,7 @@ describe("FreeBuff shared-row activation", () => {
     // The shared row's `enable: false` survives repair, so a stale doctor
     // result must not point at an endlessly ineffective setup run: the
     // status names the manual conflict instead.
-    const { home, client } = await freebuffClient();
-    await writeFile(
-      client.configPath,
-      JSON.stringify(
-        {
-          mcpServers: {
-            rea: { command: command[0], args: command.slice(1), enable: false },
-          },
-        },
-        null,
-        2,
-      ),
-    );
+    const { home } = await clientWithDisabledRegistration();
     const status = (
       await readClientRegistrationStatuses(home, undefined, {
         platform: process.platform,

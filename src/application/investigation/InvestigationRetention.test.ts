@@ -191,7 +191,11 @@ it("admits exact capacity, rejects cumulative growth atomically, and releases ac
   expect(records.statistics()).toEqual(before);
   expect(records.recordEvidence(second)).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisResourceConstraintError", resource: "capacity" },
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      resource: "capacity",
+      recovery: { measuredExhaustion: true },
+    },
   });
   expect(records.statistics()).toEqual(before);
   expect(records.evidenceForAnalysis(first.evidence_id)).toBe(borrowed);

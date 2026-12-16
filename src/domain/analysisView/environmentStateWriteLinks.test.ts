@@ -1,9 +1,12 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import { parseOffsetDateTimeInstant } from "../offsetDateTime.js";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
-import type { StateRecordFacts } from "./environmentStateRules.js";
+
 import { creationLimit } from "./environmentStateWriteLinks.js";
 
 const record = (
@@ -106,6 +109,34 @@ describe("short-id creation limits", () => {
 });
 
 describe("creation limits", () => {
+  it("keeps later matches after excluding returned ids found in out-of-order prior reads", () => {
+    const prior = record(0, "GET", "/api/projects", [0, 5]);
+    const post = record(1, "POST", "/api/imports", [10, 11]);
+    const later = record(2, "GET", "/api/projects", [20, 21]);
+    const [existing, missing, alsoMissing, made] = [
+      "proj-001",
+      "proj-002",
+      "proj-003",
+      "proj-004",
+    ];
+    const bodies = new Map<number, JsonValue>([
+      [0, [{ id: existing }]],
+      [2, [{ id: existing }, { id: made }]],
+    ]);
+    const reads = [later, prior];
+
+    expect(
+      projectsLimit(reads, post, bodies, {
+        created: [existing, missing, alsoMissing, made, made],
+      }),
+    ).toBe(post);
+    expect(
+      projectsLimit(reads, post, bodies, {
+        created: [existing, missing, alsoMissing],
+      }),
+    ).toBeUndefined();
+  });
+
   it("reads the ids of a list body longer than a call's arguments can spread", () => {
     // A million elements overflow the argument limit of a spread, here and in the test workers' larger stack.
     const [list, post, later] = [

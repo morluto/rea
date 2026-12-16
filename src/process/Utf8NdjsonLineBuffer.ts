@@ -40,7 +40,7 @@ type Utf8NdjsonLine = Result<
  */
 export class Utf8NdjsonLineBuffer {
   #buffer: Buffer = Buffer.alloc(0);
-  #fragments: Buffer[] = [];
+  #fragment = Buffer.alloc(0);
   #fragmentBytes = 0;
   #nextNewline = -1;
   readonly #maxLineBytes: () => number;
@@ -73,18 +73,39 @@ export class Utf8NdjsonLineBuffer {
   /** Deliver exact decoded lines, including blanks and leading U+FEFF. */
   *pushRaw(chunk: Buffer): Generator<Utf8NdjsonLine> {
     const maximumBytes = this.#maxLineBytes();
-    if (chunk.length > 0) this.#fragments.push(chunk);
-    this.#fragmentBytes += chunk.length;
     if (!chunk.includes(10) && this.#nextNewline < 0) {
+      const offset = this.#fragmentBytes;
+      this.#fragmentBytes += chunk.length;
       const refused = this.#refuseTail(maximumBytes);
-      if (refused !== undefined) yield err(refused);
+      if (refused !== undefined) {
+        yield err(refused);
+        return;
+      }
+      // Grow owned storage geometrically instead of retaining a view per read.
+      if (this.#fragmentBytes > this.#fragment.length) {
+        const capacity = Math.max(
+          this.#fragmentBytes,
+          Math.min(
+            maximumBytes - this.#buffer.length,
+            this.#fragment.length * 2,
+          ),
+        );
+        const grown = Buffer.allocUnsafeSlow(capacity);
+        this.#fragment.copy(grown, 0, 0, offset);
+        this.#fragment = grown;
+      }
+      chunk.copy(this.#fragment, offset);
       return;
     }
     this.#buffer =
-      this.#buffer.length === 0 && this.#fragments.length === 1
-        ? this.#fragments[0]!
-        : Buffer.concat([this.#buffer, ...this.#fragments]);
-    this.#fragments = [];
+      this.pendingBytes === 0
+        ? chunk
+        : Buffer.concat([
+            this.#buffer,
+            this.#fragment.subarray(0, this.#fragmentBytes),
+            chunk,
+          ]);
+    this.#fragment = Buffer.alloc(0);
     this.#fragmentBytes = 0;
     if (this.#nextNewline < 0) this.#nextNewline = this.#buffer.indexOf(10);
     while (this.#nextNewline >= 0) {
@@ -100,19 +121,32 @@ export class Utf8NdjsonLineBuffer {
       this.#buffer = rest.length === 0 ? Buffer.alloc(0) : rest;
       this.#nextNewline = this.#buffer.indexOf(10);
       const line = this.#decode(encodedLine);
-      yield line;
-      if (!line.ok) return;
+      if (!line.ok) {
+        this.#buffer = Buffer.from(rest);
+        yield line;
+        return;
+      }
+      // A consumer may return the iterator and immediately reuse its input.
+      // Only detach on interruption, never once per line in a normal drain.
+      let resumed = false;
+      try {
+        yield line;
+        resumed = true;
+      } finally {
+        if (!resumed && this.#buffer === rest) this.#buffer = Buffer.from(rest);
+      }
     }
     const refused = this.#refuseTail(maximumBytes);
     if (refused !== undefined) {
       yield err(refused);
       return;
     }
-    // A short tail is a view into the drained frames. Copy it once after
-    // draining, when doing so releases more bytes than it copies.
+    // A single input chunk can still alias the tail after a full drain.
     if (
-      this.#buffer.buffer.byteLength >
-      Math.max(Buffer.poolSize, 2 * this.#buffer.length)
+      this.#buffer.length > 0 &&
+      (this.#buffer.buffer === chunk.buffer ||
+        this.#buffer.buffer.byteLength >
+          Math.max(Buffer.poolSize, 2 * this.#buffer.length))
     ) {
       const tail = Buffer.allocUnsafeSlow(this.#buffer.length);
       this.#buffer.copy(tail);
@@ -123,11 +157,12 @@ export class Utf8NdjsonLineBuffer {
   /** Validate the unfinished tail at EOF without treating it as a complete response. */
   finish(): Result<null, ParseFailureError<"malformed">> {
     const raw =
-      this.#fragments.length === 0
+      this.#fragmentBytes === 0
         ? this.#buffer
-        : this.#buffer.length === 0 && this.#fragments.length === 1
-          ? this.#fragments[0]!
-          : Buffer.concat([this.#buffer, ...this.#fragments]);
+        : Buffer.concat([
+            this.#buffer,
+            this.#fragment.subarray(0, this.#fragmentBytes),
+          ]);
     const tail = this.#decode(raw);
     return tail.ok ? ok(null) : tail;
   }
@@ -154,7 +189,7 @@ export class Utf8NdjsonLineBuffer {
 
   reset(): void {
     this.#buffer = Buffer.alloc(0);
-    this.#fragments = [];
+    this.#fragment = Buffer.alloc(0);
     this.#fragmentBytes = 0;
     this.#nextNewline = -1;
   }
@@ -170,11 +205,7 @@ export class Utf8NdjsonLineBuffer {
   } {
     const pendingBytes = this.pendingBytes;
     const backingBytes =
-      this.#buffer.buffer.byteLength +
-      this.#fragments.reduce(
-        (sum, fragment) => sum + fragment.buffer.byteLength,
-        0,
-      );
+      this.#buffer.buffer.byteLength + this.#fragment.buffer.byteLength;
     return { pendingBytes, backingBytes };
   }
 }

@@ -1,3 +1,4 @@
+import { stringOrNull as text } from "../../../domain/stringOrNull.js";
 import { prefixedCanonicalId } from "../../../domain/canonicalDigest.js";
 import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
 import { getHeapStatistics } from "node:v8";
@@ -46,7 +47,6 @@ const RETAINED_TRACE_TYPES: ReadonlySet<string> = new Set([
   "screencast-frame",
 ]);
 
-const text = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) =>
   value instanceof LosslessNumber ? recordedJsonNumber(value.value) : null;
 

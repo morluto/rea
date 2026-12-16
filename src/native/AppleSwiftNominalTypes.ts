@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../domain/hexLiteral.js";
 import { malformedInput } from "../domain/parseFailure.js";
 import type {
   NativeMetadataEvidence,
@@ -81,8 +82,6 @@ const CLASS_IS_ACTOR = 0x80;
 const MAXIMUM_CONTEXT_DEPTH = 32;
 /** Same bound as one metadata name, so nesting cannot multiply name storage. */
 const MAXIMUM_QUALIFIED_NAME_LENGTH = 4096;
-
-const hex = (value: bigint) => `0x${value.toString(16)}`;
 
 /**
  * Facts of one context. `depth` counts contexts up to and including its

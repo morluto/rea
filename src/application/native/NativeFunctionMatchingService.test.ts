@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { expect, it } from "vitest";
 import { createHash } from "node:crypto";
@@ -1055,12 +1056,16 @@ it("enforces the caller-resolved representation allowance and names its setting"
   });
   if (!(lowered.error instanceof AnalysisResourceConstraintError))
     throw lowered.error;
-  expect(lowered.error.remediationAction).toContain(
-    "update_analysis_settings with setting native.matching_representation_bytes",
+  const continuingRecovery = projectAnalysisError(lowered.error).remediation
+    .action;
+  expect(continuingRecovery).toContain("update_analysis_settings");
+  expect(continuingRecovery).toContain("native.matching_representation_bytes");
+  expect(continuingRecovery).toContain(
+    "Splitting inventories changes global name and body uniqueness",
   );
-  expect(lowered.error.remediationAction).toContain(
-    "REA_NATIVE_MATCHING_REPRESENTATION_BYTES",
-  );
+  expect(
+    projectAnalysisError(lowered.error, "invocation").remediation.action,
+  ).toContain("REA_NATIVE_MATCHING_REPRESENTATION_BYTES");
   expect((await matchNativeFunctions(small)).ok).toBe(true);
   // A request refused by the 96 MiB default fits a raised allowance unchanged.
   const large = {

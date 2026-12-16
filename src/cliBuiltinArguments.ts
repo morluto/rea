@@ -275,8 +275,10 @@ export const isProjectScopedAmpRegistration = ({
   if (command[0] !== "mcp" || command[1] !== "add") return false;
   if (classifyMcpAddDiscovery(flags) !== undefined) return false;
   const rest = command.slice(2);
-  const { agents, global } = readMcpAddArguments(rest);
-  return !global && (agents.length === 0 || agents.includes("amp"));
+  const { agents, global, validation } = readMcpAddArguments(rest);
+  return (
+    validation.ok && !global && (agents.length === 0 || agents.includes("amp"))
+  );
 };
 
 /**

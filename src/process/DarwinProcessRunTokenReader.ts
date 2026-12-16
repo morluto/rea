@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
@@ -7,8 +8,12 @@ import {
   rethrowProcessOwnershipInspectionFailure,
 } from "./ProcessInspectionCancellation.js";
 import { ProcessAdmissionError } from "./ProcessAdmissionError.js";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { rmSync, writeSync } from "node:fs";
+import { access, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { constants, rmSync, writeSync } from "node:fs";
+import {
+  findPackagedDarwinHelper,
+  PackagedDarwinHelperError,
+} from "./packagedDarwinHelper.js";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +35,10 @@ import type {
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
-import { createDarwinHelperCache } from "./DarwinHelperCache.js";
+import {
+  createDarwinHelperCache,
+  resolveDarwinToolchain,
+} from "./DarwinHelperCache.js";
 import { snapshotEnvironment } from "./snapshotEnvironment.js";
 import {
   execFileOutput,
@@ -121,6 +129,10 @@ const identityResponseSchema = z.strictObject({
   ),
 });
 
+const packagedHelperPath = fileURLToPath(
+  new URL("../../bridge/process/rea-process-token-reader", import.meta.url),
+);
+
 const sourceFiles = [
   fileURLToPath(
     new URL(
@@ -187,6 +199,7 @@ export class DarwinProcessOwnershipInspectionError extends Error {
       readonly capturedOutput?: AnalysisCapturedOutput;
       readonly cleanupOwner?: { close(): Promise<void> } | undefined;
       readonly cleanupFailure?: AnalysisError;
+      readonly origin?: "cancelled" | "physical";
       readonly cancellation?: { readonly reason: unknown };
     },
   ) {
@@ -195,6 +208,7 @@ export class DarwinProcessOwnershipInspectionError extends Error {
       capturedOutput,
       cleanupFailure,
       cleanupOwner,
+      origin,
       cancellation,
       ...errorOptions
     } = options ?? {};
@@ -204,12 +218,15 @@ export class DarwinProcessOwnershipInspectionError extends Error {
     this.capturedOutput = capturedOutput;
     this.#cleanupOwner = cleanupOwner;
     this.cleanupFailure = cleanupFailure;
+    this.origin =
+      origin ?? (cancellation === undefined ? "physical" : "cancelled");
     this.cancellation = cancellation;
   }
 
   readonly compilerOutcome: DarwinCompilerOutcome | undefined;
   readonly capturedOutput: AnalysisCapturedOutput | undefined;
   readonly cleanupFailure: AnalysisError | undefined;
+  readonly origin: "cancelled" | "physical";
   readonly cancellation: { readonly reason: unknown } | undefined;
 
   /** Whether helper preparation failed because its compiler hit its deadline. */
@@ -265,6 +282,7 @@ export class DarwinProcessOwnershipInspectionError extends Error {
         : { capturedOutput: this.capturedOutput }),
       cleanupFailure: combined,
       cleanupOwner: owner ?? this.cleanupOwner,
+      origin: this.origin,
       ...(this.cancellation === undefined
         ? {}
         : { cancellation: this.cancellation }),
@@ -436,7 +454,7 @@ const waitForCompilation = async (
     const finish = (outcome: CompilationWaitOutcome) => {
       if (completed) return;
       completed = true;
-      signal.removeEventListener("abort", onAbort);
+      subscription[Symbol.dispose]();
       resolve(outcome);
     };
     const onAbort = () => {
@@ -444,7 +462,7 @@ const waitForCompilation = async (
       if (operation.primaryFailure !== undefined) return;
       finish({ kind: "cancelled", reason: signal.reason });
     };
-    signal.addEventListener("abort", onAbort, { once: true });
+    const subscription = addAbortListener(signal, onAbort);
     void operation.promise.then((result) =>
       finish({ kind: "completed", result }),
     );
@@ -529,7 +547,13 @@ export const createDarwinProcessRunTokenReader = (
   let closePromise: Promise<void> | undefined;
   let closed = false;
   let exitCleanupInstalled = false;
-  const activeCommands = new Set<Promise<string>>();
+  const activeCommands = new Set<Promise<unknown>>();
+  const trackCommand = <T>(pending: Promise<T>): Promise<T> => {
+    activeCommands.add(pending);
+    return pending.finally(() => {
+      activeCommands.delete(pending);
+    });
+  };
 
   const cleanupAtExit = () => {
     if (root !== undefined) removeHelperRootAtExit(root.path);
@@ -594,25 +618,93 @@ export const createDarwinProcessRunTokenReader = (
       throw primary.withCleanupFailure(cleanup, target);
     }
   };
+  const assertCompilationActive = (signal: AbortSignal): void => {
+    if (signal.aborted || closed)
+      throw new ProcessOwnershipInspectionCancelled(signal.reason);
+  };
+
+  // An installed helper belongs to the package. Explicit compiler and
+  // module cache selections take priority for both discovery and launch.
+  const selectedPackageHelper = () =>
+    options.compiler === undefined && moduleCachePath === ""
+      ? findPackagedDarwinHelper(packagedHelperPath)
+      : undefined;
+
+  const validateCompilerSelection = () => {
+    if (
+      compiler.kind === "swiftc" &&
+      (!isAbsolute(compiler.executable) || !isAbsolute(compiler.sdkRoot))
+    ) {
+      throw new DarwinProcessOwnershipInspectionError(
+        "Direct Darwin helper compilation requires absolute REA_DARWIN_SWIFTC_PATH and SDKROOT paths selecting a compatible installed Swift compiler and macOS SDK.",
+      );
+    }
+  };
+
+  const checkToolchain = async (signal?: AbortSignal): Promise<void> => {
+    validateCompilerSelection();
+    try {
+      const { compilerPath, sdkPath } =
+        compiler.kind === "xcrun"
+          ? await resolveDarwinToolchain(
+              { xcrun: compiler.executable, environment },
+              signal,
+            )
+          : { compilerPath: compiler.executable, sdkPath: compiler.sdkRoot };
+      await access(compilerPath, constants.X_OK);
+      if (
+        !(await stat(compilerPath)).isFile() ||
+        !(await stat(sdkPath)).isDirectory()
+      )
+        throw new Error(
+          "Expected a Swift compiler executable and macOS SDK directory.",
+        );
+      assertProcessOwnershipInspectionActive(signal);
+    } catch (cause: unknown) {
+      rethrowProcessOwnershipInspectionFailure(cause);
+      const failure = execFileOutputFailure(cause);
+      throw new DarwinProcessOwnershipInspectionError(
+        `Could not locate the Swift compiler and macOS SDK for process ownership inspection: ${errorMessage(cause)}`,
+        {
+          cause,
+          origin: "physical",
+          ...(failure === undefined
+            ? {}
+            : { capturedOutput: execFileFailureCapturedOutput(failure) }),
+          ...(signal?.aborted === true
+            ? { cancellation: { reason: signal.reason } }
+            : {}),
+        },
+      );
+    }
+  };
+
+  /** Inspect the selected prerequisite without compiling or installing anything. */
+  const checkPrerequisites = async (signal?: AbortSignal): Promise<void> => {
+    if (closed) throw new ProcessAdmissionError("reader_closed");
+    assertProcessOwnershipInspectionActive(signal);
+    if (executable !== undefined || selectedPackageHelper() !== undefined)
+      return;
+    await trackCommand(checkToolchain(signal));
+  };
+
   const runCompilation = async (
     operation: ProcessReaderCompilation,
   ): Promise<string> => {
     const signal = operation.controller.signal;
     let operationRoot: ProcessReaderRoot | undefined;
     try {
-      if (
-        compiler.kind === "swiftc" &&
-        (!isAbsolute(compiler.executable) || !isAbsolute(compiler.sdkRoot))
-      ) {
-        throw new DarwinProcessOwnershipInspectionError(
-          "Direct Darwin helper compilation requires absolute REA_DARWIN_SWIFTC_PATH and SDKROOT paths selecting a compatible installed Swift compiler and macOS SDK.",
-        );
+      assertCompilationActive(signal);
+      const packaged = selectedPackageHelper();
+      if (packaged !== undefined) {
+        executable = packaged;
+        return packaged;
       }
+      validateCompilerSelection();
       const cached = bypassCache
         ? undefined
         : await helperCache?.lookup(signal);
-      if (signal.aborted || closed)
-        throw new ProcessOwnershipInspectionCancelled(signal.reason);
+      assertCompilationActive(signal);
       // A verified shared entry needs no per-run root and is never removed.
       if (cached?.kind === "hit") {
         sharedExecutable = cached.executable;
@@ -627,8 +719,7 @@ export const createDarwinProcessRunTokenReader = (
       root = allocatedRoot;
       process.once("exit", cleanupAtExit);
       exitCleanupInstalled = true;
-      if (signal.aborted || closed)
-        throw new ProcessOwnershipInspectionCancelled(signal.reason);
+      assertCompilationActive(signal);
       const output = join(operationRoot.path, "reader");
       // swiftc keeps intermediate objects under TMPDIR, so keep them inside
       // the root that cleanup removes.
@@ -664,15 +755,13 @@ export const createDarwinProcessRunTokenReader = (
         rethrowProcessOwnershipInspectionFailure(cause);
         throw compilerInspectionError(cause, compilerTimeoutMs, compiler);
       }
-      if (signal.aborted || closed)
-        throw new ProcessOwnershipInspectionCancelled(signal.reason);
+      assertCompilationActive(signal);
       // The per-run root stays owned until close even when the shared copy runs.
       const shared =
         cached?.kind === "miss"
           ? await helperCache?.publish(cached.key, output, signal)
           : undefined;
-      if (signal.aborted || closed)
-        throw new ProcessOwnershipInspectionCancelled(signal.reason);
+      assertCompilationActive(signal);
       perRunExecutable = output;
       sharedExecutable = shared;
       executable = shared ?? output;
@@ -783,6 +872,10 @@ export const createDarwinProcessRunTokenReader = (
     if (closed)
       return Promise.reject(new ProcessAdmissionError("reader_closed"));
     const execute = async (binary: string) => {
+      if (closed)
+        throw new ProcessOwnershipInspectionCancelled(
+          OwnerCancellation.ownerClosed,
+        );
       const { stdout } = await execFileOutput(binary, arguments_, {
         env: environment,
         timeout: 15_000,
@@ -799,6 +892,8 @@ export const createDarwinProcessRunTokenReader = (
       try {
         return await execute(binary);
       } catch (cause: unknown) {
+        if (binary === packagedHelperPath && helperLaunchFailed(cause))
+          throw new PackagedDarwinHelperError(binary, cause);
         if (!usedShared || !helperLaunchFailed(cause)) throw cause;
         // The shared copy cannot run here, for example from a noexec home
         // volume; this reader keeps its own helper from now on.
@@ -808,10 +903,7 @@ export const createDarwinProcessRunTokenReader = (
         return execute(await compile(signal));
       }
     })();
-    activeCommands.add(pending);
-    return pending.finally(() => {
-      activeCommands.delete(pending);
-    });
+    return trackCommand(pending);
   };
 
   const read = async (
@@ -956,5 +1048,5 @@ export const createDarwinProcessRunTokenReader = (
     return closePromise;
   };
 
-  return { read, identities, prepare: compile, close };
+  return { read, identities, checkPrerequisites, prepare: compile, close };
 };

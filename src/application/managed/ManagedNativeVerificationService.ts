@@ -91,6 +91,7 @@ export const executeManagedNativeBoundaries = (
       completeProducers: [
         "inspect_managed_native_boundaries",
         "inspect_macho",
+        "inspect_native_exports",
         "analyze_function",
       ],
     },

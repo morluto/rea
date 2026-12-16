@@ -1,11 +1,12 @@
 import { rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { expect, it } from "vitest";
 
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import type { DirectAnalysisDependencies } from "../../../src/application/DirectAnalysisDependencies.js";
 import { BinarySession } from "../../../src/application/binary/BinarySession.js";
+import { buildProductArchive } from "../../../src/artifacts/macosPkg/MacosPkg.fixture.js";
 import {
   CLI_COMMAND_REGISTRATIONS,
   CLI_REGISTRATION_ORDER,
@@ -24,8 +25,15 @@ import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolCont
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { ok } from "../../../src/domain/result.js";
+import { mixedAndroidSparseImage } from "../../../src/domain/firmware/androidSparseImage.fixture.js";
+import { sampleAndroidVbmeta } from "../../../src/domain/firmware/androidVbmeta.fixture.js";
+import { twoVolumeUbiImage } from "../../../src/domain/firmware/ubiImage.fixture.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { createServer } from "../../../src/server/createServer.js";
+import {
+  sampleAndroidDtboV0,
+  sampleAndroidDtboV1Mixed,
+} from "../../fixtures/androidDtbo.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestProviderRouter } from "../../fixtures/binarySession.js";
 import {
@@ -33,7 +41,9 @@ import {
   minimalContractResult,
 } from "../../fixtures/minimalContractResult.js";
 import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
+import { gzipTarFixture, RELEASE_TAR_MEMBERS } from "../../fixtures/tar.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { buildMultiPayload, buildUImage } from "../../fixtures/uimage.js";
 import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
@@ -46,10 +56,12 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
  *
  * KNOWN_DIFFERENCES records the exact Evidence and failure fields where the
  * adapters still differ. Both adapters must retain the caller’s exact spelling.
+ * The macOS PKG cases keep the /./ segment and the suffix the reader needs.
  *
  * Simulated providers use authored results where the JSON Schema cannot
  * express the complete runtime contract. Archive cases use the production
- * artifact reader over a small ZIP fixture.
+ * artifact readers over ZIP, vbmeta, DTBO, Android sparse, uImage, UBI and
+ * gzip tar fixtures.
  */
 
 /** JSON paths, under `evidence.` or `failure.`, where CLI and MCP differ. */
@@ -522,19 +534,69 @@ it("covers every recorded difference with an operation the CLI runs", () => {
     expect(names, name).toContain(name);
 });
 
-mcpTest.for(
-  OPERATIONS.map((operation) => [operation.contract.name, operation] as const),
-)(
+const fixtureImages = {
+  macho: () => minimalMachoImage(64),
+  pkg: buildProductArchive,
+  vbmeta: sampleAndroidVbmeta,
+  "android-sparse": mixedAndroidSparseImage,
+  "ubi-image": twoVolumeUbiImage,
+  uimage: () =>
+    buildUImage({
+      arch: 22,
+      os: 14,
+      type: 4,
+      name: "multi-test",
+      payload: buildMultiPayload([
+        Buffer.from("first-part"),
+        Buffer.from("second-part"),
+      ]),
+    }),
+  "dtbo-v0": () => sampleAndroidDtboV0().image,
+  "dtbo-v1": () => sampleAndroidDtboV1Mixed().image,
+  tar: () => gzipTarFixture(RELEASE_TAR_MEMBERS),
+};
+
+type ParityCase = readonly [
+  string,
+  (typeof OPERATIONS)[number],
+  "zip" | keyof typeof fixtureImages,
+];
+const parityCases = OPERATIONS.flatMap<ParityCase>((operation) => {
+  const name = operation.contract.name;
+  if (name === "inspect_artifact" || name === "extract_artifact") {
+    const cases: ParityCase[] = [
+      [name, operation, "zip"],
+      [`${name} (pkg)`, operation, "pkg"],
+      [`${name} (vbmeta)`, operation, "vbmeta"],
+      [`${name} (android-sparse)`, operation, "android-sparse"],
+      [`${name} (ubi-image)`, operation, "ubi-image"],
+      [`${name} (uimage)`, operation, "uimage"],
+      [`${name} (dtbo-v0)`, operation, "dtbo-v0"],
+      [`${name} (tar)`, operation, "tar"],
+    ];
+    if (name === "inspect_artifact")
+      cases.push([`${name} (dtbo-v1)`, operation, "dtbo-v1"]);
+    return cases;
+  }
+  return [[name, operation, "macho"]] as const;
+});
+
+mcpTest.for(parityCases)(
   "%s returns the same Evidence through the CLI and MCP",
-  async ([name, { contract, description }], { mcp, onTestFinished }) => {
+  async (
+    [_label, { contract, description }, carrier],
+    { mcp, onTestFinished },
+  ) => {
+    const name = contract.name;
     const directory = await createTestTempDirectory("rea-adapter-parity-");
-    const realArtifact =
-      name === "inspect_artifact" || name === "extract_artifact";
-    if (realArtifact)
-      await writeOrderedZip(join(directory, "fixture"), ["member.txt"]);
-    else await writeFile(join(directory, "fixture"), minimalMachoImage(64));
+    // A macOS package requires both XAR magic and the .pkg suffix.
+    const filename = carrier === "pkg" ? "fixture.pkg" : "fixture";
+    const path = join(directory, filename);
+    const realArtifact = carrier !== "macho";
+    if (carrier === "zip") await writeOrderedZip(path, ["member.txt"]);
+    else await writeFile(path, fixtureImages[carrier]());
     // Both adapters select the same file through the same noncanonical spelling.
-    const target = `${directory}/./fixture`;
+    const target = `${directory}/./${filename}`;
     const input = {
       ...callInput(contract, description, directory, target),
       ...(name === "extract_artifact"
@@ -554,13 +616,19 @@ mcpTest.for(
       target,
     );
     // Each adapter writes caller-selected outputs into a fresh location.
-    for (const value of Object.values(input))
+    for (const value of Object.values(input)) {
+      if (typeof value !== "string" || !isAbsolute(value)) continue;
+      const path = resolve(value);
+      const fromDirectory = relative(directory, path);
       if (
-        typeof value === "string" &&
-        value !== target &&
-        value.startsWith(`${directory}/`)
+        path !== resolve(target) &&
+        fromDirectory !== "" &&
+        fromDirectory !== ".." &&
+        !fromDirectory.startsWith(`..${sep}`) &&
+        !isAbsolute(fromDirectory)
       )
-        await rm(value, { recursive: true, force: true });
+        await rm(path, { recursive: true, force: true });
+    }
     const mcpSession = realArtifact
       ? await createArtifactBinarySession({})
       : session();

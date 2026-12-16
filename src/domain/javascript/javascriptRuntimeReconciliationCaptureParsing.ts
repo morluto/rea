@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import {
   browserAllowedOriginsSchema,
-  browserEndpointSchema,
+  inspectorEndpointSchema,
   recordedBrowserObservationEndpointSchema,
 } from "../browserObservation.js";
 import {
@@ -257,7 +257,7 @@ const assertV8RuntimeParameters = (
   const parameters = parseInputAtPath(
     z
       .object({
-        inspector_endpoint: browserEndpointSchema,
+        inspector_endpoint: inspectorEndpointSchema,
         target_id: z.string().min(1),
         runtime_kind: javascriptRuntimeKindSchema.optional(),
       })
@@ -425,10 +425,7 @@ const assertRuntimeParameters = (
       .object({
         target_id: z.string().min(1),
         include_script_sources: z.boolean(),
-        cdp_endpoint:
-          expected.kind === "browser"
-            ? recordedBrowserObservationEndpointSchema
-            : browserEndpointSchema,
+        cdp_endpoint: recordedBrowserObservationEndpointSchema,
         ...(expected.kind === "browser"
           ? { allowed_origins: browserAllowedOriginsSchema }
           : {}),

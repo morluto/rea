@@ -49,9 +49,16 @@ it("reports output beyond REA's fixed buffer as a deterministic memory bound", a
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "resource_constraint",
       retryable: false,
+      details: {
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "list_procedures",
+          limit: 100,
+          unit: "bytes",
+        },
+      },
       remediation: {
-        action:
-          "REA buffers at most 100 bytes of kuna functions output, so repeating this request for this target fails the same way. Use another provider for it.",
+        action: expect.stringContaining("Use another provider"),
       },
     });
   } finally {

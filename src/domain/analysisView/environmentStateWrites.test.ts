@@ -2676,3 +2676,23 @@ it.each(["__proto__", "constructor"])(
     });
   },
 );
+
+it("keeps projected reads in capture order across many whole list recordings", () => {
+  const rows = Array.from({ length: 256 }, (_, index): TimedCaptureRow =>
+    index % 4 === 0
+      ? ["GET", "/api/books?fields=id", [{ id: 1 }]]
+      : ["GET", "/api/books", [FIRST_BOOK]],
+  );
+  const view = stateOf([
+    ...rows,
+    ["GET", "/api/books/1", FIRST_BOOK],
+  ]).views.find((candidate) => candidate.tool === "get_books");
+  expect(view).toMatchObject({
+    shape: "list",
+    projected_record_ordinals: Array.from(
+      { length: 64 },
+      (_, index) => index * 4,
+    ),
+    checked_record_ordinals: [255],
+  });
+});

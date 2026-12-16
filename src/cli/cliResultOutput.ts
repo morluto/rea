@@ -8,17 +8,14 @@ import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjection
 import { FAILURE_DELIVERY } from "../domain/agentResultBudget.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { ParsedCliOutputArguments } from "./cliOutput.js";
-import {
-  cliOperationFailureIdentity,
-  cliOperationFailurePayload,
-  isCliCompletedFailureReport,
-} from "../cliLogging.js";
+import { CliOutcome, type CliFailureIdentity } from "../cliLogging.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { isJsonOmittedValue } from "../domain/jsonSerialization.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
+import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { appendToMapList } from "../domain/appendToMapList.js";
 import { formatTokenWindow } from "./tokenWindow.js";
@@ -51,6 +48,7 @@ import {
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import {
   jsonOutputParts,
+  jsonTextForTokenCount,
   isTerminalOutput,
   writeJsonOutput,
   writeOutputParts,
@@ -175,22 +173,17 @@ const hasPreservedFailureEvidence = (
 };
 
 const resolveHumanFailureProjection = (
-  value: unknown,
-  metadata: CliResultOutputMetadata,
+  outcome: CliOutcome,
   options: ParsedCliOutputArguments,
   destination: Writable,
 ): AnalysisErrorProjection | undefined => {
-  if (!isHumanTerminalFailurePresentation(options, destination))
+  if (
+    !isHumanTerminalFailurePresentation(options, destination) ||
+    outcome.failure?.kind !== "analysis"
+  )
     return undefined;
-  const candidate = metadata.failure
-    ? value
-    : cliOperationFailurePayload(value);
-  if (candidate === undefined || isCliCompletedFailureReport(value))
-    return undefined;
-  const parsed = analysisErrorProjectionSchema.safeParse(candidate);
-  if (!parsed.success || hasPreservedFailureEvidence(parsed.data))
-    return undefined;
-  return parsed.data;
+  const { projection } = outcome.failure;
+  return hasPreservedFailureEvidence(projection) ? undefined : projection;
 };
 
 /** Optional executable-owned result surface for one CLI invocation. */
@@ -239,9 +232,7 @@ export const createCliResultOutput = (
     | {
         readonly metadata: CliResultOutputMetadata;
         readonly receipt: ReturnType<typeof cliEvidencePublicationReceipt>;
-        readonly originalFailure: ReturnType<
-          typeof cliOperationFailureIdentity
-        >;
+        readonly originalFailure: CliFailureIdentity | undefined;
       }
     | undefined;
   const writeOwnedOutput = async (send: () => Promise<void>): Promise<true> => {
@@ -313,11 +304,25 @@ export const createCliResultOutput = (
         },
         {
           cause: formattingCause,
-          retryable: false,
-          remediationAction:
-            stagingCapacity === undefined
-              ? "Use --format json to stream the complete result, or narrow it with --filter-output. Token limits are applied after formatting and cannot avoid this constraint."
-              : "Free space in the system temporary directory, use --format json, or narrow the result with --filter-output.",
+          ...(stagingCapacity === undefined
+            ? fixedAllowanceOptions(
+                "The JavaScript runtime single-string length limit",
+                "output",
+                {
+                  limit: constants.MAX_STRING_LENGTH,
+                  unit: "code_units",
+                  narrowing:
+                    "Use --format json to stream the complete result, or narrow it with --filter-output; token limits are applied after formatting and cannot avoid this constraint.",
+                },
+              )
+            : {
+                measuredExhaustion: true as const,
+                ...(stagingCapacity === "EFBIG"
+                  ? { retryable: false as const }
+                  : {}),
+                remediationAction:
+                  "Free space in the system temporary directory, use --format json, or narrow the result with --filter-output.",
+              }),
         },
       ),
       completed.receipt,
@@ -343,10 +348,12 @@ export const createCliResultOutput = (
     return writeOwnedOutput(() => writeOutputText(destination, `${text}\n`));
   };
   const write = async (
-    value: unknown,
+    input: unknown,
     metadata: CliResultOutputMetadata,
   ): Promise<boolean> => {
     completed = undefined;
+    const outcome = input instanceof CliOutcome ? input : new CliOutcome(input);
+    const { value } = outcome;
     // Only the full-output envelope shows the result's control flags, so the
     // result is read for them only then.
     const cliControls = options.fullOutput
@@ -360,7 +367,7 @@ export const createCliResultOutput = (
     const operationFailure = metadata.failure
       ? value
       : format === "jsonl" || options.fullOutput || filterPaths !== undefined
-        ? cliOperationFailurePayload(value)
+        ? outcome.failurePayload
         : undefined;
     // These presentations own complete documents. A terminal notice must not
     // become part of their selected view, retained envelope or token count.
@@ -377,7 +384,7 @@ export const createCliResultOutput = (
     let renderedHumanFailure = false;
     try {
       const written = await writeResult(
-        value,
+        outcome,
         presentedMetadata,
         operationFailure,
         () => {
@@ -443,19 +450,20 @@ export const createCliResultOutput = (
   };
 
   async function writeResult(
-    value: unknown,
+    outcome: CliOutcome,
     metadata: CliResultOutputMetadata,
     reportedFailure: unknown,
     onHumanFailure: () => void,
   ): Promise<boolean> {
+    const { value, failure } = outcome;
     completed = {
       metadata,
       receipt: cliEvidencePublicationReceipt(),
-      originalFailure: cliOperationFailureIdentity(value),
+      originalFailure:
+        failure?.kind === "analysis" ? failure.identity : undefined,
     };
     const humanFailure = resolveHumanFailureProjection(
-      value,
-      metadata,
+      outcome,
       options,
       destination,
     );
@@ -480,7 +488,7 @@ export const createCliResultOutput = (
       format !== "csv" &&
       format !== "tsv" &&
       format !== "jsonl" &&
-      isCliCompletedFailureReport(value)
+      failure?.kind === "completedReport"
         ? applyCliOutputFilter(value, filterPaths)
         : undefined;
     // An invalid selection is reported as a filter error below instead.
@@ -513,17 +521,16 @@ export const createCliResultOutput = (
     if (format === "csv" || format === "tsv") {
       const meta = resultMeta(metadata);
       if (failureReported) {
-        const parsedFailure =
-          analysisErrorProjectionSchema.safeParse(operationFailure);
-        error = parsedFailure.success
-          ? parsedFailure.data
-          : projectAnalysisError(
-              delimitedOutputInputError(
-                ["--format"],
-                "CSV/TSV output was not produced because the command did not return a successful row collection.",
-                metadata.command,
-              ),
-            );
+        error =
+          failure?.kind === "analysis"
+            ? failure.projection
+            : projectAnalysisError(
+                delimitedOutputInputError(
+                  ["--format"],
+                  "CSV/TSV output was not produced because the command did not return a successful row collection.",
+                  metadata.command,
+                ),
+              );
         return writeOwnedOutput(() =>
           writeJsonOutput(
             options.fullOutput
@@ -700,24 +707,14 @@ export const createCliResultOutput = (
         ? {}
         : filtered;
     if (options.tokenCount) {
-      // Token counting materializes JSON. Measure its UTF-16 expansion before
-      // allowing that allocation, independently of UTF-8 bytes. Other formats
-      // require a complete formatted string.
-      const tokenParts = () =>
-        jsonOutputParts(document, "json", isTerminalOutput(destination));
-      let characters = 0;
-      if (format === "json") {
-        for (const part of tokenParts()) characters += part.length;
-      }
-      if (characters <= constants.MAX_STRING_LENGTH) {
-        let formatted: string;
-        if (format === "json") {
-          // Reuse the writer's exact representation after its capacity admission.
-          // tokenx requires one string; retain only this bounded formatted value.
-          formatted = "";
-          for (const part of tokenParts()) formatted += part;
-        } else formatted = `${formatCliOutput(document, format)}\n`;
-        const count = estimateTokenCount(formatted);
+      const formatted =
+        format === "json"
+          ? jsonTextForTokenCount(() =>
+              jsonOutputParts(document, "json", isTerminalOutput(destination)),
+            )
+          : ok(`${formatCliOutput(document, format)}\n`);
+      if (formatted.ok) {
+        const count = estimateTokenCount(formatted.value);
         return writeOwnedOutput(() =>
           writeOutputText(destination, `${count}\n`),
         );
@@ -729,13 +726,19 @@ export const createCliResultOutput = (
             "memory",
             "Token counting requires a formatted string larger than the runtime permits.",
             {
-              formatted_characters: characters,
+              formatted_characters: formatted.error,
               max_string_characters: constants.MAX_STRING_LENGTH,
             },
-            {
-              remediationAction:
-                "Remove --token-count to stream the complete JSON result, or narrow it with --filter-output.",
-            },
+            fixedAllowanceOptions(
+              "The JavaScript runtime single-string length limit",
+              "output",
+              {
+                limit: constants.MAX_STRING_LENGTH,
+                unit: "code_units",
+                narrowing:
+                  "Remove --token-count to stream the complete JSON result, or narrow it with --filter-output.",
+              },
+            ),
           ),
         ),
       );
@@ -1050,6 +1053,9 @@ const projectArraySlices = (
   paths: readonly OutputFilterPath[],
 ): FilterProjection => {
   const selected = new Map<number, OutputFilterPath[]>();
+  let slice:
+    | { start: number; end: number; siblings: readonly OutputFilterPath[] }
+    | undefined;
   for (const path of paths) {
     const [segment, ...tail] = path;
     if (segment === undefined) continue;
@@ -1079,14 +1085,20 @@ const projectArraySlices = (
     }
     const start = normalizeSliceIndex(segment.start, source.length);
     const end = normalizeSliceIndex(segment.end, source.length);
+    // A single slice is already in source order with one shared projection.
+    if (paths.length === 1) {
+      slice = { start, end, siblings: [tail] };
+      break;
+    }
     for (let index = start; index < end; index += 1)
       appendToMapList(selected, index, tail);
   }
   const result: unknown[] = [];
-  for (const index of [...selected.keys()].sort(
-    (left, right) => left - right,
-  )) {
-    const siblings = selected.get(index)!;
+  const indices = [...selected.keys()].sort((left, right) => left - right);
+  const end = slice?.end ?? indices.length;
+  for (let at = slice?.start ?? 0; at < end; at += 1) {
+    const index = slice === undefined ? indices[at]! : at;
+    const siblings = slice?.siblings ?? selected.get(index)!;
     const item = source[index];
     if (siblings.some((path) => path.length === 0)) {
       result.push(item === undefined ? null : item);

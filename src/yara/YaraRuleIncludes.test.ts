@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { YARA_INCLUDE_LEXER_CASES } from "../../tests/fixtures/yara/includeLexerCases.js";
+import {
+  YARA_INCLUDE_LEXER_CASES,
+  YARA_X_INCLUDE_LEXER_CASES,
+  YARA_X_OPENED_FOR_YARA_CASES,
+} from "../../tests/fixtures/yara/includeLexerCases.js";
 import {
   MAX_RETAINED_DIRECTIVES,
   MAX_RETAINED_PATH_BYTES,
@@ -154,4 +158,60 @@ describe("createYaraIncludeScanner", () => {
       expect(scan(text).directives.map(({ path }) => path)).toEqual(opened);
     },
   );
+});
+
+describe("createYaraIncludeScanner for YARA-X", () => {
+  const scanX = (text: string, bytewise = false): YaraIncludeScan => {
+    const scanner = createYaraIncludeScanner("yara-x");
+    const bytes = Buffer.from(text, "utf8");
+    if (bytewise) for (const byte of bytes) scanner.push(Uint8Array.of(byte));
+    else scanner.push(bytes);
+    return scanner.finish();
+  };
+  const paths = (text: string) =>
+    scanX(text).directives.map(({ path }) => path);
+
+  // Independent of this scanner: each case's `opened` list is what yr 1.25.0
+  // itself tried to open (see the fixture). A file yr opens that the scanner
+  // misses would be compiled without being hashed into the Evidence.
+  it.each(YARA_X_INCLUDE_LEXER_CASES)(
+    "reports every include yr opens, and refuses no file that compiles: $name",
+    ({ text, opened, compiles }) => {
+      expect(paths(text)).toEqual(expect.arrayContaining([...opened]));
+      if (compiles) expect(scanX(text).total).toBe(0);
+      expect(scanX(text, true)).toEqual(scanX(text));
+    },
+  );
+
+  it.each(YARA_INCLUDE_LEXER_CASES.map(({ name, text }) => ({ name, text })))(
+    "reports what yr opens in the yara 4.x case $name",
+    ({ name, text }) => {
+      expect(paths(text)).toEqual(
+        expect.arrayContaining([...YARA_X_OPENED_FOR_YARA_CASES[name]!]),
+      );
+    },
+  );
+
+  it("reports the include keyword whatever follows it, at its own position", () => {
+    expect(scanX('rule A { condition: true }include"x.yar"')).toEqual({
+      directives: [{ line: 1, column: 27, path: "x.yar" }],
+      total: 1,
+    });
+    // Anywhere else the keyword does not compile, so reporting it refuses
+    // nothing YARA-X would run.
+    expect(scanX("rule A { meta: include = 1 condition: true }")).toEqual({
+      directives: [{ line: 1, column: 16, path: null }],
+      total: 1,
+    });
+    expect(scanX("include")).toEqual({
+      directives: [{ line: 1, column: 1, path: null }],
+      total: 1,
+    });
+  });
+
+  it("keeps the yara 4.x reading when YARA-X is not selected", () => {
+    expect(scan('rule A { condition: true }include"x.yar"').total).toBe(0);
+    expect(scan('d = """a\nb""" include "x.yar"').total).toBe(0);
+    expect(scanX('d = """a\nb""" include "x.yar"').total).toBe(1);
+  });
 });

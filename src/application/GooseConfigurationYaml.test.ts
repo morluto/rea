@@ -23,6 +23,16 @@ const editReaExtension = (
   value: Parameters<typeof editGooseConfigurationYaml>[2],
 ) => editGooseConfigurationYaml(source, ["extensions", "rea"], value);
 
+const readReaExtension = (source: string) => {
+  const parsed = parseGooseConfigurationYaml(source) as {
+    extensions: { rea: Record<string, unknown> };
+  };
+  return parsed.extensions.rea;
+};
+
+const setReaExtensionCommand = (source: string, cmd: string) =>
+  editReaExtension(source, { ...readReaExtension(source), cmd });
+
 describe("Goose YAML source key retention", () => {
   it("updates and removes an extension selected through aliased path keys", () => {
     const source =
@@ -53,13 +63,7 @@ describe("Goose YAML source key retention", () => {
   it("retains a collection mapping key when an adjacent field changes", () => {
     const source =
       "extensions:\n  rea:\n    cmd: old\n    ? [one, two]\n    : retained\n";
-    const parsed = parseGooseConfigurationYaml(source) as {
-      extensions: { rea: Record<string, unknown> };
-    };
-    const updated = editReaExtension(source, {
-      ...parsed.extensions.rea,
-      cmd: "rea",
-    });
+    const updated = setReaExtensionCommand(source, "rea");
     const document = parseDocument(updated);
     expect(document.errors).toEqual([]);
     const native = document.toJS({ mapAsMap: true }) as Map<string, unknown>;
@@ -72,13 +76,7 @@ describe("Goose YAML source key retention", () => {
   it("retains an aliased mapping key when an adjacent launcher field changes", () => {
     const source =
       'label: &label 1\nextensions:\n  rea:\n    cmd: old\n    ? *label\n    : numeric\n    "1": string\n';
-    const parsed = parseGooseConfigurationYaml(source) as {
-      extensions: { rea: Record<string, unknown> };
-    };
-    const updated = editReaExtension(source, {
-      ...parsed.extensions.rea,
-      cmd: "rea",
-    });
+    const updated = setReaExtensionCommand(source, "rea");
     expect(updated).toContain("*label");
     expect(updated).toContain("numeric");
     expect(updated).toContain('"1": string');
@@ -87,13 +85,7 @@ describe("Goose YAML source key retention", () => {
   it("preserves the order of an anchor and a retained non-string key alias", () => {
     const source =
       'extensions:\n  rea:\n    cmd: old\n    shared: &seed value\n    1: *seed\n    "1": string\n';
-    const parsed = parseGooseConfigurationYaml(source) as {
-      extensions: { rea: Record<string, unknown> };
-    };
-    const updated = editReaExtension(source, {
-      ...parsed.extensions.rea,
-      cmd: "rea",
-    });
+    const updated = setReaExtensionCommand(source, "rea");
     expect(updated.indexOf("&seed")).toBeLessThan(updated.indexOf("*seed"));
     expect(parseGooseConfigurationYaml(updated)).toMatchObject({
       extensions: { rea: { shared: "value", cmd: "rea" } },
@@ -103,10 +95,7 @@ describe("Goose YAML source key retention", () => {
   it("retains distinct keys beside an edited field and rejects an ambiguous edit", () => {
     const source =
       'extensions:\n  rea:\n    cmd: old\n    1: numeric\n    "1": string\n';
-    const parsed = parseGooseConfigurationYaml(source) as {
-      extensions: { rea: Record<string, unknown> };
-    };
-    const entry = parsed.extensions.rea;
+    const entry = readReaExtension(source);
     const updated = editReaExtension(source, {
       ...entry,
       cmd: "rea",
@@ -124,13 +113,7 @@ describe("Goose YAML source key retention", () => {
   it("keeps distinct native mapping keys in unchanged extension settings", () => {
     const source =
       'extensions:\n  rea:\n    cmd: old\n    metadata:\n      1: numeric\n      "1": string\n';
-    const parsed = parseGooseConfigurationYaml(source) as {
-      extensions: { rea: Record<string, unknown> };
-    };
-    const updated = editReaExtension(source, {
-      ...parsed.extensions.rea,
-      cmd: "rea",
-    });
+    const updated = setReaExtensionCommand(source, "rea");
     expect(updated).toContain('      1: numeric\n      "1": string');
     expect(updated).toContain("cmd: rea");
   });

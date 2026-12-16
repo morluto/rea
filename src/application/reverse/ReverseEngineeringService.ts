@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { capturedProviderOutput } from "../../process/capturedProviderOutput.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
@@ -603,16 +604,19 @@ export class ReverseEngineeringService {
             },
             {
               retryable: true,
+              // Live concurrency and reserved-output admission free as active commands finish.
+              measuredExhaustion: true,
               remediationAction: `Wait for active objdump or rizin work to finish, then retry, or lower max_output_bytes to fit the ${String(MAX_ACTIVE_CAPTURE_BYTES)}-byte aggregate capture admission. This live capacity has no runtime override; command_timeout_ms does not raise it. No restart is required.`,
             },
           ),
         ),
       );
     const controller = new AbortController();
+    let subscription: Disposable | undefined;
     const relayAbort = (): void => controller.abort(signal?.reason);
     if (signal instanceof AbortSignal) {
       if (signal.aborted) relayAbort();
-      else signal.addEventListener("abort", relayAbort, { once: true });
+      else subscription = addAbortListener(signal, relayAbort);
     }
     const operationSignal =
       signal === undefined || signal instanceof AbortSignal
@@ -635,7 +639,7 @@ export class ReverseEngineeringService {
           : result,
       )
       .finally(() => {
-        signal?.removeEventListener("abort", relayAbort);
+        subscription?.[Symbol.dispose]();
         this.#activeOperations.delete(controller);
         this.#reservedOutput.refund(outputBudgetBytes);
       });

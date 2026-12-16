@@ -15,6 +15,19 @@ it("does not propagate replacement-object writes from import-equals direct origi
   expect(ir.configurationOperations.map(({ key }) => key)).toEqual(["kept"]);
 });
 
+it("does not recover a replaced method through a qualified import-equals alias", () => {
+  const ir = analyzeCommonJsSemanticFixture(`import fs = require('fs');
+    fs.readFileSync = custom; import read = fs.readFileSync; read('wrong');`);
+  expect(ir.configurationOperations).toEqual([]);
+});
+
+it("sees a replacement written through a qualified import-equals alias", () => {
+  const ir = analyzeCommonJsSemanticFixture(`import fs = require('fs');
+    import promises = fs.promises; promises.readFile = custom;
+    const read = require('fs').promises.readFile; read('wrong');`);
+  expect(ir.configurationOperations).toEqual([]);
+});
+
 it("retains original import-equals aliases captured before reassignment", () => {
   const ir = analyzeCommonJsSemanticFixture(`import fs = require('fs');
     const alias=fs; const other=require('fs'); fs={}; alias.readFileSync=custom; other.readFileSync('wrong');`);
@@ -995,5 +1008,23 @@ it.each(["constructor", "toString"])(
         `const m=require("${specifier}"); m.has("x");`,
       ).configurationOperations,
     ).toEqual([]);
+  },
+);
+
+it.each([
+  ["let alias; ({alias} = {alias: box}); delete alias.relay", ["kept.json"]],
+  ["let alias; [alias] = [box]; delete alias.relay", ["kept.json"]],
+  ["let values; [...values] = [box]; delete values[0].relay", ["kept.json"]],
+  ["let alias; ({alias} = {alias: box}); alias.relay = 0", []],
+])(
+  "keeps the operation through deferred alias work: %s",
+  (effect, expected) => {
+    const ir = analyzeCommonJsSemanticFixture(
+      `const fs = require("fs");
+     const box = {fs, set relay(value) {}};
+     ${effect};
+     fs.readFileSync("kept.json");`,
+    );
+    expect(ir.configurationOperations.map(({ key }) => key)).toEqual(expected);
   },
 );

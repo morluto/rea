@@ -140,28 +140,16 @@ const parseBareKey = (
 export const parseTomlTableHeader = (
   line: string,
 ): TomlTableHeader | undefined => {
-  let index = skipHorizontalSpace(line, 0);
-  const array = line.startsWith("[[", index);
-  if (!array && line[index] !== "[") return undefined;
-  index += array ? 2 : 1;
-  const path: string[] = [];
-  for (;;) {
-    index = skipHorizontalSpace(line, index);
-    const key =
-      line[index] === '"' || line[index] === "'"
-        ? parseQuotedKey(line, index)
-        : parseBareKey(line, index);
-    if (key === undefined) return undefined;
-    path.push(key.value);
-    index = skipHorizontalSpace(line, key.next);
-    if (line[index] !== ".") break;
-    index += 1;
-  }
+  const start = skipHorizontalSpace(line, 0);
+  const array = line.startsWith("[[", start);
+  if (!array && line[start] !== "[") return undefined;
+  const key = parseKeyPath(line, start + (array ? 2 : 1));
+  if (key === undefined) return undefined;
   const close = array ? "]]" : "]";
-  if (!line.startsWith(close, index)) return undefined;
-  index = skipHorizontalSpace(line, index + close.length);
-  if (index < line.length && line[index] !== "#") return undefined;
-  return { path, array };
+  if (!line.startsWith(close, key.next)) return undefined;
+  const end = skipHorizontalSpace(line, key.next + close.length);
+  if (end < line.length && line[end] !== "#") return undefined;
+  return { path: key.segments, array };
 };
 
 /**
@@ -281,10 +269,8 @@ export const parseAssignment = (
   | { readonly segments: readonly string[]; readonly equals: number }
   | undefined => {
   const key = parseKeyPath(line, 0);
-  if (key === undefined) return undefined;
-  const equals = skipHorizontalSpace(line, key.next);
-  if (line[equals] !== "=") return undefined;
-  return { segments: key.segments, equals };
+  if (key === undefined || line[key.next] !== "=") return undefined;
+  return { segments: key.segments, equals: key.next };
 };
 
 export const skipWsAndComments = (text: string, start: number): number => {
@@ -655,76 +641,22 @@ const editDelimitedServerEntries = (
   };
 };
 
-type DisabledServerListEdit =
-  | { readonly kind: "ignore" }
-  | { readonly kind: "keep" }
-  | { readonly kind: "delete"; readonly comment: string | undefined }
-  | { readonly kind: "replace"; readonly text: string };
-
-interface DisabledServerListInput {
-  readonly text: string;
-  readonly lineStart: number;
-  readonly valueOffset: number;
-  readonly valueEnd: number;
-  readonly statementEnd: number;
-  readonly tablePath: readonly string[];
-  readonly segments: readonly string[];
-  readonly serverKey: string;
-  readonly entry: unknown;
-}
-
-/** Drop `serverKey` from a root `disabled_mcp_servers` array while installing. */
-const disabledServerListEdit = (
-  input: DisabledServerListInput,
-): DisabledServerListEdit => {
-  if (
-    input.entry === undefined ||
-    input.tablePath.length !== 0 ||
-    input.segments.length !== 1 ||
-    input.segments[0] !== "disabled_mcp_servers"
-  )
-    return { kind: "ignore" };
-  const open = skipWsAndComments(input.text, input.valueOffset);
-  if (input.text[open] !== "[") return { kind: "ignore" };
-  const arrayText = input.text.slice(open, input.valueEnd);
-  const edited = editDelimitedServerEntries(arrayText, "[", input.serverKey);
-  if (edited === undefined || edited.text === arrayText)
-    return { kind: "keep" };
-  if (edited.text === "[]") {
-    const suffix = input.text.slice(input.valueEnd, input.statementEnd);
-    const hash = suffix.indexOf("#");
-    return {
-      kind: "delete",
-      comment: hash < 0 ? undefined : suffix.slice(hash),
-    };
-  }
-  return {
-    kind: "replace",
-    text: `${input.text.slice(input.lineStart, open)}${edited.text}${input.text.slice(input.valueEnd, input.statementEnd)}`,
-  };
-};
-
-/** Lines that replace a disabled-server assignment, or undefined to leave it. */
-const disabledServerListLines = (
-  edit: DisabledServerListEdit,
-  lines: readonly string[],
-  lineIndex: number,
-  endLine: number,
+/** Replacement lines for a root Grok disable list, or undefined to keep its source. */
+const disabledServerListReplacement = (
+  text: string,
+  { lineStart, valueEnd, statementEnd }: ReturnType<typeof tomlAssignmentSpan>,
+  open: number,
+  serverKey: string,
 ): readonly string[] | undefined => {
-  switch (edit.kind) {
-    case "ignore":
-      return undefined;
-    case "keep":
-      return lines.slice(lineIndex, endLine + 1);
-    case "replace":
-      return edit.text.split("\n");
-    case "delete":
-      return edit.comment === undefined ? [] : [edit.comment];
-    default: {
-      const unreachable: never = edit;
-      return unreachable;
-    }
+  const arrayText = text.slice(open, valueEnd);
+  const edited = editDelimitedServerEntries(arrayText, "[", serverKey);
+  if (edited === undefined || edited.text === arrayText) return undefined;
+  const suffix = text.slice(valueEnd, statementEnd);
+  if (edited.text === "[]") {
+    const hash = suffix.indexOf("#");
+    return hash < 0 ? [] : [suffix.slice(hash)];
   }
+  return `${text.slice(lineStart, open)}${edited.text}${suffix}`.split("\n");
 };
 
 /** Strip terminal LF without rescanning internal blank-line runs. */
@@ -852,8 +784,13 @@ const upsertTomlServerSection = (
     }
     const assignment = parseAssignment(line);
     if (assignment !== undefined) {
-      const { lineStart, valueOffset, valueEnd, statementEnd, endLine } =
-        tomlAssignmentSpan(text, lineStarts, lineIndex, assignment.equals);
+      const span = tomlAssignmentSpan(
+        text,
+        lineStarts,
+        lineIndex,
+        assignment.equals,
+      );
+      const { lineStart, valueOffset, valueEnd, statementEnd, endLine } = span;
       if (skipping) {
         discardPending();
         appendLines(tomlCommentLines(text.slice(lineStart, statementEnd)));
@@ -861,34 +798,28 @@ const upsertTomlServerSection = (
         mode = "none";
         continue;
       }
-      const disabledLines =
-        format === "grok"
-          ? disabledServerListLines(
-              disabledServerListEdit({
-                text,
-                lineStart,
-                valueOffset,
-                valueEnd,
-                statementEnd,
-                tablePath,
-                segments: assignment.segments,
-                serverKey,
-                entry,
-              }),
-              lines,
-              lineIndex,
-              endLine,
-            )
-          : undefined;
-      if (disabledLines !== undefined) {
+      const open = skipWsAndComments(text, valueOffset);
+      if (
+        format === "grok" &&
+        entry !== undefined &&
+        tablePath.length === 0 &&
+        assignment.segments.length === 1 &&
+        assignment.segments[0] === "disabled_mcp_servers" &&
+        text[open] === "["
+      ) {
+        const replacement = disabledServerListReplacement(
+          text,
+          span,
+          open,
+          serverKey,
+        );
         flushPending();
-        appendLines(disabledLines);
+        appendLines(replacement ?? lines.slice(lineIndex, endLine + 1));
         lineIndex = endLine + 1;
         mode = "none";
         continue;
       }
       const absolute = [...tablePath, ...assignment.segments];
-      const open = skipWsAndComments(text, valueOffset);
       const closesServerTable =
         absolute.length === 1 &&
         absolute[0] === "mcp_servers" &&

@@ -799,6 +799,7 @@ describe("web bundle API classification parity", () => {
         response.headers.get("content-type");
         request?.headers.delete("cookie");
         new URL(location.href).searchParams.get("page");
+        const params = new URLSearchParams(location.search); params.get("code");
         api.headers.post("/v1/headers");
         api.searchParams.request("/search");
         new Headers().get("/users");
@@ -817,7 +818,6 @@ describe("web bundle API classification parity", () => {
     ).toEqual([
       "../search",
       "/search",
-      "/users",
       "/v1/headers",
       "cache-key",
       "https://api.example.test/headers",
@@ -2506,3 +2506,16 @@ it.each([
     );
   },
 );
+
+it("keeps a request unresolved when credentials cannot be removed from its recorded spelling", () => {
+  const raw = "/\t/fixture:placeholder@api.example.test:443/items";
+  const source = "fetch(" + JSON.stringify(raw) + ");";
+  const result = analyzeWebBundleFixture(inspection(source));
+  expect(result.observations.endpoints).toEqual([]);
+  expect(result.unknowns).toContainEqual(
+    expect.objectContaining({
+      dimension: "endpoints",
+      call_sites: [expect.objectContaining({ mechanism: "call:fetch" })],
+    }),
+  );
+});

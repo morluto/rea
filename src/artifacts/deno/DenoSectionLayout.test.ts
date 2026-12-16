@@ -85,7 +85,7 @@ it("parses metadata, tables, remote regions, and embedded configuration", async 
     caDataByteLength: 3,
     vfsCaseSensitivity: "insensitive",
   });
-  expect(parsed.npmSnapshotByteLength).toBe(3);
+  expect(parsed.npmSnapshot.length).toBe(3);
   expect(parsed.specifiers).toMatchObject({ count: 1_026, listing: "listed" });
   expect(parsed.redirects).toEqual({
     count: 1_025,

@@ -1,3 +1,8 @@
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { invalidAnalysisViewSubject } from "./analysisViewErrors.js";
@@ -9,8 +14,8 @@ import { createReportProjector } from "./analysisViewParent.js";
 import type { SummaryAnalysisView } from "./analysisViewShape.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import {
-  analysisTextPage,
   analysisTextPageItemSchema,
+  byteBoundedTextItemView,
 } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
@@ -90,29 +95,36 @@ export const projectEvmInterfaceView = createReportProjector(
       );
     }
     if (view.facet === "functions") {
-      const item = report.functions.slice(
-        view.offset,
-        view.offset + view.limit,
-      );
+      const envelope = { kind: "evm" as const, view, ...shared };
+      const { rows: item, total } =
+        selectByteBoundedViewRowsWithSingleRowFallback(
+          report.functions,
+          view,
+          { matches: undefined, project: (row) => row },
+          {
+            parentEvidenceId: parent.evidenceId,
+            facet: "EVM interface functions",
+            envelope: {
+              ...envelope,
+              item: [],
+              coverage: PLACEHOLDER_COVERAGE,
+            } as JsonValue,
+          },
+        );
       return ok({
-        kind: "evm" as const,
-        view,
+        ...envelope,
         item,
-        ...shared,
-        coverage: pageViewCoverage(
-          view.offset,
-          item.length,
-          report.functions.length,
-        ),
+        coverage: pageViewCoverage(view.offset, item.length, total),
       });
     }
     const text =
       view.facet === "bytecode_hex"
         ? report.bytecode.hex
         : report.diagnostics[view.facet];
-    const page = analysisTextPage(text, view.offset, view.limit, view.facet);
-    return page.ok
-      ? ok({ kind: "evm" as const, view, ...page.value, ...shared })
-      : page;
+    return byteBoundedTextItemView(
+      text,
+      { kind: "evm" as const, view, ...shared },
+      view.facet,
+    );
   },
 );

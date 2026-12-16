@@ -275,6 +275,9 @@ it.each([
             { command: "demo.run", title: "%demo.run.title%" },
             { command: "demo.missing", title: "%missing%" },
             { command: "demo.literal", title: "Run 100%" },
+            { command: "demo.label", title: "  Run Demo  " },
+            { command: "demo.padded", title: " %demo.run.title% " },
+            { command: "demo.blank", title: "\t" },
           ],
         },
       }),
@@ -296,9 +299,25 @@ it.each([
       },
       { command: "demo.missing", title: "%missing%" },
       { command: "demo.literal", title: "Run 100%" },
+      { command: "demo.label", title: "  Run Demo  " },
+      { command: "demo.padded", title: " %demo.run.title% " },
+      { command: "demo.blank", title: null },
     ]);
   },
 );
+
+it("ignores a malformed catalog when the only title is a padded literal", async () => {
+  const row = { command: "demo.run", title: " %demo.run.title% " };
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({ contributes: { commands: [row] } }),
+    extraMembers: { "extension/package.nls.json": "{" },
+  });
+  const report = await parseFixtureReport(bytes);
+  expect(report.limitations).not.toContainEqual(
+    expect.stringContaining("package.nls.json"),
+  );
+  expect(report.contributes.commands).toEqual([row]);
+});
 
 it.each([
   [

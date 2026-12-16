@@ -5,6 +5,14 @@ import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js
 import { literalSubstringPredicate } from "../analysisSearch.js";
 import { directionOf, orderRole } from "./environmentStateOrderParameters.js";
 import {
+  evaluatePostgrestFilter,
+  parsePostgrestFilter,
+  parsePostgrestOrder,
+  supportsPostgrestFilter,
+  type PostgrestFilter,
+  type PostgrestObservedType,
+} from "./postgrestQuery.js";
+import {
   ownMember,
   isObject,
   recordedItemCount,
@@ -19,9 +27,14 @@ import { counterAt, withCounter } from "./environmentStateCounters.js";
 
 /** What one list query parameter does to a list, learned from the recorded lines it explains. */
 export type QueryParameter =
-  | { readonly role: "filter"; readonly field: string }
+  | {
+      readonly role: "filter";
+      readonly field: string;
+      readonly syntax?: "postgrest";
+      readonly observed_types?: PostgrestObservedType[];
+    }
   | { readonly role: "search"; readonly fields: string[] }
-  | { readonly role: "sort" }
+  | { readonly role: "sort"; readonly syntax?: "postgrest" }
   | { readonly role: "direction" }
   | { readonly role: "limit" }
   | { readonly role: "offset" }
@@ -114,7 +127,13 @@ const normalized = (name: string): string =>
 const sortKey = (
   value: string,
   names: readonly string[],
-): { readonly field: string; readonly descending: boolean } | undefined => {
+):
+  | {
+      readonly field: string;
+      readonly descending: boolean;
+      readonly nulls?: "first" | "last";
+    }
+  | undefined => {
   const field = (spelled: string) => {
     if (names.includes(spelled)) return spelled;
     const found = names.filter(
@@ -130,6 +149,18 @@ const sortKey = (
   }
   const whole = field(value);
   if (whole !== undefined) return { field: whole, descending: false };
+  const postgrestOrder = parsePostgrestOrder(value);
+  if (postgrestOrder !== undefined) {
+    const named = field(postgrestOrder.column);
+    if (named !== undefined)
+      return {
+        field: named,
+        descending: postgrestOrder.descending,
+        ...(postgrestOrder.nulls === undefined
+          ? {}
+          : { nulls: postgrestOrder.nulls }),
+      };
+  }
   const suffixed = /^(.+?)[\s:_-](asc|desc)$/iu.exec(value);
   const named = suffixed === null ? undefined : field(suffixed[1]!);
   return named === undefined
@@ -153,6 +184,29 @@ const ascending = (
   return compare(a.toLowerCase(), b.toLowerCase());
 };
 
+/** Compare field values with explicit direction and SQL null placement (defaulting to nulls-last ASC, nulls-first DESC). */
+const compareSortValues = (
+  left: JsonValue | undefined,
+  right: JsonValue | undefined,
+  descending: boolean,
+  nulls?: "first" | "last",
+): number => {
+  const absentLeft = left === undefined || left === null;
+  const absentRight = right === undefined || right === null;
+  if (absentLeft || absentRight) {
+    if (absentLeft && absentRight) return 0;
+    const effectiveNulls = nulls ?? (descending ? "first" : "last");
+    return absentLeft
+      ? effectiveNulls === "first"
+        ? -1
+        : 1
+      : effectiveNulls === "first"
+        ? 1
+        : -1;
+  }
+  return (descending ? -1 : 1) * ascending(left, right);
+};
+
 const integer = (value: string): number | undefined => {
   const number = Number(value);
   return /^-?\d+$/u.test(value) && Number.isSafeInteger(number)
@@ -163,7 +217,13 @@ const integer = (value: string): number | undefined => {
 /** What a call's values ask of the collection, or undefined when one has no role or cannot apply. */
 interface QueryCall {
   readonly selections: ((entity: StateEntity) => boolean)[];
+  readonly postgrestFilters: {
+    readonly field: string;
+    readonly filter: PostgrestFilter;
+    readonly observedTypes: readonly PostgrestObservedType[];
+  }[];
   sort?: string;
+  sortSyntax?: "postgrest" | undefined;
   direction?: string;
   limit?: number | undefined;
   offset: number;
@@ -177,7 +237,7 @@ const readCall = (
   parameters: Readonly<Record<string, QueryParameter>>,
   values: ReadonlyMap<string, string>,
 ): QueryCall | undefined => {
-  const call: QueryCall = { selections: [], offset: 0 };
+  const call: QueryCall = { selections: [], postgrestFilters: [], offset: 0 };
   const taken = new Set<string>();
   for (const [name, value] of values) {
     const parameter = Object.hasOwn(parameters, name)
@@ -186,15 +246,34 @@ const readCall = (
     const number = integer(value);
     if (parameter === undefined || taken.has(parameter.role)) return undefined;
     if (PAGING_ROLES.has(parameter.role)) taken.add(parameter.role);
-    if (parameter.role === "filter")
-      call.selections.push((entity) =>
-        holds(ownMember(entity.fields, parameter.field), value),
-      );
-    else if (parameter.role === "search") {
+    if (parameter.role === "filter") {
+      if (parameter.syntax === "postgrest") {
+        const parsed = parsePostgrestFilter(value);
+        if (parsed === undefined) return undefined;
+        call.postgrestFilters.push({
+          field: parameter.field,
+          filter: parsed,
+          observedTypes: parameter.observed_types ?? [],
+        });
+        call.selections.push(
+          (entity) =>
+            evaluatePostgrestFilter(
+              parsed,
+              ownMember(entity.fields, parameter.field),
+            ) === true,
+        );
+      } else {
+        call.selections.push((entity) =>
+          holds(ownMember(entity.fields, parameter.field), value),
+        );
+      }
+    } else if (parameter.role === "search") {
       if (!plainSearch(value)) return undefined;
       call.selections.push(contains(parameter.fields, value));
-    } else if (parameter.role === "sort") call.sort = value;
-    else if (parameter.role === "direction") {
+    } else if (parameter.role === "sort") {
+      call.sort = value;
+      call.sortSyntax = parameter.syntax;
+    } else if (parameter.role === "direction") {
       const direction = directionOf(value);
       if (direction === undefined) return undefined;
       call.direction = direction;
@@ -239,21 +318,39 @@ const sorted = (
   const names = new Set<string>();
   for (const entity of entities)
     for (const name of Object.keys(entity.fields)) names.add(name);
-  const key = sortKey(call.sort, [...names]);
+  const order =
+    call.sortSyntax === "postgrest"
+      ? parsePostgrestOrder(call.sort)
+      : undefined;
+  const key =
+    call.sortSyntax === "postgrest"
+      ? order !== undefined && names.has(order.column)
+        ? {
+            field: order.column,
+            descending: order.descending,
+            ...(order.nulls === undefined ? {} : { nulls: order.nulls }),
+          }
+        : undefined
+      : sortKey(call.sort, [...names]);
   if (key === undefined) return undefined;
-  const sign = (
-    call.direction === undefined ? key.descending : call.direction === "desc"
+  if (
+    call.sortSyntax === "postgrest" &&
+    entities.some((entity) => {
+      const value = ownMember(entity.fields, key.field);
+      return value !== undefined && value !== null && typeof value !== "number";
+    })
   )
-    ? -1
-    : 1;
+    return undefined;
+  const descending =
+    call.direction === undefined ? key.descending : call.direction === "desc";
   // The filter owns this array. Stable sort retains state order at ties.
-  matched.sort(
-    (left, right) =>
-      sign *
-      ascending(
-        ownMember(left.fields, key.field),
-        ownMember(right.fields, key.field),
-      ),
+  matched.sort((left, right) =>
+    compareSortValues(
+      ownMember(left.fields, key.field),
+      ownMember(right.fields, key.field),
+      descending,
+      key.nulls,
+    ),
   );
   const tied = (
     left: StateEntity | undefined,
@@ -261,9 +358,11 @@ const sorted = (
   ) =>
     left !== undefined &&
     right !== undefined &&
-    ascending(
+    compareSortValues(
       ownMember(left.fields, key.field),
       ownMember(right.fields, key.field),
+      descending,
+      key.nulls,
     ) === 0;
   return {
     entities: matched,
@@ -282,6 +381,15 @@ export const evaluateQuery = (
 ): QueryPage | undefined => {
   const call = readCall(parameters, values);
   if (call === undefined) return undefined;
+  for (const { field, filter, observedTypes } of call.postgrestFilters)
+    if (
+      !supportsPostgrestFilter(
+        filter,
+        entities.map((entity) => ownMember(entity.fields, field)),
+        observedTypes,
+      )
+    )
+      return undefined;
   const selection = sorted(
     entities.filter((entity) =>
       call.selections.every((selects) => selects(entity)),
@@ -327,24 +435,43 @@ export const answerQuery = (
       };
 };
 
-/** Fields every listed item holds the value in, those named like the parameter first. */
+/** Fields every listed item holds the value in, ordering PostgREST operators first only on PostgREST routes. */
 const filterFields = (
   items: readonly JsonObject[],
   name: string,
   value: string,
-): string[] =>
-  items.length === 0
-    ? []
-    : Object.keys(items[0]!)
-        .filter((field) =>
-          items.every((item) => holds(ownMember(item, field), value)),
-        )
-        .sort(
-          (left, right) =>
-            Number(normalized(right) === normalized(name)) -
-            Number(normalized(left) === normalized(name)),
-        )
-        .slice(0, 4);
+  preferPostgrest = false,
+): { readonly field: string; readonly syntax?: "postgrest" }[] => {
+  if (items.length === 0) return [];
+  const byNameSimilarity = (left: string, right: string) =>
+    Number(normalized(right) === normalized(name)) -
+    Number(normalized(left) === normalized(name));
+  const literal = Object.keys(items[0]!)
+    .filter((field) =>
+      items.every((item) => holds(ownMember(item, field), value)),
+    )
+    .sort(byNameSimilarity)
+    .slice(0, 4)
+    .map((field) => ({ field }));
+  const postgrest = parsePostgrestFilter(value);
+  const operators =
+    postgrest === undefined
+      ? []
+      : Object.keys(items[0]!)
+          .filter((field) =>
+            items.every(
+              (item) =>
+                evaluatePostgrestFilter(postgrest, ownMember(item, field)) ===
+                true,
+            ),
+          )
+          .sort(byNameSimilarity)
+          .slice(0, 4)
+          .map((field) => ({ field, syntax: "postgrest" as const }));
+  return preferPostgrest
+    ? [...operators, ...literal]
+    : [...literal, ...operators];
+};
 
 const isUrl = (value: string): boolean =>
   /^[a-z][a-z0-9+.-]*:\/\//iu.test(value);
@@ -373,6 +500,7 @@ const choicesFor = (
   name: string,
   value: string,
   items: readonly JsonObject[],
+  preferPostgrest = false,
 ): QueryParameter[] => {
   const key = name.toLowerCase();
   const choices: QueryParameter[] = [];
@@ -385,7 +513,14 @@ const choicesFor = (
   )
     return [];
   const order = orderRole(name, value);
-  if (order !== undefined) return order === "none" ? [] : [{ role: order }];
+  if (order !== undefined) {
+    if (order === "none") return [];
+    if (order === "sort" && preferPostgrest)
+      return parsePostgrestOrder(value) === undefined
+        ? []
+        : [{ role: "sort", syntax: "postgrest" }];
+    return [{ role: order }];
+  }
   if (LIMIT.has(key)) choices.push({ role: "limit" });
   else if (OFFSET.has(key)) choices.push({ role: "offset" });
   else if (key === "page")
@@ -396,8 +531,16 @@ const choicesFor = (
     if (fields.length > 0) choices.push({ role: "search", fields });
   }
   if (choices.length === 0 || SEARCH.has(key))
-    for (const field of filterFields(items, name, value))
-      choices.push({ role: "filter", field });
+    for (const candidate of filterFields(items, name, value, preferPostgrest))
+      choices.push(
+        candidate.syntax === undefined
+          ? { role: "filter", field: candidate.field }
+          : {
+              role: "filter",
+              field: candidate.field,
+              syntax: candidate.syntax,
+            },
+      );
   choices.push({ role: "inert", values: [value] });
   return choices;
 };
@@ -406,12 +549,13 @@ const choicesFor = (
 export const lineChoices = (
   values: ReadonlyMap<string, string>,
   items: readonly JsonObject[],
+  preferPostgrest = false,
 ): [string, QueryParameter[]][] =>
   values.size > MAX_QUERY_NAMES
     ? []
     : [...values].map(([name, value]) => [
         name,
-        choicesFor(name, value, items),
+        choicesFor(name, value, items, preferPostgrest),
       ]);
 
 const listsAsRecorded = (
@@ -426,7 +570,7 @@ const listsAsRecorded = (
   );
 };
 
-/** A filter that keeps every entity of the line's collection shows nothing a flag would not: it stays inert for that value. */
+/** A filter that keeps every entity of the line's collection shows nothing a flag would not: it stays inert for that value, unless explicit PostgREST operator syntax names the matching column. */
 const withoutIdleFilters = (
   line: QueryLine,
   chosen: Record<string, QueryParameter>,
@@ -434,10 +578,25 @@ const withoutIdleFilters = (
   Object.fromEntries(
     Object.entries(chosen).map(([name, role]) => {
       const value = line.values.get(name)!;
-      return role.role === "filter" &&
-        line.entities.every((entity) =>
-          holds(ownMember(entity.fields, role.field), value),
-        )
+      if (role.role !== "filter") return [name, role];
+      if (role.syntax === "postgrest") {
+        const parsed = parsePostgrestFilter(value);
+        if (parsed !== undefined && namedLike(role.field, name))
+          return [name, role];
+        return parsed !== undefined &&
+          line.entities.every(
+            (entity) =>
+              evaluatePostgrestFilter(
+                parsed,
+                ownMember(entity.fields, role.field),
+              ) === true,
+          )
+          ? [name, { role: "inert", values: [value] }]
+          : [name, role];
+      }
+      return line.entities.every((entity) =>
+        holds(ownMember(entity.fields, role.field), value),
+      )
         ? [name, { role: "inert", values: [value] }]
         : [name, role];
     }),

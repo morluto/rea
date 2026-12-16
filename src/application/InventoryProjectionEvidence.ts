@@ -65,7 +65,10 @@ const createApplicationProjection =
       rawInput,
       applicationInventoryProjectionInputSchema,
       lookup,
-      execution,
+      {
+        ...execution,
+        completeProducers: ["inventory_artifact", "inspect_artifact"],
+      },
     );
     if (!request.ok) return request;
     const source = readApplicationInventoryProjection(

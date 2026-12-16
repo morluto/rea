@@ -576,6 +576,12 @@ describe("recorded and document answers", () => {
           max_body_bytes: REPLAY_BODY_LIMIT_BYTES,
           body_bytes: bodyBytes,
         },
+        refusal: {
+          kind: "fixed_ceiling",
+          limit: REPLAY_BODY_LIMIT_BYTES,
+          unit: "bytes",
+          narrowing: expect.stringContaining("data/add"),
+        },
       },
     });
     expect(serving.store.snapshot()).toEqual(before);
@@ -641,3 +647,62 @@ describe("recorded and document answers", () => {
     });
   });
 });
+
+it("does not select a failed recording whose extra query keys were not requested", () => {
+  const serving = servingFrom([
+    [
+      "GET",
+      "/rest/v1/items?select=*&amount=eq.bad",
+      { message: "invalid numeric filter" },
+      400,
+    ],
+    ["GET", "/rest/v1/items?select=*", [{ id: "item-0001", amount: 1 }], 200],
+  ]);
+  expect(answer(serving, "get_rest_items", { select: "*" })).toMatchObject({
+    status: 200,
+    body: [{ id: "item-0001", amount: 1 }],
+    replay: { record_ordinal: 1 },
+  });
+});
+
+it.each([
+  {
+    path: "/rest/v1/items?select=*",
+    tool: "get_rest_items",
+    args: { select: "*" },
+    failedFirst: true,
+  },
+  {
+    path: "/rest/v1/items?select=*",
+    tool: "get_rest_items",
+    args: { select: "*" },
+    failedFirst: false,
+  },
+  { path: "/api/items", tool: "get_items", args: {}, failedFirst: true },
+  { path: "/api/items", tool: "get_items", args: {}, failedFirst: false },
+])(
+  "serves a successful checked list for $path when failedFirst=$failedFirst",
+  ({ path, tool, args, failedFirst }) => {
+    const successful: TimedCaptureRow = [
+      "GET",
+      path,
+      [{ id: "item-0001", name: "recovered" }],
+      200,
+    ];
+    const failed: TimedCaptureRow = [
+      "GET",
+      path,
+      { message: "temporarily unavailable" },
+      503,
+    ];
+    const serving = servingFrom(
+      failedFirst ? [failed, successful] : [successful, failed],
+    );
+    expect(answer(serving, tool, args)).toMatchObject({
+      status: 200,
+      body: [{ id: "item-0001", name: "recovered" }],
+      replay: { record_ordinal: failedFirst ? 1 : 0 },
+      state: { source: "state", view: "list" },
+    });
+  },
+);

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import * as t from "@babel/types";
 import { createHash } from "node:crypto";
@@ -156,7 +157,7 @@ export const fetchWebSourceMaps = async (
     callerAbort.reason = signal?.reason;
     operationController.abort(callerAbort);
   };
-  signal?.addEventListener("abort", abortFromCaller, { once: true });
+  const subscription = signal && addAbortListener(signal, abortFromCaller);
   const operationSignal = operationController.signal;
   const deadlineAt = performance.now() + fetchTimeoutMs;
   const budget = {
@@ -320,7 +321,7 @@ export const fetchWebSourceMaps = async (
         new Error("Source-map operation finished before admission."),
       );
     clearTimeout(timeout);
-    signal?.removeEventListener("abort", abortFromCaller);
+    subscription?.[Symbol.dispose]();
   }
   if (outcome === undefined)
     outcome =

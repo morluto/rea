@@ -172,7 +172,7 @@ describe("Windows private runtime cleanup retry", () => {
   });
 });
 
-const admittedFile = {
+const admittedFileIdentity = {
   requestedPath: "C:\\rea-private\\endpoint",
   finalPath: "C:\\rea-private\\endpoint",
   filesystem: "NTFS" as const,
@@ -180,6 +180,9 @@ const admittedFile = {
   fileId: "fedcba9876543210fedcba9876543210",
   size: 2,
   directory: false,
+};
+const admittedFile = {
+  ...admittedFileIdentity,
   handle: { kind: "admitted-file" },
 };
 
@@ -604,4 +607,91 @@ it("keeps runtime cleanup retryable and admission sealed after a file owner rele
   expect(() => windowsPrivateRuntime(observation.path)).toThrow(
     `No native private runtime owns ${observation.path}`,
   );
+});
+
+it.each(["before admission", "while pending"])(
+  "forwards snapshot cancellation once when aborted %s",
+  async (timing) => {
+    const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
+    const failure = nativeFailure(995);
+    let stop!: () => void;
+    const copy = new Promise<never>((_, reject) => {
+      stop = () => reject(failure);
+    });
+    nativeCall.mockImplementation((operation: string) => {
+      if (operation === "runtime_create") return observation;
+      if (operation === "runtime_snapshot") return copy;
+      if (operation === "runtime_snapshot_cancel") stop();
+      return null;
+    });
+    const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+    if (timing === "before admission") controller.abort(null);
+    const pending = runtime.snapshot(
+      "C:\\target.bin",
+      "target.bin",
+      controller.signal,
+    );
+    try {
+      if (timing === "while pending") controller.abort(null);
+      expect(nativeCall).toHaveBeenCalledWith("runtime_snapshot_cancel", [
+        observation.handle,
+      ]);
+      await expect(pending).rejects.toMatchObject({
+        reason: null,
+        cause: failure,
+      });
+      expect(
+        nativeCall.mock.calls.filter(
+          ([operation]) => operation === "runtime_snapshot_cancel",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      stop();
+      await pending.catch(() => undefined);
+      await runtime.close();
+    }
+  },
+);
+
+it("does not cancel a later snapshot when an earlier caller aborts", async () => {
+  const controller = new AbortController();
+  const copied = {
+    sha256: "a".repeat(64),
+    source: admittedFileIdentity,
+    snapshot: admittedFileIdentity,
+  };
+  let completeCopy!: () => void;
+  let cancelCopy!: () => void;
+  const nextCopy = new Promise<typeof copied>((resolve, reject) => {
+    completeCopy = () => resolve(copied);
+    cancelCopy = () => reject(nativeFailure(995));
+  });
+  nativeCall.mockImplementation(
+    (operation: string, args: readonly unknown[]) => {
+      if (operation === "runtime_create") return observation;
+      if (operation === "runtime_snapshot")
+        return args[2] === "first.bin" ? copied : nextCopy;
+      if (operation === "runtime_snapshot_cancel") cancelCopy();
+      return null;
+    },
+  );
+  const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+  try {
+    await expect(
+      runtime.snapshot("C:\\target.bin", "first.bin", controller.signal),
+    ).resolves.toEqual(copied);
+    const pending = runtime.snapshot("C:\\target.bin", "second.bin");
+    controller.abort(null);
+    completeCopy();
+    await expect(pending).resolves.toEqual(copied);
+    expect(nativeCall).not.toHaveBeenCalledWith("runtime_snapshot_cancel", [
+      observation.handle,
+    ]);
+  } finally {
+    completeCopy();
+    await runtime.close();
+  }
 });

@@ -11,6 +11,7 @@ import {
 import {
   EvidenceFileError,
   EvidenceIntegrityError,
+  type EvidencePublicationRecovery,
 } from "../../domain/evidenceErrors.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { describeValidationFailure } from "../../domain/validationFailure.js";
@@ -151,6 +152,7 @@ export const writeAnalysisSnapshot = async (
   path: string,
   overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
+  recovery?: EvidencePublicationRecovery,
 ): Promise<
   Result<{ readonly path: string; readonly bytes: number }, SnapshotFailure>
 > => {
@@ -160,7 +162,7 @@ export const writeAnalysisSnapshot = async (
   } catch (cause: unknown) {
     return err(snapshotValidationError(cause));
   }
-  return writeTextFile(encoded, path, overwrite, resources);
+  return writeTextFile(encoded, path, overwrite, resources, recovery);
 };
 
 const snapshotValidationError = (cause: unknown): EvidenceIntegrityError => {

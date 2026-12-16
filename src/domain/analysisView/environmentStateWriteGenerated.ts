@@ -8,7 +8,10 @@ import {
 } from "./environmentStateRules.js";
 import type { FieldRule } from "./environmentStateWriteRules.js";
 import type { ChangeEvidence } from "./environmentStateWriteStamps.js";
-import { isUuid, seededUuid } from "./environmentStateWriteValues.js";
+import {
+  isUuid,
+  seededUuid,
+} from "../environment/environmentStateWriteValues.js";
 
 /** The rules whose values the application generates. */
 export const GENERATED: ReadonlySet<FieldRule["rule"]> = new Set([

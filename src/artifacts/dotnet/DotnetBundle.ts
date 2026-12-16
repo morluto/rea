@@ -37,6 +37,8 @@ export interface DotnetBundle {
   readonly majorVersion: number;
   readonly minorVersion: number;
   readonly headerOffset: number;
+  /** Offset just past the last manifest row; bytes from here are unexamined. */
+  readonly manifestEnd: number;
   readonly files: readonly DotnetBundleFile[];
 }
 
@@ -241,7 +243,13 @@ export const readDotnetBundle = async (
     )
       fail(".NET bundle configuration location disagrees with its file table");
   }
-  return { majorVersion, minorVersion, headerOffset, files };
+  return {
+    majorVersion,
+    minorVersion,
+    headerOffset,
+    manifestEnd: cursor.position,
+    files,
+  };
 };
 
 /** Cached positional reads bound allocation and correctly handle short reads. */
@@ -258,6 +266,10 @@ class BundleCursor {
     private readonly signal?: AbortSignal,
   ) {
     this.#position = start;
+  }
+
+  get position(): number {
+    return this.#position;
   }
 
   get remainingBytes(): number {

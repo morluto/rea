@@ -1,4 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+  windowsObservationAuthority as authorityWith,
+  windowsObservationPeTarget,
+} from "../../tests/fixtures/windowsNativeObservation.js";
 
 import { currentRouteCapability } from "../application/binary/BinarySessionStatus.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
@@ -16,42 +20,7 @@ import { NativeUiProvider } from "./NativeUiProvider.js";
 import { nativeUiCapabilities } from "./NativeUiProviderMetadata.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
-const authorityWith = (
-  options: { readonly nativeUi?: true; readonly protocolStdin?: true } = {},
-): WindowsNativeAuthority => ({
-  call: vi.fn(),
-  inspection: {
-    abiVersion: 1,
-    nodeApiVersion: 8,
-    architecture: "x64",
-    filesystem: {
-      requestedPath: "C:\\Temp\\probe",
-      finalPath: "\\\\?\\C:\\Temp\\probe",
-      filesystem: "NTFS",
-      volumeSerial: "0123456789abcdef",
-      fileId: "0123456789abcdef0123456789abcdef",
-      size: 0,
-      directory: true,
-    },
-    privateDacl: true,
-    privateBridgeDescriptorAccess: true,
-    atomicJobAssignment: true,
-    killOnOwnerClose: true,
-    ...(options.protocolStdin === true ? { protocolStdin: true } : {}),
-    ...(options.nativeUi === true ? { nativeUi: true } : {}),
-  },
-});
-
-const peTarget: BinaryTarget = {
-  path: "C:\\Program Files\\Demo\\Demo.exe",
-  sha256: "b".repeat(64),
-  kind: "executable",
-  format: "pe",
-  architecture: "x86_64",
-  availableArchitectures: ["x86_64"],
-  executableRole: "application",
-  managed: false,
-};
+const peTarget = windowsObservationPeTarget("b".repeat(64));
 
 describe("Windows native UI helper runtime", () => {
   it("refuses observation when the loaded Windows addon lacks nativeUi support", async () => {

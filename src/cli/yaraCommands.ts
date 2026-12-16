@@ -19,7 +19,7 @@ export const registerYaraCommands = (
     contractNamed(YARA_TOOL_CONTRACTS, "inspect_yara_matches"),
     {
       description:
-        "Scan a local file with caller-supplied YARA rule files using the installed yara command",
+        "Scan a local file with caller-supplied YARA rule files using the installed yara or YARA-X yr command",
       positionals: ["path"],
       callerPaths: ["path", "rule_paths"],
       fields: {

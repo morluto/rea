@@ -8,6 +8,7 @@ import {
   createOwnedJavaScriptSemanticGraphUnknown,
   createOwnedJavaScriptSemanticGraphRelation,
   JavaScriptSemanticEvidenceContextRegistry,
+  rebindJavaScriptSemanticGraphUnknown,
   withJavaScriptSemanticNodeApplicationIds,
 } from "../../domain/javascript/javascriptSemanticGraph.js";
 import type {
@@ -20,6 +21,7 @@ import type {
 import type { ApplicationGraphEvidence } from "../../domain/javascript/javascriptApplicationEvidenceSchemas.js";
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import type { JavaScriptSemanticFileProjection } from "../../domain/javascript/javascriptSemanticFileProjection.js";
 import {
   inferredSemanticEvidence,
   observedSemanticEvidence,
@@ -32,6 +34,7 @@ export interface SemanticGraphProjectionState {
   readonly nodesByLookupKey: Map<string, JavaScriptSemanticGraphNode>;
   readonly relations: Map<string, JavaScriptSemanticGraphRelation>;
   readonly unknowns: Map<string, JavaScriptSemanticGraphUnknown>;
+  readonly unknownEmissionCounts?: Map<string, number>;
   /** Absolute retained unknown count allowed during this file; null outside admission. */
   unknownCapacity: number | null;
   readonly unknownOmissions: Map<string, JavaScriptSemanticUnknownOmission>;
@@ -266,15 +269,15 @@ export const addSemanticGraphRelation = (
 
 /** Aggregate examined omissions without retaining unbounded discarded identities. */
 export const recordSemanticUnknownOmission = (
-  state: SemanticGraphProjectionState,
+  omissions: Map<string, JavaScriptSemanticUnknownOmission>,
   omission: JavaScriptSemanticUnknownOmission,
 ): void => {
   const key = `${omission.family}:${omission.reason}`;
   const occurrences =
-    (state.unknownOmissions.get(key)?.occurrences ?? 0) + omission.occurrences;
+    (omissions.get(key)?.occurrences ?? 0) + omission.occurrences;
   if (!Number.isSafeInteger(occurrences))
     throw new RangeError("Semantic unknown omission count overflow");
-  state.unknownOmissions.set(key, { ...omission, occurrences });
+  omissions.set(key, { ...omission, occurrences });
 };
 
 /** Admit unknown provenance only while its independent retained capacity allows it. */
@@ -292,7 +295,7 @@ export const addSemanticGraphUnknown = (
     state.unknownCapacity !== null &&
     state.unknowns.size >= state.unknownCapacity
   ) {
-    recordSemanticUnknownOmission(state, {
+    recordSemanticUnknownOmission(state.unknownOmissions, {
       family: input.family,
       reason: input.reason,
       occurrences: 1,
@@ -303,8 +306,71 @@ export const addSemanticGraphUnknown = (
     input,
     state.evidenceContexts,
   );
-  if (state.unknowns.has(unknown.unknown_id)) return;
+  if (state.unknowns.has(unknown.unknown_id)) {
+    const counts = state.unknownEmissionCounts;
+    if (counts !== undefined)
+      counts.set(unknown.unknown_id, (counts.get(unknown.unknown_id) ?? 1) + 1);
+    return;
+  }
   state.unknowns.set(unknown.unknown_id, unknown);
+};
+
+/** Count all emissions of file-local frontiers dropped at the application ceiling. */
+export const prepareFittedSemanticUnknowns = (
+  nodes: { has(id: string): boolean },
+  existingUnknowns: { has(id: string): boolean },
+  projection: Pick<
+    JavaScriptSemanticFileProjection,
+    "unknowns" | "unknownEmissionCounts"
+  >,
+  capacity: number,
+): {
+  readonly retained: JavaScriptSemanticGraphUnknown[];
+  readonly omissions: JavaScriptSemanticUnknownOmission[];
+  readonly emissionCounts: Readonly<Record<string, number>>;
+  readonly dropped: boolean;
+} => {
+  const eligible = new Map<
+    string,
+    { readonly unknown: JavaScriptSemanticGraphUnknown; occurrences: number }
+  >();
+  for (const unknown of projection.unknowns) {
+    const rebound = rebindJavaScriptSemanticGraphUnknown(unknown, nodes);
+    if (existingUnknowns.has(rebound.unknown_id)) continue;
+    const occurrences =
+      projection.unknownEmissionCounts?.[unknown.unknown_id] ?? 1;
+    const existing = eligible.get(rebound.unknown_id);
+    const total = occurrences + (existing?.occurrences ?? 0);
+    if (!Number.isSafeInteger(total))
+      throw new RangeError("Semantic unknown occurrence count overflow");
+    if (existing === undefined)
+      eligible.set(rebound.unknown_id, {
+        unknown: rebound,
+        occurrences: total,
+      });
+    else existing.occurrences = total;
+  }
+  const retained: JavaScriptSemanticGraphUnknown[] = [];
+  const omissions = new Map<string, JavaScriptSemanticUnknownOmission>();
+  const emissionCounts: Record<string, number> = {};
+  for (const { unknown, occurrences } of eligible.values()) {
+    if (retained.length < capacity) {
+      retained.push(unknown);
+      if (occurrences > 1) emissionCounts[unknown.unknown_id] = occurrences;
+    } else {
+      recordSemanticUnknownOmission(omissions, {
+        family: unknown.family,
+        reason: unknown.reason,
+        occurrences,
+      });
+    }
+  }
+  return {
+    retained,
+    omissions: [...omissions.values()],
+    emissionCounts,
+    dropped: retained.length < eligible.size,
+  };
 };
 
 /** Add a truthful root when no source file could produce semantic IR. */

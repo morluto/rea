@@ -13,7 +13,7 @@ import {
   joinsAfter,
   joinsBefore,
   readClock,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 
 /** Shorter body strings are too common to show that a field copied one. */
 export const COPY_MIN_LENGTH = 8;

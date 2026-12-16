@@ -1,4 +1,7 @@
-import type { StateRecordChronology } from "./StateRecordChronology.js";
+import type {
+  StateRecordChronology,
+  StateRecordFacts,
+} from "../environment/StateRecordChronology.js";
 import { jsonTextCodeUnits } from "../jsonSerialization.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
@@ -11,7 +14,6 @@ import {
   requestJson,
   type StateDocument,
   type StateEntity,
-  type StateRecordFacts,
   type StateToolFacts,
   type StateType,
   type StateView,
@@ -61,7 +63,7 @@ import {
   readSpelledClocks,
   restampedFields,
 } from "./environmentStateWriteStamps.js";
-import { readClock } from "./environmentStateWriteValues.js";
+import { readClock } from "../environment/environmentStateWriteValues.js";
 import type { CreateEvidence } from "./environmentStateWriteExplain.js";
 import {
   noteAmpersands,
@@ -72,7 +74,7 @@ import {
   fittedClockFormat,
   matchesClockFormat,
   noteFixedWidths,
-} from "./environmentStateWriteClockFormats.js";
+} from "../environment/environmentStateWriteClockFormats.js";
 import {
   actionItemPath,
   observationNeeds,
@@ -813,9 +815,13 @@ const fitUpdateClocks = (
   readonly explained: ReturnType<typeof explainUpdate>;
   readonly rules: FieldRule[];
 } => {
-  if (!built(draft)) return { explained, rules: draft.plan.rules };
+  if (!built(draft) || !draft.plan.rules.some(({ rule }) => rule === "clock"))
+    return { explained, rules: draft.plan.rules };
+  const byField = new Map<string, FieldRule>();
+  for (const rule of explained.rules)
+    if (!byField.has(rule.field)) byField.set(rule.field, rule);
   const rules = draft.plan.rules.map((rule) => {
-    const later = explained.rules.find((other) => other.field === rule.field);
+    const later = byField.get(rule.field);
     if (
       rule.rule !== "clock" ||
       later?.rule !== "clock" ||

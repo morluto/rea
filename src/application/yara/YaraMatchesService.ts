@@ -59,7 +59,7 @@ export class YaraMatchesService extends ArtifactProviderService<YaraMatchesPort>
     const buildEvidence = (report: YaraMatches): Evidence =>
       observedFileEvidence(
         report,
-        this.provider.identity,
+        this.provider.evidenceProvider(report.implementation),
         OPERATION,
         parameters,
         report.rule_files.map(({ path }) => ({

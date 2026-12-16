@@ -6,7 +6,7 @@ import {
   classifyClientRegistrationCommand,
 } from "../../../src/application/ClientRegistrationIdentity.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +25,7 @@ import {
   normalizeEntrypointPath,
 } from "../../../src/process/CurrentEntrypointPath.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createOwnedPackageBin } from "../../fixtures/ownedPackageBin.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
 const command = currentClientRegistrationCommand();
@@ -1000,29 +1001,7 @@ describe("client launcher traversal semantics", () => {
   it.skipIf(process.platform === "win32")(
     "owns a bare rea command only when PATH resolves to this package",
     async () => {
-      const root = await createTestTempDirectory("rea-bare-path-");
-      const packageRoot = join(
-        root,
-        "node_modules",
-        PRODUCT_IDENTITY.packageName,
-      );
-      const script = join(packageRoot, "scripts", "rea.mjs");
-      await mkdir(dirname(script), { recursive: true });
-      await writeFile(
-        join(packageRoot, "package.json"),
-        JSON.stringify({
-          name: PRODUCT_IDENTITY.packageName,
-          version: "0.0.0",
-        }),
-      );
-      await writeFile(script, "#!/usr/bin/env node\n");
-      const bin = join(root, "bin");
-      await mkdir(bin, { recursive: true });
-      const launcher = join(bin, PRODUCT_IDENTITY.cliBinary);
-      await symlink(script, launcher);
-      const { chmod } = await import("node:fs/promises");
-      await chmod(script, 0o755);
-      await chmod(launcher, 0o755);
+      const { bin, script } = await createOwnedPackageBin("rea-bare-path-");
 
       const ownedPath = `${bin}${delimiter}${process.env.PATH ?? ""}`;
       expect(
@@ -1090,29 +1069,8 @@ describe("client launcher traversal semantics", () => {
   it.skipIf(process.platform === "win32")(
     "owns a bare rea command through a registration PATH override",
     async () => {
-      const root = await createTestTempDirectory("rea-bare-env-path-");
-      const packageRoot = join(
-        root,
-        "node_modules",
-        PRODUCT_IDENTITY.packageName,
-      );
-      const script = join(packageRoot, "scripts", "rea.mjs");
-      await mkdir(dirname(script), { recursive: true });
-      await writeFile(
-        join(packageRoot, "package.json"),
-        JSON.stringify({
-          name: PRODUCT_IDENTITY.packageName,
-          version: "0.0.0",
-        }),
-      );
-      await writeFile(script, "#!/usr/bin/env node\n");
-      const bin = join(root, "bin");
-      await mkdir(bin, { recursive: true });
-      const launcher = join(bin, PRODUCT_IDENTITY.cliBinary);
-      await symlink(script, launcher);
-      const { chmod } = await import("node:fs/promises");
-      await chmod(script, 0o755);
-      await chmod(launcher, 0o755);
+      const { root, bin, script } =
+        await createOwnedPackageBin("rea-bare-env-path-");
 
       expect(
         classifyClientRegistrationCommand(["rea", "mcp"], script, {

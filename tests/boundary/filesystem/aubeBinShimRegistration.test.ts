@@ -65,6 +65,15 @@ const installWithMise = async (
   };
 };
 
+const createMiseFixture = async (prefix: string) => {
+  const home = await createTestTempDirectory(prefix);
+  const installed = await installWithMise(
+    join(home, "installs", "rea"),
+    "6.7.0",
+  );
+  return { home, ...installed };
+};
+
 const bindAubeShimNode = async (
   shim: string,
   version: string,
@@ -182,11 +191,7 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "reports a registered aube store script as stale so setup moves it to the shim",
   async () => {
-    const home = await createTestTempDirectory("rea-aube-legacy-");
-    const { entrypoint } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
-    );
+    const { home, entrypoint } = await createMiseFixture("rea-aube-legacy-");
 
     const oldCommand = [process.execPath, entrypoint, "mcp"];
     await registerWithClaudeCode(home, oldCommand);
@@ -200,11 +205,7 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "directs a project package runner to the managed launcher that doctor accepts",
   async () => {
-    const home = await createTestTempDirectory("rea-aube-project-");
-    const { entrypoint } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
-    );
+    const { home, entrypoint } = await createMiseFixture("rea-aube-project-");
     const project = join(home, "project");
     await mkdir(project);
     const configPath = join(project, "opencode.json");
@@ -251,11 +252,8 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "owns a link to the shim, which runs the target beside the real shim",
   async () => {
-    const home = await createTestTempDirectory("rea-aube-link-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
-    );
+    const { home, entrypoint, shim } =
+      await createMiseFixture("rea-aube-link-");
     const link = join(home, "bin", "rea");
     await mkdir(dirname(link), { recursive: true });
     await symlink(shim, link);
@@ -297,10 +295,8 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "ignores shims in a format it does not know",
   async () => {
-    const home = await createTestTempDirectory("rea-aube-unknown-shim-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
+    const { entrypoint, shim } = await createMiseFixture(
+      "rea-aube-unknown-shim-",
     );
     await writeFile(
       shim,
@@ -327,10 +323,8 @@ it
   ] as const)(
   "keeps the explicit runtime for a %s Aube launcher",
   async (cause) => {
-    const home = await createTestTempDirectory("rea-aube-unverified-shim-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
+    const { entrypoint, shim } = await createMiseFixture(
+      "rea-aube-unverified-shim-",
     );
     if (cause === "marker-only")
       await writeFile(
@@ -368,10 +362,8 @@ it.skipIf(process.platform === "win32").each([
 ] as const)(
   "classifies a saved Aube launcher of another runtime whose target is %s",
   async (target, saved, direct, state) => {
-    const home = await createTestTempDirectory("rea-aube-other-runtime-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
+    const { home, entrypoint, shim } = await createMiseFixture(
+      "rea-aube-other-runtime-",
     );
     const current =
       target === "this installation's script"
@@ -400,10 +392,8 @@ it.skipIf(process.platform === "win32").each([
 it.skipIf(process.platform === "win32")(
   "executes an Aube host-bound interpreter with no Node on the client PATH",
   async () => {
-    const home = await createTestTempDirectory("rea-aube-host-bound-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
+    const { home, entrypoint, shim } = await createMiseFixture(
+      "rea-aube-host-bound-",
     );
     const legacy = oldAubeRegistration(shim, process.execPath);
     await rm(join(dirname(shim), "node"));
@@ -420,10 +410,8 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "keeps an alias with a different Node-resolved script outside the owned registration",
   async () => {
-    const home = await createTestTempDirectory("rea-aube-parent-alias-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
+    const { home, entrypoint, shim } = await createMiseFixture(
+      "rea-aube-parent-alias-",
     );
     const aliasParent = join(home, "alias");
     await mkdir(aliasParent);
@@ -440,11 +428,7 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "classifies a registered FIFO without blocking on it",
   async () => {
-    const home = await createTestTempDirectory("rea-aube-fifo-");
-    const { entrypoint } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
-    );
+    const { home, entrypoint } = await createMiseFixture("rea-aube-fifo-");
     const fifo = join(home, "rea-fifo");
     execFileSync("mkfifo", [fifo]);
 
@@ -457,10 +441,8 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "binds the selected Node for a generated shim without a sibling interpreter",
   async () => {
-    const home = await createTestTempDirectory("rea-aube-external-node-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
+    const { entrypoint, shim } = await createMiseFixture(
+      "rea-aube-external-node-",
     );
     await rm(join(dirname(shim), "node"));
     await writeFile(
@@ -487,10 +469,8 @@ it
   ] as const)(
   "launches the saved Aube registration after removal of a sibling Node that was %s",
   async (sibling) => {
-    const home = await createTestTempDirectory("rea-aube-sibling-node-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
+    const { home, entrypoint, shim } = await createMiseFixture(
+      "rea-aube-sibling-node-",
     );
     const bin = dirname(shim);
     const interpreter = join(bin, "node");
@@ -524,10 +504,8 @@ it.skipIf(process.platform === "win32").each([
 ] as const)(
   "keeps an independent Node alias when the Aube binding goes from %s to %s",
   async (beforeBinding, afterBinding) => {
-    const home = await createTestTempDirectory("rea-aube-node-upgrade-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
+    const { home, entrypoint, shim } = await createMiseFixture(
+      "rea-aube-node-upgrade-",
     );
     const oldVersion = join(home, "node-versions", "old");
     const oldRuntime = join(oldVersion, "node");
@@ -627,10 +605,8 @@ it.skipIf(process.platform === "win32").each([
 it.skipIf(process.platform === "win32")(
   "checks the Node executable reached by the shell through symlink and parent traversal",
   async () => {
-    const home = await createTestTempDirectory("rea-aube-native-node-path-");
-    const { entrypoint, shim } = await installWithMise(
-      join(home, "installs", "rea"),
-      "6.7.0",
+    const { home, entrypoint, shim } = await createMiseFixture(
+      "rea-aube-native-node-path-",
     );
     const lexicalBin = dirname(shim);
     const nativeBase = join(home, "native");

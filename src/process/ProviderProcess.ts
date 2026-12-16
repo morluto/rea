@@ -1,3 +1,4 @@
+import { ProcessEventWaiters } from "./ProcessEventWaiters.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { AnalysisCleanupRelease } from "../domain/analysisCleanupRelease.js";
 import type { AnalysisCleanupReleaseClaim } from "../domain/analysisErrorBase.js";
@@ -461,8 +462,8 @@ export class ProviderProcessSupervisor {
     ProviderProcessOutputTokenOptions;
   readonly #stdout = new ProcessOutputCapture();
   readonly #stderr = new ProcessOutputCapture();
-  readonly #exit = deferred<ProviderProcessExitObservation>();
-  readonly #outputClose = deferred<void>();
+  readonly #exit = new ProcessEventWaiters();
+  readonly #outputClose = new ProcessEventWaiters();
   #outputClosed = false;
   #outputIncomplete = false;
   #stdoutObservedBytes = 0;
@@ -507,7 +508,7 @@ export class ProviderProcessSupervisor {
         diagnosticEventWithLazySnapshot({ type: "output-close" }, raw),
       );
     }
-    this.#outputClose.resolve(undefined);
+    this.#outputClose.notify();
   };
   readonly #onMemoryLimit = (): void => {
     this.#options.onMemoryLimit?.();
@@ -767,11 +768,7 @@ export class ProviderProcessSupervisor {
 
   /** Wait for process exit up to a caller-owned bounded interval. */
   async waitForExit(timeoutMs: number): Promise<boolean> {
-    return waitForProcessEvent(
-      this.#exitObservation !== undefined,
-      this.#exit.promise,
-      timeoutMs,
-    );
+    return this.#exit.wait(this.#exitObservation !== undefined, timeoutMs);
   }
 
   /** Wait until output streams close; omit the timeout to await physical completion.
@@ -781,12 +778,7 @@ export class ProviderProcessSupervisor {
     timeoutMs?: number,
     signal?: AbortSignal,
   ): Promise<boolean> {
-    return waitForProcessEvent(
-      this.#outputClosed,
-      this.#outputClose.promise,
-      timeoutMs,
-      signal,
-    );
+    return this.#outputClose.wait(this.#outputClosed, timeoutMs, signal);
   }
 
   /** Bound additional retained bytes while still draining all later output. */
@@ -896,11 +888,16 @@ export class ProviderProcessSupervisor {
   ): Promise<ProviderProcessStopResult> {
     if (this.launch.ownsProcessLifetime && this.#exitObservation === undefined)
       this.#stopRequested = true;
-    this.#stopPromise ??= this.#stop(options).then((result) => {
-      if (result.status === "incomplete") this.#stopPromise = undefined;
-      else if (result.status !== "not-owned") this.#release.confirm();
-      return result;
-    });
+    this.#stopPromise ??= this.#stop(options)
+      .then((result) => {
+        if (result.status === "incomplete") this.#stopPromise = undefined;
+        else if (result.status !== "not-owned") this.#release.confirm();
+        return result;
+      })
+      .catch((cause: unknown) => {
+        this.#stopPromise = undefined;
+        throw cause;
+      });
     return this.#stopPromise;
   }
 
@@ -1141,7 +1138,7 @@ export class ProviderProcessSupervisor {
   #recordExit(code: number | null, signal: NodeJS.Signals | null): void {
     if (this.#exitObservation !== undefined) return;
     this.#exitObservation = { code, signal };
-    this.#exit.resolve(this.#exitObservation);
+    this.#exit.notify();
     const onDiagnostic = this.#options.onDiagnostic;
     if (onDiagnostic === undefined) return;
     const raw = this.#captureSnapshotRaw();
@@ -1425,24 +1422,6 @@ class ProcessOutputCapture {
   }
 }
 
-interface Deferred<Value> {
-  readonly promise: Promise<Value>;
-  readonly resolve: (value: Value) => void;
-}
-
-const deferred = <Value>(): Deferred<Value> => {
-  let resolver: ((value: Value) => void) | undefined;
-  const promise = new Promise<Value>((resolve) => {
-    resolver = resolve;
-  });
-  return {
-    promise,
-    resolve: (value) => {
-      resolver?.(value);
-    },
-  };
-};
-
 const waitForSpawn = (child: ChildProcess): Promise<void> =>
   new Promise((resolve, reject) => {
     const onSpawn = (): void => {
@@ -1456,31 +1435,3 @@ const waitForSpawn = (child: ChildProcess): Promise<void> =>
     child.once("spawn", onSpawn);
     child.once("error", onError);
   });
-
-const waitForProcessEvent = async (
-  observed: boolean,
-  event: Promise<unknown>,
-  timeoutMs: number | undefined,
-  signal?: AbortSignal,
-): Promise<boolean> => {
-  if (observed) return true;
-  if (signal?.aborted === true) return false;
-  let timer: NodeJS.Timeout | undefined;
-  let onAbort: (() => void) | undefined;
-  try {
-    return await Promise.race([
-      event.then(() => true),
-      new Promise<boolean>((resolve) => {
-        if (timeoutMs !== undefined)
-          timer = setTimeout(() => resolve(false), Math.max(0, timeoutMs));
-        if (signal !== undefined) {
-          onAbort = () => resolve(false);
-          signal.addEventListener("abort", onAbort, { once: true });
-        }
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
-  }
-};

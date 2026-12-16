@@ -35,6 +35,7 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { jsonByteLength } from "../../domain/jsonSerialization.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -181,11 +182,12 @@ export const stateAnswer = (
         "capacity",
         "The answer rendered from the state exceeds the reply body limit",
         { max_body_bytes: REPLAY_BODY_LIMIT_BYTES, body_bytes: bytes },
-        {
-          retryable: false,
-          remediationAction:
+        fixedAllowanceOptions("The state answer body allowance", "bytes", {
+          limit: REPLAY_BODY_LIMIT_BYTES,
+          unit: "bytes",
+          narrowing:
             "Load a smaller state with data/add; the state is not cut to fit.",
-        },
+        }),
       ),
     );
   return ok({
@@ -579,12 +581,6 @@ const answerCheckedLine = (
   args: ReplayArguments,
   observedQuery?: ObservedQuery,
 ): Result<StateAnswer, AnalysisError> => {
-  const replayed =
-    view.shape === "list"
-      ? replayedCall(serving.source, view, callQuery(tool, args))
-      : undefined;
-  if (replayed !== undefined)
-    return fromRecording(serving.source, tool, args, replayed, observedQuery);
   const named = checkedLine(
     serving.source,
     tool,
@@ -592,6 +588,32 @@ const answerCheckedLine = (
     args,
     observedQuery,
   );
+  const recorded =
+    view.shape === "list" && named === undefined
+      ? checkedLine(
+          serving.source,
+          tool,
+          tool.record_ordinals,
+          args,
+          observedQuery,
+        )
+      : undefined;
+  if (
+    recorded !== undefined &&
+    recorded.exchange.status !== null &&
+    !isSuccessfulHttpStatus(recorded.exchange.status)
+  ) {
+    return ok({
+      ...replayAnswer(serving.source, recorded.exchange, recorded.exact),
+      state: { source: "recording", reason: "variant" },
+    });
+  }
+  const replayed =
+    view.shape === "list"
+      ? replayedCall(serving.source, view, callQuery(tool, args))
+      : undefined;
+  if (replayed !== undefined)
+    return fromRecording(serving.source, tool, args, replayed, observedQuery);
   const base =
     named?.exchange ??
     (view.shape === "list"

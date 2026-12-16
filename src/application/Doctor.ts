@@ -90,6 +90,7 @@ import {
   type DoctorScopeReport,
 } from "./DoctorScope.js";
 import { selectedDesktopBuildChecks } from "./DesktopBuildDoctor.js";
+import { tccDisclaimingClientDisplayName } from "./SupportedClients.js";
 import type {
   DesktopBuildFacts,
   DesktopBuildFactsInput,
@@ -146,6 +147,8 @@ export interface DoctorHost {
     path: string,
   ): Promise<Result<VerifiedLinuxHopperLauncher, HopperReleaseError>>;
   linuxDemoRuntimeCheck(): Promise<DoctorCheck>;
+  /** macOS Hopper Python observations; an uncomposed host reports no check. */
+  macHopperPythonCheck?(launcherPath: string): Promise<DoctorCheck>;
   /** Homebrew cask launcher; consulted only where macOS bundles are probed. */
   brewHopperPath(): Promise<string | undefined>;
   /** Renamed `Hopper*.app` launchers; consulted only where macOS bundles are probed. */
@@ -188,10 +191,9 @@ export type DoctorProviderProbeHost = Pick<
   | "configuredIlspyCmdPath"
   | "executable"
   | "linuxHopperLinkerCheck"
-  | "macosVersion"
-  | "linuxDistribution"
   | "inspectLinuxHopper"
   | "linuxDemoRuntimeCheck"
+  | "macHopperPythonCheck"
   | "brewHopperPath"
   | "manualHopperPaths"
   | "providerInspections"
@@ -409,6 +411,11 @@ const collectDoctorFacts = async (
       ...diagnosticChecks,
       ...identity.checks,
       ...registrationAdvisoryChecks(identity.value.registrations),
+      ...registrationAppleEventsChecks(
+        identity.value.registrations,
+        host.platform,
+        providers.hopperConfigured || providers.hopperDiscovered === true,
+      ),
       ...registrationEnvironmentChecks(
         identity.value.registrations,
         selections,
@@ -553,6 +560,40 @@ const registrationAdvisoryChecks = (
           ],
     ),
   );
+
+/**
+ * Hopper is driven through Apple Events. A client that disclaims TCC
+ * responsibility for its MCP servers leaves macOS to attribute those events to
+ * REA's runtime, which it denies without prompting. Advisory only: the
+ * registration itself is valid and non-Hopper operations still work.
+ */
+const registrationAppleEventsChecks = (
+  registrations: readonly ClientRegistrationStatus[],
+  platform: NodeJS.Platform,
+  hopperPresent: boolean,
+): readonly DoctorCheck[] =>
+  platform !== "darwin"
+    ? []
+    : registrations.flatMap((registration) => {
+        const { client, command } = registration;
+        const displayName = tccDisclaimingClientDisplayName(client);
+        // The registration can select a launcher this process does not see.
+        const usesHopper =
+          hopperPresent || registration.records_hopper_launcher === true;
+        return command.length === 0 ||
+          registration.manual_conflict !== undefined ||
+          displayName === undefined ||
+          !usesHopper
+          ? []
+          : [
+              {
+                name: `registration_apple_events:${client}`,
+                ok: true,
+                classification: "healthy" as const,
+                detail: `${displayName} starts MCP servers through a helper that can prevent macOS from allowing Hopper automation. For Hopper work in Claude Code, run npx rea-agents@latest setup --client claude_code. You can ask an agent with terminal access to run it and show you the setup plan before you approve it.`,
+              },
+            ];
+      });
 
 /** Settings an available provider's checks in this report relied on. */
 interface ProviderSettingSelection {
@@ -1027,6 +1068,14 @@ export interface SystemDoctorHostOptions {
     signal: AbortSignal,
     environment: Readonly<NodeJS.ProcessEnv>,
   ) => Promise<DoctorCheck>;
+  readonly macHopperPythonCheck?: (input: {
+    readonly launcherPath: string;
+    /** Bounded, owner-tracked command execution. */
+    readonly run: typeof execFileOutput;
+    readonly resourceScope: RetainedResourceScope;
+    readonly signal: AbortSignal;
+    readonly environment: Readonly<NodeJS.ProcessEnv>;
+  }) => Promise<DoctorCheck>;
   readonly desktopBuildFacts?: (
     input: DesktopBuildFactsInput,
   ) => Promise<DesktopBuildFacts>;
@@ -1178,11 +1227,6 @@ export const systemDoctorHost = (
       platform,
       architecture,
       homeDirectory: probeHome,
-      // The platform facts are host-scoped, not environment-scoped: a selected
-      // client's environment changes paths and settings, not the machine.
-      macosVersion: () =>
-        readMacosVersion(hostExecFileOutput, commandEnvironment),
-      linuxDistribution: () => readLinuxDistribution(architecture),
       ...(probeEnvironment.HOPPER_LAUNCHER_PATH === undefined
         ? {}
         : { configuredHopperPath: probeEnvironment.HOPPER_LAUNCHER_PATH }),
@@ -1207,6 +1251,18 @@ export const systemDoctorHost = (
               inspectionSignal,
               probeEnvironment,
             ),
+      ...(options.macHopperPythonCheck === undefined
+        ? {}
+        : {
+            macHopperPythonCheck: (launcherPath: string) =>
+              options.macHopperPythonCheck!({
+                launcherPath,
+                run: hostExecFileOutput,
+                resourceScope,
+                signal: inspectionSignal,
+                environment: probeEnvironment,
+              }),
+          }),
       inspectLinuxHopper: (path) =>
         inspectLinuxHopperLauncher(path, probeEnvironment),
       async brewHopperPath() {
@@ -1268,6 +1324,9 @@ export const systemDoctorHost = (
   const host: DoctorHost = {
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...terminalProbeHost,
+    macosVersion: () =>
+      readMacosVersion(hostExecFileOutput, commandEnvironment),
+    linuxDistribution: () => readLinuxDistribution(architecture),
     ...(packageRunner === undefined ? {} : { packageRunner }),
     runtime: javaScriptRuntime(process.versions),
     async inspectTarget(path) {
@@ -1290,9 +1349,11 @@ export const systemDoctorHost = (
         name: "target",
         ok: false,
         classification:
-          targetError?.constraint !== undefined
-            ? "unsupported_target"
-            : "config_drift",
+          targetError?.constraint === "target_in_use"
+            ? "runtime_failure"
+            : targetError?.constraint !== undefined
+              ? "unsupported_target"
+              : "config_drift",
         detail: path,
         details: {
           reason: targetError?.reason ?? error.message,

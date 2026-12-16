@@ -10,7 +10,7 @@ import {
   readArtifactFileChunks,
   artifactFixedLimitFailure,
   type ArtifactFixedLimit,
-  malformedArtifact,
+  malformedArtifactFor,
   type ArtifactEntry,
   type ArtifactTraversalOptions,
   yieldArtifactRead,
@@ -123,10 +123,7 @@ export abstract class AuditLogArtifactReader<
         failure.boundary ?? "capacity",
       );
     return failure.kind === "malformed"
-      ? malformedArtifact(
-          this.format,
-          `${this.#decoding.label} is malformed: ${failure.message}`,
-        )
+      ? malformedArtifactFor(this.format, this.#decoding.label)(failure.message)
       : new ArtifactReaderFailure(
           "limit",
           `${this.#decoding.label} exceeds a fixed limit: ${failure.message}`,

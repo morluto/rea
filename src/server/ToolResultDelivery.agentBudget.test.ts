@@ -21,6 +21,7 @@ import {
 import {
   DEFAULT_AGENT_RESULT_BUDGET_BYTES,
   MAXIMUM_AGENT_RESULT_BUDGET_BYTES,
+  MINIMUM_AGENT_RESULT_BUDGET_BYTES,
 } from "../domain/analysisResourceLimits.js";
 
 /** In range, and far below the complete entropy Evidence. */
@@ -115,6 +116,13 @@ it("counts the delivery facts and the link in the frame check, at the exact boun
         reported_limits: {
           evidence_reference: { evidence_id: evidence.evidence_id },
           agent_budget: { evidence_id: evidence.evidence_id },
+        },
+        limit: {
+          control_kind: "environment",
+          environment: "REA_MCP_MAX_RESPONSE_BYTES",
+          effective_value: total - 1 + 1024,
+          unit: "bytes",
+          applies_at: "next_startup",
         },
       },
     },
@@ -487,6 +495,32 @@ it("bounds delivery when the complete record fits the ledger but its summary doe
               },
             },
           },
+        },
+        limit: {
+          setting: "delivery.agent_result_budget_bytes",
+          effective_value: DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+          unit: "bytes",
+          minimum: MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+          maximum: MAXIMUM_AGENT_RESULT_BUDGET_BYTES,
+          source: "default",
+          applies_at: "next_operation",
+          agent_editable: true,
+          scope: "rea-runtime",
+          update_mode: "runtime",
+          pending_restart: false,
+        },
+        refusal: {
+          kind: "adjustable_budget",
+          operation: contract.name,
+          control: "delivery.agent_result_budget_bytes",
+          setting: "delivery.agent_result_budget_bytes",
+          effective_value: DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+          unit: "bytes",
+          range: {
+            minimum: MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+            maximum: MAXIMUM_AGENT_RESULT_BUDGET_BYTES,
+          },
+          source: "default",
         },
       },
     },

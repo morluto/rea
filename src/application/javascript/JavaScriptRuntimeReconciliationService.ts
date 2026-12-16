@@ -19,6 +19,7 @@ import {
 import { runtimeReconciliationIdentitiesSchema } from "../../domain/javascript/javascriptRuntimeReconciliationSchemas.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { createJavaScriptRuntimeReconciliationEvidence } from "./JavaScriptRuntimeReconciliationEvidence.js";
+import { applicationGraphSummaryProducers } from "./JavaScriptApplicationEvidenceGraph.js";
 
 const OPERATION = "reconcile_javascript_runtime" as const;
 
@@ -33,7 +34,7 @@ export const reconcileJavaScriptRuntimeEvidence = (
     rawInput,
     reconcileJavaScriptRuntimeRequestSchema,
     lookup,
-    options,
+    { ...options, completeProducers: applicationGraphSummaryProducers },
   );
   if (!selected.ok) return selected;
   const parsed = readRuntimeReconciliationInput(

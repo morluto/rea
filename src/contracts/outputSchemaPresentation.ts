@@ -1,3 +1,4 @@
+import { appendAll } from "../domain/appendAll.js";
 import {
   JsonSchemaReferences,
   type JsonSchemaScope,
@@ -457,7 +458,7 @@ const hasLiteralReference = (root: Record<string, unknown>): boolean => {
         // An invalid fragment cannot name one of these locations.
       }
     }
-    pending.push(...schemaSubschemas(value, { includeDefinitions: true }));
+    appendAll(pending, schemaSubschemas(value, { includeDefinitions: true }));
   }
   return false;
 };

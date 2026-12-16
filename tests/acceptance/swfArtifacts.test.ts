@@ -1,42 +1,18 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { deflateSync } from "node:zlib";
 import { expect } from "vitest";
 
 import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import {
+  swfBinaryData as binary,
+  swfMovie as movie,
+  swfTag as tag,
+} from "../fixtures/swfMovie.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { sha256 } from "../support/sha256.js";
-
-const tag = (code: number, bytes = Buffer.alloc(0)) => {
-  const long = bytes.length >= 63;
-  const header = Buffer.alloc(long ? 6 : 2);
-  header.writeUInt16LE((code << 6) | (long ? 63 : bytes.length));
-  if (long) header.writeInt32LE(bytes.length, 2);
-  return Buffer.concat([header, bytes]);
-};
-
-const movie = (tags: readonly Buffer[], signature = "FWS"): Buffer => {
-  // RECT with 6-bit coordinates (-10, 20, -2, 21), followed by 24.5 fps and 1 frame.
-  const rectAndFrames = Buffer.from([0x36, 0xca, 0x7c, 0xa8, 0x80, 24, 1, 0]);
-  const body = Buffer.concat([rectAndFrames, ...tags, tag(0)]);
-  const header = Buffer.alloc(8);
-  header.write(signature);
-  header[3] = 13;
-  header.writeUInt32LE(header.length + body.length, 4);
-  return Buffer.concat([
-    header,
-    signature === "CWS" ? deflateSync(body) : body,
-  ]);
-};
-
-const binary = (id: number, bytes: Buffer): Buffer => {
-  const header = Buffer.alloc(6);
-  header.writeUInt16LE(id);
-  return tag(87, Buffer.concat([header, bytes]));
-};
 
 const readInventory = (response: unknown) => {
   const inspection = artifactInspectionResultSchema.parse(

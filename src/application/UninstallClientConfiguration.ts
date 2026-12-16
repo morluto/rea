@@ -152,6 +152,7 @@ export const clientRegistrationRemoval = (
       });
   }
   if (
+    parsed.dialect === "opencode_v2" &&
     removeNative &&
     legacyPath === undefined &&
     legacyClientServerPath(parsed, name) !== undefined

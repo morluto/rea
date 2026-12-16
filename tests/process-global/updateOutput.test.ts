@@ -9,7 +9,7 @@ import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 
 const UPDATE_COMMAND_OUTPUT_BYTES = 4 * 1024 * 1024;
 const execution = vi.hoisted(() => ({ spawn: vi.fn() }));
-vi.mock("cross-spawn", () => ({ default: execution.spawn }));
+vi.mock("cross-spawn", () => ({ spawn: execution.spawn }));
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
   spawn: execution.spawn,

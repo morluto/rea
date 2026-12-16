@@ -57,6 +57,10 @@
           "jsonpath": "$.mcpServers.rea.args[1]"
         },
         {
+          "type": "generic",
+          "path": ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md"
+        },
+        {
           "type": "json",
           "path": ".cursor-plugin/plugin.json",
           "jsonpath": "$.version"

@@ -42,6 +42,10 @@ export class DesktopContentStore implements DesktopCaptureStore {
   readonly #directory: string;
   readonly #maxFileBytes: number;
   readonly #stored = new Map<string, number>();
+  readonly #publishing = new Map<
+    string,
+    { size: number; done: Promise<void> }
+  >();
   readonly #storedSizes = new Set<number>();
   readonly #omissions: Omission[] = [];
   /** Handles whose close failed; kept owned so `close` can retry them. */
@@ -117,8 +121,8 @@ export class DesktopContentStore implements DesktopCaptureStore {
   /**
    * Copy one regular file if it is still the version the walk recorded and it
    * holds still while read. Content already stored costs no budget; a file
-   * larger than the remaining budget is read only when stored content of the
-   * same size could make it a duplicate.
+   * larger than the remaining budget is read only when stored content or an
+   * ongoing publication of the same size could make it a duplicate.
    */
   async retain(
     path: string,
@@ -143,18 +147,26 @@ export class DesktopContentStore implements DesktopCaptureStore {
     if (size > this.#maxFileBytes)
       return { kind: "omitted", reason: "too_large" };
     if (this.#stored.has(sha256)) return { kind: "retained", sha256, size };
-    // Reserve before writing; a write that fails retains nothing.
+    const pending = this.#publishing.get(sha256);
+    if (pending !== undefined) {
+      await pending.done;
+      return { kind: "retained", sha256, size };
+    }
     if (!this.#bytes.tryCharge(size))
       return { kind: "omitted", reason: "budget_exhausted" };
+    const done = this.#publish(sha256, bytes);
+    this.#publishing.set(sha256, { size, done });
     try {
-      await this.#publish(sha256, bytes);
+      await done;
+      this.#stored.set(sha256, size);
+      this.#storedSizes.add(size);
+      return { kind: "retained", sha256, size };
     } catch (error) {
       this.#bytes.refund(size);
       throw error;
+    } finally {
+      this.#publishing.delete(sha256);
     }
-    this.#stored.set(sha256, size);
-    this.#storedSizes.add(size);
-    return { kind: "retained", sha256, size };
   }
 
   async #publish(sha256: string, bytes: Buffer): Promise<void> {
@@ -192,10 +204,12 @@ export class DesktopContentStore implements DesktopCaptureStore {
       return { kind: "omitted", reason: "unreadable" };
     if (expected.size > this.#maxFileBytes)
       return { kind: "omitted", reason: "too_large" };
-    // Over budget, only a size some stored content has can still be a duplicate.
     if (
       expected.size > this.#bytes.remaining &&
-      !this.#storedSizes.has(expected.size)
+      !this.#storedSizes.has(expected.size) &&
+      ![...this.#publishing.values()].some(
+        (item) => item.size === expected.size,
+      )
     )
       return { kind: "omitted", reason: "budget_exhausted" };
     const options = {

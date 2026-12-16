@@ -9,6 +9,7 @@ import {
   ArtifactOperationError,
   integrityCheckMeansChanged,
 } from "../domain/artifactOperationError.js";
+import { classifyBusyTargetRead } from "../domain/binaryTargetFilesystemFailure.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import {
   artifactFileCancellationCause,
@@ -148,6 +149,8 @@ export const projectSelectedArtifactFileFailure = (
   field: RequestField = "path",
   options: AnalysisErrorOptions = {},
 ): AnalysisError | undefined => {
+  const busy = classifyBusyTargetRead(path, cause, options);
+  if (busy !== undefined) return busy;
   if (!(cause instanceof Error) || !("code" in cause)) return undefined;
   if (cause.code === "EACCES" || cause.code === "EPERM")
     return new AnalysisAccessDeniedError(operation, path, cause.code, {

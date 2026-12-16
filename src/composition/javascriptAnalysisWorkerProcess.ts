@@ -1,3 +1,4 @@
+import type { JavaScriptSemanticFileProjection } from "../domain/javascript/javascriptSemanticFileProjection.js";
 import { moduleResolutionModeForJavaScriptReference } from "../domain/javascript/javascriptModuleResolutionMode.js";
 import { parseJavaScriptSource } from "../domain/javascript/javascriptSourceParser.js";
 import {
@@ -16,9 +17,14 @@ import { projectJavaScriptModuleSemantics } from "../domain/javascript/javascrip
 import {
   javaScriptTransferByteBudget,
   measureJavaScriptModuleTransfer,
+  measureJavaScriptAnalysisTransfer,
+  javaScriptTransferRetentionBytes,
 } from "../javascript/analysis/JavaScriptAnalysisTransfer.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
-import { projectJavaScriptSemanticFileSteps } from "../application/javascript/JavaScriptSemanticGraphBuilder.js";
+import {
+  projectJavaScriptSemanticFileSteps,
+  fitJavaScriptSemanticFileProjection,
+} from "../application/javascript/JavaScriptSemanticGraphBuilder.js";
 import { completeJavaScriptAnalysisSteps } from "../application/javascript/JavaScriptAnalysisControl.js";
 import {
   serveJavaScriptAnalysisWorker,
@@ -104,9 +110,47 @@ const analyze: JavaScriptSourceWorkerAnalyzer = async (
       { measuredExhaustion: true },
     );
   await callbacks.phase("projection");
-  const projection = await completeJavaScriptAnalysisSteps(
-    projectJavaScriptSemanticFileSteps(file, ir, capacity, callPaths),
-  );
+  const projection: JavaScriptSemanticFileProjection =
+    await completeJavaScriptAnalysisSteps(
+      projectJavaScriptSemanticFileSteps(file, ir, capacity, callPaths),
+    );
+  const fit = callbacks.projectionFit?.();
+  if (fit !== undefined) {
+    const transfer = measureJavaScriptAnalysisTransfer(module, projection);
+    const retained =
+      javaScriptTransferRetentionBytes(
+        transfer.moduleBytes,
+        transfer.moduleRecords,
+      ) +
+      javaScriptTransferRetentionBytes(
+        transfer.graphBytes,
+        transfer.graphRecords,
+      );
+    if (
+      retained > resultBudgetBytes &&
+      transfer.moduleBytes + transfer.graphBytes > fit.maximumTransferBytes
+    ) {
+      const sourceNodes = projection.nodesTruncated;
+      const sourceUnknowns =
+        (projection.omittedUnknownOccurrences?.length ?? 0) > 0;
+      // Inventory admits each full logical path once, and file-local graph IDs
+      // include that path. No earlier source identities participate in this fit.
+      const fitted = fitJavaScriptSemanticFileProjection(
+        projection,
+        fit.capacity,
+      );
+      return {
+        module,
+        projection: fitted.projection,
+        sourceProjectionLimits: {
+          nodes: sourceNodes,
+          unknowns: sourceUnknowns,
+          applicationNodes: fitted.nodesDropped,
+          applicationUnknowns: fitted.unknownsDropped,
+        },
+      };
+    }
+  }
   return { module, projection };
 };
 

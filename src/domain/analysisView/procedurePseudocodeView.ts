@@ -19,7 +19,7 @@ import {
 } from "./analysisViewErrors.js";
 import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
 import { completeSummaryView } from "./analysisViewBase.js";
-import { analysisTextPage } from "./analysisViewText.js";
+import { byteBoundedTextItemView } from "./analysisViewText.js";
 import { procedurePseudocodeSelectionSchema } from "./procedurePseudocodeSchemas.js";
 
 const unavailable = {
@@ -89,23 +89,17 @@ export const projectProcedurePseudocodeView = (
               unit: "utf16-code-units" as const,
             },
     });
+  const base = {
+    kind: "native" as const,
+    view,
+    ...common,
+    procedure_address: null,
+  };
   if (text === null)
     return ok({
-      kind: "native" as const,
-      view,
-      ...common,
-      procedure_address: null,
+      ...base,
       item: unavailable,
       coverage: completeWithinViewCoverage(1),
     });
-  const page = analysisTextPage(text, view.offset, view.limit);
-  return page.ok
-    ? ok({
-        kind: "native" as const,
-        view,
-        ...common,
-        procedure_address: null,
-        ...page.value,
-      })
-    : page;
+  return byteBoundedTextItemView(text, base);
 };

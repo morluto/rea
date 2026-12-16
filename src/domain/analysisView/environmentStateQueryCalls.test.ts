@@ -1,4 +1,8 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+  type StateTimeline,
+} from "../environment/StateRecordChronology.js";
 import { parseOffsetDateTimeInstant } from "../offsetDateTime.js";
 import { describe, expect, it } from "vitest";
 
@@ -7,11 +11,7 @@ import {
   readOnlyTools,
   type QueryCallIo,
 } from "./environmentStateQueryCalls.js";
-import type {
-  StateRecordFacts,
-  StateTimeline,
-  StateToolFacts,
-} from "./environmentStateRules.js";
+import type { StateToolFacts } from "./environmentStateRules.js";
 
 interface Call {
   readonly method: string;

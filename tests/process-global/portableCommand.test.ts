@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -8,6 +8,7 @@ import {
   executePortableBatchHelp,
   executePortableCommand,
 } from "../../scripts/lib/portable-command.mjs";
+import { prepareLauncherProbe } from "../fixtures/portableLauncher.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
 import {
@@ -16,18 +17,6 @@ import {
   superviseWindowsOwnedProcess,
 } from "../../scripts/lib/windows-owned-command.mjs";
 import { waitFor } from "../support/testWait.js";
-
-async function prepareLauncherProbe(root: string, source: string) {
-  await mkdir(join(root, "runtime"));
-  await mkdir(join(root, "app/scripts"), { recursive: true });
-  await copyFile(process.execPath, join(root, "runtime/node.exe"));
-  await copyFile("scripts/lib/portable-launcher.ps1", join(root, "rea.ps1"));
-  await copyFile(
-    "scripts/lib/portable-node-bootstrap.mjs",
-    join(root, "runtime/launch.mjs"),
-  );
-  await writeFile(join(root, "app/scripts/rea.mjs"), source, "utf8");
-}
 
 it.skipIf(process.platform !== "win32")(
   "finds batch help outside the package cwd and preserves literal path markers",

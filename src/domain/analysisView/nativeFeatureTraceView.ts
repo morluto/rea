@@ -7,7 +7,11 @@ import {
   literalFeatureTraceSchema,
 } from "../native/literalFeatureTrace.js";
 import { ok } from "../result.js";
-import { selectViewRows } from "./selectViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import type { JsonValue } from "../jsonValue.js";
 import { createReportProjector } from "./analysisViewParent.js";
 import {
   indexedValueRowSchema,
@@ -122,16 +126,30 @@ export const projectNativeFeatureTraceView = createReportProjector(
       matches?: (value: Value) => boolean,
     ) => {
       const collection: Request["collection"] = request.collection;
-      const { rows, total } = selectViewRows(
-        values,
-        request,
-        matches,
-        (value, source_index) => ({ source_index, value }),
-      );
-      return ok({
+      const envelope = {
         ...shared,
         kind: "native-feature-trace" as const,
         view: { ...request, collection },
+      };
+      const { rows, total } = selectByteBoundedViewRowsWithSingleRowFallback(
+        values,
+        request,
+        {
+          matches,
+          project: (value, source_index) => ({ source_index, value }),
+        },
+        {
+          parentEvidenceId: parent.evidenceId,
+          facet: `native feature trace ${collection}`,
+          envelope: {
+            ...envelope,
+            items: { collection, rows: [] },
+            coverage: PLACEHOLDER_COVERAGE,
+          } as unknown as JsonValue,
+        },
+      );
+      return ok({
+        ...envelope,
         items: { collection, rows },
         coverage: pageViewCoverage(request.offset, rows.length, total),
       });

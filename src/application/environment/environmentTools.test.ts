@@ -350,7 +350,13 @@ describe("environment tool response summaries", () => {
       error: {
         _tag: "AnalysisResourceConstraintError",
         resource: "capacity",
-        reportedLimits: { max_catalog_bytes: expect.any(Number) },
+        reportedLimits: { max_catalog_bytes: 1024 * 1024 },
+        fixedAllowance: {
+          kind: "bytes",
+          limit: 1024 * 1024,
+          unit: "reserved bytes",
+          narrowing: expect.stringContaining("smaller capture or manifest"),
+        },
       },
     });
     const [single] = environmentToolDefinitions(

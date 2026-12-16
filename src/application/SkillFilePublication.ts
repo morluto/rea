@@ -7,7 +7,7 @@ import { fileHandleMatchesBytes } from "../filesystem/fileHandleMatchesBytes.js"
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
-import { publicationPathMatchesSelection } from "./PublicationFileSelection.js";
+import { publicationPathMatchesSelection } from "../filesystem/PublicationFileSelection.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** The read owner's byte-exact original and selected identity. */

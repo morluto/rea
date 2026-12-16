@@ -64,6 +64,10 @@ export class Budget {
       throw invariantViolation(
         `Budget charge must be a non-negative safe integer, got ${String(amount)}`,
       );
+    if (amount > Number.MAX_SAFE_INTEGER - this.#used)
+      throw invariantViolation(
+        "Budget charge would exceed safe integer accounting",
+      );
     const shortfall = Math.max(0, amount - this.remaining);
     this.#used += amount;
     return shortfall;

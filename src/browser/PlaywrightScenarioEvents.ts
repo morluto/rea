@@ -9,6 +9,7 @@ import type {
   WebSocket,
   Worker,
 } from "playwright-core";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
 
 import type { SanitizedBrowserUrl } from "../domain/browserObservation.js";
 import { Budget } from "../domain/budget.js";
@@ -55,6 +56,8 @@ interface EventCaptureOptions {
   readonly context?: BrowserContext;
   /** A fresh launch context is wholly owned; connected contexts can contain other tabs. */
   readonly ownsContext?: boolean;
+  /** Discover popups for storage coverage even when no event family is selected. */
+  readonly trackPopupDiscovery?: boolean;
   readonly enabled: ReadonlySet<EventName>;
   readonly secrets: BrowserScenarioSecrets;
   readonly network?: BrowserNetworkContentSelection;
@@ -130,6 +133,8 @@ export class PlaywrightScenarioEvents {
   private readonly secrets: BrowserScenarioSecrets;
   private readonly limits: BrowserScenarioCaptureLimits;
   private readonly ownsContext: boolean;
+  private readonly observePopups: boolean;
+  private discoveredPopup = false;
   private pages = new WeakSet<Page>();
   private readonly incompleteFamilies = new Set<EventName>();
   private readonly network: PlaywrightScenarioNetwork | undefined;
@@ -154,8 +159,10 @@ export class PlaywrightScenarioEvents {
     this.limits = options.limits ?? DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS;
     this.retained = new Budget(this.limits.max_total_event_allocation_bytes);
     this.ownsContext = options.ownsContext === true;
+    this.observePopups =
+      this.enabled.size > 0 || options.trackPopupDiscovery === true;
     this.pages.add(options.page);
-    if (this.ownsContext && this.enabled.size > 0) {
+    if (this.ownsContext && this.observePopups) {
       const context = options.context ?? options.page.context();
       const onPage = (page: Page) => this.popup(page);
       context.on("page", onPage);
@@ -253,6 +260,11 @@ export class PlaywrightScenarioEvents {
     this.finalizationCompleted = true;
   }
 
+  /** Page discovery cannot establish what ran before a popup’s first script. */
+  hasDiscoveredPopup(): boolean {
+    return this.discoveredPopup;
+  }
+
   /** Report selected popup event families with unrecoverable pre-discovery gaps. */
   limitations(): readonly string[] {
     const popupGaps = [...this.incompleteFamilies].map(
@@ -301,14 +313,14 @@ export class PlaywrightScenarioEvents {
       items: this.items,
       omissions: {
         by_kind: [...omittedKinds]
-          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .sort(([left], [right]) => compareUtf16Strings(left, right))
           .map(([kind, omission]) => ({
             kind,
             count: omission.count,
             reasons: [...omission.reasons].sort(),
           })),
         network_transactions: [...this.omittedNetwork]
-          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .sort(([left], [right]) => compareUtf16Strings(left, right))
           .map(([transaction_id, omission]) => ({
             transaction_id,
             omitted_kinds: [...omission.kinds].sort(),
@@ -811,9 +823,9 @@ export class PlaywrightScenarioEvents {
       page.on("worker", onWorker);
       this.retainListener(page, () => page.off("worker", onWorker));
     }
-    // Any selected family needs descendant discovery in shared contexts.
+    // Descendant discovery is also needed to assess storage coverage.
     // Popup lifecycle records remain gated on their own selector below.
-    if (this.enabled.size > 0) {
+    if (this.observePopups) {
       const onPopup = (popup: Page) => this.popup(popup);
       page.on("popup", onPopup);
       this.retainListener(page, () => page.off("popup", onPopup));
@@ -926,7 +938,8 @@ export class PlaywrightScenarioEvents {
 
   private popup(page: Page): void {
     if (this.pages.has(page)) return;
-    if (!this.admitOwner("popup-opened")) return;
+    this.discoveredPopup = true;
+    if (this.enabled.size === 0 || !this.admitOwner("popup-opened")) return;
     this.pages.add(page);
     for (const family of [
       "frames",

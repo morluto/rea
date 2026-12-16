@@ -45,7 +45,7 @@ import {
   replaceDelimited,
   slugOf,
   spelledLike,
-} from "./environmentStateWriteValues.js";
+} from "../environment/environmentStateWriteValues.js";
 
 /** The value with each UUID at the pointers (`*` for any array index) replaced by `fresh(uuid)`, others kept. */
 export const renewUuids = (
@@ -612,12 +612,14 @@ export const laterItemFields = (
 ): Set<string> => {
   const fields = new Set<string>();
   for (const view of views)
-    if (view.shape === "item" && view.type === type)
+    if (view.shape === "item" && view.type === type) {
+      const required = new Set(view.required_fields);
       for (const field of view.fields)
-        if (!view.required_fields.includes(field) && !fields.has(field)) {
+        if (!required.has(field) && !fields.has(field)) {
           retain?.(ENTRY_BYTES);
           fields.add(field);
         }
+    }
   for (const entity of entities)
     if (entity.type === type)
       for (const held of [

@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { fc, it as fcIt } from "@fast-check/vitest";
 
 import type { JsonValue } from "../domain/jsonValue.js";
+import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   carriesTargetContentMarker,
   encodeToolResult,
   errorTextWireBytes,
+  mcpResultStringAllowance,
+  MCP_RESULT_STRING_LIMIT,
   TARGET_CONTENT_RESULT_META,
 } from "./toolResultEncoding.js";
 
@@ -123,6 +127,38 @@ describe("error text wire size", () => {
     expect(errorTextWireBytes(value, expected)).toBe(expected);
     expect(errorTextWireBytes(value, expected - 1)).toBeGreaterThan(
       expected - 1,
+    );
+  });
+});
+
+describe("reserved single-string reply allowance", () => {
+  it("projects the refused string limit as a fixed ceiling with its narrowing step", () => {
+    const error = new AnalysisResourceConstraintError(
+      "inspect_fixture",
+      "transport",
+      "The complete response exceeds REA's reserved single-string limit.",
+      { constraint: "string-length" },
+      mcpResultStringAllowance("Page the retained Evidence instead."),
+    );
+    expect(error.remediationAction).toBeUndefined();
+    expect(error.fixedAllowance).toMatchObject({
+      name: "The MCP response single-string allowance",
+      kind: "capture",
+      limit: MCP_RESULT_STRING_LIMIT,
+      unit: "code_units",
+      narrowing: "Page the retained Evidence instead.",
+    });
+    const projected = projectAnalysisError(error);
+    expect(projected.details?.["refusal"]).toMatchObject({
+      kind: "fixed_ceiling",
+      allowance: "The MCP response single-string allowance",
+      allowance_kind: "capture",
+      limit: MCP_RESULT_STRING_LIMIT,
+      unit: "code_units",
+      narrowing: "Page the retained Evidence instead.",
+    });
+    expect(projected.remediation.action).toContain(
+      "Page the retained Evidence instead.",
     );
   });
 });

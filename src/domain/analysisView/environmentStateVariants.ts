@@ -1,3 +1,4 @@
+import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   iterateUrlQueryParameters,
@@ -13,7 +14,6 @@ import {
   type ReplayKey,
   type StateItemView,
   type StateListView,
-  type StateRecordFacts,
   requestLine,
 } from "./environmentStateRules.js";
 
@@ -366,18 +366,28 @@ const selectsOtherFields = (
   checked: readonly (string | null | undefined)[],
   replayed: readonly (string | null | undefined)[],
 ): boolean => {
-  const [base, other] = [checked.map(queryValues), replayed.map(queryValues)];
-  const gave = (lines: Map<string, string[]>[], name: string, value: string) =>
-    lines.some((values) => values.get(name)?.includes(value) === true);
-  return [...call].some(
-    ([name, values]) =>
-      isProjectionParameter(name) &&
-      values.some(
-        (value) =>
-          gave(other, name, value) ||
-          (value !== "*" && !gave(base, name, value)),
-      ),
-  );
+  // Keep only the requested values while scanning the recorded queries.
+  const wanted = new Map<string, Set<string>>();
+  for (const [name, values] of call)
+    if (isProjectionParameter(name) && values.length > 0)
+      wanted.set(name, new Set(values));
+  for (const line of replayed)
+    for (const [name, value] of iterateUrlQueryParameters(line ?? "", wanted))
+      if (wanted.get(name)?.has(value)) return true;
+
+  for (const [name, values] of wanted) {
+    values.delete("*");
+    if (values.size === 0) wanted.delete(name);
+  }
+  if (wanted.size === 0) return false;
+  for (const line of checked) {
+    for (const [name, value] of iterateUrlQueryParameters(line ?? "", wanted)) {
+      const values = wanted.get(name);
+      if (values?.delete(value) && values.size === 0) wanted.delete(name);
+    }
+    if (wanted.size === 0) return false;
+  }
+  return true;
 };
 
 /** Why serving replays a read call rather than answering it from the state (`projection` for some fields only, `variant` for another representation); the gate skips the same reads. */

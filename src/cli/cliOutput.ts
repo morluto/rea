@@ -4,6 +4,7 @@ import {
   VALUED_OUTPUT_FLAGS,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
+import { PRODUCT_IDENTITY } from "../identity.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import { formatCliOutput } from "./cliOutputFormatter.js";
 import {
@@ -56,33 +57,6 @@ export const renderCliDocument = (
   format === "json" || format === "jsonl"
     ? [...jsonOutputParts(value, format, stdoutIsTerminal)].join("")
     : `${formatCliOutput(value, format)}\n`;
-/**
- * Validate a spaced output-flag value before Incur dispatch. REA narrows token
- * coordinates to nonnegative safe integers so slice metadata remains coherent.
- */
-export const cliOutputValueRejection = (
-  flag: string,
-  value: string,
-): string | undefined => {
-  if (flag === "--format")
-    return CLI_OUTPUT_FORMAT_SET.has(value)
-      ? undefined
-      : `Invalid format: "${value}". Expected one of: ${[...CLI_OUTPUT_FORMAT_SET].join(", ")}`;
-  if (flag === "--columns") {
-    const columns = value.split(",").map((column) => column.trim());
-    return columns.length > 0 &&
-      columns.every((column) => column.length > 0) &&
-      new Set(columns).size === columns.length
-      ? undefined
-      : `Invalid value for --columns: "${value}". Expected unique, nonempty comma-separated column names.`;
-  }
-  if (
-    (flag === "--token-limit" || flag === "--token-offset") &&
-    (!/^[0-9]+$/u.test(value) || !Number.isSafeInteger(Number(value)))
-  )
-    return `Invalid value for ${flag}: "${value}". Expected a nonnegative safe integer.`;
-  return undefined;
-};
 
 export type CliOutputArgumentValidation =
   | { readonly ok: true }
@@ -120,7 +94,7 @@ interface CliOutputControls {
 /** Parsed output controls and the decisions shared by every executable consumer. */
 export interface ParsedCliOutputArguments extends CliOutputControls {
   readonly validation: CliOutputArgumentValidation;
-  readonly versionReportFormat: CliOutputFormat | undefined;
+  readonly versionReportFormat: CliOutputFormat | "bare" | undefined;
 }
 
 /** Read effective output controls from the caller's argv. */
@@ -171,7 +145,7 @@ export const readCliOutputArguments = (
     const argument = tokens[index]!;
     // The global split has already consumed output values and timing flags.
     if (values.has(index) || timing.has(index)) continue;
-    // Only these flags can accompany a formatted root version request.
+    // Only these flags can accompany a standalone version request.
     if (
       argument !== "--version" &&
       argument !== "--json" &&
@@ -191,19 +165,26 @@ export const readCliOutputArguments = (
       missingValue ??= argument;
       continue;
     }
-    const rejection = cliOutputValueRejection(argument, value);
-    if (rejection !== undefined) {
-      invalidValue ??= rejection;
-      continue;
+    if (argument === "--format") {
+      if (isCliOutputFormat(value)) {
+        format = value;
+        formatExplicit = true;
+      } else
+        invalidValue ??= `Invalid format: "${value}". Expected one of: ${[...CLI_OUTPUT_FORMAT_SET].join(", ")}`;
+    } else if (argument === "--filter-output") {
+      filterOutput = value;
+    } else if (argument === "--columns") {
+      const names = value.split(",").map((column) => column.trim());
+      if (names.includes("") || new Set(names).size !== names.length)
+        invalidValue ??= `Invalid value for --columns: "${value}". Expected unique, nonempty comma-separated column names.`;
+      else columns = names;
+    } else if (argument === "--token-limit" || argument === "--token-offset") {
+      const count = /^[0-9]+$/u.test(value) ? Number(value) : Number.NaN;
+      if (!Number.isSafeInteger(count))
+        invalidValue ??= `Invalid value for ${argument}: "${value}". Expected a nonnegative safe integer.`;
+      else if (argument === "--token-limit") tokenLimit = count;
+      else tokenOffset = count;
     }
-    if (argument === "--format" && isCliOutputFormat(value)) {
-      format = value;
-      formatExplicit = true;
-    } else if (argument === "--filter-output") filterOutput = value;
-    else if (argument === "--columns")
-      columns = value.split(",").map((column) => column.trim());
-    else if (argument === "--token-limit") tokenLimit = Number(value);
-    else if (argument === "--token-offset") tokenOffset = Number(value);
   }
   const parseError = invalidValue !== undefined;
   const controls: CliOutputControls = {
@@ -234,13 +215,13 @@ export const readCliOutputArguments = (
     versionReportFormat:
       rootVersion &&
       versionEligible &&
-      formatExplicit &&
       !parseError &&
       missingValue === undefined &&
       format !== "csv" &&
-      format !== "tsv" &&
-      isCliOutputFormat(format)
-        ? format
+      format !== "tsv"
+        ? formatExplicit
+          ? format
+          : "bare"
         : undefined,
   };
 };
@@ -396,15 +377,15 @@ export const renderCliOutputArgumentError = (
 };
 
 /**
- * Render the version report for a formatted root `--version` request, or
- * return undefined so Incur prints the bare version or handles the request.
+ * Answer standalone version requests before loading the command runtime.
+ * Keep the bare version on the same package identity as discovery.
  */
 export const renderVersionReport = (
   { versionReportFormat: format }: ParsedCliOutputArguments,
   host: VersionReportHost,
   stdoutIsTerminal: boolean,
 ): string | undefined => {
-  return format === undefined
-    ? undefined
-    : renderCliDocument(versionReport(host), format, stdoutIsTerminal);
+  if (format === undefined) return undefined;
+  if (format === "bare") return `${PRODUCT_IDENTITY.packageVersion}\n`;
+  return renderCliDocument(versionReport(host), format, stdoutIsTerminal);
 };

@@ -1,3 +1,4 @@
+import type { HostPlatform } from "../platform/HostPlatform.js";
 import type { SetupNextStep } from "./SetupNextStep.js";
 import type { ClientConfigurationWriteProblem } from "./ClientConfigurationPublication.js";
 import type { McpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
@@ -116,8 +117,7 @@ export type ClientConfigurationInspection =
       readonly remediation: string;
     };
 /** Effects required by the idempotent, non-blocking setup workflow. */
-export interface SetupHost {
-  readonly platform: NodeJS.Platform;
+export interface SetupHost extends HostPlatform {
   readonly homeDirectory: string;
   readonly linuxHopperReleaseCache?: Result<string, HopperReleaseError>;
   skillDestinations(clientIds: readonly string[]): readonly SkillDestination[];

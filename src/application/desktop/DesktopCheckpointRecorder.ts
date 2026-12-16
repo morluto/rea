@@ -74,7 +74,6 @@ export class CheckpointRecorder {
     const outcome = await this.store.retain(path, state, signal);
     if (outcome.kind === "omitted") return null;
     retained.push({ path, sha256: outcome.sha256, size: outcome.size });
-    this.#hashes.set(path, { sha256: outcome.sha256, state });
     return outcome.sha256;
   }
 
@@ -96,7 +95,6 @@ export class CheckpointRecorder {
         sameVersion(known.state, before)
           ? known.sha256
           : null;
-      this.#hashes.delete(path);
       const afterHash =
         after?.type === "file"
           ? await this.#retain(path, after, retained, signal)
@@ -122,19 +120,24 @@ export class CheckpointRecorder {
   ): Promise<DesktopCheckpoint> {
     const { roots, excluded, maxEntries, contentRoots } = this.scope;
     const walk = await this.walkHome(roots, excluded, maxEntries, signal);
-    for (const mountPoint of walk.mountPoints) this.mountPoints.add(mountPoint);
+    const nonFiles: typeof this.baselineNonFiles = [];
     const retained: DesktopCheckpoint["retained"] = [];
     let changes: DesktopCheckpoint["changes"] = [];
     let unconfirmed = 0;
     if (trigger === "baseline") {
       for (const [path, state] of walk.entries) {
-        if (state.type !== "file")
-          this.baselineNonFiles.push({ path, type: state.type });
+        if (state.type !== "file") nonFiles.push({ path, type: state.type });
         if (state.type === "file" && isWithinAny(path, contentRoots))
           await this.#retain(path, state, retained, signal);
       }
     } else
       ({ changes, unconfirmed } = await this.#changes(walk, retained, signal));
+    // Publish the walk and its digest index together after every retention succeeds.
+    for (const { path } of changes) this.#hashes.delete(path);
+    for (const { path, sha256 } of retained)
+      this.#hashes.set(path, { sha256, state: walk.entries.get(path)! });
+    for (const entry of nonFiles) this.baselineNonFiles.push(entry);
+    for (const mountPoint of walk.mountPoints) this.mountPoints.add(mountPoint);
     this.#previous = walk;
     const checkpoint: DesktopCheckpoint = {
       name,
