@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import { localPathStringSchema } from "../domain/localPath.js";
@@ -991,20 +992,17 @@ const waitForOperation = async (
   if (signal === undefined) return operation;
   assertAsarReadActive(signal);
   await new Promise<void>((resolve, reject) => {
-    const removeAbortListener = (): void =>
-      signal.removeEventListener("abort", onAbort);
     const onAbort = (): void => {
-      removeAbortListener();
       reject(asarCancellationFailure(signal.reason));
     };
-    signal.addEventListener("abort", onAbort, { once: true });
+    const subscription = addAbortListener(signal, onAbort);
     operation.then(
       () => {
-        removeAbortListener();
+        subscription[Symbol.dispose]();
         resolve();
       },
       (cause: unknown) => {
-        removeAbortListener();
+        subscription[Symbol.dispose]();
         reject(cause);
       },
     );
