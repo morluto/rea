@@ -181,7 +181,6 @@ describe("streamed JSON completion", () => {
 it("stops selected JSON callbacks after in-flight cancellation", async () => {
   const directory = await createTestTempDirectory("rea-json-select-cancel-");
   const path = join(directory, "snapshot.json");
-  // Keep both array rows in the first chunk and force the streamed reader.
   await writeFile(
     path,
     '{"entries":[1,2],"padding":' + " ".repeat(8 * 1024 * 1024) + "true}",

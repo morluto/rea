@@ -522,7 +522,6 @@ const classifyJsonTokens = <Value>(
   }
 };
 
-/** Dispatch a strictly decoded chunk with one async boundary per chunk or accepted row. */
 const selectedJsonTokenStream = (
   operation: string,
   size: number,
@@ -530,7 +529,6 @@ const selectedJsonTokenStream = (
   signal: AbortSignal | undefined,
   consume: (token: Token) => typeof none | Promise<typeof none>,
 ) => {
-  // The tokenizer consumes stream-chain's sentinel when a stream finishes.
   const tokenize = createDecodedJsonTokenizer();
   return asStream(
     flushable(async (chunk: string | typeof none) => {
