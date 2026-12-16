@@ -127,13 +127,17 @@ export const checkpointTaken = (
   titles: readonly string[] = [],
 ): Extract<DesktopCaptureEvent, { kind: "checkpoint" }> => {
   const relative = (path: string) => relativeHomePath(path, home) ?? path;
+  const selected = new Set(selectedPaths);
   const rank = (change: DesktopStateChange): number => {
     if (namedInTitles(change.path, home, titles)) return 0;
-    if (selectedPaths.includes(change.path)) return 1;
+    if (selected.has(change.path)) return 1;
     if (runtimeFile(relative(change.path)) !== undefined) return 6;
     if (change.opened_by_application) return 2;
-    if (selectedPaths.some((root) => change.path.startsWith(`${root}/`)))
-      return 3;
+    if (selected.size > 0) {
+      const { path } = change;
+      for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1))
+        if (selected.has(path.slice(0, at))) return 3;
+    }
     return change.in_state_directory ? 4 : 5;
   };
   const files = checkpoint.changes
