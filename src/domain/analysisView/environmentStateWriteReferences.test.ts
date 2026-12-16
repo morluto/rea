@@ -232,3 +232,23 @@ describe("arrays an application stores sorted", () => {
     });
   });
 });
+
+describe("scalar reference candidates", () => {
+  it("keeps distinct member and type pairs ambiguous across spaces", () => {
+    const nested = { name: "Map Room", floor: "upper" };
+    expect(
+      referenceRule("shelf", nested, { "owner a": 1, owner: 2 }, (id) => [
+        held(id === "1" ? "b" : "a b", id, nested),
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("counts same-type peers even when only one projects the nested fields", () => {
+    expect(
+      referenceRule("shelf", SHELF, { shelf_id: 2 }, (id) => [
+        held("shelves", id, SHELF),
+        held("shelves", id, { ...SHELF, floor: "lower" }),
+      ]),
+    ).toBeUndefined();
+  });
+});
