@@ -1,5 +1,6 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
 import { projectArtifactComparisonView } from "./artifactComparisonView.js";
+import { projectBundleComparisonView } from "./bundleComparisonView.js";
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
@@ -274,6 +275,7 @@ const retainedViewProjectors: {
   inspect_gpu_code_objects: projectGpuCodeObjectsView,
   match_native_functions: projectNativeFunctionMatchingView,
   compare_artifacts: projectArtifactComparisonView,
+  compare_bundles: projectBundleComparisonView,
   cluster_artifacts: projectArtifactFamilyClusteringView,
   compare_source_to_bundle: projectSourceToBundleView,
   inspect_api_contract: projectApiContractView,

@@ -506,6 +506,8 @@
 
 - Request an artifact comparison summary while keeping the full comparison Evidence available.
 
+- Request MCP bundle-comparison summaries and exact change pages without replaying complete results.
+
 - Reuse CLI summaries for retained Evidence and avoid hashing records that exceed cache capacity. [#17898](https://github.com/morluto/rea/pull/17898).
 
 - Report Kuna output overflows with the fixed capture ceiling while keeping project-export recovery available. [#14234](https://github.com/morluto/rea/issues/14234).
