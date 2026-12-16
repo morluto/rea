@@ -6,7 +6,7 @@ import type {
   ReferenceSourceEntry,
   ReferenceSourceRootFailure,
 } from "./ReferenceSourceReaderTypes.js";
-import { isAborted } from "./ReferenceSourceReaderValidate.js";
+import { isAborted } from "../domain/analysisErrorCore.js";
 
 /**
  * Resolve internal link observations against the completed reader inventory.

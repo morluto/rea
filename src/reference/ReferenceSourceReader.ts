@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import { err, ok } from "../domain/result.js";
 import {
@@ -15,7 +16,6 @@ import type {
   ReferenceSourceResult,
 } from "./ReferenceSourceReaderTypes.js";
 import {
-  isAborted,
   noFollowOpenSupported,
   prepareRoot,
 } from "./ReferenceSourceReaderValidate.js";
