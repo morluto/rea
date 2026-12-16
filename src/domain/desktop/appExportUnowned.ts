@@ -318,10 +318,7 @@ export const leftOutFiles = (
     );
   };
   const isLeftOut = (home: string) => {
-    if (
-      !isLockFile(home, stateDirectories, recorded) ||
-      selected.has(home)
-    )
+    if (!isLockFile(home, stateDirectories, recorded) || selected.has(home))
       return false;
     // A lock named for a file beside it is the app's, even when a title made it a document. A document that merely ends in `.lock` stays.
     return besideRecordedFile(home) || files.get(home)?.role !== "document";
