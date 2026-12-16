@@ -121,7 +121,6 @@ describe("walkPaxRecords and parsePaxRecords", () => {
       latin1: ["uname"],
       binary: false,
     });
-    // Only the keywords that may hold raw bytes are decoded as Latin-1.
     const comment = Buffer.concat([
       Buffer.from("13 comment="),
       Buffer.from([0xff, 0x0a]),

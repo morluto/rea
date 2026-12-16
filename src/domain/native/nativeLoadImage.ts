@@ -14,7 +14,6 @@ const integer = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
 const hexBytes = z.string().regex(/^(?:[a-f0-9]{2})*$/u);
 
-/** Measured provider image, without exporting the complete executable bytes. */
 export const nativeLoadImageObservationSchema = z.strictObject({
   metadata_recovery: z.array(nativeMetadataRecoverySummarySchema).optional(),
   executable_format: z.string().min(1),
@@ -55,7 +54,6 @@ export const nativeLoadImageObservationSchema = z.strictObject({
       offset: integer.max(0xffff).nullable(),
       status: z.string().min(1),
       type: z.int(),
-      /** Ghidra's relocation symbol name; null when the relocation has none. */
       symbol: z.string().nullable(),
       values: z.array(
         z.int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER),
@@ -81,7 +79,6 @@ export const nativeLoadImageObservationSchema = z.strictObject({
   ),
 });
 
-/** Independent comparison, preserving both expectations and measured values. */
 export const nativeLoadImageCheckSchema = z.strictObject({
   name: z.string().min(1),
   matched: z.boolean(),
@@ -91,7 +88,6 @@ export const nativeLoadImageCheckSchema = z.strictObject({
   address: nativeAddressObservationSchema.nullable(),
 });
 
-/** Measured observations when independent format verification is unsupported. */
 export const nativeUnsupportedLoadImageSchema = z.strictObject({
   status: z.literal("unsupported"),
   reason: z.string().min(1),
@@ -117,7 +113,6 @@ const comLoaderFallbackSchema = z.strictObject({
   loader: z.literal("ComLoader"),
   reason: z.enum(["filename_extension", "mz_signature", "recognition_score"]),
 });
-/** Measured COM identity. Each field is present only when that fact was observed. */
 const comMeasuredIdentity = {
   format: z.literal("dos-com"),
   loader: z.enum(["ComLoader", "BinaryLoader"]).optional(),
@@ -125,7 +120,6 @@ const comMeasuredIdentity = {
   loader_fallback: comLoaderFallbackSchema.optional(),
 };
 
-/** DOS MZ always names its load segment and entry. */
 export const nativeDosMzLoadImageSchema = z.strictObject({
   status: z.enum(["verified", "mismatch"]),
   format: z.literal("dos-mz"),
@@ -144,7 +138,6 @@ const comVerifiedEntry = (linearAddress: "0x100" | "0x10100") =>
     offset: z.literal(0x100),
     linear_address: z.literal(linearAddress),
   });
-/** Verified ComLoader: file at 0000:0100, no fallback record. */
 export const nativeDosComVerifiedComLoaderLoadImageSchema = z.strictObject({
   ...comVerifiedFacts,
   loader: z.literal("ComLoader"),
@@ -152,7 +145,6 @@ export const nativeDosComVerifiedComLoaderLoadImageSchema = z.strictObject({
   load_segment: z.literal(0),
   entry: comVerifiedEntry("0x100"),
 });
-/** Verified BinaryLoader fallback: file at 1000:0100 with a typed reason. */
 export const nativeDosComVerifiedBinaryLoaderLoadImageSchema = z.strictObject({
   ...comVerifiedFacts,
   loader: z.literal("BinaryLoader"),
@@ -161,10 +153,6 @@ export const nativeDosComVerifiedBinaryLoaderLoadImageSchema = z.strictObject({
   load_segment: z.literal(0x1000),
   entry: comVerifiedEntry("0x10100"),
 });
-/**
- * A COM mismatch may omit the segment and entry when the measured loader and
- * address are not one known layout. Loader and load address stay independent.
- */
 export const nativeDosComMismatchLoadImageSchema = z.strictObject({
   status: z.literal("mismatch"),
   ...comMeasuredIdentity,
@@ -195,12 +183,6 @@ export const nativeRawLoadImageSchema = z.strictObject({
   checks: z.array(nativeLoadImageCheckSchema),
   limitations: z.array(z.string().min(1)),
 });
-/**
- * Version 1 of a raw load that names a separate base, an architecture variant
- * or a Reset-derived entry, told apart by `layout`. A load with its base at a
- * caller-selected entry and no variant keeps the raw-binary shape above, so its
- * saved Evidence is unchanged.
- */
 export const nativeSegmentsLoadImageSchema = z.strictObject({
   status: z.enum(["verified", "mismatch"]),
   layout: z.literal("segments"),
@@ -212,7 +194,6 @@ export const nativeSegmentsLoadImageSchema = z.strictObject({
   language_id: z.string().min(1),
   compiler_spec_id: z.string().min(1),
   file_bytes: integer.min(1),
-  // One file-backed segment today; the array leaves room for more segments later.
   segments: z
     .array(
       z.strictObject({
@@ -227,7 +208,6 @@ export const nativeSegmentsLoadImageSchema = z.strictObject({
       }),
     )
     .min(1),
-  // One entry today; the array leaves room for more entries later.
   entries: z
     .array(
       z.strictObject({
@@ -238,11 +218,6 @@ export const nativeSegmentsLoadImageSchema = z.strictObject({
       }),
     )
     .min(1),
-  // Present only for an entry whose basis is the vector table: the table address
-  // and the two words read from it. Like other format words REA reports (GPU
-  // code-object flags, metadata tokens), the words keep their full 32-bit width;
-  // they are not addresses, and the entry holds Reset's canonical code address.
-  // The initial stack pointer is observed and not validated.
   vector_table: z
     .strictObject({
       address: nativeAddressObservationSchema,
@@ -290,14 +265,11 @@ export const nativeLoadImageSchema = z.union([
   nativeDolLoadImageSchema,
 ]);
 
-/** Provider-neutral native load-image result. */
 export type NativeLoadImage = z.infer<typeof nativeLoadImageSchema>;
-/** Measured source mappings, bytes, relocations and entries. */
 export type NativeLoadImageObservation = z.infer<
   typeof nativeLoadImageObservationSchema
 >;
 
-/** Remove entry-context rows that carry no register observations. */
 export const normalizeNativeLoadImageObservation = (
   observation: NativeLoadImageObservation,
 ): NativeLoadImageObservation => ({
@@ -307,10 +279,8 @@ export const normalizeNativeLoadImageObservation = (
   ),
 });
 
-/** One independently compared native import fact. */
 export type NativeLoadImageCheck = z.infer<typeof nativeLoadImageCheckSchema>;
 
-/** Measured provider facts, or a completed comparison retained after interruption. */
 export const nativeLoadImagePartialObservationSchema = z.discriminatedUnion(
   "stage",
   [

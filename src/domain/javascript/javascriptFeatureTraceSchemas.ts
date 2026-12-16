@@ -10,7 +10,6 @@ const evidenceIdSchema = prefixedDigestSchema("ev");
 const nodeIdSchema = prefixedDigestSchema("jag_node");
 const edgeIdSchema = prefixedDigestSchema("jag_edge");
 
-/** Matching mode for a literal seed: string seeds default to containment. */
 export const featureSeedMatchMode = (seed: {
   readonly kind: string;
   readonly match: "exact" | "contains" | null;
@@ -49,11 +48,6 @@ const apiPathSeedSchema = z.union([
   }),
 ]);
 
-/**
- * Literal starting point for one application feature trace. An empty value,
- * such as the channel in `ipcMain.handle("")`, must be an explicit exact
- * literal seed: empty containment would select every node.
- */
 export const applicationFeatureSeedSchema = z.union([
   z.strictObject({
     kind: z.enum([
@@ -78,7 +72,6 @@ export const applicationFeatureSeedSchema = z.union([
   apiPathSeedSchema,
 ]);
 
-/** Check unique native identities before projecting an application trace. */
 const validateApplicationTraceIdentities = (
   input: {
     readonly native_observations: readonly { readonly evidence_id: string }[];
@@ -94,14 +87,12 @@ const validateApplicationTraceIdentities = (
     });
 };
 
-/** Validate native trace identities without capturing their complete Evidence. */
 export const applicationTraceIdentitiesSchema = z
   .object({
     native_observations: z.array(z.object({ evidence_id: evidenceIdSchema })),
   })
   .superRefine(validateApplicationTraceIdentities);
 
-/** Evidence-backed application graph and feature seed. */
 export const traceApplicationFeatureInputSchema = z
   .strictObject({
     application: evidenceSchema,
@@ -160,7 +151,6 @@ const nativeHandoffSchema = z.strictObject({
   ),
 });
 
-/** Evidence-preserving complete reachable subgraph and native-analysis handoffs. */
 export const applicationFeatureTraceResultSchema = z.strictObject({
   trace_id: prefixedDigestSchema("jatr"),
   source_evidence_id: evidenceIdSchema,

@@ -170,17 +170,18 @@ describe("Linux Hopper host classification", () => {
   );
 
   it("reports an unreadable macOS version as unknown rather than below the floor", () => {
-    expect(hopperSetupSupport("darwin", undefined, undefined)).toEqual({
+    const mac = { platform: "darwin", architecture: "arm64" } as const;
+    expect(hopperSetupSupport(mac, undefined, undefined)).toEqual({
       supported: false,
       remediation:
         "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
     });
-    expect(hopperSetupSupport("darwin", "Big Sur", undefined)).toEqual({
+    expect(hopperSetupSupport(mac, "Big Sur", undefined)).toEqual({
       supported: false,
       remediation:
         "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
     });
-    expect(hopperSetupSupport("darwin", "11.7", undefined)).toEqual({
+    expect(hopperSetupSupport(mac, "11.7", undefined)).toEqual({
       supported: false,
       remediation: "Upgrade to macOS 12 or newer.",
     });

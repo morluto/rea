@@ -15,8 +15,6 @@ const guidanceOutput = <T>(
   schema: { parse(value: unknown): T },
   value: unknown,
 ): T => {
-  // MCP's legacy output-schema projection wraps root-level union schemas.
-  // Newer transports pass the object unchanged.
   if (typeof value === "object" && value !== null && "result" in value)
     return schema.parse(value.result);
   return schema.parse(value);
@@ -33,8 +31,6 @@ mcpTest(
     const resources = new ArtifactResourceScope();
     onTestFinished(() => resources.close());
     const admitted: string[] = [];
-    // Guidance is provider-free: it answers without entering analysis
-    // admission, even when the server supplies one.
     registerServiceTools(
       server,
       { guidance: resources },

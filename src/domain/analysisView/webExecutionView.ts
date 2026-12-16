@@ -46,19 +46,16 @@ const pageShape = {
 };
 const names = z.array(z.string().min(1)).max(64).optional();
 
-/** A function row with the coverage script that reported it. */
 const webExecutionFunctionRowSchema = functionSchema.extend({
   script_id: coverageScriptSchema.shape.script_id,
   reported_url: coverageScriptSchema.shape.reported_url,
   function_index: z.int().nonnegative(),
 });
 
-/** Source metadata without the captured text, which pages separately. */
 const webExecutionSourceRowSchema = sourceSchema.extend({
   source: webRuntimeSourceMetadataSchema,
 });
 
-/** The retained collection owns both its selector and its projected rows. */
 export const webExecutionCollections = {
   functions: {
     view: z.strictObject({
@@ -108,7 +105,6 @@ export const webExecutionCollections = {
   },
 };
 
-/** Pages of one retained observe_web_execution observation. */
 export const webExecutionViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -151,10 +147,6 @@ type Source = WebExecutionObservation["sources"][number];
 const executed = (row: { readonly ranges: readonly { count: number }[] }) =>
   row.ranges.some((range) => range.count > 0);
 
-/**
- * One page of function rows in coverage order, with the total that match.
- * Only returned rows are built, so a small page of a large capture stays small.
- */
 const selectFunctionRows = (
   report: WebExecutionObservation,
   view: Extract<WebExecutionView, { collection: "functions" }>,
@@ -235,10 +227,6 @@ const summarize = (
   };
 };
 
-/**
- * Context every page keeps: the coverage state and script inventory, so a
- * short page still says whether coverage or sources were available.
- */
 const pageContextOf = (report: WebExecutionObservation) => {
   const { scripts: _coverageScripts, ...coverageContext } = report.coverage;
   return {
@@ -252,7 +240,6 @@ const pageContextOf = (report: WebExecutionObservation) => {
   };
 };
 
-/** One UTF-16 page of a captured script source, or why it has none. */
 const sourceTextPage = (
   report: WebExecutionObservation,
   view: Extract<WebExecutionView, { collection: "source-text" }>,
@@ -270,7 +257,6 @@ const sourceTextPage = (
   return analysisTextPage(captured.text, view.offset, view.limit, "Source");
 };
 
-/** Project a retained execution observation's summary or one page. */
 export const projectWebExecutionView = (
   parent: AnalysisViewParent,
   request: AdmittedView,
@@ -319,8 +305,6 @@ export const projectWebExecutionView = (
   switch (view.collection) {
     case "functions": {
       const { rows, total } = selectFunctionRows(report, view);
-      // Function selection already applies the filtered offset across scripts.
-      // Fit that candidate page, then retain the total for its continuation.
       const selected = selectByteBoundedViewRows(
         rows,
         { offset: 0, limit: view.limit },
@@ -331,7 +315,6 @@ export const projectWebExecutionView = (
           view,
         }),
       );
-      // A retained row that exceeds the inline budget still advances the cursor.
       return selectedReportView(
         pageContext,
         view,

@@ -48,7 +48,6 @@ describe("DS cartridge header", () => {
       recognizeArtifactFormat({
         prefix: rom.subarray(0, 4096),
         fileSize: rom.length,
-        // Routes that look for an ESP flash layout find none in a DS ROM.
         espFlashLayout: false,
       }),
     ).toMatchObject({ state: "recognized", format: "nds" });
@@ -95,7 +94,6 @@ describe("DS cartridge header", () => {
     expect(limitations).toEqual([
       expect.stringContaining("DS header CRC does not match"),
     ]);
-    // Every region offset comes from those header fields.
     const layout = layoutOf(rom);
     expect(layout.complete).toBe(false);
     expect(layout.limitations).toEqual([
@@ -189,10 +187,76 @@ describe("DS ROM layout", () => {
     const layout = layoutOf(ndsRomFixture({ overlays: false }));
     expect(layout.complete).toBe(true);
     expect(layout.metadata.arm9_overlay_count).toBe(0);
-    // The unclaimed overlay file stays visible by its file ID.
     expect(layout.regions.map((region) => region.path)).toContain(
       "fat/00000.bin",
     );
+  });
+
+  it("reports a payload appended past the declared cartridge capacity", () => {
+    const base = ndsRomFixture();
+    // The fixture declares device capacity 0: a 128 KiB chip.
+    const capacity = 128 * 1024;
+    const payload = Buffer.from("REA-APPENDED-PAYLOAD", "latin1");
+    const rom = Buffer.concat([
+      base,
+      Buffer.alloc(capacity - base.length, 0xff),
+      payload,
+    ]);
+    const layout = layoutOf(rom);
+    expect(layout.complete).toBe(false);
+    expect(layout.limitations).toEqual([
+      `${String(payload.length)} byte(s) after the declared ${String(capacity)}-byte cartridge capacity, starting at offset ${String(capacity)}, were not exposed as entries.`,
+    ]);
+    // The declared regions still list exactly as before the appended bytes.
+    expect(layout.regions.map(({ path }) => path)).toEqual([
+      "arm9.bin",
+      "arm7.bin",
+      "overlays/arm9/overlay_0000.bin",
+      "data/readme.txt",
+      "data/data/a.bin",
+    ]);
+  });
+
+  it.each([
+    ["DREA", false],
+    ["KREA", true],
+  ] as const)(
+    "bounds DSi-only game code %s when it denotes a cartridge",
+    (code, complete) => {
+      const base = ndsRomFixture();
+      base[0x12] = 3;
+      base.write(code, 0x0c, "latin1");
+      resealNdsHeader(base);
+      const capacity = 128 * 1024;
+      const layout = layoutOf(
+        Buffer.concat([
+          base,
+          Buffer.alloc(capacity - base.length, 0xff),
+          Buffer.of(0x21),
+        ]),
+      );
+      expect(layout.complete).toBe(complete);
+      expect(layout.limitations).toEqual(
+        complete
+          ? []
+          : [
+              "1 byte(s) after the declared 131072-byte cartridge capacity, starting at offset 131072, were not exposed as entries.",
+            ],
+      );
+    },
+  );
+
+  it.each([
+    // Untrimmed: 0xFF from the used size up to the 128 KiB chip.
+    ["an untrimmed dump padded to the cartridge capacity", 128 * 1024],
+    // Trimmed, keeping the 0x88-byte signature after the used size.
+    ["a trimmed dump that keeps the signature after the used area", null],
+  ])("keeps %s complete", (_name, size) => {
+    const base = ndsRomFixture();
+    const tail = size === null ? 0x88 : size - base.length;
+    const layout = layoutOf(Buffer.concat([base, Buffer.alloc(tail, 0xff)]));
+    expect(layout.limitations).toEqual([]);
+    expect(layout.complete).toBe(true);
   });
 
   it("omits a FAT entry that ends past the file and reports it", () => {
@@ -231,7 +295,6 @@ describe("DS ROM layout", () => {
 
   it("stops at a directory loop instead of walking it again", () => {
     const rom = ndsRomFixture();
-    // Point data/'s subdirectory entry back at the root directory.
     const dataSub = NDS_FIXTURE.fnt + rom.readUInt32LE(NDS_FIXTURE.fnt + 8);
     const loop = Buffer.concat([
       Buffer.from([0x80 | 4]),
@@ -304,7 +367,6 @@ describe("DS ROM layout", () => {
   it("lists files under a Windows-unsafe subdirectory name by their FAT IDs", () => {
     const rom = ndsRomFixture();
     const rootSub = NDS_FIXTURE.fnt + rom.readUInt32LE(NDS_FIXTURE.fnt);
-    // readme.txt entry (11 bytes), then the 4-byte "data" subdirectory name.
     rom.write("d:ir", rootSub + 11 + 1, "latin1");
     const layout = layoutOf(rom);
     expect(layout.complete).toBe(false);
@@ -320,7 +382,6 @@ describe("DS ROM layout", () => {
     const rom = ndsRomFixture();
     const fnt = NDS_FIXTURE.fnt;
     const dataSub = fnt + rom.readUInt32LE(fnt + 8);
-    // The data directory's terminator sits after "a.bin"; repeat that name.
     Buffer.concat([
       Buffer.from([5]),
       Buffer.from("a.bin", "latin1"),
@@ -338,7 +399,6 @@ describe("DS ROM layout", () => {
 
   it("leaves coverage unknown when an overlay claims an FNT file ID", () => {
     const rom = ndsRomFixture();
-    // The overlay and readme.txt both name file 1.
     rom.writeUInt32LE(1, NDS_FIXTURE.arm9OverlayTable + 24);
     const layout = layoutOf(rom);
     expect(layout.complete).toBe(false);
@@ -350,14 +410,12 @@ describe("DS ROM layout", () => {
     const paths = layout.regions.map((region) => region.path);
     expect(paths).toContain("overlays/arm9/overlay_0000.bin");
     expect(paths).not.toContain("data/readme.txt");
-    // File 0, which the overlay no longer names, stays visible by ID.
     expect(paths).toContain("fat/00000.bin");
     expect(paths).toContain("data/data/a.bin");
   });
 
   it("leaves coverage unknown when directory file ID ranges overlap", () => {
     const rom = ndsRomFixture();
-    // data/ starts at file 1, the ID readme.txt already uses.
     rom.writeUInt16LE(1, NDS_FIXTURE.fnt + 12);
     const layout = layoutOf(rom);
     expect(layout.complete).toBe(false);
@@ -369,7 +427,6 @@ describe("DS ROM layout", () => {
     const paths = layout.regions.map((region) => region.path);
     expect(paths).toContain("data/readme.txt");
     expect(paths).not.toContain("data/data/a.bin");
-    // File 2, which the overlapping range no longer names, stays visible by ID.
     expect(paths).toContain("fat/00002.bin");
     expect(paths).toContain("overlays/arm9/overlay_0000.bin");
   });
@@ -400,7 +457,6 @@ describe("DS ROM layout", () => {
         "DS ARM7 overlay 7 names file 0, which another entry already claimed",
       ),
     ]);
-    // The first overlay keeps the bytes; the later ARM9 and ARM7 entries do not.
     expect(layout.regions.map((region) => region.path)).toEqual([
       "arm9.bin",
       "arm7.bin",
@@ -431,7 +487,6 @@ describe("DS ROM layout", () => {
       length: 16,
       limitations: [expect.stringContaining("16-bit file ID space")],
     });
-    // An empty table holds nothing, so where it claims to start is moot.
     expect(
       ndsTableReadRange("FAT", { offset: 0xffff_ffff, length: 0 }, 120, 16),
     ).toEqual({ offset: undefined, limitations: [] });
@@ -486,7 +541,6 @@ describe("DS ROM layout", () => {
       const rom = ndsRomFixture();
       const tables = tablesOf(rom);
       const fnt = Buffer.alloc(64);
-      // Root names two directories, each with a different FAT file ID.
       Buffer.from([0x81, 0x61, 1, 0xf0, 0x81, 0x62, 2, 0xf0, 0]).copy(fnt, 24);
       fnt.writeUInt32LE(24, 0);
       fnt.writeUInt16LE(3, 6);
@@ -572,7 +626,6 @@ describe("DS ROM layout", () => {
   it("rejects a shared subtable while retaining reached directories", () => {
     const rom = ndsRomFixture();
     const directories = 64;
-    // Root lists directories 0xF001.., all pointing at one subtable of files.
     const root = Buffer.concat([
       ...Array.from({ length: directories - 1 }, (_, index) => {
         const entry = Buffer.alloc(5);
@@ -622,7 +675,6 @@ describe("DS ROM layout", () => {
 
   it("refuses FNT directory chains deeper than the directory-depth allowance", () => {
     const rom = ndsRomFixture();
-    // Root (0xF000) -> d0 -> d1 -> ... -> d64 (65 nested levels > 64).
     const depth = NDS_MAX_DIRECTORY_DEPTH + 1;
     const fnt = ndsDirectoryChainFnt(depth);
 
@@ -655,8 +707,6 @@ describe("DS ROM layout", () => {
 
   it("refuses expanded FNT member paths above the path-byte allowance before retaining them", () => {
     const rom = ndsRomFixture();
-    // Build a 10-level chain of 100-byte directory names (~1,010-byte prefix)
-    // holding 20 files (~20 KiB of expanded paths) against a 4 KiB budget.
     const levels = 10;
     const files = 20;
     const directoryCount = levels + 1;

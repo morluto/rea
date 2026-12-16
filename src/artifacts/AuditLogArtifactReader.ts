@@ -10,7 +10,7 @@ import {
   readArtifactFileChunks,
   artifactFixedLimitFailure,
   type ArtifactFixedLimit,
-  malformedArtifact,
+  malformedArtifactFor,
   type ArtifactEntry,
   type ArtifactTraversalOptions,
   yieldArtifactRead,
@@ -35,7 +35,6 @@ interface AuditLogDecoding<Format extends AuditLogFormat> {
   ): Result<RegionDecoder<AuditLogInventory<Format>>, RegionDecodeFailure>;
 }
 
-/** Audit records describe their source. Only the root occurrence has metadata. */
 export abstract class AuditLogArtifactReader<
   Format extends AuditLogFormat,
 > extends RootObservationArtifactReader {
@@ -58,24 +57,17 @@ export abstract class AuditLogArtifactReader<
     options?: ArtifactTraversalOptions,
   ): AsyncIterable<ArtifactEntry> {
     await this.prepareEntries(signal);
-    // The log declares no members, so the root occurrence is the whole
-    // inventory; the coverage callback reports what the parse did not establish.
     const coverage =
       this.limitations.length === 0
         ? { status: "complete" as const, limitations: [] }
         : { status: "unknown" as const, limitations: [...this.limitations] };
     options?.onCoverage?.(coverage);
-    // onCoverage may abort the supplied signal; cancellation queued during the
-    // await must resolve as cancelled rather than as a completed traversal.
     await yieldArtifactRead(signal);
   }
 
   protected async prepareObservation(signal?: AbortSignal): Promise<void> {
     const image = await this.#decode(signal);
     const metadata = this.#decoding.schema.parse(image.metadata);
-    // The final read re-verifies the source; publishing the inventory before it
-    // succeeds would leave `formatMetadata()` returning facts whose source
-    // identity was never confirmed.
     await this.source.read(signal);
     this.publishObservation(metadata, image.limitations);
   }
@@ -91,9 +83,6 @@ export abstract class AuditLogArtifactReader<
         () => `${this.#decoding.label} read cancelled`,
       ) as AsyncIterable<Buffer>) {
         this.assertOpen(signal);
-        // The scanner joins records line by line and keeps only aggregate
-        // facts, so each chunk's work is bounded and cancellation is never
-        // blocked on a whole-file buffer.
         const written = decoder.value.write(chunk);
         if (!written.ok) throw await this.#stableFailure(written.error, signal);
       }
@@ -102,11 +91,6 @@ export abstract class AuditLogArtifactReader<
     return image.value;
   }
 
-  /**
-   * A decoder failure blames the bytes only once the source is shown to be
-   * unchanged; a source that shrank or was replaced reports that instead, so an
-   * analyst does not read "malformed" for a file that changed mid-read.
-   */
   async #stableFailure(
     failure: RegionDecodeFailure,
     signal: AbortSignal | undefined,
@@ -123,10 +107,7 @@ export abstract class AuditLogArtifactReader<
         failure.boundary ?? "capacity",
       );
     return failure.kind === "malformed"
-      ? malformedArtifact(
-          this.format,
-          `${this.#decoding.label} is malformed: ${failure.message}`,
-        )
+      ? malformedArtifactFor(this.format, this.#decoding.label)(failure.message)
       : new ArtifactReaderFailure(
           "limit",
           `${this.#decoding.label} exceeds a fixed limit: ${failure.message}`,

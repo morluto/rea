@@ -721,6 +721,34 @@ pre code {
   font-size: 0.85rem;
   color: var(--muted);
 }
+.guide-search {
+  max-width: 32rem;
+  margin-block: -0.75rem 2rem;
+  font-size: 1rem;
+}
+.guide-search ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 40vh;
+  overflow: auto;
+}
+.guide-search a,
+.guide-search [role="status"]:not(:empty) {
+  display: block;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.guide-search a:focus-visible {
+  outline-offset: -3px;
+}
+@media print {
+  .guide-search {
+    display: none;
+  }
+}
+.guide-search input,
 .contributors-search input {
   min-width: 0;
   width: 100%;
@@ -731,6 +759,7 @@ pre code {
   background: var(--page);
   color: var(--ink);
 }
+.guide-search input::placeholder,
 .contributors-search input::placeholder {
   color: var(--muted);
 }
@@ -3437,5 +3466,37 @@ html[dir="rtl"] .scroll-progress {
   }
   a {
     color: inherit;
+  }
+}
+
+.section-copy {
+  display: block;
+  margin-block: 0 1rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 0.875rem;
+  color: var(--accent);
+  background: var(--page);
+  cursor: pointer;
+}
+.section-copy:hover {
+  background: var(--tint);
+}
+.section-selection {
+  display: block;
+  width: 100%;
+  min-height: 9rem;
+  margin-bottom: 1rem;
+  padding: 0.75rem;
+  font: 0.875rem/1.5 var(--font-mono);
+  color: var(--ink);
+  background: var(--raised);
+}
+@media print {
+  .section-copy,
+  .section-selection {
+    display: none;
   }
 }

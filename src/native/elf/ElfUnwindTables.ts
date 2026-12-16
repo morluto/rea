@@ -46,7 +46,6 @@ import {
 import type { ByteSource } from "../../domain/byteSource.js";
 
 const DW_EH_PE_OMIT = 0xff;
-/** CIE augmentation letters, compared as bytes. */
 const AUG_Z = 0x7a;
 const AUG_L = 0x4c;
 const AUG_P = 0x50;
@@ -59,7 +58,6 @@ const SHT_DYNAMIC = 6;
 const SHT_NOBITS = 8;
 const SHT_DYNSYM = 11;
 const DT_PLTGOT = 3n;
-/** Bound on dynamic entries scanned for DT_PLTGOT. */
 const MAX_DYNAMIC_ENTRIES = 4096;
 const STT_NOTYPE = 0;
 const STT_FUNC = 2;
@@ -86,11 +84,15 @@ const {
 const DATAREL_UNRESOLVED =
   "A DW_EH_PE_datarel .eh_frame value needs a GOT base that could not be determined; that value is unresolved.";
 
-/** Counted note for FDEs skipped because their initial location is zero. */
 const discardedLimitation = (count: number): string =>
   count === 1
     ? "1 FDE has a zero initial location and was skipped as a discarded entry."
     : `${String(count)} FDEs have a zero initial location and were skipped as discarded entries.`;
+
+const unrelocatedFdeLimitation = (count: number): string =>
+  count === 1
+    ? "1 FDE in this relocatable object has an unrelocated initial location; its function start is unknown and it was skipped."
+    : `${String(count)} FDEs in this relocatable object have unrelocated initial locations; their function starts are unknown and they were skipped.`;
 
 const TABLE_BOUNDED =
   "The .eh_frame located only through the .eh_frame_hdr eh_frame_ptr has no section bounds and no terminator after the last FDE its search table names; bytes after that FDE were not decoded.";
@@ -99,7 +101,6 @@ const UNBOUNDED_STOPPED =
 const UNBOUNDED_UNTERMINATED =
   "The .eh_frame located only through the .eh_frame_hdr eh_frame_ptr has no section bounds, usable search table or terminator before the end of its PT_LOAD segment, so its extent is unknown.";
 
-/** Counted note for FDEs skipped because their initial location is indirect. */
 const indirectFdeLimitation = (count: number): string =>
   count === 1
     ? "1 FDE has an indirect initial location that was not dereferenced; its function start is unknown and it was skipped."
@@ -118,7 +119,6 @@ const POINTER_MISMATCH =
 const UNKNOWN_AUGMENTATION =
   "A CIE augmentation has an unrecognized letter, so its pointer encodings cannot be trusted; that CIE was not decoded.";
 
-/** Counted note for FDEs skipped because their CIE has an unknown augmentation. */
 const unknownAugmentationLimitation = (count: number): string =>
   count === 1
     ? "1 FDE uses a CIE with an unrecognized augmentation letter and was not decoded."
@@ -131,7 +131,6 @@ type Encoding = Cie["pointer_encoding"];
 type Personality = NonNullable<Cie["personality"]>;
 
 interface CieRecord extends Omit<Cie, "augmentation"> {
-  /** Augmentation bytes before their NUL, decoded only for returned CIEs. */
   readonly augmentation: Buffer;
   readonly hasZ: boolean;
 }
@@ -166,7 +165,6 @@ interface DecodedPointer {
 }
 
 interface PointerBases {
-  /** `.eh_frame_hdr` fields use the header address; `.eh_frame` uses the GOT. */
   readonly datarel: bigint | null;
   readonly textrel: bigint | null;
   readonly funcrel: bigint | null;
@@ -180,11 +178,6 @@ type ReadEncoded = (
   bases: PointerBases,
 ) => DecodedPointer | "omit" | null;
 
-/**
- * Where a section's declared bytes sit in the file. A range that runs past the
- * end of file is clamped to the in-file prefix; NOBITS or wholly outside
- * sections have no file range.
- */
 interface SectionPlacement {
   readonly location: FileRange | null;
   readonly problem: "nobits" | "outside" | "clamped" | null;
@@ -213,9 +206,7 @@ export const ELF_UNWIND_FORMAT = "elf-unwind-ranges";
 export const ELF_UNWIND_RECORD_LIMIT = "max_ranges";
 const OPERATION = "inspect_elf_unwind_ranges";
 const STREAM_WINDOW_BYTES = 65536;
-/** Maximum bytes one DW_EH_PE value can occupy (8-byte alignment + 8-byte value, or 10-byte LEB). */
 const MAX_ENCODED_POINTER_BYTES = 16;
-/** Maximum bytes before the .eh_frame_hdr binary search table (4 + 2 * 16 + margin). */
 const MAX_EH_FRAME_HDR_PREFIX_BYTES = 48;
 
 interface ReadStep {
@@ -231,7 +222,6 @@ function* readSlice(
   return yield { offset, length };
 }
 
-/** Read unwind ranges over a bounded file handle. Truncation stays incomplete. */
 export const parseElfUnwindRangesFromHandle = async (
   source: ByteSource,
   artifact: ElfUnwindRanges["artifact"],
@@ -312,7 +302,6 @@ function* elfUnwindRangesSteps(
     note(text, code);
   };
 
-  // Without section headers, sections outside every segment stay unknown.
   const namesKnown =
     directory.sections.length > 0 &&
     directory.section_names_limitation === undefined &&
@@ -321,8 +310,6 @@ function* elfUnwindRangesSteps(
     fail(directory.section_names_limitation);
   }
 
-  // The section directory has already admitted every program header,
-  // including a PN_XNUM count, or rejected the image.
   const loads = directory.programs.flatMap((program) => {
     if (program.type !== 1) return [];
     const admitted = admitElfLoadSegment(
@@ -355,7 +342,6 @@ function* elfUnwindRangesSteps(
   const ehSections = named(".eh_frame");
   const hdrSections = named(".eh_frame_hdr");
   const debugSections = named(".debug_frame");
-  // Ranges in ignored duplicate tables are omitted, so coverage is incomplete.
   if (ehSections.length > 1)
     fail(
       "Multiple .eh_frame sections were declared; only the first was decoded.",
@@ -364,8 +350,6 @@ function* elfUnwindRangesSteps(
     fail(
       "Multiple .eh_frame_hdr sections were declared; only the first was decoded.",
     );
-  // Only the first PT_GNU_EH_FRAME is read. Its duplicates matter only when
-  // no .eh_frame_hdr section supplies the header instead.
   if (gnuHeaders.length > 1 && hdrSections.length === 0)
     fail(
       "Multiple PT_GNU_EH_FRAME program headers were declared; only the first was decoded.",
@@ -397,8 +381,6 @@ function* elfUnwindRangesSteps(
       ? []
       : [{ section, size: BigInt(location.bytes) }];
   });
-  // Overlaps resolve once per image: the smallest section, then the lowest
-  // index. Each lookup is then a binary search.
   const sectionAtFileOffset = buildIntervalIndex(
     mapped.map(({ section, size }) => ({
       low: section.offset,
@@ -410,7 +392,6 @@ function* elfUnwindRangesSteps(
       return left.index - right.index;
     },
   );
-  // The first mapped section in directory order owns an address.
   const sectionAtAddress = buildIntervalIndex(
     mapped.map(({ section, size }, order) => ({
       low: section.address,
@@ -419,8 +400,6 @@ function* elfUnwindRangesSteps(
     })),
     (left, right) => left.order - right.order,
   );
-  // PT_LOAD fallbacks are indexed once too; the first segment in program
-  // header order owns an overlapping byte or address.
   const loadAtFileOffset = buildIntervalIndex(
     loads.map((load, order) => ({
       low: load.offset,
@@ -459,7 +438,6 @@ function* elfUnwindRangesSteps(
     if (file < 0n || file > BigInt(Number.MAX_SAFE_INTEGER)) return null;
     return Number(file);
   };
-  // DW_EH_PE_textrel base, resolved once per image.
   const textBaseAddress: bigint | null =
     loads.find((load) => (load.flags & 1) !== 0)?.virtualAddress ??
     named(".text").find((section) => (section.flags & SHF_ALLOC) !== 0n)
@@ -612,8 +590,6 @@ function* elfUnwindRangesSteps(
           return null;
       }
       if (bases.lengthOnly) return { address: raw, indirect: false, next };
-      // libgcc reads a raw zero as a null pointer: no base is added and an
-      // indirect pointer is not followed.
       if (raw === 0n) return { address: 0n, indirect: false, next };
       const application = encoding & 0x70;
       let address = raw;
@@ -635,8 +611,6 @@ function* elfUnwindRangesSteps(
         if (bases.funcrel === null) return null;
         address += bases.funcrel;
       } else if (application !== 0) return null;
-      // libgcc computes in _Unwind_Ptr, so a resolved address wraps at the ELF
-      // address width.
       address = BigInt.asUintN(bits, address);
       const indirect = (encoding & 0x80) !== 0;
       if (indirect) sawIndirect = true;
@@ -672,7 +646,6 @@ function* elfUnwindRangesSteps(
   });
   const hex = (value: bigint): string => `0x${value.toString(16)}`;
 
-  // DW_EH_PE_datarel in .eh_frame_hdr is relative to the header itself.
   let hdrBase: bigint | null = null;
   const hdrSection = hdrSections[0];
   let headerLocation: FileRange | null = null;
@@ -748,8 +721,6 @@ function* elfUnwindRangesSteps(
   let frameEnd = 0;
   let scanPastTerminator = false;
   let frameClamped = false;
-  // File offset of the last FDE the search table names, bounding an
-  // .eh_frame that only the header locates.
   let tableBound: number | null = null;
   if (ehSection !== undefined) {
     frameSource = "section";
@@ -767,8 +738,6 @@ function* elfUnwindRangesSteps(
     } else {
       frameStatus = "present";
       frameEnd = frameLocation.offset + frameLocation.bytes;
-      // A clamped section's declared tail is missing, so bytes after the
-      // terminator are not judged against it.
       frameClamped = placement.problem === "clamped";
       scanPastTerminator = !frameClamped;
       if (frameClamped)
@@ -797,10 +766,6 @@ function* elfUnwindRangesSteps(
         bytes: Math.max(0, frameEnd - start),
       };
       scanPastTerminator = false;
-      // Without a section, the segment end is not the table end: other data
-      // such as .gcc_except_table can follow an unterminated .eh_frame.
-      // libgcc's PT_GNU_EH_FRAME lookup only binary-searches this table, so
-      // nothing past the last FDE it names is reachable through it.
       if (header.decoded)
         for (const row of header.rows) {
           const at = row.fdeFileOffset;
@@ -823,8 +788,6 @@ function* elfUnwindRangesSteps(
     note(FRAME_ABSENT, "eh_frame_absent");
   }
 
-  // The header is decoded from the .eh_frame_hdr section when one exists, so
-  // a PT_GNU_EH_FRAME naming different bytes is the one that was not read.
   if (
     hdrSection !== undefined &&
     gnu !== undefined &&
@@ -837,7 +800,6 @@ function* elfUnwindRangesSteps(
     );
   }
 
-  // DW_EH_PE_datarel in .eh_frame is GOT-relative (LSB; i386/x86-64 psABI).
   const gotBase = yield* resolveGotBase(fileBytes, directory);
   datarelMissing = false;
   datarelUsed = false;
@@ -864,6 +826,8 @@ function* elfUnwindRangesSteps(
   let fdeRecords = 0;
   let discarded = 0;
   let indirectFdes = 0;
+  const relocatable = directory.elf_type === 1;
+  let unrelocated = 0;
   const budget = (kind: "CIE" | "FDE", offset: number): never => {
     throw decodeLimit(
       ELF_UNWIND_FORMAT,
@@ -894,8 +858,6 @@ function* elfUnwindRangesSteps(
       winBase = offset;
       winAccess = createSliceAccessors(winBuf, winBase);
     }
-    // An unbounded header-located table stops at its first undecodable
-    // record, as libgcc's linear FDE search does, instead of reading on.
     const stopAtBadRecord = frameSource === "program" && tableBound === null;
     let terminated = false;
     while (cursor < extent) {
@@ -944,9 +906,6 @@ function* elfUnwindRangesSteps(
       }
       let body = cursor + 4;
       let recordEnd = body + initialLength;
-      // .eh_frame keeps a 4-byte CIE ID / CIE pointer even after a 64-bit
-      // extended length (LSB, libunwind, LLVM IsEH); only .debug_frame's DWARF
-      // 64-bit format widens that field, and .debug_frame is not decoded here.
       const idWidth = 4;
       if (initialLength === 0xffffffff) {
         const extended = winAccess.readU64(cursor + 4, extent);
@@ -1022,8 +981,6 @@ function* elfUnwindRangesSteps(
           textrel: textBaseAddress,
           fail,
         });
-        // A rejected CIE also ends an unbounded scan: libgcc rejects the
-        // whole table at an unrecognized augmentation.
         if (cie === "unknown-augmentation") {
           rejectedCies.add(recordStart);
           undecoded = true;
@@ -1034,8 +991,6 @@ function* elfUnwindRangesSteps(
           cieAt.set(recordStart, stored);
         }
       } else {
-        // The CIE pointer is a byte distance from this field back to the CIE
-        // length, the same subtraction GCC performs on void pointers.
         const field = body;
         if (id > field) {
           fail("An FDE referenced a CIE that was not decoded.");
@@ -1066,9 +1021,10 @@ function* elfUnwindRangesSteps(
           } else if (cie === undefined) {
             fail("An FDE referenced a CIE that was not decoded.");
             undecoded = true;
-          } else if (decoded === "discarded") discarded += 1;
+          } else if (decoded === null) undecoded = true;
+          else if (relocatable) unrelocated += 1;
+          else if (decoded === "discarded") discarded += 1;
           else if (decoded === "indirect") indirectFdes += 1;
-          else if (decoded === null) undecoded = true;
           else ranges.push({ ...decoded, index: ranges.length });
         }
       }
@@ -1084,6 +1040,7 @@ function* elfUnwindRangesSteps(
     if (frameClamped) frameStatus = "incomplete";
     if (discarded > 0) note(discardedLimitation(discarded));
     if (indirectFdes > 0) fail(indirectFdeLimitation(indirectFdes));
+    if (unrelocated > 0) fail(unrelocatedFdeLimitation(unrelocated));
     if (rejectedFdes > 0) fail(unknownAugmentationLimitation(rejectedFdes));
     if (datarelMissing) fail(DATAREL_UNRESOLVED);
     else if (datarelUsed && gotBase !== null)
@@ -1104,30 +1061,16 @@ function* elfUnwindRangesSteps(
     fail,
     note,
   });
-  const relocatable = directory.elf_type === 1;
-  if (relocatable)
-    fail(
-      "Relocations are not applied. Relocatable symbol values use the section address plus the symbol value.",
-    );
-  const zeroAddresses =
-    relocatable &&
-    directory.sections.every((section) => section.address === 0n);
-  if (zeroAddresses && ranges.length > 0)
-    fail(
-      "Function ranges could not be placed in a section because every section address is zero.",
-    );
-  const containingSection = zeroAddresses
-    ? null
-    : containingSectionIndex(directory.sections);
+  if (relocatable) fail("Relocations are not applied.");
+  const containingSection = containingSectionIndex(directory.sections);
   let withSymbols = 0;
   for (const range of ranges)
     if (symbols.has(range.startValue)) withSymbols += 1;
   const decodeName = symbolNameDecoder();
-  // Names and address strings are formatted only for the returned page.
   const pageRows: ElfUnwindRanges["ranges"] = [];
   for (const range of ranges.slice(input.offset, input.offset + input.limit)) {
     const symbol = symbols.get(range.startValue)?.name;
-    const section = containingSection?.(range.startValue) ?? null;
+    const section = containingSection(range.startValue) ?? null;
     const endValue = BigInt.asUintN(bits, range.startValue + range.sizeValue);
     pageRows.push({
       index: range.index,
@@ -1204,7 +1147,6 @@ function* elfUnwindRangesSteps(
       table_entries: header.table_entries,
     },
     debug_frame: debugFrame,
-    // Only CIEs that this page's ranges name, so the page size bounds output.
     cies: pageCies.map((cie) => ({
       index: cie.index,
       version: cie.version,
@@ -1260,13 +1202,6 @@ const fileRange = (section: NativeSection): FileRange | null => {
   return { offset: Number(section.offset), bytes: Number(section.size) };
 };
 
-/**
- * GOT base for `.eh_frame` DW_EH_PE_datarel values: DT_PLTGOT, then the
- * `.got.plt` address, then the `.got` address. Null when none is declared,
- * when a repeated PT_DYNAMIC header, SHT_DYNAMIC section or allocated GOT
- * section leaves the source ambiguous, or when the dynamic table is not read
- * through DT_NULL or declares different DT_PLTGOT values.
- */
 function* resolveGotBase(
   fileBytes: number,
   directory: ElfSectionDirectory,
@@ -1275,9 +1210,6 @@ function* resolveGotBase(
   { readonly address: bigint; readonly source: string } | null,
   Buffer
 > {
-  // The ELF gABI allows one PT_DYNAMIC and one SHT_DYNAMIC section; with
-  // repeats, read neither rather than choosing one by position or falling
-  // back to another source.
   const dynamicProgram = uniqueKeyed(
     keyedBy(directory.programs, ({ type }) => type),
     2,
@@ -1303,7 +1235,6 @@ function* resolveGotBase(
   if (dynamic !== null) {
     const start = dynamic.offset;
     const end = dynamic.offset + dynamic.fileSize;
-    // An unread declared table may name a base the sections do not.
     if (start < 0n || end > BigInt(fileBytes)) return null;
     const width = directory.bits === 64 ? 16 : 8;
     const maxRead = Math.min(
@@ -1320,14 +1251,11 @@ function* resolveGotBase(
         if (tag === DT_PLTGOT && value !== 0n) bases.add(value);
       },
     );
-    // A row past the examined bytes, before DT_NULL, could name another base.
     if (!walked.ok || walked.value.terminatorOffset === null || bases.size > 1)
       return null;
     const [base] = bases;
     if (base !== undefined) return { address: base, source: "DT_PLTGOT" };
   }
-  // Only an allocated section has a load address; a repeated allocated GOT
-  // section has no single base.
   const allocated = keyedBy(
     directory.sections.filter(({ flags }) => (flags & SHF_ALLOC) !== 0n),
     ({ name }) => name,
@@ -1439,8 +1367,6 @@ const decodeHeader = (
     fail(".eh_frame_hdr eh_frame_ptr could not be decoded.");
     return base;
   }
-  // An indirect eh_frame_ptr names a pointer slot, not .eh_frame, and is not
-  // followed, so it locates nothing.
   if (pointer.indirect) {
     fail(INDIRECT_FRAME_POINTER);
     return base;
@@ -1459,8 +1385,6 @@ const decodeHeader = (
     ...facts,
   });
 
-  // GNU ld writes omitted count and table encodings when it cannot build the
-  // binary-search table. That is a valid header with no table, not a failure.
   if (countEnc === DW_EH_PE_OMIT) return withPointer({ status: "present" });
   const countValue = readEncoded(pointer.next, end, countEnc, {
     datarel,
@@ -1472,8 +1396,6 @@ const decodeHeader = (
     fail(".eh_frame_hdr FDE count could not be decoded.");
     return withPointer();
   }
-  // A non-zero indirect count is the address of a slot holding the count. The
-  // slot is not followed, so the count, and with it the table, is unknown.
   if ((countEnc & 0x80) !== 0 && countValue.address !== 0n) {
     fail(INDIRECT_COUNT);
     return withPointer();
@@ -1487,19 +1409,12 @@ const decodeHeader = (
     fail(".eh_frame_hdr FDE count could not be decoded.");
     return withPointer();
   }
-  // An omitted table is a valid header without a binary-search table; libgcc
-  // then searches linearly. Test the sentinel before the indirect bit it sets.
   if (tableEnc === DW_EH_PE_OMIT)
     return withPointer({ status: "present", fde_count: count });
-  // Indirect table entries name pointer slots, not starts or FDEs. They are
-  // not followed, so the table is neither compared nor used as a scan bound.
   if ((tableEnc & 0x80) !== 0) {
     fail(INDIRECT_TABLE);
     return withPointer({ fde_count: count });
   }
-  // The declared count is target-controlled: bound rows by the caller's
-  // max_ranges budget and by how many rows the section bytes can hold before
-  // allocating any, and report a capped table as incomplete.
   const rowBytes = 2 * minimumEncodedBytes(tableEnc, limits.addressSize);
   const fitting = Math.floor(Math.max(0, end - countValue.next) / rowBytes);
   const readable = Math.min(count, limits.maxRows, fitting);
@@ -1551,7 +1466,6 @@ const decodeHeader = (
   });
 };
 
-/** Fewest bytes one DW_EH_PE value of this encoding can occupy. */
 const minimumEncodedBytes = (encoding: number, addressSize: 4 | 8): number => {
   if (encoding === 0x50) return addressSize;
   switch (encoding & 0x0f) {
@@ -1620,8 +1534,6 @@ const decodeCie = function* (args: {
     return null;
   }
   let cursor = body + 1;
-  // One bounded NUL search inside the record. Copy only the short augmentation
-  // bytes so the streaming window buffer is never retained by the CIE record.
   const terminator = findNul(cursor, recordEnd);
   const augmentation = Buffer.from(
     subarray(cursor, terminator < 0 ? recordEnd : cursor + terminator),
@@ -1738,9 +1650,6 @@ const decodeCie = function* (args: {
     } else if (letter === AUG_S) signal = true;
     else if (letter === AUG_B) bKey = true;
     else {
-      // The augmentation data length would let a z CIE skip unknown data, but
-      // the encodings of letters after an unknown one cannot be located, so
-      // FDEs are never decoded against this CIE (libgcc rejects it too).
       fail(UNKNOWN_AUGMENTATION);
       return "unknown-augmentation";
     }
@@ -1809,13 +1718,8 @@ const decodeFde = (args: {
     fail("An FDE initial location could not be decoded.");
     return null;
   }
-  // A zero initial location marks an FDE whose function the linker discarded
-  // (libgcc skips these); it does not name a function.
   if (start.address === 0n) return "discarded";
-  // An indirect initial location is the address of a pointer slot. The slot
-  // is not followed, so the function start is unknown.
   if (start.indirect) return "indirect";
-  // address_range uses only the value format. It is not PC-relative.
   const length = readEncoded(
     start.next,
     recordEnd,
@@ -1859,7 +1763,6 @@ const decodeFde = (args: {
         fail("An FDE LSDA pointer could not be decoded.");
         return null;
       }
-      // A zero LSDA pointer means the FDE has no LSDA.
       if (encoded.address !== 0n)
         lsda = {
           addressValue: encoded.address,
@@ -1888,7 +1791,6 @@ const decodeFde = (args: {
   };
 };
 
-/** The source range of a validated NUL-terminated symbol name. */
 interface SymbolName {
   readonly offset: number;
   readonly contentBytes: number;
@@ -1900,11 +1802,6 @@ interface MatchedSymbol {
   readonly ifunc: boolean;
 }
 
-/**
- * Exact-start symbol names for the FDE starts in `wanted`. Candidate records
- * are filtered on decoded symbol facts before reading names,
- * and each name retains only its location and length until page selection.
- */
 function* scanSymbols(
   directory: ElfSectionDirectory,
   wanted: ReadonlySet<bigint>,
@@ -1920,13 +1817,10 @@ function* scanSymbols(
     (section) => section.type === SHT_SYMTAB || section.type === SHT_DYNSYM,
   );
   const standard = elfSymbolSize(directory.bits);
-  const relocatable = directory.elf_type === 1;
   const isArm = directory.machine === EM_ARM;
-  // First section per index, matching a directory-order find.
   const byIndex = new Map<number, NativeSection>();
   for (const section of directory.sections)
     if (!byIndex.has(section.index)) byIndex.set(section.index, section);
-  // One budget across .symtab and .dynsym together.
   let remaining = MAX_ELF_UNWIND_SYMBOLS;
   for (const table of tables) {
     assertArtifactReadActive(signal);
@@ -1972,7 +1866,6 @@ function* scanSymbols(
     let strWinBuf: Buffer = Buffer.alloc(0);
     let strWinStart = 0;
     const symtabBonus = table.type === SHT_SYMTAB ? 1 : 0;
-    // Observation per string-table offset; null when the name is unreadable.
     const names = new Map<number, SymbolName | null>();
     let recentName: SymbolName | undefined;
     const entriesPerChunk = Math.max(
@@ -2020,14 +1913,7 @@ function* scanSymbols(
         directory.bits,
         directory.little,
       );
-      if (relocatable && sectionIndex !== SHN_ABS) {
-        const owner = byIndex.get(sectionIndex);
-        if (owner !== undefined) address += owner.address;
-      }
-      // An ARM function symbol sets bit 0 for Thumb code; the code, and so its
-      // FDE initial location, starts at the even address.
       if (isArm && symbolType !== STT_NOTYPE) address &= ~1n;
-      // Only a symbol at a decoded FDE start can name a range.
       if (!wanted.has(address)) continue;
       let name = names.get(nameOffset);
       if (name === undefined) {
@@ -2039,7 +1925,6 @@ function* scanSymbols(
             offset >= recentName.offset &&
             offset <= recentName.offset + recentName.contentBytes
           ) {
-            // A suffix through the admitted terminator has no earlier NUL.
             const contentBytes =
               recentName.offset + recentName.contentBytes - offset;
             name = { contentBytes, offset };
@@ -2081,8 +1966,6 @@ function* scanSymbols(
         continue;
       }
       if (name.contentBytes === 0) continue;
-      // A function symbol is preferred, then an IFUNC resolver, then an
-      // untyped label; .symtab breaks ties.
       const score =
         (symbolType === STT_FUNC ? 4 : symbolType === STT_GNU_IFUNC ? 2 : 0) +
         symtabBonus;
@@ -2104,10 +1987,6 @@ function* scanSymbols(
   return found;
 }
 
-/**
- * Decode returned symbol names once each, charging their text against a fixed
- * allowance before converting it.
- */
 const symbolNameDecoder = (): ((
   name: SymbolName,
 ) => Generator<ReadStep, string, Buffer>) => {
@@ -2138,12 +2017,6 @@ const symbolNameDecoder = (): ((
   };
 };
 
-/**
- * Index of the SHF_ALLOC section that owns each address: SHF_EXECINSTR first,
- * then the smallest section, then the lowest index. Non-ALLOC sections such as
- * .comment or .debug_* are not loaded, so they never contain a function.
- * Built once per image.
- */
 const containingSectionIndex = (
   sections: readonly NativeSection[],
 ): ((address: bigint) => NativeSection | undefined) =>
@@ -2175,16 +2048,12 @@ const headerAgreement = (
   sectionAddress: bigint | undefined,
   note: (text: string, code?: ElfUnwindLimitationCode) => void,
 ): "agree" | "disagree" | "unavailable" => {
-  // The only owner of the eh_frame_ptr check; it also runs for a header
-  // whose search table was not fully decoded.
   const pointerMismatch =
     sectionAddress !== undefined &&
     header.ehFramePointer !== null &&
     header.ehFramePointer !== sectionAddress;
   if (pointerMismatch) note(POINTER_MISMATCH);
   if (!header.decoded || header.status !== "present") return "unavailable";
-  // Exact row-for-FDE bijection: equal counts and every table row claims a
-  // distinct decoded FDE by offset with matching start address.
   if (pointerMismatch || header.rows.length !== ranges.length) {
     note(HEADER_MISMATCH, "eh_frame_hdr_mismatch");
     return "disagree";

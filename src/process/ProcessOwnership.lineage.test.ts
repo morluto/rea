@@ -871,8 +871,6 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
                       }
                     : nativeIdentity(row),
               ];
-            // This unrelated relation belongs to a new or unproven generation.
-            // It cannot disprove the old ancestry of the surviving descendant.
             return [
               row.pid,
               {
@@ -893,9 +891,6 @@ it.each(["replaced", "relation-unavailable-replaced", "unavailable"] as const)(
     const lineage = await observeOwnedProcessLineage(ownership, host);
     const retained = evidenceOwner.candidates;
     phase = "omitted";
-    // The original ancestor has exited, but its replacement and detached
-    // descendant stay alive. Only the descendant remains in this run's scope.
-    // Losing that descendant would falsely certify cleanup from an empty table.
     await expect(
       cleanupOwnedProcessGroup(ownership, host),
     ).resolves.toMatchObject({

@@ -482,7 +482,7 @@ describe("complete comparison projections", () => {
 
 describe("Application graph Evidence envelopes", () => {
   it.each(["runtime reconciliation", "managed application graph"] as const)(
-    "rejects %s result links outside the authenticated Evidence envelope",
+    "reports the first missing %s result link in result order",
     (sourceKind) => {
       const sourceResult =
         sourceKind === "runtime reconciliation"
@@ -504,16 +504,15 @@ describe("Application graph Evidence envelopes", () => {
             )
           : managedApplicationGraphResultSchema.parse(source.normalized_result);
       const extraLink = `ev_${"f".repeat(64)}`;
-      const malformed = createEvidence(
-        evidenceSubjectInput(source.subject),
-        source.provider,
-        {
+      const laterLink = `ev_${"0".repeat(64)}`;
+      const withResultLinks = (evidenceLinks: readonly string[]) =>
+        createEvidence(evidenceSubjectInput(source.subject), source.provider, {
           predicateType: source.predicate_type,
           operation: source.operation,
           parameters: source.parameters,
           result: {
             ...result,
-            evidence_links: [...result.evidence_links, extraLink],
+            evidence_links: [...evidenceLinks],
           },
           rawResult: source.raw_result,
           confidence: source.confidence,
@@ -522,8 +521,7 @@ describe("Application graph Evidence envelopes", () => {
           limitations: source.limitations,
           locations: source.locations,
           evidenceLinks: source.evidence_links,
-        },
-      );
+        });
       const workflowInput = {
         application: source,
         seed: { kind: "route" as const, value: "/not-present" },
@@ -531,9 +529,15 @@ describe("Application graph Evidence envelopes", () => {
       };
 
       expect(traceApplicationFeatureEvidence(workflowInput).ok).toBe(true);
+      const reordered = traceApplicationFeatureEvidence({
+        ...workflowInput,
+        application: withResultLinks(result.evidence_links.toReversed()),
+      });
+      expect(reordered.ok).toBe(true);
+
       const rejected = traceApplicationFeatureEvidence({
         ...workflowInput,
-        application: malformed,
+        application: withResultLinks([extraLink, laterLink, extraLink]),
       });
 
       expect(rejected).toMatchObject({
@@ -712,8 +716,6 @@ describe("JavaScript runtime reconciliation local paths", () => {
       const inspection = electronPageInspectionSchema.parse(
         original.normalized_result,
       );
-      // Keep target and script coordinates consistent so an unrelated target
-      // cannot activate the static layer after its script mapping was rejected.
       const runtime = createEvidence(
         evidenceSubjectInput(original.subject),
         original.provider,

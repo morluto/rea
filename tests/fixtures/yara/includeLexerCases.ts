@@ -132,3 +132,159 @@ export const YARA_INCLUDE_LEXER_CASES: readonly {
     opened: ["t12.yar"],
   },
 ];
+
+/**
+ * Rule sources with the include paths the real YARA-X 1.25.0 `yr scan`
+ * tried to open, recorded by running it in an empty directory and reading
+ * each "`PATH` not found in any of the include directories" error, and
+ * whether the source compiled (`yr` exited 0). `t*.yar` must be reported by
+ * the scanner; `n*.yar` sit inside a string, regular expression or comment.
+ */
+export const YARA_X_INCLUDE_LEXER_CASES: readonly {
+  readonly name: string;
+  readonly text: string;
+  readonly opened: readonly string[];
+  readonly compiles: boolean;
+}[] = [
+  {
+    name: "top-level",
+    text: 'include "t1.yar"\nrule A { condition: true }\n',
+    opened: ["t1.yar"],
+    compiles: false,
+  },
+  {
+    name: "no-space",
+    text: 'rule A { condition: true }\ninclude"t2.yar"\n',
+    opened: ["t2.yar"],
+    compiles: false,
+  },
+  {
+    name: "newline-before-quote",
+    text: 'rule A { condition: true }\ninclude\n"t3.yar"\n',
+    opened: ["t3.yar"],
+    compiles: false,
+  },
+  {
+    name: "crlf-before-quote",
+    text: 'rule A { condition: true }\r\ninclude\r\n"t4.yar"\r\n',
+    opened: ["t4.yar"],
+    compiles: false,
+  },
+  {
+    name: "block-comment-before-quote",
+    text: 'include /* c */ "t5.yar"\nrule A { condition: true }\n',
+    opened: ["t5.yar"],
+    compiles: false,
+  },
+  {
+    name: "line-comment-before-quote",
+    text: 'include // c\n"t6.yar"\nrule A { condition: true }\n',
+    opened: ["t6.yar"],
+    compiles: false,
+  },
+  {
+    name: "nbsp-before-quote",
+    text: 'include "t7.yar"\nrule A { condition: true }\n',
+    opened: ["t7.yar"],
+    compiles: false,
+  },
+  {
+    name: "after-rule-same-line",
+    text: 'rule A { condition: true }include"t8.yar"\n',
+    opened: ["t8.yar"],
+    compiles: false,
+  },
+  {
+    name: "after-multiline-string",
+    text: 'rule A { meta: d = """a\nb""" condition: true } include "t9.yar"\n',
+    opened: ["t9.yar"],
+    compiles: false,
+  },
+  {
+    name: "after-import",
+    text: 'import "pe" include "t10.yar"\nrule A { condition: true }\n',
+    opened: ["t10.yar"],
+    compiles: false,
+  },
+  {
+    name: "regex-two-modifiers",
+    text: 'rule A { strings: $a = /x/is condition: $a }\ninclude "t12.yar"\n',
+    opened: ["t12.yar"],
+    compiles: false,
+  },
+  {
+    name: "in-text-string",
+    text: 'rule A { strings: $a = "include \\"n1.yar\\"" condition: $a }\n',
+    opened: [],
+    compiles: true,
+  },
+  {
+    name: "in-multiline-string",
+    text: 'rule A { meta: d = """\ninclude \\"n2.yar\\"\n""" condition: true }\n',
+    opened: [],
+    compiles: true,
+  },
+  {
+    name: "in-regex",
+    text: 'rule A { strings: $a = /include "n3.yar"/ condition: $a }\n',
+    opened: [],
+    compiles: true,
+  },
+  {
+    name: "in-line-comment",
+    text: '// include "n4.yar"\nrule A { condition: true }\n',
+    opened: [],
+    compiles: true,
+  },
+  {
+    name: "in-block-comment",
+    text: '/* include "n5.yar" */\nrule A { condition: true }\n',
+    opened: [],
+    compiles: true,
+  },
+  {
+    name: "pattern-identifier",
+    text: 'rule A { strings: $include = "a" condition: $include and #include > 0 }\n',
+    opened: [],
+    compiles: true,
+  },
+  {
+    name: "longer-identifier",
+    text: "rule xinclude { condition: true }\nrule include_b { condition: true }\n",
+    opened: [],
+    compiles: true,
+  },
+];
+
+/**
+ * What the same `yr scan` opened for each of {@link YARA_INCLUDE_LEXER_CASES}.
+ * None of them compiles under YARA-X; `include` is a keyword there.
+ */
+export const YARA_X_OPENED_FOR_YARA_CASES: Readonly<
+  Record<string, readonly string[]>
+> = {
+  "top-level": ["t1.yar"],
+  "rule-body": [],
+  "after-dot": [],
+  "after-paren": [],
+  "tab-separated": ["t5.yar"],
+  "line-comment": ["s1.yar"],
+  "block-comment": ["s2.yar"],
+  "text-string": ["s3.yar"],
+  regex: ["s4.yar"],
+  "regex-escaped-slash": ["s5.yar"],
+  "hex-comment": ["s6.yar"],
+  "string-identifier": ["s7.yar"],
+  "longer-identifier": ["s8.yar"],
+  "no-space": ["n8.yar"],
+  "newline-before-quote": ["n9.yar"],
+  "after-hex-number": [],
+  "after-octal-number": [],
+  "after-size-unit": [],
+  "after-decimal": [],
+  "after-float": [],
+  "zero-x-identifier": [],
+  "regex-flag-i": [],
+  "regex-flags-is": [],
+  "regex-then-space": [],
+};

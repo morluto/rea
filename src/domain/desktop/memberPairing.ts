@@ -105,26 +105,26 @@ const candidatesOf = (
   const numbered = usable.filter(({ key, value }) =>
     isSaveNumberedId(key, value),
   );
+  const reserved = new Set([...placed, ...numbered]);
   const generated = usable.filter(
     (field) =>
-      !placed.includes(field) &&
-      !numbered.includes(field) &&
+      !reserved.has(field) &&
       ((isIdentifyingAttribute(field.key) && isGeneratedId(field.value)) ||
         isGuid(field.value)),
   );
+  const generatedFields = new Set(generated);
   const identities = usable.filter(
     (field) =>
       isIdentifyingAttribute(field.key) &&
-      !generated.includes(field) &&
-      !numbered.includes(field) &&
-      !placed.includes(field),
+      !generatedFields.has(field) &&
+      !reserved.has(field),
   );
   const named = (key: string) => key.toLowerCase() === "name";
   const ranked = [
     ...rankAttributes(
       usable.filter(
         (field) =>
-          !isIdentifyingAttribute(field.key) && !generated.includes(field),
+          !isIdentifyingAttribute(field.key) && !generatedFields.has(field),
       ),
     ),
     ...numbered.map((field) => ({ ...field, tier: 3 as const })),

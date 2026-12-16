@@ -9,7 +9,6 @@ import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
-// The constructed FILE records intentionally use the 1024-byte default.
 const MFT_DEFAULT_RECORD_BYTES = 1024;
 import { linkedMftFixture } from "../../tests/fixtures/ntfsMftExtension.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -19,7 +18,6 @@ import {
 } from "../resources/index.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 
-/** A 1 KiB FILE record whose update sequence array covers both sectors. */
 const recordBytes = (options: {
   readonly sequenceNumber?: number;
   readonly flags?: number;
@@ -83,7 +81,6 @@ it("reports a $MFT stream's record headers as the root occurrence", async () => 
   expect(limitations).toContain(
     "Nonresident list values and file contents are not recovered",
   );
-  // A record stream declares no members, so the root is its whole inventory.
   expect(inventory.occurrences.map((row) => row.logical_path)).toEqual(["."]);
   expect(inventory.occurrences[0]).toMatchObject({
     artifact_format: "ntfs-mft",
@@ -112,7 +109,6 @@ it("reports a $MFT stream's record headers as the root occurrence", async () => 
 
 it("names a failed fixup in the coverage limitations", async () => {
   const record = recordBytes({ sequenceNumber: 4 });
-  // A trailer that is not the sequence number marks the sector as not cleanly written.
   record.writeUInt16LE(0x1234, 510);
   const inventory = await scanCanonicalArtifactInventory(
     await writeMft("$MFT", record),
@@ -338,7 +334,6 @@ it("reports a $MFT stream that shrinks during decoding as a changed file, not ma
     .spyOn(ArtifactFileSource.prototype, "read")
     .mockImplementationOnce(async function (this: ArtifactFileSource, signal) {
       const admitted = await read.call(this, signal);
-      // The decoder now meets EOF before the admitted length.
       await truncate(path, MFT_DEFAULT_RECORD_BYTES);
       return admitted;
     });
@@ -355,7 +350,6 @@ it("reports a $MFT stream that shrinks during decoding as a changed file, not ma
       reason: "integrity",
       integrityCheck: "container-identity",
     });
-    // The public projection names the model's kind: a changed target.
     expect(
       projectAnalysisError(
         translateArtifactFailure(

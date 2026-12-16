@@ -28,7 +28,6 @@ import {
 import { createHash } from "node:crypto";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-/** Classify a raw firmware failure the way the firmware producers do. */
 const firmwareFailure = (
   cause: unknown,
   context: Parameters<typeof firmwareFailureDialect>[0],
@@ -123,7 +122,6 @@ it.each([
         },
       },
     });
-    // Generic doctor advice is not presented as a repair for a missing report.
     expect(projected.message).not.toContain("rea doctor");
     // Recorded arguments name a removed private workspace; recovery must not
     // present them as a replayable command.
@@ -175,7 +173,6 @@ it("orders extracted firmware paths by code point independently of host locale",
     Number.MAX_SAFE_INTEGER,
     "inspect_firmware_regions",
   );
-  // Locale collation would interleave case and place "ä" by language rules.
   expect(entries.map(({ relativePath }) => relativePath)).toEqual([
     "B.bin",
     "Lib/x.bin",
@@ -321,7 +318,6 @@ it("does not activate an abort-bound source during awaited destination setup", a
   const write = tree.write.bind(tree);
   const spy = vi.spyOn(tree, "write").mockImplementation(async (...args) => {
     controller.abort(reason);
-    // Yield a turn while the source has no consumer, reproducing the handoff.
     await new Promise<void>((resolve) => setImmediate(resolve));
     return write(...args);
   });

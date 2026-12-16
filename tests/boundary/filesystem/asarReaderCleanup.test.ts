@@ -83,7 +83,6 @@ const expectDescriptorOpen = async ({
 };
 
 const expectDescriptorClosed = ({ handle }: OpenedHandle): void => {
-  // The OS can reassign the old descriptor number after close.
   expect(handle.fd).toBe(-1);
 };
 
@@ -288,6 +287,9 @@ it("forwards cancellation of an unconsumed packed member and closes its exact de
   try {
     const entry = await packedMember(reader);
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const output = await reader.open(entry, controller.signal);
     const descriptor = latestHandle(opened);
     const failed = new Promise<Error>((resolve) =>

@@ -1,0 +1,633 @@
+import { addAbortListener } from "node:events";
+import { createHash } from "node:crypto";
+
+import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
+
+import { Budget } from "../domain/budget.js";
+import type { PrefixedByteSource } from "../domain/byteSource.js";
+import { joinCoverageStatus } from "../domain/coverage.js";
+import {
+  decodeLimit,
+  malformedInput,
+  unrecognizedInput,
+} from "../domain/parseFailure.js";
+import {
+  expandPythonWheelFilenameTags,
+  parsePythonWheelFilename,
+  PYTHON_WHEEL_FORMAT,
+  PYTHON_WHEEL_RECORD_ALGORITHMS,
+  pythonWheelEntryRole,
+  type InspectPythonWheelInput,
+  type PythonWheel,
+  type PythonWheelRecordAlgorithm,
+  type PythonWheelRecordState,
+} from "../domain/python/wheel.js";
+import {
+  parsePythonWheelEntryPoints,
+  parsePythonWheelHeaders,
+  pythonWheelRecordRows,
+  pythonWheelHeaderValue,
+  pythonWheelHeaderValues,
+  type PythonWheelRecordRow,
+} from "../domain/python/wheelMetadataText.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
+import { zipLogicalPath } from "../domain/zipLogicalPath.js";
+import { hasZipSignature } from "../domain/zipPackageFormat.js";
+import {
+  ArtifactReaderFailure,
+  assertArtifactReadActive,
+  isZipFileEntry,
+  RandomAccessZipReader,
+  readBoundedZipMember,
+  throwZipPackageFailure,
+  Zip64TailReader,
+  ZIP_READER_OPTIONS,
+  zipDirectoryRecords,
+  zipEntryNameLimitations,
+  zipEntryPath,
+  zipListingCoverage,
+  zipLocalRecord,
+  zipMemberSize,
+} from "../resources/index.js";
+
+/** Limitation wording owned by the parser; tests assert delivery through these. */
+export const WHEEL_LIMITATIONS = {
+  memberRoles:
+    "Member roles are derived from path names in the ZIP; what an installer places or an interpreter loads is not observed.",
+  recordMeaning:
+    "A verified member matches the digest this wheel's own RECORD declares; that does not establish who built the wheel or that it matches a file published by an index.",
+  notAWheelName:
+    "The selected file name is not a wheel file name ({distribution}-{version}(-{build})?-{python}-{abi}-{platform}.whl); name components were not read.",
+  noDistInfo:
+    "No .dist-info directory is present; wheel metadata was not decoded.",
+  ambiguousDistInfo: (directories: readonly string[]): string =>
+    `More than one .dist-info directory is present (${directories.map((name) => JSON.stringify(name)).join(", ")}); wheel metadata was not decoded.`,
+  missingMember: (path: string): string =>
+    `${JSON.stringify(path)} is not present.`,
+  duplicateMember: (path: string): string =>
+    `More than one ZIP member is named ${JSON.stringify(path)}; it was not decoded.`,
+  encryptedMember: (path: string): string =>
+    `${JSON.stringify(path)} is encrypted and was not extracted.`,
+  notUtf8: (path: string): string =>
+    `${JSON.stringify(path)} is not valid UTF-8 text; it was not decoded.`,
+  repeatedFields: (path: string, names: readonly string[]): string =>
+    `${JSON.stringify(path)} declares single-use field(s) ${names.join(", ")} more than once; each was left unread.`,
+  unparsedLines: (path: string, count: number): string =>
+    `${String(count)} line(s) of ${JSON.stringify(path)} are not in the expected form and were omitted.`,
+  malformedRecordRows: (count: number): string =>
+    `${String(count)} RECORD row(s) do not have a path, an empty or algorithm=digest hash, and a size; they were omitted.`,
+  duplicateRecordRows: (count: number): string =>
+    `${String(count)} RECORD row(s) repeat an earlier row's path; each member was compared with the first row for its path.`,
+  rowsWithoutMemberOmitted: (omitted: number, kept: number): string =>
+    `${String(omitted)} further RECORD row(s) name no member; rows_without_member lists the first ${String(kept)}, bounded by max_entries.`,
+  duplicatePath: (path: string): string =>
+    `More than one ZIP member has the logical path ${JSON.stringify(path)}; each was compared with the RECORD row for that path.`,
+  tagMismatch:
+    "The compatibility tags in the file name differ from the Tag fields in WHEEL.",
+  noRecord:
+    "RECORD was not decoded, so no member was compared with a recorded digest.",
+  verificationSkipped:
+    "max_verified_bytes is 0, so no member was hashed against RECORD.",
+  verificationStopped: (members: number, budget: number): string =>
+    `${String(members)} member(s) were not hashed because the ${String(budget)}-byte max_verified_bytes budget was exhausted; raise max_verified_bytes to verify them.`,
+  unsizedMembers: (members: number): string =>
+    `${String(members)} member(s) declare no usable uncompressed size and were not hashed.`,
+  encryptedMembers: (members: number): string =>
+    `${String(members)} encrypted member(s) were not extracted or hashed.`,
+  signatures: (members: readonly string[]): string =>
+    `RECORD signature member(s) ${members.map((name) => JSON.stringify(name)).join(", ")} are present and were not verified.`,
+} as const;
+
+const BASE_LIMITATIONS = [
+  "This workflow reads the wheel ZIP and its .dist-info metadata without installing, importing, or executing the package, resolving dependencies, or contacting an index.",
+  "Metadata fields, requirements and entry points are recorded as declared; they do not establish runtime behavior or package safety.",
+  WHEEL_LIMITATIONS.memberRoles,
+  WHEEL_LIMITATIONS.recordMeaning,
+  "Directory ZIP markers are omitted from contents; only file members are listed.",
+] as const;
+
+const wrapZipFailure = (cause: unknown, compressionMethod?: number): never =>
+  throwZipPackageFailure(
+    cause,
+    PYTHON_WHEEL_FORMAT,
+    "Python wheel",
+    compressionMethod,
+  );
+
+interface InventoriedMember {
+  readonly entry: FileEntry;
+  /** ZIP member name as stored; RECORD rows are matched against it first. */
+  readonly name: string;
+  readonly path: string;
+  readonly index: number;
+}
+
+/** The record_states counter each contents[].record state is counted under. */
+const RECORD_STATE_COUNTS: Readonly<
+  Record<PythonWheelRecordState, keyof PythonWheel["record_states"]>
+> = {
+  verified: "verified",
+  "hash-mismatch": "hash_mismatch",
+  "size-mismatch": "size_mismatch",
+  "no-hash": "no_hash",
+  "unsupported-algorithm": "unsupported_algorithm",
+  "not-listed": "not_listed",
+  "record-signature": "record_signature",
+  "not-verified": "not_verified",
+};
+
+const isRecordAlgorithm = (
+  algorithm: string,
+): algorithm is PythonWheelRecordAlgorithm =>
+  (PYTHON_WHEEL_RECORD_ALGORITHMS as readonly string[]).includes(algorithm);
+
+/** Hash one member's expanded bytes as a stream; nothing is retained. */
+const hashMember = async (
+  member: InventoriedMember,
+  algorithm: PythonWheelRecordAlgorithm,
+  declared: number,
+  signal: AbortSignal | undefined,
+  zipSignal: AbortSignal | undefined,
+): Promise<{ digest: string; bytes: number }> => {
+  const hash = createHash(algorithm);
+  let bytes = 0;
+  // zip.js reports a sink failure as its own stream-state error, so the
+  // refusal raised while hashing is kept and rethrown as itself.
+  let refusal: { readonly cause: unknown } | undefined;
+  const writable = new WritableStream<Uint8Array>({
+    write: (chunk) => {
+      try {
+        assertArtifactReadActive(signal);
+        bytes += chunk.length;
+        // The verification budget was charged with the declared size.
+        if (bytes > declared)
+          throw malformedInput(
+            PYTHON_WHEEL_FORMAT,
+            `ZIP member ${JSON.stringify(member.path)} expands beyond its declared ${String(declared)}-byte size.`,
+          );
+        hash.update(chunk);
+      } catch (cause: unknown) {
+        refusal ??= { cause };
+        throw cause;
+      }
+    },
+  });
+  try {
+    await member.entry.getData(writable, {
+      checkSignature: true,
+      ...(zipSignal === undefined ? {} : { signal: zipSignal }),
+    });
+  } catch (cause: unknown) {
+    if (refusal !== undefined) throw refusal.cause;
+    return wrapZipFailure(cause, member.entry.compressionMethod);
+  }
+  return { digest: hash.digest("base64url"), bytes };
+};
+
+/** Decode one bounded Python wheel without installing, importing, or network. */
+export const parsePythonWheel = async (
+  source: PrefixedByteSource,
+  artifact: { path: string; sha256: string; bytes: number },
+  input: InspectPythonWheelInput,
+  signal?: AbortSignal,
+): Promise<PythonWheel> => {
+  if (source.size !== artifact.bytes)
+    throw malformedInput(
+      PYTHON_WHEEL_FORMAT,
+      "Selected artifact length disagrees with the retained bytes.",
+    );
+  // Bytes without a ZIP signature are another format, not a damaged wheel.
+  if (!hasZipSignature(source.prefix))
+    throw unrecognizedInput(
+      PYTHON_WHEEL_FORMAT,
+      "Selected file is not a ZIP archive (Python wheel).",
+    );
+  const reader = new ZipReader(
+    new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
+    ZIP_READER_OPTIONS,
+  );
+  const limitations: string[] = [...BASE_LIMITATIONS];
+  const zipAbort = signal === undefined ? undefined : new AbortController();
+  const zipSignal = zipAbort?.signal;
+  // zip.js throws its signal's reason. Give it an owned cancellation record
+  // so an independent ZIP failure cannot be confused with the caller's reason.
+  const onAbort = () =>
+    zipAbort?.abort(
+      new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
+        cause: signal?.reason,
+      }),
+    );
+  const subscription = signal && addAbortListener(signal, onAbort);
+  try {
+    assertArtifactReadActive(signal);
+    // Count while enumerating so an oversized directory stops at the budget
+    // instead of materializing and decoding every member first.
+    const entries: Entry[] = [];
+    try {
+      for await (const { entry, declaredEntries } of zipDirectoryRecords(
+        reader,
+      )) {
+        // zip.js observes cancellation for member reads, but not for directory enumeration.
+        assertArtifactReadActive(signal);
+        if (entries.length >= input.max_entries)
+          throw decodeLimit(
+            PYTHON_WHEEL_FORMAT,
+            `Python wheel ZIP declares ${String(declaredEntries)} entries, above the ${String(input.max_entries)}-entry budget.`,
+            {
+              name: "max_entries",
+              maximum: input.max_entries,
+              required: declaredEntries,
+            },
+          );
+        entries.push(entry);
+      }
+    } catch (cause: unknown) {
+      return wrapZipFailure(cause);
+    }
+    assertArtifactReadActive(signal);
+    // The inventory comes from the central directory; local entries it omits
+    // are only visible as bytes no listed record accounts for.
+    const directoryOffset = reader.directoryOffset;
+    const listing = zipListingCoverage(
+      directoryOffset === undefined
+        ? undefined
+        : await accountZipMemberRegion(
+            entries.map(zipLocalRecord),
+            directoryOffset,
+            (at, length) => source.readRange(at, length),
+          ),
+    );
+    limitations.push(...listing.limitations);
+
+    const files: InventoriedMember[] = [];
+    const contents: PythonWheel["contents"] = [];
+    const membersByPath = new Map<string, InventoriedMember[]>();
+    // A RECORD row names a member as stored or by its logical path.
+    const recordNames = new Set<string>();
+    for (const entry of entries) {
+      if (!isZipFileEntry(entry)) continue;
+      const sourceName = zipEntryPath(entry);
+      const path = zipLogicalPath(sourceName);
+      if (path === "") continue;
+      for (const limitation of zipEntryNameLimitations(entry))
+        limitations.push(
+          `ZIP member ${JSON.stringify(sourceName)}: ${limitation}`,
+        );
+      const member = { entry, name: sourceName, path, index: contents.length };
+      files.push(member);
+      recordNames.add(sourceName).add(path);
+      const sharing = membersByPath.get(path);
+      if (sharing === undefined) membersByPath.set(path, [member]);
+      else sharing.push(member);
+      contents.push({
+        name: sourceName,
+        path,
+        uncompressed_size: zipMemberSize(entry.uncompressedSize),
+        compressed_size: zipMemberSize(entry.compressedSize),
+        role: pythonWheelEntryRole(path),
+        encrypted: entry.encrypted === true,
+        // Settled below, once RECORD has been read.
+        record: "not-verified",
+      });
+    }
+
+    const filename = parsePythonWheelFilename(artifact.path) ?? null;
+    if (filename === null) limitations.push(WHEEL_LIMITATIONS.notAWheelName);
+
+    const distInfoDirectories = [
+      ...new Set(
+        files.flatMap(({ path }) => {
+          const slash = path.indexOf("/");
+          const head = slash === -1 ? "" : path.slice(0, slash);
+          return head.endsWith(".dist-info") ? [head] : [];
+        }),
+      ),
+    ];
+    const distInfo =
+      distInfoDirectories.length === 1 ? distInfoDirectories[0]! : null;
+    if (distInfoDirectories.length === 0)
+      limitations.push(WHEEL_LIMITATIONS.noDistInfo);
+    else if (distInfo === null)
+      limitations.push(
+        WHEEL_LIMITATIONS.ambiguousDistInfo(distInfoDirectories),
+      );
+
+    let examinedMetadataBytes = 0;
+    /** Read one .dist-info text member; every reason it is absent is recorded. */
+    const readText = async (
+      name: string,
+      required: boolean,
+    ): Promise<
+      { path: string; bytes: number; text: string | undefined } | undefined
+    > => {
+      if (distInfo === null) return undefined;
+      const path = `${distInfo}/${name}`;
+      const members = membersByPath.get(path);
+      if (members === undefined) {
+        if (required) limitations.push(WHEEL_LIMITATIONS.missingMember(path));
+        return undefined;
+      }
+      const member = members.length === 1 ? members[0]! : undefined;
+      if (member === undefined) {
+        limitations.push(WHEEL_LIMITATIONS.duplicateMember(path));
+        return undefined;
+      }
+      if (member.entry.encrypted) {
+        limitations.push(WHEEL_LIMITATIONS.encryptedMember(path));
+        return undefined;
+      }
+      const maximum = input.max_metadata_bytes;
+      let bytes: Uint8Array;
+      try {
+        bytes = await readBoundedZipMember(
+          member.entry,
+          zipSignal,
+          maximum,
+          (requiredBytes) =>
+            decodeLimit(
+              PYTHON_WHEEL_FORMAT,
+              `${JSON.stringify(path)} exceeds the ${String(maximum)}-byte budget.`,
+              {
+                name: "max_metadata_bytes",
+                maximum,
+                ...(requiredBytes === undefined
+                  ? {}
+                  : { required: requiredBytes }),
+              },
+            ),
+        );
+      } catch (cause: unknown) {
+        return wrapZipFailure(cause, member.entry.compressionMethod);
+      }
+      examinedMetadataBytes += bytes.length;
+      try {
+        return {
+          path,
+          bytes: bytes.length,
+          text: decodeStrictUtf8(bytes, "strip-signature"),
+        };
+      } catch {
+        limitations.push(WHEEL_LIMITATIONS.notUtf8(path));
+        return { path, bytes: bytes.length, text: undefined };
+      }
+    };
+    const noteUnparsed = (path: string, count: number): void => {
+      if (count > 0)
+        limitations.push(WHEEL_LIMITATIONS.unparsedLines(path, count));
+    };
+    const noteRepeated = (path: string, names: readonly string[]): void => {
+      if (names.length > 0)
+        limitations.push(WHEEL_LIMITATIONS.repeatedFields(path, names));
+    };
+
+    let metadata: PythonWheel["metadata"] = null;
+    const metadataText = await readText("METADATA", true);
+    if (metadataText?.text !== undefined) {
+      const { fields, unparsedLines } = parsePythonWheelHeaders(
+        metadataText.text,
+      );
+      noteUnparsed(metadataText.path, unparsedLines);
+      const repeated: string[] = [];
+      const single = (name: string) =>
+        pythonWheelHeaderValue(fields, name, repeated);
+      metadata = {
+        source: { path: metadataText.path, bytes: metadataText.bytes },
+        metadata_version: single("metadata-version"),
+        name: single("name"),
+        version: single("version"),
+        summary: single("summary"),
+        requires_python: single("requires-python"),
+        license: single("license"),
+        license_expression: single("license-expression"),
+        requires_dist: pythonWheelHeaderValues(fields, "requires-dist"),
+        provides_extra: pythonWheelHeaderValues(fields, "provides-extra"),
+      };
+      noteRepeated(metadataText.path, repeated);
+    }
+
+    let wheel: PythonWheel["wheel"] = null;
+    const wheelText = await readText("WHEEL", true);
+    if (wheelText?.text !== undefined) {
+      const { fields, unparsedLines } = parsePythonWheelHeaders(wheelText.text);
+      noteUnparsed(wheelText.path, unparsedLines);
+      const repeated: string[] = [];
+      const single = (name: string) =>
+        pythonWheelHeaderValue(fields, name, repeated);
+      const purelib = single("root-is-purelib")?.toLowerCase();
+      wheel = {
+        source: { path: wheelText.path, bytes: wheelText.bytes },
+        wheel_version: single("wheel-version"),
+        generator: single("generator"),
+        root_is_purelib:
+          purelib === "true" ? true : purelib === "false" ? false : null,
+        build: single("build"),
+        tags: pythonWheelHeaderValues(fields, "tag"),
+      };
+      noteRepeated(wheelText.path, repeated);
+      if (filename !== null && wheel.tags.length > 0) {
+        const named = new Set(expandPythonWheelFilenameTags(filename));
+        const declared = new Set(wheel.tags);
+        if (
+          named.size !== declared.size ||
+          [...named].some((tag) => !declared.has(tag))
+        )
+          limitations.push(WHEEL_LIMITATIONS.tagMismatch);
+      }
+    }
+
+    let entryPoints: PythonWheel["entry_points"] = [];
+    const entryPointsText = await readText("entry_points.txt", false);
+    if (entryPointsText?.text !== undefined) {
+      const { entries: declared, unparsedLines } = parsePythonWheelEntryPoints(
+        entryPointsText.text,
+      );
+      noteUnparsed(entryPointsText.path, unparsedLines);
+      entryPoints = declared;
+    }
+
+    // RECORD.jws and RECORD.p7s sign RECORD and are not listed in it.
+    const signatureMembers =
+      distInfo === null
+        ? []
+        : ["RECORD.jws", "RECORD.p7s"]
+            .map((name) => `${distInfo}/${name}`)
+            .filter((path) => membersByPath.has(path));
+    if (signatureMembers.length > 0)
+      limitations.push(WHEEL_LIMITATIONS.signatures(signatureMembers));
+
+    let record: PythonWheel["record"] = null;
+    let recordRows: ReadonlyMap<string, PythonWheelRecordRow> | undefined;
+    const recordText = await readText("RECORD", true);
+    if (recordText?.text !== undefined) {
+      // Rows are read one at a time. A row is kept only when it names a
+      // member, so kept rows are bounded by the inventory; rows naming no
+      // member are kept up to max_entries and counted past it.
+      const firstRows = new Map<string, PythonWheelRecordRow>();
+      const withoutMember = new Set<string>();
+      let rows = 0;
+      let malformedRows = 0;
+      let repeatedRows = 0;
+      let withoutMemberOmitted = 0;
+      for (const row of pythonWheelRecordRows(recordText.text)) {
+        if (row === undefined) {
+          malformedRows += 1;
+          continue;
+        }
+        rows += 1;
+        if (firstRows.has(row.path)) repeatedRows += 1;
+        else if (recordNames.has(row.path)) firstRows.set(row.path, row);
+        else if (withoutMember.has(row.path)) repeatedRows += 1;
+        else if (withoutMember.size < input.max_entries)
+          withoutMember.add(row.path);
+        else withoutMemberOmitted += 1;
+      }
+      if (malformedRows > 0)
+        limitations.push(WHEEL_LIMITATIONS.malformedRecordRows(malformedRows));
+      if (repeatedRows > 0)
+        limitations.push(WHEEL_LIMITATIONS.duplicateRecordRows(repeatedRows));
+      if (withoutMemberOmitted > 0)
+        limitations.push(
+          WHEEL_LIMITATIONS.rowsWithoutMemberOmitted(
+            withoutMemberOmitted,
+            withoutMember.size,
+          ),
+        );
+      recordRows = firstRows;
+      record = {
+        source: { path: recordText.path, bytes: recordText.bytes },
+        rows,
+        rows_without_member: [...withoutMember],
+        rows_without_member_omitted: withoutMemberOmitted,
+        signature_members: signatureMembers,
+      };
+    } else limitations.push(WHEEL_LIMITATIONS.noRecord);
+
+    // Compare every member with its RECORD row. Hashing is the only step
+    // that reads member data, so it alone is charged to max_verified_bytes.
+    const budget = new Budget(input.max_verified_bytes);
+    let stoppedByBudget = 0;
+    let unsized = 0;
+    let encrypted = 0;
+    const recordState = async (
+      member: InventoriedMember,
+    ): Promise<PythonWheelRecordState> => {
+      if (recordRows === undefined) return "not-verified";
+      const row = recordRows.get(member.name) ?? recordRows.get(member.path);
+      if (row === undefined)
+        return signatureMembers.includes(member.path)
+          ? "record-signature"
+          : "not-listed";
+      if (row.algorithm === null || row.digest === null) return "no-hash";
+      if (!isRecordAlgorithm(row.algorithm)) return "unsupported-algorithm";
+      if (member.entry.encrypted) {
+        encrypted += 1;
+        return "not-verified";
+      }
+      const declared = zipMemberSize(member.entry.uncompressedSize);
+      if (declared === null) {
+        unsized += 1;
+        return "not-verified";
+      }
+      // The directory's size already disagrees; hashing cannot change that.
+      if (row.size !== null && row.size !== declared) return "size-mismatch";
+      if (input.max_verified_bytes === 0) return "not-verified";
+      if (!budget.tryCharge(declared)) {
+        stoppedByBudget += 1;
+        return "not-verified";
+      }
+      const hashed = await hashMember(
+        member,
+        row.algorithm,
+        declared,
+        signal,
+        zipSignal,
+      );
+      if (row.size !== null && row.size !== hashed.bytes)
+        return "size-mismatch";
+      return hashed.digest === row.digest ? "verified" : "hash-mismatch";
+    };
+    const recordStates: PythonWheel["record_states"] = {
+      verified: 0,
+      hash_mismatch: 0,
+      size_mismatch: 0,
+      no_hash: 0,
+      unsupported_algorithm: 0,
+      not_listed: 0,
+      record_signature: 0,
+      not_verified: 0,
+    };
+    for (const member of files) {
+      const state = await recordState(member);
+      contents[member.index]!.record = state;
+      recordStates[RECORD_STATE_COUNTS[state]] += 1;
+    }
+    for (const [path, members] of membersByPath)
+      if (
+        members.length > 1 &&
+        members.some(
+          ({ name }) => recordRows?.has(name) === true || recordRows?.has(path),
+        )
+      )
+        limitations.push(WHEEL_LIMITATIONS.duplicatePath(path));
+    const skipped = recordRows !== undefined && input.max_verified_bytes === 0;
+    if (skipped) limitations.push(WHEEL_LIMITATIONS.verificationSkipped);
+    if (stoppedByBudget > 0)
+      limitations.push(
+        WHEEL_LIMITATIONS.verificationStopped(
+          stoppedByBudget,
+          input.max_verified_bytes,
+        ),
+      );
+    if (unsized > 0)
+      limitations.push(WHEEL_LIMITATIONS.unsizedMembers(unsized));
+    if (encrypted > 0)
+      limitations.push(WHEEL_LIMITATIONS.encryptedMembers(encrypted));
+
+    const unhashed =
+      skipped || stoppedByBudget > 0 || unsized > 0 || encrypted > 0;
+
+    const topLevel = [
+      ...new Set(
+        files.flatMap(({ path }) => {
+          const slash = path.indexOf("/");
+          const head = slash === -1 ? path : path.slice(0, slash);
+          return slash !== -1 &&
+            (head.endsWith(".dist-info") || head.endsWith(".data"))
+            ? []
+            : [head];
+        }),
+      ),
+    ];
+
+    return {
+      artifact: {
+        path: artifact.path,
+        sha256: artifact.sha256,
+        bytes: artifact.bytes,
+      },
+      filename,
+      dist_info: distInfo,
+      metadata,
+      wheel,
+      entry_points: entryPoints,
+      record,
+      record_states: recordStates,
+      top_level: topLevel,
+      contents,
+      coverage: {
+        // Members listed with a digest that was not hashed are a known gap.
+        status: unhashed
+          ? joinCoverageStatus([listing.status, "partial"])
+          : listing.status,
+        entries: contents.length,
+        examined_metadata_bytes: examinedMetadataBytes,
+        verified_bytes: budget.used,
+      },
+      limitations,
+    };
+  } finally {
+    subscription?.[Symbol.dispose]();
+    await reader.close().catch(() => undefined);
+  }
+};

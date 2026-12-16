@@ -273,8 +273,6 @@ it.skipIf(process.platform === "win32")(
     for (const path of [foreign, missing, unexecutable]) await mkdir(path);
     await writeFile(join(foreign, "rea"), "different program", { mode: 0o700 });
     await symlink(join(root, "absent"), join(missing, "rea"));
-    // Same identity cannot be reached via an executable launcher when the selected
-    // file itself has no executable bit; no shell wrapper is inferred or run.
     const selected = join(root, "unexecutable.mjs");
     await writeFile(selected, "selected", { mode: 0o600 });
     await symlink(selected, join(unexecutable, "rea"));

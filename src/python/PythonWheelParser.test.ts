@@ -1,0 +1,654 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { ZipReader } from "@zip.js/zip.js";
+import { expect, it, vi } from "vitest";
+
+import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { bufferByteSource } from "../domain/byteSource.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
+import {
+  inspectPythonWheelInputSchema,
+  pythonWheelSchema,
+  type InspectPythonWheelInput,
+} from "../domain/python/wheel.js";
+import { ArtifactReaderFailure } from "../resources/index.js";
+import {
+  PYTHON_WHEEL_FIXTURE_DIST_INFO as DIST_INFO,
+  PYTHON_WHEEL_FIXTURE_NAME,
+  pythonWheelFixture,
+  pythonWheelRecordHash,
+} from "./PythonWheel.fixture.js";
+import { parsePythonWheel, WHEEL_LIMITATIONS } from "./PythonWheelParser.js";
+import { PythonWheelProvider } from "./PythonWheelProvider.js";
+
+const defaults = inspectPythonWheelInputSchema.parse({
+  path: `/artifacts/${PYTHON_WHEEL_FIXTURE_NAME}`,
+});
+
+const parse = async (
+  bytes: Uint8Array,
+  input: Partial<InspectPythonWheelInput> = {},
+  signal?: AbortSignal,
+) => {
+  const selected = { ...defaults, ...input };
+  return pythonWheelSchema.parse(
+    await parsePythonWheel(
+      bufferByteSource(bytes),
+      fixtureArtifact(selected.path, bytes),
+      selected,
+      signal,
+    ),
+  );
+};
+
+const stateOf = (
+  report: Awaited<ReturnType<typeof parse>>,
+  path: string,
+): string | undefined =>
+  report.contents.find((member) => member.path === path)?.record;
+
+const EXTENSION = "demo_pkg/_speedups.cpython-312-x86_64-linux-gnu.so";
+
+it("reads name components, metadata, tags, entry points and a fully verified RECORD", async () => {
+  const report = await parse(await pythonWheelFixture());
+  expect(report.filename).toEqual({
+    distribution: "demo_pkg",
+    version: "1.2.3",
+    build: null,
+    python_tags: ["cp312"],
+    abi_tags: ["cp312"],
+    platform_tags: ["manylinux_2_17_x86_64"],
+  });
+  expect(report.dist_info).toBe(DIST_INFO);
+  expect(report.metadata).toMatchObject({
+    source: { path: `${DIST_INFO}/METADATA` },
+    metadata_version: "2.1",
+    name: "demo-pkg",
+    version: "1.2.3",
+    summary: "A tiny fixture distribution.",
+    requires_python: ">=3.9",
+    license: null,
+    license_expression: "MIT",
+    // The Requires-Dist line in the description body is not a field.
+    requires_dist: ["requests>=2.0", 'rich; extra == "cli"'],
+    provides_extra: ["cli"],
+  });
+  expect(report.wheel).toMatchObject({
+    wheel_version: "1.0",
+    generator: "fixture (1.0)",
+    root_is_purelib: false,
+    build: null,
+    tags: ["cp312-cp312-manylinux_2_17_x86_64"],
+  });
+  expect(report.entry_points).toEqual([
+    { group: "console_scripts", name: "demo", value: "demo_pkg.cli:main" },
+    {
+      group: "demo.plugins",
+      name: "extra",
+      value: "demo_pkg.plugins:Extra [cli]",
+    },
+  ]);
+  expect(report.record).toMatchObject({
+    source: { path: `${DIST_INFO}/RECORD` },
+    rows: 7,
+    rows_without_member: [],
+    rows_without_member_omitted: 0,
+    signature_members: [],
+  });
+  expect(report.record_states).toEqual({
+    verified: 6,
+    hash_mismatch: 0,
+    size_mismatch: 0,
+    no_hash: 1,
+    unsupported_algorithm: 0,
+    not_listed: 0,
+    record_signature: 0,
+    not_verified: 0,
+  });
+  expect(stateOf(report, `${DIST_INFO}/RECORD`)).toBe("no-hash");
+  expect(report.top_level).toEqual(["demo_pkg"]);
+  expect(
+    report.contents.find((member) => member.path === EXTENSION),
+  ).toMatchObject({ role: "native-extension", record: "verified" });
+  const hashed = report.contents
+    .filter((member) => member.record === "verified")
+    .reduce((total, member) => total + (member.uncompressed_size ?? 0), 0);
+  expect(report.coverage).toMatchObject({
+    status: "complete",
+    entries: 7,
+    verified_bytes: hashed,
+  });
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+});
+
+it("verifies deflated members against RECORD with each supported algorithm", async () => {
+  const body = new TextEncoder().encode("x = 1\n".repeat(4096));
+  const report = await parse(
+    await pythonWheelFixture({
+      deflate: true,
+      members: { "demo_pkg/big.py": body, "demo_pkg/other.py": "y = 2\n" },
+      editRecord: (rows) =>
+        rows.map(([path, hash, size]) =>
+          path === "demo_pkg/big.py"
+            ? [path, pythonWheelRecordHash(body, "sha512"), size]
+            : path === "demo_pkg/other.py"
+              ? [
+                  path,
+                  pythonWheelRecordHash(
+                    new TextEncoder().encode("y = 2\n"),
+                    "sha384",
+                  ),
+                  size,
+                ]
+              : [path, hash, size],
+        ),
+    }),
+  );
+  expect(stateOf(report, "demo_pkg/big.py")).toBe("verified");
+  expect(stateOf(report, "demo_pkg/other.py")).toBe("verified");
+  expect(report.record_states.verified).toBe(8);
+});
+
+it("reports each way a member can disagree with RECORD", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      members: { "demo_pkg/unlisted.py": "pass\n" },
+      editRecord: (rows) => [
+        ...rows.flatMap((row): (readonly [string, string, string])[] => {
+          const [path, hash, size] = row;
+          if (path === "demo_pkg/__init__.py")
+            return [[path, pythonWheelRecordHash(new Uint8Array(3)), size]];
+          if (path === "demo_pkg/cli.py") return [[path, hash, "1"]];
+          if (path === EXTENSION)
+            return [[path, "md5=AAAAAAAAAAAAAAAAAAAAAA", size]];
+          if (path === `${DIST_INFO}/WHEEL`) return [[path, "", ""]];
+          if (path === "demo_pkg/unlisted.py") return [];
+          return [row];
+        }),
+        ["demo_pkg/removed.py", pythonWheelRecordHash(new Uint8Array(1)), "1"],
+      ],
+    }),
+  );
+  expect(stateOf(report, "demo_pkg/__init__.py")).toBe("hash-mismatch");
+  expect(stateOf(report, "demo_pkg/cli.py")).toBe("size-mismatch");
+  expect(stateOf(report, EXTENSION)).toBe("unsupported-algorithm");
+  expect(stateOf(report, `${DIST_INFO}/WHEEL`)).toBe("no-hash");
+  expect(stateOf(report, "demo_pkg/unlisted.py")).toBe("not-listed");
+  expect(report.record?.rows_without_member).toEqual(["demo_pkg/removed.py"]);
+  expect(report.record_states).toEqual({
+    verified: 2,
+    hash_mismatch: 1,
+    size_mismatch: 1,
+    no_hash: 2,
+    unsupported_algorithm: 1,
+    not_listed: 1,
+    record_signature: 0,
+    not_verified: 0,
+  });
+  // Every listed digest that could be checked was checked.
+  expect(report.coverage.status).toBe("complete");
+});
+
+it("checks the hashed byte count when the directory size matches RECORD's hash only", async () => {
+  // RECORD omits the size, so only the digest decides.
+  const report = await parse(
+    await pythonWheelFixture({
+      editRecord: (rows) =>
+        rows.map(([path, hash]) => [path, hash, ""] as const),
+    }),
+  );
+  expect(report.record_states.verified).toBe(6);
+});
+
+it("stops hashing at max_verified_bytes and reports the members left unverified", async () => {
+  const bytes = await pythonWheelFixture();
+  const complete = await parse(bytes);
+  const first = complete.contents[0]!;
+  const report = await parse(bytes, {
+    max_verified_bytes: first.uncompressed_size ?? 0,
+  });
+  expect(stateOf(report, first.path)).toBe("verified");
+  expect(report.record_states).toMatchObject({ verified: 1, not_verified: 5 });
+  expect(report.coverage).toMatchObject({
+    status: "partial",
+    verified_bytes: first.uncompressed_size,
+  });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.verificationStopped(5, first.uncompressed_size ?? 0),
+  );
+});
+
+it("hashes nothing when max_verified_bytes is 0 and still reports directory size mismatches", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      editRecord: (rows) =>
+        rows.map(([path, hash, size]) =>
+          path === "demo_pkg/cli.py" ? [path, hash, "1"] : [path, hash, size],
+        ),
+    }),
+    { max_verified_bytes: 0 },
+  );
+  expect(report.record_states).toMatchObject({
+    verified: 0,
+    size_mismatch: 1,
+    not_verified: 5,
+    no_hash: 1,
+  });
+  expect(report.coverage).toMatchObject({
+    status: "partial",
+    verified_bytes: 0,
+  });
+  expect(report.limitations).toContain(WHEEL_LIMITATIONS.verificationSkipped);
+});
+
+it("inventories a wheel without RECORD and verifies nothing", async () => {
+  const report = await parse(await pythonWheelFixture({ record: null }));
+  expect(report.record).toBeNull();
+  expect(report.metadata?.name).toBe("demo-pkg");
+  expect(report.record_states).toMatchObject({ verified: 0, not_verified: 6 });
+  expect(report.limitations).toEqual(
+    expect.arrayContaining([
+      WHEEL_LIMITATIONS.missingMember(`${DIST_INFO}/RECORD`),
+      WHEEL_LIMITATIONS.noRecord,
+    ]),
+  );
+});
+
+it("inventories a ZIP with no .dist-info directory and leaves metadata unknown", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      record: null,
+      members: {
+        [`${DIST_INFO}/METADATA`]: null,
+        [`${DIST_INFO}/WHEEL`]: null,
+        [`${DIST_INFO}/entry_points.txt`]: null,
+      },
+    }),
+  );
+  expect(report).toMatchObject({
+    dist_info: null,
+    metadata: null,
+    wheel: null,
+    record: null,
+    entry_points: [],
+  });
+  expect(report.contents).toHaveLength(3);
+  expect(report.limitations).toContain(WHEEL_LIMITATIONS.noDistInfo);
+});
+
+it("decodes no metadata when more than one .dist-info directory is present", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      members: { "other-9.9.dist-info/METADATA": "Name: other\n" },
+    }),
+  );
+  expect(report).toMatchObject({
+    dist_info: null,
+    metadata: null,
+    record: null,
+  });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.ambiguousDistInfo([DIST_INFO, "other-9.9.dist-info"]),
+  );
+  // A nested vendored .dist-info is not a second metadata directory.
+  const vendored = await parse(
+    await pythonWheelFixture({
+      members: { "demo_pkg/_vendor/x-1.0.dist-info/METADATA": "Name: x\n" },
+    }),
+  );
+  expect(vendored.dist_info).toBe(DIST_INFO);
+});
+
+it("reports undecodable, repeated and unparsed metadata without guessing values", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/METADATA`]:
+          "Name: one\nName: two\nVersion: 1.2.3\nnot a field\n",
+        [`${DIST_INFO}/WHEEL`]: Uint8Array.from([0xff, 0xfe, 0x00]),
+      },
+    }),
+  );
+  expect(report.metadata).toMatchObject({ name: null, version: "1.2.3" });
+  expect(report.wheel).toBeNull();
+  expect(report.limitations).toEqual(
+    expect.arrayContaining([
+      WHEEL_LIMITATIONS.repeatedFields(`${DIST_INFO}/METADATA`, ["name"]),
+      WHEEL_LIMITATIONS.unparsedLines(`${DIST_INFO}/METADATA`, 1),
+      WHEEL_LIMITATIONS.notUtf8(`${DIST_INFO}/WHEEL`),
+    ]),
+  );
+  // The undecodable member's bytes were still read and still verify.
+  expect(stateOf(report, `${DIST_INFO}/WHEEL`)).toBe("verified");
+});
+
+it("reports file name tags that differ from WHEEL and a name that is not a wheel's", async () => {
+  const bytes = await pythonWheelFixture();
+  const mismatched = await parse(bytes, {
+    path: "/artifacts/demo_pkg-1.2.3-py3-none-any.whl",
+  });
+  expect(mismatched.limitations).toContain(WHEEL_LIMITATIONS.tagMismatch);
+  const renamed = await parse(bytes, { path: "/artifacts/download.bin" });
+  expect(renamed.filename).toBeNull();
+  expect(renamed.metadata?.name).toBe("demo-pkg");
+  expect(renamed.limitations).toContain(WHEEL_LIMITATIONS.notAWheelName);
+  expect(renamed.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+});
+
+it("gives RECORD signature members their own state, since RECORD does not list them", async () => {
+  const signatures = [`${DIST_INFO}/RECORD.jws`, `${DIST_INFO}/RECORD.p7s`];
+  const report = await parse(
+    await pythonWheelFixture({
+      members: Object.fromEntries(signatures.map((path) => [path, "{}"])),
+      // A signed wheel's RECORD has no row for its own signature files.
+      editRecord: (rows) => rows.filter(([path]) => !signatures.includes(path)),
+    }),
+  );
+  expect(report.record?.signature_members).toEqual(signatures);
+  expect(signatures.map((path) => stateOf(report, path))).toEqual([
+    "record-signature",
+    "record-signature",
+  ]);
+  expect(report.record_states).toMatchObject({
+    verified: 6,
+    not_listed: 0,
+    record_signature: 2,
+  });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.signatures(signatures),
+  );
+  // A same-named file elsewhere is an ordinary unlisted member.
+  const elsewhere = await parse(
+    await pythonWheelFixture({
+      members: { "demo_pkg/RECORD.jws": "{}" },
+      editRecord: (rows) =>
+        rows.filter(([path]) => path !== "demo_pkg/RECORD.jws"),
+    }),
+  );
+  expect(stateOf(elsewhere, "demo_pkg/RECORD.jws")).toBe("not-listed");
+  expect(elsewhere.record?.signature_members).toEqual([]);
+});
+
+it("counts malformed and repeated RECORD rows", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      editRecord: (rows) => [
+        ...rows,
+        rows[0]!,
+        ["only-two-fields", "sha256=AAAA", ""].slice(
+          0,
+          2,
+        ) as unknown as readonly [string, string, string],
+      ],
+    }),
+  );
+  expect(report.record?.rows).toBe(8);
+  expect(report.record_states.verified).toBe(6);
+  expect(report.limitations).toEqual(
+    expect.arrayContaining([
+      WHEEL_LIMITATIONS.malformedRecordRows(1),
+      WHEEL_LIMITATIONS.duplicateRecordRows(1),
+    ]),
+  );
+});
+
+it("matches a RECORD row against the stored member name or its logical path", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        // Stored and recorded with the same leading ./ spelling.
+        "./demo_pkg/dotted.py": "a = 1\n",
+        // Stored with ./ and recorded by logical path, as installers resolve it.
+        "./demo_pkg/logical.py": "b = 2\n",
+      },
+      editRecord: (rows) =>
+        rows.map((row) =>
+          row[0] === "./demo_pkg/logical.py"
+            ? (["demo_pkg/logical.py", row[1], row[2]] as const)
+            : row,
+        ),
+    }),
+  );
+  expect(
+    report.contents
+      .filter(({ path }) => /dotted|logical/u.test(path))
+      .map(({ name, path, record }) => [name, path, record]),
+  ).toEqual([
+    ["./demo_pkg/dotted.py", "demo_pkg/dotted.py", "verified"],
+    ["./demo_pkg/logical.py", "demo_pkg/logical.py", "verified"],
+  ]);
+  expect(report.record?.rows_without_member).toEqual([]);
+  expect(report.record_states.not_listed).toBe(0);
+});
+
+it("bounds the rows that name no member by max_entries and counts the rest", async () => {
+  const stale = Array.from(
+    { length: 40 },
+    (_, index) => [`gone/${String(index)}.py`, "", ""] as const,
+  );
+  const bytes = await pythonWheelFixture({
+    editRecord: (rows) => [...rows, ...stale, stale[0]!],
+  });
+  const report = await parse(bytes, { max_entries: 16 });
+  expect(report.record).toMatchObject({
+    rows: 7 + 41,
+    rows_without_member: stale.slice(0, 16).map(([path]) => path),
+    rows_without_member_omitted: 24,
+  });
+  expect(report.record_states.verified).toBe(6);
+  expect(report.limitations).toEqual(
+    expect.arrayContaining([
+      WHEEL_LIMITATIONS.rowsWithoutMemberOmitted(24, 16),
+      WHEEL_LIMITATIONS.duplicateRecordRows(1),
+    ]),
+  );
+});
+
+it("refuses a metadata member above max_metadata_bytes with its required size", async () => {
+  const bytes = await pythonWheelFixture();
+  const failure: unknown = await parse(bytes, { max_metadata_bytes: 8 }).catch(
+    (cause: unknown) => cause,
+  );
+  expect(failure).toBeInstanceOf(ParseFailureError);
+  expect(failure).toMatchObject({
+    failure: {
+      kind: "limit",
+      limit: { name: "max_metadata_bytes", maximum: 8 },
+    },
+  });
+});
+
+it("stops ZIP enumeration at the entry budget and reports the declared total", async () => {
+  const bytes = await pythonWheelFixture({
+    members: Object.fromEntries(
+      Array.from({ length: 20 }, (_, index) => [
+        `demo_pkg/m${String(index)}.py`,
+        "x",
+      ]),
+    ),
+  });
+  await expectZipEnumerationEntryLimit(bytes, (maximum) =>
+    parse(bytes, { max_entries: maximum }),
+  );
+});
+
+it("fails without partial success when a member's data does not match its checksum", async () => {
+  const bytes = Buffer.from(
+    await pythonWheelFixture({
+      members: { "demo_pkg/cli.py": "AAAAAAAAAAAAAAAA" },
+    }),
+  );
+  // Flip stored member bytes; RECORD and the directory still describe the original.
+  const at = bytes.indexOf(Buffer.from("AAAAAAAAAAAAAAAA"));
+  bytes.write("BBBBBBBBBBBBBBBB", at);
+  const failure: unknown = await parse(bytes).catch((cause: unknown) => cause);
+  expect(failure).toBeInstanceOf(ParseFailureError);
+  expect(failure).toMatchObject({ failure: { kind: "malformed" } });
+});
+
+it("refuses a member that expands beyond the size the directory declares", async () => {
+  const bytes = await pythonWheelFixture();
+  const original = ZipReader.prototype.getEntriesGenerator;
+  // zip.js refuses an archive whose records disagree about a size, so the
+  // decoder is made to deliver one byte more than the directory declares,
+  // and to fail the way zip.js does when its sink refuses a chunk.
+  const enumeration = vi
+    .spyOn(ZipReader.prototype, "getEntriesGenerator")
+    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+      for await (const entry of original.call(this, options)) {
+        if (!entry.directory && entry.filename === EXTENSION)
+          entry.getData = (async (sink: WritableStream<Uint8Array>) => {
+            const writer = sink.getWriter();
+            // zip.js does not rethrow its sink's failure: the caller sees
+            // the stream-state error of its next write instead.
+            await writer
+              .write(new Uint8Array(entry.uncompressedSize + 1))
+              .catch(() => undefined);
+            throw new TypeError("Invalid state: WritableStream is closed");
+          }) as typeof entry.getData;
+        yield entry;
+      }
+      return true;
+    });
+  try {
+    const failure: unknown = await parse(bytes).catch(
+      (cause: unknown) => cause,
+    );
+    expect(failure).toBeInstanceOf(ParseFailureError);
+    expect(failure).toMatchObject({
+      failure: {
+        kind: "malformed",
+        detail: expect.stringContaining("expands beyond its declared 4-byte"),
+      },
+    });
+  } finally {
+    enumeration.mockRestore();
+  }
+});
+
+it("refuses bytes that are not a ZIP as another format", async () => {
+  const failure: unknown = await parse(Buffer.from("not a zip archive")).catch(
+    (cause: unknown) => cause,
+  );
+  expect(failure).toMatchObject({
+    constructor: ParseFailureError,
+    failure: { kind: "unrecognized" },
+  });
+});
+
+it("reports unknown coverage when the central directory leaves bytes unaccounted", async () => {
+  const packed = Buffer.from(await pythonWheelFixture());
+  // Splice opaque bytes in front of the central directory and move the
+  // end-of-central-directory offset past them, as an omitted local entry would.
+  const eocd = packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const directory = packed.readUInt32LE(eocd + 16);
+  const hidden = Buffer.alloc(64, 0x41);
+  const bytes = Buffer.concat([
+    packed.subarray(0, directory),
+    hidden,
+    packed.subarray(directory),
+  ]);
+  bytes.writeUInt32LE(directory + hidden.length, eocd + hidden.length + 16);
+  const report = await parse(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.record_states.verified).toBe(6);
+  expect(
+    report.limitations.some((line) =>
+      line.includes("does not account for 64 byte"),
+    ),
+  ).toBe(true);
+});
+
+it("reports cancellation during member hashing with the caller's reason", async () => {
+  const bytes = await pythonWheelFixture({ deflate: true });
+  const source = bufferByteSource(bytes);
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  let zipSignal: AbortSignal | undefined;
+  let interrupted = false;
+  const reason = { source: "caller-request", operation: "cancel" };
+  const readRange = (offset: number, length: number) => {
+    const read = source.readRange(offset, length);
+    if (zipSignal !== undefined && !controller.signal.aborted) {
+      controller.abort(reason);
+      interrupted = zipSignal.aborted;
+    }
+    return read;
+  };
+  const original = ZipReader.prototype.getEntriesGenerator;
+  const enumeration = vi
+    .spyOn(ZipReader.prototype, "getEntriesGenerator")
+    .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+      for await (const entry of original.call(this, options)) {
+        if (!entry.directory && entry.filename === EXTENSION) {
+          const getData = entry.getData.bind(entry);
+          entry.getData = (writer, options) => {
+            zipSignal = options?.signal;
+            return getData(writer, options);
+          };
+        }
+        yield entry;
+      }
+      return true;
+    });
+  try {
+    const failure: unknown = await parsePythonWheel(
+      { ...source, readRange },
+      fixtureArtifact(defaults.path, bytes),
+      defaults,
+      controller.signal,
+    ).catch((cause: unknown) => cause);
+    expect(interrupted).toBe(true);
+    expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+    expect(failure).toMatchObject({ reason: "cancelled" });
+    expect((failure as ArtifactReaderFailure).cancellation?.reason).toBe(
+      reason,
+    );
+  } finally {
+    enumeration.mockRestore();
+  }
+});
+
+it("reads a wheel file through the provider and names the budget that stopped it", async () => {
+  const root = await createTestTempDirectory("rea-wheel-provider-");
+  const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
+  const bytes = await pythonWheelFixture();
+  await writeFile(path, bytes);
+  const provider = new PythonWheelProvider();
+  try {
+    const read = await provider.inspect(
+      inspectPythonWheelInputSchema.parse({ path }),
+    );
+    if (!read.ok) throw read.error;
+    expect(read.value).toMatchObject({
+      artifact: { path, bytes: bytes.length },
+      record_states: { verified: 6 },
+    });
+    const refused = await provider.inspect(
+      inspectPythonWheelInputSchema.parse({ path, max_metadata_bytes: 8 }),
+    );
+    if (refused.ok) throw new Error("expected the metadata budget refusal");
+    expect(projectAnalysisError(refused.error)).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_metadata_bytes",
+          effective_value: 8,
+          minimum: 1,
+          maximum: 16 * 1024 * 1024,
+        },
+      },
+    });
+  } finally {
+    await provider.close();
+  }
+});

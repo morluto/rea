@@ -24,16 +24,44 @@ export interface YaraOutputFailure {
   readonly reason: string;
 }
 
+/** An incremental reader of one implementation's match output. */
+export interface YaraOutputParser {
+  /** Accept one stdout chunk; a grammar failure is kept, never thrown. */
+  push(chunk: Buffer): void;
+  /** The parsed matches once stdout has ended. */
+  finish(): Result<YaraParsedMatches, YaraOutputFailure>;
+}
+
 const NEWLINE = 0x0a;
 const RULE_PREFIX =
   /^([A-Za-z_][A-Za-z0-9_]*) \[([A-Za-z0-9_,]*)\] \[(.*)\]$/su;
 const STRING_LINE = /^0x([0-9a-f]+):(\d+):(\$[A-Za-z0-9_]*): (.*)$/su;
-const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+/** A rule, tag or meta identifier. */
+export const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const DECIMAL = /^-?\d+$/u;
 
-const safeInteger = (text: string, radix: 10 | 16): number | undefined => {
+/** Non-negative digits as a number, or undefined beyond the safe range. */
+export const safeInteger = (
+  text: string,
+  radix: 10 | 16,
+): number | undefined => {
   const value = BigInt(radix === 16 ? `0x${text}` : text);
   return value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : undefined;
+};
+
+/** An integer meta value from its decimal text; beyond the safe range, the text. */
+export const integerMeta = (identifier: string, token: string): YaraMeta => {
+  const magnitude = safeInteger(token.replace(/^-/u, ""), 10);
+  return {
+    identifier,
+    type: "integer",
+    value:
+      magnitude === undefined
+        ? token
+        : token.startsWith("-")
+          ? -magnitude
+          : magnitude,
+  };
 };
 
 /**
@@ -88,7 +116,8 @@ const decodeMetaString = (
   return "unterminated meta string";
 };
 
-const metaValue = (identifier: string, bytes: Buffer): YaraMeta =>
+/** A meta string as bytes: text when it is valid UTF-8, otherwise hex. */
+export const metaValue = (identifier: string, bytes: Buffer): YaraMeta =>
   isStrictUtf8(bytes)
     ? {
         identifier,
@@ -119,19 +148,8 @@ export const parseYaraMeta = (text: string): YaraMeta[] | string => {
       const token = text.slice(cursor, comma === -1 ? text.length : comma);
       if (token === "true" || token === "false")
         meta.push({ identifier, type: "boolean", value: token === "true" });
-      else if (DECIMAL.test(token)) {
-        const magnitude = safeInteger(token.replace(/^-/u, ""), 10);
-        meta.push({
-          identifier,
-          type: "integer",
-          value:
-            magnitude === undefined
-              ? token
-              : token.startsWith("-")
-                ? -magnitude
-                : magnitude,
-        });
-      } else return `invalid meta value ${JSON.stringify(token)}`;
+      else if (DECIMAL.test(token)) meta.push(integerMeta(identifier, token));
+      else return `invalid meta value ${JSON.stringify(token)}`;
       cursor += token.length;
     }
     if (cursor === text.length) break;
@@ -155,7 +173,7 @@ interface OpenRule {
  * or brackets unambiguous. String matches beyond `maxListed` are counted but
  * not retained.
  */
-export class YaraMatchOutputParser {
+export class YaraMatchOutputParser implements YaraOutputParser {
   readonly #suffix: Buffer;
   readonly #listing: Budget;
   readonly #pending: Buffer[] = [];
@@ -270,7 +288,7 @@ export class YaraMatchOutputParser {
 }
 
 /** A stdout sink that feeds one parser and never rejects a write. */
-export const yaraMatchOutputSink = (parser: YaraMatchOutputParser): Writable =>
+export const yaraMatchOutputSink = (parser: YaraOutputParser): Writable =>
   new Writable({
     write(chunk: Buffer, _encoding, callback) {
       parser.push(chunk);

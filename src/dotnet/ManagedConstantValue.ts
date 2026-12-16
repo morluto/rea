@@ -37,12 +37,10 @@ const jsonFloat = (value: number): number | string =>
 
 interface ConstantEncoding {
   readonly name: NonNullable<ManagedFieldConstant["element_type"]>;
-  /** Null is a sequence of UTF-16 code units rather than a fixed-width scalar. */
   readonly bytes: number | null;
   readonly read: ScalarReader;
 }
 
-/** Each type owns its name, admitted width and decoder in one place. */
 const CONSTANT_TYPES: Readonly<Record<number, ConstantEncoding>> = {
   0x02: { name: "boolean", bytes: 1, read: booleanValue },
   0x03: {

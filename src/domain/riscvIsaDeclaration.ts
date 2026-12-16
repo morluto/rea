@@ -10,17 +10,14 @@ import { elfSectionOverlapCollector } from "./elfSectionOverlap.js";
 import { visitElfSectionHeaders } from "./elfSectionTable.js";
 import { err, ok, type Result } from "./result.js";
 
-/** `EF_RISCV_FLOAT_ABI` declarations in `e_flags`, named as the psABI names them. */
 export const RISCV_FLOAT_ABIS = ["soft", "single", "double", "quad"] as const;
 export type RiscvFloatAbi = (typeof RISCV_FLOAT_ABIS)[number];
 
 const EF_RISCV_FLOAT_ABI = 0x0006;
 
-/** The float ABI that bits 1–2 of an ELF `e_flags` word declare. */
 export const riscvFloatAbi = (flags: number): RiscvFloatAbi =>
   RISCV_FLOAT_ABIS[(flags & EF_RISCV_FLOAT_ABI) >>> 1]!;
 
-/** The psABI name of a class and float ABI; RV32 has no named quad-float ABI. */
 export const riscvAbiName = (
   elfClass: 32 | 64,
   floatAbi: RiscvFloatAbi,
@@ -31,9 +28,7 @@ export const riscvAbiName = (
         { soft: "", single: "f", double: "d", quad: "q" }[floatAbi]
       }`;
 
-/** `SHT_RISCV_ATTRIBUTES`, the psABI's build-attributes section type. */
 export const SHT_RISCV_ATTRIBUTES = 0x70000003;
-/** Bound the section read before its declared size can drive allocation. */
 export const RISCV_ATTRIBUTES_MAX_BYTES = 4096;
 
 const FORMAT_VERSION = 0x41;
@@ -41,7 +36,6 @@ const TAG_FILE = 1;
 const TAG_SECTION = 2;
 const TAG_SYMBOL = 3;
 const TAG_RISCV_ARCH = 5;
-// RISC-V psABI attributes include the three deprecated privilege-version tags.
 const KNOWN_RISCV_ATTRIBUTE_TAGS = new Set([
   4,
   TAG_RISCV_ARCH,
@@ -53,14 +47,6 @@ const KNOWN_RISCV_ATTRIBUTE_TAGS = new Set([
   16,
 ]);
 
-/**
- * Read `Tag_RISCV_arch` from a `.riscv.attributes` section; null means the
- * section declares no ISA string. Decode known unused tags and optional tags
- * by the psABI's odd-string, even-integer rule. Unknown mandatory tags leave
- * the file-level declaration unavailable.
- * Other vendors and section or symbol scopes fail closed: their declarations
- * are not skipped.
- */
 export const parseRiscvAttributes = (
   bytes: Uint8Array,
   littleEndian: boolean,
@@ -145,7 +131,6 @@ export const parseRiscvAttributes = (
             );
           cursor = value.next;
         }
-        // An uninterpreted value must fit the scope before applicability is checked.
         if (tag.value % 128 < 64 && !KNOWN_RISCV_ATTRIBUTE_TAGS.has(tag.value))
           return err(`unknown mandatory RISC-V attribute tag ${tag.value}`);
       }
@@ -158,12 +143,6 @@ export const parseRiscvAttributes = (
 const ISA_BASE = /^rv(32|64)([ie])(?:\d+p\d+)?$/u;
 const ISA_EXTENSION = /^([a-z][a-z0-9]*?)(?:\d+p\d+)?$/u;
 
-/**
- * Interpret a `Tag_RISCV_arch` string in the psABI's canonical form, such as
- * `rv32i2p1_m2p0_c2p0_zicsr2p0`: a base, then one underscore before each
- * extension, each with an optional `<major>p<minor>` version. A string in
- * another form keeps its raw value and stays unavailable.
- */
 export const riscvIsaDeclaration = (arch: string): RiscvIsaDeclaration => {
   const unavailable = (reason: string): RiscvIsaDeclaration => ({
     status: "unavailable",
@@ -176,31 +155,26 @@ export const riscvIsaDeclaration = (arch: string): RiscvIsaDeclaration => {
     return unavailable(
       "Tag_RISCV_arch does not begin with a canonical rv32/rv64 I or E base",
     );
-  const extensions: string[] = [];
+  const extensions = new Set<string>();
   for (const token of rest) {
     const name = ISA_EXTENSION.exec(token)?.[1];
     if (name === undefined)
       return unavailable(
         `Tag_RISCV_arch contains a non-canonical extension token "${token}"`,
       );
-    if (extensions.includes(name))
+    if (extensions.has(name))
       return unavailable(`Tag_RISCV_arch declares extension ${name} twice`);
-    extensions.push(name);
+    extensions.add(name);
   }
   return {
     status: "declared",
     arch,
     xlen: base[1] === "32" ? 32 : 64,
     base: base[2] === "e" ? "e" : "i",
-    extensions,
+    extensions: [...extensions],
   };
 };
 
-/**
- * Find the image's `SHT_RISCV_ATTRIBUTES` section during a section-table pass,
- * then interpret it. Every section header is examined, so an absent declaration
- * is observed, not assumed; two attribute sections leave it unavailable.
- */
 const riscvIsaCollector = () => {
   let attributes:
     | { readonly offset: bigint; readonly size: bigint }
@@ -248,11 +222,6 @@ const unavailable = (reason: string): RiscvIsaDeclaration => ({
   reason,
 });
 
-/**
- * The RISC-V declarations the section table makes, from one pass over it: the
- * ISA, and when requested (`ET_EXEC` and `ET_DYN`) the section overlap. The
- * caller satisfies each read from its own descriptor.
- */
 export function* readRiscvElfDeclarations(
   prefix: Buffer,
   fileSize: number,

@@ -1,7 +1,6 @@
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import type { ProcessCapture } from "../../../src/domain/process/processCaptureParsing.js";
 
-/** Parse the tool's capture Evidence and require a completed result. */
 export const processCaptureResult = (value: unknown): ProcessCapture => {
   const normalized = toolContract(
     "capture_process_scenario",

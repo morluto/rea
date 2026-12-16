@@ -81,7 +81,6 @@ cliTest(
       cliCommandFor("compare_wasm_interfaces"),
       cliCommandFor("compare_static_and_observed_endpoints"),
     ]) {
-      // The bundle does not exist, so reading it first would fail on it.
       const refused = await cli.run({
         arguments: [
           command,
