@@ -8,7 +8,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { DarwinProcessOwnershipInspectionError } from "../process/DarwinProcessRunTokenReader.js";
 import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
 import type { GhidraDiagnosticsScope } from "./GhidraDiagnostics.js";
-import { isGhidraByteSearchCursorMismatch } from "./GhidraByteSearchCursorFailure.js";
+import { isGhidraSearchCursorMismatch } from "./GhidraSearchCursorFailure.js";
 import { ghidraFileOffsetOutcome } from "./GhidraFileOffsetFailure.js";
 import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
 import {
@@ -331,7 +331,7 @@ export const bindGhidraSessionFailure =
               isGhidraTypeEditRefusalCode(options.remoteCode) ||
               isGhidraCParserLimitCode(options.remoteCode) ||
               ghidraFileOffsetOutcome(options.remoteCode) !== undefined ||
-              isGhidraByteSearchCursorMismatch(options.remoteCode))
+              isGhidraSearchCursorMismatch(options.remoteCode))
             ? "request"
             : "session",
         ),

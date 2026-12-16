@@ -41,6 +41,8 @@ export const browserDeadlineIncrease = (
 export interface BrowserDeadlineRecovery {
   readonly userMessage: string;
   readonly remediationAction: string;
+  /** Deadline-specific guidance to render after recovery from the typed control. */
+  readonly deadlineRecoveryContext?: string;
   /** Present when the caller can select the deadline on the next call. */
   readonly limit?: AnalysisControlLimit;
 }
@@ -144,14 +146,16 @@ export const cdpCommandDeadlineRecovery = (
     );
     return { userMessage: fixed, remediationAction: fixed };
   }
+  const deadlineRecoveryContext = `${browserDeadlineRetry} command_timeout_ms does not raise the CDP discovery deadline (default ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ms, or discovery_timeout_ms where supported), nor the fixed protocol, retained-event, or source byte budgets or the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace, which have no runtime override.`;
   return {
     userMessage: `${subject} This is not the caller observation window, not the ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ms CDP discovery deadline, and not the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace.`,
+    deadlineRecoveryContext,
     limit: deadlineParameterLimit(
       "command_timeout_ms",
       timeoutMs,
       DEFAULT_CDP_COMMAND_TIMEOUT_MS,
     ),
-    remediationAction: `${browserDeadlineIncrease("command_timeout_ms", timeoutMs, DEFAULT_CDP_COMMAND_TIMEOUT_MS)} ${browserDeadlineRetry} command_timeout_ms does not raise the CDP discovery deadline (default ${String(CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ms, or discovery_timeout_ms where supported), nor the fixed protocol, retained-event, or source byte budgets or the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace, which have no runtime override.`,
+    remediationAction: `${browserDeadlineIncrease("command_timeout_ms", timeoutMs, DEFAULT_CDP_COMMAND_TIMEOUT_MS)} ${deadlineRecoveryContext}`,
   };
 };
 
@@ -187,6 +191,7 @@ export const cdpDiscoveryTimeoutRecovery = (
   );
   return {
     userMessage: `${subject} This is not the caller observation window and not the ${String(CDP_CLEANUP_GRACE_MS)} ms cleanup grace. ${fixedBudget}`,
+    deadlineRecoveryContext: `${browserDeadlineRetry} ${fixedBudget}`,
     remediationAction: `${browserDeadlineIncrease("discovery_timeout_ms", timeoutMs, CDP_DISCOVERY_RESPONSE_TIMEOUT_MS)} ${browserDeadlineRetry} ${fixedBudget}`,
     limit: deadlineParameterLimit(
       "discovery_timeout_ms",

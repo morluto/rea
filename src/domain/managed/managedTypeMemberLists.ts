@@ -14,14 +14,8 @@ import {
 
 export type MemberDefinitionTable = 4 | 6;
 
-export interface TypeMemberListStart {
-  readonly raw: number;
-  readonly value: number | null;
-  readonly offset: number;
-}
-
 export interface TypeMemberListRange {
-  readonly start: TypeMemberListStart;
+  readonly start: number | null;
   /** Next TypeDef's validated start, or the one-past-end sentinel. */
   readonly end: number | null;
 }
@@ -38,16 +32,23 @@ export interface TypeMemberListFacts {
   readonly issues: readonly ManagedParseIssue[];
 }
 
+const memberListCoordinates = [
+  ["field", "FieldList", "fieldListRaw", "fieldListOffset"],
+  ["method", "MethodList", "methodListRaw", "methodListOffset"],
+] as const;
+
 export const readTypeMemberListFacts = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
 ): TypeMemberListFacts => {
-  const fields = memberListTable(layout, 4);
-  const methods = memberListTable(layout, 6);
+  const tables = {
+    field: memberListTable(layout, 4),
+    method: memberListTable(layout, 6),
+  };
   const rows: {
     source: TypeDefinitionRowFacts;
-    field: TypeMemberListStart;
-    method: TypeMemberListStart;
+    field: number | null;
+    method: number | null;
   }[] = [];
   const issues: ManagedParseIssue[] = [];
   const types = layout.table(2);
@@ -61,99 +62,70 @@ export const readTypeMemberListFacts = (
   );
   for (let row = 1; row <= typeCount; row += 1) {
     const source = readTypeDefinitionRowFacts(bytes, layout, row);
-    const field = {
-      offset: source.fieldListOffset,
-      raw: source.fieldListRaw,
-    };
-    const method = {
-      offset: source.methodListOffset,
-      raw: source.methodListRaw,
-    };
     const entry = {
       source,
-      field: { ...field, value: validatedMemberListStart(field.raw, fields) },
-      method: {
-        ...method,
-        value: validatedMemberListStart(method.raw, methods),
-      },
+      field: validatedMemberListStart(source.fieldListRaw, tables.field),
+      method: validatedMemberListStart(source.methodListRaw, tables.method),
     };
     rows.push(entry);
-    for (const [name, start, table] of [
-      ["FieldList", entry.field, fields],
-      ["MethodList", entry.method, methods],
-    ] as const)
-      if (start.value === null) {
-        managedDecodeBudget(layout).reserve(512, start.offset);
-        issues.push({
-          code: "invalid-row",
-          scope: `metadata.TypeDef:${metadataToken(2, row)}`,
-          offset: start.offset,
-          detail: `TypeDef ${name} start ${String(start.raw)} is outside the one-based list range 1..${String((table?.rowCount ?? 0) + 1)}`,
-        });
-      }
+    for (const [member, name, rawKey, offsetKey] of memberListCoordinates) {
+      if (entry[member] !== null) continue;
+      const offset = source[offsetKey];
+      managedDecodeBudget(layout).reserve(512, offset);
+      issues.push({
+        code: "invalid-row",
+        scope: `metadata.TypeDef:${metadataToken(2, row)}`,
+        offset,
+        detail: `TypeDef ${name} start ${String(source[rawKey])} is outside the one-based list range 1..${String((tables[member]?.rowCount ?? 0) + 1)}`,
+      });
+    }
   }
-  const nonmonotonicFields = new Set<number>();
-  const nonmonotonicMethods = new Set<number>();
+  const nonmonotonic = { field: new Set<number>(), method: new Set<number>() };
   const previousKnown = { field: -1, method: -1 };
   for (const [index, entry] of rows.entries()) {
-    for (const [name, member, affected] of [
-      ["FieldList", "field", nonmonotonicFields],
-      ["MethodList", "method", nonmonotonicMethods],
-    ] as const) {
+    for (const [member, name, , offsetKey] of memberListCoordinates) {
       const after = entry[member];
       // An invalid coordinate cannot establish a range endpoint, but it
       // cannot hide a decrease between the surrounding valid coordinates.
-      if (after.value === null) continue;
+      if (after === null) continue;
       const preceding = previousKnown[member];
-      const before = rows[preceding]?.[member];
+      const before = rows[preceding]?.[member] ?? null;
       previousKnown[member] = index;
-      if (
-        before !== undefined &&
-        before.value !== null &&
-        after.value < before.value
-      ) {
-        managedDecodeBudget(layout).reserve(512, after.offset);
-        affected.add(preceding);
-        affected.add(index);
-        issues.push({
-          code: "invalid-row",
-          scope: `metadata.TypeDef:${metadataToken(2, index + 1)}`,
-          offset: after.offset,
-          detail: `TypeDef ${name} start ${String(after.raw)} decreases from preceding start ${String(before.raw)}; affected member ranges are unknown`,
-        });
-      }
+      if (before === null || after >= before) continue;
+      const offset = entry.source[offsetKey];
+      managedDecodeBudget(layout).reserve(512, offset);
+      const affected = nonmonotonic[member];
+      affected.add(preceding);
+      affected.add(index);
+      issues.push({
+        code: "invalid-row",
+        scope: `metadata.TypeDef:${metadataToken(2, index + 1)}`,
+        offset,
+        detail: `TypeDef ${name} start ${String(after)} decreases from preceding start ${String(before)}; affected member ranges are unknown`,
+      });
     }
   }
-  const entries: TypeMemberListEntry[] = rows.map((entry, index) => {
+  const range = (
+    member: keyof typeof tables,
+    index: number,
+  ): TypeMemberListRange => {
     const next = rows[index + 1];
+    const affected = nonmonotonic[member];
+    const invalidated = affected.has(index);
     return {
-      source: entry.source,
-      field: {
-        start: {
-          ...entry.field,
-          value: nonmonotonicFields.has(index) ? null : entry.field.value,
-        },
-        end:
-          next === undefined
-            ? (fields?.rowCount ?? 0) + 1
-            : nonmonotonicFields.has(index) || nonmonotonicFields.has(index + 1)
-              ? null
-              : next.field.value,
-      },
-      method: {
-        start: {
-          ...entry.method,
-          value: nonmonotonicMethods.has(index) ? null : entry.method.value,
-        },
-        end:
-          next === undefined
-            ? (methods?.rowCount ?? 0) + 1
-            : nonmonotonicMethods.has(index) ||
-                nonmonotonicMethods.has(index + 1)
-              ? null
-              : next.method.value,
-      },
+      start: invalidated ? null : rows[index]![member],
+      end:
+        next === undefined
+          ? (tables[member]?.rowCount ?? 0) + 1
+          : invalidated || affected.has(index + 1)
+            ? null
+            : next[member],
     };
-  });
+  };
+  const entries = rows.map(({ source }, index) => ({
+    source,
+    field: range("field", index),
+    method: range("method", index),
+  }));
   return { entries, issues };
 };

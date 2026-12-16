@@ -1,3 +1,4 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { isUtf8 } from "node:buffer";
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -7,6 +8,7 @@ import {
   spawn,
   type ExecFileOptionsWithBufferEncoding,
 } from "node:child_process";
+import { addAbortListener } from "node:events";
 import { isAbortOf } from "./SignalAbort.js";
 
 type ExecFileOutputOptions = Omit<
@@ -71,16 +73,16 @@ const timeoutError = (
   return error;
 };
 
-/**
- * The `timeout` contract for both modes, checked before spawning. A stoppable
- * command keeps its own deadline, so execFile never validates it. Node 26's
- * execFile also caps it at Number.MAX_SAFE_INTEGER; Node 22 and 24 accept
- * larger integers, which their timers then clamp to 1 ms.
- */
+/** Both launch modes use Node timers, which shorten overflowing delays to 1 ms. */
 const invalidTimeout = (timeout: number): RangeError | undefined => {
-  if (Number.isSafeInteger(timeout) && timeout >= 0) return undefined;
+  if (
+    Number.isInteger(timeout) &&
+    timeout >= 0 &&
+    timeout <= MAX_NODE_TIMER_DELAY_MS
+  )
+    return undefined;
   const error = new RangeError(
-    `The value of "timeout" is out of range. It must be an unsigned integer. Received ${String(timeout)}`,
+    `The value of "timeout" is out of range. It must be an integer between 0 and ${String(MAX_NODE_TIMER_DELAY_MS)} ms. Received ${String(timeout)}`,
   );
   Reflect.set(error, "code", "ERR_OUT_OF_RANGE");
   return error;
@@ -414,8 +416,10 @@ const startStoppableCommand = (
     // its pipes. Finalization cancellation cannot replace that failure.
     rootFailed = code !== 0 || exitSignal !== null;
   });
+  const abortListener =
+    signal === undefined ? undefined : addAbortListener(signal, onAbort);
   child.on("close", (code, exitSignal) => {
-    signal?.removeEventListener("abort", onAbort);
+    abortListener?.[Symbol.dispose]();
     clearTimeout(deadline);
     clearTimeout(grace);
     const out = stdout();
@@ -443,7 +447,6 @@ const startStoppableCommand = (
       Reflect.set(failure, "outputTruncated", true);
     complete(failure, out, diagnostic);
   });
-  signal?.addEventListener("abort", onAbort, { once: true });
   if (timeout !== undefined && timeout > 0)
     deadline = setTimeout(() => {
       stop("timeout");

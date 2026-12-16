@@ -3,10 +3,8 @@ import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js"
 import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
@@ -15,8 +13,7 @@ import type { NativeExportsPort } from "../../ports/binaryDiagnostics/NativeExpo
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   DEFAULT_NATIVE_EXPORTS_READ_BYTES,
   MAX_INSPECT_NATIVE_EXPORTS_FILE_BYTES,
@@ -29,7 +26,6 @@ import {
   BinaryResourceFailure,
   binaryResourceAllowance,
   DEFAULT_NATIVE_STRUCTURE_BYTES,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
@@ -47,8 +43,8 @@ export class NativeExportsProvider implements NativeExportsPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NATIVE_EXPORTS_PROVIDER,
       OPERATION,
     );
@@ -133,10 +129,9 @@ const nativeExportsFailure = (
   input: InspectNativeExportsInput,
   snapshot?: { readonly sha256: string; readonly bytes: number },
 ): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: NATIVE_EXPORTS_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -145,11 +140,10 @@ const nativeExportsFailure = (
         artifactReadBudgetConstraint(OPERATION, failure, {
           max_file_bytes: input.max_file_bytes,
         }) ??
-        (isNativeStructureFailure(failure)
-          ? nativeStructureConstraint(OPERATION, failure, input.path)
-          : failure instanceof BinaryResourceFailure
-            ? exportInventoryConstraint(failure, input.path)
-            : undefined),
+        nativeStructureConstraint(OPERATION, failure, input.path) ??
+        (failure instanceof BinaryResourceFailure
+          ? exportInventoryConstraint(failure, input.path)
+          : undefined),
       fileSize: (failure) =>
         artifactFileCeilingConstraint(
           OPERATION,
@@ -162,14 +156,7 @@ const nativeExportsFailure = (
             max_file_bytes: input.max_file_bytes,
           },
         ),
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    NATIVE_EXPORTS_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
   );
 };

@@ -1,3 +1,4 @@
+import type { JavaScriptSourceProjectionLimits } from "../../domain/javascript/javascriptSourceAnalysis.js";
 import { writeWorkerControlFrame } from "../../process/writeWorkerControlFrame.js";
 import {
   javaScriptMemberMutationAllowanceFromField,
@@ -32,7 +33,7 @@ import {
 import { javaScriptWorkerStaticAnalysisSchema } from "./JavaScriptAnalysisWorkerSchemas.js";
 import {
   JAVASCRIPT_ANALYSIS_WORKER_DEFAULTS as DEFAULTS,
-  javaScriptCheckpointCeilingRemediation,
+  javaScriptCheckpointFixedAllowanceOptions,
   javaScriptWorkerRequestSchema,
   javaScriptWorkerAdmissionSchema,
   javaScriptWorkerMessageSchema,
@@ -51,6 +52,12 @@ export interface JavaScriptSourceWorkerAnalyzer {
         phase: "parse" | "static" | "semantic" | "projection",
       ) => Promise<void>;
       readonly checkpoint: (facts: JavaScriptStaticAnalysis) => Promise<number>;
+      readonly projectionFit?: () =>
+        | {
+            readonly capacity: JavaScriptSemanticProjectionCapacity;
+            readonly maximumTransferBytes: number;
+          }
+        | undefined;
       /**
        * Preload discovery computed these complete facts; keep their checkpoint
        * so the normal pass of the same source can skip static analysis.
@@ -70,6 +77,7 @@ export interface JavaScriptSourceWorkerAnalyzer {
   ): Promise<{
     readonly module: JavaScriptModuleSemanticIr;
     readonly projection: JavaScriptSemanticFileProjection;
+    readonly sourceProjectionLimits?: JavaScriptSourceProjectionLimits;
   } | null>;
 }
 
@@ -209,11 +217,7 @@ export const encodeJavaScriptStaticCheckpoint = (
         checkpoint_bytes: bytes,
         checkpoint_limit_bytes: DEFAULTS.checkpointBytes,
       },
-      {
-        remediationAction: javaScriptCheckpointCeilingRemediation(
-          DEFAULTS.checkpointBytes,
-        ),
-      },
+      javaScriptCheckpointFixedAllowanceOptions(DEFAULTS.checkpointBytes),
     );
   return text;
 };
@@ -276,6 +280,12 @@ const analyzeJob = async (
 ): Promise<void> => {
   try {
     let resultBudgetBytes = 0;
+    let projectionFit:
+      | {
+          readonly capacity: JavaScriptSemanticProjectionCapacity;
+          readonly maximumTransferBytes: number;
+        }
+      | undefined;
     const source = await readFile(join(root, `${request.id}.source`), "utf8");
     if (sha256Hex(source) !== request.text_sha256)
       throw new TypeError(
@@ -314,6 +324,23 @@ const analyzeJob = async (
         throw new TypeError(
           "JavaScript worker admission names a different source job",
         );
+      projectionFit =
+        admission.projection_fit === undefined
+          ? undefined
+          : {
+              capacity: {
+                nodes: Math.min(
+                  request.node_budget,
+                  admission.projection_fit.capacity.nodes,
+                ),
+                unknowns: Math.min(
+                  request.unknown_budget,
+                  admission.projection_fit.capacity.unknowns,
+                ),
+              },
+              maximumTransferBytes:
+                admission.projection_fit.maximum_transfer_bytes,
+            };
       return admission.semantic_result_budget_bytes;
     };
     const result = await analyze(
@@ -324,6 +351,7 @@ const analyzeJob = async (
       { nodes: request.node_budget, unknowns: request.unknown_budget },
       {
         phase: async (phase) => send({ kind: "phase", id: request.id, phase }),
+        projectionFit: () => projectionFit,
         checkpoint: async (facts) =>
           (resultBudgetBytes = await writeStaticCheckpoint(
             encodeJavaScriptStaticCheckpoint(facts),
@@ -354,7 +382,16 @@ const analyzeJob = async (
             result.projection,
             javaScriptTransferByteBudget(resultBudgetBytes),
           );
-    await send({ kind: "complete", id: request.id, descriptor });
+    await send({
+      kind: "complete",
+      id: request.id,
+      descriptor,
+      ...(result?.sourceProjectionLimits === undefined
+        ? {}
+        : {
+            source_projection_limits: result.sourceProjectionLimits,
+          }),
+    });
   } catch (cause: unknown) {
     const hostLimit = isHostLimitFailure(cause);
     await send({

@@ -50,14 +50,22 @@ import {
   type CheckTree,
 } from "./appTaskDraftTree.js";
 import { isRecord } from "../../kernel/isRecord.js";
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
 /** Pointers without a listed descendant: a container listed with its members is suggested through them. */
-export const innermost = (pointers: readonly string[]): readonly string[] =>
-  pointers.filter(
-    (pointer) => !pointers.some((other) => other.startsWith(`${pointer}/`)),
-  );
+export const innermost = (pointers: readonly string[]): readonly string[] => {
+  if (pointers.length < 2) return pointers.slice();
+  const parents = new Set<string>();
+  const listed = new Set(pointers);
+  for (const pointer of listed) {
+    for (const prefix of slashPrefixes(pointer)) {
+      if (listed.has(prefix)) parents.add(prefix);
+    }
+  }
+  return pointers.filter((pointer) => !parents.has(pointer));
+};
 
 /** Whether a check at a pointer is decided by name: no object or array reached by position, no array searched that the view may cut. */
 const byName = (view: JsonValue | null, pointer: string, tree: CheckTree) => {
@@ -234,6 +242,14 @@ const take = (
 };
 
 /** A check that a scalar, or an empty container, holds its final value. */
+const resolveEndValue = (
+  tree: CheckTree,
+  ends: AddedContext["ends"],
+  side: "baseline" | "final",
+  pointer: string,
+) =>
+  resolvePointer(ends[side], pointer, valueFormat(tree, ends[side], pointer));
+
 const equals = (
   collected: Collected,
   pointer: string,
@@ -242,11 +258,7 @@ const equals = (
   const { file, ends, tree, texts, noise } = collected.context;
   const list =
     noise(pointer) === undefined ? collected.values : collected.noise.values;
-  const before = resolvePointer(
-    ends.baseline,
-    pointer,
-    valueFormat(tree, ends.baseline, pointer),
-  );
+  const before = resolveEndValue(tree, ends, "baseline", pointer);
   // Text whose whitespace alone changed, as a formula moved to a line of its own, holds what the seed did.
   const relaid =
     typeof value === "string" &&
@@ -394,11 +406,7 @@ const addedChecks = (
 /** A check that a value is gone, only where the entry still has a view to lack it in. */
 const removedCheck = (collected: Collected, pointer: string) => {
   const { file, ends, tree, texts } = collected.context;
-  const before = resolvePointer(
-    ends.baseline,
-    pointer,
-    valueFormat(tree, ends.baseline, pointer),
-  );
+  const before = resolveEndValue(tree, ends, "baseline", pointer);
   if (
     texts.covers(pointer) ||
     isLayoutText(tree, ends.baseline, pointer, before) ||
@@ -475,26 +483,14 @@ const collectChecks = (
   for (const pointer of change.added.filter((at) => !runs(at, ends.final))) {
     const root = tree.root(ends.final, pointer);
     if (root !== undefined)
-      addedChecks(
-        collected,
-        root,
-        resolvePointer(ends.final, root, valueFormat(tree, ends.final, root)),
-      );
+      addedChecks(collected, root, resolveEndValue(tree, ends, "final", root));
   }
   for (const pointer of innermost(change.changed))
     if (
       tree.root(ends.final, pointer) === pointer &&
       !runs(pointer, ends.final)
     ) {
-      equals(
-        collected,
-        pointer,
-        resolvePointer(
-          ends.final,
-          pointer,
-          valueFormat(tree, ends.final, pointer),
-        ),
-      );
+      equals(collected, pointer, resolveEndValue(tree, ends, "final", pointer));
       // An id the app renumbered, or other noise, renamed nothing.
       if (context.noise(pointer) === undefined) renamedFrom(collected, pointer);
     }

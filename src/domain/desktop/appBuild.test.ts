@@ -27,10 +27,10 @@ describe("build bundle renderer", () => {
       localPayload,
     );
     expect(bundle.name).toBe("mousepad");
-    expect(bundle.files.map((file) => file.path).sort()).toEqual([
+    expect(bundle.files.map((file) => file.path)).toEqual([
       "envs/mousepad/env.toml",
-      "envs/mousepad/install-rea.sh",
       "envs/mousepad/mousepad_app.py",
+      "envs/mousepad/install-rea.sh",
       "envs/mousepad/rea-payload.tar",
       "tasks/smoke.json",
     ]);

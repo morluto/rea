@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../appendToMapList.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import type { MatchingFunction } from "./functionInventory.js";
 import type { NativeMatchingCheckpoint } from "./functionByteCoverage.js";
@@ -6,29 +7,15 @@ import type {
   NativeFunctionMatching,
 } from "./functionMatching.js";
 
-type Groups = ReadonlyMap<string, MatchingFunction[]>;
+type Groups = ReadonlyMap<string, readonly MatchingFunction[]>;
 type PairingIndexes = readonly [Groups, Groups];
 interface MatchInput {
   readonly state: NativeFunctionMatch["state"];
   readonly basis: NativeFunctionMatch["basis"];
-  readonly left: MatchingFunction[];
-  readonly right: MatchingFunction[];
+  readonly left: readonly MatchingFunction[];
+  readonly right: readonly MatchingFunction[];
   readonly reason: string;
 }
-const index = (
-  items: readonly MatchingFunction[],
-  key: (item: MatchingFunction) => string | null,
-): Groups => {
-  const groups = new Map<string, MatchingFunction[]>();
-  for (const item of items) {
-    const value = key(item);
-    if (value === null) continue;
-    let group = groups.get(value);
-    if (group === undefined) groups.set(value, (group = []));
-    group.push(item);
-  }
-  return groups;
-};
 
 /** One request owns pairing state; ambiguous components never expand into pair products. */
 class InventoryMatcher {
@@ -171,20 +158,20 @@ export const matchFunctionInventories = async (
   summary: NativeFunctionMatching["summary"];
 }> => {
   const names: PairingIndexes = [
-    index(left, (x) => x.symbol),
-    index(right, (x) => x.symbol),
+    groupByNonNullKey(left, (x) => x.symbol),
+    groupByNonNullKey(right, (x) => x.symbol),
   ];
   const bytes: PairingIndexes = [
-    index(left, (x) =>
+    groupByNonNullKey(left, (x) =>
       options.identicalBytesComparable ? x.fingerprint : null,
     ),
-    index(right, (x) =>
+    groupByNonNullKey(right, (x) =>
       options.identicalBytesComparable ? x.fingerprint : null,
     ),
   ];
   const structural: PairingIndexes = [
-    index(left, (x) => x.member.structural_candidate_sha256),
-    index(right, (x) => x.member.structural_candidate_sha256),
+    groupByNonNullKey(left, (x) => x.member.structural_candidate_sha256),
+    groupByNonNullKey(right, (x) => x.member.structural_candidate_sha256),
   ];
   const matcher = new InventoryMatcher(options.checkpoint);
   await matcher.pairUnique(names, "exact-symbol");

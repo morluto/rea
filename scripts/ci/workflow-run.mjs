@@ -1,3 +1,16 @@
+import { parseGitHubTimestamp } from "./github-api.mjs";
+
+export const isGitHubId = (value) =>
+  (typeof value === "string" || typeof value === "number") &&
+  /^[1-9]\d*$/.test(String(value)) &&
+  Number.isSafeInteger(Number(value));
+
+/** Check the caller's age window against the original GitHub creation time. */
+export function isRecent(createdAt, now, maxAgeMs) {
+  const age = now - parseGitHubTimestamp(createdAt);
+  return age >= 0 && age < maxAgeMs;
+}
+
 /** Keep the API path as evidence and parse its optional ref at the boundary. */
 export function normalizeWorkflowRun(value) {
   if (typeof value !== "object" || value === null || Array.isArray(value))

@@ -54,11 +54,7 @@ const queryStatus = (
     input.totalSeeds === 0 ||
     (input.hasExpectation && input.expectedMatches === 0)
   )
-    return input.unknowns.length > 0 ||
-      input.graph.coverage.status !== "complete" ||
-      input.graph.coverage.truncated
-      ? "partial"
-      : "no-match";
+    return input.graph.coverage.status !== "complete" ? "partial" : "no-match";
   return input.totalSeeds > 1 ? "ambiguous" : "found";
 };
 

@@ -17,8 +17,8 @@ import {
 } from "../dosMz.js";
 import {
   declaredFileRange,
+  requireBinaryTableBudget,
   BinaryFormatFailure,
-  BinaryReader,
   type BinaryContainer,
   type ImageSection,
 } from "../binaryContainer.js";
@@ -44,6 +44,8 @@ const admitPeHeaderEvidence = (
   evidence: ReturnType<typeof parseMzHeaderEvidence>,
   fileSize: number,
 ): number => {
+  if (evidence.magic === "other")
+    throw new BinaryFormatFailure("unrecognized", "Missing DOS MZ signature");
   if (!evidence.declarations.ok)
     throw new BinaryFormatFailure("malformed", evidence.declarations.error);
   const { windowsHeader } = evidence;
@@ -80,12 +82,6 @@ const admitPeHeaderEvidence = (
   requireFileRange(fileSize, BigInt(pe), 24n, "PE signature and COFF header");
   return pe;
 };
-
-const peHeaderOffset = (reader: BinaryReader): number =>
-  admitPeHeaderEvidence(
-    parseMzHeaderEvidence(reader.bytes),
-    reader.bytes.length,
-  );
 
 /** Declared PE fields retained by their parsing owner for format consumers. */
 export type PeImageSection = Extract<
@@ -338,15 +334,15 @@ const sectionTableRange = (
  */
 export type PeSectionAdmission = "mapped" | "headers";
 
-/** Read PE32/PE32+ native image mappings and section facts. */
-export const readPeImage = (
-  bytes: Buffer,
-  sections: PeSectionAdmission = "mapped",
-): PeImage => {
-  const reader = new BinaryReader(bytes, true, "pe");
-  const pe = peHeaderOffset(reader);
+/** Decode each record before requesting the bytes it locates. */
+function* readPeImageRecords(
+  pe: number,
+  fileSize: number,
+  sections: PeSectionAdmission,
+  structureBytes?: number,
+): Generator<{ offset: number; size: number }, PeImage, Buffer> {
   const optional = pe + 24;
-  const coff = readPeCoffHeader(bytes.subarray(pe + 4, pe + 24));
+  const coff = readPeCoffHeader(yield { offset: pe + 4, size: 20 });
   if (!coff.ok)
     throw new BinaryFormatFailure(coff.error.kind, coff.error.message);
   const {
@@ -354,29 +350,30 @@ export const readPeImage = (
     sectionCount: count,
     optionalHeaderSize: optionalSize,
   } = coff.value;
-  const optionalRange = peOptionalHeaderRange(
-    bytes.length,
-    optional,
-    optionalSize,
+  const optionalRange = peOptionalHeaderRange(fileSize, optional, optionalSize);
+  requireBinaryTableBudget(
+    BigInt(optionalRange.size),
+    "PE optional header",
+    structureBytes,
   );
-  const facts = readPeOptionalHeader(
-    bytes.subarray(
-      optionalRange.offset,
-      optionalRange.offset + optionalRange.size,
-    ),
-    machine,
-  );
+  const optionalBytes = yield optionalRange;
+  const facts = readPeOptionalHeader(optionalBytes, machine);
   if (!facts.ok)
     throw new BinaryFormatFailure(facts.error.kind, facts.error.message);
-  const { offset: tableAt, size: tableSize } = sectionTableRange(
-    bytes.length,
+  const sectionRange = sectionTableRange(
+    fileSize,
     optional,
     optionalSize,
     count,
   );
-  const sectionTable = bytes.subarray(tableAt, tableAt + tableSize);
+  requireBinaryTableBudget(
+    BigInt(sectionRange.size),
+    "PE sections",
+    structureBytes,
+  );
+  const sectionTable = yield sectionRange;
   return buildPeImage(
-    bytes.length,
+    fileSize,
     optional,
     optionalSize,
     machine,
@@ -385,6 +382,27 @@ export const readPeImage = (
     sectionTable,
     sections,
   );
+}
+
+/** Read PE32/PE32+ native image mappings and section facts. */
+export const readPeImage = (
+  bytes: Buffer,
+  sections: PeSectionAdmission = "mapped",
+  structureBytes?: number,
+): PeImage => {
+  const pe = admitPeHeaderEvidence(parseMzHeaderEvidence(bytes), bytes.length);
+  const records = readPeImageRecords(
+    pe,
+    bytes.length,
+    sections,
+    structureBytes,
+  );
+  let next = records.next();
+  while (!next.done) {
+    const { offset, size } = next.value;
+    next = records.next(bytes.subarray(offset, offset + size));
+  }
+  return next.value;
 };
 
 interface PeImageSource {
@@ -409,6 +427,7 @@ export const peImageRangeReader =
 export const readPeImageFromReader = async (
   source: PeImageSource,
   sections: PeSectionAdmission = "mapped",
+  structureBytes?: number,
 ): Promise<PeImage> => {
   const readBytes = peImageRangeReader(source);
   let evidence = parseMzHeaderEvidence(source.prefix, source.size);
@@ -422,45 +441,13 @@ export const readPeImageFromReader = async (
     });
   }
   const pe = admitPeHeaderEvidence(evidence, source.size);
-  const optional = pe + 24;
-  const coffBytes = await readBytes(pe + 4, 20);
-  const coff = readPeCoffHeader(coffBytes);
-  if (!coff.ok)
-    throw new BinaryFormatFailure(coff.error.kind, coff.error.message);
-  const {
-    machine,
-    sectionCount: count,
-    optionalHeaderSize: optionalSize,
-  } = coff.value;
-  const optionalRange = peOptionalHeaderRange(
-    source.size,
-    optional,
-    optionalSize,
-  );
-  const optionalBytes = await readBytes(
-    optionalRange.offset,
-    optionalRange.size,
-  );
-  const facts = readPeOptionalHeader(optionalBytes, machine);
-  if (!facts.ok)
-    throw new BinaryFormatFailure(facts.error.kind, facts.error.message);
-  const tableRange = sectionTableRange(
-    source.size,
-    optional,
-    optionalSize,
-    count,
-  );
-  const sectionTable = await readBytes(tableRange.offset, tableRange.size);
-  return buildPeImage(
-    source.size,
-    optional,
-    optionalSize,
-    machine,
-    count,
-    facts.value,
-    sectionTable,
-    sections,
-  );
+  const records = readPeImageRecords(pe, source.size, sections, structureBytes);
+  let next = records.next();
+  while (!next.done) {
+    const { offset, size } = next.value;
+    next = records.next(await readBytes(offset, size));
+  }
+  return next.value;
 };
 
 const peImageSection = ({

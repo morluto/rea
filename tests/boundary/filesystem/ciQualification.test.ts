@@ -421,7 +421,6 @@ it("allows warm main-push tier only on push with code-only cache warming and req
   });
   expect(await readFile(passed.output, "utf8")).not.toContain("receipt_");
 
-  // Missing build fails closed on warm push.
   const missingBuild = await requiredRun(warmChanges, {
     event: "push",
     failed: "build",
@@ -431,7 +430,6 @@ it("allows warm main-push tier only on push with code-only cache warming and req
     stderr: expect.stringContaining("build"),
   });
 
-  // Warm tier is rejected on pull_request and when extra lanes are selected.
   const onPr = await requiredRun(warmChanges, { event: "pull_request" });
   await expect(onPr.result).rejects.toMatchObject({
     code: 1,
@@ -474,7 +472,6 @@ it("records a fast-sweep receipt on scheduled fast runs without letting it satis
   const fullLookup = await decide(fastArtifact, run());
   expect(fullLookup.decision).toMatchObject({ run_full: true });
 
-  // A scheduled fast sweep without the portable suite (code=false) fails closed.
   const withoutCode = await requiredRun(
     { ...fastChanges, code: "false", docs: "true" },
     { event: "schedule" },
@@ -503,7 +500,6 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
     listFiles: () => [],
     readFiles: () => new Map(),
   };
-  // Prose-only diff since ancestor still selects code for the portable suite.
   const proseOnly = planChanges(
     {
       event: "schedule",
@@ -520,7 +516,6 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
   expect(proseOnly.docs).toBe(true);
   expect(proseOnly.sqlite).toBe(false);
 
-  // Missing baseline selects every canonical lane so providers cannot be skipped.
   const missingBaseline = planChanges(
     {
       event: "schedule",
@@ -534,4 +529,12 @@ it("plans scheduled fast sweeps with code always enabled and all lanes on missin
   );
   expect(missingBaseline.tier).toBe("fast");
   for (const flag of CI_FLAGS) expect(missingBaseline[flag]).toBe(true);
+});
+
+it("reuses verified qualification when the run reports different repository casing", async () => {
+  const { decision } = await decide(
+    artifact(),
+    run({ head_repository: { full_name: "Example/REA" } }),
+  );
+  expect(decision).toMatchObject({ run_full: false, run_id: 7 });
 });

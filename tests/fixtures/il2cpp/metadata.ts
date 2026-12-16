@@ -4,7 +4,7 @@ type SectionName = IL2cppMetadataSectionName;
 type Width = 1 | 2 | 4;
 
 /** Authored serialized header slots; never derive fixture bytes from the decoder catalog. */
-const V24_HEADER = [
+const COMMON_HEADER_PREFIX = [
   "stringLiterals",
   "stringLiteralData",
   "strings",
@@ -27,6 +27,10 @@ const V24_HEADER = [
   "typeDefinitions",
   "images",
   "assemblies",
+] as const satisfies readonly SectionName[];
+
+const V24_HEADER = [
+  ...COMMON_HEADER_PREFIX,
   "metadataUsageLists",
   "metadataUsagePairs",
   "fieldRefs",
@@ -40,28 +44,7 @@ const V24_HEADER = [
 ] as const satisfies readonly SectionName[];
 
 const V27_HEADER = [
-  "stringLiterals",
-  "stringLiteralData",
-  "strings",
-  "events",
-  "properties",
-  "methods",
-  "parameterDefaultValues",
-  "fieldDefaultValues",
-  "fieldAndParameterDefaultValueData",
-  "fieldMarshaledSizes",
-  "parameters",
-  "fields",
-  "genericParameters",
-  "genericParameterConstraints",
-  "genericContainers",
-  "nestedTypes",
-  "interfaces",
-  "vtableMethods",
-  "interfaceOffsets",
-  "typeDefinitions",
-  "images",
-  "assemblies",
+  ...COMMON_HEADER_PREFIX,
   "fieldRefs",
   "referencedAssemblies",
   "attributesInfo",
@@ -74,28 +57,7 @@ const V27_HEADER = [
 ] as const satisfies readonly SectionName[];
 
 const MODERN_HEADER = [
-  "stringLiterals",
-  "stringLiteralData",
-  "strings",
-  "events",
-  "properties",
-  "methods",
-  "parameterDefaultValues",
-  "fieldDefaultValues",
-  "fieldAndParameterDefaultValueData",
-  "fieldMarshaledSizes",
-  "parameters",
-  "fields",
-  "genericParameters",
-  "genericParameterConstraints",
-  "genericContainers",
-  "nestedTypes",
-  "interfaces",
-  "vtableMethods",
-  "interfaceOffsets",
-  "typeDefinitions",
-  "images",
-  "assemblies",
+  ...COMMON_HEADER_PREFIX,
   "fieldRefs",
   "referencedAssemblies",
   "attributeData",
@@ -275,7 +237,7 @@ export interface Il2cppMetadataFixture {
 type SectionContent = { bytes: Buffer; count: number };
 
 /** Write the header and lay out non-empty sections in header order. */
-const assembleFile = (
+export const assembleIl2cppMetadataFile = (
   version: 24 | 27 | 29 | 31 | 39,
   contents: ReadonlyMap<SectionName, SectionContent>,
 ) => {
@@ -843,7 +805,10 @@ export const createIl2cppMetadataFixture = (
         ]),
   ]);
 
-  const { bytes, headerField, section } = assembleFile(version, contents);
+  const { bytes, headerField, section } = assembleIl2cppMetadataFile(
+    version,
+    contents,
+  );
   return {
     bytes,
     typeIndexWidth: T,

@@ -17,28 +17,15 @@ export type JavaScriptSemanticReturnCoverage = {
 };
 
 /** Coverage state for one semantic recovery pass. */
-export type JavaScriptSemanticCoverage =
-  | {
-      readonly status: "complete";
-      readonly omittedCount: 0;
-      readonly resourceLimits?: readonly JavaScriptSemanticResourceLimit[];
-      readonly precision?: JavaScriptSemanticPrecision;
-      readonly widenedReturnedReferences?: readonly JavaScriptSourceRange[];
-    }
-  | {
-      readonly status: "partial";
-      readonly omittedCount: 0 | null;
-      readonly resourceLimits?: readonly JavaScriptSemanticResourceLimit[];
-      readonly precision?: JavaScriptSemanticPrecision;
-      readonly widenedReturnedReferences?: readonly JavaScriptSourceRange[];
-    }
-  | {
-      readonly status: "failed";
-      readonly omittedCount: null;
-      readonly resourceLimits?: readonly JavaScriptSemanticResourceLimit[];
-      readonly precision?: JavaScriptSemanticPrecision;
-      readonly widenedReturnedReferences?: readonly JavaScriptSourceRange[];
-    };
+export type JavaScriptSemanticCoverage = {
+  readonly resourceLimits?: readonly JavaScriptSemanticResourceLimit[];
+  readonly precision?: JavaScriptSemanticPrecision;
+  readonly widenedReturnedReferences?: readonly JavaScriptSourceRange[];
+} & (
+  | { readonly status: "complete"; readonly omittedCount: 0 }
+  | { readonly status: "partial"; readonly omittedCount: 0 | null }
+  | { readonly status: "failed"; readonly omittedCount: null }
+);
 
 /** Source-local effect candidates broadened at a projection merge, without dropping targets. */
 export const RETURNED_REFERENCE_WIDENING_LIMITATION =

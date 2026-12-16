@@ -1,3 +1,5 @@
+import { partitionPoint } from "../../kernel/partitionPoint.js";
+
 interface RvaSection<T> {
   readonly start: number;
   readonly end: number;
@@ -38,13 +40,10 @@ export const indexPeSectionRvas = <T>(
   }
 
   return (rva) => {
-    let low = 0;
-    let high = sorted.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (sorted[middle]!.start <= rva) low = middle + 1;
-      else high = middle;
-    }
+    const low = partitionPoint(
+      sorted.length,
+      (middle) => sorted[middle]!.start <= rva,
+    );
     const prefix = prefixes[low - 1];
     return {
       section:

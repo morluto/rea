@@ -3,18 +3,16 @@ export const compareUnicodeCodePoints = (
   left: string,
   right: string,
 ): number => {
-  let leftIndex = 0;
-  let rightIndex = 0;
-  while (leftIndex < left.length && rightIndex < right.length) {
-    const leftPoint = left.codePointAt(leftIndex) ?? 0;
-    const rightPoint = right.codePointAt(rightIndex) ?? 0;
+  if (left === right) return 0;
+  let index = 0;
+  while (index < left.length && index < right.length) {
+    const leftPoint = left.codePointAt(index) ?? 0;
+    const rightPoint = right.codePointAt(index) ?? 0;
     const difference = leftPoint - rightPoint;
     if (difference !== 0) return difference;
-    leftIndex += leftPoint > 0xffff ? 2 : 1;
-    rightIndex += rightPoint > 0xffff ? 2 : 1;
+    index += leftPoint > 0xffff ? 2 : 1;
   }
-  if (leftIndex === left.length && rightIndex === right.length) return 0;
-  return leftIndex === left.length ? -1 : 1;
+  return index === left.length ? -1 : 1;
 };
 
 /**

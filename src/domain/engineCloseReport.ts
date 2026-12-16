@@ -53,12 +53,12 @@ export type CloseValue = EngineCloseReport | ClosedWithSnapshot | null;
  * snapshot and engine state released unsaved. Both stay true after the
  * failure, so the failure carries them as its partial observation.
  */
-export interface CloseOutcomePartialObservation {
+export type CloseOutcomePartialObservation = {
   readonly saved_snapshot?: SavedAnalysisSnapshot;
   readonly checkpoint?: DiscardedCheckpointEdits;
   /** The failing cleanup producer's own observation, kept beside them. */
   readonly cleanup_observation?: AnalysisPartialObservation;
-}
+};
 
 type CloseFacts = Pick<
   CloseOutcomePartialObservation,

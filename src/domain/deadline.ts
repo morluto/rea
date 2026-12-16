@@ -21,6 +21,7 @@ const validBudget = (name: string, milliseconds: number): number => {
  * release what it owns. Wall-clock changes never move either budget.
  */
 export class Deadline {
+  readonly #startedAt = performance.now();
   readonly #endsAt: number;
   #finalize: Deadline | undefined;
 
@@ -30,7 +31,7 @@ export class Deadline {
     /** Budget a finalizer gets once work stops, in milliseconds. */
     readonly finalizeMs: number,
   ) {
-    this.#endsAt = performance.now() + workMs;
+    this.#endsAt = this.#startedAt + workMs;
   }
 
   /** A deadline whose work budget starts now. Omitting `finalizeMs` grants none. */
@@ -49,9 +50,23 @@ export class Deadline {
     return Math.max(0, Math.ceil(this.#endsAt - performance.now()));
   }
 
+  /** Whole milliseconds elapsed since the work budget started. */
+  elapsedMs(): number {
+    return Math.floor(performance.now() - this.#startedAt);
+  }
+
   /** Whether the work budget has elapsed. */
   expired(): boolean {
     return performance.now() >= this.#endsAt;
+  }
+
+  /**
+   * The epoch this deadline lands on for a reader that only has its own wall
+   * clock, such as a browser page. This is the one projection from the
+   * monotonic budget onto `now`; the budget itself never follows the clock.
+   */
+  wallClockEpochMs(now: number): number {
+    return now + this.remainingMs();
   }
 
   /**

@@ -1,4 +1,4 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { elfFixedHeaderWidth } from "./elfFixedHeader.js";
 import { err, ok } from "./result.js";
 
@@ -15,9 +15,7 @@ export const readElfRawTableDeclarations = (
       message: "ELF table declarations are truncated",
     });
   const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    bufferView(bytes),
     byteOrder === "little",
     "elf",
   );

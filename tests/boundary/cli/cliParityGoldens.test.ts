@@ -54,6 +54,13 @@ const fixed =
   (...arguments_: readonly string[]) =>
   (): readonly string[] =>
     arguments_;
+const entropyDiscoveryCase = (
+  name: string,
+  ...flags: readonly string[]
+): ParityCase => ({
+  name,
+  arguments: fixed("inspect-byte-entropy", ...flags),
+});
 const completion = (
   shell: NonNullable<ParityCase["complete"]>,
   name: string,
@@ -118,14 +125,8 @@ const CASES: readonly ParityCase[] = [
     arguments: fixed("--help", "--format", "json"),
   },
   { name: "version", arguments: fixed("--version") },
-  {
-    name: "version-after-command",
-    arguments: fixed("inspect-byte-entropy", "--version"),
-  },
-  {
-    name: "help-contract-command",
-    arguments: fixed("inspect-byte-entropy", "--help"),
-  },
+  entropyDiscoveryCase("version-after-command", "--version"),
+  entropyDiscoveryCase("help-contract-command", "--help"),
   {
     name: "help-contract-optional-positional",
     arguments: fixed("instructions", "--help"),
@@ -157,56 +158,36 @@ const CASES: readonly ParityCase[] = [
   { name: "help-mcp-doctor", arguments: fixed("mcp", "doctor", "--help") },
   { name: "help-completions", arguments: fixed("completions", "--help") },
   { name: "help-completions-bare", arguments: fixed("completions") },
-  {
-    name: "schema-command",
-    arguments: fixed("inspect-byte-entropy", "--schema"),
-  },
-  {
-    name: "schema-command-json",
-    arguments: fixed("inspect-byte-entropy", "--schema", "--format", "json"),
-  },
-  {
-    name: "schema-command-md",
-    arguments: fixed("inspect-byte-entropy", "--schema", "--format", "md"),
-  },
+  entropyDiscoveryCase("schema-command", "--schema"),
+  entropyDiscoveryCase("schema-command-json", "--schema", "--format", "json"),
+  entropyDiscoveryCase("schema-command-md", "--schema", "--format", "md"),
   {
     name: "schema-unknown-command",
     arguments: fixed("inspect-byte-entropi", "--schema"),
   },
-  { name: "llms-command", arguments: fixed("inspect-byte-entropy", "--llms") },
-  {
-    name: "llms-command-json",
-    arguments: fixed("inspect-byte-entropy", "--llms", "--format", "json"),
-  },
+  entropyDiscoveryCase("llms-command", "--llms"),
+  entropyDiscoveryCase("llms-command-json", "--llms", "--format", "json"),
   // Which discovery document wins when several are asked for.
-  {
-    name: "discovery-llms-over-help",
-    arguments: fixed("inspect-byte-entropy", "--llms", "--help"),
-  },
-  {
-    name: "discovery-llms-over-version",
-    arguments: fixed("inspect-byte-entropy", "--llms", "--version"),
-  },
-  {
-    name: "discovery-llms-full-over-llms",
-    arguments: fixed("inspect-byte-entropy", "--llms", "--llms-full"),
-  },
-  {
-    name: "discovery-version-over-schema",
-    arguments: fixed("inspect-byte-entropy", "--schema", "--version"),
-  },
-  {
-    name: "discovery-help-over-schema",
-    arguments: fixed("inspect-byte-entropy", "--schema", "--help"),
-  },
-  {
-    name: "llms-full-command-yaml",
-    arguments: fixed("inspect-byte-entropy", "--llms-full", "--format", "yaml"),
-  },
-  {
-    name: "llms-full-command",
-    arguments: fixed("inspect-byte-entropy", "--llms-full"),
-  },
+  entropyDiscoveryCase("discovery-llms-over-help", "--llms", "--help"),
+  entropyDiscoveryCase("discovery-llms-over-version", "--llms", "--version"),
+  entropyDiscoveryCase(
+    "discovery-llms-full-over-llms",
+    "--llms",
+    "--llms-full",
+  ),
+  entropyDiscoveryCase(
+    "discovery-version-over-schema",
+    "--schema",
+    "--version",
+  ),
+  entropyDiscoveryCase("discovery-help-over-schema", "--schema", "--help"),
+  entropyDiscoveryCase(
+    "llms-full-command-yaml",
+    "--llms-full",
+    "--format",
+    "yaml",
+  ),
+  entropyDiscoveryCase("llms-full-command", "--llms-full"),
 
   // Completion scripts and the completion protocol
   { name: "completions-bash", arguments: fixed("completions", "bash") },

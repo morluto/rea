@@ -1,3 +1,5 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import type { z } from "zod";
 import { FLUTTER_PROVIDER_IDENTITY } from "./FlutterProviderIdentity.js";
 import {
   artifactFileCancellationCause,
@@ -15,6 +17,7 @@ import {
 } from "../domain/analysisErrorCleanup.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
+import { addAbortListener } from "node:events";
 import { createHash } from "node:crypto";
 import { chmod, mkdtemp, open as openFile, rm, stat } from "node:fs/promises";
 import { createReadStream } from "node:fs";
@@ -39,6 +42,7 @@ import {
   dartPoolPolicy,
   type DartPoolBudget,
   type DartPoolPolicy,
+  type flutterResultSchemas,
   type FlutterRequest,
 } from "../domain/flutter/flutterBuildAnalysis.js";
 import {
@@ -102,7 +106,6 @@ const apkLimitRefusal = (
   new AnalysisResourceConstraintError(operation, boundary, message, reported, {
     retryable: false,
     limit: flutterApkLimit(field, limits),
-    remediationAction: flutterApkLimitRecovery(field, limits),
   });
 
 /**
@@ -119,7 +122,8 @@ const sha256File = async (
   const owner = new AbortController();
   const marker = {};
   const abort = () => owner.abort(marker);
-  signal?.addEventListener("abort", abort, { once: true });
+  const listener =
+    signal === undefined ? undefined : addAbortListener(signal, abort);
   try {
     const stream = createReadStream(path, { signal: owner.signal });
     for await (const chunk of stream) {
@@ -132,7 +136,7 @@ const sha256File = async (
       throw cancelledBy(operation, carriedReason(signal?.reason));
     throw cause;
   } finally {
-    signal?.removeEventListener("abort", abort);
+    listener?.[Symbol.dispose]();
   }
 };
 
@@ -144,49 +148,34 @@ interface OwnedSnapshot {
   readonly sha256: string;
 }
 
-interface LibraryFacts {
-  readonly libapp: {
-    present: boolean;
-    bytes: number | null;
-    sha256: string | null;
-    elfHeaderValid: boolean | null;
-    sources: number;
-    candidates: readonly string[];
-  };
-  readonly libflutter: {
-    present: boolean;
-    bytes: number | null;
-    sha256: string | null;
-    buildId: string | null;
-    buildIdCandidates: readonly string[];
-    buildIdFailures: readonly string[];
-    dartVersion: string | null;
-    dartVersionCapped: boolean;
-    toolchainLines: readonly string[];
-    toolchainCapped: boolean;
-  };
-}
+type AbiFacts = z.output<
+  (typeof flutterResultSchemas)["identify_flutter_build"]
+>["abis"][number];
+type LibraryFacts = Omit<AbiFacts, "abi"> & {
+  readonly buildIdFailures: readonly string[];
+};
 
 const emptyFacts = (): LibraryFacts => ({
+  buildIdFailures: [],
   libapp: {
     present: false,
     bytes: null,
     sha256: null,
-    elfHeaderValid: null,
-    sources: 0,
-    candidates: [],
+    elf_header_valid: null,
+    snapshot_hash_sources: 0,
+    snapshot_hash_candidates: [],
+    snapshot_hash: null,
   },
   libflutter: {
     present: false,
     bytes: null,
     sha256: null,
-    buildId: null,
-    buildIdCandidates: [],
-    buildIdFailures: [],
-    dartVersion: null,
-    dartVersionCapped: false,
-    toolchainLines: [],
-    toolchainCapped: false,
+    build_id: null,
+    build_id_candidates: [],
+    dart_version: null,
+    dart_version_capped: false,
+    toolchain_lines: [],
+    toolchain_capped: false,
   },
 });
 
@@ -282,19 +271,13 @@ const readerLimitFailure = (
       cause,
       retryable: false,
       limit: flutterApkLimit("metadata_read_bytes", limits),
-      remediationAction: flutterApkLimitRecovery("metadata_read_bytes", limits),
     },
   );
 };
 
 /** Name a missing or non-file selection instead of blaming package bytes. */
 const inputFailureMessage = (path: string, cause: unknown): string => {
-  if (
-    cause instanceof Error &&
-    "code" in cause &&
-    (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-  )
-    return `Selected APK does not exist: ${path}`;
+  if (isMissingPathError(cause)) return `Selected APK does not exist: ${path}`;
   if (cause instanceof NonRegularFileReadError)
     return `Selected APK is not a regular file: ${path}`;
   const message = errorMessage(cause);
@@ -1065,11 +1048,13 @@ export class FlutterBuildProvider {
             present: true,
             bytes,
             sha256: digest,
-            elfHeaderValid:
+            elf_header_valid:
               readElfHeader(headerPrefix.subarray(0, headerBytes), bytes)
                 .header !== undefined,
-            sources: scan.sources,
-            candidates: scan.candidates,
+            snapshot_hash_sources: scan.sources,
+            snapshot_hash_candidates: [...scan.candidates],
+            snapshot_hash:
+              scan.candidates.length === 1 ? scan.candidates[0]! : null,
           },
         });
       } else {
@@ -1082,48 +1067,26 @@ export class FlutterBuildProvider {
         await this.releaseResource(snapshot.root, engineFile!);
         facts.set(abi, {
           ...current,
+          buildIdFailures: buildIds.failures.map((failure) => failure.reason),
           libflutter: {
             present: true,
             bytes,
             sha256: digest,
-            buildId:
+            build_id:
               buildIds.failures.length === 0 && buildIds.candidates.length === 1
                 ? buildIds.candidates[0]!
                 : null,
-            buildIdCandidates: buildIds.candidates,
-            buildIdFailures: buildIds.failures.map((failure) => failure.reason),
-            ...labeled,
+            build_id_candidates: [...buildIds.candidates],
+            dart_version: labeled.dartVersion,
+            dart_version_capped: labeled.dartVersionCapped,
+            toolchain_lines: [...labeled.toolchainLines],
+            toolchain_capped: labeled.toolchainCapped,
           },
         });
       }
     }
     const abis = [...facts.entries()]
-      .map(([abi, value]) => ({
-        abi,
-        libapp: {
-          present: value.libapp.present,
-          bytes: value.libapp.bytes,
-          sha256: value.libapp.sha256,
-          elf_header_valid: value.libapp.elfHeaderValid,
-          snapshot_hash_sources: value.libapp.sources,
-          snapshot_hash_candidates: [...value.libapp.candidates],
-          snapshot_hash:
-            value.libapp.candidates.length === 1
-              ? value.libapp.candidates[0]!
-              : null,
-        },
-        libflutter: {
-          present: value.libflutter.present,
-          bytes: value.libflutter.bytes,
-          sha256: value.libflutter.sha256,
-          build_id: value.libflutter.buildId,
-          build_id_candidates: [...value.libflutter.buildIdCandidates],
-          dart_version: value.libflutter.dartVersion,
-          dart_version_capped: value.libflutter.dartVersionCapped,
-          toolchain_lines: [...value.libflutter.toolchainLines],
-          toolchain_capped: value.libflutter.toolchainCapped,
-        },
-      }))
+      .map(([abi, { libapp, libflutter }]) => ({ abi, libapp, libflutter }))
       .sort((left, right) => compareUnicodeCodePoints(left.abi, right.abi));
     const flutterDetected = abis.some((entry) => entry.libapp.present);
     const partial =
@@ -1139,8 +1102,8 @@ export class FlutterBuildProvider {
       ) ||
       [...facts.values()].some(
         (value) =>
-          value.libflutter.buildIdFailures.length > 0 ||
-          value.libflutter.buildIdCandidates.length > 1,
+          value.buildIdFailures.length > 0 ||
+          value.libflutter.build_id_candidates.length > 1,
       );
     return ok(
       createAnalysisExecution(
@@ -1160,10 +1123,10 @@ export class FlutterBuildProvider {
             "Unlabeled Dart version values are identified by their printable-string shape, not a symbol or other source identity; a matching unrelated string may be reported and a null value means no supported pattern was found",
             "Engine build IDs come only from ELF-declared PT_NOTE/SHT_NOTE records; conflicting or incompletely examined notes preserve candidates and report partial coverage",
             ...[...facts].flatMap(([abi, value]) => [
-              ...value.libflutter.buildIdFailures.map(
+              ...value.buildIdFailures.map(
                 (reason) => `lib/${abi}/libflutter.so: ${reason}`,
               ),
-              ...(value.libflutter.buildIdCandidates.length > 1
+              ...(value.libflutter.build_id_candidates.length > 1
                 ? [`lib/${abi}/libflutter.so has conflicting GNU build IDs`]
                 : []),
             ]),

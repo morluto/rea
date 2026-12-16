@@ -10,6 +10,7 @@ import {
   type NormalizedArtifactFacts,
   type NormalizerBudget,
 } from "./normalizer.js";
+import { knownCoverage } from "../coverageAccumulator.js";
 import { ellipsisExcerpt } from "../excerpt.js";
 import {
   isSubpathExportsObject,
@@ -553,7 +554,10 @@ export const classifyAsarInventory = (
     collapsed: state.collapsed,
     reductions,
     coverage: {
-      status: context.inventoryTruncated || omitted ? "partial" : "complete",
+      status: knownCoverage(
+        !context.inventoryTruncated && !omitted,
+        "inventory entries omitted",
+      ),
       examined: entries.length,
       total: context.inventoryTruncated ? null : entries.length,
       truncated: context.inventoryTruncated,

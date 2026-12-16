@@ -115,6 +115,17 @@ it("rejects duplicate frame identities even when protocol stacks are empty", asy
   ).rejects.toMatchObject({ _tag: "AnalysisProtocolError" });
 });
 
+it("rejects duplicate frame identities in supplemental DNS output", async () => {
+  const packet = { frame: { "frame.number": "1" } };
+  await expect(
+    readTsharkFields(capture([{}]), capture([packet, packet])),
+  ).rejects.toMatchObject({
+    _tag: "AnalysisProtocolError",
+    message:
+      "Invalid packet-capture output: DNS frame is duplicated or outside the capture inventory",
+  });
+});
+
 it("marks a TC response partial without losing its observed DNS answer", async () => {
   const layers = dnsResponseLayers("api.example", "203.0.113.5");
   const bytes = Buffer.from(layers.dns_raw[0] as string, "hex");

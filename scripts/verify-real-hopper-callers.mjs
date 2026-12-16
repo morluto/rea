@@ -14,8 +14,7 @@ import { snapshotHopperRuntime } from "./lib/real-hopper-cleanup.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
-  assertVerifierCleanupComplete,
-  completeVerifierRun,
+  finalizeVerifierFixtureRun,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { HOPPER_TARGET_LEASE_DIRECTORY } from "../dist/process/HopperLease.js";
@@ -404,45 +403,10 @@ if (hopperCleanupFailure !== undefined)
           [primaryFailure, hopperCleanupFailure],
           "Hopper caller verification and Hopper cleanup both failed",
         );
-let commandCleanupFailure;
-try {
-  await workspace.closeEarly([() => commands.close()]);
-} catch (cause) {
-  commandCleanupFailure = cause;
-}
-if (commandCleanupFailure !== undefined)
-  throw workspace.retainedError(
-    `Hopper caller command cleanup failed; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? commandCleanupFailure
-          : new AggregateError(
-              [primaryFailure, commandCleanupFailure],
-              "Hopper caller verification and command cleanup both failed",
-            ),
-    },
-  );
-const completedVerifierRun = await completeVerifierRun(verifierRun);
-try {
-  assertVerifierCleanupComplete(completedVerifierRun.process_lineage);
-} catch (cause) {
-  throw workspace.retainedError(
-    `Cleanup unverified; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cause
-          : new AggregateError(
-              [primaryFailure, cause],
-              "Hopper caller verification failed and cleanup was unverified",
-            ),
-    },
-  );
-}
-if (primaryFailure !== undefined)
-  throw workspace.retainedError(
-    `Hopper caller verification failed; retained workspace: ${directory}`,
-    { cause: primaryFailure },
-  );
-await workspace.release();
+await finalizeVerifierFixtureRun({
+  run: verifierRun,
+  workspaceFixture: workspace,
+  closeCommands: () => commands.close(),
+  primaryFailure,
+  label: "Hopper caller",
+});

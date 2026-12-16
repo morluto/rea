@@ -16,6 +16,7 @@ import {
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
+  absoluteArtifactPathBasename,
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
@@ -25,7 +26,7 @@ import {
 } from "../resources/index.js";
 import {
   createBoundedArtifactRead,
-  readArtifactFileBytes,
+  createExactArtifactRead,
 } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
@@ -34,7 +35,9 @@ import {
 
 const logicalMemberPath = (name: string): string | null => {
   try {
-    return normalizeArtifactPath(withoutCurrentDirectoryPrefix(name));
+    return normalizeArtifactPath(
+      absoluteArtifactPathBasename(name) ?? withoutCurrentDirectoryPrefix(name),
+    );
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
       throw cause;
@@ -56,39 +59,28 @@ export class ArArtifactReader extends PositionalArtifactReader<
     super(path, "Unix ar archive", admitted);
   }
 
-  formatMetadata(): ArMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : { ...metadata };
-  }
-
   protected override async prepareEntries(
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<ArMetadata, ArtifactEntry>> {
     const { handle, initial } = await this.verifyCarrier(signal);
+    const fileSize = initial.size;
     const readPrefix = createBoundedArtifactRead(
       this.format,
       handle,
-      initial.size,
+      fileSize,
       signal,
     );
     const archiveKind = arArchiveKind(await readPrefix(0, AR_MAGIC.length));
     if (archiveKind === undefined)
       throw malformedArtifact(this.format, "Invalid Unix ar signature");
 
-    const read = (offset: number, length: number): Promise<Buffer> =>
-      readArtifactFileBytes(
-        this.format,
-        handle,
-        offset,
-        length,
-        initial.size,
-        signal,
-      );
+    const read = createExactArtifactRead(this.format, handle, fileSize, signal);
     const entries: ArtifactEntry[] = [];
     const limitations: string[] = [];
     let offset = AR_MAGIC.length;
     let headers = 0;
     let symbolTables = 0;
+    let leadingCoffLinkerMembers = 0;
     const retainedNames = new Budget(this.limits.retained_name_bytes);
     let terminalFailure: ArtifactReaderFailure | undefined;
     const limit = (field: keyof ArReaderLimits, required: number) => {
@@ -101,20 +93,25 @@ export class ArArtifactReader extends PositionalArtifactReader<
       limitations.push(terminalFailure.message);
     };
     let unsafeNames = 0;
+    let absoluteNames = 0;
     let nameTable: ArNameTable | undefined;
     if (archiveKind === "thin")
       limitations.push(
         "Thin ar members are external references. Their contents were not opened.",
       );
 
-    while (offset < initial.size) {
+    while (offset < fileSize) {
       this.assertOpen(signal);
       if (headers === this.limits.header_count) {
         limit("header_count", headers + 1);
         break;
       }
       const bytes = await readPrefix(offset, AR_HEADER_BYTES);
-      const parsed = readArHeader(bytes, archiveKind);
+      const allowCoffEcIndex =
+        archiveKind === "regular" &&
+        leadingCoffLinkerMembers === 2 &&
+        (headers === 2 || (headers === 3 && nameTable !== undefined));
+      const parsed = readArHeader(bytes, archiveKind, allowCoffEcIndex);
       if (!parsed.ok) {
         limitations.push(
           `Invalid or truncated ar header at byte ${String(offset)}.`,
@@ -133,7 +130,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
         const nameBytes = name.length;
         if (
           archiveKind === "thin" ||
-          nameBytes > Math.min(size, initial.size - dataOffset)
+          nameBytes > Math.min(size, fileSize - dataOffset)
         ) {
           limitations.push(
             `Invalid or unsupported BSD ar name at byte ${String(offset)}.`,
@@ -180,7 +177,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
       const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
-      if (next > initial.size) {
+      if (next > fileSize) {
         limitations.push(`Truncated ar member at byte ${String(offset)}.`);
         break;
       }
@@ -192,6 +189,12 @@ export class ArArtifactReader extends PositionalArtifactReader<
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
         symbolTables += 1;
+        if (
+          headers <= 2 &&
+          name.kind === "symbol-table" &&
+          (name.value === "/" || (headers === 1 && name.value === "/SYM64/"))
+        )
+          leadingCoffLinkerMembers += 1;
       } else {
         const path =
           sourcePath === null
@@ -202,6 +205,11 @@ export class ArArtifactReader extends PositionalArtifactReader<
         if (sourcePath === null || path === null) {
           unsafeNames += 1;
         } else {
+          if (
+            !external &&
+            absoluteArtifactPathBasename(sourcePath) !== undefined
+          )
+            absoluteNames += 1;
           const nameBytes =
             Buffer.byteLength(sourcePath) + Buffer.byteLength(path);
           if (!retainedNames.tryCharge(nameBytes)) {
@@ -241,6 +249,10 @@ export class ArArtifactReader extends PositionalArtifactReader<
       }
       offset = next;
     }
+    if (absoluteNames > 0)
+      limitations.push(
+        `${String(absoluteNames)} ar member name(s) are absolute paths; each logical path keeps the last path component and each occurrence's source_path keeps the recorded name.`,
+      );
     if (unsafeNames > 0)
       limitations.push(
         `${String(unsafeNames)} ar member name(s) could not be decoded or represented as safe paths.`,
@@ -251,7 +263,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       ...(terminalFailure === undefined ? {} : { terminalFailure }),
       coverage: {
         status:
-          offset === initial.size && unsafeNames === 0 ? "complete" : "unknown",
+          offset === fileSize && unsafeNames === 0 ? "complete" : "unknown",
         limitations,
       },
       formatMetadata: {

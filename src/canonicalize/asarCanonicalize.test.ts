@@ -123,7 +123,10 @@ describe("canonicalizeAsarBytes reachable retention priority", () => {
       manifest,
     );
 
-    const facts = await canonicalizeAsarBytes(bytes, { ...budget, maxFacts: 2 });
+    const facts = await canonicalizeAsarBytes(bytes, {
+      ...budget,
+      maxFacts: 2,
+    });
 
     const indexFact = facts.core.find((fact) => fact.name === "lib/index.js");
     expect(indexFact?.classification).toBe("behavior-relevant");

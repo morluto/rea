@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { err, ok } from "../domain/result.js";
 import type { HopperClient } from "./HopperClient.js";
+import { procedureIdentity as identity } from "./HopperReplyContracts.fixture.js";
 import { reconcileHopperCallers } from "./HopperCallerReconciliation.js";
 import { AnalysisWorkScope } from "../ports/AnalysisWorkScope.js";
 import {
@@ -15,14 +16,8 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 
-const identity = (address: string) => ({
-  address,
-  name: address,
-  symbol: null,
-  classification: null,
-  body: { available: false as const, reason: "unknown" },
-});
 const target = identity("0x2000");
 const caller = identity("0x3000");
 const edge = {
@@ -525,6 +520,20 @@ it("refuses expanded reference copies that exceed the retained scan budget", asy
           code: "retention_budget",
           allowance_bytes: HOPPER_CALLER_SCAN_RETENTION_BYTES,
         },
+      },
+    },
+  });
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      refusal: {
+        kind: "fixed_ceiling",
+        operation: "procedure_references",
+        allowance: "The Hopper caller reconciliation retention allowance",
+        allowance_kind: "report",
+        limit: HOPPER_CALLER_SCAN_RETENTION_BYTES,
+        unit: "bytes",
       },
     },
   });

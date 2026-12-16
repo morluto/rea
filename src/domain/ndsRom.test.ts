@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   NDS_FIXTURE,
+  ndsDirectoryChainFnt,
   ndsRomFixture,
   resealNdsHeader,
 } from "./ndsRom.fixture.js";
@@ -192,6 +193,73 @@ describe("DS ROM layout", () => {
     expect(layout.regions.map((region) => region.path)).toContain(
       "fat/00000.bin",
     );
+  });
+
+  it("reports a payload appended past the declared cartridge capacity", () => {
+    const base = ndsRomFixture();
+    // The fixture declares device capacity 0: a 128 KiB chip.
+    const capacity = 128 * 1024;
+    const payload = Buffer.from("REA-APPENDED-PAYLOAD", "latin1");
+    const rom = Buffer.concat([
+      base,
+      Buffer.alloc(capacity - base.length, 0xff),
+      payload,
+    ]);
+    const layout = layoutOf(rom);
+    expect(layout.complete).toBe(false);
+    expect(layout.limitations).toEqual([
+      `${String(payload.length)} byte(s) after the declared ${String(capacity)}-byte cartridge capacity, starting at offset ${String(capacity)}, were not exposed as entries.`,
+    ]);
+    // The declared regions still list exactly as before the appended bytes.
+    expect(layout.regions.map(({ path }) => path)).toEqual([
+      "arm9.bin",
+      "arm7.bin",
+      "overlays/arm9/overlay_0000.bin",
+      "data/readme.txt",
+      "data/data/a.bin",
+    ]);
+  });
+
+  it.each([
+    ["DREA", false],
+    ["KREA", true],
+  ] as const)(
+    "bounds DSi-only game code %s when it denotes a cartridge",
+    (code, complete) => {
+      const base = ndsRomFixture();
+      base[0x12] = 3;
+      base.write(code, 0x0c, "latin1");
+      resealNdsHeader(base);
+      const capacity = 128 * 1024;
+      const layout = layoutOf(
+        Buffer.concat([
+          base,
+          Buffer.alloc(capacity - base.length, 0xff),
+          Buffer.of(0x21),
+        ]),
+      );
+      expect(layout.complete).toBe(complete);
+      expect(layout.limitations).toEqual(
+        complete
+          ? []
+          : [
+              "1 byte(s) after the declared 131072-byte cartridge capacity, starting at offset 131072, were not exposed as entries.",
+            ],
+      );
+    },
+  );
+
+  it.each([
+    // Untrimmed: 0xFF from the used size up to the 128 KiB chip.
+    ["an untrimmed dump padded to the cartridge capacity", 128 * 1024],
+    // Trimmed, keeping the 0x88-byte signature after the used size.
+    ["a trimmed dump that keeps the signature after the used area", null],
+  ])("keeps %s complete", (_name, size) => {
+    const base = ndsRomFixture();
+    const tail = size === null ? 0x88 : size - base.length;
+    const layout = layoutOf(Buffer.concat([base, Buffer.alloc(tail, 0xff)]));
+    expect(layout.limitations).toEqual([]);
+    expect(layout.complete).toBe(true);
   });
 
   it("omits a FAT entry that ends past the file and reports it", () => {
@@ -623,36 +691,7 @@ describe("DS ROM layout", () => {
     const rom = ndsRomFixture();
     // Root (0xF000) -> d0 -> d1 -> ... -> d64 (65 nested levels > 64).
     const depth = NDS_MAX_DIRECTORY_DEPTH + 1;
-    const directoryCount = depth + 1;
-    const mainBytes = directoryCount * 8;
-    const subtables: Buffer[] = [];
-    const subtableOffsets: number[] = [];
-    let cursor = mainBytes;
-    for (let level = 0; level < depth; level++) {
-      subtableOffsets.push(cursor);
-      const name = Buffer.from(`d${String(level).padStart(2, "0")}`, "latin1");
-      const sub = Buffer.alloc(1 + name.length + 2 + 1);
-      sub[0] = 0x80 | name.length;
-      name.copy(sub, 1);
-      sub.writeUInt16LE(0xf000 + level + 1, 1 + name.length);
-      sub[sub.length - 1] = 0;
-      subtables.push(sub);
-      cursor += sub.length;
-    }
-    subtableOffsets.push(cursor);
-    subtables.push(Buffer.from([0]));
-    cursor += 1;
-
-    const fnt = Buffer.alloc(cursor);
-    for (let index = 0; index < directoryCount; index++) {
-      fnt.writeUInt32LE(subtableOffsets[index]!, index * 8);
-      fnt.writeUInt16LE(0, index * 8 + 4);
-      fnt.writeUInt16LE(
-        index === 0 ? directoryCount : 0xf000 + index - 1,
-        index * 8 + 6,
-      );
-    }
-    Buffer.concat(subtables).copy(fnt, mainBytes);
+    const fnt = ndsDirectoryChainFnt(depth);
 
     expect(() =>
       parseNdsLayout(

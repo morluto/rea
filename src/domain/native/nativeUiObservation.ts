@@ -132,6 +132,7 @@ export const nativeUiSnapshotSchema = z.strictObject({
     executable: z.string(),
     launch_time: z.number(),
     title: z.string(),
+    class_name: z.string().optional(),
   }),
   nodes: z.array(
     z.strictObject({
@@ -141,6 +142,19 @@ export const nativeUiSnapshotSchema = z.strictObject({
       value: z.union([z.string(), z.number(), z.boolean()]).nullable(),
       actions: z.array(z.string()),
       children_count: z.int().nonnegative().nullable(),
+      automation_id: z.string().nullable().optional(),
+      class_name: z.string().nullable().optional(),
+      control_id: z.int().nonnegative().nullable().optional(),
+      is_enabled: z.boolean().nullable().optional(),
+      bounds: z
+        .strictObject({
+          x: z.number(),
+          y: z.number(),
+          width: z.number().nonnegative(),
+          height: z.number().nonnegative(),
+        })
+        .nullable()
+        .optional(),
     }),
   ),
   truncated: z.boolean(),

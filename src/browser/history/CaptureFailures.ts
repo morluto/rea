@@ -16,7 +16,7 @@ import {
   bindArtifactFileCleanup,
   artifactFileCancellationError,
   artifactFilePrimaryFacts,
-  artifactSelectedPathErrno,
+  projectSelectedArtifactFileFailure,
   readStableArtifact,
 } from "../../resources/index.js";
 import {
@@ -32,7 +32,6 @@ import {
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisTargetFailureError,
   AnalysisOutputError,
@@ -215,7 +214,7 @@ const historicalCaptureResourceConstraint = (
   reportedLimits: NonNullable<
     ConstructorParameters<typeof AnalysisResourceConstraintError>[3]
   >,
-  options: AnalysisErrorOptions & ResourceConstraintRecovery,
+  options: ConstructorParameters<typeof AnalysisResourceConstraintError>[4],
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     OPERATION,
@@ -496,25 +495,17 @@ export const historicalCaptureFailure = (
         },
       ],
     );
-  if (
-    phase !== "decoder" &&
-    cause instanceof Error &&
-    "code" in cause &&
-    (cause.code === "EACCES" || cause.code === "EPERM")
-  )
-    return new AnalysisAccessDeniedError(OPERATION, sourcePath, cause.code, {
-      cause,
-    });
-  const selectedPathErrno =
-    phase === "decoder" ? undefined : artifactSelectedPathErrno(cause);
-  if (selectedPathErrno !== undefined)
-    return new AnalysisInputError(OPERATION, { cause }, [
-      {
-        path: inputPath,
-        reason: "invalid_value",
-        message: `Selected ${sourceLabel} could not be read (${selectedPathErrno}): ${sourcePath}.`,
-      },
-    ]);
+  const selected =
+    phase === "decoder"
+      ? undefined
+      : projectSelectedArtifactFileFailure(
+          cause,
+          OPERATION,
+          sourcePath,
+          sourceLabel,
+          inputPath,
+        );
+  if (selected !== undefined) return selected;
   if (
     // Stable source reads report owned cancellation with ArtifactReaderFailure.
     // Bare syscall rejections remain physical even when they equal the abort reason.
@@ -608,8 +599,9 @@ export const captureMemoryFailure = (
               heap.source,
             ),
           }
-        : {}),
-      remediationAction: `Use a smaller capture exported by its producer, or another decoder with sufficient capacity for the original capture. Preserve the original for provenance; a subset does not establish complete-capture coverage.${input.format !== "mitmproxy" ? ` ${recovery}` : ""}${input.format !== "mitmproxy" && processMemoryLimitBytes !== null ? ` The Windows Job Object commit limit for this decoder is ${String(processMemoryLimitBytes)} bytes, ${String(heap.oldGenerationMiB)} MiB plus a 512 MiB Bun reserve.` : ""}`,
+        : {
+            remediationAction: `Use a smaller capture exported by its producer, or another decoder with sufficient capacity for the original capture. Preserve the original for provenance; a subset does not establish complete-capture coverage.${input.format !== "mitmproxy" ? ` ${recovery}` : ""}${input.format !== "mitmproxy" && processMemoryLimitBytes !== null ? ` The Windows Job Object commit limit for this decoder is ${String(processMemoryLimitBytes)} bytes, ${String(heap.oldGenerationMiB)} MiB plus a 512 MiB Bun reserve.` : ""}`,
+          }),
       ...(input.format === "mitmproxy"
         ? {}
         : {

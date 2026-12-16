@@ -1,11 +1,12 @@
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
   requireMcpToolError,
@@ -18,10 +19,7 @@ import {
 } from "./lib/verifier-run.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
 if (process.argv.length !== 2 || process.platform !== "linux")
   throw new Error("Run this ELF verifier on Linux without arguments.");
@@ -47,19 +45,11 @@ const env = {
 };
 // Compiler and CLI share one command owner, created before either starts.
 const commands = await createVerifierCommands();
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
+const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+  entrypoint,
   env,
-  stderr: "pipe",
-});
-const client = completeEvidenceClient(
-  new Client({ name: "rea-real-address-context", version: "1" }),
+  "rea-real-address-context",
 );
-let stderr = "";
-transport.stderr?.on("data", (chunk) => {
-  stderr = (stderr + chunk.toString()).slice(-65536);
-});
 const call = createGhidraVerifierMcpOperations(client, {
   timeout: 240000,
 }).decodedCall(requireMcpAnalysisEvidenceOrSessionResult);
@@ -370,6 +360,7 @@ try {
   };
 } catch (cause) {
   primaryFailure = { cause };
+  const stderr = readStderr();
   if (stderr) process.stderr.write(stderr);
 }
 

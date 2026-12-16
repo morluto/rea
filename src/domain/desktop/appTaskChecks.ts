@@ -20,8 +20,10 @@ import {
   viewlessEntryAt,
   zipArrayLeavesOut,
   zipEntryAt,
+  zipEntryFormatAt,
   zipLeavesOutAt,
 } from "./zipView.js";
+import { textViewLines } from "./desktopTextSyntax.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 /** One file as the app's data/get reports it: its view, or why it has none. An absent file has no entry. */
@@ -37,15 +39,10 @@ export interface TaskFileView {
 const selectorFormat = (
   entry: TaskFileView | undefined,
   pointer: string,
-): string | null | undefined => {
-  if (entry?.format !== "zip") return entry?.format;
-  const member = zipEntryAt(entry.view, pointer);
-  return typeof member === "object" &&
-    member !== null &&
-    typeof member.format === "string"
-    ? member.format
-    : "zip";
-};
+): string | null | undefined =>
+  entry?.format === "zip"
+    ? (zipEntryFormatAt(entry.view, pointer) ?? "zip")
+    : entry?.format;
 
 /**
  * How one check came out against one set of views. `undecided` marks a failure
@@ -157,6 +154,27 @@ const compared = (check: CountCheck, n: number, what: string): Verdict => {
   return met ? pass(description) : fail(description);
 };
 
+const firstLineMismatch = (
+  lines: readonly string[],
+  requested: readonly string[],
+  expectedPresent: boolean,
+): string | undefined => {
+  const mismatch = (line: string) => lines.includes(line) !== expectedPresent;
+  if (requested.length <= 16) return requested.find(mismatch);
+
+  // Check the first few requests directly so common early failures stay cheap.
+  const probeCount = 4;
+  const early = requested.slice(0, probeCount).find(mismatch);
+  if (early !== undefined) return early;
+  const remaining = requested.slice(probeCount);
+  const unmatched = new Set(remaining);
+  for (const line of lines) {
+    unmatched.delete(line);
+    if (unmatched.size === 0) break;
+  }
+  return remaining.find((line) => unmatched.has(line) === expectedPresent);
+};
+
 const lineVerdict = (
   check: Check<"lines_present" | "lines_absent" | "line_count">,
   entry: TaskFileView | undefined,
@@ -164,20 +182,17 @@ const lineVerdict = (
 ): Verdict => {
   const read = viewOf(check, entry, "text");
   if ("passed" in read) return read;
-  const lines =
-    isRecord(read.view) && Array.isArray(read.view.lines)
-      ? read.view.lines.filter((line) => typeof line === "string")
-      : [];
+  const lines = textViewLines(read.view);
   const file = check.file;
   if (check.kind === "lines_present") {
-    const missing = check.lines.find((line) => !lines.includes(line));
+    const missing = firstLineMismatch(lines, check.lines, true);
     return missing === undefined
       ? pass(`${file} has the line(s) ${shown(check.lines)}`)
       : notFound(`${file} has no line ${shown(missing)}`, read.truncated);
   }
   if (read.truncated) return undecided(file);
   if (check.kind === "lines_absent") {
-    const found = check.lines.find((line) => lines.includes(line));
+    const found = firstLineMismatch(lines, check.lines, false);
     return found === undefined
       ? pass(`${file} has none of the lines ${shown(check.lines)}`)
       : fail(`${file} still has the line ${shown(found)}`);
@@ -193,24 +208,6 @@ const lineVerdict = (
       ? `line(s) of ${file} match ${shown(exact ?? "")}`
       : `line(s) of ${file} contain ${shown(contains)}`,
   );
-};
-
-/**
- * Whether `value` is an XML element whose joined text is the number: an XML
- * file, or an XML entry inside a zip. A JSON object with the same shape is
- * the value itself, not a cell.
- */
-const joinsElementText = (
-  format: string | null | undefined,
-  view: JsonValue | null,
-  pointer: string,
-  value: JsonValue,
-): boolean => {
-  if (!isXmlElement(value)) return false;
-  if (format === "xml") return true;
-  if (format !== "zip") return false;
-  const entry = zipEntryAt(view, pointer);
-  return typeof entry === "object" && entry.format === "xml";
 };
 
 /** A value compared within a tolerance: numbers, and numeral strings, by their difference. An XML element's text is joined only when `join` says the view is XML. */
@@ -300,12 +297,9 @@ const valueVerdict = (
     if (located.kind === "none") return noValue(at, located, truncated);
     if (check.tolerance !== undefined && typeof check.value === "number") {
       // A cut element's kept runs can join into a number the file never held.
-      const join = joinsElementText(
-        entry?.format,
-        read.view,
-        check.pointer,
-        located.value,
-      );
+      const join =
+        isXmlElement(located.value) &&
+        selectorFormat(entry, check.pointer) === "xml";
       if (join && truncated) return undecided(check.file);
       return nearVerdict(
         at,
@@ -477,7 +471,7 @@ const tableOf = (
   check: Check<"row_present" | "row_absent" | "row_count">,
   view: JsonValue | null,
 ):
-  | { columns: JsonValue[]; rows: JsonValue[]; truncated: boolean }
+  | { columns: JsonValue[]; rows: JsonValue[][]; truncated: boolean }
   | Verdict => {
   const sqlite = isRecord(view) ? view : {};
   const tables = isRecord(sqlite.tables) ? sqlite.tables : {};
@@ -493,7 +487,7 @@ const tableOf = (
     );
   return {
     columns: Array.isArray(read.columns) ? read.columns : [],
-    rows: Array.isArray(read.rows) ? read.rows : [],
+    rows: Array.isArray(read.rows) ? read.rows.filter(Array.isArray) : [],
     truncated: read.truncated === true,
   };
 };
@@ -529,11 +523,7 @@ const rowVerdict = (
   if ("passed" in table) return table;
   const { columns, rows } = table;
   const name = `${check.file} table ${check.table}`;
-  const n = countTaskRows(
-    columns,
-    rows.filter(Array.isArray),
-    check.where ?? {},
-  );
+  const n = countTaskRows(columns, rows, check.where ?? {});
   if (check.kind === "row_present")
     return n > 0
       ? pass(`${name} has a row with ${shown(check.where)}`)
@@ -560,13 +550,12 @@ const verdict = (
 ): Verdict => {
   switch (check.kind) {
     case "file_present":
-      return entry === undefined
-        ? fail(`${check.file} does not exist`)
-        : pass(`${check.file} exists`);
-    case "file_absent":
-      return entry === undefined
-        ? pass(`${check.file} does not exist`)
-        : fail(`${check.file} exists`);
+    case "file_absent": {
+      const present = entry !== undefined;
+      return (present === (check.kind === "file_present") ? pass : fail)(
+        `${check.file} ${present ? "exists" : "does not exist"}`,
+      );
+    }
     case "lines_present":
     case "lines_absent":
     case "line_count":

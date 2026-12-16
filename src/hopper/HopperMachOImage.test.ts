@@ -171,6 +171,7 @@ it("retains Hopper FAT selection across short header, table and slice reads", as
   });
   expect(actual).toEqual(expected);
   expect(shortReads).toBeGreaterThan(5);
+  expect(handles.length).toBeGreaterThan(0);
   expect(handles.every((handle) => handle.fd === -1)).toBe(true);
 });
 

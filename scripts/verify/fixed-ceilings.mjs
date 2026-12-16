@@ -5,10 +5,7 @@ import {
   compareCountedBaseline,
   reconcileBaselineFile,
 } from "./counted-baseline.mjs";
-import {
-  authoredOnlyRefusalCount,
-  fixedCeilingDeclarations,
-} from "./fixed-ceiling-guard.mjs";
+import { fixedCeilingFacts } from "./fixed-ceiling-guard.mjs";
 
 // Every fixed ceiling a refusal declares (`fixedAllowanceOptions`,
 // `fixedProducerInputAllowance`, `artifactFixedLimitFailure` or an inline
@@ -180,9 +177,9 @@ const main = async () => {
   for (const file of await sourceFiles(join(root, "src"))) {
     const path = relative(root, file).split(sep).join("/");
     const content = await readFile(file, "utf8");
-    const found = fixedCeilingDeclarations(content, path);
+    const { declarations: found, authoredOnlyRefusals: count } =
+      fixedCeilingFacts(content, path);
     if (found.size > 0) declarations.set(path, found);
-    const count = authoredOnlyRefusalCount(content, path);
     if (count > 0) authored.set(path, count);
   }
   const registry = JSON.parse(await readFile(registryPath, "utf8"));

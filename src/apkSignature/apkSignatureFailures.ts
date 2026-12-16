@@ -10,11 +10,10 @@ import {
   type ArtifactFilePrimaryFacts,
   artifactFileCancellationError,
   projectStableArtifactFailure,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
-  AnalysisInputError,
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
   unsupportedTarget,
@@ -33,10 +32,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_apk_signature";
 
-/**
- * Damaged archive or signing structures are the selected target's bytes, not
- * the request: a malformed target, at the offset where decoding failed.
- */
 const malformedApk = (
   path: string,
   detail: string,
@@ -49,7 +44,6 @@ const malformedApk = (
     ...(offset === undefined ? {} : { offset }),
   });
 
-/** Map a tagged signing-block framing failure to the shared analysis error algebra. */
 export const mapApkBlockError = (
   error: ApkSigningBlockError,
   path: string,
@@ -102,7 +96,6 @@ export const mapApkBlockError = (
   }
 };
 
-/** Map a tagged signer/lineage decoding failure, naming the scheme it came from. */
 export const mapApkSchemeError = (
   error: ApkSchemeError,
   scheme: string,
@@ -123,7 +116,6 @@ export const mapApkSchemeError = (
   });
 };
 
-/** A central directory that cannot be walked leaves v1 presence unknown: refuse. */
 export const mapCentralDirectoryError = (
   error: ApkCentralDirectoryError,
   path: string,
@@ -144,7 +136,6 @@ export const mapCentralDirectoryError = (
   });
 };
 
-/** More v1 signers than a signed APK carries: refused rather than decoded. */
 export const v1SignerCapacityError = (limit: number): AnalysisError =>
   new AnalysisResourceConstraintError(
     OPERATION,
@@ -157,7 +148,6 @@ export const v1SignerCapacityError = (limit: number): AnalysisError =>
     ),
   );
 
-/** The decoded result would exceed the inline output budget. */
 export const apkOutputBudgetError = (projectedBytes: number): AnalysisError =>
   new AnalysisResourceConstraintError(
     OPERATION,
@@ -174,11 +164,6 @@ export const apkOutputBudgetError = (projectedBytes: number): AnalysisError =>
     ),
   );
 
-/**
- * Map a read or analysis failure, keeping a failed descriptor close as a
- * cleanup fact bound to the error (its lease retried by the provider's
- * close()), as the other stable-read providers do.
- */
 export const apkSignatureFailure = (
   cause: unknown,
   path: string,
@@ -193,7 +178,6 @@ export const apkSignatureFailure = (
     identity,
   );
 
-/** Distinguish cancellation, access, integrity and limits for the primary failure. */
 const primaryFailure = (
   facts: ArtifactFilePrimaryFacts,
   path: string,
@@ -206,32 +190,12 @@ const primaryFailure = (
     cause instanceof ArtifactReaderFailure
   )
     return artifactReaderFailure(cause, path);
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(OPERATION, path, cause.code, {
-        cause,
-      });
-    if (
-      ["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"].includes(
-        String(cause.code),
-      )
-    )
-      return new AnalysisInputError(OPERATION, { cause }, [
-        {
-          path: ["path"],
-          reason: "invalid_value",
-          message: `No regular file can be read at the selected path (${String(cause.code)}): ${path}.`,
-        },
-      ]);
-  }
-  return adapterFailure(cause, path);
+  return (
+    projectSelectedArtifactFileFailure(cause, OPERATION, path, "APK") ??
+    adapterFailure(cause, path)
+  );
 };
 
-/**
- * The reader owns the meaning of its tagged failures: only a path that is not
- * a regular file describes the caller's selection. I/O, an unavailable or
- * closed resource scope, and a non-byte stream are execution failures.
- */
 const artifactReaderFailure = (
   cause: ArtifactReaderFailure,
   path: string,

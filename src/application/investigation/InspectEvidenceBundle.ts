@@ -16,7 +16,6 @@ import {
 
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
-/** Fields owned by particular deliveries, refused elsewhere rather than ignored. */
 const DELIVERY_FIELDS = [
   ["offset", ["summary", "records", "links"]],
   ["limit", ["summary", "records", "links"]],
@@ -25,7 +24,6 @@ const DELIVERY_FIELDS = [
   ["link_status", ["links"]],
 ] as const;
 
-/** Select complete delivery, discovery metadata, complete records, or link membership. */
 export const inspectEvidenceBundle = (
   source:
     | EvidenceBundle
@@ -93,7 +91,7 @@ export const inspectEvidenceBundle = (
       selectExactEvidenceRecord(
         source,
         { ...options.filters, evidence_id: options.filters.evidence_id },
-        { offset: options.offset, limit: options.limit },
+        options,
       ),
     );
   if (options.detail === "complete")
@@ -107,12 +105,7 @@ export const inspectEvidenceBundle = (
       ? source.evidenceInspectionRecords()
       : source;
   if (options.detail === "records")
-    return ok(
-      selectEvidenceRecords(bundle, options.filters, {
-        offset: options.offset,
-        limit: options.limit,
-      }),
-    );
+    return ok(selectEvidenceRecords(bundle, options.filters, options));
   if (options.detail === "links")
     return ok(
       inspectEvidenceLinks(bundle, options.filters, {
@@ -123,10 +116,5 @@ export const inspectEvidenceBundle = (
         limit: options.limit,
       }),
     );
-  return ok(
-    summarizeEvidenceBundle(bundle, options.filters, {
-      offset: options.offset,
-      limit: options.limit,
-    }),
-  );
+  return ok(summarizeEvidenceBundle(bundle, options.filters, options));
 };

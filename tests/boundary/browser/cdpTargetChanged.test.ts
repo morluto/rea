@@ -38,18 +38,6 @@ const frameTree = (origin: string, document: Document) => ({
   },
 });
 
-/** Answer the first `reads` frame-tree reads with `before`, later ones with `after`. */
-const frameTrees =
-  (
-    reads: number,
-    before: Document,
-    after: Document,
-  ): NonNullable<FakeOptions["commandResult"]> =>
-  ({ method }, origin, frameReads) =>
-    method === "Page.getFrameTree"
-      ? frameTree(origin, frameReads > reads ? after : before)
-      : undefined;
-
 /** Answer frame-tree read N with `documents[N - 1]`, repeating the last one. */
 const frameTreeSequence =
   (documents: readonly Document[]): NonNullable<FakeOptions["commandResult"]> =>
@@ -148,7 +136,11 @@ describe("page capture", () => {
     "reports $name as $outcome",
     async ({ before, after, outcome }) => {
       const result = await inspect({
-        commandResult: frameTrees(2, before ?? known, after),
+        commandResult: frameTreeSequence([
+          before ?? known,
+          before ?? known,
+          after,
+        ]),
       });
       expectOutcome(result, outcome, "frames");
     },
@@ -229,7 +221,7 @@ describe("page capture", () => {
   }[])("reports $name as $outcome", async ({ frame, before, outcome }) => {
     const result = await inspect({
       eventsBeforeReply: ["Network.enable"],
-      commandResult: frameTrees(99, before ?? known, before ?? known),
+      commandResult: frameTreeSequence([before ?? known]),
       commandEvents: (command, origin) =>
         command.method === "Network.enable"
           ? [
@@ -291,7 +283,7 @@ describe("WebMCP discovery", () => {
     "reports $name as $outcome",
     async ({ before, after, outcome }) => {
       const result = await discover({
-        commandResult: frameTrees(1, before ?? known, after),
+        commandResult: frameTreeSequence([before ?? known, after]),
       });
       expectOutcome(result, outcome, "webmcp_tools");
       if (result.ok) expect(result.value.target.url).toMatch(/\/app$/u);
@@ -318,7 +310,7 @@ describe("screenshot capture", () => {
     },
   ] as const)("reports $name as $outcome", async ({ after, outcome }) => {
     const browser = await start({
-      commandResult: frameTrees(1, known, after),
+      commandResult: frameTreeSequence([known, after]),
     });
     const result = await new CdpBrowserProvider().captureScreenshot(
       captureWebScreenshotInputSchema.parse({
@@ -406,7 +398,7 @@ const runWithRootEvent = async (
     consumer === "page capture" ? "Network.enable" : "Page.getLayoutMetrics";
   const browser = await start({
     eventsBeforeReply: [emits],
-    commandResult: frameTrees(99, known, known),
+    commandResult: frameTreeSequence([known]),
     commandEvents: (command, origin) =>
       command.method === emits ? [event(command, origin)] : undefined,
   });

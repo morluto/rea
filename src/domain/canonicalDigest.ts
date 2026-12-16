@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { JsonKeyEncoder } from "./jsonSerialization.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
 /** Streaming SHA-256 over the canonical bytes used by stored REA evidence. */
@@ -39,6 +40,10 @@ export const digestCanonicalValue = (
   flush();
   return hash.digest("hex");
 };
+
+/** Attach a caller-selected identity prefix to the canonical digest of its facts. */
+export const prefixedCanonicalId = (prefix: string, facts: unknown): string =>
+  `${prefix}_${digestCanonicalValue(facts)}`;
 
 /** Preserve existing evidence identities, including escaped unpaired UTF-16. */
 export const serializeCanonicalValue = (value: unknown): string | undefined => {
@@ -84,6 +89,7 @@ const emitCanonical = (
   value: unknown,
   emit: Emit,
   ancestors: Set<object>,
+  rowKeys?: JsonKeyEncoder,
 ): boolean => {
   if (typeof value === "number" && !Number.isFinite(value))
     throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
@@ -98,20 +104,29 @@ const emitCanonical = (
   try {
     if ("toJSON" in value && typeof value.toJSON === "function") {
       const normalized: unknown = value.toJSON();
-      return emitCanonical(normalized, emit, ancestors);
+      return emitCanonical(normalized, emit, ancestors, rowKeys);
     }
     if (Array.isArray(value)) {
       emit("[");
       const length = value.length;
+      let keys = rowKeys;
       for (let index = 0; index < length; index += 1) {
         if (index > 0) emit(",");
         // Preserve canonicalize's sparse-array and unsupported-value behavior.
         if (!(index in value)) continue;
         const item: unknown = value[index];
+        if (
+          keys === undefined &&
+          length > 1 &&
+          item !== null &&
+          typeof item === "object"
+        )
+          keys = new JsonKeyEncoder();
         emitCanonical(
           item === undefined || typeof item === "symbol" ? null : item,
           emit,
           ancestors,
+          keys,
         );
       }
       emit("]");
@@ -137,9 +152,9 @@ const emitCanonical = (
         const item: unknown = record[key];
         if (!first) emit(",");
         first = false;
-        emit(JSON.stringify(key));
+        emit(rowKeys?.encode(key) ?? JSON.stringify(key));
         emit(":");
-        if (!emitCanonical(item, emit, ancestors)) emit("undefined");
+        if (!emitCanonical(item, emit, ancestors, rowKeys)) emit("undefined");
       }
       emit("}");
     }

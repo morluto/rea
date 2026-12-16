@@ -34,18 +34,15 @@ export const parseXmlPlistIntegerLiteral = (
 export const decodeXmlPlistDateLiteral = (
   raw: string,
 ): Result<Date, "invalid-literal" | "unrepresentable"> => {
-  const match = /^(-?)(\d+)-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/u.exec(
-    raw,
-  );
+  const match = /^(-?\d+)-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/u.exec(raw);
   if (match === null) return err("invalid-literal");
 
-  const yearMagnitude = Number(match[2]);
-  const year = match[1] === "-" ? -yearMagnitude : yearMagnitude;
-  const month = Number(match[3]);
-  const day = Number(match[4]);
-  const hour = Number(match[5]);
-  const minute = Number(match[6]);
-  const second = Number(match[7]);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
 
   if (
     !Number.isSafeInteger(year) ||

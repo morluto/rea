@@ -1,3 +1,4 @@
+import { gamecubeDolTargetFixture } from "../domain/gamecubeDol.fixture.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
 import { describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ import {
 } from "../../tests/fixtures/idaMcp.js";
 import { inspectIdaRegistration } from "./IdaDoctor.js";
 import { IdaProvider } from "./IdaProvider.js";
+import { IDA_NOT_CONFIGURED_REMEDIATION } from "./IdaConfiguration.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 
 it.each([
@@ -56,6 +58,11 @@ it.each([
       expect(snapshot.availability.diagnostics).not.toHaveProperty(
         "configuration_remediation",
       );
+      // An unset registration keeps IDA's explanation in the repair itself.
+      if (!selected && snapshot.availability.status === "unavailable")
+        expect(snapshot.availability.remediation).toBe(
+          IDA_NOT_CONFIGURED_REMEDIATION,
+        );
       // Doctor reports the runtime's repair for a selected registration.
       if (selected && snapshot.availability.status === "unavailable") {
         const doctor = await inspectIdaRegistration(path, {
@@ -196,25 +203,7 @@ describe("IDA provider target support", () => {
     if (!config.ok) throw new Error("expected valid configuration");
     const provider = new IdaProvider(config.value, {});
     expect(
-      provider.inspectTargetSupport({
-        path: "/tmp/game.dol",
-        sha256: "a".repeat(64),
-        kind: "executable",
-        format: "gamecube-dol",
-        architecture: "powerpc",
-        availableArchitectures: ["powerpc"],
-        byteOrder: "big",
-        bits: 32,
-        entryPoint: "0x80003100",
-        entryPointSource: "dol-header",
-        dol: {
-          sections: [],
-          bss: { address: 0, size: 0 },
-          bssOverlaps: [],
-          bssGaps: [],
-          entryPoint: 0x8000_3100,
-        },
-      }),
+      provider.inspectTargetSupport(gamecubeDolTargetFixture()),
     ).toMatchObject({
       status: "unsupported",
       code: "target_format_unsupported",

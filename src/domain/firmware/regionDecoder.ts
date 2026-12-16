@@ -16,11 +16,14 @@ export interface RegionDecodeFailure {
     readonly requiredBytes: number;
   };
   readonly boundary?: ArtifactLimitBoundary;
-  /** Exact per-call admission and measured requirement at the decoder boundary. */
+  /**
+   * Exact per-call admission at the decoder boundary, and its requirement
+   * when the input declares it.
+   */
   readonly readerLimit?: {
     readonly parameter: ArtifactReaderLimitParameter;
     readonly effective: number;
-    readonly required: number;
+    readonly required?: number;
     readonly unit: "bytes" | "count";
   };
   /**
@@ -35,6 +38,19 @@ export interface RegionDecoder<Image> {
   write(chunk: Uint8Array): Result<void, RegionDecodeFailure>;
   finish(): Result<Image, RegionDecodeFailure>;
 }
+
+/** Refuse the stated file size before constructing the format's decoder. */
+export const regionFileSizeLimit = (
+  fileBytes: number,
+  maximumBytes: number,
+): Result<never, RegionDecodeFailure> | undefined =>
+  Number.isSafeInteger(fileBytes) && fileBytes >= 0 && fileBytes <= maximumBytes
+    ? undefined
+    : err({
+        kind: "limit",
+        boundary: "file-size",
+        message: `file is ${String(fileBytes)} bytes, exceeding the fixed ${String(maximumBytes)}-byte (${String(maximumBytes / (1024 * 1024))} MiB) ceiling`,
+      });
 
 /** Retain up to the admitted file size and decode the bytes received so far. */
 export const createBufferedRegionDecoder = <Image>(

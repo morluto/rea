@@ -1,5 +1,5 @@
 import { BinaryReader } from "../binaryContainer.js";
-import { decodeStrictUtf8 } from "../strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { readMemberReferenceRowFacts } from "./managedMemberReferenceRows.js";
 import { readTypeDefinitionRowFacts } from "./managedTypeDefinitionRows.js";
 import { managedDecodeBudget } from "./managedDecodeBudget.js";
@@ -20,6 +20,7 @@ import {
 } from "./managedMetadataLayout.js";
 import {
   metadataRowCursor,
+  type MetadataRowCursor,
   readManagedCompressedUnsigned,
   decodeMetadataCodedIndex,
   type ManagedCodedIndex,
@@ -47,19 +48,18 @@ type CustomAttribute = ManagedArtifactInspection["attributes"][number];
 
 const publicKeyIdentity = (
   bytes: Buffer,
-  kind: "public-key" | "public-key-token",
+  flags: number,
   layout: ManagedMetadataLayout,
-): AssemblyIdentity["public_key"] => ({
-  kind: bytes.length === 0 ? "none" : kind,
-  byte_length: bytes.length,
-  sha256:
-    bytes.length === 0
-      ? null
-      : managedDecodeBudget(layout).digest(bytes, "sha256"),
-  token:
-    bytes.length === 0
-      ? null
-      : kind === "public-key"
+): AssemblyIdentity["public_key"] => {
+  if (bytes.length === 0)
+    return { kind: "none", byte_length: 0, sha256: null, token: null };
+  const kind = (flags & 1) === 0 ? "public-key-token" : "public-key";
+  return {
+    kind,
+    byte_length: bytes.length,
+    sha256: managedDecodeBudget(layout).digest(bytes, "sha256"),
+    token:
+      kind === "public-key"
         ? Buffer.from(managedDecodeBudget(layout).digest(bytes, "sha1"), "hex")
             .subarray(-8)
             .reverse()
@@ -67,7 +67,8 @@ const publicKeyIdentity = (
         : bytes.length === 8
           ? bytes.toString("hex")
           : null,
-});
+  };
+};
 
 export const readModule = (
   bytes: Buffer,
@@ -110,6 +111,9 @@ export const readModule = (
     : { ...facts, name };
 };
 
+const readAssemblyVersion = (row: MetadataRowCursor) =>
+  [row.u16(), row.u16(), row.u16(), row.u16()].join(".");
+
 export const readAssembly = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -118,57 +122,42 @@ export const readAssembly = (
   if (table === undefined || table.rowCount === 0) return null;
   const cursor = metadataRowCursor(bytes, layout, 32, 1);
   const hashAlgorithm = cursor.u32();
-  const version = [cursor.u16(), cursor.u16(), cursor.u16(), cursor.u16()].join(
-    ".",
-  );
+  const version = readAssemblyVersion(cursor);
   const flags = cursor.u32();
   const key = readMetadataBlob(
     bytes,
     layout,
     cursor.readIndex(layout.blobIndexSize),
   );
-  const name = readMetadataString(
-    bytes,
-    layout,
-    cursor.readIndex(layout.stringIndexSize),
-  );
-  const culture = readMetadataString(
-    bytes,
-    layout,
-    cursor.readIndex(layout.stringIndexSize),
-  );
+  const name = cursor.readString(layout);
+  const culture = cursor.readString(layout);
   return {
     name,
     version,
     culture: culture.length === 0 ? null : culture,
     flags,
     hash_algorithm: hashAlgorithm,
-    public_key: publicKeyIdentity(
-      key,
-      (flags & 1) === 0 ? "public-key-token" : "public-key",
-      layout,
-    ),
+    public_key: publicKeyIdentity(key, flags, layout),
     token: metadataToken(32, 1),
     row_offset: table.offset,
   };
 };
 
 /** One owner for the shared AssemblyRef prefix and column indexes. */
-const assemblyReferenceHeader = (
+const assemblyRefHeader = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
   row: number,
 ) => {
   const cursor = metadataRowCursor(bytes, layout, 35, row);
-  const version = [cursor.u16(), cursor.u16(), cursor.u16(), cursor.u16()].join(
-    ".",
-  );
   return {
     cursor,
-    version,
+    version: readAssemblyVersion(cursor),
     flags: cursor.u32(),
     keyIndex: cursor.readIndex(layout.blobIndexSize),
-    nameIndex: cursor.readIndex(layout.stringIndexSize),
+    name: cursor.readString(layout),
+    token: metadataToken(35, row),
+    row_offset: cursor.start,
   };
 };
 
@@ -178,12 +167,8 @@ export const readAssemblyReferenceName = (
   layout: ManagedMetadataLayout,
   row: number,
 ): Pick<AssemblyReference, "name" | "token" | "row_offset"> => {
-  const { nameIndex } = assemblyReferenceHeader(bytes, layout, row);
-  return {
-    name: readMetadataString(bytes, layout, nameIndex),
-    token: metadataToken(35, row),
-    row_offset: metadataRowOffset(layout, 35, row),
-  };
+  const { name, token, row_offset } = assemblyRefHeader(bytes, layout, row);
+  return { name, token, row_offset };
 };
 
 export const readAssemblyReference = (
@@ -191,16 +176,11 @@ export const readAssemblyReference = (
   layout: ManagedMetadataLayout,
   row: number,
 ): { readonly name: string; readonly reference: AssemblyReference | null } => {
-  const { cursor, version, flags, keyIndex, nameIndex } =
-    assemblyReferenceHeader(bytes, layout, row);
-  const name = readMetadataString(bytes, layout, nameIndex);
+  const { cursor, version, flags, keyIndex, name, token, row_offset } =
+    assemblyRefHeader(bytes, layout, row);
   try {
     const keyOrToken = readMetadataBlob(bytes, layout, keyIndex);
-    const culture = readMetadataString(
-      bytes,
-      layout,
-      cursor.readIndex(layout.stringIndexSize),
-    );
+    const culture = cursor.readString(layout);
     const hashValue = readMetadataBlob(
       bytes,
       layout,
@@ -211,18 +191,14 @@ export const readAssemblyReference = (
       version,
       culture: culture.length === 0 ? null : culture,
       flags,
-      public_key_or_token: publicKeyIdentity(
-        keyOrToken,
-        (flags & 1) === 0 ? "public-key-token" : "public-key",
-        layout,
-      ),
+      public_key_or_token: publicKeyIdentity(keyOrToken, flags, layout),
       hash_value_sha256:
         hashValue.length === 0
           ? null
           : managedDecodeBudget(layout).digest(hashValue, "sha256"),
       hash_value_length: hashValue.length,
-      token: metadataToken(35, row),
-      row_offset: metadataRowOffset(layout, 35, row),
+      token,
+      row_offset,
     };
     return { name, reference };
   } catch (cause: unknown) {
@@ -237,6 +213,12 @@ export type ManagedMetadataTypeNameLookup = (
   table: 1 | 2,
   row: number,
 ) => string | null;
+
+interface ResolvedTypeName {
+  readonly fullName: string;
+  readonly depth: number;
+  readonly utf8Bytes: number;
+}
 
 /** Resolve the display name from the same validated nesting facts used by member parsing. */
 export const managedMetadataTypeNames = (
@@ -255,36 +237,23 @@ export const managedMetadataTypeNames = (
     managedDecodeBudget(layout).reserve(parsedTypes.types.length * 128, null);
     for (const { row, type } of parsedTypes.types) definitions.set(row, type);
   }
-  const cache = new Map<
-    string,
-    {
-      readonly fullName: string;
-      readonly depth: number;
-      readonly utf8Bytes: number;
-    } | null
-  >();
+  const cache = new Map<string, ResolvedTypeName | null>();
+  const cacheUnresolved = (key: string): null => {
+    cache.set(key, null);
+    return null;
+  };
   const depthLimit = Symbol("type-name-depth-limit");
   const resolve = (
     table: 1 | 2,
     row: number,
     active: ReadonlySet<string> = new Set(),
-  ):
-    | {
-        readonly fullName: string;
-        readonly depth: number;
-        readonly utf8Bytes: number;
-      }
-    | null
-    | typeof depthLimit => {
+  ): ResolvedTypeName | null | typeof depthLimit => {
     const key = `${String(table)}:${String(row)}`;
     if (cache.has(key)) return cache.get(key) ?? null;
     const descriptor = layout.table(table);
     if (descriptor === undefined || row < 1 || row > descriptor.rowCount)
       return null;
-    if (active.has(key)) {
-      cache.set(key, null);
-      return null;
-    }
+    if (active.has(key)) return cacheUnresolved(key);
     if (active.size >= MAX_TYPE_NESTING_DEPTH) return depthLimit;
     managedDecodeBudget(layout).reserve(128, null);
     let name: string;
@@ -292,21 +261,14 @@ export const managedMetadataTypeNames = (
     let parentRow: number | null;
     if (table === 1) {
       const reference = references(row);
-      if (reference === null || !reference.scopeValid) {
-        cache.set(key, null);
-        return null;
-      }
+      if (reference === null || !reference.scopeValid)
+        return cacheUnresolved(key);
       ({ name, namespace, enclosingRow: parentRow } = reference);
     } else {
-      if (!nesting.complete) {
-        cache.set(key, null);
-        return null;
-      }
+      if (!nesting.complete) return cacheUnresolved(key);
       const parsed = definitions.get(row);
-      if (parsedTypes !== undefined && parsed === undefined) {
-        cache.set(key, null);
-        return null;
-      }
+      if (parsedTypes !== undefined && parsed === undefined)
+        return cacheUnresolved(key);
       let flags: number;
       if (parsed !== undefined) {
         name = parsed.name;
@@ -326,10 +288,7 @@ export const managedMetadataTypeNames = (
       }
       parentRow = nesting.enclosing.get(row) ?? null;
       const isNested = (flags & 0x7) >= 2;
-      if (isNested !== (parentRow !== null)) {
-        cache.set(key, null);
-        return null;
-      }
+      if (isNested !== (parentRow !== null)) return cacheUnresolved(key);
     }
     let fullName: string | null;
     let depth = 1;
@@ -432,13 +391,7 @@ const decodeFixedString = (
   const start = 2 + width;
   if (start > blob.length - length) return null;
   managedDecodeBudget(layout).reserveString(length, metadataBlobOffset(layout));
-  try {
-    return decodeStrictUtf8(blob.subarray(start, start + length), "preserve");
-  } catch (cause: unknown) {
-    // Invalid UTF-8 blobs decode as null.
-    void cause;
-    return null;
-  }
+  return decodeUtf8PreservingBomOrNull(blob.subarray(start, start + length));
 };
 
 export const readCustomAttribute = (
@@ -524,21 +477,30 @@ interface ReadResourceContext {
   readonly issues: ManagedParseIssue[];
 }
 
-export const readResource = ({
-  bytes,
-  layout,
-  row,
-  directory,
-  issues,
-}: ReadResourceContext): ManagedResource => {
+/** One ManifestResource row's columns, without its data. */
+export interface ManifestResourceRow {
+  readonly token: string;
+  readonly rowOffset: number;
+  /** Offset of an embedded resource's length prefix in the Resources directory. */
+  readonly declaredOffset: number;
+  readonly flags: number;
+  readonly name: string;
+  readonly visibility: "public" | "private" | "unknown";
+  /** Null for a resource embedded in this module; invalid indexes add an issue. */
+  readonly implementation: ReturnType<typeof decodeMetadataCodedIndex>;
+}
+
+/** Read ManifestResource row `row`; an invalid implementation index adds an issue. */
+export const readManifestResourceRow = (
+  bytes: Buffer,
+  layout: ManagedMetadataLayout,
+  row: number,
+  issues: ManagedParseIssue[],
+): ManifestResourceRow => {
   const cursor = metadataRowCursor(bytes, layout, 40, row);
   const declaredOffset = cursor.u32();
   const flags = cursor.u32();
-  const name = readMetadataString(
-    bytes,
-    layout,
-    cursor.readIndex(layout.stringIndexSize),
-  );
+  const name = cursor.readString(layout);
   const implementationOffset = cursor.offset;
   const implementationRaw = cursor.readIndex(
     layout.codedIndexSize("Implementation"),
@@ -556,6 +518,34 @@ export const readResource = ({
       offset: implementationOffset,
       detail: `ManifestResource implementation coded index 0x${implementationRaw.toString(16)} is invalid: ${implementation.reason}`,
     });
+  return {
+    token: metadataToken(40, row),
+    rowOffset: cursor.start,
+    declaredOffset,
+    flags,
+    name,
+    visibility:
+      (flags & 7) === 1 ? "public" : (flags & 7) === 2 ? "private" : "unknown",
+    implementation,
+  };
+};
+
+export const readResource = ({
+  bytes,
+  layout,
+  row,
+  directory,
+  issues,
+}: ReadResourceContext): ManagedResource => {
+  const {
+    declaredOffset,
+    flags,
+    name,
+    visibility,
+    implementation,
+    token,
+    rowOffset,
+  } = readManifestResourceRow(bytes, layout, row, issues);
   let dataLength: number | null = null;
   let dataSha256: string | null = null;
   if (implementation.kind === "null") {
@@ -587,15 +577,14 @@ export const readResource = ({
   return {
     name,
     flags,
-    visibility:
-      (flags & 7) === 1 ? "public" : (flags & 7) === 2 ? "private" : "unknown",
+    visibility,
     implementation_token:
       implementation.kind === "valid" ? implementation.token : null,
     embedded: implementation.kind === "null",
     declared_offset: declaredOffset,
     data_length: dataLength,
     data_sha256: dataSha256,
-    token: metadataToken(40, row),
-    row_offset: cursor.start,
+    token,
+    row_offset: rowOffset,
   };
 };

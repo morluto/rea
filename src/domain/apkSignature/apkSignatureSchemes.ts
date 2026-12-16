@@ -78,11 +78,7 @@ class LeReader {
   offset = 0;
   private readonly reader: BinaryReader;
   constructor(private readonly bytes: Uint8Array) {
-    this.reader = new BinaryReader(
-      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-      true,
-      "apk",
-    );
+    this.reader = BinaryReader.fromView(bytes, true, "apk");
   }
   get remaining(): number {
     return this.bytes.length - this.offset;

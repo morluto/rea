@@ -6,7 +6,7 @@ import {
 } from "../apple/machoTargetSelection.js";
 import { BINARY_ARCHITECTURES } from "../binaryTargetTypes.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
-import { digestSchema } from "../digests.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { maxStructureBytesSchema } from "./nativeStructureBudget.js";
@@ -219,11 +219,7 @@ const commandSchema = z.strictObject({
 });
 
 export const machoFunctionStartsSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: uint,
-  }),
+  artifact: artifactReportSourceSchema(uint),
   format: z.literal("macho"),
   architecture: z.enum(BINARY_ARCHITECTURES).nullable(),
   bits: z.union([z.literal(32), z.literal(64)]),

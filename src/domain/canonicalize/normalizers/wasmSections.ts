@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { knownCoverage } from "../../coverageAccumulator.js";
 import { readLeb128, ULEB32 } from "../../leb128.js";
 import { isStrictUtf8, strictUtf8Decoder } from "../../strictUtf8.js";
 import type {
@@ -490,13 +491,13 @@ const canonicalize = (
     collapsed,
     reductions,
     coverage: {
-      status:
-        truncated ||
-        omitted ||
-        malformed.examined > 0 ||
-        invalidName.examined > 0
-          ? "partial"
-          : "complete",
+      status: knownCoverage(
+        !truncated &&
+          !omitted &&
+          malformed.examined === 0 &&
+          invalidName.examined === 0,
+        "sections omitted or unverified",
+      ),
       examined: sectionsExamined,
       total: truncated ? null : sectionsExamined,
       truncated,

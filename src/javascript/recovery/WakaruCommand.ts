@@ -101,7 +101,7 @@ export const resolveWakaruCommand = async (
     const reason = `Wakaru recovery runs only on Linux x64; this host is ${host.platform} ${host.architecture}`;
     throw new AnalysisCapabilityUnavailableError("wakaru", OPERATION, reason, {
       userMessage: `${reason}.`,
-      remediationAction: `Run ${OPERATION} on a Linux x64 host with REA_WAKARU_COMMAND set; no setting enables it on this host.`,
+      remediationAction: `Run recover_javascript_sources on Linux x64 with REA_WAKARU_COMMAND set, or analyze an externally recovered modules directory on this host with analyze_javascript_application. See docs/guides/javascript/javascript-recovery.md#unsupported-hosts-and-manual-recovery-example-windows.`,
     });
   }
   const configured = environment.REA_WAKARU_COMMAND;
@@ -236,7 +236,8 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
   );
   let failure: unknown;
   try {
-    while (!(await supervisor.waitForOutputClose(100))) {
+    for (;;) {
+      const outputClosed = await supervisor.waitForOutputClose(100);
       checkRecoveryDeadline(context.deadline, context.signal);
       if (oversized)
         throw new AnalysisOutputError(
@@ -246,6 +247,7 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
             `Wakaru diagnostic stream exceeds the ${String(RECOVERY_LIMITS.reportBytes)}-byte report allowance`,
           ),
         );
+      if (outputClosed) break;
       if (context.staging !== undefined)
         await inventoryRecoveryFiles(
           context.staging,
@@ -253,15 +255,6 @@ export const runWakaruCommand = async (context: WakaruCommandContext) => {
           context.resources,
         );
     }
-    checkRecoveryDeadline(context.deadline, context.signal);
-    if (oversized)
-      throw new AnalysisOutputError(
-        OPERATION,
-        "Wakaru diagnostic stream exceeds 8 MiB",
-        wakaruFixedLimitRecovery(
-          `Wakaru diagnostic stream exceeds the ${String(RECOVERY_LIMITS.reportBytes)}-byte report allowance`,
-        ),
-      );
   } catch (cause: unknown) {
     failure = cause;
   }

@@ -1,4 +1,4 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { err, ok } from "./result.js";
 import type { FileMapping, ZeroFillMapping } from "./virtualFileMapping.js";
 
@@ -24,13 +24,7 @@ export const readElfProgramHeader = (
       kind: "malformed" as const,
       message: "ELF program header is truncated",
     });
-  const reader = new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    littleEndian,
-    "elf",
-  );
+  const reader = new BinaryReader(bufferView(bytes), littleEndian, "elf");
   return ok({
     type: reader.u32(0),
     flags: reader.u32(wide ? 4 : 24),

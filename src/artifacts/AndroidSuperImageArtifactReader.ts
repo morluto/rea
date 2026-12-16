@@ -23,7 +23,7 @@ import {
   type ArtifactReader,
   type ArtifactTraversalOptions,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { ArtifactTraversalLimitFailure } from "./ArtifactTraversalObservation.js";
 
@@ -34,7 +34,10 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
   readonly format = ANDROID_SUPER_FORMAT;
   readonly #scope = new ArtifactResourceScope();
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #prepared:
     | { readonly inventory: Inventory; readonly limit?: ParseFailureError }
     | undefined;
@@ -62,11 +65,7 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     const { inventory, limit } = await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       this.#assertOpen(signal);
       await this.#source.read(signal);
       return this.#prepared!;
@@ -132,17 +131,10 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const { handle, initial } = await this.#source.read(signal);
+    const fileSize = initial.size;
     const inventory = await readAndroidSuperImage(
-      initial.size,
-      (offset, length) =>
-        readArtifactFileBytes(
-          this.format,
-          handle,
-          offset,
-          length,
-          initial.size,
-          signal,
-        ),
+      fileSize,
+      createExactArtifactRead(this.format, handle, fileSize, signal),
       this.limits,
     );
     await this.#source.read(signal);

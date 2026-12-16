@@ -1,12 +1,8 @@
-import { BinaryReader } from "./binaryContainer.js";
+import { BinaryReader, bufferView, readUint32At } from "./binaryContainer.js";
 
-/** Whether bytes start with a standalone Godot PCK header. */
+/** Whether bytes start with the standalone Godot PCK header magic, GDPC. */
 export const hasGodotPckHeader = (bytes: Uint8Array): boolean =>
-  bytes.length >= 4 &&
-  bytes[0] === 0x47 &&
-  bytes[1] === 0x44 &&
-  bytes[2] === 0x50 &&
-  bytes[3] === 0x43;
+  bytes.length >= 4 && readUint32At(bytes, 0, false) === 0x47445043;
 
 /** Common declared fields; support and pack extent admission belong to callers. */
 export interface GodotPckHeaderFacts {
@@ -17,13 +13,7 @@ export interface GodotPckHeaderFacts {
 }
 
 const pckReader = (bytes: Uint8Array): BinaryReader =>
-  new BinaryReader(
-    Buffer.isBuffer(bytes)
-      ? bytes
-      : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-    true,
-    "godot-pck",
-  );
+  new BinaryReader(bufferView(bytes), true, "godot-pck");
 
 /** Decode declared fields after the caller admits a complete 20-byte header. */
 export const readGodotPckHeaderFacts = (

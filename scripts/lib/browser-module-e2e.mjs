@@ -1,3 +1,7 @@
+import {
+  browserVerifierMcpClient,
+  browserVerifierMcpTransport,
+} from "./browser-verifier-mcp.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -7,18 +11,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../dist/domain/evidence.js";
 import { webModuleTraceResultSchema } from "../../dist/domain/webModuleTrace.js";
 import { NativeModuleResolver } from "../../dist/browser/modules/NativeModuleResolver.js";
 import { startBrowserModuleSite } from "../fixtures/browser-module-site.mjs";
 import { mcpTextValue } from "./mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
 
 /** Check native URL resolution against an independently loaded module graph through CLI/MCP. */
 export async function verifyBrowserModules(
@@ -49,15 +48,8 @@ export async function verifyBrowserModules(
       );
       return parseEvidence(JSON.parse(stdout));
     };
-    transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
-      env,
-      stderr: "pipe",
-    });
-    client = completeEvidenceClient(
-      new Client({ name: "module-real-e2e", version: "1" }),
-    );
+    transport = browserVerifierMcpTransport(entrypoint, env);
+    client = browserVerifierMcpClient("module-real-e2e");
     const oracle = await loadingOracle(executable, site);
     const scenario = {
       browser: { mode: "launch", executable_path: executable },

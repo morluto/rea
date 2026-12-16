@@ -66,3 +66,12 @@ it("derives NuGet folder roles from ZIP names", () => {
   expect(nugetNupkgEntryRole("lib/package/Demo.dll")).toBe("lib");
   expect(nugetNupkgEntryRole("README.md")).toBe("unknown");
 });
+
+it("gives a nested .nuspec its folder role, as NuGet reads only a root .nuspec as the manifest", () => {
+  // PackageHelper.IsManifest is IsRoot && IsNuspec; a .nuspec below a folder is
+  // an ordinary package file in that folder.
+  expect(nugetNupkgEntryRole("content/templates/Demo.nuspec")).toBe("content");
+  expect(nugetNupkgEntryRole("tools/Demo.NUSPEC")).toBe("tools");
+  expect(nugetNupkgEntryRole("samples/Demo.nuspec")).toBe("unknown");
+  expect(nugetNupkgEntryRole("./Demo.Package.nuspec")).toBe("nuspec");
+});

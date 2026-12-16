@@ -1,5 +1,5 @@
 import {
-  projectArtifactCloseFailure,
+  closeArtifactScope,
   translateArtifactFailure,
   type StableArtifactSnapshot,
   readStableArtifact,
@@ -36,16 +36,12 @@ export class CanonicalizeProvider implements CanonicalizePort {
   readonly identity = CANONICALIZE_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        CANONICALIZE_PROVIDER.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactScope(
+      this.#resources,
+      CANONICALIZE_PROVIDER,
+      OPERATION,
+    );
   }
 
   async canonicalize(
@@ -144,7 +140,7 @@ const canonicalizeFailureDialect = (
   file: {
     path: input.path,
     description: "artifact",
-    fileSize: (failure, { cause: _cause, ...details }) =>
+    fileSize: (failure, { cause: _cause, limit: _limit, ...details }) =>
       // Build the refusal through the shared parse-limit path so the limit key
       // and reason are spelled once, as the offline-artifact providers do.
       parseLimitConstraint(
@@ -169,5 +165,6 @@ const canonicalizeFailureDialect = (
   // way: a format refusal becomes the target failure of the selected path, and
   // any other reader failure its operation failure, rather than this pass naming
   // a reason the reader vocabulary no longer lets an operation carry.
-  unclassified: (cause) => translateArtifactFailure(OPERATION, input.path, cause),
+  unclassified: (cause) =>
+    translateArtifactFailure(OPERATION, input.path, cause),
 });

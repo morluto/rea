@@ -5,11 +5,9 @@ import {
   mapArtifactFileFailure,
   resolveArtifactSourcePath,
   ArtifactReaderFailure,
-  ArtifactFileCleanupFailure,
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
   artifactFileCancellationError,
-  bindArtifactFileCleanup,
   assertArtifactReadActive,
   withArtifactRegularFile,
   type ArtifactResourceScope,
@@ -33,13 +31,10 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { BinaryTargetError } from "../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { projectNativeFileCleanupFailure } from "./NativeFileCleanupFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   assertStableRegularFileIdentity,
@@ -200,41 +195,12 @@ interface PlistFileInput {
 export const nativePlistFailure = (
   cause: unknown,
   selection: NativePlistSelection | undefined,
-): AnalysisError => {
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-    const physical =
-      cause instanceof ArtifactFileCleanupFailure
-        ? cause.fileCleanupFailure
-        : undefined;
-    const previous =
-      physical?.outcome.kind === "failed"
-        ? nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection)
-        : physical?.completionCancellation === undefined
-          ? undefined
-          : cancelledBy(
-              "inspect_plist",
-              carriedReason(physical.completionCancellation.reason),
-            );
-    const previousProjection =
-      previous === undefined ? null : projectAnalysisError(previous);
-    const failure = new ProviderCleanupError(
-      IDENTITY.id,
-      cause.cleanup.resources,
-      {
-        reason: cause.cleanup.reason,
-        previous_error: previousProjection,
-      },
-      {
-        operation: "inspect_plist",
-        cause,
-        cleanupPrimary: previous,
-      },
-    );
-    bindArtifactFileCleanup(cause, failure);
-    return failure;
-  }
-  return nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection);
-};
+): AnalysisError =>
+  projectNativeFileCleanupFailure(cause, {
+    providerId: IDENTITY.id,
+    operation: "inspect_plist",
+    classifyPrimary: (facts) => nativePlistPrimaryFailure(facts, selection),
+  }) ?? nativePlistPrimaryFailure(artifactFilePrimaryFacts(cause), selection);
 
 const nativePlistPrimaryFailure = (
   { cause, origin }: ArtifactFilePrimaryFacts,

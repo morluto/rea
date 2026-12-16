@@ -10,15 +10,19 @@ import {
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import {
   gzipTarFixture,
+  withGzipComment,
   RELEASE_TAR_MEMBERS,
-} from "../../../src/artifacts/tar/tar.fixture.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+} from "../../fixtures/tar.js";
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 
-it("exposes gzip tar facts, paged members and extraction through MCP", async () => {
+it("opens, inventories and extracts gzip tar with a long comment through MCP", async () => {
   const root = await createTestTempDirectory("rea-tar-mcp-");
   const path = join(root, "package.unitypackage");
-  await writeFile(path, gzipTarFixture(RELEASE_TAR_MEMBERS));
+  await writeFile(
+    path,
+    withGzipComment(gzipTarFixture(RELEASE_TAR_MEMBERS), "C".repeat(14000)),
+  );
   const { call } = await connectLocalToolsMcp({
     REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
   });
@@ -54,10 +58,7 @@ it("exposes gzip tar facts, paged members and extraction through MCP", async () 
       ],
     });
     const extracted = await call("extract_artifact", {});
-    expect(extracted.isError, JSON.stringify(extracted)).not.toBe(true);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.structuredContent).normalized_result,
-    );
+    const result = evidenceResult(extracted, artifactExtractionResultSchema);
     outputRoot = result.output_root;
     expect(
       await readFile(join(result.output_root, "app/data.pck"), "utf8"),

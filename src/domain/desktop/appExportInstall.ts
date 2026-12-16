@@ -69,7 +69,7 @@ export interface ExportPackageFile {
   /** Where the download is put, in the environment folder. */
   readonly path: string;
   readonly architecture: string;
-  /** apt packages installed before it: the first alternative of each of its Depends and Pre-Depends entries. */
+  /** apt packages installed before it: the first alternative of each of its Depends and Pre-Depends entries, or the installed packages that provided it on the capture host. */
   readonly dependencies: readonly string[];
   /** Relationship entries that name no package REA could read. */
   readonly unreadDependencies: readonly string[];
@@ -235,18 +235,20 @@ const suppliedLibraries = (
   const supplied = new Set(
     kept.flatMap((repository) => repository.supplies ?? []),
   );
+  const retained = new Set(kept);
   const stranded = [
     ...new Set(
       repositories
-        .filter((repository) => !kept.includes(repository))
+        .filter((repository) => !retained.has(repository))
         .flatMap((repository) => repository.supplies ?? []),
     ),
   ]
     .filter((name) => !supplied.has(name))
     .sort();
+  const unavailable = new Set(stranded);
   return {
     libraryPackages: (installed.library_packages ?? []).filter(
-      (name) => !stranded.includes(name),
+      (name) => !unavailable.has(name),
     ),
     ...(stranded.length === 0 ? {} : { strandedPackages: stranded }),
   };

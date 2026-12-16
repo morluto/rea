@@ -1,6 +1,10 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
 import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
-import { hex32, type RiscvTrapSlot } from "./firmwareVectorTable.js";
+import {
+  hex32,
+  svdInterruptNameFacts,
+  type RiscvTrapSlot,
+} from "./firmwareVectorTable.js";
 
 /** Interrupt `mcause` codes of the RISC-V Privileged Architecture (mcause table, Interrupt = 1). */
 const RISCV_STANDARD_INTERRUPTS: Readonly<Record<number, string>> = {
@@ -155,22 +159,15 @@ export const decodeRiscvVectorSlots = (options: {
     const manualName = RISCV_STANDARD_INTERRUPTS[i];
     const isLocalIrq = i >= RISCV_LOCAL_INTERRUPT_CAUSE_BASE;
     const svd = isLocalIrq ? svdMap.get(i) : undefined;
-    let name: string | null = null;
-    let nameBasis: RiscvTrapSlot["name_basis"] = "observed_slot";
-    let peripheralName: string | null = null;
-    let ambiguousNames: string[] = [];
-    if (manualName !== undefined) {
-      name = manualName;
-      nameBasis = "architecture_manual";
-    } else if (svd !== undefined) {
-      if (svd.primaryName !== null) {
-        name = svd.primaryName;
-        nameBasis = "explicit_profile";
-        peripheralName = svd.primaryPeripheral;
-      } else {
-        ambiguousNames = [...svd.ambiguousNames];
-      }
-    }
+    const nameFacts =
+      manualName !== undefined
+        ? {
+            name: manualName,
+            name_basis: "architecture_manual" as const,
+            peripheral_name: null,
+            ambiguous_profile_names: [],
+          }
+        : svdInterruptNameFacts(svd);
 
     const decoded = decodeRiscvSlotInstruction(tableBytes, rel, slotAddress);
     const slotEnd = rel + (decoded.encoding === "auipc_jalr" ? 8 : 4);
@@ -187,10 +184,7 @@ export const decodeRiscvVectorSlots = (options: {
       file_offset: vectorTableOffset + rel,
       slot_address: hex32(slotAddress),
       cause_code: i,
-      name,
-      name_basis: nameBasis,
-      peripheral_name: peripheralName,
-      ambiguous_profile_names: ambiguousNames,
+      ...nameFacts,
       ...decoded,
     });
   }

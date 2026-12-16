@@ -276,6 +276,19 @@ const selectAdmittedSlice = (
   return selectedFatImage(bytes, fat, declared, []);
 };
 
+const fatSliceIdentity = (
+  slice: FatSliceDeclaration,
+  tableBytes: Uint8Array,
+): MachoTargetSelection => ({
+  kind: "macho-selected-image-v1",
+  container: "fat",
+  offset: slice.offset,
+  byte_length: slice.size,
+  cpu_type: slice.cpuType,
+  cpu_subtype: slice.cpuSubtype,
+  container_table_sha256: sha256Hex(tableBytes),
+});
+
 /** Read and validate one declared slice, binding its container identity. */
 const selectedFatImage = (
   bytes: Buffer,
@@ -288,15 +301,7 @@ const selectedFatImage = (
   return ok({
     bytes: selected.value,
     fileOffset: slice.offset,
-    selection: {
-      kind: "macho-selected-image-v1",
-      container: "fat",
-      offset: slice.offset,
-      byte_length: slice.size,
-      cpu_type: slice.cpuType,
-      cpu_subtype: slice.cpuSubtype,
-      container_table_sha256: sha256Hex(bytes.subarray(0, fat.tableEnd)),
-    },
+    selection: fatSliceIdentity(slice, bytes.subarray(0, fat.tableEnd)),
     limitations,
   });
 };
@@ -503,15 +508,7 @@ export const requireSelectedNativeImageFromReader = async (
   return {
     source: sliceByteSource(source, slice.offset, slice.size),
     fileOffset: slice.offset,
-    selection: {
-      kind: "macho-selected-image-v1",
-      container: "fat",
-      offset: slice.offset,
-      byte_length: slice.size,
-      cpu_type: slice.cpuType,
-      cpu_subtype: slice.cpuSubtype,
-      container_table_sha256: sha256Hex(tableBytes),
-    },
+    selection: fatSliceIdentity(slice, tableBytes),
     limitations,
   };
 };

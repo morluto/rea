@@ -1,22 +1,16 @@
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { z } from "zod";
-import { isAbsolute } from "node:path";
 import type { JsonValue } from "../jsonValue.js";
 import { digestSchema } from "../digests.js";
-import { localPathStringSchema } from "../localPath.js";
+import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { UEFI_FIRMWARE_LIMITS } from "./uefiLimits.js";
 
 const bytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const range = z.strictObject({ offset: bytes, length: bytes.positive() });
 const target = {
-  path: localPathStringSchema
-    .refine(isAbsolute, {
-      message:
-        "path must be an absolute local firmware image path (for example /tmp/firmware.bin)",
-    })
-    .describe(
-      "Absolute local UEFI firmware image; never executed. Relative paths are rejected.",
-    ),
+  path: absoluteLocalPathStringSchema.describe(
+    "Absolute local UEFI firmware image; never executed. Relative paths are rejected.",
+  ),
 };
 
 /** Canonical display form of a UEFI GUID or the raw parse failure kind. */
@@ -197,11 +191,9 @@ export const uefiInputSchemas = {
   }),
   extract_uefi_firmware: z.strictObject({
     ...target,
-    output_directory: localPathStringSchema
-      .refine(isAbsolute, {
-        message: "output_directory must be an absolute local filesystem path",
-      })
-      .describe("Absolute, absent output directory; parent must exist"),
+    output_directory: absoluteLocalPathStringSchema.describe(
+      "Absolute, absent output directory; parent must exist",
+    ),
     target: z
       .discriminatedUnion("kind", [
         z.strictObject({ kind: z.literal("whole-image") }),

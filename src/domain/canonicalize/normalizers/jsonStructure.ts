@@ -1,3 +1,4 @@
+import { knownCoverage } from "../../coverageAccumulator.js";
 import { ellipsisExcerpt } from "../../excerpt.js";
 import { decodeStrictUtf8 } from "../../strictUtf8.js";
 import { sha256Hex } from "../../../kernel/sha256Hex.js";
@@ -562,7 +563,10 @@ const canonicalize = (
     collapsed: state.collapsed,
     reductions,
     coverage: {
-      status: state.truncated || sourceFidelityLost ? "partial" : "complete",
+      status: knownCoverage(
+        !state.truncated && !sourceFidelityLost,
+        "subtrees omitted or source fidelity lost",
+      ),
       examined: nodesWalked,
       total: state.truncated ? null : nodesWalked,
       truncated: state.truncated,

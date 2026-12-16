@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
+import { socketResourceOperations as socketAcquisitionsFor } from "./javascriptSocketResource.fixture.js";
 
 /**
  * `net` and `tls` validate a numeric port before creating a socket, so a literal
@@ -19,10 +19,6 @@ import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
  *   net.connect() / undefined / void 0 -> THREW ERR_MISSING_ARGS
  *   net.connect({}) / []              -> THREW ERR_MISSING_ARGS (undecided here)
  */
-const socketAcquisitionsFor = (call: string) =>
-  analyzeJavaScriptSemantics(
-    `import net from "node:net";\nimport tls from "node:tls";\nfunction g(p) { ${call}; }`,
-  ).resourceOperations.map(({ kind, method }) => ({ kind, method }));
 
 it.each([
   ["a port above the range", `net.connect(65536)`],

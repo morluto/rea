@@ -30,12 +30,9 @@ import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
 
 const RUSTC_PREFIX = Buffer.from("/rustc/");
 const HASH_BYTES = 40;
-/** Streamed scan window for `/rustc/<40-hex>/` literals across read-only spans. */
 const RUSTC_SCAN_WINDOW_BYTES = 1024 * 1024;
-/** Overlap keeps any 48-byte `/rustc/<40-hex>[/\]` match intact across window boundaries. */
 const RUSTC_SCAN_OVERLAP_BYTES = RUSTC_PREFIX.length + HASH_BYTES;
 
-/** Container identity plus optional dependency metadata and inferred rustc commits. */
 export interface RustBinaryImage {
   readonly format: RustBinary["format"];
   readonly architecture: string;
@@ -51,23 +48,19 @@ interface FileSpan {
   readonly size: number;
 }
 
-/** The stored dependency stream and the PE padding allowance that may follow it. */
 interface DependencySpan extends FileSpan {
   readonly peFileAlignment?: number | undefined;
 }
 
-/** Container identity and the exact file spans that Rust metadata lookups read. */
 interface RustImageLayout extends Pick<
   RustBinaryImage,
   "format" | "architecture" | "bits" | "byte_order" | "section_names_limitation"
 > {
   readonly section_name: RustAuditableMetadata["section_name"];
   readonly dependency: DependencySpan | null;
-  /** Spans where rustc stores constant `/rustc/<hash>/` path strings. */
   readonly compiler_strings: readonly FileSpan[];
 }
 
-/** Stream Rust dependency and compiler-path inspection over a range reader. */
 export const readRustBinaryImageFromHandle = async (
   source: ByteSource,
   maxRustcHashes: number | undefined,
@@ -157,16 +150,15 @@ const rustcCommitFromReader = async (
   pause: ZstandardFramePause,
 ): Promise<RustBinaryImage["rustc_commit"]> => {
   const retention: RustcPathRetention = {
-    hashes: [],
-    seen: new Set(),
+    hashes: new Map(),
     maxHashes,
     maxBytes: maxOutputBytes,
     bytes: 2,
-    reason: undefined,
+    limit: undefined,
   };
   for (const range of mergedFileRanges(spans)) {
     let cursor = range.offset;
-    while (cursor < range.end && retention.reason === undefined) {
+    while (cursor < range.end && retention.limit === undefined) {
       if (cursor > range.offset) await pause();
       const length = Math.min(RUSTC_SCAN_WINDOW_BYTES, range.end - cursor);
       const chunk = await readByteSourceSlice(source, cursor, length);
@@ -174,23 +166,16 @@ const rustcCommitFromReader = async (
       if (cursor + length >= range.end) break;
       cursor += length - RUSTC_SCAN_OVERLAP_BYTES;
     }
-    if (retention.reason !== undefined) break;
+    if (retention.limit !== undefined) break;
   }
-  return retention.hashes.length === 0
+  return retention.hashes.size === 0
     ? null
     : {
         evidence_kind: "inferred",
-        hashes: retention.hashes,
-        ...(retention.reason !== undefined
-          ? {
-              coverage: rustcPartialCoverage(
-                retention.reason,
-                retention.reason === "report_bytes"
-                  ? maxOutputBytes
-                  : maxHashes,
-              ),
-            }
-          : {}),
+        hashes: [...retention.hashes.values()],
+        ...(retention.limit === undefined
+          ? {}
+          : { coverage: rustcPartialCoverage(...retention.limit) }),
       };
 };
 
@@ -233,7 +218,6 @@ const nativeLayoutFromContainer = (
   };
 };
 
-/** cargo-auditable writes one dependency section; a second leaves the list ambiguous. */
 const duplicateDependencySection = () =>
   malformedInput(
     RUST_AUDITABLE_FORMAT,
@@ -265,14 +249,12 @@ const dependencySection = (
   return section;
 };
 
-/** One owner for compiler-path uniqueness, retained output and exhaustion. */
 interface RustcPathRetention {
-  readonly hashes: { hash: string; file_offset: number }[];
-  readonly seen: Set<string>;
+  readonly hashes: Map<string, { hash: string; file_offset: number }>;
   readonly maxHashes: number;
   readonly maxBytes: number;
   bytes: number;
-  reason: "max_rustc_hashes" | "report_bytes" | undefined;
+  limit: Parameters<typeof rustcPartialCoverage> | undefined;
 }
 
 const mergedFileRanges = (
@@ -303,20 +285,19 @@ const collectHashesInChunk = (
     if (at < 0) return;
     const start = at + RUSTC_PREFIX.length;
     const hash = hashAt(region, start);
-    if (hash !== null && !retention.seen.has(hash)) {
-      if (retention.seen.size >= retention.maxHashes) {
-        retention.reason = "max_rustc_hashes";
+    if (hash !== null && !retention.hashes.has(hash)) {
+      if (retention.hashes.size >= retention.maxHashes) {
+        retention.limit = ["max_rustc_hashes", retention.maxHashes];
         return;
       }
       const entry = { hash, file_offset: baseOffset + at };
       const entryBytes = Buffer.byteLength(JSON.stringify(entry)) + 1;
       if (entryBytes > retention.maxBytes - retention.bytes) {
-        retention.reason = "report_bytes";
+        retention.limit = ["report_bytes", retention.maxBytes];
         return;
       }
       retention.bytes += entryBytes;
-      retention.seen.add(hash);
-      retention.hashes.push(entry);
+      retention.hashes.set(hash, entry);
     }
     cursor = at + 1;
   }
@@ -324,7 +305,6 @@ const collectHashesInChunk = (
 
 const hashAt = (region: Buffer, start: number): string | null => {
   const end = start + HASH_BYTES;
-  // Windows builds join the remapped `/rustc/<hash>` prefix with `\`.
   if (end >= region.length || (region[end] !== 0x2f && region[end] !== 0x5c))
     return null;
   for (let index = start; index < end; index += 1) {

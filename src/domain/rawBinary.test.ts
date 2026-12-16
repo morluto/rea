@@ -130,6 +130,7 @@ describe("raw-binary admission", () => {
       entryPoint: "0xfffffffc",
       fileBytes: 8,
     });
+    expect(result.ok).toBe(false);
     if (result.ok) throw new Error("expected overflow rejection");
     expect(result.error.reason).toContain("arm address width");
     expect(result.error.constraint).toBe("load_selection_rejected");
@@ -200,6 +201,62 @@ describe("raw-binary admission", () => {
       expect(admitted.value).toMatchObject({ load: { entryPoint: "0x1001" } });
     },
   );
+});
+
+describe("raw-binary 32-bit x86 and 64-bit address boundary checks", () => {
+  it("rejects a 32-bit x86 mapping that exceeds the architecture width", () => {
+    const result = admitRawBinary({
+      architecture: "x86",
+      entryPoint: "0xfffffffc",
+      fileBytes: 8,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("expected overflow rejection");
+    expect(result.error.reason).toContain("x86 address width");
+    expect(result.error.constraint).toBe("load_selection_rejected");
+  });
+
+  it.each(["x86_64", "arm64"] as const)(
+    "rejects a 64-bit mapping that exceeds the %s architecture width",
+    (architecture) => {
+      const result = admitRawBinary({
+        architecture,
+        entryPoint: "0xfffffffffffffffc",
+        fileBytes: 8,
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error("expected 64-bit overflow rejection");
+      expect(result.error.reason).toContain(`${architecture} address width`);
+      expect(result.error.constraint).toBe("load_selection_rejected");
+    },
+  );
+
+  it("admits boundary single-byte mapping at the maximum 64-bit address", () => {
+    const admitted = admitRawBinary({
+      architecture: "x86_64",
+      entryPoint: "0xffffffffffffffff",
+      fileBytes: 1,
+    });
+    expect(admitted).toEqual({
+      ok: true,
+      value: {
+        architecture: "x86_64",
+        load: {
+          baseAddress: "0xffffffffffffffff",
+          entryPoint: "0xffffffffffffffff",
+          entrySource: { kind: "caller" },
+        },
+      },
+    });
+    const overflow = admitRawBinary({
+      architecture: "x86_64",
+      entryPoint: "0xffffffffffffffff",
+      fileBytes: 2,
+    });
+    expect(overflow.ok).toBe(false);
+    if (overflow.ok) throw new Error("expected overflow");
+    expect(overflow.error.reason).toContain("x86_64 address width");
+  });
 });
 
 describe("m68k raw-binary admission", () => {
@@ -303,9 +360,10 @@ describe("raw-binary admission results", () => {
   const ADMISSION_GRID_SHA256 =
     "d29b0575d17a09ac26c2fde9cb35bf7513c5825b20ffd20c220656128f5d9486";
   // The pairing grid also covers esp-flash-image (#8228); its other 16 rows
-  // still hash to d6f88becd's b6447afda4012589….
+  // still hash to d6f88becd's b6447afda4012589…. The four esp8266-image rows
+  // repeat esp-flash-image's; without them the grid hashes to d181949998c9ec53….
   const PAIRING_GRID_SHA256 =
-    "d181949998c9ec53c74f42fe596ad7154d611130fd1d7cf6fadfbeba8735d61a";
+    "a26d5c49eefdc641524c0f031351778c00c1d367022ffaf40514560507ad9bbb";
   const architectures = [
     undefined,
     "x86",
@@ -394,7 +452,7 @@ describe("raw-binary admission results", () => {
         ]),
       ),
     );
-    expect(rows).toHaveLength(20);
+    expect(rows).toHaveLength(24);
     expect(sha256(rows)).toBe(PAIRING_GRID_SHA256);
   });
 });

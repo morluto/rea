@@ -23,10 +23,6 @@ import {
   mapArtifactFileFailure,
 } from "../resources/index.js";
 import {
-  sameRegularFileState,
-  RegularFileChangedError,
-} from "../filesystem/RegularFile.js";
-import {
   acquireOwnedLease,
   LEASE_OWNER_PROBE_ABORTED,
   LEASE_OWNER_RESPONSE_TIMEOUT_MS,
@@ -42,6 +38,7 @@ import {
 } from "../config/ghidraCheckpointSaveWait.js";
 import {
   copyGhidraRegularFile,
+  updateGhidraRegularFileHash,
   ghidraFileDialect,
   readGhidraProfileArtifact,
 } from "./GhidraFileArtifacts.js";
@@ -171,30 +168,12 @@ export const hashGhidraPackedProgram = (
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
 ): Promise<string> =>
-  withArtifactRegularFile(
-    path,
-    resources,
-    signal,
-    async ({ handle, initial }) => {
-      const hash = createHash("sha256"),
-        buffer = Buffer.allocUnsafe(64 * 1024);
-      for (let offset = 0; offset < initial.size;) {
-        assertArtifactReadActive(signal);
-        const { bytesRead } = await handle.read(
-          buffer,
-          0,
-          Math.min(buffer.length, initial.size - offset),
-          offset,
-        );
-        if (bytesRead === 0) throw new RegularFileChangedError(path);
-        hash.update(buffer.subarray(0, bytesRead));
-        offset += bytesRead;
-      }
-      if (!sameRegularFileState(initial, await handle.stat()))
-        throw new RegularFileChangedError(path);
-      return hash.digest("hex");
-    },
-  );
+  withArtifactRegularFile(path, resources, signal, async (descriptor) => {
+    const hash = createHash("sha256"),
+      buffer = Buffer.allocUnsafe(64 * 1024);
+    await updateGhidraRegularFileHash(descriptor, path, hash, buffer, signal);
+    return hash.digest("hex");
+  });
 
 type CheckpointSelectionKey = Omit<GhidraCheckpointSelection, "state">;
 
@@ -308,7 +287,21 @@ const sameSource = (
     ? left === right
     : left.file === right.file && left.sha256 === right.sha256;
 
-/** Resolve storage and content identity once for the shared CLI/MCP analysis profile. */
+/**
+ * Bind one checkpoint directory to the target and analysis-profile commitment,
+ * which already includes any staged companion dSYM digest.
+ */
+export const ghidraCheckpointKey = (
+  targetSha256: string,
+  profileDigest: string,
+): string => sha256Hex(JSON.stringify([targetSha256, profileDigest]));
+
+/**
+ * Resolve storage and content identity once for the shared CLI/MCP analysis
+ * profile. The profile commits the staged companion's digest, so a new or
+ * changed dSYM selects a separate checkpoint without changing the identity of
+ * targets that have no companion.
+ */
 export async function resolveGhidraCheckpoint(
   root: string,
   targetSha256: string,
@@ -316,7 +309,7 @@ export async function resolveGhidraCheckpoint(
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
 ): Promise<GhidraCheckpointSelection> {
-  const key = sha256Hex(JSON.stringify([targetSha256, profile.digest]));
+  const key = ghidraCheckpointKey(targetSha256, profile.digest);
   const selection = {
     directory: appendCallerPath(root, key),
     key,

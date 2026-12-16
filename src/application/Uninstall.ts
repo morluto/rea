@@ -1,5 +1,4 @@
 import {
-  isMissing,
   item,
   type UninstallFileSystem,
   type UninstallItem,
@@ -69,7 +68,8 @@ import {
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { readSkillFile, skillDestinationSelection } from "./SetupSkill.js";
 import { dshDocument } from "./DshCordisPatch.js";
-import { isAbsentClientConfigPath } from "./ClientConfigPath.js";
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import {
   preserveCurrentRecoveryBackup,
   type RecoveryBackupPreservationOptions,
@@ -391,7 +391,7 @@ const discoveryApplicability = async (
     } catch (cause: unknown) {
       // Absence keeps scanning until one discovery path exists; any
       // other probe failure leaves applicability unresolved.
-      if (!isMissing(cause)) unresolved = true;
+      if (!isEnoentError(cause)) unresolved = true;
     }
   }
   return { applicable, unresolved };
@@ -627,6 +627,22 @@ export const systemUninstallHost = (
   const clientWriteBlocker = (client: SetupClient): string | undefined =>
     registrationWriteBlocker(client, "uninstall") ??
     redirectedWriteBlocker(redirection, [client.configPath], "uninstall");
+  const selectSkillDestinations = () => {
+    const { destinations, issues } = skillDestinationSelection(
+      home,
+      undefined,
+      environment,
+      platform,
+    );
+    if (issues.length === 0) return ok(destinations);
+    return err(
+      item(
+        "skill",
+        "failed",
+        issues.map(({ path, detail }) => `${detail} (${path})`).join(" "),
+      ),
+    );
+  };
   const skillWriteBlocker = (path: string): string | undefined =>
     redirectedWriteBlocker(redirection, [path], "uninstall");
   return {
@@ -925,21 +941,9 @@ export const systemUninstallHost = (
       }),
     inspectSkill: async () => {
       if (projectDirectory !== undefined) return undefined;
-      const selection = skillDestinationSelection(
-        home,
-        undefined,
-        environment,
-        platform,
-      );
-      if (selection.issues.length > 0)
-        return item(
-          "skill",
-          "failed",
-          selection.issues
-            .map(({ path, detail }) => `${detail} (${path})`)
-            .join(" "),
-        );
-      for (const destination of selection.destinations) {
+      const selection = selectSkillDestinations();
+      if (!selection.ok) return selection.error;
+      for (const destination of selection.value) {
         const inspected = await inspectManagedSkill(
           destination.path,
           destination.client,
@@ -952,22 +956,18 @@ export const systemUninstallHost = (
       }
       return undefined;
     },
-    removeSkill: () =>
-      projectDirectory !== undefined
-        ? Promise.resolve(
-            item(
-              "skill",
-              "skipped",
-              "Project uninstall does not select skills.",
-            ),
-          )
-        : removeManagedSkills(
-            home,
-            fileSystem,
-            environment,
-            platform,
-            skillWriteBlocker,
-          ),
+    removeSkill: async () => {
+      if (projectDirectory !== undefined)
+        return item(
+          "skill",
+          "skipped",
+          "Project uninstall does not select skills.",
+        );
+      const selection = selectSkillDestinations();
+      return selection.ok
+        ? removeManagedSkills(selection.value, fileSystem, skillWriteBlocker)
+        : selection.error;
+    },
     purgeData: () =>
       projectDirectory === undefined
         ? purgeSelectedData(home, environment, platform, fileSystem)
@@ -1033,7 +1033,7 @@ const readClientConfigurationText = async (
       if (typeof completed !== "string") return io.configurationFailure(detail);
       return completed;
     }
-    return isMissing(cause)
+    return isEnoentError(cause)
       ? itemRead(item(client.name, "skipped", "Configuration does not exist."))
       : io.configurationFailure(
           cause instanceof InvalidUtf8FileError
@@ -1093,7 +1093,9 @@ const readClientConfiguration = async (
     configurationFailure,
   });
   if (typeof original !== "string") return original;
-  const parsed = parseClientConfiguration(original, format);
+  // An uninstall establishes ownership from either table, so an ambiguous Muse
+  // document is read rather than refused before its owned row can be removed.
+  const parsed = parseClientConfiguration(original, format, "preserve");
   if (parsed.ok)
     return {
       kind: "configuration",
@@ -1204,7 +1206,7 @@ const resolveProjectUninstallClients = async (
           await lstat(path);
           return true;
         } catch (cause: unknown) {
-          return !isAbsentClientConfigPath(cause);
+          return !isMissingPathError(cause);
         }
       }),
     );
@@ -1361,7 +1363,7 @@ const verifyProjectWriteTarget = async (
           `The selected project configuration aliases the user configuration at ${path}. No change was made.`,
         );
     } catch (cause: unknown) {
-      if (!isMissing(cause))
+      if (!isEnoentError(cause))
         return failed(
           `Could not verify the user configuration at ${path}. No change was made.`,
         );
@@ -1635,9 +1637,14 @@ const removeClient = async (
     try {
       const text = await fileSystem.readText(publication.path);
       await publication.assertCurrent(text);
+      // Readback uses the removal policy: a Muse document that keeps both tables
+      // after the owned row is gone must not be refused here, or a completed
+      // removal would be rolled back. The document format follows the one the
+      // registration selected.
       const parsed = parseClientConfiguration(
         text,
         client.documentFormat ?? client.format,
+        "preserve",
       );
       if (parsed.ok) {
         const readback = parsed.value;

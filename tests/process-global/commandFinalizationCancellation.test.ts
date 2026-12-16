@@ -444,8 +444,6 @@ it.each([
       path,
       phase,
     );
-    // Intercept the prepared owner, whose project method keeps its admission
-    // budget and calls the domain projector lexically rather than by export.
     const originalPrepare = analysisView.prepareAnalysisViewProjection;
     let projected: ReturnType<PreparedView["project"]> | undefined;
     const project = vi
@@ -455,12 +453,14 @@ it.each([
       (...args) => {
         const projection = originalPrepare(...args);
         const originalProject = projection.project;
-        vi.spyOn(projection, "project").mockImplementation((parent) => {
-          project(parent);
-          projected = originalProject.call(projection, parent);
-          if (phase === "projection") queueInterrupt();
-          return projected;
-        });
+        vi.spyOn(projection, "project").mockImplementation(
+          (parent, pageBytes) => {
+            project(parent);
+            projected = originalProject.call(projection, parent, pageBytes);
+            if (phase === "projection") queueInterrupt();
+            return projected;
+          },
+        );
         return projection;
       },
     );
@@ -509,9 +509,12 @@ it.each([
         signal === "control"
           ? { operation: "inspect_analysis_view" }
           : {
-              code: phase.endsWith("failure")
-                ? "evidence_integrity_mismatch"
-                : "cancelled",
+              code:
+                phase === "source-resolution-failure"
+                  ? "invalid_request"
+                  : phase.endsWith("failure")
+                    ? "evidence_integrity_mismatch"
+                    : "cancelled",
             },
       );
       expect(process.exitCode ?? 0).toBe(

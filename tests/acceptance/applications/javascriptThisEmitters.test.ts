@@ -7,7 +7,10 @@ import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/j
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
+import {
+  analyzeJavaScriptDirectory,
+  javascriptDirectoryCliArguments,
+} from "../../support/cli/javascriptApplication.js";
 
 const fixtureSource = `
       class Base {
@@ -145,13 +148,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-this-emitters-");
     await writeFile(join(root, "main.mjs"), fixtureSource);
     const response = await cli.run({
-      arguments: [
-        "analyze-javascript-application",
-        root,
-        "--artifact-format",
-        "directory",
-        "--json",
-      ],
+      arguments: javascriptDirectoryCliArguments(root),
       timeoutMs: 60_000,
     });
     expect(response.exitCode).toBe(0);

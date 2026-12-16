@@ -1,3 +1,6 @@
+import type { JsonValue } from "./jsonValue.js";
+import { jsonValueByteLength } from "./jsonValueByteLength.js";
+
 /**
  * Items retained up to a maximum, with how many more were offered. A bounded
  * list never drops an item without counting it, so a consumer can always say
@@ -20,6 +23,28 @@ export const boundedList = <T>(
   items: items.slice(0, maximum),
   omitted: omitted + Math.max(0, items.length - maximum),
 });
+
+/**
+ * Retain leading items while the compact JSON array of those retained fits
+ * `maximumBytes`, and count the rest. The first item that does not fit ends
+ * the list, so a retained prefix keeps its source order.
+ */
+export const byteBoundedList = <T>(
+  items: readonly T[],
+  maximumBytes: number,
+): { items: T[]; omitted: number } => {
+  let bytes = 2;
+  let kept = 0;
+  for (const item of items) {
+    const added =
+      jsonValueByteLength(item as JsonValue, maximumBytes - bytes) +
+      Number(kept > 0);
+    if (bytes + added > maximumBytes) break;
+    bytes += added;
+    kept += 1;
+  }
+  return { items: items.slice(0, kept), omitted: items.length - kept };
+};
 
 /** Collects items up to a maximum and counts each item offered past it. */
 export class BoundedListCollector<T> {

@@ -1,9 +1,13 @@
-import { unescapeJsonPointerToken } from "../jsonPointer.js";
+import { appendToMapList } from "../appendToMapList.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isNameLikeKey } from "./attributeRank.js";
 import type { DesktopStateDifference } from "./stateChanges.js";
-import { elementText, isXmlElement, resolvePointer } from "./viewPointer.js";
-import { selectorOf } from "./viewSelector.js";
+import {
+  elementText,
+  isXmlElement,
+  lastSelectorOf,
+  resolvePointer,
+} from "./viewPointer.js";
 import { zipEntryAt } from "./zipView.js";
 
 /** A file's views at its two ends. */
@@ -18,12 +22,6 @@ const documentAt = (view: JsonValue | null, pointer: string) => {
   return typeof entry === "object" ? entry : view;
 };
 
-/** The value of the name-like attribute a pointer's last step names its element by, as `label` for `[name=elementInformation][@name=label]`. */
-const fieldKeyOf = (element: string) =>
-  selectorOf(unescapeJsonPointerToken(element.split("/").at(-1) ?? ""))?.find(
-    ({ prefix, key }) => prefix === "@" && isNameLikeKey(key),
-  )?.value;
-
 /**
  * Text an app shows of another field it keeps, which changed alike: a text
  * node whose element sits beside a field naming the key of another changed
@@ -36,42 +34,35 @@ export const mirrorsOf = (
   change: Pick<DesktopStateDifference, "changed">,
   ends: Ends,
 ) => {
-  const texts = change.changed.flatMap((pointer) => {
-    const [before, after] = [ends.baseline, ends.final].map((view) =>
-      resolvePointer(view, pointer, "xml"),
-    );
-    const element = pointer.replace(/\/children\/\d+$/u, "");
-    return element !== pointer &&
-      typeof before === "string" &&
-      typeof after === "string"
-      ? [
-          {
-            pointer,
-            element,
-            before,
-            after,
-            document: documentAt(ends.final, pointer),
-          },
-        ]
-      : [];
-  });
   // The keys of the changed texts' elements, by what each was and became.
   const keys = new Map<
     string,
     { pointer: string; key: string; document: ReturnType<typeof documentAt> }[]
   >();
-  for (const { pointer, element, before, after, document } of texts) {
-    const key = fieldKeyOf(element);
+  const texts = change.changed.flatMap((pointer) => {
+    const [before, after] = [ends.baseline, ends.final].map((view) =>
+      resolvePointer(view, pointer, "xml"),
+    );
+    const element = pointer.replace(/\/children\/\d+$/u, "");
+    if (
+      element === pointer ||
+      typeof before !== "string" ||
+      typeof after !== "string"
+    )
+      return [];
+    const document = documentAt(ends.final, pointer);
     const alike = JSON.stringify([before, after]);
-    if (key === undefined) continue;
-    const group = keys.get(alike) ?? [];
-    group.push({ pointer, key, document });
-    keys.set(alike, group);
-  }
+    const key = lastSelectorOf(element).find(
+      ({ prefix, key }) => prefix === "@" && isNameLikeKey(key),
+    )?.value;
+    if (key !== undefined)
+      appendToMapList(keys, alike, { pointer, key, document });
+    return [{ pointer, element, alike, document }];
+  });
   const mirrored = new Set(
     texts.flatMap((mirror) => {
       const sources = keys
-        .get(JSON.stringify([mirror.before, mirror.after]))
+        .get(mirror.alike)
         ?.filter(({ document }) => document === mirror.document);
       const record = sources?.some(({ pointer }) => pointer !== mirror.pointer)
         ? resolvePointer(
@@ -159,21 +150,40 @@ export const idReferencesOf = (
       ? [{ pointer, element, document: documentAt(ends.final, pointer) }]
       : [];
   });
-  const mirrors = added.flatMap(({ pointer, element, document }) => {
-    const [key = ""] = Object.keys(element.attributes);
-    return isIdReference(element) &&
-      added.some(
-        (record) =>
-          record.document === document &&
-          record.element !== element &&
-          !isIdReference(record.element) &&
-          record.element.attributes[key] === element.attributes[key],
-      )
-      ? [pointer]
-      : [];
-  });
-  return (pointer: string) =>
-    mirrors.some(
-      (mirror) => pointer === mirror || pointer.startsWith(`${mirror}/`),
-    );
+  // Index only identifier attributes requested by references. Equal IDs in
+  // different archive documents must never resolve to one another.
+  const records = new Map<
+    ReturnType<typeof documentAt>,
+    Map<string, Set<unknown>>
+  >();
+  for (const { element, document } of added) {
+    if (!isIdReference(element)) continue;
+    const key = Object.keys(element.attributes)[0]!;
+    const fields = records.get(document) ?? new Map<string, Set<unknown>>();
+    if (!fields.has(key)) fields.set(key, new Set());
+    records.set(document, fields);
+  }
+  for (const { element, document } of added) {
+    const fields = records.get(document);
+    if (fields === undefined || isIdReference(element)) continue;
+    for (const [key, value] of Object.entries(element.attributes))
+      fields.get(key)?.add(value);
+  }
+  const mirrors = new Set<string>();
+  for (const { pointer, element, document } of added) {
+    if (!isIdReference(element)) continue;
+    const key = Object.keys(element.attributes)[0]!;
+    if (records.get(document)?.get(key)?.has(element.attributes[key]))
+      mirrors.add(pointer);
+  }
+  return (pointer: string) => {
+    if (mirrors.has(pointer)) return true;
+    for (
+      let at = pointer.indexOf("/");
+      at >= 0;
+      at = pointer.indexOf("/", at + 1)
+    )
+      if (mirrors.has(pointer.slice(0, at))) return true;
+    return false;
+  };
 };

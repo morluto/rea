@@ -24,6 +24,20 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeMinimalElfHeader } from "../../fixtures/nativeHeaders.js";
 
+const extractFixture = (
+  inputPath: string,
+  inputFormat: Parameters<typeof extractArtifact>[0]["inputFormat"],
+  outputRoot: string,
+) =>
+  extractArtifact({
+    inputPath,
+    inputFormat,
+    outputRoot,
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope: new ArtifactResourceScope(),
+  });
+
 it.each([
   {
     length: [0x80, 0x80, 0x80, 0x80, 0x08],
@@ -31,7 +45,6 @@ it.each([
     message: "Invalid .NET bundle string length",
   },
   {
-    // A valid length that runs past the file is a truncated manifest.
     length: [0xff, 0xff, 0xff, 0xff, 0x07],
     reason: "truncated",
     message: "Truncated .NET bundle manifest",
@@ -44,7 +57,6 @@ it.each([
     const fixture = dotnetBundleFixture([
       { path: "member", bytes: Buffer.from("x") },
     ]);
-    // The fixed manifest prefix contains two version fields and a file count.
     fixture.bytes.set(length, fixture.headerOffset + 12);
     await writeFile(path, fixture.bytes);
     const handle = await open(path, "r");
@@ -67,7 +79,6 @@ it("reports a truncated manifest before the metadata budget", async () => {
     "owner-layout-id",
   );
   const rowStart = fixture.fields.entries[0]!.offset;
-  // The valid bundle ID leaves only three bytes of the first eight-byte field.
   const bytes = fixture.bytes.subarray(0, rowStart + 3);
   await writeFile(path, bytes);
   const handle = await open(path, "r");
@@ -401,14 +412,11 @@ it.each(["pyinstaller", "dotnet-bundle"] as const)(
         ?.hash_status,
     ).toBe("verified");
     const outputRoot = join(root, "output");
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: format === "pyinstaller" ? "elf" : "pe",
+    const extracted = await extractFixture(
+      path,
+      format === "pyinstaller" ? "elf" : "pe",
       outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: new ArtifactResourceScope(),
-    });
+    );
     expect(extracted.containment_verified).toBe(true);
     expect(
       (await readFile(join(outputRoot, "helper.exe"))).equals(helper),
@@ -464,14 +472,7 @@ it.each([1, 2, 6])(
         ?.limitations.join(" "),
     ).toContain("Unknown .NET bundle file type 255");
     const outputRoot = join(root, "output");
-    const result = await extractArtifact({
-      inputPath: path,
-      inputFormat: "pe",
-      outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: new ArtifactResourceScope(),
-    });
+    const result = await extractFixture(path, "pe", outputRoot);
     expect(result.containment_verified).toBe(true);
     expect((await readFile(join(outputRoot, "App.dll"))).equals(plain)).toBe(
       true,
@@ -482,6 +483,46 @@ it.each([1, 2, 6])(
     expect((await readFile(path)).equals(fixture.bytes)).toBe(true);
   },
 );
+
+it("downgrades coverage for bytes after the manifest and keeps members extractable", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-trailing-");
+  const fixture = dotnetBundleFixture();
+  const cleanPath = join(root, "clean.exe");
+  await writeFile(cleanPath, fixture.bytes);
+  const clean = await inventoryArtifact(cleanPath, {
+    resourceScope: new ArtifactResourceScope(),
+  });
+  expect(clean.coverage).toEqual({
+    scope: "container-entries",
+    status: "complete",
+  });
+  expect(clean.limitations).toEqual([]);
+
+  const trailing = Buffer.from("HIDDEN-TRAILING-PAYLOAD");
+  const appendedPath = join(root, "appended.exe");
+  await writeFile(appendedPath, Buffer.concat([fixture.bytes, trailing]));
+  const appended = await inventoryArtifact(appendedPath, {
+    resourceScope: new ArtifactResourceScope(),
+  });
+  expect(appended.coverage).toEqual({
+    scope: "container-entries",
+    status: "unknown",
+  });
+  expect(appended.limitations).toEqual([
+    `${String(trailing.length)} byte(s) follow the .NET bundle manifest at offset ${String(fixture.bytes.length)} and were not examined.`,
+  ]);
+  expect(
+    appended.occurrences.some((item) => item.logical_path === "App.dll"),
+  ).toBe(true);
+  const outputRoot = join(root, "output");
+  const result = await extractFixture(appendedPath, "pe", outputRoot);
+  expect(result.containment_verified).toBe(true);
+  expect(
+    (await readFile(join(outputRoot, "App.dll"))).equals(
+      Buffer.from("owned assembly bytes"),
+    ),
+  ).toBe(true);
+});
 
 it.each([
   [
@@ -701,17 +742,10 @@ it.each([
     const path = join(root, "host.exe");
     await writeFile(path, make());
     const outputRoot = join(root, "output");
-    await expect(
-      extractArtifact({
-        inputPath: path,
-        inputFormat: "pe",
-        outputRoot,
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope: new ArtifactResourceScope(),
-      }),
-    ).rejects.toMatchObject({ reason });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(extractFixture(path, "pe", outputRoot)).rejects.toMatchObject({
+      reason,
+    });
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -790,7 +824,6 @@ it("rejects a replaced host even when its inventoried members are unchanged", as
   await writeFile(path, original);
   const snapshot = await scanArtifactInventory(path);
   const changed = Buffer.from(original);
-  // Change native host bytes without changing the inventoried member.
   changed[400] = changed[400]! ^ 1;
   await rename(path, join(root, "original.exe"));
   await writeFile(path, changed);
@@ -808,7 +841,7 @@ it("rejects a replaced host even when its inventoried members are unchanged", as
       snapshot,
     ),
   ).rejects.toMatchObject({ reason: "integrity" });
-  await expect(access(outputRoot)).rejects.toThrow();
+  await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("detects a renamed host, cancels an active compressed stream, and closes its descriptor", async () => {
@@ -868,7 +901,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
   const handle = await open(path, "r");
   try {
     expect(await findDotnetBundleHeader(handle, padded.length)).toBe(header);
-    // Manifest reads may be shorter than requested on a regular file descriptor.
     const original = handle.read.bind(handle);
     handle.read = ((
       buffer: Buffer,
@@ -928,7 +960,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
   } finally {
     await handle.close();
   }
-  // A template's zero pointer wins even if a later embedded host has a marker.
   padded.writeBigUInt64LE(0n, 65536 - 10);
   await writeFile(path, padded);
   const template = await open(path, "r");
@@ -944,7 +975,6 @@ it("finds a split marker and uses the first apphost marker, including offset zer
 it("reads the next member offset when it straddles a manifest read window", async () => {
   const root = await createTestTempDirectory("rea-dotnet-numeric-window-");
   const path = join(root, "host.exe");
-  // The second row starts four bytes before the first 64 KiB window ends.
   const firstPath = "a".repeat(65_449);
   const fixture = dotnetBundleFixture(
     [
@@ -994,8 +1024,6 @@ it("preserves source I/O failures while reading a manifest string across the cac
   const failure = Object.assign(new Error("manifest source read failed"), {
     code: "EIO",
   });
-  // The first cache fills successfully. Reading the long path then needs a
-  // new positional read, so this exercises string acquisition, not decoding.
   handle.read = ((
     buffer: Buffer,
     offset: number,
@@ -1117,14 +1145,7 @@ it.each(["elf", "mach-o"] as const)(
         ?.format,
     ).toBe(format);
     const outputRoot = join(root, "output");
-    await extractArtifact({
-      inputPath: path,
-      inputFormat: format,
-      outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: new ArtifactResourceScope(),
-    });
+    await extractFixture(path, format, outputRoot);
     expect(
       (await readFile(join(outputRoot, "App.dll"))).equals(
         Buffer.from("owned assembly bytes"),
@@ -1151,16 +1172,9 @@ it.each(["pe", "elf"] as const)(
     ]);
     const outputRoot = join(root, "output");
     await expect(
-      extractArtifact({
-        inputPath: path,
-        inputFormat: format,
-        outputRoot,
-        environment: process.env,
-        integrityPolicy: "fail",
-        resourceScope: new ArtifactResourceScope(),
-      }),
+      extractFixture(path, format, outputRoot),
     ).rejects.toMatchObject({ _tag: "AnalysisTargetFailureError" });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 

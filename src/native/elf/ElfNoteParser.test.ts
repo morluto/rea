@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { minimalElfImage } from "../../../tests/fixtures/nativeHeaders.js";
+import { recordedByteSource } from "../../../tests/fixtures/recordedByteSource.js";
 import { inspectElfNotesInputSchema } from "../../domain/native/elfNotes.js";
 import {
   decodeElfSectionNameRequest,
@@ -31,8 +33,104 @@ import {
   parseElfNotesFromHandle,
   readElfBuildIds,
   readElfBuildIdsFromHandle,
+  readGnuPropertyWordsSteps,
 } from "./ElfNoteParser.js";
 import { bufferByteSource } from "../../domain/byteSource.js";
+
+it.each([
+  { order: "descending", type: 0xc0000001, little: true },
+  { order: "duplicate", type: 0xc0000002, little: true },
+  { order: "descending", type: 0xc0000001, little: false },
+  { order: "duplicate", type: 0xc0000002, little: false },
+])(
+  "rejects $order GNU property types (little-endian: $little)",
+  ({ type, little }) => {
+    const note = gnuPropertyNote(little);
+    const words = () => {
+      const steps = readGnuPropertyWordsSteps(
+        note.length,
+        little,
+        [{ offset: 0, size: note.length, alignment: 8 }],
+        1,
+        8,
+      );
+      let next = steps.next();
+      while (!next.done)
+        next = steps.next(
+          note.subarray(
+            next.value.offset,
+            next.value.offset + next.value.length,
+          ),
+        );
+      return next.value;
+    };
+    expect(words().get(0xc0000002)?.value).toBe(3);
+    const secondPropertyOffset = note.length - 16;
+    if (little) note.writeUInt32LE(type, secondPropertyOffset);
+    else note.writeUInt32BE(type, secondPropertyOffset);
+    expect(words).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({ format: "elf", kind: "malformed" }),
+      }),
+    );
+  },
+);
+
+it("checks GNU property order across streamed read windows", () => {
+  const descriptor = Buffer.alloc(65552);
+  descriptor.writeUInt32LE(1, 0);
+  descriptor.writeUInt32LE(65528, 4);
+  descriptor.writeUInt32LE(0xc0000002, 65536);
+  descriptor.writeUInt32LE(4, 65540);
+  descriptor.writeUInt32LE(3, 65544);
+  const note = elfNote("GNU", 5, descriptor, true, 8);
+  const reads: number[] = [];
+  const words = () => {
+    const steps = readGnuPropertyWordsSteps(
+      note.length,
+      true,
+      [{ offset: 0, size: note.length, alignment: 8 }],
+      1,
+      8,
+    );
+    let next = steps.next();
+    while (!next.done) {
+      reads.push(next.value.offset);
+      next = steps.next(
+        note.subarray(next.value.offset, next.value.offset + next.value.length),
+      );
+    }
+    return next.value;
+  };
+  expect(words().get(0xc0000002)?.value).toBe(3);
+  expect(reads).toContain(16 + 65536);
+  note.writeUInt32LE(1, 16 + 65536);
+  expect(words).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({ format: "elf", kind: "malformed" }),
+    }),
+  );
+});
+
+it("restarts GNU property ordering for each note", () => {
+  const notes = Buffer.concat([gnuPropertyNote(), gnuPropertyNote()]);
+  const steps = readGnuPropertyWordsSteps(
+    notes.length,
+    true,
+    [{ offset: 0, size: notes.length, alignment: 8 }],
+    2,
+    8,
+  );
+  let next = steps.next();
+  while (!next.done)
+    next = steps.next(
+      notes.subarray(next.value.offset, next.value.offset + next.value.length),
+    );
+  expect(next.value.get(0xc0000002)).toMatchObject({
+    value: 3,
+    conflict: false,
+  });
+});
 
 const defaults = inspectElfNotesInputSchema.parse({
   path: "/artifacts/app",
@@ -69,17 +167,9 @@ const elf64 = (
   },
   tail?: Buffer,
 ): Buffer => {
-  const header = Buffer.alloc(64);
-  header.write("\x7fELF", 0, "latin1");
-  header[4] = 2;
-  header[5] = 1;
-  header[6] = 1;
-  header.writeUInt16LE(2, 16);
-  header.writeUInt16LE(62, 18);
-  header.writeUInt32LE(1, 20);
+  const header = minimalElfImage();
   header.writeBigUInt64LE(BigInt(fields.phoff ?? 0), 32);
   header.writeBigUInt64LE(BigInt(fields.shoff ?? 0), 40);
-  header.writeUInt16LE(64, 52);
   header.writeUInt16LE(fields.phentsize ?? 56, 54);
   header.writeUInt16LE(fields.phnum ?? 0, 56);
   header.writeUInt16LE(fields.shentsize ?? 64, 58);
@@ -864,14 +954,7 @@ it("reads aliased note tables once and retains each program header's evidence", 
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
   const report = await parseElfNotesFromHandle(
-    {
-      size: bytes.length,
-      prefix: bytes.subarray(0, 64),
-      readRange: async (offset, length) => {
-        reads.push({ offset, length });
-        return bytes.subarray(offset, offset + length);
-      },
-    },
+    recordedByteSource(bytes, bytes.subarray(0, 64), reads),
     artifact,
     defaults,
     async () => {},

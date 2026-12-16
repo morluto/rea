@@ -1,5 +1,16 @@
-import { BinaryFormatFailure } from "../domain/binaryContainer.js";
-import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
+import {
+  BinaryFormatFailure,
+  readUint32At,
+} from "../domain/binaryContainer.js";
+import {
+  DEFAULT_IL2CPP_MODULE_ARRAY_CANDIDATES,
+  DEFAULT_IL2CPP_NATIVE_CANDIDATES,
+} from "../domain/il2cpp/il2cppMetadata.js";
+import {
+  IL2CPP_MODULE_ARRAY_CANDIDATES_LIMIT,
+  IL2CPP_NATIVE_CANDIDATES_LIMIT,
+  Il2cppBinaryFormatFailure,
+} from "./Il2cppBinaryFormat.js";
 import {
   isMapped,
   hasPointerArrayCoverage,
@@ -15,9 +26,6 @@ import {
   isDefinitionTypeKind,
 } from "./Il2cppBinaryTypes.js";
 import type { Il2cppCodeGenModule } from "./Il2cppBinaryFile.js";
-// Bound the retained name-address index independently of binary size. No
-// repeated name is evidence of ambiguous module ownership by itself.
-const TOTAL_NAME_OCCURRENCES = 65536;
 const SCAN_BYTES = 65536;
 
 const hasLegacyMachoFixups = (image: NativeImage): boolean =>
@@ -33,43 +41,37 @@ const NO_OVERLAY_WRITES: FastRawOverlay = { hasWrite: () => false };
 
 const createFastRawOverlay = (
   image: NativeImage,
-  mapping: {
+  rawBytes: NativeImage["stored"]["bytes"],
+) => {
+  const legacyFixups = hasLegacyMachoFixups(image);
+  return (mapping: {
     readonly address: bigint;
     readonly offset: number;
     readonly size: number;
-  },
-  legacyFixups: boolean,
-  rawBytesLength: number,
-): FastRawOverlay | null => {
-  if (
-    legacyFixups ||
-    !image.stored.little ||
-    mapping.offset < 0 ||
-    mapping.offset + mapping.size > rawBytesLength
-  )
-    return null;
-  const overlay = image.elfPointerOverlay;
-  if (overlay === undefined) return NO_OVERLAY_WRITES;
-  const intervals = overlay.writeIntervalsIn(mapping.address, mapping.size);
-  if (intervals.length === 0) return NO_OVERLAY_WRITES;
-  let cursor = 0;
-  return {
-    hasWrite(relStart: number, width: number): boolean {
-      const relEnd = relStart + width;
-      while (cursor < intervals.length && intervals[cursor]!.end <= relStart)
-        cursor += 1;
-      return cursor < intervals.length && intervals[cursor]!.start < relEnd;
-    },
+  }): FastRawOverlay | null => {
+    const rawBytesLength = rawBytes.length;
+    if (
+      legacyFixups ||
+      !image.stored.little ||
+      mapping.offset < 0 ||
+      mapping.offset + mapping.size > rawBytesLength
+    )
+      return null;
+    const overlay = image.elfPointerOverlay;
+    if (overlay === undefined) return NO_OVERLAY_WRITES;
+    const intervals = overlay.writeIntervalsIn(mapping.address, mapping.size);
+    if (intervals.length === 0) return NO_OVERLAY_WRITES;
+    let cursor = 0;
+    return {
+      hasWrite(relStart: number, width: number): boolean {
+        const relEnd = relStart + width;
+        while (cursor < intervals.length && intervals[cursor]!.end <= relStart)
+          cursor += 1;
+        return cursor < intervals.length && intervals[cursor]!.start < relEnd;
+      },
+    };
   };
 };
-
-/** Unsigned 32-bit little-endian lane without Buffer.readUInt32LE or BigInt allocation. */
-const rawUInt32LE = (bytes: Buffer, offset: number): number =>
-  (bytes[offset]! |
-    (bytes[offset + 1]! << 8) |
-    (bytes[offset + 2]! << 16) |
-    (bytes[offset + 3]! << 24)) >>>
-  0;
 
 interface AddressLaneFilter {
   readonly lo32: ReadonlySet<number>;
@@ -101,17 +103,18 @@ const matchesAddressLane = (
 ): boolean => {
   if (
     filter.singleHi32 !== null &&
-    rawUInt32LE(bytes, offset + 4) !== filter.singleHi32
+    readUint32At(bytes, offset + 4, true) !== filter.singleHi32
   )
     return false;
-  return filter.lo32.has(rawUInt32LE(bytes, offset));
+  return filter.lo32.has(readUint32At(bytes, offset, true));
 };
 
-/** Index candidates by untouched bytes, retaining bounded representation space. */
+/** Index candidates by untouched bytes; exceeding the budget throws a typed capacity refusal. */
 const unresolvedPointerMatcher = (
   image: NativeImage,
   candidates: Iterable<bigint>,
   candidateCounts?: (candidate: bigint) => Iterable<number>,
+  maxNativeCandidates: number = DEFAULT_IL2CPP_NATIVE_CANDIDATES,
 ): ((
   address: bigint,
   raw: bigint,
@@ -122,9 +125,9 @@ const unresolvedPointerMatcher = (
   const values = [...candidates];
   const masks = new Map<
     bigint,
-    Map<bigint, { counts: Set<number>; minimum: number }> | null
+    Map<bigint, { counts: Set<number>; minimum: number }>
   >();
-  const maximumEntries = 8 * TOTAL_NAME_OCCURRENCES;
+  const maximumEntries = Math.min(8 * maxNativeCandidates, 524_288);
   let indexedEntries = 0;
   return (address, raw, count) => {
     if (!fixups.hasUnresolvedLegacyBytes(address, 8)) return undefined;
@@ -134,7 +137,6 @@ const unresolvedPointerMatcher = (
         knownMask |= 0xffn << BigInt(byte * 8);
     let matches = masks.get(knownMask);
     if (matches === undefined) {
-      // Beyond the retained index budget applicability remains unknown.
       const index = new Map<bigint, { counts: Set<number>; minimum: number }>();
       let entries = 0;
       for (const candidate of values) {
@@ -154,16 +156,19 @@ const unresolvedPointerMatcher = (
             candidateSet.minimum = Math.min(candidateSet.minimum, value);
             entries++;
           }
-        if (entries > maximumEntries - indexedEntries) {
-          masks.set(knownMask, null);
-          return null;
-        }
+        if (entries > maximumEntries - indexedEntries)
+          throw new Il2cppBinaryFormatFailure(
+            "native-index-capacity",
+            `unresolved pointer candidate matcher exceeds ${String(maximumEntries)} entries`,
+            maxNativeCandidates,
+            "entries",
+            IL2CPP_NATIVE_CANDIDATES_LIMIT,
+          );
       }
       matches = index;
       indexedEntries += entries;
       masks.set(knownMask, matches);
     }
-    if (matches === null) return null;
     const candidateSet = matches.get(raw & knownMask);
     if (candidateSet === undefined) return undefined;
     if (candidateCounts === undefined) return null;
@@ -185,6 +190,7 @@ interface NameTrie {
 function* nameAddresses(
   image: NativeImage,
   names: readonly string[],
+  maxNativeCandidates: number,
 ): Generator<void, Map<bigint, readonly number[]>> {
   const root: NameTrie = { next: new Map(), owners: [] };
   let nodes = 1,
@@ -192,12 +198,13 @@ function* nameAddresses(
   for (const [index, name] of names.entries()) {
     if (++work % 256 === 0) yield;
     if (name === "") continue;
-    if (Buffer.byteLength(name) > TOTAL_NAME_OCCURRENCES)
+    if (Buffer.byteLength(name) > maxNativeCandidates)
       throw new Il2cppBinaryFormatFailure(
         "native-index-capacity",
-        `module-name trie exceeds its ${TOTAL_NAME_OCCURRENCES}-node workspace`,
-        TOTAL_NAME_OCCURRENCES,
+        `module-name trie exceeds its ${maxNativeCandidates}-node workspace`,
+        maxNativeCandidates,
         "entries",
+        IL2CPP_NATIVE_CANDIDATES_LIMIT,
       );
     let node = root;
     const bytes = Buffer.from(name, "utf8");
@@ -205,12 +212,13 @@ function* nameAddresses(
       if (++work % 4096 === 0) yield;
       let next = node.next.get(bytes[at]!);
       if (next === undefined) {
-        if (nodes >= TOTAL_NAME_OCCURRENCES)
+        if (nodes >= maxNativeCandidates)
           throw new Il2cppBinaryFormatFailure(
             "native-index-capacity",
-            `module-name trie exceeds its ${TOTAL_NAME_OCCURRENCES}-node workspace`,
-            TOTAL_NAME_OCCURRENCES,
+            `module-name trie exceeds its ${maxNativeCandidates}-node workspace`,
+            maxNativeCandidates,
             "entries",
+            IL2CPP_NATIVE_CANDIDATES_LIMIT,
           );
         next = { next: new Map(), owners: [] };
         node.next.set(bytes[at]!, next);
@@ -247,12 +255,13 @@ function* nameAddresses(
           const address = mapping.address + BigInt(at);
           if (image.elfPointerOverlay?.hasWrites(address, chunk + end - at + 1))
             continue;
-          if (!found.has(address) && found.size >= TOTAL_NAME_OCCURRENCES)
+          if (!found.has(address) && found.size >= maxNativeCandidates)
             throw new Il2cppBinaryFormatFailure(
               "native-index-capacity",
-              `native name-address index exceeds ${TOTAL_NAME_OCCURRENCES} entries`,
-              TOTAL_NAME_OCCURRENCES,
+              `native name-address index exceeds ${maxNativeCandidates} entries`,
+              maxNativeCandidates,
               "entries",
+              IL2CPP_NATIVE_CANDIDATES_LIMIT,
             );
           found.set(address, node.owners);
         }
@@ -286,10 +295,12 @@ function* imageMethodCounts(
 export function* findModules(
   image: NativeImage,
   metadata: Il2cppMetadataDecoded,
+  maxNativeCandidates: number = DEFAULT_IL2CPP_NATIVE_CANDIDATES,
 ): Generator<void, Il2cppCodeGenModule[]> {
   const names = yield* nameAddresses(
     image,
     metadata.images.map((entry) => entry.name),
+    maxNativeCandidates,
   );
   const counts = yield* imageMethodCounts(metadata);
   const countSet = new Set(counts);
@@ -298,20 +309,18 @@ export function* findModules(
     Number.POSITIVE_INFINITY,
   );
   const candidates = new Map<number, Il2cppCodeGenModule[]>();
-  const unresolvedName = unresolvedPointerMatcher(image, names.keys(), (name) =>
-    (names.get(name) ?? []).map((index) => counts[index]!),
+  const unresolvedName = unresolvedPointerMatcher(
+    image,
+    names.keys(),
+    (name) => (names.get(name) ?? []).map((index) => counts[index]!),
+    maxNativeCandidates,
   );
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   const nameFilter = createAddressLaneFilter(names.keys());
   for (const mapping of image.container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     for (let at = start; at + 24 <= mapping.size; at += 8) {
       if ((at & 0xffff) < 8) yield;
       const offset = mapping.offset + at;
@@ -401,7 +410,7 @@ export function* findModules(
             "code-gen-modules-not-found",
             "A matching module record has an unresolved method pointer array",
           );
-        if (pointers === null) continue;
+        if (pointers === null || pointers === "imported") continue;
         if (!hasPointerArrayCoverage(image, pointers, counts[index]!)) continue;
         if (count === "unknown")
           throw new Il2cppBinaryFormatFailure(
@@ -449,27 +458,24 @@ export function* findModules(
 export function* findCodeRegistration(
   image: NativeImage,
   modules: readonly Il2cppCodeGenModule[],
+  maxModuleArrayCandidates: number = DEFAULT_IL2CPP_MODULE_ARRAY_CANDIDATES,
+  maxNativeCandidates: number = DEFAULT_IL2CPP_NATIVE_CANDIDATES,
 ): Generator<void, { readonly field: bigint | null; readonly array: bigint }> {
   const expected = new Set(modules.map((module) => module.address));
   const matches: { field: bigint; array: bigint }[] = [];
   const matchedFields = new Set<bigint>();
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   const expectedCount = modules.length;
   for (const mapping of image.container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     for (let at = start; at + 16 <= mapping.size; at += 8) {
       if ((at & 0xffff) < 8) yield;
       if (
         fastRaw !== null &&
         !fastRaw.hasWrite(at, 4) &&
-        rawUInt32LE(rawBytes, mapping.offset + at) !== expectedCount
+        readUint32At(rawBytes, mapping.offset + at, true) !== expectedCount
       )
         continue;
       // The count owns four bytes; the following four only align its pointer.
@@ -483,7 +489,11 @@ export function* findCodeRegistration(
           "A possible CodeRegistration has an unresolved module array",
         );
       const array = arraySlot;
-      if (array === null || !isMapped(image, array, modules.length * 8))
+      if (
+        array === null ||
+        array === "imported" ||
+        !isMapped(image, array, modules.length * 8)
+      )
         continue;
       const seen = new Set<bigint>();
       let uncertain = count === "unknown";
@@ -495,7 +505,11 @@ export function* findCodeRegistration(
           uncertain = true;
           continue;
         }
-        if (pointer === null || !expected.has(pointer) || seen.has(pointer)) {
+        if (
+          typeof pointer !== "bigint" ||
+          !expected.has(pointer) ||
+          seen.has(pointer)
+        ) {
           viable = false;
           break;
         }
@@ -524,7 +538,12 @@ export function* findCodeRegistration(
     matches.length === 0 &&
     (architecture === "amd64" || architecture === "arm64")
   ) {
-    const array = yield* findModuleArrayByCode(image, expected);
+    const array = yield* findModuleArrayByCode(
+      image,
+      expected,
+      maxModuleArrayCandidates,
+      maxNativeCandidates,
+    );
     if (array !== null) return { field: null, array };
   }
   if (matches.length !== 1)
@@ -547,27 +566,27 @@ export function* findCodeRegistration(
  * page offset to the same register. Anything else stays
  * code-registration-not-found.
  */
-const MODULE_ARRAY_CANDIDATES = 64;
-
 function* findModuleArrayByCode(
   image: NativeImage,
   expected: ReadonlySet<bigint>,
+  maxModuleArrayCandidates: number,
+  maxNativeCandidates: number,
 ): Generator<void, bigint | null> {
   const arrays = new Set<bigint>();
-  const unresolvedModule = unresolvedPointerMatcher(image, expected);
+  const unresolvedModule = unresolvedPointerMatcher(
+    image,
+    expected,
+    undefined,
+    maxNativeCandidates,
+  );
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   const expectedFilter = createAddressLaneFilter(expected);
   let expectedXor = 0n;
   for (const candidate of expected) expectedXor ^= candidate;
   for (const mapping of image.container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     let runStart = start;
     const lastPosition = new Map<bigint, number>();
     const possible = new Map<number, bigint | null>();
@@ -669,12 +688,13 @@ function* findModuleArrayByCode(
       if (at - runStart === (expected.size - 1) * 8) {
         arrays.add(mapping.address + BigInt(runStart));
         // Retain overlapping windows; at most one position per expected module.
-        if (arrays.size > MODULE_ARRAY_CANDIDATES)
+        if (arrays.size > maxModuleArrayCandidates)
           throw new Il2cppBinaryFormatFailure(
             "native-index-capacity",
-            `module-array index exceeds ${MODULE_ARRAY_CANDIDATES} entries`,
-            MODULE_ARRAY_CANDIDATES,
+            `module-array index exceeds ${maxModuleArrayCandidates} entries`,
+            maxModuleArrayCandidates,
             "entries",
+            IL2CPP_MODULE_ARRAY_CANDIDATES_LIMIT,
           );
       }
     }
@@ -838,15 +858,10 @@ export function* findMetadataRegistration(
   // fields are unusable; code is then not asked to stand in for it.
   let countsMatched = false;
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   for (const mapping of image.container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     // The fields used below end at byte 112. The full 128-byte registration
     // must still have loader coverage, including any declared zero-fill tail.
     for (let at = start; at + 112 <= mapping.size; at += 8) {
@@ -854,8 +869,8 @@ export function* findMetadataRegistration(
       if (fastRaw !== null && !fastRaw.hasWrite(at + 80, 20)) {
         const off = mapping.offset + at;
         if (
-          rawUInt32LE(rawBytes, off + 80) !== typeDefinitions ||
-          rawUInt32LE(rawBytes, off + 96) !== typeDefinitions
+          readUint32At(rawBytes, off + 80, true) !== typeDefinitions ||
+          readUint32At(rawBytes, off + 96, true) !== typeDefinitions
         )
           continue;
       }
@@ -877,6 +892,10 @@ export function* findMetadataRegistration(
         types === null ||
         fieldOffsets === null ||
         typeSizes === null ||
+        // A table bound in another loaded object is not this registration's.
+        types === "imported" ||
+        fieldOffsets === "imported" ||
+        typeSizes === "imported" ||
         (typeof fieldOffsets === "bigint" &&
           !isMapped(image, fieldOffsets, 8)) ||
         (typeof typeSizes === "bigint" && !isMapped(image, typeSizes, 8)) ||
@@ -1035,7 +1054,7 @@ function* findTypeTableByCode(
     );
   };
   const rawBytes = image.stored.bytes;
-  const legacyFixups = hasLegacyMachoFixups(image);
+  const overlayForMapping = createFastRawOverlay(image, rawBytes);
   const firstStart = spans[0]?.start ?? 0n;
   const lastReach = reach.at(-1) ?? -1n;
   const has12ByteSpan = spans.length > 0 && lastReach >= firstStart + 12n;
@@ -1050,8 +1069,8 @@ function* findTypeTableByCode(
   const maxSpanHi = bounded64 ? Number(maxSpanRecordStart >> 32n) : 0;
   const isPossibleTypePointer = (offset: number): boolean => {
     if (!has12ByteSpan || (rawBytes[offset]! & 7) !== 0) return false;
-    const lo = rawUInt32LE(rawBytes, offset);
-    const hi = rawUInt32LE(rawBytes, offset + 4);
+    const lo = readUint32At(rawBytes, offset, true);
+    const hi = readUint32At(rawBytes, offset + 4, true);
     if (lo === 0 && hi === 0) return false;
     if (!bounded64) return true;
     if (hi < minSpanHi || hi > maxSpanHi) return false;
@@ -1061,12 +1080,7 @@ function* findTypeTableByCode(
   };
   for (const mapping of container.mappings) {
     const start = Number((8n - (mapping.address % 8n)) % 8n);
-    const fastRaw = createFastRawOverlay(
-      image,
-      mapping,
-      legacyFixups,
-      rawBytes.length,
-    );
+    const fastRaw = overlayForMapping(mapping);
     let runStart = -1;
     let startUnknown = false;
     let possibleLength = 0;

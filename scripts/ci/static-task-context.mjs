@@ -10,20 +10,22 @@ const STATIC_CONTEXT_SCRIPTS = new Set([
   "check:ci:fast:tasks",
   "check:ci:deep:tasks",
 ]);
+const gitSha = z.string().regex(/^[a-f0-9]{40}$/u);
+const taskHash = z.string().regex(/^[a-f0-9]{16}$/u);
+const graphSchema = z.object({
+  tasks: z.array(z.object({ task: z.string().min(1), hash: taskHash })).min(1),
+});
 const contextSchema = z.object({
   version: z.literal(1),
-  sourceSha: z.string().regex(/^[a-f0-9]{40}$/u),
+  sourceSha: gitSha,
   sourceClean: z.boolean(),
-  prHeadSha: z
-    .string()
-    .regex(/^[a-f0-9]{40}$/u)
-    .optional(),
+  prHeadSha: gitSha.optional(),
   nodeVersion: z.string().min(1),
   npmVersion: z.string().min(1),
   turboVersion: z.string().min(1),
   platform: z.string().min(1),
   architecture: z.string().min(1),
-  taskHashes: z.record(z.string(), z.string().regex(/^[a-f0-9]{16}$/u)),
+  taskHashes: z.record(z.string(), taskHash),
 });
 
 /** Parse the producing check graph's receipt; incomplete provenance is unknown. */
@@ -65,19 +67,9 @@ export async function recordStaticTaskContext({
     execute(process.execPath, [npmCli, "--version"], options),
     readFile(join(root, "node_modules/turbo/package.json"), "utf8"),
   ]);
-  const tasks = z
-    .object({
-      tasks: z
-        .array(
-          z.object({
-            task: z.string().min(1),
-            hash: z.string().regex(/^[a-f0-9]{16}$/u),
-          }),
-        )
-        .min(1),
-    })
-    .parse(JSON.parse(graph.stdout)).tasks;
-  if (new Set(tasks.map(({ task }) => task)).size !== tasks.length)
+  const { tasks } = graphSchema.parse(JSON.parse(graph.stdout));
+  const taskHashes = new Map(tasks.map(({ task, hash }) => [task, hash]));
+  if (taskHashes.size !== tasks.length)
     throw new Error("Static graph contains duplicate task identities");
   const context = parseStaticTaskContext({
     version: 1,
@@ -92,7 +84,7 @@ export async function recordStaticTaskContext({
       .version,
     platform: process.platform,
     architecture: process.arch,
-    taskHashes: Object.fromEntries(tasks.map(({ task, hash }) => [task, hash])),
+    taskHashes: Object.fromEntries(taskHashes),
   });
   if (process.env.GITHUB_SHA && process.env.GITHUB_SHA !== context.sourceSha)
     throw new Error(

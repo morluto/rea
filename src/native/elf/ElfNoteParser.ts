@@ -1,3 +1,4 @@
+import { hexLiteral } from "../../domain/hexLiteral.js";
 import {
   observeElfStringTableEntry,
   elfStringTableText,
@@ -9,6 +10,7 @@ import { readElfRawTableDeclarations } from "../../domain/elfRawTableDeclaration
 import { assertArtifactReadActive } from "../../resources/index.js";
 import {
   readElfFixedHeader,
+  requireElfMagic,
   type ElfFixedHeader,
 } from "../../domain/elfFixedHeader.js";
 import {
@@ -23,6 +25,7 @@ import {
 } from "../../domain/native/elfNoteLayout.js";
 import type {
   ElfNotes,
+  ElfNoteTypeName,
   InspectElfNotesInput,
 } from "../../domain/native/elfNotes.js";
 import {
@@ -50,6 +53,7 @@ import type { ElfCompressedSectionResult } from "../../domain/native/elfCompress
 import type { ZstandardFramePause } from "../../domain/compression/zstandardExactFrame.js";
 import { ZstandardFrameAllowanceError } from "../../domain/compression/zstandardFrameAllowance.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import { decodeFdoNote, type FdoDecodeBudget } from "./ElfFdoNote.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
@@ -132,13 +136,7 @@ const requireElfRange = (
   offset: number,
   length: number,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset > fileSize - length
-  )
+  if (!isSafeByteRange(offset, length) || offset > fileSize - length)
     fail(
       `ELF range ${String(offset)} + ${String(length)} leaves the artifact.`,
     );
@@ -248,14 +246,14 @@ const parseNoteStreamFromTable = (
 
 const decodeGnu = (
   owner: string,
-  type: number,
+  typeName: ElfNoteTypeName,
   descriptor: Buffer,
   descriptorOffset: number,
   little: boolean,
   text: TextBudget,
 ): ElfNotes["entries"][number]["gnu"] => {
   if (owner !== "GNU") return null;
-  if (type === 3 && descriptor.length > 0) {
+  if (typeName === "gnu_build_id" && descriptor.length > 0) {
     chargeText(text, descriptor.length * 2);
     return {
       build_id_hex: descriptor.toString("hex"),
@@ -263,7 +261,7 @@ const decodeGnu = (
       gold_version: null,
     };
   }
-  if (type === 1 && descriptor.length === 16) {
+  if (typeName === "gnu_abi_tag" && descriptor.length === 16) {
     const reader = new BinaryReader(descriptor, little, "elf-notes");
     const os = reader.u32(0);
     return {
@@ -278,7 +276,7 @@ const decodeGnu = (
       gold_version: null,
     };
   }
-  if (type === 4) {
+  if (typeName === "gnu_gold_version") {
     const range = `${String(descriptorOffset)}:${String(descriptor.length)}`;
     let end = text.scans.get(range);
     if (end === undefined) {
@@ -333,8 +331,6 @@ const AUXV_TYPE_NAMES: Readonly<Record<number, string>> = {
   33: "AT_SYSINFO_EHDR",
   51: "AT_MINSIGSTKSZ",
 };
-
-const hexWord = (val: bigint | number): string => `0x${val.toString(16)}`;
 
 // Linux ELF32 core-writer ABIs with established NT_PRPSINFO UID/GID widths.
 // The native and compatibility writers store sizeof(elf_prpsinfo).
@@ -510,9 +506,9 @@ const decodeCoreFile = (
     const pathBuf = descriptor.subarray(strPos, nullIdx);
     strPos = nullIdx + 1;
     mappings[i] = {
-      start_address: hexWord(start),
-      end_address: hexWord(end),
-      file_offset_pages: hexWord(offsetPages),
+      start_address: hexLiteral(start),
+      end_address: hexLiteral(end),
+      file_offset_pages: hexLiteral(offsetPages),
       path: pathBuf.toString("latin1"),
       path_hex: pathBuf.toString("hex"),
     };
@@ -613,7 +609,7 @@ const decodeCoreAuxv = (
     auxv[i] = {
       type: aType,
       type_name: AUXV_TYPE_NAMES[aType] ?? null,
-      value: hexWord(aVal),
+      value: hexLiteral(aVal),
     };
   }
 
@@ -626,8 +622,7 @@ const decodeCoreAuxv = (
 };
 
 const decodeCore = (
-  owner: string,
-  type: number,
+  typeName: ElfNoteTypeName,
   descriptor: Buffer,
   descriptorOffset: number,
   little: boolean,
@@ -635,20 +630,21 @@ const decodeCore = (
   machine: number,
   text: TextBudget,
 ): ElfNotes["entries"][number]["core"] => {
-  if (owner !== "CORE") return null;
-  if (type === 3)
+  if (typeName === "core_prpsinfo")
     return decodeCorePrpsinfo(descriptor, little, bits === 64, machine, text);
-  if (type === 0x46494c45)
+  if (typeName === "core_file")
     return decodeCoreFile(descriptor, descriptorOffset, little, bits, text);
-  if (type === 0x53494749)
+  if (typeName === "core_siginfo")
     return decodeCoreSiginfo(descriptor, little, machine);
-  if (type === 6)
+  if (typeName === "core_auxv")
     return decodeCoreAuxv(descriptor, descriptorOffset, little, bits, text);
   return null;
 };
 
 type ElfNoteEntry = Omit<ElfNotes["entries"][number], "index">;
-type ElfNoteTable = ElfNotes["tables"][number];
+type ElfNoteTable = ElfNotes["tables"][number] & {
+  readonly alignment: ElfNoteAlignment;
+};
 type ElfNoteScanInput = Pick<
   InspectElfNotesInput,
   "max_entries" | "max_file_bytes"
@@ -723,14 +719,13 @@ const scanAndroidIdentSlot = (descriptor: Buffer, start: number): number => {
 };
 
 const decodeAndroid = (
-  owner: string,
-  type: number,
+  typeName: ElfNoteTypeName,
   descriptor: Buffer,
   descriptorOffset: number,
   little: boolean,
   text: TextBudget,
 ): ElfNotes["entries"][number]["android"] => {
-  if (owner !== "Android" || type !== 1) return null;
+  if (typeName !== "android_ident") return null;
   const reader = new BinaryReader(descriptor, little, "elf-notes");
   if (descriptor.length === 4) {
     return {
@@ -782,6 +777,7 @@ const parseElfNoteSteps = function* (
   visitNote: VisitElfNote,
 ): ElfNoteSteps<ElfNoteTableScan> {
   const headerBytes = yield* readElfStep(fileSize, 0, Math.min(fileSize, 64));
+  requireElfMagic(headerBytes, "elf");
   const fixed = readElfFixedHeader(headerBytes, fileSize);
   if (!fixed.ok) return fail(fixed.error);
   const header = fixed.value;
@@ -940,6 +936,26 @@ const parseElfNoteSteps = function* (
     compressedNoteSpans.length > 0
       ? elfNoteSpanOverlapIndex(compressedNoteSpans)
       : undefined;
+  const visitTable = function* (table: ElfNoteTable): ElfNoteSteps<void> {
+    const { offset, bytes } = table.location;
+    tables.push(table);
+    const noteTableBytes = yield* readElfStep(
+      fileSize,
+      offset,
+      bytes,
+      "note-table",
+    );
+    for (const note of parseNoteStreamFromTable(
+      noteTableBytes,
+      offset,
+      little,
+      table.alignment,
+      input.max_entries,
+      examined,
+      text,
+    ))
+      visitNote(note, table, header, text);
+  };
   if (phnum !== 0) {
     if (phoff < header.headerSize)
       return fail("ELF program header table overlaps the native header.");
@@ -976,30 +992,13 @@ const parseElfNoteSteps = function* (
         continue;
       }
       const alignment = noteAlignment(Number(program.alignment));
-      const table: ElfNoteTable = {
+      yield* visitTable({
         kind: "program",
         index,
         name: null,
         location: { offset: fileOffset, bytes: tableSize },
         alignment,
-      };
-      tables.push(table);
-      const noteTableBytes = yield* readElfStep(
-        fileSize,
-        fileOffset,
-        tableSize,
-        "note-table",
-      );
-      for (const note of parseNoteStreamFromTable(
-        noteTableBytes,
-        fileOffset,
-        little,
-        alignment,
-        input.max_entries,
-        examined,
-        text,
-      ))
-        visitNote(note, table, header, text);
+      });
     }
   }
   if (sectionTableOverlapsHeader)
@@ -1040,30 +1039,13 @@ const parseElfNoteSteps = function* (
         : readElfSectionName(shstrtab, nameOffset, text);
     if (sectionName.limitation !== null)
       sectionNameLimitations.add(sectionName.limitation);
-    const table: ElfNoteTable = {
+    yield* visitTable({
       kind: "section",
       index,
       name: sectionName.name,
       location: { offset: fileOffset, bytes: tableSize },
       alignment,
-    };
-    tables.push(table);
-    const noteTableBytes = yield* readElfStep(
-      fileSize,
-      fileOffset,
-      tableSize,
-      "note-table",
-    );
-    for (const note of parseNoteStreamFromTable(
-      noteTableBytes,
-      fileOffset,
-      little,
-      alignment,
-      input.max_entries,
-      examined,
-      text,
-    ))
-      visitNote(note, table, header, text);
+    });
   }
   return {
     header,
@@ -1283,7 +1265,6 @@ const toEntry = (
   const little = header.byteOrder === "little";
   const linuxCore = isLinuxCoreProfile(header);
   const typeName = elfNoteTypeName(note.owner, note.type, linuxCore);
-  const coreOwner = note.owner === "CORE" && linuxCore;
   const range = `${String(note.descriptor_offset)}:${String(note.descsz)}`;
   let digest = text.hashes.get(range);
   if (digest === undefined) {
@@ -1312,27 +1293,23 @@ const toEntry = (
     },
     gnu: decodeGnu(
       note.owner,
-      note.type,
+      typeName,
       note.descriptor,
       note.descriptor_offset,
       little,
       text,
     ),
-    core: coreOwner
-      ? decodeCore(
-          note.owner,
-          note.type,
-          note.descriptor,
-          note.descriptor_offset,
-          little,
-          header.elfClass,
-          header.machine,
-          text,
-        )
-      : null,
+    core: decodeCore(
+      typeName,
+      note.descriptor,
+      note.descriptor_offset,
+      little,
+      header.elfClass,
+      header.machine,
+      text,
+    ),
     android: decodeAndroid(
-      note.owner,
-      note.type,
+      typeName,
       note.descriptor,
       note.descriptor_offset,
       little,
@@ -1469,6 +1446,7 @@ export function* readGnuPropertyWordsSteps(
   const found = new Map<number, GnuPropertyWord>();
   for (const { offset, size } of propertyRanges) {
     let cursor = 0;
+    let previousType: number | undefined;
     let base = 0;
     let window = new BinaryReader(Buffer.alloc(0), little, "elf-notes");
     while (cursor < size) {
@@ -1494,6 +1472,11 @@ export function* readGnuPropertyWordsSteps(
       const step = Math.ceil((8 + dataSize) / propertyAlign) * propertyAlign;
       if (cursor + step > size)
         failTruncated("ELF GNU property record is truncated.");
+      if (previousType !== undefined && type <= previousType)
+        fail(
+          "ELF GNU property types must be strictly increasing within a note.",
+        );
+      previousType = type;
       if (
         type === GNU_PROPERTY_X86_FEATURE_1_AND ||
         type === GNU_PROPERTY_AARCH64_FEATURE_1_AND

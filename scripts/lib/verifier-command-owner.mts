@@ -23,6 +23,8 @@ interface VerifierCommandContext {
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly timeout?: number | undefined;
   readonly windowsHide?: boolean | undefined;
+  /** Preserve a pre-quoted Windows command-interpreter invocation exactly. */
+  readonly windowsVerbatimArguments?: boolean | undefined;
   /** Acquire a real owned stdin pipe; closed-pipe sends EOF before awaiting output. */
   readonly stdin?: "pipe" | "closed-pipe";
 }
@@ -65,6 +67,8 @@ export interface VerifierCommands {
 }
 
 export interface VerifierCommandsOptions {
+  /** Caller-identified native executable to launch by its exact application path. */
+  readonly windowsNativeExecutable?: string;
   readonly launcher?: (
     input: OwnedProviderProcessSpawnOptions,
   ) => Promise<SpawnedOwnedProviderProcess>;
@@ -87,8 +91,10 @@ export class VerifierCommandExitError extends Error {
 
 const launchVerifierCommand = async (
   input: OwnedProviderProcessSpawnOptions,
+  windowsNativeExecutable?: string,
 ): Promise<SpawnedOwnedProviderProcess> => {
-  if (process.platform !== "win32") return spawnOwnedProviderProcess(input);
+  if (process.platform !== "win32" || input.command === windowsNativeExecutable)
+    return spawnOwnedProviderProcess(input);
   input.signal?.throwIfAborted();
   const child = createWindowsOwnedCommand({
     WindowsOwnedProcess,
@@ -100,6 +106,8 @@ const launchVerifierCommand = async (
       ...input.env,
       REA_PROCESS_RUN_ID: input.runId,
     },
+    verbatimArguments: input.windowsVerbatimArguments === true,
+    ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
   });
   // These labels describe the launch; cleanup authority is the exact native job.
   return {
@@ -138,6 +146,10 @@ const commandLimits = (options: VerifierCommandOptions) => {
   if (process.platform === "win32" && options.windowsHide === false)
     throw new Error(
       "Owned verifier commands require hidden Windows process launch",
+    );
+  if (options.windowsVerbatimArguments === true && process.platform !== "win32")
+    throw new Error(
+      "Verbatim Windows arguments are only supported on Windows hosts",
     );
   return {
     timeoutMs: timeout === 0 ? null : timeout,
@@ -215,6 +227,9 @@ class VerifierCommandOwner implements VerifierCommands {
             expectedCommand: null,
             runId: `rea-verifier-command-${randomUUID()}`,
             sweepTokenOwnedProcesses: true,
+            ...(options.windowsVerbatimArguments === true
+              ? { windowsVerbatimArguments: true }
+              : {}),
           },
           limits,
           { signal, launcher: this.launcher },
@@ -292,7 +307,8 @@ class VerifierCommandOwner implements VerifierCommands {
 
 /** Allocate command ownership without acquiring or deleting an evidence root. */
 export async function createVerifierCommands({
-  launcher = launchVerifierCommand,
+  windowsNativeExecutable,
+  launcher = (input) => launchVerifierCommand(input, windowsNativeExecutable),
 }: VerifierCommandsOptions = {}): Promise<VerifierCommands> {
   return new VerifierCommandOwner(launcher);
 }

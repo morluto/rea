@@ -1,27 +1,4 @@
-import { BinaryReader } from "./binaryContainer.js";
-
-/** The little-endian word at `offset`, when the prefix holds it. */
-const leU32 = (prefix: Uint8Array, offset: number): number | undefined =>
-  prefix.length < offset + 4
-    ? undefined
-    : new BinaryReader(
-        Buffer.from(prefix.buffer, prefix.byteOffset, prefix.length),
-        true,
-        "media-asset",
-      ).u32(offset);
-
-const leU16 = (prefix: Uint8Array, offset: number): number | undefined =>
-  prefix.length < offset + 2
-    ? undefined
-    : new BinaryReader(
-        Buffer.from(prefix.buffer, prefix.byteOffset, prefix.length),
-        true,
-        "media-asset",
-      ).u16(offset);
-
-const startsWith = (prefix: Uint8Array, magic: Uint8Array): boolean =>
-  prefix.length >= magic.length &&
-  magic.every((byte, index) => prefix[index] === byte);
+import { matchesMagic, readUint16At, readUint32At } from "./binaryContainer.js";
 
 /**
  * Leading signatures of media and GPU-cache containers with public headers:
@@ -47,7 +24,7 @@ export const VK_PIPELINE_CACHE_HEADER_SIZE = 32;
  * The segment table must fit the prefix so the packet start is visible.
  */
 export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
-  if (!startsWith(prefix, OGG_CAPTURE) || prefix.length < 28) return false;
+  if (!matchesMagic(prefix, OGG_CAPTURE) || prefix.length < 28) return false;
   if (prefix[4] !== 0) return false;
   const segments = prefix[26];
   if (segments === undefined || prefix.length < 27 + segments) return false;
@@ -61,7 +38,7 @@ export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
   const dataAt = 27 + segments;
   return (
     prefix.length >= dataAt + OPUS_HEAD.length &&
-    startsWith(prefix.subarray(dataAt), OPUS_HEAD) &&
+    matchesMagic(prefix.subarray(dataAt), OPUS_HEAD) &&
     packet >= OPUS_HEAD.length
   );
 };
@@ -75,9 +52,9 @@ export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
  */
 const RIFF_XMA2_SIGNATURE_BYTES = 22;
 export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
-  if (!startsWith(prefix, RIFF_MAGIC)) return false;
+  if (!matchesMagic(prefix, RIFF_MAGIC)) return false;
   if (prefix.length < RIFF_XMA2_SIGNATURE_BYTES) return false;
-  if (!startsWith(prefix.subarray(8), WAVE_MAGIC)) return false;
+  if (!matchesMagic(prefix.subarray(8), WAVE_MAGIC)) return false;
   if (
     prefix[12] !== 0x66 ||
     prefix[13] !== 0x6d ||
@@ -85,9 +62,8 @@ export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
     prefix[15] !== 0x20
   )
     return false;
-  const fmtSize = leU32(prefix, 16);
-  if (fmtSize === undefined || fmtSize < 16) return false;
-  return leU16(prefix, 20) === WAVE_FORMAT_XMA2;
+  if (readUint32At(prefix, 16, true) < 16) return false;
+  return readUint16At(prefix, 20, true) === WAVE_FORMAT_XMA2;
 };
 
 /**
@@ -98,7 +74,7 @@ export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
 export const hasBink2Header = (prefix: Uint8Array): boolean => {
   const revision = prefix[3];
   return (
-    startsWith(prefix, BINK2_MAGIC) &&
+    matchesMagic(prefix, BINK2_MAGIC) &&
     revision !== undefined &&
     revision >= 0x61 &&
     revision <= 0x7a
@@ -112,5 +88,6 @@ export const hasBink2Header = (prefix: Uint8Array): boolean => {
  * its reader reports the header as truncated.
  */
 export const hasVulkanPipelineCacheHeader = (prefix: Uint8Array): boolean =>
-  leU32(prefix, 0) === VK_PIPELINE_CACHE_HEADER_SIZE &&
-  leU32(prefix, 4) === VK_PIPELINE_CACHE_HEADER_VERSION_ONE;
+  prefix.length >= 8 &&
+  readUint32At(prefix, 0, true) === VK_PIPELINE_CACHE_HEADER_SIZE &&
+  readUint32At(prefix, 4, true) === VK_PIPELINE_CACHE_HEADER_VERSION_ONE;

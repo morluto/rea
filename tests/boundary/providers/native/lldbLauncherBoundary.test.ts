@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { expect, it } from "vitest";
+import { expect, it, type TestContext } from "vitest";
 import { z } from "zod";
 import { nativeCallObservationInputSchema } from "../../../../src/domain/native/nativeCallObservation.js";
 import {
@@ -41,14 +41,39 @@ const xcrunSelection = async (
   return stdout.slice(0, -1);
 };
 
-const externalToolchain = async (root: string, tool: string) => {
+const commandLineToolsDirectory = "/Library/Developer/CommandLineTools";
+
+const requireExternalToolchainSelection = async (
+  context: Pick<TestContext, "skip">,
+  bin: string,
+  environment: NodeJS.ProcessEnv,
+): Promise<void> => {
+  const { stdout } = await exec("/usr/bin/xcode-select", ["--print-path"], {
+    env: environment,
+  });
+  if ((await realpath(stdout.trim())) === commandLineToolsDirectory)
+    context.skip(
+      "xcrun ignores external toolchains when Command Line Tools is the active developer directory; xcrun-selected tool coverage is unverified until Xcode is selected",
+    );
+  const probe = "rea-external-toolchain-probe";
+  await writeFile(join(bin, probe), "#!/bin/sh\n", { mode: 0o755 });
+  const selected = await xcrunSelection(probe, environment);
+  expect(
+    await realpath(dirname(selected)),
+    "xcrun must select the synthetic external toolchain",
+  ).toBe(await realpath(bin));
+};
+
+const externalToolchain = async (
+  context: Pick<TestContext, "skip">,
+  root: string,
+  tool: string,
+) => {
   const toolchains = join(root, "Toolchains");
   const toolchain = join(toolchains, "Audit.xctoolchain");
   const invocationPath = join(toolchain, "usr/bin", tool);
   const resolvedPath = join(root, "tool-implementation");
   await mkdir(dirname(invocationPath), { recursive: true });
-  // LLVM documents this external toolchain layout and selection mechanism:
-  // llvm/tools/xcode-toolchain/CMakeLists.txt. No installed toolchain is changed.
   await writeFile(
     join(toolchain, "Info.plist"),
     `<?xml version="1.0"?>
@@ -58,25 +83,27 @@ const externalToolchain = async (root: string, tool: string) => {
 </dict></plist>`,
   );
   await symlink(resolvedPath, invocationPath);
-  return {
-    invocationPath,
-    resolvedPath,
-    environment: {
-      ...process.env,
-      DEVELOPER_DIR: undefined,
-      SDKROOT: undefined,
-      EXTERNAL_TOOLCHAINS_DIR: toolchains,
-      TOOLCHAINS: "org.rea.audit.selected",
-      xcrun_nocache: "1",
-    },
+  const environment = {
+    ...process.env,
+    DEVELOPER_DIR: undefined,
+    SDKROOT: undefined,
+    EXTERNAL_TOOLCHAINS_DIR: toolchains,
+    TOOLCHAINS: "org.rea.audit.selected",
+    xcrun_nocache: "1",
   };
+  await requireExternalToolchainSelection(
+    context,
+    dirname(invocationPath),
+    environment,
+  );
+  return { invocationPath, resolvedPath, environment };
 };
 
 it.skipIf(process.platform !== "darwin")(
   "invokes the xcrun-selected native tool spelling and its sibling resources",
-  async () => {
+  async (context) => {
     const root = await createTestTempDirectory("rea-native-selection-");
-    const tool = await externalToolchain(root, "nm");
+    const tool = await externalToolchain(context, root, "nm");
     const source = `#!/bin/sh\nprintf '%s\\n' "$0"\ncat "$(dirname "$0")/selected-resource"\n`;
     await writeFile(tool.resolvedPath, source, { mode: 0o755 });
     await writeFile(
@@ -105,13 +132,11 @@ it.skipIf(process.platform !== "darwin")(
 
 it.skipIf(process.platform !== "darwin")(
   "cleans an xcrun-selected LLDB wrapper after cancellation without requiring its pre-exec argv",
-  async () => {
+  async (context) => {
     const root = await createTestTempDirectory("rea-lldb-wrapper-");
-    const tool = await externalToolchain(root, "lldb");
+    const tool = await externalToolchain(context, root, "lldb");
     const child = join(dirname(tool.invocationPath), "safe-child.mjs");
     const readyPath = join(root, "ready.json");
-    // This producer launches no debugger or target. Its delayed self-exit also
-    // bounds the baseline regression's deliberately refused cleanup.
     await writeFile(
       child,
       `import { readFileSync, writeFileSync } from 'node:fs';
@@ -141,8 +166,6 @@ setTimeout(() => process.exit(0), 10000);
       resolvedPath: await realpath(tool.invocationPath),
       sha256: createHash("sha256").update(launcherText).digest("hex"),
     });
-    // Production discovery, acquisition and native process ownership terminate
-    // the real child reached through this caller-selected external toolchain.
     const tracer = new LldbCallTracer(environment);
     const controller = new AbortController();
     const reason = new Error("caller cancels the acquired wrapper fixture");
@@ -192,8 +215,6 @@ setTimeout(() => process.exit(0), 10000);
       controller.abort(reason);
       const closed = await tracer.close();
       if (!closed.ok && started !== undefined) {
-        // The unpatched implementation retains its exact owner until the safe
-        // fixture self-exits. Do not bypass ownership with an unverified PID kill.
         const pid = started.pid;
         await expect
           .poll(async () => await observeProcessStartIdentity(pid))
@@ -206,12 +227,10 @@ setTimeout(() => process.exit(0), 10000);
 
 it.skipIf(process.platform !== "darwin")(
   "reports why the host could not establish the launched target's identity",
-  async () => {
+  async (context) => {
     const root = await createTestTempDirectory("rea-lldb-identity-");
-    const tool = await externalToolchain(root, "lldb");
+    const tool = await externalToolchain(context, root, "lldb");
     const child = join(dirname(tool.invocationPath), "identity-child.mjs");
-    // The fixture publishes the PID of a process that has already exited, as
-    // a bridge would if its target vanished before the host read its identity.
     await writeFile(
       child,
       `import { spawnSync } from 'node:child_process';

@@ -21,6 +21,13 @@ export const NODE_INDEX_CANDIDATES = [
 ] as const;
 
 /**
+ * Membership over a package's member paths. A caller may hold a set of paths or
+ * a map keyed by path (VSIX counts repeated members); resolution only asks
+ * whether a path is present.
+ */
+export type PackageMemberPaths = Pick<ReadonlySet<string>, "has">;
+
+/**
  * The member a declared entry resolves to under a suffix list, or the declared
  * path (with `present: false`) when none matches. Members match exactly, as on
  * a case-sensitive file system; a match that holds only when case is ignored is
@@ -29,7 +36,7 @@ export const NODE_INDEX_CANDIDATES = [
 export const resolveEntryPoint = (
   declared: string,
   suffixes: readonly string[],
-  memberPaths: ReadonlySet<string>,
+  memberPaths: PackageMemberPaths,
 ): { readonly path: string; readonly present: boolean } => {
   for (const suffix of suffixes) {
     const candidate = `${declared}${suffix}`;
@@ -46,7 +53,7 @@ export const resolveEntryPoint = (
  */
 export const resolveNodeFileEntry = (
   declared: string,
-  memberPaths: ReadonlySet<string>,
+  memberPaths: PackageMemberPaths,
 ): { readonly path: string; readonly present: boolean } => {
   const asFile = resolveEntryPoint(declared, NODE_FILE_CANDIDATES, memberPaths);
   return asFile.present

@@ -1,12 +1,12 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import type { DesktopCheckpoint } from "../../domain/desktop/desktopCapture.js";
 import { exportDesktopApplication } from "./DesktopApplicationExport.js";
-import { shippedSeedCheckView } from "./DesktopTaskExport.js";
 import { draftDesktopApplicationTask } from "./DesktopTaskDraft.js";
 import {
   HOME,
@@ -17,12 +17,12 @@ import {
   retained,
   seedEndCapture,
   writeCaptureFolder,
+  exists,
 } from "./desktopCapture.fixture.js";
 
 const NOTE = "Documents/today.txt";
 const DATABASE = ".local/share/notes/notes.db";
 
-/** Export the notes capture with task files written from these values. */
 const exportWithTasks = async (...tasks: unknown[]) => {
   const scratch = await createTestTempDirectory("desktop-task-");
   const paths = await Promise.all(
@@ -54,83 +54,62 @@ const task = (checks: unknown[]) => ({
   checks,
 });
 
-const exists = (path: string) =>
-  access(path).then(
-    () => true,
-    () => false,
-  );
-
-/** The capture with the note present before the edit but its bytes not retained. */
-const unretainedNoteCapture = () => {
+const captureWithNoteCheckpoints = (
+  update: (checkpoint: DesktopCheckpoint) => DesktopCheckpoint,
+) => {
   const base = capture();
   return {
     ...base,
-    state: {
-      ...base.state,
-      checkpoints: base.state.checkpoints.map((checkpoint) => ({
-        ...checkpoint,
-        changes: checkpoint.changes.map((entry) =>
-          entry.path === NOTE_PATH
-            ? {
-                ...entry,
-                kind: "modified" as const,
-                before: {
-                  type: "file" as const,
-                  size: 4,
-                  mode: 0o644,
-                  mtime_ns: "1",
-                  sha256: null,
-                },
-              }
-            : entry,
-        ),
-      })),
-    },
+    state: { ...base.state, checkpoints: base.state.checkpoints.map(update) },
   };
 };
 
-/** A note of 6,000 lines, more than the 5,000 a text view keeps, and the edit that adds `milk` at its top. */
+const unretainedNoteCapture = () =>
+  captureWithNoteCheckpoints((checkpoint) => ({
+    ...checkpoint,
+    changes: checkpoint.changes.map((entry) =>
+      entry.path === NOTE_PATH
+        ? {
+            ...entry,
+            kind: "modified" as const,
+            before: {
+              type: "file" as const,
+              size: 4,
+              mode: 0o644,
+              mtime_ns: "1",
+              sha256: null,
+            },
+          }
+        : entry,
+    ),
+  }));
+
 const LONG_NOTE = `${Array.from(
   { length: 6000 },
   (_, index) => `note ${String(index + 1)}`,
 ).join("\n")}\n`;
 const MILK_NOTE = `milk\n${LONG_NOTE}`;
 
-/** The capture with the long note at the seed and `milk` added to it by the edit. */
-const longNoteCapture = () => {
-  const base = capture();
-  return {
-    ...base,
-    state: {
-      ...base.state,
-      checkpoints: base.state.checkpoints.map((checkpoint) =>
-        checkpoint.trigger === "baseline"
-          ? {
-              ...checkpoint,
-              retained: [
-                ...checkpoint.retained,
-                retained(NOTE_PATH, LONG_NOTE),
-              ],
-            }
-          : {
-              ...checkpoint,
-              changes: checkpoint.changes.map((entry) =>
-                entry.path === NOTE_PATH
-                  ? change(NOTE_PATH, { before: LONG_NOTE, after: MILK_NOTE })
-                  : entry,
-              ),
-              retained: checkpoint.retained.map((entry) =>
-                entry.path === NOTE_PATH
-                  ? retained(NOTE_PATH, MILK_NOTE)
-                  : entry,
-              ),
-            },
-      ),
-    },
-  };
-};
+const longNoteCapture = () =>
+  captureWithNoteCheckpoints((checkpoint) =>
+    checkpoint.trigger === "baseline"
+      ? {
+          ...checkpoint,
+          retained: [...checkpoint.retained, retained(NOTE_PATH, LONG_NOTE)],
+        }
+      : {
+          ...checkpoint,
+          changes: checkpoint.changes.map((entry) =>
+            entry.path === NOTE_PATH
+              ? change(NOTE_PATH, { before: LONG_NOTE, after: MILK_NOTE })
+              : entry,
+          ),
+          retained: checkpoint.retained.map((entry) =>
+            entry.path === NOTE_PATH ? retained(NOTE_PATH, MILK_NOTE) : entry,
+          ),
+        },
+  );
 
-/** The seed-and-end capture with the app's log, which the seed leaves out, holding `error A` at the seed and not at the end. */
 const LOG = `${HOME}/.config/notes/notes.log`;
 const loggedCapture = () => {
   const base = seedEndCapture();
@@ -246,12 +225,10 @@ describe("exportDesktopApplication with a task's seed", () => {
     expect(result).toBeInstanceOf(AnalysisInputError);
     const { issues, userMessage } = result as AnalysisInputError;
     expect(issues.map(({ path }) => path)).toEqual([["task"]]);
-    // The undecided check by id, with its file and line, in any wording.
     for (const fact of [JSON.stringify("has-milk"), NOTE, '"milk"'])
       expect(userMessage).toContain(fact);
     expect(await exists(directory)).toBe(false);
 
-    // A failure on what the seed's view shows still keeps it, and only that one counts.
     await writeFile(
       path,
       JSON.stringify(
@@ -478,7 +455,6 @@ describe("exportDesktopApplication with a task", () => {
   });
 });
 
-/** A reader of the notes database's last field, which the edit changes from v1 to v2, as an app's headless mode would print it. */
 const VERSION_READER = {
   id: "version",
   file: DATABASE,
@@ -668,7 +644,6 @@ describe("exportDesktopApplication taskReader port", () => {
   });
 });
 
-/** The notes capture with nothing changed between its checkpoints, as an app that keeps its state on screen leaves it. */
 const screenOnlyCapture = () => {
   const base = capture();
   return {
@@ -696,7 +671,6 @@ const SCREEN_TASK = {
   ],
 };
 
-/** Export `task` from a capture with a screenshot of each named checkpoint, as a build computer keeps them. */
 const exportScreenTask = async (
   task: unknown,
   base = screenOnlyCapture(),
@@ -726,7 +700,6 @@ const exportScreenTask = async (
   return { result, directory };
 };
 
-/** The screen-only capture where a file outside the app's owned paths, a desktop's recent-files list, changed. */
 const unownedChangeCapture = () => {
   const base = screenOnlyCapture();
   const recent = NOTE_PATH.replace(
@@ -962,16 +935,5 @@ describe("draftDesktopApplicationTask", () => {
       prompt: "Write down that I need milk.",
     });
     expect(exported).not.toBeInstanceOf(Error);
-  });
-});
-
-describe("shippedSeedCheckView", () => {
-  const captured = { format: "binary" as const, view: null };
-  const shipped = { format: "text" as const, view: { text: "shipped" } };
-
-  it("treats a file the bundle omits as absent and keeps a shipped non-text file", () => {
-    expect(shippedSeedCheckView(false, undefined, captured)).toBeUndefined();
-    expect(shippedSeedCheckView(true, undefined, captured)).toBe(captured);
-    expect(shippedSeedCheckView(true, shipped, captured)).toBe(shipped);
   });
 });

@@ -4,6 +4,10 @@ import { localPathStringSchema } from "../localPath.js";
 
 /** Resource allowances, not EVTX format limits. */
 export const EVTX_ARCHIVE_MAX_FILE_BYTES = 64 * 1024 * 1024;
+/**
+ * Records listed per page. It bounds retained Evidence, about 240 bytes of JSON
+ * per record, while `offset` reaches every record the walk counts.
+ */
 export const EVTX_ARCHIVE_MAX_RECORDS = 20_000;
 export const EVTX_ARCHIVE_CHUNK_BYTES = 65_536;
 /**
@@ -59,6 +63,10 @@ export const evtxDiagnosticSchema = z.strictObject({
   code: z.enum([
     "not-an-evtx-file",
     "invalid-header",
+    "file-header-checksum-mismatch",
+    "file-header-dirty",
+    "chunk-number-mismatch",
+    "next-record-id-mismatch",
     "invalid-chunk",
     "chunk-checksum-mismatch",
     "first-record-id-mismatch",
@@ -102,7 +110,19 @@ export const evtxArchiveSchema = z.strictObject({
     }),
   ),
   events: z.array(evtxEventSchema),
+  /**
+   * The listed window of record ordinals. `total` counts every record the walk
+   * examined; repeat with `offset` set to `next_offset` for the next records.
+   */
+  page: z.strictObject({
+    offset: z.int().nonnegative(),
+    limit: z.int().positive(),
+    returned: z.int().nonnegative(),
+    total: z.int().nonnegative(),
+    next_offset: z.int().nonnegative().nullable(),
+  }),
   diagnostics: z.array(evtxDiagnosticSchema),
+  /** `events` matches `page.total`, not the listed `page.returned`. */
   summary: z.strictObject({
     chunks: z.int().nonnegative(),
     events: z.int().nonnegative(),

@@ -279,7 +279,12 @@ export const releaseExposureReportSchema = z
       by_status: countSchema,
       by_severity: severityCountSchema,
       highest_exposed_severity: severitySchema.nullable(),
-      no_exposure_observed_in_assessed_checks: z.boolean(),
+      no_exposure_observed_in_assessed_checks: z
+        .boolean()
+        .nullable()
+        .describe(
+          "True when at least one check was assessed and none is exposed; false when a check is exposed; null when no check was assessed.",
+        ),
     }),
     coverage: z.strictObject({
       allowances: z.array(z.string().min(1)),
@@ -483,7 +488,7 @@ export interface ReleaseExposureOwnerFacts {
   /** Images named as the Electron host. Others may be helpers with no fuses. */
   readonly electron_host_paths?: readonly string[];
   /**
-   * False when desktop discovery stopped before it listed every ASAR layout,
+   * False when desktop discovery stopped before it listed every Electron layout,
    * so a layout it never reached may hold a host whose fuses were not read.
    */
   readonly electron_layouts_complete?: boolean;
@@ -812,68 +817,44 @@ const metadataStatus = (
   return "not_observed";
 };
 
-const retainsBuildPaths = (image: MetadataImageFact): boolean =>
-  image.kind === "paths" && image.paths.length > 0;
-
-const goCheck = (
+const metadataCheck = (
   scan: ReleaseExposureScan,
   images: readonly MetadataImageFact[],
+  kind: "paths" | "packages",
 ): CheckResult => {
   const path = scan.target.selected_path;
-  const paths = images.flatMap((image) =>
-    image.kind === "paths" ? image.paths : [],
-  );
+  const samples = images.flatMap((image) => {
+    const imageKind = image.kind;
+    if (imageKind !== kind) return [];
+    return imageKind === "paths" ? image.paths : image.packages;
+  });
   const reasons = images.flatMap((image) =>
     image.kind === "failed" ? [image.reason] : [],
   );
+  const present = (image: MetadataImageFact): boolean => {
+    const imageKind = image.kind;
+    return (
+      imageKind === kind && (imageKind === "packages" || image.paths.length > 0)
+    );
+  };
   const imagePaths = images.flatMap((image) =>
-    retainsBuildPaths(image) && image.path !== undefined ? [image.path] : [],
+    present(image) && image.path !== undefined ? [image.path] : [],
   );
   const status = metadataStatus(
     images,
-    retainsBuildPaths,
+    present,
     nativeImagesMayBeUnread(scan) ||
-      images.some(
-        (image) => image.kind === "paths" && image.complete === false,
-      ),
+      (kind === "paths" &&
+        images.some(
+          (image) => image.kind === "paths" && image.complete === false,
+        )),
   );
   return makeCheck(
-    "go.build_paths",
+    kind === "paths" ? "go.build_paths" : "rust.dependency_metadata",
     status,
     status === "unknown" ? "inferred" : "observed",
-    { images: images.length, paths: paths.length },
-    [...paths, ...reasons],
-    status === "exposed"
-      ? findingLocations(imagePaths, path)
-      : targetLocation(path),
-  );
-};
-
-const rustCheck = (
-  scan: ReleaseExposureScan,
-  images: readonly MetadataImageFact[],
-): CheckResult => {
-  const path = scan.target.selected_path;
-  const packages = images.flatMap((image) =>
-    image.kind === "packages" ? image.packages : [],
-  );
-  const reasons = images.flatMap((image) =>
-    image.kind === "failed" ? [image.reason] : [],
-  );
-  const imagePaths = images.flatMap((image) =>
-    image.kind === "packages" && image.path !== undefined ? [image.path] : [],
-  );
-  const status = metadataStatus(
-    images,
-    (image) => image.kind === "packages",
-    nativeImagesMayBeUnread(scan),
-  );
-  return makeCheck(
-    "rust.dependency_metadata",
-    status,
-    status === "unknown" ? "inferred" : "observed",
-    { images: images.length, packages: packages.length },
-    [...packages, ...reasons],
+    { images: images.length, [kind]: samples.length },
+    [...samples, ...reasons],
     status === "exposed"
       ? findingLocations(imagePaths, path)
       : targetLocation(path),
@@ -978,8 +959,8 @@ export const assembleReleaseExposureReport = (
     extractableCheck(scan),
     companionCheck(scan),
     pdbCheck(scan),
-    goCheck(scan, owners.go_images),
-    rustCheck(scan, owners.rust_images),
+    metadataCheck(scan, owners.go_images, "paths"),
+    metadataCheck(scan, owners.rust_images, "packages"),
     credentialCheck(scan, owners.credential_markers),
     notAssessed("native.hardening", path, applies.native),
     notAssessed("macho.hardened_runtime", path, applies.macho),
@@ -1011,7 +992,10 @@ export const assembleReleaseExposureReport = (
   });
 };
 
-/** Count check outcomes. Severity counts include exposed checks only. */
+/**
+ * Count check outcomes. Severity counts include exposed checks only.
+ * Without an assessed check, absence of exposure stays unknown.
+ */
 export const summarizeReleaseExposureChecks = (
   checks: readonly ReleaseExposureCheck[],
 ): ReleaseExposureReport["summary"] => {
@@ -1037,7 +1021,8 @@ export const summarizeReleaseExposureChecks = (
     by_status: byStatus,
     by_severity: bySeverity,
     highest_exposed_severity: highest,
-    no_exposure_observed_in_assessed_checks: byStatus.exposed === 0,
+    no_exposure_observed_in_assessed_checks:
+      byStatus.exposed > 0 ? false : byStatus.not_observed > 0 ? true : null,
   };
 };
 

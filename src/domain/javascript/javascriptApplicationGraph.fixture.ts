@@ -134,6 +134,58 @@ export const fixtureNode = (
     observations: [{ label, properties, evidence }],
   });
 
+export const canonicalModuleNode = (
+  artifactSha: string,
+  path: string,
+  properties: NodeProperties,
+  label = path,
+): FixtureNode =>
+  fixtureNode(
+    "javascript-module",
+    {
+      strategy: "canonical-path",
+      stability: "artifact-version",
+      artifact_sha256: artifactSha,
+      path,
+    },
+    label,
+    properties,
+    artifactEvidence(artifactSha, path),
+  );
+
+/** Build a complete graph whose root is the first authored module. */
+export const canonicalModuleGraphFixture = <Name extends string>(
+  artifactSha: string,
+  names: readonly [Name, ...Name[]],
+  edges: readonly (readonly [Name, Name, "imports" | "contains"])[],
+  propertiesFor: (name: Name, index: number) => NodeProperties,
+): JavaScriptApplicationGraph => {
+  const nodes = names.map((name, index) =>
+    canonicalModuleNode(artifactSha, `${name}.js`, propertiesFor(name, index)),
+  );
+  const idOf = (name: Name): string => {
+    const node = nodes[names.indexOf(name)];
+    if (node === undefined) throw new Error(`Missing fixture module ${name}`);
+    return node.node_id;
+  };
+  return createJavaScriptApplicationGraph({
+    schema: "JavaScriptApplicationGraph",
+    root_node_ids: [idOf(names[0])],
+    nodes,
+    edges: edges.map(([source, target, relation]) =>
+      createJavaScriptApplicationEdge({
+        source_node_id: idOf(source),
+        target_node_id: idOf(target),
+        relation,
+        properties: {},
+        evidence: artifactEvidence(artifactSha, `${source}.js`),
+      }),
+    ),
+    coverage: completeCoverage,
+    limitations: [],
+  });
+};
+
 const buildArtifactNodes = (): FixtureNode[] => [
   fixtureNode(
     "package",
@@ -505,3 +557,21 @@ export const contentNode = (
     },
     observations: [{ label: "module", properties, evidence }],
   });
+
+export const graphComparisonInput = (
+  left: JavaScriptApplicationGraph,
+  right: JavaScriptApplicationGraph,
+) => ({
+  left: {
+    evidenceId: "ev_" + "1".repeat(64),
+    rootArtifactSha256: "a".repeat(64),
+    graph: left,
+  },
+  right: {
+    evidenceId: "ev_" + "2".repeat(64),
+    rootArtifactSha256: "b".repeat(64),
+    graph: right,
+  },
+  leftNativeEvidence: [],
+  rightNativeEvidence: [],
+});

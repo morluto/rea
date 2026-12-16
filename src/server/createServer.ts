@@ -30,6 +30,7 @@ import { promptsForToolFamilies } from "../contracts/promptToolFamilyScope.js";
 import { retainedDebuggerDiagnostics } from "../process/ownedDebuggerCleanupError.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createByteEntropyService } from "../composition/binaryDiagnostics/byteEntropy.js";
+import { createFileStringsService } from "../composition/binaryDiagnostics/fileStrings.js";
 import { FridaInstrumentationService } from "../application/frida/FridaInstrumentationService.js";
 import { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIdentity.js";
@@ -75,9 +76,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface CreateServerOptions extends CapabilityServiceOptions {
   readonly analysisSettings?: AnalysisSettings;
-  /** Preserve the connection's creation time when materializing its runtime. */
   readonly startedAt?: string;
-  /** Existing SDK server whose deferred registrations are being materialized. */
   readonly mcpServer?: EvidenceMcpServer;
   readonly environment?: Readonly<NodeJS.ProcessEnv>;
   readonly delivery?: ToolResultDelivery;
@@ -87,11 +86,6 @@ export interface CreateServerOptions extends CapabilityServiceOptions {
   readonly createManagedBinarySession?: () =>
     | ManagedBinarySessionPort
     | Promise<ManagedBinarySessionPort>;
-  /**
-   * The host the server's integrations run on: it decides environment-name
-   * rules, host-restricted availability and execution checks. Defaults to the
-   * running host; tests select another host here.
-   */
   readonly host?: HostPlatform;
 }
 
@@ -136,7 +130,6 @@ const createMcpServer = (
   );
 };
 
-/** A scoped connection without session tools cannot open a target itself. */
 const scopedNoTargetRecovery = (
   hasSession: boolean,
   advertisedToolFamilies: ReadonlySet<string> | undefined,
@@ -147,11 +140,6 @@ const scopedNoTargetRecovery = (
     ? SCOPED_NO_TARGET_RECOVERY
     : undefined;
 
-/**
- * Construct one MCP server without acquiring subprocess resources.
- * Supplying a session adds target lifecycle tools; omitting it retains the
- * fixed-target seam used by focused tests and embedders.
- */
 export const createServer = (
   source: ServerAnalysisSource,
   options: CreateServerOptions = {},
@@ -191,8 +179,7 @@ export const createServer = (
     providerEnvironment,
     settings: analysisSettings.read,
     options,
-    platform: host.platform,
-    arch: host.architecture,
+    host,
   });
   const {
     evmInterface,
@@ -211,10 +198,12 @@ export const createServer = (
     gpuCodeObjects,
     il2cppMetadata,
     peResources,
+    uniffiLibrary,
     labviewArtifact,
     nativeExports,
     devicetree,
     espNvs,
+    firmwareMmio,
     firmwareVectorTable,
     elfNotes,
     canonicalizeArtifact,
@@ -232,16 +221,22 @@ export const createServer = (
     peCertificates,
     peImports,
     windowsShortcut,
+    firmwareArchitectureCandidates,
     electronFuses,
     releaseExposure,
     nugetNupkg,
+    pythonWheel,
     vsixPackage,
     ociImageLayout,
     yaraMatches,
     pythonPyc,
+    baml,
+    protobufDescriptors,
+    managedFeatureInventory,
     debPackage,
     mavenGradleMetadata,
     dwarfUnits,
+    nativeToolchain,
     elfDependencies,
     webNetworkCapture,
     javascriptRecovery,
@@ -349,7 +344,6 @@ export const createServer = (
     recordEvidence,
     recordEvidenceWithUnknown,
   } = createSessionRecorders(server, session);
-  // Over-budget summaries link the complete record they replaced.
   if (evidenceById !== undefined) server.serveRetainedEvidence(evidenceById);
   const analysisAdmission = withAdmittedAnalysis(source);
   server.withAdmittedAnalysis = analysisAdmission;
@@ -416,11 +410,14 @@ export const createServer = (
       registerServices({
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
+        fileStrings: createFileStringsService(artifactResources),
         peResources,
+        uniffiLibrary,
         labviewArtifact,
         nativeExports,
         devicetree,
         espNvs,
+        firmwareMmio,
         firmwareVectorTable,
         elfNotes,
         canonicalizeArtifact,
@@ -439,8 +436,10 @@ export const createServer = (
         peCertificates,
         peImports,
         windowsShortcut,
+        firmwareArchitectureCandidates,
         recordedCrash,
         dwarfUnits,
+        nativeToolchain,
         elfDependencies,
       });
     },
@@ -464,10 +463,14 @@ export const createServer = (
         il2cppMetadata,
         rustBinary,
         nugetNupkg,
+        pythonWheel,
         vsixPackage,
         ociImageLayout,
         yaraMatches,
         pythonPyc,
+        baml,
+        protobufDescriptors,
+        managedFeatureInventory,
         debPackage,
         erlangBeam,
         v8CodeCache,
@@ -513,8 +516,6 @@ export const createServer = (
       });
     },
     frida: () =>
-      // Frida instruments a live process the caller selects, outside
-      // analysis admission.
       registerServiceTools(
         server,
         { frida: new FridaInstrumentationService(fridaInstrumentation) },
@@ -579,7 +580,10 @@ export const createServer = (
           settings: analysisSettings,
           delivery: server.delivery,
         },
-        analysisView: { resources: artifactResources },
+        analysisView: {
+          resources: artifactResources,
+          agentBudgetSeed: server.delivery.agentBudgetSeed,
+        },
         webScripts: artifactResources,
         guidance: artifactResources,
         webModuleTrace,
@@ -592,7 +596,6 @@ export const createServer = (
         },
         guidedWorkflows: promptsForToolFamilies(server.advertisedToolFamilies),
       });
-      // Build tool responses are redacted as a whole; they record nothing.
       registerServiceTools(
         server,
         { desktopBuild: desktopBuildComputers },
@@ -641,7 +644,6 @@ const outputSchemaProfile = (
   return resolveMcpOutputSchemaProfile(configured.value);
 };
 
-/** Only `compact` remains; the setting is still parsed so a removed value fails closed. */
 const selectCompactInputSchemaPresentation = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): CompactInputSchemaPresentation => {

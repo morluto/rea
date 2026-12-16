@@ -5,19 +5,16 @@ import {
 import {
   artifactFileCeilingConstraint,
   artifactReadBudgetConstraint,
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   ArtifactReaderFailure,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
   artifactParseFailure,
 } from "../../resources/index.js";
 import type { PeResourcesPort } from "../../ports/binaryDiagnostics/PeResourcesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   peResourceEntryLimit,
   peResourceMetadataLimit,
@@ -43,8 +40,8 @@ export class PeResourcesProvider implements PeResourcesPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PE_RESOURCES_PROVIDER,
       "inspect_pe_resources",
     );
@@ -113,14 +110,13 @@ const peResourcesFailure = (
   observed?: { readonly sha256: string; readonly bytes: number },
 ) => {
   const operation = "inspect_pe_resources";
-  const facts = artifactFilePrimaryFacts(cause);
   const reportedLimitContext = {
     max_file_bytes: input.max_file_bytes,
     max_entries: input.max_entries,
   };
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: PE_RESOURCES_PROVIDER.id,
       operation,
       path: input.path,
@@ -188,14 +184,7 @@ const peResourcesFailure = (
           );
         return undefined;
       },
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    PE_RESOURCES_PROVIDER.id,
-    operation,
+    },
     observed,
   );
 };

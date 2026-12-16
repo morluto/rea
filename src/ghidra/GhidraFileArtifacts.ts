@@ -26,6 +26,7 @@ import {
 import {
   RegularFileChangedError,
   sameRegularFileState,
+  type StableRegularFileDescriptor,
 } from "../filesystem/RegularFile.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -49,6 +50,30 @@ export const readGhidraProfileArtifact = <Value>(
     });
     return interpret(bytes);
   });
+
+/** Hash one admitted regular file with the caller's scratch buffer. */
+export const updateGhidraRegularFileHash = async (
+  { handle, initial }: StableRegularFileDescriptor,
+  path: string,
+  hash: Hash,
+  buffer: Buffer,
+  signal?: AbortSignal,
+): Promise<void> => {
+  for (let offset = 0; offset < initial.size;) {
+    assertArtifactReadActive(signal);
+    const { bytesRead } = await handle.read(
+      buffer,
+      0,
+      Math.min(buffer.length, initial.size - offset),
+      offset,
+    );
+    if (bytesRead === 0) throw new RegularFileChangedError(path);
+    hash.update(buffer.subarray(0, bytesRead));
+    offset += bytesRead;
+  }
+  if (!sameRegularFileState(initial, await handle.stat()))
+    throw new RegularFileChangedError(path);
+};
 
 /** Own the new private snapshot descriptor through write and final close. */
 export const writeGhidraProfileArtifact = async (

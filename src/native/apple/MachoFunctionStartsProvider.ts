@@ -2,22 +2,18 @@ import { maxFileBytesReadBudget } from "../../domain/artifactReadBudget.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import {
   artifactFileCeilingConstraint,
-  artifactFilePrimaryFacts,
   artifactReadBudgetConstraint,
   assertArtifactReadActive,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   withStableArtifactHandle,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { MachoFunctionStartsPort } from "../../ports/binaryDiagnostics/MachoFunctionStartsPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   BinaryResourceFailure,
   binaryResourceAllowance,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
@@ -47,8 +43,8 @@ export class MachoFunctionStartsProvider implements MachoFunctionStartsPort {
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       MACHO_FUNCTION_STARTS_PROVIDER,
       OPERATION,
     );
@@ -109,10 +105,9 @@ const machoFunctionStartsFailure = (
   snapshot?: { readonly sha256: string; readonly bytes: number },
   completed?: MachoFunctionStarts,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: MACHO_FUNCTION_STARTS_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -123,8 +118,12 @@ const machoFunctionStartsFailure = (
           max_file_bytes: input.max_file_bytes,
         });
         if (readBudget !== undefined) return readBudget;
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, input.path);
+        const structure = nativeStructureConstraint(
+          OPERATION,
+          failure,
+          input.path,
+        );
+        if (structure !== undefined) return structure;
         if (
           !(failure instanceof BinaryResourceFailure) ||
           binaryResourceAllowance(failure, [
@@ -148,15 +147,8 @@ const machoFunctionStartsFailure = (
         artifactFileCeilingConstraint(OPERATION, failure, FILE_CEILING, {
           max_file_bytes: input.max_file_bytes,
         }),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    MACHO_FUNCTION_STARTS_PROVIDER.id,
-    OPERATION,
+    },
     snapshot,
+    completed,
   );
 };

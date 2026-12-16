@@ -40,6 +40,26 @@ def _field(value, name: str):
     return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
 
 
+#: The largest integer REA's report schema accepts (JavaScript's Number.MAX_SAFE_INTEGER).
+MAX_SAFE_INTEGER = 2 ** 53 - 1
+
+
+def _count(value) -> int | None:
+    """A nonnegative safe integer as REA's report declares turns; bool is an int in Python but not a count."""
+    return value if type(value) is int and 0 <= value <= MAX_SAFE_INTEGER else None
+
+
+def _amount(value) -> float | None:
+    """A finite nonnegative number as REA's report declares cost; JSON has no NaN or infinity."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        amount = float(value)
+    except OverflowError:
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
+
+
 def _trajectory_end(context) -> tuple:
     """The solver's turns and cost from the last record of its local trajectory, or None for each."""
     for response in reversed(_field(context, "prompt_responses") or []):
@@ -47,13 +67,12 @@ def _trajectory_end(context) -> tuple:
         if not url.startswith("file://"):
             continue
         try:
+            # agentenv's local store writes f"file://{path.resolve()}" unencoded and reads it back by this strip.
             records = json.loads(Path(url[len("file://"):]).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None, None
         last = records[-1] if isinstance(records, list) and records and isinstance(records[-1], dict) else {}
-        turns, usd = last.get("num_turns"), last.get("total_cost_usd")
-        return (turns if isinstance(turns, int) else None,
-                float(usd) if isinstance(usd, (int, float)) and not isinstance(usd, bool) else None)
+        return _count(last.get("num_turns")), _amount(last.get("total_cost_usd"))
     return None, None
 
 
@@ -99,6 +118,11 @@ def _cleanup(result) -> dict:
 
 def main(argv: list[str]) -> int:
     protocol = _protocol()
+    if len(argv) != 5:
+        _say(protocol, {"error": f"usage: {Path(__file__).name} <bundle folder> <task> <model> <agent>; "
+                                 f"received {max(len(argv) - 1, 0)} arguments",
+                        "cleanup": {"unknown": False, "sandboxes": []}})
+        return 2
     bundle, task, model, agent = argv[1:5]
     try:
         from agent_env.bundle import run_bundle

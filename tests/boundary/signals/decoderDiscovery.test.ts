@@ -6,25 +6,34 @@ import {
 import { parseDecoderDiscovery } from "../../../src/signals/parseDecoderDiscovery.js";
 
 it("rejects malformed catalogs and the wrong decoder identity", () => {
-  for (const text of [
-    "",
-    "Supported protocol decoders:\n",
-    "Supported protocol decoders:\n  uart UART\n  uart Duplicate",
-    "Supported protocol decoders:\n  malformed",
-  ]) {
+  for (const [text, failure] of [
+    ["", "sigrok decoder catalog heading is missing"],
+    [
+      "Supported protocol decoders:\n",
+      "sigrok returned an empty decoder catalog",
+    ],
+    [
+      "Supported protocol decoders:\n  uart UART\n  uart Duplicate",
+      "Malformed or duplicate sigrok decoder catalog record",
+    ],
+    [
+      "Supported protocol decoders:\n  malformed",
+      "Malformed or duplicate sigrok decoder catalog record",
+    ],
+  ] as const) {
     expect(() =>
       parseDecoderDiscovery(
         text,
         inspectSignalDecodersInputSchema.parse({ limit: 1 }),
       ),
-    ).toThrow();
+    ).toThrow(failure);
   }
   expect(() =>
     parseDecoderDiscovery(
       "ID: spi\nOptions:",
       inspectSignalDecodersInputSchema.parse({ decoder: "uart" }),
     ),
-  ).toThrow();
+  ).toThrow("Decoder help does not identify the selected decoder");
 });
 
 it("keeps help line ordinals, blank lines and literal special characters through selection", () => {

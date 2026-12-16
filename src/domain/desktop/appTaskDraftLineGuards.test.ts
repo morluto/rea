@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
 
-import { draftOf, statePath } from "./appTaskDraft.fixture.js";
+import {
+  draftFile,
+  draftOf,
+  passing,
+  statePath,
+} from "./appTaskDraft.fixture.js";
 import { textView } from "./stateFormats.js";
-import { evaluateTaskChecks } from "./appTaskChecks.js";
 
 const FILE = "Documents/trip.txt";
+const xmlNode = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
+const entMap = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
+
+const expectedPresentLine = (line: string) => ({
+  kind: "lines_present",
+  file: FILE,
+  lines: [line],
+});
 
 /** A text file's lines, as a mind map exported to text keeps topics with the ids and times the app assigns. */
 const lines = (...added: string[]) =>
@@ -17,123 +29,61 @@ const lines = (...added: string[]) =>
     "</map>",
   ].join("\n");
 
-const drafted = (before: string, after: string) => {
-  const [file] = draftOf({
-    [FILE]: statePath("document", "text", textView(before), textView(after)),
-  });
-  if (file === undefined) throw new Error("the file did not change");
-  return file;
-};
+const drafted = (before: string, after: string) =>
+  draftFile(FILE, "text", textView(before), textView(after));
+
+const passingLines = (file: ReturnType<typeof drafted>, text: string) =>
+  passing(FILE, textView(text), file.suggested, "text");
 
 describe("draftTaskFiles for lines holding values the app generates", () => {
   it("checks a reference number in ordinary text", () => {
     const line = "Reference: ABC_123456";
     const file = drafted("# Instructions", `# Instructions\n${line}`);
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [line] },
+    expect(file.suggested).toEqual([expectedPresentLine(line)]);
+    expect(passingLines(file, "# Instructions\nReference: WRONG")).toEqual([
+      false,
     ]);
-    const checks = file.suggested.map((check, index) => ({
-      ...check,
-      id: `c${index}`,
-    }));
-    expect(
-      evaluateTaskChecks(
-        checks,
-        new Map([
-          [
-            FILE,
-            {
-              format: "text",
-              view: textView("# Instructions\nReference: WRONG"),
-            },
-          ],
-        ]),
-      ).map(({ passed }) => passed),
-    ).toEqual([false]);
   });
   it("keeps an unquoted assignment in ordinary prose exact", () => {
     const line = "Set created=2025550123 and save";
     const file = drafted("# Instructions", `# Instructions\n${line}`);
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [line] },
-    ]);
-    const checks = file.suggested.map((check, index) => ({
-      ...check,
-      id: `c${index}`,
-    }));
-    const wrong = new Map([
-      [
-        FILE,
-        {
-          format: "text" as const,
-          view: textView("# Instructions\nSet created=WRONG and save"),
-        },
-      ],
-    ]);
+    expect(file.suggested).toEqual([expectedPresentLine(line)]);
     expect(
-      evaluateTaskChecks(checks, wrong).map(({ passed }) => passed),
+      passingLines(file, "# Instructions\nSet created=WRONG and save"),
     ).toEqual([false]);
   });
   it("keeps assignment-like text quoted in a translation", () => {
     const translation = 'msgstr "Set created=2025550123 and save"';
     const file = drafted(lines(), lines(translation));
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [translation] },
-    ]);
+    expect(file.suggested).toEqual([expectedPresentLine(translation)]);
   });
 
   it("keeps quoted ID-like text exact", () => {
     const line = 'msgstr "Enter ID_329023692"';
     const file = drafted('msgid "Enter"', `msgid "Enter"\n${line}`);
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [line] },
+    expect(file.suggested).toEqual([expectedPresentLine(line)]);
+    expect(passingLines(file, 'msgid "Enter"\nmsgstr "Enter WRONG"')).toEqual([
+      false,
     ]);
-    const checks = file.suggested.map((check, index) => ({
-      ...check,
-      id: `c${index}`,
-    }));
-    const wrong = new Map([
-      [
-        FILE,
-        {
-          format: "text" as const,
-          view: textView('msgid "Enter"\nmsgstr "Enter WRONG"'),
-        },
-      ],
-    ]);
-    expect(
-      evaluateTaskChecks(checks, wrong).map(({ passed }) => passed),
-    ).toEqual([false]);
   });
 
   it("keeps an escaped quote inside ordinary text", () => {
     const translation = 'msgstr "Set \\\"created=2025550123 and save"';
     const file = drafted('msgid "Hello"', `msgid "Hello"\n${translation}`);
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [translation] },
-    ]);
+    expect(file.suggested).toEqual([expectedPresentLine(translation)]);
   });
 });
 
 describe("draftTaskFiles for XML text views", () => {
   it("checks an XML text fallback without freezing a timestamp after a literal backslash", () => {
-    const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
     const node = (time: string) =>
       `<node TEXT="C:\\work\\" CREATED="${time}"/>`;
-    const before = `${opening}</map>`;
-    const after = `${opening}${node("1793955250671")}\n</map>`;
+    const before = `${entMap}</map>`;
+    const after = `${entMap}${node("1793955250671")}\n</map>`;
     const file = drafted(before, after);
-    const results = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView(`${opening}${node("1793955259999")}\n</map>`),
-          },
-        ],
-      ]),
+    const results = passingLines(
+      file,
+      `${entMap}${node("1793955259999")}\n</map>`,
     );
     expect(file.suggested).toEqual([
       expect.objectContaining({
@@ -141,39 +91,24 @@ describe("draftTaskFiles for XML text views", () => {
         contains: '<node TEXT="C:\\work\\" CREATED="',
       }),
     ]);
-    expect(results.map(({ passed }) => passed)).toEqual([true]);
+    expect(results).toEqual([true]);
   });
 
   it("keeps quoted CDATA as an exact requested line", () => {
-    const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
     const line =
       '<text><![CDATA[msgstr "Set \\\"created=2025550123 and save"]]></text>';
-    const file = drafted(`${opening}</map>`, `${opening}${line}\n</map>`);
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [line] },
-    ]);
+    const file = drafted(`${entMap}</map>`, `${entMap}${line}\n</map>`);
+    expect(file.suggested).toEqual([expectedPresentLine(line)]);
     const altered = line.replace("2025550123", "WRONG");
-    const results = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView(`${opening}${altered}\n</map>`),
-          },
-        ],
-      ]),
-    );
-    expect(results.map(({ passed }) => passed)).toEqual([false]);
+    const results = passingLines(file, `${entMap}${altered}\n</map>`);
+    expect(results).toEqual([false]);
   });
 
   it("keeps requested text inside a multiline XML attribute exact", () => {
-    const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
     const text = 'created=2025550123 and save"/>';
     const file = drafted(
-      `${opening}</map>`,
-      `${opening}<node TEXT="Set\n${text}\n</map>`,
+      `${entMap}</map>`,
+      `${entMap}<node TEXT="Set\n${text}\n</map>`,
     );
     expect(file.suggested).toEqual(
       expect.arrayContaining([
@@ -183,21 +118,11 @@ describe("draftTaskFiles for XML text views", () => {
         }),
       ]),
     );
-    const result = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView(
-              `${opening}<node TEXT="Set\n${text.replace("2025550123", "WRONG")}\n</map>`,
-            ),
-          },
-        ],
-      ]),
+    const result = passingLines(
+      file,
+      `${entMap}<node TEXT="Set\n${text.replace("2025550123", "WRONG")}\n</map>`,
     );
-    expect(result.some(({ passed }) => !passed)).toBe(true);
+    expect(result.some((passed) => !passed)).toBe(true);
   });
 
   it("recognizes an attribute on a later line of an XML tag", () => {
@@ -218,15 +143,12 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
     const line =
       '<https://example.test> msgstr "Set \\\"created=2025550123 and save"';
     const file = drafted("# Note", `# Note\n${line}`);
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [line] },
-    ]);
+    expect(file.suggested).toEqual([expectedPresentLine(line)]);
   });
 
   it("recognizes attributes after a comment inside the DTD", () => {
     const opening = "<!DOCTYPE map [<!-- author's note -->]>\n<map>\n";
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
-    const file = drafted(`${opening}</map>`, `${opening}${node}\n</map>`);
+    const file = drafted(`${opening}</map>`, `${opening}${xmlNode}\n</map>`);
     expect(file.suggested).toEqual([
       expect.objectContaining({
         kind: "line_count",
@@ -236,11 +158,9 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
   });
 
   it("counts repeated new lines even when one is inside an XML comment", () => {
-    const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>\n';
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
     const file = drafted(
-      `${opening}</map>`,
-      `${opening}<!--\n${node}\n-->\n${node}\n</map>`,
+      `${entMap}</map>`,
+      `${entMap}<!--\n${xmlNode}\n-->\n${xmlNode}\n</map>`,
     );
     expect(file.suggested).toEqual(
       expect.arrayContaining([
@@ -251,25 +171,16 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
         }),
       ]),
     );
-    const results = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView(`${opening}<!--\n${node}\n-->\n</map>`),
-          },
-        ],
-      ]),
+    const results = passingLines(
+      file,
+      `${entMap}<!--\n${xmlNode}\n-->\n</map>`,
     );
-    expect(results.some(({ passed }) => !passed)).toBe(true);
+    expect(results.some((passed) => !passed)).toBe(true);
   });
 
   it("does not guess attribute boundaries when the XML syntax reader cannot finish", () => {
     const opening = '<!DOCTYPE map [<!ENTITY title "Map">]>\n<map>&title;\n';
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
-    const file = drafted(`${opening}</map>`, `${opening}${node}\n</map>`);
+    const file = drafted(`${opening}</map>`, `${opening}${xmlNode}\n</map>`);
     expect(file.suggested).toEqual([]);
     expect(file.notes).toEqual(
       expect.arrayContaining([
@@ -285,8 +196,7 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
 describe("draftTaskFiles for added lines", () => {
   it("recognizes Unicode XML names before a malformed closing tag", () => {
     const opening = "<máp>\n";
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
-    const file = drafted(`${opening}</máp>`, `${opening}${node}\n</wrong>`);
+    const file = drafted(`${opening}</máp>`, `${opening}${xmlNode}\n</wrong>`);
     expect(file.suggested).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -300,28 +210,14 @@ describe("draftTaskFiles for added lines", () => {
   it("requires the exact caller-supplied UUID in ordinary text", () => {
     const line = "Tracking id: 123e4567-e89b-12d3-a456-426614174000";
     const file = drafted("# Notes", `# Notes\n${line}`);
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [line] },
-    ]);
-    const results = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView("# Notes\nTracking id: WRONG"),
-          },
-        ],
-      ]),
-    );
-    expect(results.map(({ passed }) => passed)).toEqual([false]);
+    expect(file.suggested).toEqual([expectedPresentLine(line)]);
+    const results = passingLines(file, "# Notes\nTracking id: WRONG");
+    expect(results).toEqual([false]);
   });
 
   it("retains parsed attribute positions before a malformed closing tag", () => {
     const opening = "<map>\n";
-    const node = '<node TEXT="C:\\work\\" CREATED="1793955250671"/>';
-    const file = drafted(`${opening}</map>`, `${opening}${node}\n</wrong>`);
+    const file = drafted(`${opening}</map>`, `${opening}${xmlNode}\n</wrong>`);
     expect(file.suggested).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -340,17 +236,13 @@ describe("draftTaskFiles for added lines", () => {
     const opening = `<${link}>\n`;
     const line = 'msgstr "Set \\\"created=2025550123 and save"';
     const file = drafted(opening, `${opening}${line}`);
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [line] },
-    ]);
+    expect(file.suggested).toEqual([expectedPresentLine(line)]);
   });
 
   it("keeps long ordinary text as a whole line", () => {
     const text = `msgstr "${"ordinary words ".repeat(3000)}"`;
     const file = drafted(lines(), lines(text));
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [text] },
-    ]);
+    expect(file.suggested).toEqual([expectedPresentLine(text)]);
   });
   it("keeps assignment-like text exact when no XML structure identifies metadata", () => {
     const phone = 'topic TEXT="Call 2025550123"';
@@ -388,9 +280,7 @@ describe("draftTaskFiles for added lines", () => {
   it("keeps an ID-like token without a generated ID field", () => {
     const line = "ID_329023692 1793955250671";
     const file = drafted(lines(), lines(line));
-    expect(file.suggested).toEqual([
-      { kind: "lines_present", file: FILE, lines: [line] },
-    ]);
+    expect(file.suggested).toEqual([expectedPresentLine(line)]);
   });
 
   it("guards a kept line beside a new one, never a lone closing tag any such file holds", () => {

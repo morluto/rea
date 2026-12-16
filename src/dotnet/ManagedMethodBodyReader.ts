@@ -12,6 +12,7 @@ import {
 import type { ManagedPeLayout } from "../domain/managed/managedPeReader.js";
 import type {
   ManagedMethodBody,
+  ParsedInstruction,
   ParsedTokenInstruction,
 } from "../domain/managed/managedMemberInspectorCore.js";
 import {
@@ -101,6 +102,50 @@ const readMethodBodyHeader = (reader: BinaryReader): MethodBodyHeader => {
     maxStack: reader.u16(2),
     ilSize: reader.u32(4),
     localSig: reader.u32(8),
+  };
+};
+
+/**
+ * A method's decoded CIL, for scans that keep only what they report. Records
+ * are admitted as transient against the budget, not retained.
+ */
+export const methodInstructions = (
+  bytes: Buffer,
+  pe: ManagedPeLayout,
+  rva: number,
+  implementation: ManagedMethodImplementationFlags,
+  budget: ManagedDecodeBudget,
+): {
+  readonly instructions: readonly ParsedInstruction[];
+  /** The IL bytes, for operands the records summarise, such as switch tables. */
+  readonly il: Buffer;
+  /** Whether every instruction decoded; a method without CIL has none left. */
+  readonly scanned: boolean;
+} => {
+  const none = { instructions: [], il: Buffer.alloc(0), scanned: true };
+  if (
+    rva === 0 ||
+    implementation.codeType !== "il" ||
+    implementation.managedKind !== "managed" ||
+    implementation.pinvokeFlag ||
+    implementation.internalCall
+  )
+    return none;
+  const { offset, available } = pe.rvaFileRange(rva, "method.body");
+  const methodBytes = bytes.subarray(offset, offset + available);
+  const header = readMethodBodyHeader(
+    new BinaryReader(methodBytes, true, "cil-method-body"),
+  );
+  requireMethodBodyBytes(available, header.size + header.ilSize);
+  const il = methodBytes.subarray(header.size, header.size + header.ilSize);
+  const ilOffset = offset + header.size;
+  const decoded = decodeInstructions(il, (start) =>
+    budget.admitTransient(256, ilOffset + start),
+  );
+  return {
+    instructions: decoded.parsed,
+    il,
+    scanned: decoded.issue === null && decoded.truncated === 0,
   };
 };
 
