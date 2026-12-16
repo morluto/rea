@@ -64,7 +64,7 @@ jobs:
           CLIENT_PACKAGE: ${{ matrix.package }}
           CLIENT_VERSION: ${{ github.event_name == 'schedule' && 'latest' || matrix.version }}
         run: |
-          image="node:$(cat .nvmrc)-bookworm"
+          image="public.ecr.aws/docker/library/node:$(cat .nvmrc)-bookworm"
           if ! docker image inspect "$image" >/dev/null 2>&1; then
             for attempt in 1 2 3; do
               if docker pull "$image"; then break; fi
