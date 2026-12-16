@@ -54,7 +54,7 @@ const wheelFailure = (
               path: input.path,
               retryable: false,
               ...(parameter === undefined
-                ? {}
+                ? { limit: undefined }
                 : {
                     limit: pythonWheelBudgetLimit(
                       parameter,
