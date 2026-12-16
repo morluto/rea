@@ -522,6 +522,21 @@ it("uses static artifacts only when listing is complete, unique, and tied to thi
     artifacts,
   });
   const runRecord = { id: 10, head_sha: sha("a") };
+  const select = (runId: unknown, recordedId: unknown) => {
+    const candidate = {
+      ...artifact,
+      workflow_run: { ...artifact.workflow_run, id: recordedId },
+    };
+    return selectStaticCheckArtifact(
+      { total_count: 1, artifacts: [candidate] },
+      { ...runRecord, id: runId as CiRun["id"] },
+      1,
+    );
+  };
+  expect(select([10], 10)).toBeNull();
+  expect(select(10, [10])).toBeNull();
+  expect(select(10, "10")).toMatchObject({ id: 12 });
+  expect(select("10", 10)).toMatchObject({ id: 12 });
   expect(selectStaticCheckArtifact(listing(1, artifact), runRecord, 1)).toBe(
     artifact,
   );
