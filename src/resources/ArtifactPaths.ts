@@ -195,7 +195,6 @@ export class ArtifactPathRegistry {
 interface PathTrieNode {
   kind: DestinationEntryKind | undefined;
   occupied: boolean;
-  // Allocated on first insertion. An allocated child map is never empty.
   children: Map<string, PathTrieNode> | undefined;
 }
 
