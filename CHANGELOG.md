@@ -74,7 +74,7 @@
 
 ### Fixes
 
-- Compare an Image4 manifest `DGST` with the stored payload digest and report a mismatch, or a digest length with no known algorithm, as unknown coverage instead of complete. [#20362](https://github.com/morluto/rea/issues/20362).
+- Compare an Image4 manifest `DGST` with the digest of the encoded IM4P element and report a mismatch, or a digest length with no known algorithm, as unknown coverage instead of complete. [#20362](https://github.com/morluto/rea/issues/20362).
 
 - Retry failed downloads of the Node.js container image before starting native client checks.
 

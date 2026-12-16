@@ -136,7 +136,7 @@ it("marks coverage unknown when the manifest DGST does not match the payload", a
       {
         status: "unknown",
         limitations: [
-          "Image4 manifest DGST does not match the SHA-384 digest of the stored payload bytes.",
+          "Image4 manifest DGST does not match the SHA-384 digest of the encoded IM4P element.",
         ],
       },
     ]);

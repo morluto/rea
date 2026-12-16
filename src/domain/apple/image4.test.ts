@@ -340,45 +340,60 @@ it("exposes IMG4 payload, manifest and redacted restore info", async () => {
   ).toBe(true);
 });
 
-it("compares the manifest DGST with the stored payload digest", async () => {
+it("compares the manifest DGST with the encoded IM4P digest", async () => {
   const payload = Buffer.from("kernel-bytes");
+  const element = im4p({ type: "ibot", payload });
   for (const [algorithm, label, length] of [
     ["sha1", "SHA-1", 20],
     ["sha384", "SHA-384", 48],
   ] as const) {
     const matching = await image4(
       img4(
-        im4p({ type: "ibot", payload }),
-        im4m({ digest: createHash(algorithm).update(payload).digest() }),
+        element,
+        im4m({ digest: createHash(algorithm).update(element).digest() }),
       ),
     );
     expect(matching.limitations).toEqual([]);
 
     const mismatched = await image4(
-      img4(
-        im4p({ type: "ibot", payload }),
-        im4m({ digest: Buffer.alloc(length, 0xab) }),
-      ),
+      img4(element, im4m({ digest: Buffer.alloc(length, 0xab) })),
     );
     expect(mismatched.limitations).toEqual([
-      `Image4 manifest DGST does not match the ${label} digest of the stored payload bytes.`,
+      `Image4 manifest DGST does not match the ${label} digest of the encoded IM4P element.`,
     ]);
   }
 
-  const unknownLength = await image4(
+  const redescribed = await image4(
     img4(
-      im4p({ type: "ibot", payload }),
-      im4m({ digest: Buffer.alloc(32, 0xab) }),
+      im4p({ type: "ibot", description: "Other", payload }),
+      im4m({ digest: createHash("sha384").update(element).digest() }),
     ),
+  );
+  expect(redescribed.limitations).toEqual([
+    "Image4 manifest DGST does not match the SHA-384 digest of the encoded IM4P element.",
+  ]);
+
+  const unknownLength = await image4(
+    img4(element, im4m({ digest: Buffer.alloc(32, 0xab) })),
   );
   expect(unknownLength.limitations).toEqual([
     "Image4 manifest DGST is 32 bytes; no known Image4 digest algorithm has that length, so it was not compared to the payload.",
   ]);
 
-  const compressed = Buffer.from("bvx2-stored-bytes");
+  const omitted = await image4(
+    img4(element, im4m({ digest: Buffer.alloc(65, 0xab) })),
+  );
+  expect(omitted.limitations).toContain(
+    "Image4 manifest DGST value was omitted; it was not compared to the payload.",
+  );
+
+  const compressed = im4p({
+    type: "ibot",
+    payload: Buffer.from("bvx2-stored-bytes"),
+  });
   const storedMatch = await image4(
     img4(
-      im4p({ type: "ibot", payload: compressed }),
+      compressed,
       im4m({ digest: createHash("sha384").update(compressed).digest() }),
     ),
   );

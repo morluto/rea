@@ -76,11 +76,12 @@ is omitted the same way. The signature and certificate chain are not
 validated.
 
 In an IMG4, a manifest object whose name matches the payload type has its
-`DGST` compared with the digest of the stored payload bytes: 20 bytes is
-SHA-1 and 48 bytes is SHA-384. The stored bytes are hashed as they are, so
-an encrypted or compressed payload is compared without decrypting or
-expanding it. A mismatch is a limitation. A `DGST` of any other length, or
-one that is not an octet string, is reported as not compared.
+`DGST` compared with the digest of the whole encoded IM4P element: 20 bytes
+is SHA-1 and 48 bytes is SHA-384. The element is hashed as stored, so an
+encrypted or compressed payload is compared without decrypting or expanding
+it. A mismatch is a limitation. A `DGST` of any other length, one that is
+not an octet string, or one whose value was omitted is reported as not
+compared.
 
 ## Restore info (IM4R)
 
