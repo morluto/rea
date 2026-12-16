@@ -47,7 +47,7 @@ const envProgram = (operands: string): EnvField | undefined => {
   const fields: EnvField[] = [];
   let rest = operands;
   const next = (): EnvField | undefined => {
-    if (fields.length > 0) return fields.shift();
+    if (fields.length > 0) return fields.pop();
     const [, field, after = ""] = /^[ \t]*([^ \t]+)(.*)$/su.exec(rest) ?? [];
     rest = after;
     return field === undefined ? undefined : { text: field, expands: false };
@@ -72,19 +72,20 @@ const envProgram = (operands: string): EnvField | undefined => {
       if ((shortArgument?.[1] ?? "") === "") next();
       continue;
     }
-    const attached =
-      /^-[0iv]*S(.*)$/su.exec(field)?.[1] ??
-      (field.startsWith("--split-string=")
-        ? field.slice("--split-string=".length)
-        : undefined);
-    if (attached !== undefined) {
-      // The kernel passes the whole line as one operand, so an `-S` read from
-      // the line itself owns everything after it, separators included.
-      const fromLine = fields.length === 0;
-      const words = splitEnvString(fromLine ? attached + rest : attached);
+    const nested = fields.length > 0;
+    const shortSplit = /^-[0iv]*S(.*)$/su.exec(field)?.[1];
+    const attached = shortSplit ?? /^--split-string=(.*)$/su.exec(field)?.[1];
+    // A nested bare split option consumes one already-tokenized operand.
+    // An explicit --split-string= owns its empty value.
+    const separate =
+      nested && (shortSplit === "" || field === "--split-string");
+    if (attached !== undefined || separate) {
+      const operand = separate ? next()?.text : (attached ?? "") + rest;
+      if (operand === undefined) return undefined;
+      const words = splitEnvString(operand);
       if (words === undefined) return undefined;
-      if (fromLine) rest = "";
-      fields.unshift(...words);
+      if (!nested) rest = "";
+      for (const word of words.reverse()) fields.push(word);
       continue;
     }
     if (field.startsWith("-")) continue;
