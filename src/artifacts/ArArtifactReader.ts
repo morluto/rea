@@ -184,6 +184,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
             : undefined;
       const isSymbolTable =
         symbolName !== undefined &&
+        !(archiveKind === "thin" && AR_BSD_SYMBOL_NAMES.has(symbolName)) &&
         !seenOrdinaryMember &&
         (symbolName === COFF_EC_INDEX ||
           (nameTable === undefined &&

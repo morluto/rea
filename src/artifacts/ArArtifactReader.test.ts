@@ -285,6 +285,22 @@ it("discloses symbol and name tables outside their leading positions", async () 
     { source_path: "last.o", external: true },
   ]);
   expect(thin.metadata?.symbol_tables).toBe(0);
+
+  const thinBsd = await inspect(
+    Buffer.concat([
+      Buffer.from("!<thin>\n"),
+      arMember("__.SYMDEF", "", 60),
+      arMember("middle.o/", "", 4),
+      arMember("last.o/", "", 4),
+    ]),
+  );
+  expect(thinBsd.entries.map((entry) => entry.formatMetadata)).toMatchObject([
+    { source_path: "__.SYMDEF", external: true },
+    { source_path: "middle.o", external: true },
+    { source_path: "last.o", external: true },
+  ]);
+  expect(thinBsd.metadata?.symbol_tables).toBe(0);
+  expect(thinBsd.coverage[0]?.status).toBe("complete");
 });
 
 it("reads an llvm-lib import library whose name table ends with a newline pad", async () => {
