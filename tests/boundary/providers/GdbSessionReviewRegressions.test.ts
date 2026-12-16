@@ -809,6 +809,9 @@ process.stdin.on("data", (chunk) => {
     expect(started.ok).toBe(true);
     if (!started.ok) return;
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const pending = manager.execute(
       started.value.session_id,
       "shell sleep 600",
@@ -1192,6 +1195,9 @@ setTimeout(() => process.exit(0), 250);
     expect(started.ok).toBe(true);
     if (!started.ok) return;
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const execution = manager.execute(
       started.value.session_id,
       "shell sleep 600",
