@@ -46,6 +46,20 @@ it.each(["a:b", "C:cache/file.txt", "a:"])(
   },
 );
 
+it("normalizes Unicode and trailing separators while retaining valid segment characters", () => {
+  expect(normalizeArtifactPath("cafe\u0301/.state/part\\name\n///")).toBe(
+    "café/.state/part\\name\n",
+  );
+  expect(normalizeArtifactPath(".../a:b")).toBe(".../a:b");
+});
+
+it.each(["", ".", "..", "a//b", "a/./b", "a/../b", "a/..//"])(
+  "rejects non-normalized artifact path %j",
+  (path) => {
+    expect(() => normalizeArtifactPath(path)).toThrow("not normalized");
+  },
+);
+
 const annotate = (paths: readonly string[]) => {
   const occurrences = paths.map((logical_path) => ({
     entry_kind: "file" as const,

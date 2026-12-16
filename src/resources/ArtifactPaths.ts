@@ -1,5 +1,4 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
-import { posix } from "node:path";
 
 import { logicalPathNfc } from "../domain/artifactIdentity.js";
 import { quotedExcerpt } from "../domain/excerpt.js";
@@ -8,6 +7,9 @@ import { ArtifactReaderFailure, type ArtifactEntry } from "./ArtifactReader.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 
 const ABSOLUTE_DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
+
+// Match an empty, "." or ".." segment at a path boundary.
+const NONCANONICAL_ARTIFACT_SEGMENT = /(?:^|\/)\.{0,2}(?:\/|$)/u;
 
 const PATH_DIAGNOSTIC_CODE_UNITS = 128;
 const pathDiagnostic = (path: string): string =>
@@ -78,12 +80,7 @@ export const normalizeArtifactPath = (input: string): string => {
       `Artifact path is absolute or unsafe: ${pathDiagnostic(input)}`,
     );
   const normalized = logicalPathNfc(input).replace(/\/+$/u, "");
-  const parts = normalized.split("/");
-  if (
-    normalized.length === 0 ||
-    parts.some((part) => part === "" || part === "." || part === "..") ||
-    posix.normalize(normalized) !== normalized
-  )
+  if (NONCANONICAL_ARTIFACT_SEGMENT.test(normalized))
     throw new ArtifactReaderFailure(
       "path",
       `Artifact path is not normalized: ${pathDiagnostic(input)}`,
