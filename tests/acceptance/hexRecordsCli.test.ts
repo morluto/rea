@@ -258,10 +258,9 @@ cliTest(
       const invalidPath = join(root, "reserved.srec");
       await writeFile(invalidPath, "S208FEDCBADEADBEEF2B\nS4030000FC\n");
       const invalidTarget = await call("open_binary", { path: invalidPath });
-      expect(
-        invalidTarget.isError,
-        JSON.stringify(invalidTarget),
-      ).not.toBe(true);
+      expect(invalidTarget.isError, JSON.stringify(invalidTarget)).not.toBe(
+        true,
+      );
       const invalid = parseMcpToolError(await call("inspect_artifact", {}));
       expect(invalid.error).toMatchObject({
         code: "unsupported_target",
