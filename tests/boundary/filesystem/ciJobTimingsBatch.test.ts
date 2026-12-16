@@ -376,3 +376,28 @@ function fixtureEnvironment(
     GITHUB_STEP_SUMMARY: join(fixture.directory, "summary.md"),
   };
 }
+
+it("collects a repeated attempt once without overwriting its first evidence", async () => {
+  const recent = new Date().toISOString();
+  const run = {
+    id: 42,
+    run_attempt: 2,
+    status: "completed",
+    created_at: recent,
+    conclusion: "failure",
+  };
+  const fixture = await createFixture([
+    { workflow_runs: [run, run] },
+    { workflow_runs: [] },
+    completedJobs(42, 2, "Static checks", "failure", recent, 5),
+  ]);
+  await runBatch(fixture);
+  const manifest = await readBatchManifest(fixture.outputDirectory);
+  expect(manifest.coverage).toMatchObject({
+    runsListed: 2,
+    selectedRuns: 1,
+    collectedRuns: 1,
+  });
+  expect(manifest.runs).toHaveLength(1);
+  expect(manifest.errors).toMatchObject([{ runId: 42, runAttempt: 2 }]);
+});
