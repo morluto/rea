@@ -145,6 +145,8 @@
 
 - Check macOS installer cpio headers against their stored bytes and preserve earlier entries when a later header is invalid. [#20078](https://github.com/morluto/rea/pull/20078). Thanks @xu91102.
 
+- Reduce ASAR inventory work for ordinary decimal member sizes while preserving size limitations for invalid declarations.
+
 - Avoid scanning the entire YAML mapping for each field when refreshing Goose and Hermes registrations. [#19960](https://github.com/morluto/rea/pull/19960). Thanks @Plastic-time.
 
 - Remove authorized duplicate client registrations in JSON files faster while preserving unrelated settings. [#20274](https://github.com/morluto/rea/pull/20274). Thanks @ShuaixinHuang.
