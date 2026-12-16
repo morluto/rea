@@ -1940,10 +1940,7 @@ a root and an object may contain the same value. Archive digests identify the
 original bytes.
 
 Interface Builder's XML and binary plist archives use the same number metadata
-and exact-decimal representation for emitted node attributes. Unlike
-`inspect_keyed_archive`, Interface Builder decoding matches binary integers to
-their literals by rounded value, as for XML, so one that rounds like another
-number remains decoded with a precision limitation. Projection follows
+and exact-decimal representation for emitted node attributes. Projection follows
 object and connection classification, so archive IDs, UID links and graph counts
 keep their meaning. Precision limitations name the source document. Unsafe
 integer-literal counts cover the archive, including fields not emitted as node
