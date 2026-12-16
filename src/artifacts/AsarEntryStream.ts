@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import type { FileHandleChunkStream } from "../filesystem/readFileHandleChunks.js";
 import { Readable } from "node:stream";
@@ -91,10 +92,10 @@ export const readValidatedAsarRange = (
       output.destroy(asarCancellationFailure(signal!.reason));
     }
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   output.once("close", () => {
     ended = true;
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
   });
   if (signal?.aborted) onAbort();
   return output;
@@ -195,9 +196,9 @@ export const readValidatedAsarEntry = (
       if (failure !== undefined) output.destroy(failure);
     }
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   output.once("close", () => {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     if (!source.destroyed) source.destroy();
   });
   if (signal?.aborted) onAbort();
