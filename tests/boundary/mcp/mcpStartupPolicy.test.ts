@@ -293,7 +293,6 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
         AbortSignal.timeout(testWaitDeadline()),
       ]);
       const pendingMethod = (async () => {
-        // Fixture readiness uses a real interval while the startup clock is faked.
         for await (const _ of setInterval(20, undefined, { signal })) {
           const requested = await readFile(path, {
             encoding: "utf8",
