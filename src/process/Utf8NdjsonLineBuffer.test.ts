@@ -244,3 +244,35 @@ it("bounds storage for thousands of one-byte fragments and preserves their order
   ]);
   expect(lines.retainedTail()).toEqual({ pendingBytes: 0, backingBytes: 0 });
 });
+
+it.each([
+  { label: "complete", bytes: Buffer.from("abcé"), result: ok(null) },
+  {
+    label: "split",
+    bytes: Buffer.from("abcé").subarray(0, -1),
+    result: {
+      ok: false,
+      error: { failure: { kind: "malformed", format: "ndjson" } },
+    },
+  },
+])(
+  "decodes only used bytes at EOF with a $label UTF-8 tail",
+  ({ bytes, result }) => {
+    const lines = new Utf8NdjsonLineBuffer(() => 32);
+    expect(texts(lines.pushRaw(bytes.subarray(0, 3)))).toEqual([]);
+    expect(texts(lines.pushRaw(bytes.subarray(3)))).toEqual([]);
+    expect(lines.retainedTail().backingBytes).toBeGreaterThan(bytes.length);
+
+    const decode = vi.spyOn(TextDecoder.prototype, "decode");
+    try {
+      const finished = lines.finish();
+      expect(decode).toHaveBeenCalledTimes(1);
+      const [input] = decode.mock.calls[0]!;
+      expect(input?.byteLength).toBe(bytes.length);
+      expect(input).toEqual(bytes);
+      expect(finished).toMatchObject(result);
+    } finally {
+      decode.mockRestore();
+    }
+  },
+);
