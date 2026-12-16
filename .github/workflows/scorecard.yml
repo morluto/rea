@@ -1,8 +1,6 @@
 name: Scorecard analysis
 
 on:
-  branch_protection_rule:
-    types: [created, edited, deleted]
   push:
     branches: [main]
   schedule:
