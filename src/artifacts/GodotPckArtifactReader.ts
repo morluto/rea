@@ -29,6 +29,7 @@ import {
   type GodotPckLocation,
 } from "./GodotPckLocation.js";
 import type { GodotPckMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
+import { godotPckByteAccountLimitations } from "./GodotPckByteAccount.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
@@ -148,18 +149,34 @@ export class GodotPckArtifactReader extends PositionalArtifactReader<GodotPckMet
           `member overlaps the directory: ${entry.sourcePath}`,
         );
     }
+    const coverageLimitations = [
+      ...(removalRecords === 0
+        ? []
+        : [
+            `${String(removalRecords)} Godot PCK patch removal record(s) were omitted from the stored-file inventory.`,
+          ]),
+      ...(await godotPckByteAccountLimitations(
+        header,
+        directoryEnd,
+        entries,
+        (length) =>
+          readArtifactFileBytes(
+            "godot-pck",
+            handle,
+            directoryEnd,
+            length,
+            header.pack_end,
+            signal,
+          ),
+      )),
+    ];
     await this.verifyCarrier(signal);
     return {
       entries,
-      coverage:
-        removalRecords === 0
-          ? { status: "complete", limitations: [] }
-          : {
-              status: "unknown",
-              limitations: [
-                `${String(removalRecords)} Godot PCK patch removal record(s) were omitted from the stored-file inventory.`,
-              ],
-            },
+      coverage: {
+        status: coverageLimitations.length === 0 ? "complete" : "unknown",
+        limitations: coverageLimitations,
+      },
     };
   }
   async #readEntry(
