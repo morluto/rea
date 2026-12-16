@@ -10,6 +10,7 @@ import {
   digestCanonicalValue,
   serializeCanonicalValue,
 } from "./canonicalDigest.js";
+import { JsonKeyEncoder } from "./jsonSerialization.js";
 
 const strictDigest = (value: unknown): string => {
   const encoded = canonicalize(value);
@@ -57,11 +58,13 @@ describe("incremental canonical digest", () => {
       [{ nested: { toJSON: () => undefined } }, '{"nested":undefined}'],
     ];
     const keys = createCanonicalKeyEncoder();
+    const ordinaryKeys = new JsonKeyEncoder();
     for (const [value, expected] of fixtures) {
       expect(serializeCanonicalValue(value)).toBe(expected);
       const digest = createHash("sha256").update(expected).digest("hex");
       expect(digestCanonicalValue(value)).toBe(digest);
       expect(digestCanonicalValue(value, "Fixture", keys)).toBe(digest);
+      expect(digestCanonicalValue(value, "Fixture", ordinaryKeys)).toBe(digest);
     }
   });
 

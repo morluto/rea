@@ -3,7 +3,7 @@ import { JsonKeyEncoder } from "./jsonSerialization.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
 export const createCanonicalKeyEncoder = (): JsonKeyEncoder =>
-  new JsonKeyEncoder();
+  new JsonKeyEncoder(":");
 
 export const digestCanonicalValue = (
   value: unknown,
@@ -140,6 +140,7 @@ const emitCanonical = (
       let first = true;
       const record = value as Readonly<Record<string, unknown>>;
       const keys = Object.keys(record);
+      const keysIncludeSeparator = rowKeys?.suffix === ":";
       if (keys.length === 2) {
         if (keys[0]! > keys[1]!) {
           const firstKey = keys[0]!;
@@ -157,8 +158,9 @@ const emitCanonical = (
         const item: unknown = record[key];
         if (!first) emit(",");
         first = false;
-        emit(rowKeys?.encode(key) ?? JSON.stringify(key));
-        emit(":");
+        const encoded = rowKeys?.encode(key);
+        emit(encoded ?? JSON.stringify(key));
+        if (encoded === undefined || !keysIncludeSeparator) emit(":");
         if (!emitCanonical(item, emit, ancestors, rowKeys)) emit("undefined");
       }
       emit("}");

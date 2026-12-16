@@ -180,7 +180,7 @@ export class JsonKeyEncoder {
   readonly #keys = new Map<string, string>();
   readonly #budget = new Budget(STRING_CHUNK_CHARACTERS);
 
-  constructor(private readonly suffix = "") {}
+  constructor(readonly suffix: "" | ":" = "") {}
 
   encode(key: string): string | undefined {
     if (key.length > STRING_CHUNK_CHARACTERS) return undefined;
