@@ -290,7 +290,6 @@ func readRunToken(
   signingFlags: (Int32) -> UInt32? = codeSigningFlags
 ) -> RunTokenObservation {
   func unavailableRead(_ error: Int32) -> RunTokenObservation {
-    // Darwin can reject PROCARGS2 before returning data for a protected binary.
     if error == EINVAL, let withheld = withheldProcessEnvironment(
       pid: pid, signingFlags: { signingFlags(pid) }
     ) {
