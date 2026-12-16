@@ -793,3 +793,17 @@ it.each(["__proto__", "constructor"])(
     }
   },
 );
+
+it("validates a wide generated body in caller order and reports the first unknown field", () => {
+  const accepted = Array.from({ length: 4096 }, (_, i) => "field" + String(i));
+  const sent = Object.fromEntries(
+    accepted.toReversed().map((field) => [field, "ok"]),
+  );
+  const contract = { ...CONTRACT, accepted, required: accepted };
+  expect(bodyProblem(contract, callWith(sent), { entity: {} })).toBeUndefined();
+  expect(
+    bodyProblem(contract, callWith({ ...sent, extra: true, other: true }), {
+      entity: {},
+    }),
+  ).toContain("Member extra ");
+});
