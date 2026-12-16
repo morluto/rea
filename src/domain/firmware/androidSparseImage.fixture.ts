@@ -8,14 +8,12 @@ import {
   ANDROID_SPARSE_MAGIC,
 } from "./androidSparseImage.js";
 
-/** One chunk a fixture writes. A numeric type is an unknown chunk type. */
 export interface AndroidSparseChunkSpec {
   readonly type: "raw" | "fill" | "dont-care" | "crc32" | number;
   readonly blocks?: number;
   readonly data?: Uint8Array;
   readonly pattern?: Uint8Array;
   readonly value?: number;
-  /** Replaces the total_sz the chunk type would otherwise require. */
   readonly totalSize?: number;
 }
 
@@ -64,7 +62,6 @@ const chunkPayload = (chunk: AndroidSparseChunkSpec): Buffer => {
   return Buffer.alloc(0);
 };
 
-/** Build a sparse image. Extra header bytes are `0xcd`; extra chunk-header bytes are `0xab`. */
 export const buildAndroidSparseImage = (
   build: AndroidSparseImageBuild = {},
 ): Buffer => {
@@ -116,10 +113,6 @@ export const buildAndroidSparseImage = (
   ]);
 };
 
-/**
- * Expand chunk specs the way a sparse image reader must: RAW bytes, repeated
- * FILL patterns, and zeros for DONT_CARE. CRC32 chunks add no output.
- */
 export const expandAndroidSparseChunks = (
   blockSize: number,
   chunks: readonly AndroidSparseChunkSpec[],
@@ -149,7 +142,6 @@ export const expandAndroidSparseChunks = (
 const MIXED_RAW = Buffer.from([0x01, 0x02, 0x03, 0x04]);
 const MIXED_PATTERN = Buffer.from([0xaa, 0xbb, 0xcc, 0xdd]);
 
-/** RAW, FILL, DONT_CARE and CRC32, expanded to 16 literal bytes. */
 export const MIXED_ANDROID_SPARSE_EXPANDED = Buffer.from([
   0x01, 0x02, 0x03, 0x04, 0xaa, 0xbb, 0xcc, 0xdd, 0xaa, 0xbb, 0xcc, 0xdd, 0x00,
   0x00, 0x00, 0x00,
@@ -166,7 +158,6 @@ export const mixedAndroidSparseChunks =
     { type: "crc32", value: 0x12345678 },
   ];
 
-/** A block size of 4 keeps the four-chunk fixture smaller than one stream buffer. */
 export const mixedAndroidSparseImage = (): Buffer =>
   buildAndroidSparseImage({
     blockSize: 4,
@@ -174,10 +165,6 @@ export const mixedAndroidSparseImage = (): Buffer =>
     chunks: mixedAndroidSparseChunks(),
   });
 
-/**
- * `count` one-block FILL chunks with 4-byte blocks, written in one buffer so
- * million-chunk tables stay cheap to build. Chunk `i` repeats `u32le(i)`.
- */
 export const oneBlockFillAndroidSparseImage = (count: number): Buffer => {
   const chunkBytes = ANDROID_SPARSE_CHUNK_HEADER_BYTES + 4;
   const bytes = Buffer.alloc(

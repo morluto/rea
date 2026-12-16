@@ -436,7 +436,6 @@ describe("README and class wording", () => {
           "The seed was made for the task, as saved at checkpoint drafted.",
       },
     };
-    // The README's seed line and closing notice, and the class's docstring.
     const renderedIn = {
       origin: renderReadme,
       notice: renderReadme,

@@ -34,7 +34,6 @@ const target = (letter: string) => ({
   sha256: letter.repeat(64),
 });
 
-// Synthetic records with the shapes the issue observed; no provider is run.
 const annotation = (letter: string, name: string) =>
   createEvidence(target(letter), GHIDRA, {
     operation: "annotate_native_function",
@@ -61,7 +60,6 @@ const trace = createEvidence(target("a"), GHIDRA, {
 });
 const LEDGER = [annotatedA, pseudocode, annotatedB, trace];
 type Record_ = (typeof LEDGER)[number];
-/** Canonical bundle order: exact Evidence ID code-point order. */
 const canonical = (records: readonly Record_[]) =>
   [...records].sort((left, right) =>
     left.evidence_id < right.evidence_id ? -1 : 1,
@@ -229,7 +227,6 @@ it.each(["compact"] as const)(
       next_offset: null,
       missing_evidence_links: [],
     });
-    // The readback is the retained record itself, authenticated under its original ID.
     expect(exact.selection.records).toEqual([annotatedA]);
     expect(parseEvidence(exact.selection.records[0]).evidence_id).toBe(
       annotatedA.evidence_id,
@@ -253,7 +250,6 @@ it.each(["compact"] as const)(
         limit: 1,
       }),
     ).toBe(true);
-    // Pages follow canonical bundle order across distinct targets.
     const annotations = canonical([annotatedA, annotatedB]);
     const first = await select({
       filters: { operation: "annotate_native_function" },
@@ -296,7 +292,6 @@ it("reports only the selected records' unretained direct links", async () => {
   expect(selected.selection.missing_evidence_links).toEqual([
     unretainedSource.evidence_id,
   ]);
-  // Unselected records never contribute closure facts.
   expect(
     (await select({ filters: { operation: "annotate_native_function" } }))
       .selection.missing_evidence_links,
@@ -374,7 +369,6 @@ it("guides an oversized record page toward a smaller selection", async () => {
   });
   const failed = parseMcpToolError(await reply({ detail: "records" })).error;
   expect(failed.code).toBe("resource_constraint");
-  // Guidance comes from its owning value; the limit facts are checked separately.
   expect(failed.remediation?.action).toContain(MCP_TRANSPORT_EVIDENCE_RECORDS);
   const limits = z
     .object({
@@ -389,7 +383,6 @@ it("guides an oversized record page toward a smaller selection", async () => {
   expect(limits.response_bytes_at_least).toBeGreaterThan(
     limits.result_budget_bytes,
   );
-  // An exact selection that excludes the large record still fits.
   expect(
     (await select({ filters: { evidence_id: annotatedA.evidence_id } }))
       .selection.records,

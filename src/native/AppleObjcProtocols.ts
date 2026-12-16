@@ -17,7 +17,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { ellipsisExcerpt, quotedExcerpt } from "../domain/excerpt.js";
 
-/** A partial list retains every independently readable protocol name. */
 export type ObjcProtocolListResult = Result<
   string[],
   {
@@ -55,16 +54,13 @@ const protocolClassPropertyReason = (
     : `protocol class properties are bound to ${list.symbol} and are not decoded`;
 };
 
-/** Read protocol lists and absolute protocol method declarations with cycle-safe identities. */
 export const createObjcProtocolReader = (input: {
   readers: Pick<
     SwiftNominalReaders,
     "u32" | "string" | "location" | "evidence" | "admit"
   > & {
     pointer(address: bigint): bigint;
-    /** Fixup outcomes for protocol lists and `_classProperties`. */
     resolvePointer(address: bigint): PointerResolution;
-    /** Plain 64-bit data, never a fixup. */
     u64(address: bigint): bigint;
     i32(address: bigint): number;
   };
@@ -74,7 +70,6 @@ export const createObjcProtocolReader = (input: {
   const { readers: read, result, failures } = input;
   const visited = new Set<bigint>();
   const name = (address: bigint) => read.string(read.pointer(address + 8n));
-  /** Own the list pointer field as well as the list's count and entries. */
   function* protocolEntries(
     field: bigint,
     onTruncated?: () => void,
@@ -155,7 +150,6 @@ export const createObjcProtocolReader = (input: {
       const address = localProtocolPointer(field);
       if (address === undefined) return finish();
       if (address === 0n) return ok(names);
-      // `count` is plain uintptr_t data, not a pointer fixup.
       const count = read.u64(address);
       if (count > 20000n)
         throw decodeLimit("macho", "Protocol list exceeds 20000 entries", {
@@ -197,7 +191,6 @@ export const createObjcProtocolReader = (input: {
     address: bigint,
     required: boolean,
     instance: boolean,
-    /** Entries skipped for an empty selector, reported by the declaring protocol. */
     emptySelectors: string[],
     onTruncated?: () => void,
   ) => {
@@ -223,8 +216,6 @@ export const createObjcProtocolReader = (input: {
         : read.pointer(entry);
       if (relative && (flags & 0x40000000) === 0)
         selector = read.pointer(selector);
-      // One empty selector is reported on its own, so the protocol and its
-      // other method declarations keep their decoded records.
       const selectorName = read.string(selector);
       if (selectorName.length === 0) {
         emptySelectors.push(
@@ -253,8 +244,6 @@ export const createObjcProtocolReader = (input: {
           "Truncated Objective-C protocol declaration",
         );
       const protocolName = name(address);
-      // Adopted protocols are independent declarations; decode them before
-      // rejecting a parent whose own name is empty.
       let budgetTruncated = false;
       const onTruncated = () => {
         budgetTruncated = true;
@@ -320,8 +309,6 @@ export const createObjcProtocolReader = (input: {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
         propertyReasons.push(errorMessage(cause));
       }
-      // Older protocol revisions end at size/flags. The later class-property
-      // list has no class/instance discriminator in the public property shape.
       const classPropertyReason = protocolClassPropertyReason(
         read,
         protocolSize,

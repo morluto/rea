@@ -24,7 +24,6 @@ const describeFixups = (fixups: PointerFixups): string => {
     : descriptions.join("; ");
 };
 
-/** Append the per-facet coverage of one Apple dispatch metadata decode. */
 export const pushDispatchCoverage = (input: {
   readonly result: ObjcSwiftMetadata;
   readonly failures: readonly string[];

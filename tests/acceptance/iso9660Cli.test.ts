@@ -45,7 +45,6 @@ cliTest(
     });
     const { graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("iso9660");
-    // Joliet names are walked; the primary tree is not, so coverage is open.
     expect(graph.coverage.status).toBe("unknown");
     expect(graph.limitations.join(" ")).toContain("The primary directory tree");
     expect(

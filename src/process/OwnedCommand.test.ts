@@ -474,7 +474,6 @@ it.each([
 ] as const)(
   "reports %s during %s final cleanup and retains only unresolved owners",
   async (interruption, cleanupOutcome) => {
-    // Virtualize the deadline clock. Keep the acknowledgement and test timers real.
     vi.useFakeTimers({ toFake: ["performance"] });
     const timeoutMs = 10_000;
     const controller = new AbortController();

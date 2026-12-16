@@ -482,8 +482,6 @@ it(
   "stops decoding members once the package-wide decode budget is spent",
   { tags: ["long-running"] },
   async () => {
-    // Seventeen highly compressible 16 MiB members expand past the 256 MiB
-    // package floor while each stays within its own member budget.
     const member = new Uint8Array(MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES);
     const extraBinaryMembers = Object.fromEntries(
       Array.from({ length: 17 }, (_, index) => [
@@ -814,8 +812,6 @@ it("refuses a non-ZIP file without claiming a package inventory", async () => {
   const bytes = Buffer.from("not a zip");
   const parsed = parseVsixPackage(bytes, artifactOf(bytes), defaults);
   await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
-  // Bytes without a ZIP signature are another format: the refusal carries
-  // only the unrecognized-format fact, no partial inventory.
   await expect(parsed).rejects.toSatisfy(
     (error: ParseFailureError) =>
       Object.keys(error).sort().join(",") === "_tag,failure,name",
@@ -918,7 +914,6 @@ const packageJsonWithMain = (main: string): string =>
     main,
   });
 
-/** A package.json whose unused `padding` array alone fills the value allowance. */
 const manyValuesPackageJson = (main: string): string =>
   `{"name":"hello","publisher":"demo","version":"1.2.3","engines":{"vscode":"^1.74.0"},"main":${JSON.stringify(main)},"padding":[${"0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)}0]}`;
 

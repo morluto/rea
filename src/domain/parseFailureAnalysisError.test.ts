@@ -59,7 +59,6 @@ it.each([
         format: "elf",
       },
     });
-    // A target refusal never sends the caller back to its input contract.
     expect(projected).not.toHaveProperty("recovery");
     expect(projected.details).not.toHaveProperty("issues");
     expect(projected.remediation.action).not.toContain(

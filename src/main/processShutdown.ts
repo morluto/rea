@@ -1,6 +1,5 @@
 type ShutdownSignal = "SIGINT" | "SIGTERM";
 
-/** Exit status a signal-terminated process reports (128 + signal number). */
 const SIGNAL_EXIT_STATUS: Readonly<Record<ShutdownSignal, number>> = {
   SIGINT: 130,
   SIGTERM: 143,
@@ -18,7 +17,6 @@ interface ShutdownInputSource {
 
 interface ProcessShutdownEvents {
   readonly signals: ShutdownSignalSource;
-  /** Absent when the transport does not own stdin, as the HTTP listener does not. */
   readonly stdin?: ShutdownInputSource;
 }
 
@@ -27,10 +25,8 @@ const processShutdownEvents: ProcessShutdownEvents = {
   stdin: process.stdin,
 };
 
-/** Receives the signal that requested shutdown; stdin end and close carry none. */
 type ShutdownHandler = (signal?: ShutdownSignal) => void;
 
-/** Register the process events that request shutdown and return their owner. */
 export const registerProcessShutdown = (
   handler: ShutdownHandler,
   events: ProcessShutdownEvents = processShutdownEvents,
@@ -50,7 +46,6 @@ export const registerProcessShutdown = (
   };
 };
 
-/** Register signals only, for a transport that does not own stdin, and report the signal's exit status. */
 export const registerSignalShutdown = (
   handler: (exitStatus: number) => void,
   signals: ShutdownSignalSource = process,
@@ -62,13 +57,10 @@ export const registerSignalShutdown = (
     { signals },
   );
 
-/** A signal recorded while startup is still running, before the lifecycle owner can act on it. */
 export interface SignalLatch {
-  /** Stop recording; returns the exit status of the first signal seen, if any. */
   readonly release: () => number | undefined;
 }
 
-/** Record the first SIGINT or SIGTERM during startup and exit at once on a second one, so startup never dies without its cleanup. */
 export const latchSignalShutdown = (
   signals: ShutdownSignalSource = process,
   exit: (status: number) => void = (status) => process.exit(status),
@@ -91,11 +83,8 @@ export const latchSignalShutdown = (
   };
 };
 
-/** The exit status an entry reports: a signal's status survives the entry's normal `0` return. */
 export interface ExitStatus {
-  /** The entry's own result; a `0` after a recorded signal keeps the signal's status. */
   readonly set: (code: number) => void;
-  /** Record the exit status of a signal-requested shutdown. */
   readonly signal: (status: number) => void;
 }
 

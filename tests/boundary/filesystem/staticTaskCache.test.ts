@@ -53,7 +53,6 @@ const writeTaskFixture = async (
     taskNames.map((name) => {
       const task = config.tasks[name];
       if (task === undefined) throw new Error(`Missing Turbo task ${name}`);
-      // Measure each task's own input ownership without dependency hashes.
       const { dependsOn: _dependsOn, ...definition } = task;
       return [name, definition];
     }),
@@ -99,8 +98,6 @@ const writeTaskFixture = async (
   );
 };
 
-// Exercise the production emit command without the catalog and bundle steps,
-// which need the full source tree rather than this two-file compiler fixture.
 const runtimeEmit = async () => {
   const { scripts } = z
     .object({ scripts: z.object({ compile: z.string() }) })
@@ -176,7 +173,6 @@ it.skipIf(process.platform === "win32")(
       join(root, "bridge/sample.py"),
       'sample = "TODO: example text"\n',
     );
-    // Keep PATH and repository inputs fixed while the host interpreter changes.
     await writeFile(python, "#!/bin/sh\nprintf '[]\\n'\n", { mode: 0o755 });
     const warm = runTurbo(root, "scan:todos", cache, false, env);
     expect(warm.status, warm.stdout + warm.stderr).toBe(0);
@@ -360,7 +356,6 @@ it.each(["workflow", "action manifest"])(
       "rea-ci-controlled-yaml-dependency",
     );
 
-    // A reachable module can change dependencies without another manifest edit.
     await writeFile(modulePath, 'console.log("ready");\n');
     const reachable = runTurbo(root, "knip", cache);
     expect(reachable.status, reachable.stdout + reachable.stderr).toBe(0);
@@ -498,7 +493,6 @@ it.each([
       root,
       ["compile", "typecheck"],
       {
-        // Exercise the real compiler phase with the production task inputs.
         compile: await runtimeEmit(),
         typecheck: "node scripts/run-typescript.mjs --noEmit",
       },
@@ -592,8 +586,6 @@ it.each([
         expect(result.stdout + result.stderr).toContain(diagnostic);
         expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
       } else if (invalidatesCompile) {
-        // Source changes still invalidate the emitted output. Semantic errors
-        // belong to typecheck, even on a compile cache miss.
         expect(result.status, result.stdout + result.stderr).toBe(0);
         expect(result.stdout).toMatch(/Cached:\s+0 cached/u);
         expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
@@ -615,8 +607,6 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
   await writeTaskFixture(
     root,
     ["jscpd", "knip", "metadata:check", "scan:todos"],
-    // This fixture probes only Turbo's real task hash; the checker commands
-    // are intentionally inert so the hash test cannot invoke large suites.
     {
       jscpd: 'node -e "process.exit(0)"',
       knip: 'node -e "process.exit(0)"',

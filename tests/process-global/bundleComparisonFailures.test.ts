@@ -96,8 +96,6 @@ it.each(["missing", "invalid", "cleanup"])(
     expect(owners.size).toBe(leftFailure === "cleanup" ? 2 : 1);
     expect([...owners].every((owner) => owner.handle.fd >= 0)).toBe(true);
 
-    // Retry the exact leases carried through the combined failure, rather than
-    // closing an independently reconstructed descriptor owner.
     close.mockRestore();
     const retry = async (cause: unknown): Promise<void> => {
       if (cause instanceof RetainedRegularFileCleanupFailure) {
@@ -264,8 +262,6 @@ it.each([
         evidenceBundleDomain.createEvidenceBundle([]),
       ),
     );
-    // Reach output validation through the actual command, reader, authentication
-    // and comparison. This fault is generated output, not the caller's bundle.
     const output = vi
       .spyOn(bundleComparisonResultSchema, "parse")
       .mockImplementation(() => {
@@ -405,8 +401,6 @@ it.each([
         true,
       );
       const result = JSON.parse(stdout);
-      // A read which failed to complete its own cleanup remains a failed read;
-      // final cleanup resolves resource ownership rather than inventing data.
       expect(result).toMatchObject({ code: "execution_failure" });
       expect(result.details?.cleanup_incomplete).not.toBe(true);
       expect(await readdir(directory)).toEqual(["bundle.json"]);
@@ -604,7 +598,6 @@ it("reports an unconfirmed read cleanup after a completed comparison as cleanup_
   });
   if (result.ok) throw new Error("Expected an unconfirmed cleanup");
   expect(result.error.cleanupIncomplete).toBe(true);
-  // The completed comparison stays with the cleanup failure.
   expect(result.error.diagnostics).toMatchObject({
     completed_result: bundleComparison.compareBundles(bundle, bundle),
   });

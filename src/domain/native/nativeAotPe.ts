@@ -31,15 +31,8 @@ const RTR_ROW_TYPE = 1;
 const DEHYDRATED_DATA = 207;
 const FROZEN_OBJECT_REGION = 206;
 export const NATIVE_AOT_MAX_SOURCE_BYTES = 128 * 1024 * 1024;
-/** Bound one parser-produced JSON report independently of any transport. */
 export const NATIVE_AOT_MAX_REPORT_BYTES = 4 * 1024 * 1024;
-/** Work every image may use, covering headers, directories and sections. */
 export const NATIVE_AOT_BASE_WORK_UNITS = 64 * 1024 * 1024;
-/**
- * Work added per admitted source byte, so discovery is not starved on larger
- * images. bflat 8.0.2's 26,180,096-byte win-x64 NativeAOT image completes with
- * 71,645,819 units (about 2.7 per byte), past the former fixed 64 Mi budget.
- */
 export const NATIVE_AOT_WORK_UNITS_PER_SOURCE_BYTE = 8;
 export const NATIVE_AOT_MAX_WORKING_MEMORY_BYTES = 64 * 1024 * 1024;
 
@@ -48,7 +41,6 @@ export type NativeAotParserLimits = {
   readonly workUnits: number;
   readonly workingMemoryBytes: number;
 };
-/** Limits for one admitted image; the work budget follows its size. */
 export const nativeAotParserLimitsFor = (
   sourceBytes: number,
 ): NativeAotParserLimits => ({
@@ -60,7 +52,6 @@ export const nativeAotParserLimitsFor = (
   workingMemoryBytes: NATIVE_AOT_MAX_WORKING_MEMORY_BYTES,
 });
 
-/** The scaled limits at the source-byte ceiling. */
 export const DEFAULT_NATIVE_AOT_PARSER_LIMITS: NativeAotParserLimits =
   nativeAotParserLimitsFor(NATIVE_AOT_MAX_SOURCE_BYTES);
 
@@ -79,12 +70,10 @@ class NativeAotParserBudget {
     this.#workingMemory = new Budget(limits.workingMemoryBytes);
   }
 
-  /** Work units consumed so far. */
   get workUnits(): number {
     return this.#work.used;
   }
 
-  /** Working-memory bytes still available. */
   get remainingWorkingMemoryBytes(): number {
     return this.#workingMemory.remaining;
   }
@@ -112,7 +101,6 @@ class NativeAotParserBudget {
   }
 }
 
-/** Source-byte identity mismatch retained for adapter-specific recovery. */
 export class NativeAotSnapshotIdentityError extends Error {
   constructor(
     readonly expectedSha256: string,
@@ -125,13 +113,11 @@ export class NativeAotSnapshotIdentityError extends Error {
   }
 }
 
-/** Limit names of the two hydration budgets, as `decodeLimit` reports them. */
 const NATIVE_AOT_BUDGET_LIMIT = {
   work: "work-units",
   "working-memory": "working-memory-bytes",
 } as const;
 
-/** Hydration stops by throwing; other scans record truncation and continue. */
 const parserBudgetExhausted = (
   budget: NativeAotParserBudget,
   kind: keyof typeof NATIVE_AOT_BUDGET_LIMIT,
@@ -147,7 +133,6 @@ const parserBudgetExhausted = (
   );
 };
 
-/** Which hydration budget a cause reports, if it is one. */
 const exhaustedParserBudget = (
   cause: unknown,
 ): keyof typeof NATIVE_AOT_BUDGET_LIMIT | undefined => {
@@ -177,8 +162,6 @@ const nativeAotHydrationFailure = (
     cause instanceof NativeAotAdmissionError &&
     cause.reason.code === "hydration_failed"
   ) {
-    // Budgeted image reads return no bytes once their work is exhausted.
-    // That stop cannot establish the physical absence claimed by admission.
     if (budget.truncationReason === "work-unit-budget")
       return nativeAotHydrationFacts("work_budget");
     return nativeAotHydrationFacts(cause.reason.detail, cause.reason.command);
@@ -341,7 +324,6 @@ class MethodTableIndex {
     }
   }
 
-  /** Index validated related pointers once, then visit every reachable table once. */
   includeReachable(root: number, image: PeImage): boolean {
     const storageBytes = this.#count * 3 * Int32Array.BYTES_PER_ELEMENT;
     if (!this.budget.reserveWorkingMemory(storageBytes)) return false;
@@ -546,7 +528,6 @@ type NativeAotNotApplicableReport = NativeAotReportBase &
     readonly reason: NativeAotReason;
   };
 
-/** Complete reports have a header and no reason. Failures carry a reason code. */
 export type NativeAotReport =
   | (NativeAotReportBase &
       NativeAotLocatedHeader &
@@ -784,8 +765,6 @@ const findDirectory = (
           break;
         }
         if (isConsumedRange || isTypeManagerIndirection) {
-          // A repeated frozen region is kept for the consumer to report as
-          // ambiguous; other repeated rows disqualify the candidate.
           if (
             type !== FROZEN_OBJECT_REGION &&
             rows.some((existing) => existing.type === type)
@@ -822,7 +801,6 @@ const findDirectory = (
   };
 };
 
-/** One discovery owner counts only entries the validator actually examines. */
 const parseMethodTable = (
   image: PeImage,
   address: bigint,
@@ -880,7 +858,6 @@ const readRelativePointer = (
   return raw === null ? null : address + BigInt(raw.reader.i32(raw.offset));
 };
 
-/** Exact UTF-8 length of JSON.stringify for a UTF-16 string without allocating it. */
 const jsonUtf16StringBytes = (
   fields: BinaryReader,
   codeUnits: number,
@@ -960,11 +937,6 @@ const hydrate = (
   let output = Buffer.alloc(initialCapacity);
   let outputLength = 0;
   let cursor = 4;
-  /** Reserve the next output bytes and return a view of the retained buffer.
-   * Writers must use only this view: growth replaces `output`, so a reference
-   * taken before reserving would write into the superseded buffer. Every byte
-   * of the view must be written because growth leaves new capacity
-   * uninitialized. */
   const reserveOutput = (length: number): Buffer => {
     if (
       !Number.isSafeInteger(length) ||
@@ -1017,8 +989,6 @@ const hydrate = (
   };
   const appendPtr = (target: bigint): void => {
     if (!budget.consumeWork(8)) parserBudgetExhausted(budget, "work");
-    // writeBigUInt64LE throws RangeError outside the unsigned 64-bit domain.
-    // That is a malformed fixup, not an unexpected parser failure.
     if (target < 0n || target > 0xffffffffffffffffn)
       throw new NativeAotAdmissionError({
         code: "hydration_failed",
@@ -1236,8 +1206,6 @@ const discoverTables = (
       candidate.interfacesCount !== 0
     )
       return;
-    // The root heuristic samples its three declared slots and one following
-    // word. That extra word is outside the declared slot/interface arrays.
     const sampleBytes = (candidate.slotsCount + 1) * NATIVE_AOT_POINTER_BYTES;
     if (!budget.consumeWork(sampleBytes)) {
       truncated = true;
@@ -1277,7 +1245,6 @@ const discoverTables = (
   };
 };
 
-/** Parse only the captured x64 PE snapshot. No file reads or Ghidra database writes occur here. */
 export const parseNativeAotPe = (
   bytes: Buffer,
   expectedSha256: string,
@@ -1440,8 +1407,6 @@ export const parseNativeAotPe = (
     hydration = nativeAotHydrationFailure(cause, budget);
   }
   const discovered = discoverTables(image, overlay, budget);
-  // Repeated regions are ambiguous: the scan reads neither rather than
-  // choosing one by position, and the report is partial.
   const frozenRegion = uniqueKeyed(byType, FROZEN_OBJECT_REGION);
   const frozen = frozenRegion.ok ? frozenRegion.value : undefined;
   const isRecoveredStringTable = (address: bigint): boolean => {
@@ -1549,8 +1514,6 @@ export const parseNativeAotPe = (
   } satisfies Omit<NativeAotReport["coverage"], "frozen_string_candidates">;
   const budgetSkeleton = {
     ...reportFacts,
-    // A later truncated report replaces a null discovery reason. Reserve the
-    // longest truncation code so that replacement still fits the same budget.
     reason:
       discoveryReason ??
       ({
@@ -1565,8 +1528,6 @@ export const parseNativeAotPe = (
     frozen_strings_omitted: frozenCandidateBound,
     coverage: {
       ...coverageFacts,
-      // Reserve the largest numeric encodings used by the eventual coverage
-      // fields so the summary budget remains valid after frozen-region work.
       work_units_examined: budget.limits.workUnits,
       working_memory_bytes_peak: budget.limits.workingMemoryBytes,
       truncation_reason: "working-memory-budget",
@@ -1632,10 +1593,6 @@ export const parseNativeAotPe = (
         frozenScanTruncated = true;
         break;
       }
-      // NativeAOT's System.String layout is the object header, 32-bit length,
-      // UTF-16 payload, then the terminating code unit. The payload starts at
-      // +12, not +16 (the latter silently shifts every decoded string by two
-      // characters and includes adjacent object padding).
       const rawLoc = image.readAt(address + 12n, stringBytes, budget);
       if (budget.truncationReason !== undefined) {
         frozenScanTruncated = true;
@@ -1885,15 +1842,12 @@ export const parseNativeAotPe = (
       table.slotsCount,
       table.interfacesCount,
     );
-    // The descriptor size is independent of the source table size. Admit the
-    // output representation first, then bound source hashing by parser work.
     const descriptor = {
       address: hex(table.address),
       size_bytes: tableBytes,
       sha256: "0".repeat(64),
       file_offset: null,
     };
-    // Only the derived_memory value changes, replacing its JSON null.
     const descriptorBytes =
       Buffer.byteLength(JSON.stringify(descriptor)) - "null".length;
     if (descriptorBytes <= remaining && detailBudget.consumeWork(tableBytes)) {

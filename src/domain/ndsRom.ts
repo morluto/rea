@@ -1,3 +1,4 @@
+import { hex16Literal as hex16 } from "./hex16Literal.js";
 import { z } from "zod";
 
 import { byteToHex } from "../kernel/byteToHex.js";
@@ -190,9 +191,6 @@ export interface NdsHeader {
   >;
   readonly limitations: readonly string[];
 }
-
-const hex16 = (value: number): string =>
-  `0x${value.toString(16).padStart(4, "0")}`;
 
 const ascii = (
   header: Uint8Array,

@@ -64,7 +64,6 @@ it.each([
           kind: "unretained-evidence",
           evidence: source,
         },
-        // The session owner reads the session, so retention is known.
         completed_observation: {
           kind: "unretained-evidence",
           source_closure: "not-established",
@@ -113,7 +112,6 @@ it.each(cases)(
         kind: "retained-evidence";
         evidence_id: string;
       };
-      // Boundary inspection has no summary view; summarize its native observation.
       if (
         source.evidence_id ===
         MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries.evidence_id
