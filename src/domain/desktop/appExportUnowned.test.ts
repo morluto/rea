@@ -481,3 +481,30 @@ it.each([
 it("recognizes a LibreOffice lock whose document name contains a line break", () => {
   expect(isLockFile("Documents/.~lock.quarter\nreport.ods#", [])).toBe(true);
 });
+
+it("matches opened roots at exact slash boundaries and preserves trailing slash semantics", () => {
+  const dirs = Array.from({ length: 4096 }, (_, i) => "/data/" + i + "/");
+  const files = dirs.map((source) => ({
+    source: source + "file",
+    seed: "match",
+  }));
+  const note = heldOpenLimitation(dirs, "/home", [
+    { source: "/data/1", seed: "bare" },
+    { source: "/data/1-other/x", seed: "near" },
+    ...files,
+  ]);
+  expect(note).toContain("match");
+  expect(note).not.toContain("bare");
+  expect(note).not.toContain("near");
+  expect(
+    unretainedOpenedDirectories(
+      ["/data/1/x", "/data/1/sub/x", "/data/1-other/x"],
+      { home: "/home", contentRoots: dirs, stateDirectories: [] },
+    ),
+  ).toEqual(["/data/1", "/data/1-other"]);
+  expect(
+    heldOpenLimitation(["/"], "/home", [
+      { source: "/etc/name", seed: "exact" },
+    ]),
+  ).toContain("exact");
+});
