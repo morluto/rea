@@ -256,6 +256,7 @@ export const nativeDolLoadImageSchema = z.strictObject({
   limitations: z.array(z.string().min(1)),
 });
 
+/** Read-only native image verification; verified applies only to declared coverage. */
 export const nativeLoadImageSchema = z.union([
   nativeUnsupportedLoadImageSchema,
   nativeDosLoadImageSchema,

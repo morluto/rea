@@ -76,6 +76,7 @@ export const ghidraPinnedLanguage = (
   ghidraRiscvLanguageOverride(target) ??
   ghidraPowerPcLanguage(target);
 
+/** Keep the verified compiler when the GNU FP lane's caller sets only its language. */
 export const ghidraEffectiveImportLanguage = (
   target: BinaryTarget,
   configured: GhidraLanguageOverride | undefined,

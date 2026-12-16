@@ -953,6 +953,8 @@ export const createGhidraProviderClient = (input: {
       return observed.error.cleanupFailure === undefined
         ? {}
         : { cleanupFailure: observed.error.cleanupFailure };
+    // This lookup can also resolve a containing function. Only its exact
+    // entry can substantiate the candidate derived from LC_MAIN.
     if (observed.value !== address) return {};
     return {
       hint: { address, fileOffset },

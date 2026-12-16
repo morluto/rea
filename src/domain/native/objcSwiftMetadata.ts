@@ -76,6 +76,7 @@ export const objcProtocolSchema = z.strictObject({
   properties: z.array(objcPropertySchema).default([]),
 });
 
+/** Objective-C class metadata. */
 export const objcClassSchema = z.strictObject({
   name: z.string().min(1),
   super_class: z.string().nullable(),
@@ -347,6 +348,7 @@ export type ObjcClassDiscoveryCoverage = z.infer<
   typeof objcClassDiscoveryCoverageSchema
 >;
 
+/** Nominal Swift type kinds recorded by `__swift5_types` and `__swift5_types2` descriptors. */
 export const swiftDeclKindSchema = z.enum(["class", "struct", "enum", "actor"]);
 
 export const swiftDeclSchema = z.strictObject({

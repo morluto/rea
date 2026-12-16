@@ -30,6 +30,7 @@ const browserScenarioBaseUrlSchema = z
     try {
       url = new URL(value);
     } catch (cause: unknown) {
+      // Invalid input is reported through the zod issue.
       void cause;
       context.addIssue({
         code: "custom",

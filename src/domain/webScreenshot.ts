@@ -43,6 +43,7 @@ export const webScreenshotArtifactSchema = z
   });
 export type WebScreenshotArtifact = z.infer<typeof webScreenshotArtifactSchema>;
 
+/** Input for one read-only visible-viewport screenshot. */
 export const captureWebScreenshotInputSchema = z.strictObject({
   cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,

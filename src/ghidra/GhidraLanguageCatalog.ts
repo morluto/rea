@@ -249,6 +249,10 @@ export const readGhidraLanguageCatalog = (
     };
   });
 
+/**
+ * Check a configured import language against the installation before launch,
+ * returning a configuration error for a missing ID only after a complete scan.
+ */
 export const admitGhidraLanguageOverride = (
   override: GhidraLanguageOverride,
   catalog: GhidraLanguageCatalog,

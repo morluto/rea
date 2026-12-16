@@ -2445,6 +2445,7 @@ describe("Ghidra results on an encrypted Mach-O slice", () => {
   });
 });
 
+/** A Mach-O session whose encryption reads follow `reads` in order, then succeed. */
 const encryptionReadSession = async (
   reads: (() => Promise<GhidraSessionError | undefined>)[],
 ) => {

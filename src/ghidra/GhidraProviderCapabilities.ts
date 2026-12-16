@@ -278,6 +278,10 @@ export const CAPABILITIES: readonly CapabilityDescriptor[] = Object.freeze(
         : {}),
       available: true,
       reason: null,
+      // Dossier projections and instruction-search pages consume runtime
+      // budgets. Reobserve even an imported snapshot so a raised or lowered budget cannot replay stale flow coverage.
+      // The Java bridge keeps completed decompilations of the current Program
+      // state, so reobserving does not run the native decompiler again.
       ...(GHIDRA_MUTATING_OPERATIONS.has(operation) ||
       operation === "list_documents"
         ? {}

@@ -42,6 +42,7 @@ export const selectObjcClassCandidates = (
   });
 };
 
+/** Project selected class labels, coalescing only exact proven import identities. */
 export const projectObjcClassCandidates = (
   candidates: readonly AddressedName[],
   bindingScan: ObjcClassImportBindingScan,

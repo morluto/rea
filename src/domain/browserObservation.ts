@@ -54,6 +54,7 @@ export const browserOriginSchema = z
     return origin;
   });
 
+/** Already-normalized HTTP(S) origin retained in provider output. */
 export const recordedBrowserOriginSchema = z
   .string()
   .superRefine((value, context) => {

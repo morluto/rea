@@ -195,6 +195,10 @@ export class GhidraRequestQueue {
         cancellation === undefined &&
         signal?.aborted === true
       ) {
+        // A bridge reply shows the handler finished this request, so the
+        // session and the requests queued behind it stay. A reply that raced
+        // the cancel is still a cancelled call; an unrelated failure stays
+        // primary.
         if (result.ok || isGhidraRemoteCancellation(result.error))
           return err(this.#cancelled(signal));
         if (result.error.kind === "remote") return result;

@@ -522,6 +522,12 @@ export const ubiVolumeMetadataSchema = z.strictObject({
 });
 export type UbiVolumeMetadata = z.infer<typeof ubiVolumeMetadataSchema>;
 
+/**
+ * uClinux bFLT flat header facts (all fields big-endian). Header offsets count
+ * from the start of the file. Revision 4 relocation entries count from the
+ * byte after the header and are listed up to a fixed inline count; the full
+ * table stays extractable.
+ */
 export const bfltMetadataSchema = z.strictObject({
   kind: z.literal("bflt"),
   revision: uint32,

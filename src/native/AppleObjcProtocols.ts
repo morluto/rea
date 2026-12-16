@@ -26,11 +26,18 @@ export type ObjcProtocolListResult = Result<
   }
 >;
 
+// Bound diagnostic retention while reading entries. Symbol identity never uses
+// the display excerpt, and diagnostic exhaustion does not stop entry reads.
 const PROTOCOL_DIAGNOSTIC_SOURCE_UNITS = 256;
 const PROTOCOL_LIST_DIAGNOSTIC_UNITS = 8192;
 const OMITTED_PROTOCOL_DIAGNOSTICS =
   "; further protocol-list diagnostics omitted";
 
+/**
+ * Why a protocol's `_classProperties` list is unaccounted for, or null when
+ * the record has none. Older protocol revisions end before offset 88; on
+ * 96-byte or larger records, only a raw or rebased zero is a null list.
+ */
 const protocolClassPropertyReason = (
   read: { resolvePointer(address: bigint): PointerResolution },
   protocolSize: number,
@@ -120,6 +127,8 @@ export const createObjcProtocolReader = (input: {
           "macho",
           ellipsisExcerpt(pointer.reason, PROTOCOL_DIAGNOSTIC_SOURCE_UNITS),
         );
+      // Preserve the structural reader's existing on-disk fallback. Fixup
+      // coverage still marks an unknown word as non-authoritative.
       return pointer.kind === "unknown" ? pointer.raw : pointer.target;
     };
     const finish = (): ObjcProtocolListResult =>
@@ -346,6 +355,7 @@ export const createObjcProtocolReader = (input: {
     }
   }
 
+  /** Resume each declaration after its adopted declarations finish. */
   const record = (address: bigint): void => {
     const pending = [readProtocol(address)];
     for (

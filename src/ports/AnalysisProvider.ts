@@ -93,6 +93,7 @@ export interface AnalysisExecution extends AnalysisObservation {
    */
   readonly referencesTruncated?: boolean;
   readonly requiresSourceEvidence?: true;
+  /** Known reference-discovery gaps; absent means coverage was not reported. */
   readonly referenceCoverageGaps?: readonly {
     readonly code: string;
     readonly scope: "image" | "observation";

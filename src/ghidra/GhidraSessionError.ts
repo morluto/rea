@@ -48,6 +48,7 @@ export const isGhidraRemoteCancellation = (
   (failure.remoteCode === "decompile_cancelled" ||
     failure.remoteCode === "request_cancelled");
 
+/** Additional structured context for a Ghidra session failure. */
 export interface GhidraSessionErrorOptions extends ErrorOptions {
   readonly cancellation?: { readonly reason: unknown };
   readonly configurationFailure?: ConfigurationError;
@@ -58,6 +59,7 @@ export interface GhidraSessionErrorOptions extends ErrorOptions {
   readonly concurrentCancellation?: { readonly reason: unknown };
 }
 
+/** Provider-owned failure with bounded, token-redacted local diagnostics. */
 export class GhidraSessionError extends Error {
   readonly diagnostics: Readonly<Record<string, JsonValue>>;
   readonly timeoutMs: number | undefined;
@@ -67,6 +69,7 @@ export class GhidraSessionError extends Error {
   readonly configurationFailure: ConfigurationError | undefined;
   readonly partialObservation: AnalysisPartialObservation | undefined;
   readonly concurrentCancellation: { readonly reason: unknown } | undefined;
+  /** Read failures that do not own cleanup, kept beside the primary outcome. */
   #secondaryFailures: AnalysisError[] = [];
 
   constructor(
@@ -87,10 +90,12 @@ export class GhidraSessionError extends Error {
     this.concurrentCancellation = options.concurrentCancellation;
   }
 
+  /** Failures recorded beside this outcome that do not own its cleanup. */
   get secondaryFailures(): readonly AnalysisError[] {
     return [...this.#secondaryFailures];
   }
 
+  /** Keep a non-cleanup fact, such as a manifest read that opened no handle. */
   retainSecondaryFailure(failure: AnalysisError): this {
     this.#secondaryFailures.push(failure);
     return this;
@@ -125,6 +130,10 @@ export class GhidraSessionError extends Error {
     );
   }
 
+  /**
+   * Keep this failure primary while recording that caller cancellation closed
+   * the session before it settled, so projections do not promise reuse.
+   */
   withConcurrentCancellation(cancellation: {
     readonly reason: unknown;
   }): GhidraSessionError {
@@ -160,12 +169,16 @@ export class GhidraSessionError extends Error {
         ? {}
         : { concurrentCancellation }),
     });
+    // A diagnostic refresh is not a new failure. Secondary facts recorded
+    // on this error, such as a manifest read that failed without owning
+    // cleanup, stay with the copy.
     for (const secondary of this.secondaryFailures)
       copied.retainSecondaryFailure(secondary);
     return copied;
   }
 }
 
+/** Build a session failure while preserving bounded remote failure metadata. */
 const createGhidraSessionError = (failure: {
   readonly kind: GhidraSessionFailureKind;
   readonly message: string;

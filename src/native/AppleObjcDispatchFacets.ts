@@ -73,6 +73,7 @@ const resolveSuperclass = (
   }
 };
 
+/** Decode Objective-C protocol lists, classlists, methods, and ivars into `result`. */
 export const decodeObjcDispatchFacets = (input: {
   sections: readonly Section[];
   segments: readonly Segment[];
@@ -279,6 +280,8 @@ export const decodeObjcDispatchFacets = (input: {
   const visited = new Set<bigint>();
   const readClass = (address: bigint, meta = false) => {
     if (address === 0n || visited.has(address) || !budget.admit()) return;
+    // Coverage counts admitted class objects, including recursively visited
+    // metaclasses, in the same units as the decoded objc_classes rows.
     classObjectsExamined++;
     visited.add(address);
     const { ro, name } = readLocalClass(read, address);
@@ -441,6 +444,11 @@ export const decodeObjcDispatchFacets = (input: {
         readClass(pointer.value);
       } catch (cause) {
         if (expectedAppleMetadataReadFailure(cause) === null) throw cause;
+        // The slot was already admitted inside readClass before anything
+        // could throw (its admit runs before the first pointer read), so
+        // admitting again here would count one class twice: at the budget
+        // boundary it would break before appending the failure reason, and
+        // with larger limits malformed classes would starve valid ones.
         failures.push(`${hex(field)}: ${errorMessage(cause)}`);
       }
     }

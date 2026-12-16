@@ -233,6 +233,9 @@ const projectPrimarySessionError = (
   const { cause: physicalCause, origin } = artifactFilePrimaryFacts(
     failure.cause,
   );
+  // A client-side ceiling refusal travels as the cause; re-attribute it to this
+  // operation so callers see a typed resource constraint rather than a generic
+  // session failure, matching how Hopper and Cutter report the same ceiling.
   if (physicalCause instanceof AnalysisResourceConstraintError)
     return reattributedResourceConstraint(operation, physicalCause, context);
   if (
@@ -281,6 +284,8 @@ const projectPrimarySessionError = (
         "Inspect the retained Ghidra diagnostics and target identity before retrying the import.",
     });
   }
+  // A well-formed address that lacks one exact source offset keeps the
+  // bridge's reason and the caller's exact spelling, not schema advice.
   const fileOffset =
     failure.kind === "remote"
       ? ghidraFileOffsetOutcome(failure.remoteCode)
@@ -563,6 +568,8 @@ const projectPrimarySessionError = (
       ...(field !== undefined ? { path: [field] } : {}),
     });
   }
+  // The bridge reports not_found only for a `document` that is not the
+  // open program; the caller selects the current one.
   if (failure.kind === "remote" && failure.remoteCode === "not_found")
     return new AnalysisInputError(
       operation,
@@ -592,6 +599,9 @@ const projectPrimarySessionError = (
         },
       ],
     );
+  // A lookup the bridge could not resolve is a valid request about the
+  // current inventory; only a request the bridge rejected as malformed is
+  // left to the input schema.
   if (failure.kind === "remote" && failure.remoteCode === "ambiguous")
     return new AnalysisInputError(
       operation,
