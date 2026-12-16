@@ -599,6 +599,8 @@
 
 - Limit setup’s optional analysis-tool suggestions to compatible hosts and offer Hopper only where setup can install it.
 
+- Explain why setup skips automatic Hopper installation when an unsupported Linux host still needs a provider. [#9326](https://github.com/morluto/rea/pull/9326). Thanks @chessing234.
+
 - Diagnose missing or unreadable Hopper Python settings and framework candidates on macOS when the REA bridge cannot start. [#13167](https://github.com/morluto/rea/pull/13167). Thanks @Diego-9612.
 
 - Settle cancelled Hopper requests even when another listener stops abort propagation, while preserving the bridge request order. [#19468](https://github.com/morluto/rea/pull/19468). Thanks @ShuaixinHuang01.
