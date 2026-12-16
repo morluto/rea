@@ -322,6 +322,7 @@ it("keeps packaged schema validation for inputs beyond fast PR test files", asyn
   });
 
   for (const input of [
+    "src/domain/elfFormat.spec.ts",
     "src/contracts/toolContracts.ts",
     "scripts/verify-advertised-schemas.mjs",
     "scripts/verify/advertised-schemas/requirements.txt",
