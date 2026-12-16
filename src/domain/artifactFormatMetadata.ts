@@ -308,11 +308,6 @@ const declarationsByKind: {
   tar: "Its fields come from the archive's own bytes, which content comparison covers.",
   "tar-entry": declaredFields("typeflag", "mode", "link_name"),
   cpio: "Its fields come from the archive's own bytes, which content comparison covers.",
-  /**
-   * What a header declares about a member beyond its bytes: its file type and
-   * permission bits. Offsets, inode numbers and link counts are layout;
-   * owners and times vary between otherwise equal builds.
-   */
   "cpio-entry": declaredFields("file_type", "mode"),
   pyinstaller:
     "Its fields come from the archive's own bytes, which content comparison covers.",

@@ -54,7 +54,6 @@ it("accepts lower-case digits and names the first field that is not hexadecimal"
   );
   expect(readCpioNewcHeader(lower).ok).toBe(true);
   const broken = Buffer.from(record.subarray(0, CPIO_NEWC_HEADER_BYTES));
-  // The fifth field after the magic is nlink.
   broken.write("0000000G", 6 + 4 * 8, "latin1");
   expect(readCpioNewcHeader(broken)).toEqual({ ok: false, error: "nlink" });
   expect(readCpioNewcHeader(broken.subarray(0, 100))).toEqual({
@@ -84,7 +83,6 @@ it("refuses a newc magic followed by bytes that are not header digits", () => {
 
 it("pads names and data to four-byte boundaries", () => {
   expect([0, 1, 2, 3, 4, 5].map(cpioAligned)).toEqual([0, 4, 4, 4, 4, 8]);
-  // 110 header bytes + "ab\0" end at 113; data starts at 116.
   const record = cpioRecord({ name: "ab", mode: CPIO_MODES.file, data: "x" });
   expect(record.length).toBe(120);
   expect(record.subarray(116, 117).toString()).toBe("x");

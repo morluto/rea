@@ -719,7 +719,6 @@ it("recognizes newc and crc cpio archives but not other cpio dialects", () => {
         ]),
       ),
     ).toMatchObject(recognizedFormat("cpio"));
-  // Portable ASCII (odc) is only read inside macOS packages.
   expect(
     recognize(Buffer.from("070707000000000000", "latin1"))?.format,
   ).not.toBe("cpio");

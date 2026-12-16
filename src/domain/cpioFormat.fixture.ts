@@ -12,7 +12,6 @@ export type CpioRecordSpec = {
   readonly rdevMajor?: number;
   readonly rdevMinor?: number;
   readonly check?: number;
-  /** Store the name bytes exactly, without the terminating NUL added. */
   readonly rawName?: Uint8Array;
   readonly magic?: "070701" | "070702";
 };
@@ -29,7 +28,6 @@ export const CPIO_MODES = {
 const hex = (value: number): string =>
   value.toString(16).toUpperCase().padStart(8, "0");
 
-/** One newc record: header, NUL-terminated name and data, each padded to 4 bytes. */
 export const cpioRecord = (spec: CpioRecordSpec): Buffer => {
   const data =
     typeof spec.data === "string"
@@ -70,11 +68,9 @@ export const cpioRecord = (spec: CpioRecordSpec): Buffer => {
   ]);
 };
 
-/** The `TRAILER!!!` record that ends an archive. */
 export const cpioTrailer = (): Buffer =>
   cpioRecord({ name: CPIO_TRAILER_NAME, mode: 0 });
 
-/** A newc archive of the given records, ended by a trailer and padded to `blockBytes`. */
 export const cpioArchive = (
   records: readonly CpioRecordSpec[],
   blockBytes = 512,

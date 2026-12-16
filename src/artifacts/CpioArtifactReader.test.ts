@@ -169,7 +169,6 @@ it("reports device nodes and FIFOs as omissions", async () => {
 });
 
 it("shares the one stored range among the names of a hard-link group", async () => {
-  // GNU cpio and gen_init_cpio store a hard link's bytes on its last name.
   const result = await inspect(
     cpioArchive([
       { name: "bin/true", mode: CPIO_MODES.executable, ino: 9, nlink: 3 },
@@ -189,7 +188,6 @@ it("shares the one stored range among the names of a hard-link group", async () 
     "bin/true": "shared",
     "bin/false": "shared",
     "bin/busybox": "shared",
-    // Its other name is not in the archive, so it stays empty.
     "bin/other": "",
   });
   const stored = result.entries[2]!.byteOffset;
@@ -224,6 +222,27 @@ it("lists names without contents when a hard-link group stores bytes twice", asy
       ],
     },
   ]);
+});
+
+it("reports conflicting stored hard-link bodies even without empty aliases", async () => {
+  const result = await inspect(
+    cpioArchive([
+      { name: "first", mode: CPIO_MODES.file, ino: 7, nlink: 2, data: "one" },
+      { name: "second", mode: CPIO_MODES.file, ino: 7, nlink: 2, data: "two" },
+    ]),
+  );
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        expect.stringContaining("1 cpio hard-link group(s) store bytes"),
+      ],
+    },
+  ]);
+  expect(Object.fromEntries(result.contents)).toEqual({
+    first: "one",
+    second: "two",
+  });
 });
 
 it("keeps hard-link groups apart in concatenated archives", async () => {
@@ -507,8 +526,6 @@ it("charges every name of a hard link against the expansion allowance", async ()
       required_value: 500,
     },
   });
-  // The stored body and the names admitted before the limit keep their
-  // contents; the name that did not fit is listed without them.
   expect(refused.entries.map(({ path, kind }) => `${path}:${kind}`)).toEqual([
     "alias-0:file",
     "alias-1:file",
@@ -585,9 +602,57 @@ it("serves a hard link's bytes stored under a name that is left out", async () =
   ]);
 });
 
+it("reports a NUL-only member name and keeps adjacent files", async () => {
+  const result = await inspect(
+    cpioArchive([
+      { name: "/", mode: CPIO_MODES.directory },
+      { name: "", mode: CPIO_MODES.file, rawName: Buffer.alloc(1), data: "x" },
+      { name: "next", mode: CPIO_MODES.file, data: "y" },
+    ]),
+  );
+  expect(result.failure).toBeUndefined();
+  expect(Object.fromEntries(result.contents)).toEqual({ next: "y" });
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "1 cpio member name(s) could not be decoded or represented as safe paths.",
+      ],
+    },
+  ]);
+});
+
+it("leaves the required name length unknown when the prefix contains no NUL", async () => {
+  const name = "longer-entry";
+  const bytes = cpioArchive([
+    {
+      name,
+      rawName: Buffer.concat([Buffer.from(name), Buffer.alloc(4096)]),
+      mode: CPIO_MODES.file,
+      data: "x",
+    },
+  ]);
+  const refused = await inspect(bytes, {
+    ...DEFAULT_CPIO_READER_LIMITS,
+    path_bytes: 4,
+  });
+  expect(refused.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.cpio.path_bytes",
+      effective_value: 4,
+    },
+  });
+  expect(refused.failure).not.toHaveProperty("readerLimit.required_value");
+  const admitted = await inspect(bytes, {
+    ...DEFAULT_CPIO_READER_LIMITS,
+    path_bytes: name.length,
+  });
+  expect(admitted.coverage[0]?.status).toBe("complete");
+  expect(Object.fromEntries(admitted.contents)).toEqual({ [name]: "x" });
+});
+
 it("reads names whose fields are padded with extra NUL bytes", async () => {
-  // gen_init_cpio can pad a name field with NULs so file data is aligned;
-  // the kernel reads each name up to its first NUL.
   const padded = (name: string, padding: number) =>
     Buffer.concat([Buffer.from(name), Buffer.alloc(padding + 1)]);
   const result = await inspect(
@@ -615,7 +680,6 @@ it("reads names whose fields are padded with extra NUL bytes", async () => {
   expect(result.failure).toBeUndefined();
   expect(Object.fromEntries(result.contents)).toEqual({ init: "#!/bin/sh\n" });
   expect(result.metadata).toMatchObject({ end_state: "trailer" });
-  // A name with other bytes after its first NUL is not one path.
   expect(result.coverage).toEqual([
     {
       status: "unknown",
@@ -658,7 +722,6 @@ it("extracts regular files and hard-link names byte for byte, leaving out other 
   );
 
   const inventory = await scanCanonicalArtifactInventory(path);
-  // "." is the archive itself.
   expect(
     inventory.occurrences
       .filter((row) => row.entry_kind === "file")
@@ -694,7 +757,6 @@ it("extracts regular files and hard-link names byte for byte, leaving out other 
 });
 
 it("charges hard-link bodies stored under rejected names against the metadata allowance", async () => {
-  // Each body is kept for its link group even though its name is left out.
   const records = Array.from({ length: 8 }, (_, index) => ({
     name: `../escape-${String(index)}`,
     mode: CPIO_MODES.file,

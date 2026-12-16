@@ -42,15 +42,8 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
-/** Retained bytes charged for each record beyond its name and link target. */
 const RECORD_OVERHEAD_BYTES = 512;
-/**
- * Retained bytes charged for each stored hard-link body: its group key, map
- * slot and range. Charged for every such record, including one whose name is
- * left out, because the group keeps the body either way.
- */
 const LINK_BODY_OVERHEAD_BYTES = 256;
-/** Bytes read at a time while skipping the zero padding after a trailer. */
 const PADDING_SCAN_BYTES = 64 * 1024;
 
 const OMITTED_FILE_TYPES: ReadonlyMap<
@@ -64,13 +57,8 @@ const OMITTED_FILE_TYPES: ReadonlyMap<
   ["unknown", "unsupported"],
 ]);
 
-/**
- * Logical path for a stored name. The kernel's initramfs unpacker and
- * `cpio -i` without `--absolute-filenames` place `/bin/sh` and `bin/sh` at the
- * same location, so leading slashes and `./` are dropped. Undefined marks the
- * archive root (`.`, `./`, `/`); null marks a name that is not a safe path.
- */
 const logicalMemberPath = (name: string): string | null | undefined => {
+  if (name.length === 0) return null;
   const relative = withoutCurrentDirectoryPrefix(name.replace(/^\/+/u, ""));
   if (/^(?:\.\/?|\/*)$/u.test(relative)) return undefined;
   try {
@@ -112,17 +100,11 @@ const entryMetadata = (
   check: header.check,
 });
 
-/**
- * One inode's names within an archive. `bodies` counts every record that
- * stores bytes, including one whose name is left out, so a name that stores
- * none is never mistaken for an empty file when its bytes are elsewhere.
- */
 interface HardLinkGroup {
   readonly aliases: number[];
   readonly bodies: { readonly offset: number; readonly size: number }[];
 }
 
-/** A member name as the kernel reads it: the bytes before the first NUL. */
 type CpioName =
   | { readonly kind: "name"; readonly bytes: Buffer }
   | { readonly kind: "padding" | "unterminated" | "long" };
@@ -135,12 +117,6 @@ const withoutContents = (entry: ArtifactEntry): ArtifactEntry => ({
   executable: null,
 });
 
-/**
- * Read standalone SVR4 `newc` and `crc` cpio archives, the format of Linux
- * initramfs images. Regular files are served from their stored byte ranges.
- * Hard links whose bytes the writer stored once, on one name, share that
- * range. Device nodes, FIFOs and sockets are reported as omissions.
- */
 export class CpioArtifactReader extends PositionalArtifactReader<
   CpioMetadata,
   ArtifactEntry
@@ -176,13 +152,10 @@ export class CpioArtifactReader extends PositionalArtifactReader<
     const limitations: string[] = [];
     const variants = new Set<CpioVariant>();
     const retained = new Budget(this.limits.metadata_bytes);
-    // Every file occurrence is hashed and can be extracted, including names
-    // that repeat one hard link's stored range, so each one is charged.
     const expanded = new Budget(
       this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
     );
     let terminalFailure: ArtifactReaderFailure | undefined;
-    // Closures below update the state, so keep its declared type unnarrowed.
     let endState = "eof" as CpioMetadata["end_state"];
     let offset = 0;
     let endOffset = 0;
@@ -233,7 +206,6 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       limitations.push(terminalFailure.message);
     };
 
-    /** True when the bytes in [from, to) are all zero. */
     const zeroFilled = async (from: number, to: number): Promise<boolean> => {
       for (let position = from; position < to;) {
         this.assertOpen(signal);
@@ -247,13 +219,6 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       return true;
     };
 
-    /**
-     * Read a name field. The kernel compares names up to their first NUL and
-     * requires only the field's last byte to be NUL, so writers can pad the
-     * field with extra NULs to align file data. Bytes after the first NUL
-     * must all be NUL. Only enough of the field to find a name within the
-     * allowance is read before the rest is checked in bounded chunks.
-     */
     const readName = async (
       nameOffset: number,
       namesize: number,
@@ -278,24 +243,14 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         : { kind: "padding" };
     };
 
-    /**
-     * Give the zero-byte names of each hard-link group the one stored range
-     * of their group, as the kernel and `cpio -i` do when the writer stored
-     * the bytes once (GNU cpio and gen_init_cpio store them on the last
-     * name). After a trailer, a group with no stored bytes is an empty file.
-     * A group that stores bytes on several names has no single answer, and a
-     * group whose bytes were not reached before the walk stopped is unknown;
-     * their zero-byte names are listed without contents. Returns false when
-     * a name could not be admitted against the expansion allowance.
-     */
     const resolveHardLinks = (complete: boolean, at: number): boolean => {
       let admitted = true;
       for (const { aliases, bodies } of hardLinks.values()) {
+        if (bodies.length > 1) ambiguousLinkGroups += 1;
         if (aliases.length === 0) continue;
         if (bodies.length === 0 && complete) continue;
         const body = bodies.length === 1 ? bodies[0] : undefined;
-        if (bodies.length > 1) ambiguousLinkGroups += 1;
-        else if (body === undefined) unresolvedLinkGroups += 1;
+        if (bodies.length === 0) unresolvedLinkGroups += 1;
         for (const index of aliases) {
           const entry = entries[index]!;
           if (body !== undefined && admitted) {
@@ -320,11 +275,6 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       return admitted;
     };
 
-    /**
-     * After a trailer, the kernel skips zero padding and reads another
-     * archive if one follows. Returns the next archive's offset, or
-     * undefined once the walk is over.
-     */
     const afterTrailer = async (from: number): Promise<number | undefined> => {
       let position = from;
       while (position < fileSize) {
@@ -394,7 +344,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         break;
       }
       if (name.kind === "long") {
-        limit("path_bytes", header.namesize - 1, headerOffset);
+        limit("path_bytes", undefined, headerOffset);
         break;
       }
       const next = Math.min(cpioAligned(dataEnd), fileSize);
@@ -420,7 +370,6 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         break;
       }
       const fileType = cpioFileType(header.mode);
-      // Link groups learn where their bytes are before any name is left out.
       const linkKey =
         fileType === "file" && header.nlink > 1
           ? `${String(header.devmajor)}:${String(header.devminor)}:${String(header.ino)}`
@@ -438,8 +387,6 @@ export class CpioArtifactReader extends PositionalArtifactReader<
         group.bodies.push({ offset: dataOffset, size: header.filesize });
         hardLinks.set(linkKey, group);
       }
-      // A name with bytes other than NUL after its first NUL is not one
-      // path, so it is counted with the names that are not safe paths.
       const sourcePath =
         name.kind === "name" ? decodeUtf8PreservingBomOrNull(name.bytes) : null;
       const path = sourcePath === null ? null : logicalMemberPath(sourcePath);
@@ -465,7 +412,6 @@ export class CpioArtifactReader extends PositionalArtifactReader<
       const retainedBytes =
         RECORD_OVERHEAD_BYTES +
         2 * (Buffer.byteLength(sourcePath) + Buffer.byteLength(path)) +
-        // Each target byte is kept as text and as two UTF-16 hex digits.
         (symlink ? 6 * header.filesize : 0);
       if (!retained.tryCharge(retainedBytes)) {
         limit("metadata_bytes", retained.used + retainedBytes, headerOffset);
@@ -539,7 +485,7 @@ export class CpioArtifactReader extends PositionalArtifactReader<
 
     if (ambiguousLinkGroups > 0)
       limitations.push(
-        `${String(ambiguousLinkGroups)} cpio hard-link group(s) store bytes on more than one name; their names that store no bytes are listed without contents.`,
+        `${String(ambiguousLinkGroups)} cpio hard-link group(s) store bytes on more than one name; any names that store no bytes are listed without contents.`,
       );
     if (unresolvedLinkGroups > 0)
       limitations.push(
