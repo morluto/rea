@@ -546,8 +546,6 @@ export const parseNugetNupkg = async (
       contents,
       nuspec,
       coverage: {
-        // Without decoded nuspec metadata, the package identity, license,
-        // repository and dependencies went unread: a known gap.
         status:
           metadata.identity === null
             ? joinCoverageStatus([listing.status, "partial"])

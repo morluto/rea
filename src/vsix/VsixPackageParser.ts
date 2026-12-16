@@ -1255,8 +1255,6 @@ export const parseVsixPackage = async (
       vsixmanifest: vsix?.manifest ?? null,
       package_json: packageManifest?.manifest ?? null,
       coverage: {
-        // A manifest that was not selected or decoded leaves the identity and
-        // declarations it holds unread: a known gap.
         status:
           vsixParsed === undefined || packageParsed === undefined
             ? joinCoverageStatus([listing.status, "partial"])
