@@ -133,7 +133,6 @@ describe("safe artifact output nested directory reuse", () => {
     await writeText(tree, "nested/first.txt", "first");
     await rm(join(output, "nested"), { recursive: true });
     vi.mocked(mkdir).mockClear();
-    // The identity check on the recorded directory refuses the write.
     await expect(
       writeText(tree, "nested/second.txt", "second"),
     ).rejects.toMatchObject({ code: "ENOENT", syscall: "lstat" });

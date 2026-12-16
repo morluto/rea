@@ -82,12 +82,10 @@ interface FakeAgentEnvSolves {
   notes(name: string): Promise<unknown[]>;
 }
 
-/** A runner whose agentenv answers solves from `solves`, in order. */
 export const fakeAgentEnvSolves = async (
   solves: readonly {
     readonly outcome: "passed" | "scored below 1" | "failed";
     readonly checks: Readonly<Record<string, boolean>>;
-    /** Written to the trajectory as given, so a malformed total can be planned. */
     readonly turns: number | boolean;
     readonly usd: number;
   }[],

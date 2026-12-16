@@ -160,8 +160,6 @@ for (const tableAvailable of [true, false]) {
         wideNameOffset: badOffset,
         needed: ["outside", "", "libc.so.6"],
       });
-      // This fixture writes PT_DYNAMIC as the last header and the needed
-      // records first. Read their file positions independently of the report.
       const lastHeader =
         Number(image.readBigUInt64LE(32)) +
         (image.readUInt16LE(56) - 1) * image.readUInt16LE(54);

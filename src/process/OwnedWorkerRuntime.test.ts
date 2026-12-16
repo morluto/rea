@@ -297,7 +297,6 @@ it("routes shared cleanup retry through the registered higher-level owner", asyn
       "higher-level owner still retains a descriptor",
     );
     expect(delegateCalls).toBe(1);
-    // A retained supervisor is not permission to bypass its dependent owner.
     await expect(runtime.start(startOptions())).rejects.toThrow(
       "higher-level owner still retains a descriptor",
     );

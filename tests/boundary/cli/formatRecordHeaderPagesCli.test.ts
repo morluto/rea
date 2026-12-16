@@ -61,7 +61,6 @@ cliTest(
     expect(view.items[0]).toMatchObject({ offset: HEADER_BYTES + 32 * 32 });
     expect(view.coverage).toMatchObject({ total: 40, exhausted: true });
 
-    // A changed file refuses the page instead of returning shifted rows.
     const changed = Buffer.from(bytes);
     changed.writeUInt8(3, HEADER_BYTES + 33 * 32);
     await writeFile(journal, changed);

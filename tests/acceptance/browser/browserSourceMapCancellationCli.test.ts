@@ -9,8 +9,6 @@ import { webBundleAcquisitionPartialObservationSchema } from "../../../src/domai
 import { startSourceMapCancellationBrowser } from "../../fixtures/browserSourceMapCancellation.js";
 import { processTest } from "../../support/process/processFixture.js";
 
-// The fake CDP endpoint and HTTP responses exercise the compiled public CLI.
-// No Chromium process or real external source-map server is involved.
 processTest.skipIf(process.platform === "win32")(
   "retains a completed source map and capture exclusions when the next fetch is cancelled",
   async ({ processes }) => {

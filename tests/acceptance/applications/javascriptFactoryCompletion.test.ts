@@ -258,8 +258,6 @@ const factorySource = (scenario: (typeof scenarios)[number]) => {
 const runtimeChannels = (source: string, flag: boolean) => {
   const channels: string[] = [];
   try {
-    // Only this authored fixture executes. REA reads the same bytes as inert
-    // source; the stub does not establish real Electron runtime behavior.
     runInNewContext(
       source,
       {
@@ -276,7 +274,6 @@ const runtimeChannels = (source: string, flag: boolean) => {
       { timeout: 1_000 },
     );
   } catch (error) {
-    // A skipped export makes the caller throw before it registers a handler.
     if (
       !isNativeError(error) ||
       channels.length !== 0 ||

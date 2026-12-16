@@ -81,18 +81,15 @@ const replySchema = z.discriminatedUnion("ok", [
     }),
   ]),
 ]);
-/** Replaceable launcher retains the shared owned-process supervision boundary. */
 export type SqliteWorkerLauncher = NonNullable<
   Parameters<typeof runOwnedCommand>[2]
 >["launcher"];
 
-/** Validated worker facts and the exact reply descriptor's finalization outcome. */
 interface SqliteWorkerInspection {
   readonly inspection: z.output<typeof inspectionSchema>;
   readonly finalization: AnalysisError | undefined;
 }
 
-// Each input rejection names the caller argument that requires correction.
 const rejectedArgument = {
   unsupported: "path",
   selection: "table",
@@ -201,7 +198,6 @@ const rejectedReply = (
         ),
       },
     );
-  // Project the worker's byte classification at the original path.
   if (reply.reason === "malformed" || reply.reason === "unrecognized")
     return new AnalysisTargetFailureError(
       operation,
@@ -214,7 +210,6 @@ const rejectedReply = (
     {
       path: [argument],
       reason: "invalid_format",
-      // The worker sees only the private snapshot, so name the caller's selection here.
       message:
         argument === "path"
           ? `Selected SQLite database is invalid (${reply.message}): ${selectedPath}`
@@ -223,7 +218,6 @@ const rejectedReply = (
   ]);
 };
 
-/** Execute only the private snapshot and validate the bounded worker protocol. */
 export const executeSqliteDatabaseWorker = async (request: {
   readonly input: InspectSqliteDatabaseInput;
   readonly root: string;
@@ -316,11 +310,6 @@ export const executeSqliteDatabaseWorker = async (request: {
   return { inspection: reply.inspection, finalization };
 };
 
-/**
- * How a failed worker-reply read is reported. The shared classifier keeps a
- * typed failure, the read's cancellation and its unresolved cleanup; anything
- * else means the owned worker's reply is missing or malformed.
- */
 const sqliteReplyReadDialect = (
   capturedOutput: AnalysisCapturedOutput,
 ): ProviderFailureDialect => ({
@@ -335,7 +324,6 @@ const sqliteReplyReadDialect = (
     ),
 });
 
-/** Stable bytes remain usable when only their descriptor's final close failed. */
 const sqliteReplyCompletionFailure = (
   cause: ArtifactReaderFailure,
   capturedOutput: AnalysisCapturedOutput,
@@ -359,7 +347,6 @@ const sqliteReplyCompletionFailure = (
   return analysisErrorWithCleanupDependencies(cancellation, cleanup, operation);
 };
 
-/** A malformed reply or producer refusal stays primary over its later close. */
 export const sqliteReplyFinalizationFailure = (
   primary: AnalysisError,
   finalization: AnalysisError | undefined,

@@ -13,10 +13,6 @@ import { XcrunCommandRunner } from "../../../../src/providers/NativeCommandRunne
 import { DarwinProcessOwnershipInspectionError } from "../../../../src/process/DarwinProcessRunTokenReader.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-/**
- * Read a 32-bit FAT table directly. The host's /bin/ls changes between macOS
- * releases, so the expected slice layout comes from the file itself.
- */
 const fatSlices = async (
   path: string,
 ): Promise<readonly (readonly [number, number])[]> => {
