@@ -103,7 +103,11 @@ const legacyUdlOwner = (
 ): string | null | undefined => {
   const version =
     namespace === undefined ? undefined : contracts.get(namespace);
-  if (version == null || version >= FIRST_CRATE_SCOPED_CONTRACT_VERSION)
+  // An unreadable contract still names a namespace; keep it when no crate
+  // scaffold competes for the metadata.
+  if (version === null)
+    return crate === undefined || !contracts.has(crate) ? namespace : undefined;
+  if (version === undefined || version >= FIRST_CRATE_SCOPED_CONTRACT_VERSION)
     return undefined;
   const crateVersion = crate === undefined ? undefined : contracts.get(crate);
   if (crateVersion === null) return null;
