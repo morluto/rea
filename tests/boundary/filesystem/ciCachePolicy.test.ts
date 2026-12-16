@@ -759,9 +759,15 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(
     publishedKey(staticSteps, "static-cache").startsWith(staticPrefix),
   ).toBe(true);
-  expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(deepPrefix);
+  expect(ci.jobs?.["static-deep"]).toHaveProperty(
+    "runs-on",
+    "ubuntu-24.04-arm",
+  );
+  const onDeepRunner = (key: string) =>
+    key.replace("${{ runner.os }}-${{ runner.arch }}", "Linux-ARM64");
+  expect(retentionEnv.CACHE_DEEP_PREFIX).toBe(onDeepRunner(deepPrefix));
   expect(retentionEnv.CACHE_DEEP_KEEP_KEY).toBe(
-    targetSourceKey(deepSteps, "static-cache"),
+    onDeepRunner(targetSourceKey(deepSteps, "static-cache")),
   );
   expect(publishedKey(deepSteps, "static-cache").startsWith(deepPrefix)).toBe(
     true,
