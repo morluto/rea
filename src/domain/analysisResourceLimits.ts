@@ -86,6 +86,13 @@ export const MAXIMUM_GHIDRA_TYPE_DECLARATIONS_MAX_UTF16 = 8192;
  */
 export const DEFAULT_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS = 64;
 export const MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS = 1024;
+/**
+ * Distinct find_native_type_references rows the bridge retains before paging.
+ * Later rows are not retained and coverage is reported partial; it never
+ * refuses. The Java bridge enforces the same range.
+ */
+export const DEFAULT_NATIVE_TYPE_REFERENCE_MAX_REFERENCES = 10_000;
+export const MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_REFERENCES = 100_000;
 /** Rows per find_native_type_references page; the bridge enforces the same range. */
 export const DEFAULT_NATIVE_TYPE_REFERENCE_PAGE = 100;
 export const MAXIMUM_NATIVE_TYPE_REFERENCE_PAGE = 1000;

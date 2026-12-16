@@ -467,6 +467,19 @@ int main(void) { write_low(&bits, 4); bits=write_local(bits, 2); return read_low
     });
     assert.equal(bounded.coverage.complete, false);
     assert.ok(bounded.coverage.functions_skipped_budget > 0);
+    // The retained-row budget bounds bridge memory and reports partial coverage.
+    const retained = await call("find_native_type_references", {
+      type: bitType.id,
+      field: "low",
+      max_references: 1,
+    });
+    assert.equal(retained.total_references, 1);
+    assert.equal(retained.coverage.max_references, 1);
+    assert.equal(retained.coverage.references_budget_reached, true);
+    assert.equal(retained.coverage.complete, false);
+    assert.ok(
+      retained.limitations.some((text) => text.includes("max_references")),
+    );
     const page = await call("find_native_type_references", {
       type: bitType.id,
       field: "low",

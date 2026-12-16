@@ -719,6 +719,8 @@ function cancelledTypeReferences(token) {
         },
       ],
       max_functions: 64,
+      max_references: 10000,
+      references_budget_reached: false,
       complete: false,
     },
     limitations: [`cancelled ${token}; /tmp/public-fixture`],

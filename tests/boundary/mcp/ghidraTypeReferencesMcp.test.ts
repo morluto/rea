@@ -54,6 +54,7 @@ it("returns field uses in both annotated functions with their access kinds", asy
         procedure: null,
         discover_types: false,
         max_functions: 64,
+        max_references: 10000,
         limit: 100,
         cursor: null,
       },
@@ -116,6 +117,69 @@ it("returns budget-truncated rows with partial coverage and refuses coverage tha
     const contradictory = await harness.mcp.callTool({
       name: "find_native_type_references",
       arguments: { type: TYPE },
+    });
+    expect(parseMcpToolError(contradictory)).toMatchObject({
+      error: { code: "unreadable_output" },
+    });
+  } finally {
+    await harness.close();
+  }
+});
+
+it("forwards max_references and reports a reached row budget as partial coverage", async () => {
+  const base = sessionMaskReferences();
+  const requests: Readonly<Record<string, JsonValue>>[] = [];
+  let output: JsonValue = jsonValueSchema.parse({
+    ...base,
+    references: base.references.slice(0, 1),
+    total_references: 1,
+    coverage: {
+      ...base.coverage,
+      max_references: 1,
+      references_budget_reached: true,
+      complete: false,
+    },
+  });
+  const harness = await connectGhidraMcp(
+    "ghidra-type-references-row-budget",
+    (requested, input) => {
+      if (requested !== "find_native_type_references")
+        return Promise.resolve(ok(ghidraFixtureResult(requested, input)));
+      requests.push(input);
+      return Promise.resolve(ok(output));
+    },
+  );
+  try {
+    const bounded = await harness.mcp.callTool({
+      name: "find_native_type_references",
+      arguments: { type: TYPE, field: "mask", max_references: 1 },
+    });
+    expect(bounded.isError).not.toBe(true);
+    expect(requests[0]).toMatchObject({ max_references: 1 });
+    expect(bounded.structuredContent).toMatchObject({
+      normalized_result: {
+        total_references: 1,
+        coverage: {
+          max_references: 1,
+          references_budget_reached: true,
+          complete: false,
+        },
+      },
+    });
+    // A reached budget cannot be reported as complete coverage.
+    output = jsonValueSchema.parse({
+      ...base,
+      references: base.references.slice(0, 1),
+      total_references: 1,
+      coverage: {
+        ...base.coverage,
+        max_references: 1,
+        references_budget_reached: true,
+      },
+    });
+    const contradictory = await harness.mcp.callTool({
+      name: "find_native_type_references",
+      arguments: { type: TYPE, max_references: 1 },
     });
     expect(parseMcpToolError(contradictory)).toMatchObject({
       error: { code: "unreadable_output" },
@@ -243,6 +307,8 @@ it("refuses out-of-range budgets and malformed cursors before the bridge", async
     for (const arguments_ of [
       { type: TYPE, max_functions: 0 },
       { type: TYPE, max_functions: 1025 },
+      { type: TYPE, max_references: 0 },
+      { type: TYPE, max_references: 100001 },
       { type: TYPE, limit: 1001 },
       { type: TYPE, cursor: "page-2" },
       { field: "mask" },

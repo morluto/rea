@@ -87,7 +87,7 @@ import ghidra.app.decompiler.ClangVariableToken;
 import ghidra.app.plugin.core.navigation.locationreferences.LocationReference;
 import ghidra.app.plugin.core.navigation.locationreferences.ReferenceUtils;
 import ghidra.app.services.FieldMatcher;
-import ghidra.util.datastruct.ListAccumulator;
+import ghidra.util.datastruct.Accumulator;
 import ghidra.framework.Application;
 import ghidra.app.util.bin.format.pdb.PdbParserConstants;
 import ghidra.app.util.opinion.ElfLoader;
@@ -2291,8 +2291,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
     /** Largest find_native_type_references page and decompilation budget; the TypeScript schema owns the same bounds. */
     private static final int MAX_TYPE_REFERENCE_PAGE = 1_000;
     private static final int MAX_TYPE_REFERENCE_FUNCTIONS = 1_024;
-    /** PTRSUB/PTRADD/CAST/COPY chains followed to the LOAD or STORE that uses a field address. */
-    private static final int MAX_FIELD_ACCESS_DEPTH = 8;
+    /** Largest find_native_type_references retained-row budget; the TypeScript schema owns the same bound. */
+    private static final int MAX_TYPE_REFERENCE_ROWS = 100_000;
     /** Failed candidate functions named in coverage; the TypeScript schema owns the same bound. */
     private static final int MAX_TYPE_REFERENCE_FAILURES = 16;
     /** Longest failure reason kept per failed function, in UTF-16 code units. */
@@ -2312,13 +2312,14 @@ public final class ReaGhidraBridge extends HeadlessScript {
      * decompilation budget is shared and coverage reports what it skipped.
      */
     private JsonObject findNativeTypeReferences(JsonObject params, SessionDescriptor descriptor) throws Exception {
-        requireKeys(params, Set.of("document", "type", "field", "procedure", "discover_types", "max_functions", "limit", "cursor"));
+        requireKeys(params, Set.of("document", "type", "field", "procedure", "discover_types", "max_functions", "max_references", "limit", "cursor"));
         requireDocument(params);
         String typePath = requireString(params, "type");
         String fieldName = optionalString(params, "field");
         String procedureSelector = optionalString(params, "procedure");
         boolean discover = requireBoolean(params, "discover_types");
         int maxFunctions = requireBoundedInteger(params, "max_functions", 1, MAX_TYPE_REFERENCE_FUNCTIONS);
+        int maxReferences = requireBoundedInteger(params, "max_references", 1, MAX_TYPE_REFERENCE_ROWS);
         int limit = requireBoundedInteger(params, "limit", 1, MAX_TYPE_REFERENCE_PAGE);
         TypeReferenceCursor cursor = parseTypeReferenceCursor(optionalString(params, "cursor"));
         int offset = cursor == null ? 0 : cursor.offset();
@@ -2343,16 +2344,23 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String queryBinding = typeReferenceQueryBinding(params, descriptor, selected, scope);
         if (cursor != null && !cursor.query().equals(queryBinding))
             throw new RequestFailure("type_reference_cursor_mismatch", "Type-reference cursor belongs to another target, analysis profile, query or decompilation control");
-        TypeReferenceProgress progress = new TypeReferenceProgress();
+        TypeReferenceProgress progress = new TypeReferenceProgress(maxReferences);
         try {
 
             // Defined data whose type, or a component of it, is the selected type.
             if (fieldName == null) {
-                ListAccumulator<LocationReference> listing = new ListAccumulator<>() {
+                // Record each match as it is found instead of retaining Ghidra's
+                // LocationReference list, so the row budget bounds listing memory.
+                Accumulator<LocationReference> listing = new Accumulator<>() {
+                    private int added;
                     @Override public void add(LocationReference reference) {
-                        super.add(reference);
+                        added++;
                         recordListingTypeReference(progress.rows, reference, scope, null, selected);
                     }
+                    @Override public void addAll(java.util.Collection<LocationReference> references) {
+                        for (LocationReference reference : references) add(reference);
+                    }
+                    @Override public int getProgress() { return added; }
                 };
                 ReferenceUtils.findDataTypeMatchesInDefinedData(
                     listing, currentProgram, data -> usesType(data.getDataType(), declared),
@@ -2375,10 +2383,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     if (!usesType(variable.getDataType(), declared)) continue;
                     uses = true;
                     if (fieldName == null)
-                        addTypeReference(progress.rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
+                        progress.rows.add(new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
                 }
                 if (fieldName == null && returns)
-                    addTypeReference(progress.rows, new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
+                    progress.rows.add(new TypeReferenceRow(function.getEntryPoint(), function, "declaration", selected.getName(), "function-signature"));
                 if (uses) {
                     progress.signatureFunctions.add(function);
                     progress.signatureSet.add(function);
@@ -2465,7 +2473,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         JsonArray failedFunctions = typeReferenceFailures(progress.failures);
         coverage.add("failed_functions", failedFunctions);
         coverage.addProperty("max_functions", maxFunctions);
-        coverage.addProperty("complete", progress.skipped == 0 && progress.failed == 0);
+        coverage.addProperty("max_references", maxReferences);
+        coverage.addProperty("references_budget_reached", progress.rows.budgetReached);
+        coverage.addProperty("complete", progress.skipped == 0 && progress.failed == 0 && !progress.rows.budgetReached);
         if (currentProgram.getModificationNumber() != revision)
             throw new RequestFailure("type_reference_analysis_changed", "Ghidra analysis changed during the type-reference query");
         String resultBinding = typeReferenceResultBinding(ordered, coverage);
@@ -2489,6 +2499,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         ));
         if (!discover)
             limitations.add("Type discovery did not run: only functions whose applied signature or variables use the type were decompiled. Pass discover_types true to also examine their callers and functions holding typed data of the type.");
+        if (progress.rows.budgetReached)
+            limitations.add("Distinct references reached max_references (" + maxReferences + "); later observations were not retained, so total_references counts only the retained rows. Raise max_references, select one function with procedure or query one field to see the rest.");
         if (progress.skipped > 0)
             limitations.add(progress.skipped + " candidate functions were not decompiled because max_functions (" + maxFunctions + ") was reached; raise max_functions or narrow with procedure.");
         if (progress.failed > 0)
@@ -2528,6 +2540,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         identity.add(optionalString(params, "document"));
         identity.add(requireBoolean(params, "discover_types"));
         identity.add(requireInteger(params, "max_functions"));
+        identity.add(requireInteger(params, "max_references"));
         identity.add(decompileTimeoutSeconds);
         identity.add(decompileMaxPayloadMiB);
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -2556,8 +2569,36 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return bytesHex(digest.digest());
     }
 
+    /**
+     * Distinct observed rows, retained up to the caller's max_references.
+     * A new row past the budget is not stored and marks the result partial,
+     * so a common type in a large program cannot grow the bridge heap without
+     * bound before paging.
+     */
+    private static final class TypeReferenceRows {
+        private final Map<String, TypeReferenceRow> rows = new LinkedHashMap<>();
+        private final int capacity;
+        boolean budgetReached;
+
+        TypeReferenceRows(int capacity) { this.capacity = capacity; }
+
+        void add(TypeReferenceRow row) {
+            String key = canonicalAddress(row.address()) + "\u0000" + row.matched() + "\u0000" + row.access() + "\u0000" + row.source();
+            if (rows.containsKey(key)) return;
+            if (rows.size() >= capacity) {
+                budgetReached = true;
+                return;
+            }
+            rows.put(key, row);
+        }
+
+        java.util.Collection<TypeReferenceRow> values() { return rows.values(); }
+        int capacity() { return capacity; }
+    }
+
     private static final class TypeReferenceProgress {
-        final Map<String, TypeReferenceRow> rows = new LinkedHashMap<>();
+        final TypeReferenceRows rows;
+        TypeReferenceProgress(int maxReferences) { rows = new TypeReferenceRows(maxReferences); }
         final List<Function> signatureFunctions = new ArrayList<>();
         final Set<Function> signatureSet = new HashSet<>();
         final Set<Function> candidates = new LinkedHashSet<>();
@@ -2569,7 +2610,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
 
     /** Resolve stored fields after removing typedef wrappers, without changing whole-type identity. */
     private void findListingFieldReferences(
-            Map<String, TypeReferenceRow> rows, DataType declared, String fieldName, Function scope)
+            TypeReferenceRows rows, DataType declared, String fieldName, Function scope)
             throws CancelledException {
         DataIterator data = currentProgram.getListing().getDefinedData(true);
         while (data.hasNext()) {
@@ -2580,7 +2621,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private void collectListingFieldReferences(
-            Map<String, TypeReferenceRow> rows, Data data, DataType declared, String fieldName, Function scope)
+            TypeReferenceRows rows, Data data, DataType declared, String fieldName, Function scope)
             throws CancelledException {
         monitor.checkCancelled();
         Data representative = data;
@@ -2633,23 +2674,23 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
     }
 
-    private void recordListingTypeReference(Map<String, TypeReferenceRow> rows,
+    private void recordListingTypeReference(TypeReferenceRows rows,
             LocationReference reference, Function scope, String fieldName, DataType selected) {
         String matched = reference.getFieldName() != null && !reference.getFieldName().isEmpty()
             ? reference.getFieldName() : fieldName != null ? fieldName : selected.getName();
         recordListingTypeReference(rows, reference.getLocationOfUse(), reference.getReference(), scope, matched);
     }
 
-    private void recordListingTypeReference(Map<String, TypeReferenceRow> rows,
+    private void recordListingTypeReference(TypeReferenceRows rows,
             Address address, Reference reference, Function scope, String matched) {
         if (Address.NO_ADDRESS.equals(address) || Address.EXT_FROM_ADDRESS.equals(address)) return;
         Function containing = currentProgram.getFunctionManager().getFunctionContaining(address);
         if (scope != null && !scope.getBody().contains(address)) return;
-        addTypeReference(rows, new TypeReferenceRow(address, containing,
+        rows.add(new TypeReferenceRow(address, containing,
             listingTypeReferenceAccess(reference), matched, "listing-typed-data"));
     }
 
-    private static List<TypeReferenceRow> orderedTypeReferences(Map<String, TypeReferenceRow> rows) {
+    private static List<TypeReferenceRow> orderedTypeReferences(TypeReferenceRows rows) {
         List<TypeReferenceRow> ordered = new ArrayList<>(rows.values());
         ordered.sort(Comparator.comparing(TypeReferenceRow::address)
             .thenComparing(TypeReferenceRow::source)
@@ -2726,6 +2767,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
             : JsonNull.INSTANCE);
         coverage.add("failed_functions", typeReferenceFailures(progress.failures));
         coverage.addProperty("max_functions", maxFunctions);
+        coverage.addProperty("max_references", progress.rows.capacity());
+        coverage.addProperty("references_budget_reached", progress.rows.budgetReached);
         coverage.addProperty("complete", false);
         result.add("coverage", coverage);
         result.add("limitations", GSON.toJsonTree(List.of(
@@ -2745,10 +2788,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return "unknown";
     }
 
-    private static void addTypeReference(Map<String, TypeReferenceRow> rows, TypeReferenceRow row) {
-        String key = canonicalAddress(row.address()) + "\u0000" + row.matched() + "\u0000" + row.access() + "\u0000" + row.source();
-        rows.putIfAbsent(key, row);
-    }
 
     private static DataType withoutTypedefs(DataType type) {
         DataType current = type;
@@ -2807,7 +2846,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
     }
 
     private void collectDecompiledTypeReferences(
-            Map<String, TypeReferenceRow> rows,
+            TypeReferenceRows rows,
             DecompileResults results,
             Function function,
             DataType selected,
@@ -2834,7 +2873,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 Address address = op != null ? op.getSeqnum().getTarget() : field.getMinAddress();
                 if (address == null) address = function.getEntryPoint();
                 String access = bitField == null ? fieldAccessKind(op) : bitFieldAccessKind(op);
-                addTypeReference(rows, new TypeReferenceRow(address, function, access, name, source));
+                rows.add(new TypeReferenceRow(address, function, access, name, source));
             } else if (node instanceof ClangVariableToken variable && enumeration) {
                 Varnode varnode = variable.getVarnode();
                 if (varnode == null || !varnode.isConstant() || variable.getHighVariable() == null) continue;
@@ -2844,7 +2883,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 PcodeOp op = variable.getPcodeOp();
                 Address address = op != null ? op.getSeqnum().getTarget() : variable.getMinAddress();
                 if (address == null) address = function.getEntryPoint();
-                addTypeReference(rows, new TypeReferenceRow(address, function, "unknown", name, source));
+                rows.add(new TypeReferenceRow(address, function, "unknown", name, source));
             } else if (node instanceof ClangCaseToken caseToken && enumeration) {
                 String name = caseToken.getText();
                 if (name == null || "default".equals(name)) continue;
@@ -2857,7 +2896,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 if (fieldName != null ? !fieldName.equals(name) : !((ghidra.program.model.data.Enum) target).contains(name)) continue;
                 Address address = op.getSeqnum() != null ? op.getSeqnum().getTarget() : caseToken.getMinAddress();
                 if (address == null) address = function.getEntryPoint();
-                addTypeReference(rows, new TypeReferenceRow(address, function, "unknown", name, source));
+                rows.add(new TypeReferenceRow(address, function, "unknown", name, source));
             }
         }
         if (fieldName != null || results.getHighFunction() == null) return;
@@ -2866,7 +2905,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             HighSymbol symbol = symbols.next();
             if (symbol.getDataType() == null || !usesType(symbol.getDataType(), declared)) continue;
             Address declaredAt = symbol.getPCAddress() != null ? symbol.getPCAddress() : function.getEntryPoint();
-            addTypeReference(rows, new TypeReferenceRow(declaredAt, function, "declaration", selected.getName(), source));
+            rows.add(new TypeReferenceRow(declaredAt, function, "declaration", selected.getName(), source));
         }
     }
 
@@ -2887,25 +2926,39 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (op.getOpcode() == PcodeOp.STORE) return "write";
         if (op.getOutput() == null) return "unknown";
         boolean[] uses = new boolean[3]; // read, write, escape
-        classifyFieldAddress(op.getOutput(), uses, 0);
+        classifyFieldAddress(op.getOutput(), uses);
         if (uses[0] && uses[1]) return "read-write";
         if (uses[1]) return "write";
         if (uses[0]) return "read";
         return uses[2] ? "address-of" : "unknown";
     }
 
-    private static void classifyFieldAddress(Varnode address, boolean[] uses, int depth) {
-        Iterator<PcodeOp> descendants = address.getDescendants();
-        while (descendants.hasNext()) {
-            PcodeOp use = descendants.next();
-            int opcode = use.getOpcode();
-            if (opcode == PcodeOp.LOAD && use.getInput(1) == address) uses[0] = true;
-            else if (opcode == PcodeOp.STORE && use.getInput(1) == address) uses[1] = true;
-            else if ((opcode == PcodeOp.PTRSUB || opcode == PcodeOp.PTRADD || opcode == PcodeOp.CAST ||
-                    opcode == PcodeOp.COPY || opcode == PcodeOp.INT_ADD) &&
-                use.getOutput() != null && depth < MAX_FIELD_ACCESS_DEPTH)
-                classifyFieldAddress(use.getOutput(), uses, depth + 1);
-            else uses[2] = true;
+    /**
+     * Follow the field address through PTRSUB, PTRADD, CAST, COPY and
+     * INT_ADD to the LOAD or STORE that uses it. The walk visits each varnode
+     * of this decompiled function at most once, so it is bounded by the
+     * function's p-code, which the decompiler payload limit already bounds,
+     * and it ends on cycles without a depth cutoff that would hide an access.
+     */
+    private static void classifyFieldAddress(Varnode start, boolean[] uses) {
+        Set<Varnode> visited = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        java.util.ArrayDeque<Varnode> pending = new java.util.ArrayDeque<>();
+        visited.add(start);
+        pending.add(start);
+        while (!pending.isEmpty()) {
+            Varnode address = pending.poll();
+            Iterator<PcodeOp> descendants = address.getDescendants();
+            while (descendants.hasNext()) {
+                PcodeOp use = descendants.next();
+                int opcode = use.getOpcode();
+                if (opcode == PcodeOp.LOAD && use.getInput(1) == address) uses[0] = true;
+                else if (opcode == PcodeOp.STORE && use.getInput(1) == address) uses[1] = true;
+                else if ((opcode == PcodeOp.PTRSUB || opcode == PcodeOp.PTRADD || opcode == PcodeOp.CAST ||
+                        opcode == PcodeOp.COPY || opcode == PcodeOp.INT_ADD) && use.getOutput() != null) {
+                    if (visited.add(use.getOutput())) pending.add(use.getOutput());
+                }
+                else uses[2] = true;
+            }
         }
     }
 

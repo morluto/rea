@@ -1,10 +1,12 @@
 import { z } from "zod";
 import {
   DEFAULT_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS,
+  DEFAULT_NATIVE_TYPE_REFERENCE_MAX_REFERENCES,
   DEFAULT_NATIVE_TYPE_REFERENCE_PAGE,
   MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURE_REASON_UTF16,
   MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURES,
   MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS,
+  MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_REFERENCES,
   MAXIMUM_NATIVE_TYPE_REFERENCE_PAGE,
 } from "../analysisResourceLimits.js";
 import { nativeDataTypeSchema } from "./nativeDataType.js";
@@ -49,6 +51,14 @@ export const nativeDataTypeReferencesInputSchema = z.strictObject({
     .optional()
     .describe(
       `Most functions to decompile (default ${String(DEFAULT_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS)}); the rest are reported as skipped, never refused`,
+    ),
+  max_references: z
+    .int()
+    .min(1)
+    .max(MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_REFERENCES)
+    .optional()
+    .describe(
+      `Most distinct references retained across all pages (default ${String(DEFAULT_NATIVE_TYPE_REFERENCE_MAX_REFERENCES)}); later ones are not retained and coverage reports the budget reached, never refused`,
     ),
   limit: z
     .int()
@@ -155,10 +165,16 @@ export const nativeDataTypeReferencesSchema = z
           `The first ${String(MAXIMUM_NATIVE_TYPE_REFERENCE_FAILURES)} failed candidates with Ghidra's reason; functions_failed counts them all`,
         ),
       max_functions: z.int().positive(),
+      max_references: z.int().positive(),
+      references_budget_reached: z
+        .boolean()
+        .describe(
+          "Distinct references reached max_references; later observations were not retained",
+        ),
       complete: z
         .boolean()
         .describe(
-          "Every candidate function was decompiled; false leaves uses in skipped or failed functions unknown",
+          "Every candidate function was decompiled and every reference retained; false leaves uses in skipped or failed functions, or past max_references, unknown",
         ),
     }),
     limitations: z.array(z.string()),
@@ -193,12 +209,25 @@ export const nativeDataTypeReferencesSchema = z
     if (
       coverage.complete !==
       (coverage.functions_skipped_budget === 0 &&
-        coverage.functions_failed === 0)
+        coverage.functions_failed === 0 &&
+        !coverage.references_budget_reached)
     )
       context.addIssue({
         code: "custom",
         path: ["coverage", "complete"],
-        message: "complete must reflect skipped and failed functions",
+        message:
+          "complete must reflect skipped and failed functions and the reference budget",
+      });
+    if (
+      coverage.references_budget_reached
+        ? value.total_references !== coverage.max_references
+        : value.total_references > coverage.max_references
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["total_references"],
+        message:
+          "Retained references fill max_references exactly when its budget is reached and never exceed it",
       });
     if (coverage.discovery !== "ran")
       value.references.forEach((reference, index) => {
@@ -250,6 +279,8 @@ export const nativeTypeReferencesPartialSchema = z
       failed_functions:
         nativeDataTypeReferencesSchema.shape.coverage.shape.failed_functions,
       max_functions: z.int().positive(),
+      max_references: z.int().positive(),
+      references_budget_reached: z.boolean(),
       complete: z.literal(false),
     }),
     limitations: z.array(z.string()),

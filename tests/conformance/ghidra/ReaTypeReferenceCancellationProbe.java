@@ -130,6 +130,7 @@ public class ReaTypeReferenceCancellationProbe extends GhidraScript {
             query.add("procedure", JsonNull.INSTANCE);
             query.addProperty("discover_types", false);
             query.addProperty("max_functions", 64);
+            query.addProperty("max_references", 10_000);
             query.addProperty("limit", 1000);
             query.add("cursor", JsonNull.INSTANCE);
             try {

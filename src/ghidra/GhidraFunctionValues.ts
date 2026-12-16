@@ -25,8 +25,10 @@ import {
 } from "../domain/native/nativeDataTypeReferences.js";
 import {
   DEFAULT_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS,
+  DEFAULT_NATIVE_TYPE_REFERENCE_MAX_REFERENCES,
   DEFAULT_NATIVE_TYPE_REFERENCE_PAGE,
   MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS,
+  MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_REFERENCES,
   MAXIMUM_NATIVE_TYPE_REFERENCE_PAGE,
 } from "../domain/analysisResourceLimits.js";
 import {
@@ -116,6 +118,11 @@ const inputSchemas = {
         .min(1)
         .max(MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS)
         .default(DEFAULT_NATIVE_TYPE_REFERENCE_MAX_FUNCTIONS),
+      max_references: z
+        .int()
+        .min(1)
+        .max(MAXIMUM_NATIVE_TYPE_REFERENCE_MAX_REFERENCES)
+        .default(DEFAULT_NATIVE_TYPE_REFERENCE_MAX_REFERENCES),
       limit: z
         .int()
         .min(1)

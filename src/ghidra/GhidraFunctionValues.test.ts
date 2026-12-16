@@ -1,4 +1,7 @@
-import { TYPE_REFERENCE_CURSOR } from "../domain/native/nativeDataTypeReferences.fixture.js";
+import {
+  TYPE_REFERENCE_CURSOR,
+  sessionMaskReferences,
+} from "../domain/native/nativeDataTypeReferences.fixture.js";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -14,7 +17,6 @@ import {
   parseGhidraFunctionResult,
   type GhidraFunctionOperation,
 } from "./GhidraFunctionValues.js";
-import { sessionMaskReferences } from "../domain/native/nativeDataTypeReferences.fixture.js";
 import {
   ghidraFunctionClassification,
   ghidraFunctionDossier,
@@ -1605,6 +1607,7 @@ describe("Ghidra type reference search values", () => {
         procedure: null,
         discover_types: false,
         max_functions: 64,
+        max_references: 10000,
         limit: 100,
         cursor: null,
       },

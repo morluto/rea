@@ -248,6 +248,9 @@ export const registerCoreNativeCommands = (
             "Also decompile callers of signature users and functions holding typed data",
         },
         max_functions: { description: "Maximum functions to decompile" },
+        max_references: {
+          description: "Maximum distinct references retained across pages",
+        },
         limit: { description: "Maximum references on this page" },
         cursor: {
           description: "Continuation from the same query's next_cursor",

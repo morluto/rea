@@ -123,6 +123,9 @@ Candidates that fail to decompile are counted in `coverage.functions_failed`,
 and the first 16 are named in `coverage.failed_functions` with Ghidra's reason;
 a `decompile_timed_out` entry recovers by raising
 `ghidra.decompile_timeout_seconds`.
+`max_references` (default 10000, at most 100000) bounds the distinct rows the
+bridge retains across pages and never refuses: past it,
+`coverage.references_budget_reached` is true and `coverage.complete` is false.
 `limit` (default 100, at most 1000) sizes a page of rows; `next_cursor`
 continues with an opaque cursor bound to the target bytes, analysis profile, provider,
 query, decompilation controls and result. After a cursor refusal, repeat

@@ -245,7 +245,11 @@ data of the type, the same lineage Ghidra's own data type reference finder
 decompiles. `max_functions` (default 64, at most 1024) bounds decompilation;
 candidates past it are counted in `coverage.functions_skipped_budget`, failed
 decompilations in `functions_failed`, and `coverage.complete` is false when
-either is non-zero. `coverage.failed_functions` names the first 16 failed
+either is non-zero. `max_references` (default 10000, at most 100000) bounds the
+distinct rows the bridge retains before paging; past it later observations are
+not retained, `coverage.references_budget_reached` is true, `total_references`
+counts only the retained rows and `coverage.complete` is false. Raise it,
+select one function with `procedure` or query one `field` to see the rest. `coverage.failed_functions` names the first 16 failed
 candidates with a `code` (`decompile_timed_out`, `decompile_failed` or
 `no_decompilation`) and Ghidra's `reason`; after a timeout, raise
 `ghidra.decompile_timeout_seconds` with `update_analysis_settings` and repeat
