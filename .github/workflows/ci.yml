@@ -1,66 +1,29 @@
-name: ARM64 deep static qualification
+name: Deep static cache-policy qualification
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-env:
-  HUSKY: "0"
-  TURBO_CACHE: "local:rw"
-
 jobs:
-  static-deep:
-    name: Deep static checks
-    # Full qualification only. Provider lanes wait on fast static, not this job.
+  cache-policy:
+    name: Verify both deep static cache families
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 12
+    env:
+      HUSKY: "0"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: dbd6083e5f5ab6183494ab7594b1ef595eb59f4d
+          ref: ee902f3283caaf79467eb11e452cb47ede5753df
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      - name: Cache npm package downloads
-        id: npm-cache
-        uses: ./.github/actions/npm-cache
       - run: npm ci
-      - name: Restore deep static task cache
-        id: static-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache/
-          key: rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-${{ github.sha }}
-          restore-keys: rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-
-      - name: Record deep static task source and execution identity
-        continue-on-error: true
-        env:
-          CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          CI_STATIC_CONTEXT_SCRIPT: check:ci:deep:tasks
-        run: npm run ci:static-context
-      - name: Run deep static checks
-        run: npm run check:ci:deep:job
-      - name: Save validated deep static task cache
-        if: >-
-          success() && steps.npm-cache.outputs.can-save == 'true' &&
-          steps.static-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .turbo/cache/
-          key: ${{ steps.static-cache.outputs.cache-primary-key }}
-      - name: Upload complete deep static diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ github.run_attempt == 1 && 'static-deep-check-reports' || format('static-deep-check-reports-attempt-{0}', github.run_attempt) }}
-          path: .cache/static-checks/
-          include-hidden-files: true
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Verify the cache publisher and retention policy together
+      - name: Run the locked cache policy and retention tests
         run: |
-          npm exec -- oxfmt --check tests/boundary/filesystem/ciCachePolicy.test.ts
-          npm run test:focused -- tests/boundary/filesystem/ciCachePolicy.test.ts
+          npm exec -- oxfmt --check scripts/ci/cache-retention.mjs tests/boundary/filesystem/ciCachePolicy.test.ts
+          npm run test:focused -- tests/boundary/filesystem/ciCachePolicy.test.ts tests/boundary/filesystem/ciCacheRetention.test.ts
