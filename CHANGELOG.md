@@ -546,6 +546,8 @@
 
 - Limit unauthenticated Hopper bridge requests and release rejected connections so the owner can connect. [#19333](https://github.com/morluto/rea/pull/19333). Thanks @RafuCyberSec.
 
+- Reject Mach-O build-version commands whose size disagrees with the declared tool count. [#10243](https://github.com/morluto/rea/pull/10243). Thanks @wunianze666-netizen.
+
 - Point invalid config edits back to the `rea config` command and identify settings requested for both saving and removal. [#19452](https://github.com/morluto/rea/pull/19452). Thanks @Plastic-time.
 
 - Bound desktop application pages by serialized size while retaining oversized selected rows, IDs, filters and continuation. [#18565](https://github.com/morluto/rea/pull/18565). Thanks @ShuaixinHuang.

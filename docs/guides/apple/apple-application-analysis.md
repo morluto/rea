@@ -273,6 +273,9 @@ instead of caching one string per offset.
 Nothing is executed and no Apple tool is required, so the tool also works off
 macOS.
 
+`LC_BUILD_VERSION` must contain exactly its declared number of tool records.
+A command whose size disagrees with that count leaves the image unparsed.
+
 Resolution follows dyld:
 
 - `@executable_path` is the directory of the process root's executable. It is
