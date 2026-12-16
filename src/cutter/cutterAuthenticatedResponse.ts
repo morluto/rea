@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
-import { bridgeReplyOversizeError } from "../config/bridgeMaxReplyBytes.js";
-import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
+import { bridgeResponseOversizeError } from "../config/bridgeMaxRequestBytes.js";
+import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 
 /**
  * Decode one authenticated Cutter response frame.
@@ -46,7 +46,7 @@ interface DecodedCutterResponse {
 }
 
 export class CutterAuthenticatedResponseDecoder {
-  readonly #limit: BridgeMaxReplyBytes;
+  readonly #limit: BridgeMaxRequestBytes;
   #wire = 0;
   #stage: Stage = "prefix";
   #literal = 0;
@@ -58,7 +58,7 @@ export class CutterAuthenticatedResponseDecoder {
   #out = Buffer.allocUnsafe(INITIAL_RESPONSE_BYTES);
   #outLength = 0;
 
-  constructor(limit: BridgeMaxReplyBytes) {
+  constructor(limit: BridgeMaxRequestBytes) {
     this.#limit = limit;
   }
 
@@ -67,7 +67,7 @@ export class CutterAuthenticatedResponseDecoder {
     if (this.#stage === "done") throw invalid();
     const next = this.#wire + chunk.length;
     if (next > this.#limit.maximumBytes)
-      throw bridgeReplyOversizeError("Cutter", this.#limit, next);
+      throw bridgeResponseOversizeError(this.#limit);
     this.#wire = next;
     let offset = 0;
     while (offset < chunk.length) offset = this.#take(chunk, offset);
@@ -272,13 +272,13 @@ type CutterInboundFrame =
 
 /** Read a Cutter challenge, then one authenticated response, from socket chunks. */
 export class CutterBridgeResponseFrames {
-  readonly #limit: BridgeMaxReplyBytes;
+  readonly #limit: BridgeMaxRequestBytes;
   #challenge: Buffer | undefined;
   #challengeLength = 0;
   #decoder: CutterAuthenticatedResponseDecoder | undefined;
   #frames = 0;
 
-  constructor(limit: BridgeMaxReplyBytes) {
+  constructor(limit: BridgeMaxRequestBytes) {
     this.#limit = limit;
   }
 

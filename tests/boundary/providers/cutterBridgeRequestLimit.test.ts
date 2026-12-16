@@ -45,15 +45,10 @@ const listen = async (
   return port;
 };
 
-const clientFor = (
-  directory: string,
-  requestCeiling: string,
-  replyCeiling?: string,
-): CutterBridgeClient => {
+const clientFor = (directory: string, ceiling: string): CutterBridgeClient => {
   const client = new CutterBridgeClient({
     REA_CUTTER_BRIDGE_DIR: directory,
-    REA_BRIDGE_MAX_REQUEST_BYTES: requestCeiling,
-    REA_BRIDGE_MAX_REPLY_BYTES: replyCeiling,
+    REA_BRIDGE_MAX_REQUEST_BYTES: ceiling,
   });
   onTestFinished(() => client.close());
   return client;
@@ -62,7 +57,6 @@ const clientFor = (
 it("preserves pre-aborted cancellation before admitting a malformed bridge limit", async () => {
   const client = new CutterBridgeClient({
     REA_BRIDGE_MAX_REQUEST_BYTES: "invalid",
-    REA_BRIDGE_MAX_REPLY_BYTES: "invalid",
   });
   const reason = new Error("stop before discovery");
   const signal = AbortSignal.abort(reason);
@@ -125,104 +119,31 @@ it("retains the runtime limit when an authenticated status response is oversized
   const server = authenticatedServer(
     TOKEN,
     SESSION,
-    (_request, respond) =>
-      respond({
-        ok: true,
-        session_id: SESSION,
-        padding: "x".repeat(1_048_576),
-      }),
+    (_request, respond) => respond({ ok: true, padding: "x".repeat(8192) }),
     true,
   );
   const port = await listen(server);
   await writeDescriptor(directory, SESSION, port, TOKEN, {
     maxRequestBytes: 8192,
   });
-  const client = clientFor(directory, "8192", "2097152");
-  await expect(client.listSessions()).resolves.toMatchObject({
-    sessions: [{ session_id: SESSION }],
-  });
+  const client = clientFor(directory, "8192");
   await expect(
     runWithAnalysisOperationSnapshot(
-      { revision: 1, overrides: { "bridge.max_reply_bytes": 1_048_576 } },
+      { revision: 1, overrides: { "bridge.max_request_bytes": 8192 } },
       () => client.listSessions(),
     ),
   ).rejects.toSatisfy((error: unknown) => {
     expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
     if (!(error instanceof AnalysisResourceConstraintError)) return false;
     expect(error.operation).toBe("list_cutter_sessions");
-    expect(error.requestSent).toBeUndefined();
+    expect(error.requestSent).toBe(true);
     expect(error.limit).toMatchObject({
-      setting: "bridge.max_reply_bytes",
-      effective_value: 1_048_576,
+      setting: "bridge.max_request_bytes",
+      effective_value: 8192,
       source: "runtime",
     });
     return true;
   });
-});
-
-it("binds the reply frame to its own ceiling, not the request ceiling", async () => {
-  const directory = await privateDirectory();
-  const server = authenticatedServer(
-    TOKEN,
-    SESSION,
-    (_request, respond) =>
-      respond({ ok: true, padding: "x".repeat(1_048_576) }),
-    true,
-  );
-  const port = await listen(server);
-  // The request ceiling is wide enough for this frame; only the reply ceiling
-  // is exceeded, so a reply refusal here proves the two are independent.
-  await writeDescriptor(directory, SESSION, port, TOKEN, {
-    maxRequestBytes: 2_097_152,
-  });
-  const client = clientFor(directory, "2097152");
-  await expect(
-    runWithAnalysisOperationSnapshot(
-      { revision: 1, overrides: { "bridge.max_reply_bytes": 1_048_576 } },
-      () => client.listSessions(),
-    ),
-  ).rejects.toSatisfy((error: unknown) => {
-    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-    if (!(error instanceof AnalysisResourceConstraintError)) return false;
-    expect(error.operation).toBe("list_cutter_sessions");
-    expect(error.requestSent).toBeUndefined();
-    expect(error.limit).toMatchObject({
-      setting: "bridge.max_reply_bytes",
-      effective_value: 1_048_576,
-      source: "runtime",
-    });
-    return true;
-  });
-});
-
-it("refuses a malformed launch reply ceiling before discovering a session", async () => {
-  const directory = await privateDirectory();
-  const client = new CutterBridgeClient({
-    REA_CUTTER_BRIDGE_DIR: directory,
-    REA_BRIDGE_MAX_REPLY_BYTES: "1024",
-  });
-  onTestFinished(() => client.close());
-
-  await expect(client.listSessions()).rejects.toBeInstanceOf(
-    ConfigurationError,
-  );
-  await expect(
-    client.execute({
-      sessionId: SESSION,
-      expectedGeneration: 0,
-      command: "ij",
-      json: false,
-    }),
-  ).rejects.toBeInstanceOf(ConfigurationError);
-
-  await runWithAnalysisOperationSnapshot(
-    { revision: 1, overrides: { "bridge.max_reply_bytes": 8192 } },
-    async () => {
-      await expect(client.listSessions()).resolves.toMatchObject({
-        sessions: [],
-      });
-    },
-  );
 });
 
 it("rejects a bridge ceiling below the floor when the call has no override", async () => {
@@ -566,7 +487,7 @@ it("refuses an escaped Cutter command before serializing it", async () => {
 
 it("accepts the frame ceiling and reports omitted output for one byte over", async () => {
   const directory = await privateDirectory();
-  const ceiling = 1_048_576;
+  const ceiling = 8192;
   const output = outputForEnvelope(ceiling);
   const server = authenticatedServer(TOKEN, SESSION, (request, respond) => {
     if (request.kind === "ack") {
@@ -586,9 +507,9 @@ it("accepts the frame ceiling and reports omitted output for one byte over", asy
   });
   const port = await listen(server);
   await writeDescriptor(directory, SESSION, port, TOKEN, {
-    maxRequestBytes: 8192,
+    maxRequestBytes: ceiling,
   });
-  const client = clientFor(directory, "8192", String(ceiling));
+  const client = clientFor(directory, String(ceiling));
   await expect(
     client.execute({
       sessionId: SESSION,
@@ -624,7 +545,7 @@ it("accepts the frame ceiling and reports omitted output for one byte over", asy
     error: {
       _tag: "AnalysisOutputError",
       limit: {
-        setting: "bridge.max_reply_bytes",
+        setting: "bridge.max_request_bytes",
         effective_value: ceiling,
       },
       partialObservation: {
@@ -633,7 +554,7 @@ it("accepts the frame ceiling and reports omitted output for one byte over", asy
           error: "transport-response-missing",
           output_truncated: true,
           message: expect.stringMatching(
-            /1048576-byte reply limit.*bridge\.max_reply_bytes.*may have completed/s,
+            /framed transport limit of 8192 bytes.*bridge\.max_request_bytes.*may have completed/s,
           ),
         },
       },
@@ -641,7 +562,7 @@ it("accepts the frame ceiling and reports omitted output for one byte over", asy
   });
   if (oversize.ok) throw new Error("Oversize response was accepted");
   expect(projectAnalysisError(oversize.error).details).toMatchObject({
-    limit: { setting: "bridge.max_reply_bytes", effective_value: ceiling },
+    limit: { setting: "bridge.max_request_bytes", effective_value: ceiling },
   });
 });
 
