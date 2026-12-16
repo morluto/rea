@@ -6,6 +6,7 @@
  * Projection of a result through these paths is owned by the CLI result
  * writer and the JSON Lines selector.
  */
+import { appendAll } from "../domain/appendAll.js";
 import { err, ok, type Result } from "../domain/result.js";
 
 /** One step of a filter path: an object key, array index, or array slice. */
@@ -61,12 +62,12 @@ const parsePath = (
   while (remaining.length > 0) {
     const open = remaining.indexOf("[");
     if (open === -1) {
-      segments.push(...keySegments(remaining));
+      appendAll(segments, keySegments(remaining));
       break;
     }
     const close = remaining.indexOf("]", open);
     if (close === -1) return err({ kind: "unclosed_slice" });
-    segments.push(...keySegments(remaining.slice(0, open)));
+    appendAll(segments, keySegments(remaining.slice(0, open)));
     const bounds = remaining.slice(open + 1, close).split(",");
     if (bounds.length > 2) return err({ kind: "extra_slice_bounds" });
     const [rawStart = "", rawEnd] = bounds;
