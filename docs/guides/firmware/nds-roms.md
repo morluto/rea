@@ -51,9 +51,9 @@ layout fields excluded from metadata comparison.
 ## Ranges that disagree with the file
 
 Coverage is `complete` only when both stored checksums agree, every table
-was read in full, every range fits in the file and no bytes lie past both
-the declared cartridge capacity and every declared range. Otherwise coverage
-is `unknown` and a limitation names the problem:
+was read in full, and every range fits in the file. For cartridge images,
+bytes beyond both the declared capacity and the last declared range also
+make coverage `unknown`. The reader names each problem in a limitation.
 
 - A logo or header CRC mismatch is named. A header CRC mismatch means the
   fields that locate every region may be corrupt.
@@ -85,12 +85,11 @@ is `unknown` and a limitation names the problem:
 - An overlay that names a file ID another entry already claimed is reported,
   and the earlier listing is kept.
 - An overlay that names a file with no valid FAT entry is not listed.
-- Bytes past both the cartridge capacity the header declares
-  (`128 KiB << device_capacity`) and the last declared range are reported
-  with their count and first offset. Bytes before that capacity, such as the
-  `0xFF` padding of an untrimmed dump, are not. A `dsi` header is checked only
-  when its game code starts with `D`, which marks a cartridge; other `dsi`
-  titles are DSiWare and have no cartridge capacity.
+- The declared cartridge capacity starts at 128 KiB and doubles for each
+  increment of `device_capacity`. A tail limitation reports the byte count
+  and first offset. Padding up to capacity can still receive `complete`
+  coverage. REA checks `nds` and `nds-dsi` headers, and `dsi` headers whose
+  game code starts with `D`.
 
 Repeated limitations of one kind, such as bad FAT entries or unsafe names,
 are itemized up to eight times; one more line counts the rest.
