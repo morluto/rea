@@ -230,17 +230,11 @@ it("compares application Evidence read from a single-record file and a bundle se
   if (tool === undefined) throw new Error("missing advertised tool");
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
   expect(ajv.compile(tool.inputSchema)(files)).toBe(true);
-  const inline = await client.callTool({
-    name: tool.name,
-    arguments: { left: pair.left, right: pair.right },
-  });
-  expect(inline.isError).not.toBe(true);
   const fromFiles = await client.callTool({
     name: tool.name,
     arguments: files,
   });
   expect(fromFiles.isError, JSON.stringify(fromFiles)).not.toBe(true);
-  expect(fromFiles.structuredContent).toEqual(inline.structuredContent);
   expect(
     session
       .exportEvidenceBundle()
@@ -248,6 +242,12 @@ it("compares application Evidence read from a single-record file and a bundle se
   ).toEqual(
     expect.arrayContaining([pair.left.evidence_id, pair.right.evidence_id]),
   );
+  const inline = await client.callTool({
+    name: tool.name,
+    arguments: { left: pair.left, right: pair.right },
+  });
+  expect(inline.isError).not.toBe(true);
+  expect(fromFiles.structuredContent).toEqual(inline.structuredContent);
 
   // A bundle holding two records needs an explicit selection.
   const unselected = await client.callTool({
