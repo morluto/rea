@@ -305,10 +305,16 @@ that fails, the reset still counts as applied and its result has no `frame`
 but a `screenshot_error` with the computer's message. A computer started from
 a request has no data operations, so it refuses a reset.
 
+`type_secret` is not a driver tool either: REA reads the secret from the file
+its `secret` names in `~/.config/rea/build-secrets` on this host (under
+`$XDG_CONFIG_HOME` when set), types it with the driver's `computer_type` and
+logs only the handle. It takes no `screenshot`; look with a `wait` after it.
+
 Pointer actions also take `frame_id`, `space` and `norm_scale`, and every
-action but `screenshot` takes `screenshot: true` for an image afterwards. That
-image is taken at once, so after an action that opens a menu or a window, ask
-for it with a `wait` of a few hundred milliseconds instead.
+action but `screenshot` and `type_secret` takes `screenshot: true` for an
+image afterwards. That image is taken at once, so after an action that opens
+a menu or a window, ask for it with a `wait` of a few hundred milliseconds
+instead.
 Points are pixels of the latest frame, so take a screenshot first; with
 `space: "norm"` they are on a `0..norm_scale` grid over it. Keys are W3C names
 or one character; REA translates model spellings such as `ctrl+s`, `Return`,
