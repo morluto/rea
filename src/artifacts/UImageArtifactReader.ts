@@ -1,7 +1,7 @@
-import { hex32Digits as crcHex } from "../domain/hex32Literal.js";
 import { crc32 } from "node:zlib";
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 
+import { hex32Digits } from "../domain/hex32Literal.js";
 import type {
   UImageEntryMetadata,
   UImageMetadata,
@@ -129,8 +129,8 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
       formatMetadata: toMetadata(header, subImages.length, crcVerified),
       containerIntegrity: {
         algorithm: "crc32",
-        declared_crc32: crcHex(header.dataCrc32),
-        observed_crc32: crcHex(dataCrc32),
+        declared_crc32: hex32Digits(header.dataCrc32),
+        observed_crc32: hex32Digits(dataCrc32),
       },
     };
   }
