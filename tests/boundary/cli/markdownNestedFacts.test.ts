@@ -108,3 +108,31 @@ workspaceCliTest(
     expect(markdown.stdout).not.toContain("[object Object]");
   },
 );
+
+it("renders deep Markdown sections and restores the parent path for siblings", () => {
+  const depth = 4000;
+  const leaf = { answer: 42 };
+  let branch: unknown = leaf;
+  for (let i = 0; i < depth; i++) branch = { next: branch };
+  const markdown = renderCliDocument({ branch, sibling: leaf }, "md", false);
+  const table = renderCliDocument(leaf, "md", false).trimEnd();
+  expect(markdown).toBe(
+    `## branch${".next".repeat(depth)}\n\n${table}\n\n## sibling\n\n${table}\n`,
+  );
+});
+
+it("renders shared Markdown branches twice and rejects ancestor cycles", () => {
+  const shared = { nested: { answer: 42 } };
+  const text = renderCliDocument(
+    { first: shared, second: shared },
+    "md",
+    false,
+  );
+  expect(text.match(/^## .+$/gmu)).toEqual([
+    "## first.nested",
+    "## second.nested",
+  ]);
+  const cycle: Record<string, unknown> = {};
+  cycle.self = cycle;
+  expect(() => renderCliDocument(cycle, "md", false)).toThrow(TypeError);
+});
