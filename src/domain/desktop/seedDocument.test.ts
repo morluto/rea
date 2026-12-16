@@ -5,14 +5,12 @@ import { openSeedDocument } from "./seedDocument.js";
 
 const HOME = "/home/ada";
 const poster = ["Documents/poster.svg"];
-/** The capture's home and working directory, with documents under `Documents`. */
 const AT_HOME = {
   home: HOME,
   workingDirectory: HOME,
   isDocument: (path: string) => path.startsWith("Documents/"),
 };
 
-/** The reason given for a launch that opens no document, which must not be blank. */
 const reasonOf = ({ opens }: ReturnType<typeof openSeedDocument>): string => {
   if (opens.kind !== "none")
     throw new Error(`the launch opens ${opens.kind}, not none`);
@@ -74,17 +72,15 @@ describe("openSeedDocument", () => {
     ]);
   });
 
-  it.each([
-    "mousepad %U",
-    "app %f",
-    "env A=1 app %u",
-    "app %U --new-window",
-    "app --file=%u",
-  ])("opens the document for Exec %j", (exec) => {
-    expect(
-      openSeedDocument(["app"], { ...AT_HOME, exec, documents: poster }).opens,
-    ).toEqual({ kind: "seed", document: "Documents/poster.svg" });
-  });
+  it.each(["mousepad %U", "app %f", "env A=1 app %u", "app %U --new-window"])(
+    "opens the document for Exec %j",
+    (exec) => {
+      expect(
+        openSeedDocument(["app"], { ...AT_HOME, exec, documents: poster })
+          .opens,
+      ).toEqual({ kind: "seed", document: "Documents/poster.svg" });
+    },
+  );
 
   it("keeps the launch and says why when the seed holds several documents, and opens none when it holds none", () => {
     const documents = ["Documents/a.svg", "Documents/b.svg"];
@@ -120,7 +116,6 @@ describe("openSeedDocument", () => {
       return reasonOf(opened);
     });
 
-    // Both Execs that take no file have the same cause.
     expect(reasons[1]).toBe(reasons[0]);
   });
 

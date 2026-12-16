@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   escapeDesktopEntryValue,
-  execTakesFiles,
   expandDesktopExec,
   formatDesktopExec,
   parseDesktopEntry,
@@ -189,9 +188,6 @@ describe("formatDesktopExec", () => {
     const program = "/opt/app\\dir\\";
     const quoted = 'say "hi"\\';
     const argv = [program, "--title", quoted, "%U"];
-    // Command quoting doubles each backslash; the value layer doubles them
-    // again, which is the form gio accepts. One fewer level leaves a trailing
-    // backslash that escapes the closing quote.
     const escaped = String.raw`Exec="/opt/app\\\\dir\\\\" --title "say \\"hi\\"\\\\" %U`;
     const text = `[Desktop Entry]\nType=Application\nName=App\n${escaped}\n`;
 
@@ -225,136 +221,28 @@ describe("formatDesktopExec", () => {
 describe("expandDesktopExec", () => {
   const context = { icon: "editor", name: "Editor", location: "/e.desktop" };
 
-  it("drops standalone file codes, expands icon, name and location, and appends arguments", () => {
+  it("drops file codes, expands icon, name and location, and appends arguments", () => {
     expect(
       expandDesktopExec(
         ["editor", "%U", "%i", "--class=%c", "--from=%k", "100%%"],
         context,
         ["/home/ada/notes.txt"],
       ),
-    ).toEqual({
-      ok: true,
-      value: [
-        "editor",
-        "--icon",
-        "editor",
-        "--class=Editor",
-        "--from=/e.desktop",
-        "100%",
-        "/home/ada/notes.txt",
-      ],
-    });
+    ).toEqual([
+      "editor",
+      "--icon",
+      "editor",
+      "--class=Editor",
+      "--from=/e.desktop",
+      "100%",
+      "/home/ada/notes.txt",
+    ]);
   });
 
   it("leaves out %i when the entry has no icon", () => {
     expect(
       expandDesktopExec(["editor", "%i"], { ...context, icon: null }, []),
-    ).toEqual({ ok: true, value: ["editor"] });
-  });
-
-  it("substitutes a file code inside a longer argument in place with the launch's first file", () => {
-    expect(
-      expandDesktopExec(["app", "--file=%u", "--verbose"], context, [
-        "file:///home/u/doc.txt",
-      ]),
-    ).toEqual({
-      ok: true,
-      value: ["app", "--file=file:///home/u/doc.txt", "--verbose"],
-    });
-    expect(
-      expandDesktopExec(["app", "--open=%f"], context, ["/d.txt"]),
-    ).toEqual({ ok: true, value: ["app", "--open=/d.txt"] });
-  });
-
-  it("removes an embedded file code in place when the launch passes no file", () => {
-    expect(expandDesktopExec(["app", "--file=%u"], context, [])).toEqual({
-      ok: true,
-      value: ["app", "--file="],
-    });
-  });
-
-  it("substitutes a code inside a quoted Exec argument in place, as gio does", () => {
-    const tokens = tokenizeDesktopExec('app "--file=%u"');
-    if (!tokens.ok) throw new Error(tokens.error);
-    expect(expandDesktopExec(tokens.value, context, ["file:///x"])).toEqual({
-      ok: true,
-      value: ["app", "--file=file:///x"],
-    });
-  });
-
-  it("drops a standalone %f and lets the appended arguments take its place", () => {
-    expect(
-      expandDesktopExec(["app", "%f"], context, ["file:///home/u/doc.txt"]),
-    ).toEqual({ ok: true, value: ["app", "file:///home/u/doc.txt"] });
-    expect(expandDesktopExec(["app", "%f"], context, [])).toEqual({
-      ok: true,
-      value: ["app"],
-    });
-  });
-
-  it("appends the arguments of an Exec without field codes", () => {
-    expect(expandDesktopExec(["app", "--flag"], context, ["/d.txt"])).toEqual({
-      ok: true,
-      value: ["app", "--flag", "/d.txt"],
-    });
-  });
-
-  it("drops arguments the deprecated codes leave empty and keeps a value around them", () => {
-    expect(
-      expandDesktopExec(
-        [
-          "app",
-          "%d",
-          "%D",
-          "%n",
-          "%N",
-          "%v",
-          "%m",
-          "%d%d",
-          "--keep=%d",
-          "--keep=%v",
-        ],
-        context,
-        [],
-      ),
-    ).toEqual({ ok: true, value: ["app", "--keep=", "--keep="] });
-  });
-
-  it("refuses a field code the specification does not list without processing the command line", () => {
-    expect(expandDesktopExec(["app", "%q"], context, [])).toEqual({
-      ok: false,
-      error: { reason: "unknown_field_code", code: "%q" },
-    });
-    expect(
-      expandDesktopExec(["app", "--code=%q", "rest"], context, []),
-    ).toEqual({
-      ok: false,
-      error: { reason: "unknown_field_code", code: "%q" },
-    });
-  });
-
-  it("reads an escaped percent as a literal, never as a field code", () => {
-    expect(
-      expandDesktopExec(["app", "--file=%%u", "50%%q"], context, ["x"]),
-    ).toEqual({ ok: true, value: ["app", "--file=%u", "50%q", "x"] });
-  });
-});
-
-describe("execTakesFiles", () => {
-  it.each([
-    ["app %f", true],
-    ["app %F", true],
-    ["app %u", true],
-    ["app %U", true],
-    ["app --file=%u", true],
-    ["app --input=%f --verbose", true],
-    ["app %i %c %k", false],
-    ["app 100%%", false],
-    ["app --file=%%u", false],
-    ["app", false],
-    ['"unterminated', false],
-  ] as const)("reads Exec %j as taking files: %s", (exec, takes) => {
-    expect(execTakesFiles(exec)).toBe(takes);
+    ).toEqual(["editor"]);
   });
 });
 
