@@ -202,6 +202,27 @@ it("reads Maven coordinates, parent, BOM import, exclusions, ranges and unresolv
   expect(report.limitations.join(" ")).toMatch(/parent POM was not read/u);
 });
 
+it("keeps a Gradle component's metadata location separate from variant redirects", () => {
+  const location = "../../library/1.0/library-1.0.module";
+  const component = { group: "example", module: "library", version: "1.0" };
+  const inspect = (extra: Record<string, unknown>) =>
+    parse(JSON.stringify({ formatVersion: "1.1", ...extra }));
+  const report = inspect({ component: { ...component, url: location } });
+  expect(report.gradle).toMatchObject({
+    component_metadata: { url: location, url_credentials_redacted: false },
+    variants: [],
+  });
+  const legacy = {
+    ...report,
+    gradle: { format_version: "1.1", created_by_gradle: null, variants: [] },
+  };
+  expect(mavenGradleMetadataSchema.parse(legacy)).toEqual(legacy);
+  expect(inspect({}).gradle).not.toHaveProperty("component_metadata");
+  const malformed = inspect({ component: { ...component, url: 42 } });
+  expect(malformed.gradle).not.toHaveProperty("component_metadata");
+  expect(malformed.limitations.join(" ")).toContain("component.url");
+});
+
 it("reads Gradle component coordinates, variants, exclusions and platform constraints", () => {
   const report = parse(gradleModuleFixture, "/artifacts/demo-1.2.3.module");
   expect(report.format).toBe("gradle-module");
@@ -214,6 +235,7 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
   expect(report.parent).toBeNull();
   expect(report.gradle).toEqual({
     format_version: "1.1",
+    component_metadata: null,
     created_by_gradle: "8.10.2",
     variants: [
       {
@@ -291,6 +313,42 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
     }),
   ]);
   expect(report.limitations.join(" ")).toMatch(/available-at coordinates/u);
+});
+
+it("keeps a dependency's requested category separate from its containing variant", () => {
+  const report = parse(
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: {
+        group: "org.junit.jupiter",
+        module: "junit-jupiter-api",
+        version: "5.11.0",
+      },
+      variants: ["apiElements", "runtimeElements"].map((name) => ({
+        name,
+        attributes: { "org.gradle.category": "library" },
+        dependencies: [
+          {
+            group: "org.junit",
+            module: "junit-bom",
+            version: { requires: "5.11.0" },
+            attributes: { "org.gradle.category": "platform" },
+          },
+          { group: "org.junit.platform", module: "junit-platform-commons" },
+        ],
+      })),
+    }),
+  );
+  for (const variant of ["apiElements", "runtimeElements"]) {
+    const rows = report.dependencies.filter((row) => row.variant === variant);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      artifact_id: "junit-bom",
+      platform: false,
+      requested_category: "platform",
+    });
+    expect(rows[1]).not.toHaveProperty("requested_category");
+  }
 });
 
 it("lists every property in a compound CI-friendly version", () => {
@@ -820,7 +878,6 @@ it("refuses unreadable Gradle version, available-at and artifact selector values
   expectFailure(selected("linux-x86_64"), "malformed");
   expectFailure(selected({ artifactSelector: [] }), "malformed");
   expectFailure(selected({ artifactSelector: "lib" }), "malformed");
-  // A classifier REA cannot read is not the absence of one.
   expectFailure(
     selected({ artifactSelector: { name: "lib", type: "jar", classifier: 1 } }),
     "malformed",
@@ -859,8 +916,51 @@ it("refuses empty and non-metadata files", () => {
   expectFailure("not xml or json", "unsupported");
 });
 
-// A 1,000-character variant name on 5,000 dependency rows repeats 5,000,000
-// characters, past the fixed allowance, from about 300 KB of input.
+it("does not present a partial repeated-name count as the full required budget", async () => {
+  const root = await createTestTempDirectory("rea-gradle-partial-count-");
+  const path = join(root, "demo.module");
+  await writeFile(
+    path,
+    JSON.stringify({
+      formatVersion: "1.1",
+      component: { group: "example", module: "demo", version: "1" },
+      variants: ["aaaa", "bbbb"].map((name) => ({
+        name,
+        dependencies: ["one", "two"].map((module) => ({
+          group: "example",
+          module,
+          version: { requires: "1" },
+        })),
+      })),
+    }),
+  );
+  const provider = new MavenGradleMetadataProvider();
+  try {
+    for (const maximum of [7, 8]) {
+      const result = await provider.inspect({
+        path,
+        max_file_bytes: 4096,
+        report_limits: { repeated_variant_name_chars: maximum },
+      });
+      if (result.ok) throw new Error("Expected a partial count refusal");
+      const projected = projectAnalysisError(result.error);
+      expect(projected.details?.limit).toMatchObject({
+        parameter: "report_limits.repeated_variant_name_chars",
+        effective_value: maximum,
+      });
+      expect(projected.details?.limit).not.toHaveProperty("required_value");
+    }
+    const admitted = await provider.inspect({
+      path,
+      max_file_bytes: 4096,
+      report_limits: { repeated_variant_name_chars: 16 },
+    });
+    if (!admitted.ok) throw admitted.error;
+  } finally {
+    await provider.close();
+  }
+});
+
 const repeatedVariantModule = () =>
   JSON.stringify({
     formatVersion: "1.1",
@@ -878,6 +978,32 @@ const repeatedVariantModule = () =>
   });
 
 it.each([
+  {
+    boundary: "rejected_versions",
+    source: JSON.stringify({
+      formatVersion: "1.1",
+      variants: [
+        {
+          dependencies: [
+            {
+              group: "g",
+              module: "a",
+              version: { rejects: Array(32_768).fill("1") },
+            },
+          ],
+          dependencyConstraints: [
+            {
+              group: "g",
+              module: "b",
+              version: { rejects: Array(32_769).fill("2") },
+            },
+          ],
+        },
+      ],
+    }),
+    maximum: 65_536,
+    required: 65_537,
+  },
   {
     boundary: "repeated_variant_name_chars",
     source: repeatedVariantModule(),
@@ -920,7 +1046,6 @@ it.each([
           action: expect.stringContaining(`report_limits.${boundary}`),
         },
       });
-      // The same document is reported once the caller raises the control.
       const raised = await provider.inspect({
         path,
         max_file_bytes: 1024 * 1024,
@@ -1203,4 +1328,38 @@ it("distinguishes omitted Gradle coordinates from malformed declarations", () =>
     artifact_id: null,
     version: "1",
   });
+});
+
+it("rejects malformed decoded Gradle text without restricting unrelated variant attributes", () => {
+  const moduleText = (variant: object, gradle: object = {}) =>
+    JSON.stringify({
+      formatVersion: "1.1",
+      createdBy: { gradle },
+      variants: [{ name: "api", ...variant }],
+    });
+  for (const value of [null, 42, false, {}, []]) {
+    expectFailure(moduleText({}, { version: value }), "malformed");
+    expectFailure(moduleText({ "available-at": { url: value } }), "malformed");
+    expectFailure(
+      moduleText({
+        dependencies: [{ attributes: { "org.gradle.category": value } }],
+      }),
+      "malformed",
+    );
+    for (const key of ["org.gradle.category", "org.gradle.usage"])
+      expectFailure(moduleText({ attributes: { [key]: value } }), "malformed");
+  }
+  const result = parse(
+    moduleText(
+      {
+        attributes: {
+          "org.gradle.jvm.version": 17,
+          "org.gradle.usage": "java-api",
+        },
+      },
+      { version: "8.8" },
+    ),
+  );
+  expect(result.gradle?.created_by_gradle).toBe("8.8");
+  expect(result.gradle?.variants[0]?.usage).toBe("java-api");
 });

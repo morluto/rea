@@ -2,6 +2,11 @@ name: Real Android metadata bridge
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_arm:
+        description: Exercise the REA CLI and MCP on native arm64 runners
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -9,8 +14,30 @@ permissions:
 
 jobs:
   android-metadata:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, architecture: x64, jdk: JAVA_HOME_21_X64 }
+          # Ubuntu's arm64 image also names its native JDK JAVA_HOME_21_X64.
+          - { os: ubuntu-24.04-arm, architecture: arm64, jdk: JAVA_HOME_21_X64 }
+          - { os: macos-15, architecture: arm64, jdk: JAVA_HOME_21_arm64 }
+          - { os: windows-2025, architecture: x64, jdk: JAVA_HOME_21_X64 }
+          - {
+              os: windows-11-arm,
+              architecture: arm64,
+              jdk: JAVA_HOME_21_AARCH64,
+            }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXPECTED_ARCH: ${{ matrix.architecture }}
+      JDK_VARIABLE: ${{ matrix.jdk }}
+      TURBO_TOKEN: ""
+      TURBO_CACHE: local:rw
+    timeout-minutes: ${{ inputs.verify_arm && matrix.architecture == 'arm64' && 30 || 10 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -21,29 +48,50 @@ jobs:
             src/android
             tests/conformance/android
             tests/fixtures/android
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
+          architecture: ${{ matrix.architecture }}
+      - name: Check native Node and JDK 21
+        run: |
+          node -e 'require("node:assert/strict").equal(process.arch, process.env.EXPECTED_ARCH)'
+          jdk="${!JDK_VARIABLE:?missing JDK 21}"
+          if [[ "$RUNNER_OS" == Windows ]]; then jdk="$(cygpath -u "$jdk")"; fi
+          "$jdk/bin/java" -XshowSettings:properties -version 2>&1 | tee "$RUNNER_TEMP/jvm.txt"
+          grep -E 'java\.specification\.version = 21[[:space:]]*$' "$RUNNER_TEMP/jvm.txt"
+          case "$EXPECTED_ARCH" in
+            x64)   arch='(amd64|x86_64)' ;;
+            arm64) arch='aarch64' ;;
+            *) exit 1 ;;
+          esac
+          grep -E "os\\.arch = ${arch}[[:space:]]*$" "$RUNNER_TEMP/jvm.txt"
+          echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
       - name: Fetch checksum-pinned engine and public APK fixture
         run: node scripts/fixtures/android/fetch.mjs "$RUNNER_TEMP/rea-android"
       - name: Compile and exercise the real metadata bridge
-        shell: bash
         run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64"
           android_root="$RUNNER_TEMP/rea-android"
           classes="$android_root/classes"
           # Derive the fixture's file name from the pinned release identity so an
           # engine upgrade cannot leave this workflow pointing at a stale path.
-          jar="$android_root/$(node --input-type=module -e 'import { JADX_RELEASE } from "./src/android/JadxRelease.ts"; console.log(`jadx-headless-mcp-${JADX_RELEASE.version}-all.jar`);')"
+          jar="$android_root/$(node --input-type=module -e 'import { JADX_RELEASE } from "./src/android/JadxRelease.ts"; console.log("jadx-headless-mcp-" + JADX_RELEASE.version + "-all.jar");')"
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            echo "REA_JADX_MCP_JAR=$jar" >> "$GITHUB_ENV"
+            echo "REA_ANDROID_TEST_APK=$android_root/ApiDemos-debug.apk" >> "$GITHUB_ENV"
+          fi
           mkdir -p "$classes"
+          classpath="$classes:$jar"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            classpath="$(cygpath -w "$classes");$(cygpath -w "$jar")"
+          fi
           "$JAVA_HOME/bin/javac" -J-Xmx512m -J-XX:ActiveProcessorCount=2 \
             -classpath "$jar" -d "$classes" \
             bridge/android/ReaJadxBridge.java \
             tests/conformance/android/ReaJadxMetadataRegression.java \
             tests/conformance/android/ReaJadxExternalReferencesRegression.java
           "$JAVA_HOME/bin/java" -Xmx512m -XX:ActiveProcessorCount=2 \
-            -classpath "$classes:$jar" ReaJadxMetadataRegression \
+            -classpath "$classpath" ReaJadxMetadataRegression \
             "$android_root/ApiDemos-debug.apk" \
             "$GITHUB_WORKSPACE/tests/fixtures/android/static-initializers" \
             "$classes" "$GITHUB_WORKSPACE/tests/fixtures/android/direct-invokes" \
@@ -51,8 +99,23 @@ jobs:
           grep -F 'RAW_CLASS_SELECTOR_REGRESSION_PASS nested=true metadata=true references=true' \
             "$android_root/metadata.log"
           "$JAVA_HOME/bin/java" -Xmx512m -XX:ActiveProcessorCount=2 \
-            -classpath "$classes:$jar" ReaJadxExternalReferencesRegression \
+            -classpath "$classpath" ReaJadxExternalReferencesRegression \
             "$GITHUB_WORKSPACE/tests/fixtures/android/external-invokes" "$classes" \
             | tee "$android_root/external-references.log"
           grep -F 'EXTERNAL_REFERENCE_REGRESSION_PASS prototypes=2 using_nodes=3 sites=4' \
             "$android_root/external-references.log"
+      - name: Prepare REA for arm64 checks
+        if: inputs.verify_arm && matrix.architecture == 'arm64'
+        run: |
+          git sparse-checkout disable
+          npm ci
+      - name: Verify real JADX CLI and MCP on arm64
+        if: inputs.verify_arm && matrix.architecture == 'arm64' && runner.os != 'Windows'
+        run: npm run verify:android
+      - name: Verify built-in APK inspection on Windows arm64
+        if: inputs.verify_arm && matrix.os == 'windows-11-arm'
+        # The isolated runner has one build writer. test:focused would first
+        # require the x64-only Job Object helper to lock shared build output.
+        run: |
+          npm run compile
+          node scripts/run-exact-tests.mjs run tests/acceptance/apkSignatureViewsCliMcp.test.ts

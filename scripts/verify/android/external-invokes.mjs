@@ -12,6 +12,7 @@ import {
 } from "../../lib/mcp-verifier-results.mjs";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import {
+  completeEvidenceCliArguments,
   completeEvidenceClient,
   completeEvidenceToolArguments,
 } from "../../lib/complete-evidence.mjs";
@@ -79,12 +80,14 @@ const cli = async (options, path, index, selector = input(path, index)) => {
     process.execPath,
     [
       options.entrypoint,
-      "trace-android-references",
-      path,
-      selector.class_name,
-      "--method-name",
-      selector.method_name,
-      ...(index === undefined ? [] : ["--overload-index", String(index)]),
+      ...(await completeEvidenceCliArguments([
+        "trace-android-references",
+        path,
+        selector.class_name,
+        "--method-name",
+        selector.method_name,
+        ...(index === undefined ? [] : ["--overload-index", String(index)]),
+      ])),
       "--json",
     ],
     {
@@ -215,6 +218,7 @@ const verifyLimit = async (
 
 const checkSiteBudget = (value, digest) => {
   const evidence = parseEvidence(value);
+  assert.equal(evidence.operation, operation);
   assert.equal(evidence.subject.identity.sha256, digest);
   const result = evidence.normalized_result;
   assert.equal(result.total, 11);

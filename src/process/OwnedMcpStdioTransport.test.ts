@@ -223,3 +223,81 @@ it.each([
     expect(closeNotifications).toBe(1);
   },
 );
+
+it("settles backpressured sends on exit before stdin drains and rejects later sends", async () => {
+  const stdin = new PassThrough();
+  const child = Object.assign(new EventEmitter(), {
+    stdin,
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    pid: 99999,
+    exitCode: null as number | null,
+    signalCode: null,
+    killed: false,
+    kill: () => true,
+  });
+  const owned = transport(async () => ({
+    process: child as never,
+    ownership: { runId: "run-1", leaderPid: 99999, processGroupId: 99999 },
+    cleanup: async () => ({ cleaned: true, signaled: false }),
+  }));
+  await owned.start();
+  const ping = { jsonrpc: "2.0" as const, id: 1, method: "ping" };
+  try {
+    await owned.send(ping);
+    stdin.cork();
+    const pending = Promise.allSettled([
+      owned.send(ping),
+      owned.send({ ...ping, id: 2 }),
+    ]);
+    child.exitCode = 0;
+    child.emit("exit", 0, null);
+    const result = await Promise.race([
+      pending,
+      new Promise((resolve) => setImmediate(() => resolve("still pending"))),
+    ]);
+    expect(result).toMatchObject([
+      { status: "rejected" },
+      { status: "rejected" },
+    ]);
+    stdin.uncork();
+    await expect(owned.send(ping)).rejects.toThrow("not writable");
+    expect(owned.observedFailure()).toEqual({ kind: "exit" });
+  } finally {
+    stdin.uncork();
+    child.stdout.end();
+    child.stderr.end();
+    child.emit("close", 0, null);
+    await owned.close();
+  }
+});
+
+it("rejects sends when the owned child exited before transport adoption", async () => {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    pid: 99999,
+    exitCode: 0,
+    signalCode: null,
+    killed: false,
+    kill: () => true,
+  });
+  const owned = transport(async () => ({
+    process: child as never,
+    ownership: { runId: "run-1", leaderPid: 99999, processGroupId: 99999 },
+    cleanup: async () => ({ cleaned: true, signaled: false }),
+  }));
+  try {
+    await owned.start();
+    await expect(
+      owned.send({ jsonrpc: "2.0", id: 1, method: "ping" }),
+    ).rejects.toThrow("not writable");
+    expect(owned.observedFailure()).toEqual({ kind: "exit" });
+  } finally {
+    child.stdout.end();
+    child.stderr.end();
+    child.emit("close", 0, null);
+    await owned.close();
+  }
+});

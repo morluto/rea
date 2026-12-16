@@ -12,7 +12,6 @@ import {
   createArtifactInspectionService,
 } from "./contractCommandRunners.js";
 
-/** Standard one-shot publication keeps complete inventory Evidence for later offline pages. */
 export const registerApiContractCommand = (
   cli: CliInstance,
   logger: Logger,
@@ -47,7 +46,6 @@ export const registerApiContractCommand = (
     deliverWithService(createApiContractService, API_CONTRACT_PROVIDER.id),
   );
 
-/** One-shot contract inventory that owns the documents it opens. */
 const createApiContractService = () =>
   createArtifactInspectionService(
     API_CONTRACT_PROVIDER,

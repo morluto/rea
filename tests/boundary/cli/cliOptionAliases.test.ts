@@ -77,9 +77,6 @@ describe("CLI option aliases", () => {
   });
 
   it("refuses the schema key spelling with the documented flag", async () => {
-    // argvParser.test.ts covers each token shape (bare, inline value,
-    // negation) against the structured flag_spelling failure; this case
-    // checks the public CLI projection documented in getting-started/cli.md.
     const result = await serve(createCli({}), [
       "inspect-plist",
       "/nonexistent/REA.app",

@@ -4,7 +4,7 @@ import {
   createGhidraVerifierMcpSession,
 } from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
-import { readFile, mkdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
@@ -38,7 +38,7 @@ import {
 } from "./lib/verifier-run.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
-import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
 
 // Optional cross-target lane. No tool acquisition and no target execution.
@@ -54,28 +54,15 @@ const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
 // Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("dol");
-const workspaceFixture = await VerifierFixture.open({
-  prefix: "rea-dol-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
-  private: false,
-});
-const workspace = workspaceFixture.path;
-const runtime = join(workspace, "runtime");
-await mkdir(runtime);
-const baseEnv = {
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  TMPDIR: runtime,
-  REA_LOG_LEVEL: "silent",
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_PROCESS_RUN_ID: run.run_id,
-  GHIDRA_INSTALL_DIR: installation.installDir,
-  JAVA_HOME: installation.javaHome,
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-};
-for (const setting of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"]) {
-  if (process.env[setting] !== undefined)
-    baseEnv[setting] = process.env[setting];
-}
+const {
+  workspaceFixture,
+  workspace,
+  env: baseEnv,
+} = await openGhidraVerifierWorkspace(
+  "rea-dol-proof-",
+  installation,
+  run.run_id,
+);
 // The CLI shares one command owner, created before the lane starts a tool.
 const commands = await createVerifierCommands();
 

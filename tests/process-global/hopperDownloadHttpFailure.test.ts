@@ -77,13 +77,11 @@ const feed = (mainExeHash?: string) =>
     "Ubuntu / Mint": linuxRelease(mainExeHash),
   });
 
-/** Route controlled vendor responses by the exact caller-selected URL. */
 const vendor = (
   responses: Readonly<Record<string, () => Response | Promise<Response>>>,
 ) => {
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const respond = responses[String(input)];
-    // Native Fetch refuses credentialed URLs offline, echoing them in its error.
     if (respond === undefined && String(input) === credentialed)
       return nativeFetch(input, init);
     if (respond === undefined)
@@ -98,7 +96,6 @@ const failed = (status: number, cancel?: () => void) => () =>
     status,
   });
 
-/** Delivered guidance comes from the owning formatters; facts are checked independently. */
 const expectRequestFailure = (
   result: SetupHopperInstallResult,
   code: SetupFailureCode,

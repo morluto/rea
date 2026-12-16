@@ -17,6 +17,10 @@ const authoredSkill = async (
   root: string,
   files: Readonly<Record<string, string>>,
 ) => {
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ name: "rea-agents", version: "9.9.9" }),
+  );
   for (const [path, content] of Object.entries(files)) {
     const target = join(root, ".agents/skills/reverse-engineer-anything", path);
     await mkdir(join(target, ".."), { recursive: true });
@@ -35,9 +39,44 @@ describe("Cursor Marketplace plugin", () => {
     });
   });
 
-  it("keeps the committed skill identical to the authored skill", async () => {
+  it("keeps the committed skill synchronized with the authored skill", async () => {
     await expect(
       syncCursorPluginSkill({ root: repositoryRoot, check: true }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("pins each analysis occurrence independently of setup wording", async () => {
+    const root = await createTestTempDirectory("rea-cursor-plugin-pin-");
+    await authoredSkill(root, {
+      "SKILL.md": [
+        "---",
+        "name: reverse-engineer-anything",
+        "description: Use REA",
+        "---",
+        "",
+        "Run `npx rea-agents@latest setup` to update.",
+        "For setup notes, use `npx -y rea-agents@latest analyze-javascript-application setup --json`.",
+        "Run `npx rea-agents@latest setup`; then `npx rea-agents@latest inspect-artifact setup.bin`.",
+        "Use `npx -y rea-agents@latest` when no CLI is installed.",
+        "Keep other-package@latest and not-rea-agents@latest unrelated.",
+        "",
+      ].join("\n"),
+    });
+    await syncCursorPluginSkill({ root, check: false });
+    const shipped = await readFile(
+      join(root, ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md"),
+      "utf8",
+    );
+    expect(shipped.match(/rea-agents@latest setup/gu)).toHaveLength(2);
+    expect(shipped).toContain(
+      "rea-agents@9.9.9 analyze-javascript-application setup",
+    );
+    expect(shipped).toContain("rea-agents@9.9.9 inspect-artifact setup.bin");
+    expect(shipped).toContain("npx -y rea-agents@9.9.9`");
+    expect(shipped).toContain("other-package@latest");
+    expect(shipped).toContain("not-rea-agents@latest");
+    await expect(
+      syncCursorPluginSkill({ root, check: true }),
     ).resolves.toBeUndefined();
   });
 
@@ -86,6 +125,20 @@ describe("Cursor Marketplace plugin", () => {
       },
     };
     expect(cursorPluginBundleIssues(aligned)).toEqual([]);
+    expect(
+      cursorPluginBundleIssues({
+        ...aligned,
+        skillContent:
+          "Setup notes: npx rea-agents@latest inspect-artifact setup.bin",
+      }).map(({ field }) => field),
+    ).toEqual(["skill.specifier"]);
+    expect(
+      cursorPluginBundleIssues({
+        ...aligned,
+        skillContent: "npx rea-agents@latest setup; other-package@latest",
+      }),
+    ).toEqual([]);
+
     expect(
       cursorPluginBundleIssues({
         ...aligned,

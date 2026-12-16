@@ -24,7 +24,11 @@ import {
   createDoctorHostFixture,
   scopeChecksOf,
 } from "./application/Doctor.fixture.js";
-import { runDoctor, runDoctorOwned } from "./application/Doctor.js";
+import {
+  runDoctor,
+  runDoctorOwned,
+  systemDoctorHost,
+} from "./application/Doctor.js";
 import { MAC_HOPPER_SYSTEM_LAUNCHER } from "./hopperPaths/MacHopperPaths.js";
 import { waitForAbortable } from "./process/AbortablePromise.js";
 import * as commands from "./process/ExecFileOutput.js";
@@ -747,7 +751,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
     settingAffectsProbe("jadx", "PATH", { JAVA_HOME: "/opt/java" }, "linux"),
   ).toBe(false);
   expect(settingAffectsProbe("jadx", "PATH", {}, "linux")).toBe(true);
-  // Only Windows refuses an existing Ghidra project.
   expect(
     settingAffectsProbe("ghidra", "REA_GHIDRA_PROJECT_PATH", {}, "darwin"),
   ).toBe(false);
@@ -762,7 +765,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
       "linux",
     ),
   ).toBe(true);
-  // Ghidra still looks either the install directory or the JDK up on PATH.
   expect(
     settingAffectsProbe(
       "ghidra",
@@ -779,7 +781,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
       "linux",
     ),
   ).toBe(false);
-  // Kuna's cache root falls back to XDG_CACHE_HOME off Darwin and to HOME.
   expect(settingAffectsProbe("kuna", "XDG_CACHE_HOME", {}, "linux")).toBe(true);
   expect(settingAffectsProbe("kuna", "XDG_CACHE_HOME", {}, "darwin")).toBe(
     false,
@@ -792,8 +793,6 @@ test("decides whether an unresolved setting is one the probe actually reads", ()
       "linux",
     ),
   ).toBe(false);
-  // Only cache-location defaults are decided by a literal cache directory; an
-  // unresolved command or timeout still leaves the probe's answer unknown.
   expect(
     settingAffectsProbe(
       "kuna",
@@ -832,8 +831,6 @@ test("lets a selected client keep the terminal settings its registration omits",
 
 test("does not fill a registration's unresolvable expression from the terminal", async () => {
   const home = await createTestTempDirectory("rea-dsh-doctor-expression-");
-  // Harness keeps a Cordis expression in the patch, so this process cannot
-  // know what the client passes on; the terminal is not that value.
   await mkdir(join(home, ".dsh"), { recursive: true });
   await writeFile(
     join(home, ".dsh/cordis.patch.yml"),
@@ -864,8 +861,6 @@ test("does not fill a registration's unresolvable expression from the terminal",
 
 test("keeps a Qwen registration's variable expression out of the probe", async () => {
   const home = await createTestTempDirectory("rea-qwen-doctor-expression-");
-  // Qwen expands $VAR and ${VAR} from the environment it runs with, so a
-  // recorded ${PATH} is not the terminal PATH this process sees.
   await mkdir(join(home, ".qwen"), { recursive: true });
   await writeFile(
     join(home, ".qwen/settings.json"),
@@ -924,8 +919,6 @@ test.each([["win32"], ["linux"]] as const)(
         OTHER: "kept",
       });
     } else {
-      // POSIX names are case-sensitive: the lowercase registration keys are
-      // separate settings and the terminal's uppercase ones survive.
       expect(settings).toEqual({
         GHIDRA_INSTALL_DIR: "/terminal/ghidra",
         REA_JADX_MCP_JAR: "/terminal/jadx.jar",
@@ -1442,3 +1435,13 @@ test.each([
     ).toBe(expected);
   },
 );
+
+it("composes the macOS Hopper Python probe outside the shared doctor host", async () => {
+  const composed = createSystemDoctorHost({});
+  const shared = systemDoctorHost({ environment: {} });
+
+  expect(composed.macHopperPythonCheck).toBeTypeOf("function");
+  expect(shared.macHopperPythonCheck).toBeUndefined();
+  await composed.close?.();
+  await shared.close?.();
+});

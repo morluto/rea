@@ -96,8 +96,6 @@ describe.skipIf(process.platform === "win32")(
             ),
           });
           expect((await lstat(directory)).mode & 0o777).toBe(0o333);
-          // This fixture owns the directory. Apply the documented recovery,
-          // then exercise the same production acquisition again.
           await chmod(directory, 0o700);
           const recovered = await acquireLinuxHopperApplicationLease({
             directory,
@@ -315,7 +313,6 @@ describePosix("Linux Hopper application leases", () => {
       socket.on("close", () => sockets.delete(socket));
       socket.on("error", () => undefined);
       socket.write(response.subarray(0, split), () => {
-        // Let the client consume the incomplete UTF-8 sequence before the tail.
         setImmediate(() =>
           setImmediate(() => socket.end(response.subarray(split))),
         );

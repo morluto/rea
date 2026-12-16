@@ -16,7 +16,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { openArtifactTarget } from "../../support/mcp/artifactSession.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 
-/** Each 32-byte object is aligned, so object `n` starts at a fixed offset. */
 const objectOffset = (index: number): number => HEADER_BYTES + index * 32;
 
 const readPage = async (
@@ -80,7 +79,6 @@ mcpTest(
       onTestFinished,
       journalBytes({ objects }),
     );
-    // Past the 32-header inline window: headers 32..39 are retrievable.
     const later = pageResult(await readPage(client, parent, path, 32));
     expect(later.items).toHaveLength(8);
     expect(later.items[0]).toMatchObject({
@@ -94,11 +92,9 @@ mcpTest(
       next_offset: null,
       exhausted: true,
     });
-    // A page larger than one window stops at the window and names the next.
     const first = pageResult(await readPage(client, parent, path, 0, 64));
     expect(first.items).toHaveLength(32);
     expect(first.coverage).toMatchObject({ next_offset: 32, total: 40 });
-    // The last page holds exactly the final header; past it the page is empty.
     const last = pageResult(await readPage(client, parent, path, 39, 5));
     expect(last.items).toEqual([
       expect.objectContaining({ offset: objectOffset(39) }),
@@ -114,14 +110,11 @@ mcpTest(
   async ({ mcp, onTestFinished }) => {
     const objects = [
       ...Array.from({ length: 35 }, () => ({ type: 1, size: 32 })),
-      // Below the 16-byte object header: a self-contradictory declaration
-      // that ends the chain, reported at its own offset.
       { type: 3, size: 8 },
     ];
     const { client, path, parent } = await inventoryJournal(
       mcp,
       onTestFinished,
-      // The undersized object's 16-byte header must be readable in full.
       journalBytes({ objects, tailBytes: 16 }),
     );
     const page = pageResult(await readPage(client, parent, path, 32));
@@ -147,12 +140,9 @@ mcpTest(
       bytes,
     );
     pageResult(await readPage(client, parent, path, 32));
-    // The same length with one object retyped: shifted rows are impossible to
-    // detect from the page alone, so the digest must refuse it.
     const changed = Buffer.from(bytes);
     changed.writeUInt8(3, objectOffset(33));
     await writeFile(path, changed);
-    // The page binds the file to the inventory's root digest first.
     expect(
       parseMcpToolError(await readPage(client, parent, path, 32)),
     ).toMatchObject({
@@ -205,14 +195,11 @@ mcpTest(
       onTestFinished,
       bytes,
     );
-    // A byte-identical copy elsewhere pages under the same digest, while the
-    // Evidence's own subject path is never opened.
     const copy = join(await createTestTempDirectory("rea-journal-copy-"), "c");
     await writeFile(copy, bytes);
     await writeFile(path, "replaced\n");
     const page = pageResult(await readPage(client, parent, copy, 32));
     expect(page.items).toHaveLength(8);
-    // The view requires the explicit selection.
     const missing = await client.callTool({
       name: "inspect_analysis_view",
       arguments: {

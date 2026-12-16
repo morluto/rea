@@ -16,14 +16,12 @@ import {
   apktoolStringTableSummarySchema,
 } from "../apktoolResourcesView.js";
 
-/** Counts and table facts of one retained decode_android_resources result. */
 export const apktoolResourcesSummaryViewResultSchema = producerSummarySchema(
   "decode_android_resources",
   apktoolResourcesSummarySchema,
 );
 const { parent_operation } = apktoolResourcesSummaryViewResultSchema.shape;
 
-/** One page of decoded strings, with the selected tables' own completeness. */
 export const apktoolStringsViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   kind: z.literal("android-resources"),
@@ -36,7 +34,6 @@ export const apktoolStringsViewResultSchema = z.strictObject({
   byte_limited: z.boolean(),
 });
 
-/** One UTF-16 page of the decoded manifest text. */
 export const apktoolManifestViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   kind: z.literal("android-resources"),

@@ -252,3 +252,70 @@ it("preserves scoped IPC receiver provenance and rejects malformed scope metadat
     ).toBe(false);
   }
 });
+
+import { webBundleScriptAnalysisSchema } from "../../domain/webBundleScriptAnalysis.js";
+
+it("preserves known and unknown SDK base URLs across worker messages", () => {
+  for (const extra of [
+    { base_url: "https://api.example.test/supabase/" },
+    {},
+  ]) {
+    const summary = {
+      profile: "supabase-js",
+      origins: ["https://api.example.test"],
+      exported_clients: [
+        {
+          export_name: "db",
+          binding_id: "fixture-db",
+          origin: "https://api.example.test",
+          ...extra,
+        },
+      ],
+      has_sdk_marker: true,
+    };
+    const worker = {
+      ...analyzeJavaScriptStaticSource(""),
+      sdk_clients: [summary],
+    };
+    const web = {
+      status: "analyzed",
+      script_key: "scr_" + "1".repeat(64),
+      parse_status: "parsed",
+      visited_ast_nodes: 0,
+      widened_return_references: false,
+      observations: {
+        edges: [],
+        routes: [],
+        endpoints: [],
+        webmcp_declarations: [],
+        unresolved_endpoints: [],
+        sdk_clients: [summary],
+      },
+      inferences: [],
+    };
+    expect(
+      javaScriptWorkerStaticAnalysisSchema.parse(
+        JSON.parse(JSON.stringify(worker)),
+      ),
+    ).toEqual(worker);
+    expect(
+      webBundleScriptAnalysisSchema.parse(JSON.parse(JSON.stringify(web))),
+    ).toEqual(web);
+    const invalid = {
+      ...summary,
+      exported_clients: [{ ...summary.exported_clients[0], base_url: 123 }],
+    };
+    expect(
+      javaScriptWorkerStaticAnalysisSchema.safeParse({
+        ...worker,
+        sdk_clients: [invalid],
+      }).success,
+    ).toBe(false);
+    expect(
+      webBundleScriptAnalysisSchema.safeParse({
+        ...web,
+        observations: { ...web.observations, sdk_clients: [invalid] },
+      }).success,
+    ).toBe(false);
+  }
+});

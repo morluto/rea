@@ -9,8 +9,6 @@ export function t(message, values = {}) {
   );
 }
 
-// A language chosen in the selector, accepted from the offer or declined by
-// dismissing it is the reader's choice; the offer never appears again.
 const LANGUAGE_CHOICE = "rea-language";
 
 function rememberLanguage(code) {
@@ -30,7 +28,6 @@ function followLanguage(link) {
     rememberLanguage(link.dataset.language);
   };
   link.addEventListener("click", choose);
-  // A middle click opens the edition in a new tab without a click event.
   link.addEventListener("auxclick", (event) => {
     if (event.button === 1) choose();
   });
@@ -51,22 +48,35 @@ if (picker !== null) {
   });
 }
 
-// Match one browser preference to an edition: the exact tag first, then the
-// same base language. Chinese chooses its script from the preference and
-// never offers the other script.
-function matchLanguage(preference, codes) {
-  const tag = preference.toLowerCase();
-  const exact = codes.find((code) => code.toLowerCase() === tag);
-  if (exact !== undefined) return exact;
-  const base = tag.split("-")[0];
-  const sameBase = codes.filter(
-    (code) => code.toLowerCase().split("-")[0] === base,
-  );
-  if (base === "zh") {
-    const preferred = /^zh-(hant|tw|hk|mo)\b/.test(tag) ? "zh-TW" : "zh-CN";
-    return sameBase.find((code) => code === preferred);
+function matchLanguage(preference, editions) {
+  let locale;
+  try {
+    locale = new Intl.Locale(preference);
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
   }
-  return sameBase[0];
+  const exact = editions.find(
+    (edition) => edition.locale.baseName === locale.baseName,
+  );
+  if (exact !== undefined) return exact.link;
+  const sameLanguage = editions.filter(
+    (edition) => edition.locale.language === locale.language,
+  );
+  if (locale.language === "zh" && locale.script === undefined) {
+    const preferredRegion = ["TW", "HK", "MO"].includes(locale.region)
+      ? "TW"
+      : "CN";
+    return sameLanguage.find(
+      (edition) => edition.locale.region === preferredRegion,
+    )?.link;
+  }
+  if (locale.script !== undefined) {
+    return sameLanguage.find(
+      (edition) => edition.locale.maximize().script === locale.script,
+    )?.link;
+  }
+  return sameLanguage[0]?.link;
 }
 
 function offerLanguage(link, current) {
@@ -92,14 +102,12 @@ function offerLanguage(link, current) {
   document.body.append(notice);
 }
 
-// Offer the edition that matches the browser's languages when it differs from
-// this page. Only editions with a complete translation of this page qualify.
 function suggestLanguage() {
   if (picker === null) return;
   try {
     if (localStorage.getItem(LANGUAGE_CHOICE) !== null) return;
   } catch {
-    return; // A choice that cannot be remembered would be offered on every page.
+    return;
   }
   const links = [...picker.querySelectorAll("a[data-language]")];
   const current = links.find(
@@ -111,15 +119,13 @@ function suggestLanguage() {
       (link) => link.hreflang,
     ),
   );
-  const editions = links.filter(
-    (link) => link === current || translated.has(link.dataset.language),
-  );
-  const codes = editions.map((link) => link.dataset.language);
+  const editions = links
+    .filter((link) => link === current || translated.has(link.dataset.language))
+    .map((link) => ({ link, locale: new Intl.Locale(link.dataset.language) }));
   for (const preference of navigator.languages ?? [navigator.language]) {
-    const code = matchLanguage(preference, codes);
-    if (code === undefined) continue;
-    if (code !== current.dataset.language)
-      offerLanguage(editions[codes.indexOf(code)], current.dataset.language);
+    const link = matchLanguage(preference, editions);
+    if (link === undefined) continue;
+    if (link !== current) offerLanguage(link, current.dataset.language);
     return;
   }
 }

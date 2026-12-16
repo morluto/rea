@@ -19,12 +19,8 @@ import {
   type BuildConsent,
 } from "../../domain/desktop/appWithheld.js";
 import {
-  gzipInside,
-  isUncheckedGzip,
-  MAX_GUNZIPPED_BYTES,
   redactSecrets,
   redactSecretsInJson,
-  secretsIn,
   type KnownSecret,
 } from "../../domain/desktop/buildSecrets.js";
 import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
@@ -45,24 +41,28 @@ import {
   WORK,
 } from "./DesktopBuildCommands.js";
 import {
+  scanSeedFile,
+  uncheckedSeedText,
+  type UncheckedSeed,
+} from "./DesktopSeedSecretScan.js";
+import {
   planOutputTree,
   writeOutputTree,
   desktopOutputFailure,
   type DesktopOutputCompletion,
 } from "./DesktopOutputTree.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { artifactReadCancelledBy } from "../../resources/index.js";
 
 const EXPORT = "export_build_environment";
 const exportResultSchema = z.looseObject({
   environment: z.string(),
   seed_files: z.array(z.string()),
   scrubbed_files: z.array(z.string()),
-  // An export from before gzip seeds were listed apart has none.
   recompressed_files: z.array(z.string()).default([]),
   unscrubbed_files: z.array(z.string()),
   limitations: z.array(z.string()),
   tasks: z.array(jsonValueSchema),
-  // An export from before withheld files were listed has none.
   withheld_files: z
     .array(
       z.looseObject({
@@ -75,13 +75,11 @@ const exportResultSchema = z.looseObject({
   consented_files: z.array(z.string()).default([]),
 });
 
-/** One task the export takes, with the checkpoint its end state is read at. */
 interface BuildExportTask {
   readonly task: z.output<typeof desktopTaskSchema>;
   readonly end_checkpoint?: string | undefined;
 }
 
-/** What the agent asks the export for: its tasks, the folder here, optionally the environment's name, files to withhold, and whether to seed withheld state with the person's consent. */
 export interface BuildExportRequest {
   readonly tasks: readonly BuildExportTask[];
   readonly directory: string;
@@ -90,14 +88,12 @@ export interface BuildExportRequest {
   readonly seed_sign_in?: boolean | undefined;
 }
 
-/** A withheld file as the export reports it: the variable a deploy reads and the handle of the secret file REA keeps its bytes in. */
 type WithheldReport = {
   readonly file: string;
   readonly variable: string;
   readonly handle: string;
 };
 
-/** An exported bundle brought back to this host. */
 export type ExportedBuild = {
   readonly directory: string;
   readonly environment: string;
@@ -113,41 +109,24 @@ export type ExportedBuild = {
   readonly consented_files: string[];
 };
 
-/** Explicitly supplied secrets the bundle may not hold. */
 interface BundleGuard {
   readonly secrets: readonly KnownSecret[];
 }
 
-/** Why a fetched file is held back: known secrets or an unchecked gzip. */
-const heldBack = (
-  file: { readonly path: string; readonly bytes: Buffer },
-  guard: BundleGuard,
-) => {
-  // A gzip file is decompressed once for the secret checks.
-  const inner = guard.secrets.length === 0 ? undefined : gzipInside(file.bytes);
-  return {
-    handles: [
-      ...new Set([
-        ...secretsIn(Buffer.from(file.path), guard.secrets),
-        ...secretsIn(file.bytes, guard.secrets, inner),
-      ]),
-    ],
-    unchecked: guard.secrets.length > 0 && isUncheckedGzip(file.bytes, inner),
-  };
-};
-
-/** The refusal of gzip files too large for REA to check for known secrets. */
 const uncheckedRefusal = (
-  holding: readonly { readonly path: string }[],
+  holding: readonly {
+    readonly path: string;
+    readonly unchecked: UncheckedSeed;
+  }[],
   directory: string,
+  secrets: readonly KnownSecret[],
 ) =>
   refused(
     EXPORT,
-    `REA could not check inside ${counted(holding.map(({ path }) => path))}: each is a gzip file that expands past ${String(MAX_GUNZIPPED_BYTES / 1024 / 1024)} MiB, the most REA decompresses to look for known secrets, so REA wrote none of the bundle to ${directory}.`,
+    uncheckedSeedText(holding, directory, secrets),
     "Keep each such file out of the seed: delete it in the app before marking seed, or capture again on a new build computer without it, then export again.",
   );
 
-/** The refusal of a bundle whose files hold secrets: each secret's handle and the files, the values in their names redacted. */
 const secretsRefusal = (
   holding: readonly { readonly path: string; readonly handles: string[] }[],
   secrets: readonly KnownSecret[],
@@ -162,11 +141,6 @@ const secretsRefusal = (
   );
 };
 
-/**
- * Bring the bundle back straight into the caller's new or empty folder, each
- * checked answer written before the next is fetched; a failure leaves no
- * partial folder.
- */
 const writeBundle = async (
   computer: ControlledComputer,
   bundle: string,
@@ -184,7 +158,7 @@ const writeBundle = async (
   const holding: {
     path: string;
     handles: string[];
-    unchecked: boolean;
+    unchecked?: UncheckedSeed;
   }[] = [];
   const completion = await writeOutputTree(
     await planOutputTree(directory, { operation: EXPORT, field: "directory" }),
@@ -194,10 +168,15 @@ const writeBundle = async (
         bundle,
         {
           file: async (file) => {
-            // Keep back known secrets and files REA could not check.
-            const held = heldBack(file, guard);
-            if (held.handles.length > 0 || held.unchecked) {
-              holding.push({ path: file.path, ...held });
+            const held = await scanSeedFile(file, guard.secrets, signal);
+            if (held.handles.length > 0 || held.unchecked !== undefined) {
+              holding.push({
+                path: file.path,
+                handles: [...held.handles],
+                ...(held.unchecked === undefined
+                  ? {}
+                  : { unchecked: held.unchecked }),
+              });
               return;
             }
             await tree.write(
@@ -213,8 +192,13 @@ const writeBundle = async (
       const secret = holding.filter(({ handles }) => handles.length > 0);
       if (secret.length > 0)
         throw secretsRefusal(secret, guard.secrets, directory);
-      const unchecked = holding.filter((held) => held.unchecked);
-      if (unchecked.length > 0) throw uncheckedRefusal(unchecked, directory);
+      const unchecked = holding.flatMap((held) =>
+        held.unchecked === undefined
+          ? []
+          : [{ path: held.path, unchecked: held.unchecked }],
+      );
+      if (unchecked.length > 0)
+        throw uncheckedRefusal(unchecked, directory, guard.secrets);
     },
     { operation: EXPORT, field: "directory" },
     signal,
@@ -222,7 +206,6 @@ const writeBundle = async (
   return { ...fetched, completion };
 };
 
-/** The export's arguments past the capture and the bundle: the tasks and each one's end, the ends, the install, and withheld state with its consents. */
 const exportArguments = (
   capture: {
     readonly folder: string;
@@ -246,7 +229,6 @@ const exportArguments = (
     `${task.name}=${end ?? END_CHECKPOINT}`,
   ]),
   ...ENDS,
-  // The building agent made the seed in this computer for the task.
   "--synthetic-seed",
   "--screens",
   `${capture.folder}/screens`,
@@ -269,11 +251,9 @@ const exportArguments = (
   "--json",
 ];
 
-/** The consent records as `consent.json` holds them. */
 const consentFile = (consents: readonly BuildConsent[]): string =>
   `${JSON.stringify({ consents }, null, 2)}\n`;
 
-/** Keep each withheld file's bytes as a secret, fetched from beside the bundle, reported by the handle that keeps it; none leaves REA otherwise. */
 const keepWithheld = async (
   computer: ControlledComputer,
   folder: string,
@@ -315,32 +295,19 @@ const keepWithheld = async (
   }));
 };
 
-/** The stopped capture an export runs on, and what it holds back and records. */
 interface ExportCapture {
   readonly folder: string;
   readonly attempt: number;
-  /** The URL a computer downloads the app's `.deb` from, when the capture says apt does not install it. */
   readonly packageUrl?: string;
   readonly downloadInstall?: DownloadInstall;
-  /** The packages the request named beside the app, which the bundle installs beside it too. */
   readonly extraPackages: readonly string[];
-  /** The secrets no bundle may hold, and where the withheld files' bytes are kept as secrets. */
   readonly secrets: readonly KnownSecret[];
   readonly keep: (handle: string, bytes: Buffer) => Promise<string>;
-  /** Whether both sign-in checkpoints were marked, and the consents the person gave. */
   readonly signIn: boolean;
   readonly consents: readonly BuildConsent[];
-  /** The checkpoints the capture took, which say whether a task has a near miss its readers also read. */
   readonly checkpoints?: ReadonlySet<string> | undefined;
 }
 
-/**
- * Export a stopped capture in the computer with the agent's tasks, seeded at
- * `seed` and each checked at its own end, `end` by default, into a new
- * folder of the work folder, then bring the bundle back and write it into
- * the caller's folder. A task the export refuses is refused with the
- * export's own reason.
- */
 export const exportBuild = async (
   computer: ControlledComputer,
   capture: ExportCapture,
@@ -372,9 +339,6 @@ export const exportBuild = async (
       }
     | undefined;
   try {
-    // Admit the host folder by the rule the bundle is written under before
-    // running anything in the computer, so an unusable folder is refused
-    // before the in-computer export runs rather than when its bundle returns.
     await planOutputTree(request.directory, {
       operation: EXPORT,
       field: "directory",
@@ -390,7 +354,6 @@ export const exportBuild = async (
         download: downloadPath,
       }),
     ];
-    // Each task's readers run at its end and the seed, and at its near miss when the capture took one.
     const timeoutS =
       BUILD_REA_TIMEOUT_S +
       request.tasks.reduce(
@@ -481,8 +444,9 @@ export const exportBuild = async (
     const failure =
       cause instanceof AnalysisError
         ? cause
-        : signal.aborted && cause === signal.reason
-          ? cancelledBy(EXPORT, carriedReason(cause))
+        : signal.aborted &&
+            (cause === signal.reason || artifactReadCancelledBy(cause, signal))
+          ? cancelledBy(EXPORT, carriedReason(signal.reason))
           : adapterError(
               EXPORT,
               redactSecrets(errorMessage(cause), capture.secrets),

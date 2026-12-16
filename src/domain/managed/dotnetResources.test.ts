@@ -67,7 +67,6 @@ const value = (
 
 describe("dotnetResourceNameHash", () => {
   it("matches the hashes ResourceWriter stored in a .NET Framework resource set", () => {
-    // Read from the hash table of a set written by .NET Framework 4.8.
     expect(dotnetResourceNameHash("greeting")).toBe(-2143672700);
     expect(dotnetResourceNameHash("views/searchitemlist.baml")).toBe(
       -929394271,
@@ -87,7 +86,6 @@ describe("readInt7", () => {
       ok: true,
       value: { value: 128, size: 2 },
     });
-    // -1 is how version 1 sets mark a null value.
     expect(readInt7(Buffer.of(0xff, 0xff, 0xff, 0xff, 0x0f), 0)).toEqual({
       ok: true,
       value: { value: -1, size: 5 },
@@ -117,7 +115,6 @@ describe("hasDotnetResourcesHeader", () => {
   });
 });
 
-/** The ParseFailureError a header parse throws, as its failure facts. */
 const headerFailure = (
   bytes: Buffer,
   limits = LIMITS,
@@ -150,7 +147,6 @@ describe("readDotnetResourceSetHeader", () => {
       resourceCount: 2,
       typeNames: ["Contoso.Point, Contoso"],
     });
-    // The hash table is 8-byte aligned after the type names.
     expect((parsed.nameSectionOffset - 4 - 2 * 8) % 8).toBe(0);
     const nameSection = littleEndian(
       bytes.subarray(parsed.nameSectionOffset, parsed.dataSectionOffset),
@@ -362,12 +358,10 @@ describe("readDotnetResourceValue", () => {
         dateTimeKind: "unspecified",
       },
     });
-    // ToBinary stores a Local value as its UTC instant.
     expect(value(resourceDateTime(ticks, 2))).toMatchObject({
       ok: true,
       value: { value: "2026-12-05T13:14:15.0001234Z", dateTimeKind: "local" },
     });
-    // Past DateTime.MaxValue.
     expect(
       value(resourceDateTime(3_155_378_976_000_000_000n, 0)),
     ).toMatchObject({ ok: true, value: { value: null } });

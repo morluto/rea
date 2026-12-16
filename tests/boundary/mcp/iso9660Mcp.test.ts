@@ -38,7 +38,6 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
     const reply = await call("inspect_artifact", {});
     const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
-    // Joliet names are walked; the primary tree is not, so coverage is open.
     expect(inventory.coverage.status).toBe("unknown");
     expect(inventory.occurrences).toContainEqual(
       expect.objectContaining({
@@ -68,7 +67,6 @@ it("retains ISO 9660 volume and entry facts through compiled MCP", async () => {
         sha256: createHash("sha256").update(payload).digest("hex"),
       }),
     );
-    // A whole-image extraction cannot materialize the interleaved file.
     const { error } = parseMcpToolError(await call("extract_artifact", {}));
     expect(error).toMatchObject({
       details: { operation: "extract_artifact", reason: "unavailable" },

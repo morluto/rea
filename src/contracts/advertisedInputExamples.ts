@@ -2,13 +2,6 @@ import type { ToolContract } from "./toolContractTypes.js";
 import { evidenceSchema } from "../domain/evidence.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-// Hosts forward every advertised input schema to the model on each turn. A
-// canonical example that embeds complete producer Evidence repeats a prior
-// result's bytes in that context while showing nothing about argument choice
-// that the schema and descriptions do not already state; agents pass Evidence
-// they received rather than composing it.
-
-/** The Evidence identifier of a complete Evidence record, or undefined. */
 const evidenceRecordId = (value: {
   readonly [key: string]: JsonValue;
 }): string | undefined =>
@@ -18,7 +11,6 @@ const evidenceRecordId = (value: {
     ? value.evidence_id
     : undefined;
 
-/** Replace each embedded complete Evidence record with its exact retained reference. */
 const referenceEmbeddedEvidence = (value: JsonValue) => {
   let embedsEvidence = false;
   const visit = (child: JsonValue): JsonValue => {
@@ -37,13 +29,6 @@ const referenceEmbeddedEvidence = (value: JsonValue) => {
   return { value: projected, embedsEvidence };
 };
 
-/**
- * Examples advertised in a tool's input schema. Embedded complete Evidence is
- * shown as its exact same-session retained reference when the canonical input
- * schema accepts that form; an example that can only carry inline Evidence
- * stays in the canonical contract and its executable tests but leaves the
- * advertisement. Every advertised example is a distinct valid canonical input.
- */
 export const advertisedInputExamples = (
   contract: Pick<ToolContract, "inputSchema" | "examples">,
 ): readonly JsonValue[] => {

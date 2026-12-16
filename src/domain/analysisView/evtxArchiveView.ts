@@ -10,7 +10,6 @@ import {
   summaryViewSchema,
 } from "./analysisViewShape.js";
 
-/** Records are paged by the tool's own `offset`, so summary is the only retained view. */
 export const evtxArchiveCompleteDeliveryShape = completeDelivery();
 export const evtxArchiveSummaryDeliveryShape =
   summaryDelivery(summaryViewSchema);
@@ -22,7 +21,6 @@ export const evtxArchiveSummarySchema = evtxArchiveSchema.pick({
   summary: true,
   source_coverage: true,
 });
-/** Project retained format facts; the complete collection stays in the parent. */
 export const projectEvtxArchiveView = createSummaryReportProjector(
   evtxArchiveSchema,
   "EvtxArchive Evidence supports the summary view; retrieve the parent Evidence for the complete inventory.",

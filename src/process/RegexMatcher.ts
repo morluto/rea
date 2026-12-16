@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -485,7 +486,7 @@ export const regexMatchingDeadlineError = (
   new AnalysisResourceConstraintError(
     operation,
     "cpu",
-    `Regex matching exceeded its supervised deadline of ${String(deadline.deadlineMs)} ms (source ${deadline.source}). ${regexMatchingDeadlineRecovery(deadline)}`,
+    `Regex matching exceeded its supervised deadline of ${String(deadline.deadlineMs)} ms (source ${deadline.source}). ${regexMatchingDeadlineRecovery(deadline)} Simplify the ECMAScript Unicode regex or use literal mode.`,
     {
       matching_deadline_ms: deadline.deadlineMs,
       matching_deadline_source: deadline.source,
@@ -496,7 +497,6 @@ export const regexMatchingDeadlineError = (
         deadline.deadlineMs,
         deadline.source,
       ),
-      remediationAction: `${regexMatchingDeadlineRecovery(deadline)} Simplify the ECMAScript Unicode regex or use literal mode, then retry.`,
       // A one-shot invocation has ended its session before the caller retries.
       continuingCallerGuidance: {
         userMessage: "The service remains available.",
@@ -538,8 +538,9 @@ export const regexWorkerHeapError = (
               request.source,
             ),
           }
-        : {}),
-      remediationAction: `${heapBound(heap, request)} Set ${REGEX_WORKER_HEAP_REQUEST_SETTING} in the environment that starts the next REA invocation. Restart REA after changing --max-old-space-size. A launch --max-old-space-size-percentage takes precedence over that flag in either order. Simplify the pattern or use literal mode.`,
+        : {
+            remediationAction: `${heapBound(heap, request)} Set ${REGEX_WORKER_HEAP_REQUEST_SETTING} in the environment that starts the next REA invocation. Restart REA after changing --max-old-space-size. A launch --max-old-space-size-percentage takes precedence over that flag in either order. Simplify the pattern or use literal mode.`,
+          }),
       continuingCallerGuidance: {
         remediationAction: `${heapBound(heap, request, regexWorkerHeapRequestContinuingRecovery(request))} Call update_analysis_settings with setting regex.worker_heap_request_mib to change the request for the next worker in this session. Launch heap flags can still override it. The launch seed remains ${REGEX_WORKER_HEAP_REQUEST_SETTING}. A launch --max-old-space-size-percentage takes precedence over --max-old-space-size in either order. Simplify the pattern or use literal mode.`,
       },
@@ -1101,7 +1102,7 @@ export const matchRegexValues = async (input: {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        input.signal?.removeEventListener("abort", onAbort);
+        listener?.[Symbol.dispose]();
         resolve(result);
       };
       const onAbort = () =>
@@ -1116,13 +1117,17 @@ export const matchRegexValues = async (input: {
           finish(err(regexMatchingDeadlineError(input.operation, deadline))),
         Math.max(0, deadline.deadlineMs - (performance.now() - startedAt)),
       );
-      input.signal?.addEventListener("abort", onAbort, { once: true });
+      const listener =
+        input.signal === undefined
+          ? undefined
+          : addAbortListener(input.signal, onAbort);
       if (input.signal?.aborted) {
         reusable = true;
         onAbort();
         return;
       }
       pooled.onMessage = (message: unknown) => {
+        if (settled) return;
         const reply = parseWorkerReply(message, input.values.length);
         switch (reply.kind) {
           case "malformed":

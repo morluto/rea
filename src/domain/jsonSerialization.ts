@@ -1,8 +1,8 @@
+import { Budget } from "./budget.js";
 import { jsonControlEscapeLength } from "./jsonStringByteLength.js";
 import { isImmutableJsonSnapshot } from "./immutableJson.js";
 import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
-/** Exact UTF-16 code units of a JSON string, including escaping and quotes. */
 export const jsonStringCodeUnits = (value: string): number => {
   let length = value.length + 2;
   for (let index = 0; index < value.length; index += 1) {
@@ -17,18 +17,15 @@ export const jsonStringCodeUnits = (value: string): number => {
   return length;
 };
 
-/** Values omitted from a JSON object's properties. */
 export const isJsonOmittedValue = (value: unknown): boolean =>
   value === undefined ||
   typeof value === "function" ||
   typeof value === "symbol";
 
-/** Encode ordinary JSON as bounded string parts without a document-sized allocation. */
 export function* jsonParts(value: unknown, pretty = false): Generator<string> {
   yield* encodeValue(value, pretty, false);
 }
 
-/** Exact UTF-8 JSON bytes up to the budget, or a count that exceeds it. */
 export const jsonByteLength = (
   value: unknown,
   maximum = Number.POSITIVE_INFINITY,
@@ -41,14 +38,12 @@ export const jsonByteLength = (
   return bytes;
 };
 
-/** Exact UTF-16 code units of ordinary JSON without allocating the whole document. */
 export const jsonTextCodeUnits = (value: unknown): number => {
   let length = 0;
   for (const part of jsonParts(value)) length += part.length;
   return length;
 };
 
-/** Encode validated JSON with canonical key ordering without allocating the whole document. */
 export function* canonicalJsonParts(value: unknown): Generator<string> {
   yield* encodeValue(value, false, true);
 }
@@ -84,7 +79,6 @@ const validateRemainingJson = (
   }
 };
 
-/** Compare ordinary JSON text iteratively, fast-pathing identical immutable subtrees. */
 export const equalJsonText = (left: unknown, right: unknown): boolean => {
   const ancestorsLeft = new Set<object>();
   const ancestorsRight = new Set<object>();
@@ -168,7 +162,6 @@ const isValidJsonScalar = (value: unknown): boolean =>
   typeof value === "boolean" ||
   (typeof value === "number" && Number.isFinite(value));
 
-/** Buffer JSON parts while preserving complete UTF-16 surrogate pairs. */
 export function* bufferedJsonParts(parts: Iterable<string>): Generator<string> {
   let buffer = "";
   for (const part of parts) {
@@ -181,9 +174,29 @@ export function* bufferedJsonParts(parts: Iterable<string>): Generator<string> {
   if (buffer !== "") yield buffer;
 }
 
-/** Keep a surrogate pair in the same JSON.stringify and UTF-8 write. */
+const STRING_CHUNK_CHARACTERS = 8192;
+
+export class JsonKeyEncoder {
+  readonly #keys = new Map<string, string>();
+  readonly #budget = new Budget(STRING_CHUNK_CHARACTERS);
+
+  encode(key: string): string | undefined {
+    if (key.length > STRING_CHUNK_CHARACTERS) return undefined;
+    const saved = this.#keys.get(key);
+    if (saved !== undefined) return saved;
+    const text = JSON.stringify(key);
+    if (this.#budget.tryCharge(text.length)) this.#keys.set(key, text);
+    return text;
+  }
+
+  clear(): void {
+    this.#keys.clear();
+    this.#budget.restore(0);
+  }
+}
+
 export const jsonStringChunkEnd = (value: string, start: number): number => {
-  const end = Math.min(start + 8192, value.length);
+  const end = Math.min(start + STRING_CHUNK_CHARACTERS, value.length);
   return splitsSurrogatePair(value, end) ? end - 1 : end;
 };
 
@@ -197,7 +210,6 @@ function* encodeLongString(value: string): Generator<string> {
   yield '"';
 }
 
-/** Encoded text accumulated before it is yielded as one part. */
 const PART_CHARACTERS = 16 * 1024;
 
 const INDENT_SPACES = " ".repeat(PART_CHARACTERS);
@@ -214,10 +226,11 @@ interface ContainerFrame {
   memberItem: unknown;
 }
 
-/** Encoded text of a scalar, or undefined for a container or a long string. */
 const scalarText = (value: unknown): string | undefined => {
   if (typeof value === "string")
-    return value.length <= 8192 ? JSON.stringify(value) : undefined;
+    return value.length <= STRING_CHUNK_CHARACTERS
+      ? JSON.stringify(value)
+      : undefined;
   if (value === null) return "null";
   return isValidJsonScalar(value) ? String(value) : undefined;
 };
@@ -252,7 +265,6 @@ const openContainer = (
   };
 };
 
-/** Advance to the next written member in-place, avoiding per-member object allocations. */
 const advanceMember = (frame: ContainerFrame): boolean => {
   while (frame.index < frame.count) {
     const index = frame.index;
@@ -268,8 +280,6 @@ const advanceMember = (frame: ContainerFrame): boolean => {
     const item: unknown = (frame.value as Readonly<Record<string, unknown>>)[
       key
     ];
-    // Incur's filter can select inherited methods. Match native JSON's
-    // omission without eagerly reading the rest of a bounded result.
     if (!isJsonOmittedValue(item)) {
       frame.memberKey = key;
       frame.memberItem = item;
@@ -281,11 +291,6 @@ const advanceMember = (frame: ContainerFrame): boolean => {
   return false;
 };
 
-/**
- * Encode iteratively into bounded parts. Recursive `yield*` delegation passed
- * every token through one generator frame per nesting level, which dominated
- * the cost of writing large nested results.
- */
 function* encodeValue(
   root: unknown,
   pretty: boolean,
@@ -294,6 +299,7 @@ function* encodeValue(
   const ancestors = new Set<object>();
   const stack: ContainerFrame[] = [];
   let buffer = "";
+  let keys: JsonKeyEncoder | undefined;
   let pending: unknown = root;
   let hasPending = true;
   while (true) {
@@ -302,7 +308,6 @@ function* encodeValue(
       const text = scalarText(pending);
       if (text !== undefined) buffer += text;
       else if (typeof pending === "string") {
-        // A long string is split into surrogate-safe parts of its own.
         if (buffer !== "") yield buffer;
         buffer = "";
         yield* encodeLongString(pending);
@@ -313,6 +318,8 @@ function* encodeValue(
           ancestors,
           canonical,
         );
+        if (keys === undefined && !frame.array && stack.at(-1)?.array)
+          keys = new JsonKeyEncoder();
         stack.push(frame);
         buffer += frame.array ? "[" : "{";
       }
@@ -332,8 +339,6 @@ function* encodeValue(
       }
       buffer += "\n";
       let spaces = 2 * (frame.depth + (hasMember ? 1 : 0));
-      // Deep indentation can itself fill several parts. Reuse one whitespace
-      // block so neither the string allocation nor its retention grows with depth.
       while (buffer.length + spaces >= PART_CHARACTERS) {
         const available = PART_CHARACTERS - buffer.length;
         yield buffer + INDENT_SPACES.slice(0, available);
@@ -349,7 +354,10 @@ function* encodeValue(
       continue;
     }
     if (frame.memberKey !== undefined) {
-      const key = scalarText(frame.memberKey);
+      const key =
+        keys === undefined
+          ? scalarText(frame.memberKey)
+          : keys.encode(frame.memberKey);
       if (key !== undefined) buffer += key;
       else {
         if (buffer !== "") yield buffer;

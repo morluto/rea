@@ -67,14 +67,23 @@ export function classifyFailure({
   for (const [reason, failed] of Object.entries(gates))
     if (failed()) return outcome("unknown", reason);
   const keys = diagnostics.map(diagnosticKey);
-  const mainKeys = new Set(mainDiagnostics.map(diagnosticKey).filter(Boolean));
+  const remaining = new Map();
+  for (const item of mainDiagnostics) {
+    const key = diagnosticKey(item);
+    if (key !== null) remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
   if (keys.some((key) => key === null))
     return outcome("unknown", "diagnostic_shape_not_supported");
-  if (!keys.every((key) => mainKeys.has(key)))
-    return outcome(
-      "unknown",
-      "main_run_does_not_contain_the_same_structured_diagnostic",
-    );
+  // Repeated messages can represent different source locations in the same file.
+  for (const key of keys) {
+    const count = remaining.get(key) ?? 0;
+    if (count === 0)
+      return outcome(
+        "unknown",
+        "main_run_does_not_contain_the_same_structured_diagnostic",
+      );
+    remaining.set(key, count - 1);
+  }
   const blobStatus = blobIdentityStatus(diagnostics, blobs);
   if (blobStatus !== "identical")
     return outcome(

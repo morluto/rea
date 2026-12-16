@@ -39,6 +39,7 @@ import * as protobufDescriptorsModule from "./cli/protobufDescriptorCommands.js"
 import * as managedFeatureInventoryModule from "./cli/managedFeatureInventoryCommands.js";
 import * as debPackageModule from "./cli/debPackageCommands.js";
 import * as nugetNupkgModule from "./cli/nugetNupkgCommands.js";
+import * as pythonWheelModule from "./cli/pythonWheelCommands.js";
 import * as vsixPackageModule from "./cli/vsixPackageCommands.js";
 import * as ociImageLayoutModule from "./cli/ociImageLayoutCommands.js";
 import * as yaraModule from "./cli/yaraCommands.js";
@@ -47,6 +48,7 @@ import * as v8CodeCacheModule from "./cli/v8CodeCacheCommands.js";
 import * as mavenGradleMetadataModule from "./cli/mavenGradleMetadataCommands.js";
 import * as sqliteModule from "./cli/sqliteCommands.js";
 import * as artifactModule from "./cli/artifactCommands.js";
+import * as artifactComparisonModule from "./cli/artifactComparisonCommand.js";
 import * as managedModule from "./cli/managedCommands.js";
 import * as firmwareModule from "./cli/firmwareCommands.js";
 import * as uefiModule from "./cli/uefiCommands.js";
@@ -110,6 +112,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   managedFeatureInventory: managedFeatureInventoryModule,
   debPackage: debPackageModule,
   nugetNupkg: nugetNupkgModule,
+  pythonWheel: pythonWheelModule,
   vsixPackage: vsixPackageModule,
   ociImageLayout: ociImageLayoutModule,
   yara: yaraModule,
@@ -118,6 +121,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   mavenGradleMetadata: mavenGradleMetadataModule,
   sqlite: sqliteModule,
   artifact: artifactModule,
+  artifactComparison: artifactComparisonModule,
+  appleBundleArtifact: artifactModule,
   managed: managedModule,
   firmware: firmwareModule,
   uefi: uefiModule,
@@ -154,12 +159,6 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   nativeFunctionMatching: nativeFunctionMatchingModule,
 };
 
-/**
- * Build the complete one-shot Incur CLI without starting Hopper at import time.
- * Analysis commands acquire and close their own sessions; bare `mcp` and
- * `--mcp` are intercepted by the executable dispatcher before this module loads.
- * One-shot commands load only their own registrars; see `cliLoader.ts`.
- */
 export const createCli = (
   selectedEnvironment: Readonly<
     Record<string, string | undefined>
@@ -182,8 +181,6 @@ export const createCli = (
     })),
   });
 
-// Direct execution needs a visible failure pointing to the dispatcher. Imports
-// only expose the registry. A normal exit lets piped stderr drain completely.
 if (isDirectEntrypoint(CURRENT_ENTRYPOINT_PATH, import.meta.url)) {
   process.stderr.write(
     "dist/cli.js is the command registry, not the CLI entry point. Run `rea` (scripts/rea.mjs) instead.\n",

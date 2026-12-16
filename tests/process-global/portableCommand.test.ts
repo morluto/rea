@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -8,6 +8,7 @@ import {
   executePortableBatchHelp,
   executePortableCommand,
 } from "../../scripts/lib/portable-command.mjs";
+import { prepareLauncherProbe } from "../fixtures/portableLauncher.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createVerifierCommands } from "../../scripts/lib/verify-commands.mjs";
 import {
@@ -16,18 +17,6 @@ import {
   superviseWindowsOwnedProcess,
 } from "../../scripts/lib/windows-owned-command.mjs";
 import { waitFor } from "../support/testWait.js";
-
-async function prepareLauncherProbe(root: string, source: string) {
-  await mkdir(join(root, "runtime"));
-  await mkdir(join(root, "app/scripts"), { recursive: true });
-  await copyFile(process.execPath, join(root, "runtime/node.exe"));
-  await copyFile("scripts/lib/portable-launcher.ps1", join(root, "rea.ps1"));
-  await copyFile(
-    "scripts/lib/portable-node-bootstrap.mjs",
-    join(root, "runtime/launch.mjs"),
-  );
-  await writeFile(join(root, "app/scripts/rea.mjs"), source, "utf8");
-}
 
 it.skipIf(process.platform !== "win32")(
   "finds batch help outside the package cwd and preserves literal path markers",
@@ -156,9 +145,6 @@ it
           : [...arguments_, join(root, "rea.ps1")];
     const commands = await createVerifierCommands();
     try {
-      // The deadline is not the behavior under test, only that it fires and
-      // settles after the descendant stopped writing; a cold Windows host can
-      // take over ten seconds to start the launcher's Node child.
       await expect(
         executePortableCommand(commands, command, args, {
           cwd: root,
@@ -168,14 +154,11 @@ it
           windowsVerbatimArguments: mode === "batch",
         }),
       ).rejects.toMatchObject({ code: "ETIMEDOUT" });
-      // The marker proves the actual bundled launcher started its Node child
-      // before the timeout settled the command.
       const atCompletion = await readFile(activity, "utf8");
       expect(atCompletion.length).toBeGreaterThan(0);
       await delay(200);
       expect(await readFile(activity, "utf8")).toBe(atCompletion);
     } finally {
-      // Also stops the pre-fix orphan when exercising this regression in red.
       await writeFile(stop, "stop", "utf8");
       await delay(200);
       await commands.close();
@@ -236,8 +219,6 @@ it.skipIf(process.platform !== "win32").each([
               ...(shell === "powershell-utf8" ||
               (shell === "powershell.exe" && mode === "-")
                 ? [
-                    // Windows PowerShell rejects a lone "-" during -File
-                    // argument binding, before the launcher starts.
                     "-Command",
                     `${shell === "powershell-utf8" ? "[Console]::InputEncoding = [Text.UTF8Encoding]::new($true); " : ""}& '${join(root, "rea.ps1").replaceAll("'", "''")}' '${mode}'; exit $LASTEXITCODE`,
                   ]

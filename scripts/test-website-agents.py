@@ -46,6 +46,35 @@ class AgentPublishingChecks(unittest.TestCase):
         self.assertEqual(resource["description"], skill["description"])
         self.assertTrue(2 <= len(resource["representativeQueries"]) <= 5)
 
+    def test_copyable_sections_preserve_code_and_link_to_the_localized_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "fr/guides/example/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('''<html lang="fr"><head></head><body><main>
+              <section class="article-section" id="a/b"><h2>Début</h2>
+              <a href="../other/">More</a><ul><li>One<ul><li>Two</li></ul></li></ul>
+              <pre><code>  example
+```
+&lt;/script&gt;</code></pre>
+              <button>Copy</button><div hidden>Variant</div><nav>Menu</nav></section>
+              <section class="article-section" id="next"><h2>Fin</h2></section>
+              </main></body></html>''')
+            prepare_markdown(site)
+            soup = BeautifulSoup(page.read_text(), "html.parser")
+            sections = json.loads(soup.find(id="section-markdown").string)
+            self.assertEqual(set(sections), {"a/b", "next"})
+            first = sections["a/b"]
+            self.assertTrue(first.startswith("## Début"))
+            self.assertIn("[More](https://rea.tools/fr/guides/other/)", first)
+            self.assertIn("- One\n", first)
+            self.assertIn("- Two", first)
+            self.assertIn("````\n  example\n```\n</script>\n````", first)
+            self.assertTrue(first.endswith("https://rea.tools/fr/guides/example/#a%2Fb"))
+            for excluded in ("Copy", "Variant", "Menu", "Fin"):
+                self.assertNotIn(excluded, first)
+            self.assertIn("Variant", page.with_suffix(".md").read_text())
+
     def test_reference_changes_invalidate_digest_and_yaml_scalars_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -79,6 +108,30 @@ class AgentPublishingChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Map keys must be unique"):
                 prepare_discovery(root, site)
             self.assertFalse((site / ".well-known").exists())
+
+    def test_guide_index_uses_only_published_headings_in_each_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            for route, lang, title in [
+                ("guides/a", "en", "First"), ("get-started", "en", "Second"),
+                ("de/guides/a", "de", "Lesen"), ("de/guides/b", "de", "Fallback"),
+                ("blog", "en", "Blog"),
+            ]:
+                page = site / route / "index.html"
+                page.parent.mkdir(parents=True)
+                policy = '<meta name="robots" content="noindex">' if title == "Fallback" else ""
+                page.write_text(f'<html lang="{lang}"><head>{policy}</head><main><h1>{title}</h1>'
+                                '<section id="a/b"><h2>&lt;Test&gt;<button>Copy</button></h2></section>'
+                                '<section><h2>Unlinked</h2></section></main></html>')
+            prepare_markdown(site)
+            guides = json.loads((site / "guide-search.json").read_text())
+            self.assertEqual([guide["title"] for guide in guides], ["Second", "First"])
+            self.assertEqual([guide["path"] for guide in guides], ["get-started/", "guides/a/"])
+            self.assertEqual(json.loads((site / "de/guide-search.json").read_text()), [
+                {"title": "Lesen", "path": "guides/a/", "sections": [["<Test>", "a%2Fb"]]},
+            ])
+            self.assertIn('content="../../guide-search.json"', (site / "de/guides/a/index.html").read_text())
+            self.assertNotIn("guide-search", (site / "blog/index.html").read_text())
 
     def test_markdown_preserves_content_and_resources_without_publishing_excluded_pages(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -14,7 +14,10 @@ import {
   inspectGhidraInstallation,
   type GhidraInstallationInspection,
 } from "./GhidraInstallation.js";
-import type { GhidraInstallationCheck } from "./GhidraInstallationChecks.js";
+import {
+  firstInstallationFailure,
+  type GhidraInstallationCheck,
+} from "./GhidraInstallationChecks.js";
 import {
   discoverCompatibleGhidraJavaCandidates,
   type GhidraJavaCandidate,
@@ -210,7 +213,11 @@ const selectedChecks = (
   );
   const configuration = byName.get("configuration");
   if (configuration === undefined) return [];
-  if (configuration.status === "failed") return [configuration];
+  if (configuration.status === "failed")
+    return [
+      firstInstallationFailure(inspection.checks, inspection.installDir) ??
+        configuration,
+    ];
   const installation = byName.get("installation");
   return [
     configuration,

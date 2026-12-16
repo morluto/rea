@@ -14,7 +14,6 @@ import {
 } from "./LinuxHopper.js";
 import { setupInstallFailure } from "./SetupInstallFailure.js";
 
-/** Package transactions that install Hopper before any runtime library repair. */
 const debCommands = 2;
 
 const missingPython = {

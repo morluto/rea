@@ -43,7 +43,6 @@ export type SetupHopperInstallResult =
       readonly status: "failed";
       readonly code: SetupFailureCode;
       readonly remediation: string;
-      /** The vendor request whose observed transport failure produced `code`. */
       readonly download?: HopperRequestFailure;
     };
 
@@ -162,11 +161,6 @@ const packageTransactionStateText = (
   return `${outcome} ${active}${recovery}`;
 };
 
-/**
- * Map provider installer failures to stable setup codes and safe recovery. A
- * failed vendor request replaces the stage's generic advice with its observed
- * URL and outcome, and stays structured for programmatic callers.
- */
 export const setupInstallFailure = (
   reason: HopperInstallFailureReason,
   context: {

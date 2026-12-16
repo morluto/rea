@@ -11,7 +11,6 @@ createRuleTester({
   languageOptions: { parserOptions: { lang: "ts" }, sourceType: "module" },
 }).run("cancellation-cause", cancellationCauseRule, {
   valid: [
-    // The corrected WABT pre-abort branch retains even null or object reasons.
     `${core}\n${options}\nfunction run(options?: ExecutionOptions) {
       if (options?.signal?.aborted)
         throw new AnalysisCancelledError("inspect", {
@@ -58,7 +57,6 @@ createRuleTester({
     `${core}\nfunction run(signal?: AbortSignal) {
       if (signal?.aborted) throw new Error("cancelled");
     }`,
-    // Names alone are insufficient: these are unrelated local structures.
     `${core}\ntype AbortSignal = { aborted: boolean };
       function run(signal: AbortSignal) {
         if (signal.aborted) throw new AnalysisCancelledError("inspect");

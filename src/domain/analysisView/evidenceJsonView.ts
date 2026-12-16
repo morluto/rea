@@ -15,10 +15,6 @@ import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 
-/**
- * Largest page. Escaping one code unit as `\uXXXX` takes six bytes, so a full
- * page of escaped text stays within the 10 MiB stdio frame floor.
- */
 export const MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS = 1_048_576;
 
 export const evidenceJsonViewRequestSchema = z.strictObject({
@@ -46,27 +42,14 @@ type EvidenceJsonViewRequest = z.output<typeof evidenceJsonViewRequestSchema>;
 
 interface SerializedEvidenceJson {
   readonly chunks: readonly string[];
-  /** Absolute UTF-16 code unit start of each retained chunk. */
   readonly starts: readonly number[];
   readonly totalLength: number;
 }
 
-/**
- * Code units of serialized Evidence kept across calls, summed over records.
- * It is a delivery cache, not an admission limit: a record that does not fit
- * is still paged from a bounded streaming window.
- */
 export const EVIDENCE_JSON_CACHE_CODE_UNITS = 16 * 1024 * 1024;
 
-/** Units kept around a window: one before it for surrogate checks, one after. */
 const WINDOW_MARGIN_CODE_UNITS = 2;
 
-/**
- * Serialize `evidence` once with `jsonParts`, so records past Node's single
- * string limit stay pageable. It keeps every part while the total fits
- * `wholeLimit`; past that it keeps only parts overlapping `[from, to)`, so
- * memory stays bounded by the window. Offsets in `starts` stay absolute.
- */
 const scanSerializedChunks = (
   evidence: Evidence,
   wholeLimit: number,
@@ -100,12 +83,10 @@ const scanSerializedChunks = (
 };
 
 interface CacheEntry {
-  /** Weak, so a cached record is released when its owner releases it. */
   readonly record: WeakRef<object>;
   readonly codeUnits: number;
 }
 
-/** Resume forward reads without keeping the serialized document in memory. */
 class EvidenceJsonWindow {
   #parts: Generator<string>;
   #position = 0;
@@ -125,7 +106,6 @@ class EvidenceJsonWindow {
   }
 
   read(evidence: Evidence, from: number, to: number): SerializedEvidenceJson {
-    // A page resized to its delivery budget can reuse the first scan.
     const initial = this.initial;
     if (from >= initial.from && to <= initial.to) return initial.document;
     const { totalLength } = initial.document;
@@ -162,15 +142,6 @@ class EvidenceJsonWindow {
   }
 }
 
-/**
- * Whole serializations of immutable records, least recently used first, so
- * repeated paging of a record is O(log(chunks) + limit). Their total stays
- * within the cache's code units. Records are held weakly: the cache never
- * extends a record's lifetime, and a collected record's units are released.
- * A mutable inline parent is never cached because nothing proves it is
- * unchanged and is paged by a fresh scan. The latest oversized immutable
- * record has a rolling window, owned weakly by that record.
- */
 export class EvidenceJsonSerializationCache {
   readonly #documents = new WeakMap<
     object,
@@ -188,20 +159,14 @@ export class EvidenceJsonSerializationCache {
     this.#budget = new Budget(maximumCodeUnits);
   }
 
-  /** Code units of the whole serializations currently cached. */
   get cachedCodeUnits(): number {
     return this.#budget.used;
   }
 
-  /** Whether `record`'s whole serialization is cached. */
   holds(record: object): boolean {
     return this.#documents.has(record);
   }
 
-  /**
-   * The serialization one page of `evidence` reads: `window` code units from
-   * `offset`, or more when the whole record is cached.
-   */
   serialize(
     evidence: Evidence,
     offset: number,
@@ -230,9 +195,6 @@ export class EvidenceJsonSerializationCache {
     );
     if (document.whole && cacheable) this.#remember(evidence, document);
     else if (cacheable) {
-      // Coverage needs the full length on the first page. Subsequent pages
-      // share that length and a forward serializer, without retaining its
-      // source through a strong reference outside this weak-keyed entry.
       const previous = this.#windowOwner?.deref();
       if (previous !== undefined) this.#windows.delete(previous);
       this.#windows.set(
@@ -267,7 +229,6 @@ export class EvidenceJsonSerializationCache {
 
 const sharedSerializations = new EvidenceJsonSerializationCache();
 
-/** Chunk index containing UTF-16 offset `index` (`0 <= index < doc.totalLength`). */
 const locateChunk = (doc: SerializedEvidenceJson, index: number): number => {
   let low = 0;
   let high = doc.chunks.length - 1;
@@ -307,14 +268,12 @@ const sliceChunks = (
   return parts.join("");
 };
 
-/** Whether `boundary` sits between the two halves of a surrogate pair. */
 const splitsPair = (doc: SerializedEvidenceJson, boundary: number): boolean =>
   boundary > 0 &&
   boundary < doc.totalLength &&
   isHighSurrogate(codeUnitAt(doc, boundary - 1)) &&
   isLowSurrogate(codeUnitAt(doc, boundary));
 
-/** UTF-8 bytes one code unit takes inside an escaped JSON string. */
 const escapedUnitBytes = (
   unit: number,
   doc: SerializedEvidenceJson,
@@ -324,7 +283,6 @@ const escapedUnitBytes = (
   if (unit < 0x20) return jsonControlEscapeLength(unit);
   if (unit < 0x80) return 1;
   if (unit < 0x800) return 2;
-  // A paired surrogate is half of one four-byte character; a lone one is escaped.
   if (isHighSurrogate(unit))
     return index + 1 < doc.totalLength &&
       isLowSurrogate(codeUnitAt(doc, index + 1))
@@ -335,7 +293,6 @@ const escapedUnitBytes = (
   return 3;
 };
 
-/** The end of the page that `limit`, or else `pageBytes`, selects. */
 const pageEnd = (
   doc: SerializedEvidenceJson,
   offset: number,
@@ -348,8 +305,6 @@ const pageEnd = (
       let chunkIndex = locateChunk(doc, offset);
       let inChunk = offset - doc.starts[chunkIndex]!;
       let bytes = 0;
-      // A page never spans more code units than the largest explicit limit,
-      // so a large budget's page still fits the stdio frame.
       while (
         end < doc.totalLength &&
         end - offset < MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS
@@ -368,16 +323,9 @@ const pageEnd = (
     }
   } else end = Math.min(doc.totalLength, offset + limit);
   if (!splitsPair(doc, end)) return end;
-  // Keep the pair whole: end before it, or after it when it fills the page.
   return end - 1 > offset ? end - 1 : end + 1;
 };
 
-/**
- * Page the parent record's own JSON text without interpreting it. With
- * `limit` omitted the page holds at most `pageBytes` of escaped UTF-8 text
- * and the largest explicit limit's code units, and always at least one
- * character so paging progresses.
- */
 export const projectEvidenceJsonView = (
   parent: AnalysisViewParent,
   view: EvidenceJsonViewRequest,
@@ -389,8 +337,6 @@ export const projectEvidenceJsonView = (
       "evidence-json pages a complete Evidence record; select a retained, inline or file Evidence source.",
       "kind",
     );
-  // Every code unit escapes to at least one byte, so a byte-bounded page
-  // spans at most `pageBytes` code units.
   const doc = serializations.serialize(
     parent.evidence,
     view.offset,

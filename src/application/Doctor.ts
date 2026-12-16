@@ -90,6 +90,7 @@ import {
   type DoctorScopeReport,
 } from "./DoctorScope.js";
 import { selectedDesktopBuildChecks } from "./DesktopBuildDoctor.js";
+import { tccDisclaimingClientDisplayName } from "./SupportedClients.js";
 import type {
   DesktopBuildFacts,
   DesktopBuildFactsInput,
@@ -104,7 +105,6 @@ import {
   segmentAt,
 } from "./PackageRunnerCachePath.js";
 
-/** One selected provider configuration observed by every readiness probe. */
 export interface DoctorProviderConfiguration {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly savedDefaults?: ReadonlySet<string> | undefined;
@@ -117,7 +117,6 @@ export interface DoctorProviderConfiguration {
   };
 }
 
-/** Read-only host capabilities required by diagnostics. */
 export interface DoctorHost {
   readonly signal?: AbortSignal;
   readonly platform: NodeJS.Platform;
@@ -125,19 +124,13 @@ export interface DoctorHost {
   readonly runtime: JavaScriptRuntime;
   readonly homeDirectory: string;
   readonly configuredHopperPath?: string;
-  /**
-   * Settings `parseConfig` rejects before native analysis starts.
-   * Undefined means this host did not run that admission.
-   */
   readonly nativeConfiguration?: NativeAnalysisConfigurationInspection;
   readonly configuredIlspyCmdPath?: string;
-  /** Package runner (npx/bunx) that launched this process, when one did. */
   readonly packageRunner?: NonNullable<
     ReturnType<typeof invokingPackageRunner>
   >;
   macosVersion(): Promise<string | undefined>;
   linuxDistribution(): Promise<LinuxDistribution | undefined>;
-  /** Route-specific target admission details from the host. */
   inspectTarget(path: string): Promise<DoctorCheck>;
   /** Filesystem presence only; linker readiness must not select another launcher. */
   executable(path: string): Promise<boolean>;
@@ -146,23 +139,18 @@ export interface DoctorHost {
     path: string,
   ): Promise<Result<VerifiedLinuxHopperLauncher, HopperReleaseError>>;
   linuxDemoRuntimeCheck(): Promise<DoctorCheck>;
-  /** Homebrew cask launcher; consulted only where macOS bundles are probed. */
+  macHopperPythonCheck?(launcherPath: string): Promise<DoctorCheck>;
   brewHopperPath(): Promise<string | undefined>;
-  /** Renamed `Hopper*.app` launchers; consulted only where macOS bundles are probed. */
   manualHopperPaths(): Promise<readonly string[]>;
   providerInspections?(
     clients: readonly string[],
   ): Promise<readonly DoctorProviderInspection[]>;
-  /** Select the provider-only view while retaining this host's other authority. */
   forProviderDiagnostics?(clients: readonly string[]): Promise<{
     readonly host: DoctorProviderProbeHost;
     readonly configuration: DoctorProviderConfiguration;
   }>;
-  /** Resolve a parsed upstream request budget from the effective client environment. */
   resolveProviderRequestBudget?: ProviderRequestBudgetResolver;
-  /** `rea` launchers in PATH order, each with the installation it resolves to. */
   installationLaunchers?(): Promise<readonly DoctorInstallationLauncher[]>;
-  /** Undefined checks installed skill roots; explicit selections stay scoped. */
   installedSkillIdentity?(
     clientIds: readonly string[] | undefined,
   ): Promise<InstalledSkillIdentity | undefined>;
@@ -174,7 +162,6 @@ export interface DoctorHost {
     observeProbeSetting?: (client: string, name: string, value: string) => void,
   ): Promise<readonly ClientRegistrationStatus[]>;
   ilspyCmdVersion?(path: string): Promise<string | undefined>;
-  /** Desktop build host facts; read only when that scope is selected. */
   desktopBuildFacts?(clientIds: readonly string[]): Promise<DesktopBuildFacts>;
 }
 
@@ -188,17 +175,15 @@ export type DoctorProviderProbeHost = Pick<
   | "configuredIlspyCmdPath"
   | "executable"
   | "linuxHopperLinkerCheck"
-  | "macosVersion"
-  | "linuxDistribution"
   | "inspectLinuxHopper"
   | "linuxDemoRuntimeCheck"
+  | "macHopperPythonCheck"
   | "brewHopperPath"
   | "manualHopperPaths"
   | "providerInspections"
   | "ilspyCmdVersion"
 >;
 
-/** Effective settings of the path-based checks. */
 export type StaticDoctorProviderSettings = Readonly<
   Partial<
     Record<
@@ -208,18 +193,12 @@ export type StaticDoctorProviderSettings = Readonly<
   >
 >;
 
-/** Structured result returned by the read-only doctor workflow. */
 export interface DoctorReport {
   readonly healthy: boolean;
   readonly environment_healthy: boolean;
   readonly scope: DoctorScopeReport;
-  /**
-   * Checks that decide `healthy` in an explicit scope. Absent in audit-wide
-   * mode, where every check in `checks` is in scope.
-   */
   readonly scope_checks?: readonly DoctorCheck[];
   readonly informational_checks: readonly DoctorCheck[];
-  /** Audit-wide reports only: the set-up workflow and the command scoped to it. */
   readonly configured_scope?: DoctorConfiguredScopeReport;
   readonly hopperPath?: string;
   readonly staticProviderSettings?: StaticDoctorProviderSettings;
@@ -228,7 +207,6 @@ export interface DoctorReport {
   readonly identity?: DoctorIdentity;
 }
 
-/** Caller-selected readiness boundary; omitted values retain audit semantics. */
 export interface DoctorScope {
   readonly clients?: readonly string[];
   readonly skillClients?: readonly string[];
@@ -236,7 +214,6 @@ export interface DoctorScope {
   readonly skill?: boolean;
 }
 
-/** Installed-package, skill, client, and runtime identity observations. */
 export type DoctorSkillState =
   | "aligned"
   | "stale"
@@ -248,7 +225,6 @@ interface DoctorIdentity {
   readonly cli_package_version: string;
   readonly expected_skill_version: string;
   readonly sdk: typeof SDK_IDENTITY;
-  /** Package default advertisement; the active server reports its selected profile. */
   readonly catalog: CatalogIdentitySnapshot;
   readonly live_server: {
     readonly state: "unknown";
@@ -268,11 +244,6 @@ interface DoctorIdentity {
   readonly registrations: readonly ClientRegistrationStatus[];
 }
 
-/**
- * Check requirements and an optional target without mutating the host.
- * Every failed check includes remediation suitable for either the one-shot CLI
- * or an agent consuming the structured result.
- */
 export const runDoctor = async (
   target?: string,
   selectedHost?: DoctorHost,
@@ -282,7 +253,6 @@ export const runDoctor = async (
     ? runDoctorOwned(target, systemDoctorHost(), requestedScope)
     : inspectDoctor(target, selectedHost, requestedScope);
 
-/** Inspect with a host whose lifetime belongs to this operation. */
 export const runDoctorOwned = async (
   target: string | undefined,
   host: DoctorHost,
@@ -366,11 +336,9 @@ const inspectDoctor = async (
   };
 };
 
-/** Everything one doctor run observes; it depends on the target and the clients only. */
 interface DoctorFacts {
   readonly checks: readonly DoctorCheck[];
   readonly identity: DoctorIdentity;
-  /** The skill copies read for this run's clients, before projection. */
   readonly skillIdentity: InstalledSkillIdentity | undefined;
   readonly providers: DoctorProviderState;
   readonly hopperPath?: string;
@@ -409,6 +377,11 @@ const collectDoctorFacts = async (
       ...diagnosticChecks,
       ...identity.checks,
       ...registrationAdvisoryChecks(identity.value.registrations),
+      ...registrationAppleEventsChecks(
+        identity.value.registrations,
+        host.platform,
+        providers.hopperConfigured || providers.hopperDiscovered === true,
+      ),
       ...registrationEnvironmentChecks(
         identity.value.registrations,
         selections,
@@ -423,7 +396,6 @@ const collectDoctorFacts = async (
   };
 };
 
-/** Hopper and provider readiness from one diagnostic collection. */
 const doctorProviderState = (
   checks: readonly DoctorCheck[],
   diagnostics: {
@@ -444,13 +416,6 @@ const doctorProviderState = (
   providerInspections: diagnostics.providerInspections,
 });
 
-/**
- * Judge the configured workflow from the facts its suggested command collects.
- * Selected clients change two of them: one client's registration can supply
- * the provider settings, and their skill copies replace every installed copy.
- * Those are read again for the clients; registrations, the target and the
- * catalog do not depend on the selection, so the audit's are reused.
- */
 const inspectConfiguredScope = async (
   target: string | undefined,
   host: DoctorHost,
@@ -473,7 +438,6 @@ const inspectConfiguredScope = async (
     target: target ?? null,
     skillInstalled: skillCopiesPresent(selected.skillIdentity),
     platform: host.platform,
-    // Pin the release that produced this report, as setup registers it.
     launcher:
       host.packageRunner === undefined
         ? ["rea"]
@@ -483,7 +447,6 @@ const inspectConfiguredScope = async (
   });
 };
 
-/** The provider and skill facts an explicit scope with these clients collects. */
 const collectClientFacts = async (
   host: DoctorHost,
   clients: readonly string[],
@@ -507,7 +470,6 @@ const collectClientFacts = async (
   };
 };
 
-/** Registered clients: any registration state except missing or manual. */
 const configuredDoctorClients = (
   registrations: readonly ClientRegistrationStatus[],
 ): readonly string[] => [
@@ -518,11 +480,6 @@ const configuredDoctorClients = (
   ),
 ];
 
-/**
- * Whether any read skill copy exists. A partial install reports aggregate
- * state "missing" through its missing-copy issues, yet still has a present
- * copy (a manifest version or a non-missing issue), which must stay selected.
- */
 const skillCopiesPresent = (
   identity: InstalledSkillIdentity | undefined,
 ): boolean =>
@@ -554,7 +511,33 @@ const registrationAdvisoryChecks = (
     ),
   );
 
-/** Settings an available provider's checks in this report relied on. */
+const registrationAppleEventsChecks = (
+  registrations: readonly ClientRegistrationStatus[],
+  platform: NodeJS.Platform,
+  hopperPresent: boolean,
+): readonly DoctorCheck[] =>
+  platform !== "darwin"
+    ? []
+    : registrations.flatMap((registration) => {
+        const { client, command } = registration;
+        const displayName = tccDisclaimingClientDisplayName(client);
+        const usesHopper =
+          hopperPresent || registration.records_hopper_launcher === true;
+        return command.length === 0 ||
+          registration.manual_conflict !== undefined ||
+          displayName === undefined ||
+          !usesHopper
+          ? []
+          : [
+              {
+                name: `registration_apple_events:${client}`,
+                ok: true,
+                classification: "healthy" as const,
+                detail: `${displayName} starts MCP servers through a helper that can prevent macOS from allowing Hopper automation. For Hopper work in Claude Code, run npx rea-agents@latest setup --client claude_code. You can ask an agent with terminal access to run it and show you the setup plan before you approve it.`,
+              },
+            ];
+      });
+
 interface ProviderSettingSelection {
   readonly provider: string;
   readonly settings: Readonly<Record<string, string>>;
@@ -572,8 +555,6 @@ const providerSettingSelections = (
         copyableProviderRegistrationSettings(inspection),
       ),
     })),
-  // Startup probes the fixed and renamed locations on its own, so only an
-  // explicit path is something this terminal selected for the server.
   ...(configuredHopperPath === undefined
     ? []
     : [
@@ -584,7 +565,6 @@ const providerSettingSelections = (
       ]),
 ];
 
-/** Render what the registration comparison established without inferring its effective environment. */
 const registrationEnvironmentDetail = (
   client: string,
   {
@@ -606,10 +586,6 @@ const registrationEnvironmentDetail = (
       : [`REA could not resolve its ${unresolved.join(", ")}.`]),
   ].join(" ");
 
-/**
- * Report what the registration's file leaves out without gating health:
- * doctor cannot observe the environment the client actually passes on.
- */
 const registrationEnvironmentChecks = (
   registrations: readonly ClientRegistrationStatus[],
   selections: readonly ProviderSettingSelection[],
@@ -669,7 +645,6 @@ const doctorReportWithCleanup = (
     ...report,
     healthy: false,
     environment_healthy: false,
-    // The suggested scope would also report this finalization failure.
     ...(report.configured_scope === undefined
       ? {}
       : {
@@ -750,10 +725,6 @@ const collectDoctorIdentity = async (
       },
       live_server: {
         state: "unknown",
-        // `binary_session` is advertised only when the saved scope includes
-        // `session`, so the remediation also names the scope requirement: doctor
-        // cannot see the saved selection here, and one sentence has to fit both
-        // a complete registration and a scope that omits the session family.
         remediation:
           "Call binary_session in the active client to inspect the running server identity; a registration whose saved scope omits the session family cannot report it, so include session through rea setup --tool-families and restart first.",
       },
@@ -840,7 +811,6 @@ const skillIdentityCheck = (
   return {
     name: "skill:identity",
     ok: false,
-    // An unreadable or unresolved copy is unknown, not proven drift.
     classification: state === "unknown" ? "unknown" : "config_drift",
     detail:
       issues !== undefined && issues.length > 0
@@ -852,7 +822,6 @@ const skillIdentityCheck = (
   };
 };
 
-/** A PATH launcher and the installation identity its host resolved it to. */
 export interface DoctorInstallationLauncher {
   readonly path: string;
   readonly installation: string;
@@ -871,13 +840,6 @@ const installationState = (
       : "multiple";
 };
 
-/**
- * One installation is one launcher directory after symlink resolution. npm
- * writes `rea`, `rea.cmd` and `rea.ps1` side by side on Windows, where `where`
- * lists each and directory spelling is case-insensitive; PATH can also reach
- * one launcher through a symlinked directory. An unresolvable launcher keeps
- * its listed path rather than joining another installation.
- */
 const launcherInstallation = async (
   path: string,
   platform: NodeJS.Platform,
@@ -888,24 +850,12 @@ const launcherInstallation = async (
     : posix.dirname(resolved);
 };
 
-/** pnpm dlx used a 64-digit sha256 key, then a 32-digit key. */
 const PNPM_DLX_KEY_HEX_DIGITS = [64, 32] as const;
-/** pnpm's prepare directory is `<time>-<pid>` in hex, later base36. */
 const PNPM_DLX_PREPARE = /^[a-z0-9]+-[a-z0-9]+$/u;
-/**
- * Yarn's temp name is `xfs-` plus 8 hex digits. `Math.ceil` of the generator's
- * range can yield the 9-digit value `100000000`.
- */
 const YARN_DLX_TEMP = /^xfs-[0-9a-f]{8,9}$/u;
-/** POSIX bunx cache root. A scoped package adds one directory under it. */
 const BUNX_CACHE_DIR = /^\.bunx-[0-9]+$/u;
-/**
- * Windows bunx, and older POSIX bunx, use one temp directory
- * `bunx-<uid>-<package>`. A scoped name puts a slash after the scope.
- */
 const BUNX_TEMP_DIR = /^bunx-[0-9]+-.+$/u;
 
-/** Index of `node_modules` when the path ends at `node_modules/.bin/<file>`. */
 const packageRunnerBinRoot = (
   segments: readonly string[],
 ): number | undefined => {
@@ -933,14 +883,6 @@ const pnpmDlxCache = (
   );
 };
 
-/**
- * Yarn dlx reaches the launcher one of two ways. The temp tree lands at
- * `xfs-<hex>/dlx-<pid>/node_modules/.bin/<bin>`, but Yarn Berry's default PnP
- * linker writes a `<bin>` wrapper directly in a second `xfs-<hex>` directory
- * and puts only that directory on `PATH`. Both wrappers are regenerated per
- * run. This matcher handles the project tree; the bare wrapper must have
- * the temporary directory as its immediate parent.
- */
 const yarnDlxCache = (segments: readonly string[], modules: number): boolean =>
   YARN_DLX_TEMP.test(segmentAt(segments, modules - 2) ?? "") &&
   /^dlx-[0-9]+$/u.test(segmentAt(segments, modules - 1) ?? "");
@@ -951,23 +893,6 @@ const bunxCache = (segments: readonly string[], modules: number): boolean =>
   BUNX_CACHE_DIR.test(segmentAt(segments, modules - 2) ?? "") ||
   BUNX_CACHE_DIR.test(segmentAt(segments, modules - 3) ?? "");
 
-/**
- * A package runner's cache shim names no installation of its own. npm, pnpm,
- * Yarn, and Bun extract the package under a cache directory that a later run
- * or a cache prune replaces, so listing that PATH entry beside a global
- * launcher made doctor report two installations of one package.
- *
- * The listed path ends at `node_modules/.bin/<bin>` under one of:
- * - npm exec: `_npx/<16 hex>`
- * - pnpm dlx: `dlx/<64 or 32 hex>/pkg` or `dlx/<64 or 32 hex>/<time>-<pid>`
- * - yarn dlx: `xfs-<8 or 9 hex>/dlx-<pid>`
- * - bunx: `.bunx-<uid>/<package>` or `bunx-<uid>-<package>`
- *
- * Yarn also writes a `<bin>` wrapper directly in a bare `xfs-<8 or 9 hex>`
- * directory, so its segment is matched on the listed path itself.
- *
- * A directory that is only named `_npx`, `dlx`, or `.bun` is not a cache.
- */
 const packageRunnerCacheShim = (
   path: string,
   platform: NodeJS.Platform,
@@ -985,11 +910,6 @@ const packageRunnerCacheShim = (
   );
 };
 
-/**
- * A provider request budget resolver with its retained resource scope and
- * cancellation signal, as an outer adapter supplies it. The declared read
- * set travels with it into the 2-parameter registration derivation.
- */
 export interface RetainedProviderRequestBudgetResolver {
   (
     provider: Parameters<ProviderRequestBudgetResolver>[0],
@@ -997,11 +917,9 @@ export interface RetainedProviderRequestBudgetResolver {
     resources: RetainedResourceScope,
     signal: AbortSignal,
   ): ReturnType<ProviderRequestBudgetResolver>;
-  /** Environment settings this resolver may read; see the base contract. */
   readonly budgetSettings?: ProviderRequestBudgetResolver["budgetSettings"];
 }
 
-/** Optional outer-adapter diagnostics composed without reversing dependencies. */
 export interface SystemDoctorHostOptions {
   readonly savedDefaults?: ReadonlySet<string> | undefined;
   readonly signal?: AbortSignal;
@@ -1027,6 +945,13 @@ export interface SystemDoctorHostOptions {
     signal: AbortSignal,
     environment: Readonly<NodeJS.ProcessEnv>,
   ) => Promise<DoctorCheck>;
+  readonly macHopperPythonCheck?: (input: {
+    readonly launcherPath: string;
+    readonly run: typeof execFileOutput;
+    readonly resourceScope: RetainedResourceScope;
+    readonly signal: AbortSignal;
+    readonly environment: Readonly<NodeJS.ProcessEnv>;
+  }) => Promise<DoctorCheck>;
   readonly desktopBuildFacts?: (
     input: DesktopBuildFactsInput,
   ) => Promise<DesktopBuildFacts>;
@@ -1054,7 +979,6 @@ const runInChildResourceScope = <T>(
     }
   });
 
-/** Create diagnostics backed by the current process and host commands. */
 export const systemDoctorHost = (
   options: SystemDoctorHostOptions = {},
 ): DoctorHost => {
@@ -1069,9 +993,6 @@ export const systemDoctorHost = (
   const environment = options.environment ?? process.env;
 
   const execute = options.execFileOutput ?? execFileOutput;
-  // These commands report short host facts, not analysis output. Reuse the
-  // ILSpy probe's ten-second allowance and bound each captured stream to 64 KiB.
-  // Baseline diagnostics must work without provider ownership prerequisites.
   const hostExecFileOutput: typeof execFileOutput = (command, args, input) =>
     resources.track(async () => {
       try {
@@ -1135,9 +1056,6 @@ export const systemDoctorHost = (
               resourceScope,
               inspectionSignal,
             ),
-          // Carry the declared read set through the 2-parameter adaptation,
-          // so the budget gate stays fail-closed only for settings this
-          // resolver may actually read.
           options.resolveProviderRequestBudget.budgetSettings === undefined
             ? {}
             : {
@@ -1178,11 +1096,6 @@ export const systemDoctorHost = (
       platform,
       architecture,
       homeDirectory: probeHome,
-      // The platform facts are host-scoped, not environment-scoped: a selected
-      // client's environment changes paths and settings, not the machine.
-      macosVersion: () =>
-        readMacosVersion(hostExecFileOutput, commandEnvironment),
-      linuxDistribution: () => readLinuxDistribution(architecture),
       ...(probeEnvironment.HOPPER_LAUNCHER_PATH === undefined
         ? {}
         : { configuredHopperPath: probeEnvironment.HOPPER_LAUNCHER_PATH }),
@@ -1207,14 +1120,24 @@ export const systemDoctorHost = (
               inspectionSignal,
               probeEnvironment,
             ),
+      ...(options.macHopperPythonCheck === undefined
+        ? {}
+        : {
+            macHopperPythonCheck: (launcherPath: string) =>
+              options.macHopperPythonCheck!({
+                launcherPath,
+                run: hostExecFileOutput,
+                resourceScope,
+                signal: inspectionSignal,
+                environment: probeEnvironment,
+              }),
+          }),
       inspectLinuxHopper: (path) =>
         inspectLinuxHopperLauncher(path, probeEnvironment),
       async brewHopperPath() {
         return probeHomebrew(async (command) => {
           let caskroom: string;
           try {
-            // Without a cask argument, `--caskroom` does not load Homebrew's
-            // cask API, so doctor writes no Homebrew cache files.
             caskroom = (
               await hostExecFileOutput(
                 command,
@@ -1224,7 +1147,6 @@ export const systemDoctorHost = (
             ).stdout.trim();
           } catch (cause: unknown) {
             if (cause instanceof AnalysisCancelledError) throw cause;
-            // best-effort cleanup: optional Homebrew probing; absence means uninstalled.
             void cause;
             return undefined;
           }
@@ -1257,7 +1179,6 @@ export const systemDoctorHost = (
           );
         } catch (cause: unknown) {
           if (cause instanceof AnalysisCancelledError) throw cause;
-          // best-effort cleanup: optional version probing; failure means unavailable.
           void cause;
           return undefined;
         }
@@ -1268,6 +1189,9 @@ export const systemDoctorHost = (
   const host: DoctorHost = {
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     ...terminalProbeHost,
+    macosVersion: () =>
+      readMacosVersion(hostExecFileOutput, commandEnvironment),
+    linuxDistribution: () => readLinuxDistribution(architecture),
     ...(packageRunner === undefined ? {} : { packageRunner }),
     runtime: javaScriptRuntime(process.versions),
     async inspectTarget(path) {
@@ -1290,9 +1214,11 @@ export const systemDoctorHost = (
         name: "target",
         ok: false,
         classification:
-          targetError?.constraint !== undefined
-            ? "unsupported_target"
-            : "config_drift",
+          targetError?.constraint === "target_in_use"
+            ? "runtime_failure"
+            : targetError?.constraint !== undefined
+              ? "unsupported_target"
+              : "config_drift",
         detail: path,
         details: {
           reason: targetError?.reason ?? error.message,
@@ -1354,7 +1280,6 @@ export const systemDoctorHost = (
         );
       } catch (cause: unknown) {
         if (cause instanceof AnalysisCancelledError) throw cause;
-        // best-effort cleanup: optional path probing; failure means none found.
         void cause;
         return [];
       }
@@ -1458,7 +1383,6 @@ const readMacosVersion = async (
     ).stdout.trim();
   } catch (cause: unknown) {
     if (cause instanceof AnalysisCancelledError) throw cause;
-    // best-effort cleanup: optional OS version probing; failure means unknown.
     void cause;
     return undefined;
   }
@@ -1470,13 +1394,11 @@ const executableFileExists = async (path: string): Promise<boolean> => {
     return (await stat(path)).isFile();
   } catch (cause: unknown) {
     if (cause instanceof AnalysisCancelledError) throw cause;
-    // best-effort cleanup: optional executable probing; failure means unavailable.
     void cause;
     return false;
   }
 };
 
-/** Inspect the selected launcher without letting a failure change its identity. */
 const inspectLinuxHopperLinker = async (
   path: string,
   run: typeof execFileOutput,

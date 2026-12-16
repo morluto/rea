@@ -30,6 +30,15 @@ _BRIDGE_MAX_REQUEST_BYTES_SETTING = "REA_BRIDGE_MAX_REQUEST_BYTES"
 DEFAULT_BRIDGE_MAX_REQUEST_BYTES = 16 * 1024 * 1024
 MINIMUM_BRIDGE_MAX_REQUEST_BYTES = 7464
 MAXIMUM_BRIDGE_MAX_REQUEST_BYTES = 536870887
+# Until a connection proves the token, its frame stays small. The client
+# opens every connection with a health request carrying a 64-character hex
+# token, so 4 KiB leaves ample room while keeping an unauthenticated peer
+# from making the bridge buffer or parse a full-size request. This mirrors
+# the Cutter bridge hello ceiling. The request envelope itself is unchanged:
+# the token is read from the parsed frame, so field order and spacing stay
+# whatever the client sent, and parsing is bounded by this ceiling until
+# authentication succeeds.
+PREAUTH_FRAME_MAX_BYTES = 4 * 1024
 
 
 def _bridge_max_request_bytes_constraint():
@@ -1663,21 +1672,34 @@ def _serve_connection(connection):
     """Serve one capability-authenticated NDJSON connection."""
     file = connection.makefile("rwb")
     should_stop = False
+    connection_authenticated = False
     try:
         while True:
             # Bound the read itself. The payload budget excludes LF, so permit
             # one additional byte for the delimiter while still refusing an
-            # oversized unterminated peer without waiting for EOF.
-            line = file.readline(MAX_REQUEST_BYTES + 1)
+            # oversized unterminated peer without waiting for EOF. Before the
+            # connection authenticates, the ceiling is the small preauth
+            # frame instead of the full request budget.
+            frame_limit = (
+                MAX_REQUEST_BYTES if connection_authenticated
+                else PREAUTH_FRAME_MAX_BYTES
+            )
+            line = file.readline(frame_limit + 1)
             if not line:
                 break
-            if not line.endswith(b"\n"):
-                message = (
-                    "Bridge request exceeds the %d-byte payload limit. %s"
-                    % (MAX_REQUEST_BYTES, _bridge_max_request_bytes_recovery())
-                    if len(line) > MAX_REQUEST_BYTES
-                    else "Incomplete bridge request frame"
-                )
+            if not line.endswith(b"\n") or len(line) > frame_limit + 1:
+                if not connection_authenticated and len(line) > PREAUTH_FRAME_MAX_BYTES:
+                    message = (
+                        "Bridge authentication frame exceeds the %d-byte limit"
+                        % PREAUTH_FRAME_MAX_BYTES
+                    )
+                elif len(line) > MAX_REQUEST_BYTES:
+                    message = (
+                        "Bridge request exceeds the %d-byte payload limit. %s"
+                        % (MAX_REQUEST_BYTES, _bridge_max_request_bytes_recovery())
+                    )
+                else:
+                    message = "Incomplete bridge request frame"
                 _write_message(file, {"id": 0, "error": _safe_diagnostic(
                     InvalidRequestError(message)
                 )})
@@ -1686,6 +1708,9 @@ def _serve_connection(connection):
             authenticated = False
             should_stop = False
             try:
+                # The frame ceiling above bounds this parse until the token
+                # check below succeeds, so an unauthenticated peer cannot
+                # choose how much JSON work the bridge does.
                 try:
                     request = json.loads(line.decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -1706,6 +1731,7 @@ def _serve_connection(connection):
                 ):
                     raise PermissionError("Invalid bridge capability")
                 authenticated = True
+                connection_authenticated = True
                 # The connection grace period only bounds unauthenticated idle
                 # clients. Native analysis and a connected owner's idle time
                 # remain unbounded after capability validation.
@@ -1748,7 +1774,9 @@ def _serve_connection(connection):
                 ) else 0
                 response = {"id": response_id, "error": diagnostic}
             _write_message(file, response)
-            if should_stop:
+            # An admitted owner can recover from later request errors. A
+            # rejected initial frame releases the listener for the owner.
+            if should_stop or not connection_authenticated:
                 break
     except (ConnectionError, OSError):
         # A lost client cannot confirm document closure or revoke this run.
