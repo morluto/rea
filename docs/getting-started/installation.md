@@ -627,6 +627,12 @@ Do not rename `index.cjs` to `index.mjs` or disable protection to make startup p
 
 ### Update the owning installation
 
+For npm, the configured global package directory must match the running copy.
+If you used the Linux curl installer and npm uses a different global directory,
+run `npm_config_prefix="$HOME/.local" rea update`. This sets the prefix for
+that command. Use the prefix you installed REA into when it differs from
+`$HOME/.local`.
+
 Read-only metadata and version checks time out after 10 seconds. This does not
 interrupt a package installation already in progress. If a probe cannot be
 stopped, the updater reports a cleanup failure.
