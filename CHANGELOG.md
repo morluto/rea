@@ -88,6 +88,8 @@
 
 - Speed up desktop task suggestions when SQLite tables have many columns. [#19846](https://github.com/morluto/rea/pull/19846). Thanks @ShuaixinHuang.
 
+- Speed up desktop task drafting when many changed pointers need their most specific checks. [#19926](https://github.com/morluto/rea/pull/19926). Thanks @ShuaixinHuang.
+
 - Reduce repeated column scans for SQLite primary keys with 64 or more columns during retained desktop state comparisons. [#19886](https://github.com/morluto/rea/pull/19886). Thanks @ShuaixinHuang.
 
 - Point incomplete Swift procedure classifications to the native metadata reader when the open target has one available. [#8186](https://github.com/morluto/rea/issues/8186).
@@ -227,6 +229,8 @@
 - Keep all equally shallow launch candidates when inspecting releases with many executables. [#19780](https://github.com/morluto/rea/pull/19780). Thanks @ShuaixinHuang01.
 
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
+
+- Return a delivery error when structured CLI output closes before acknowledging the write. [#19835](https://github.com/morluto/rea/pull/19835). Thanks @ShuaixinHuang01.
 
 - Reject invalid provider polling delays before starting a Node.js timer. [#19615](https://github.com/morluto/rea/pull/19615). Thanks @ShuaixinHuang01.
 

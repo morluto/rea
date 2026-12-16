@@ -8,7 +8,6 @@ export interface TokenWindow {
   readonly truncated: boolean;
 }
 
-/** Slice an approximate token range without overlapping pages or splitting a surrogate pair. */
 export const sliceTextByTokenWindow = (
   text: string,
   offset: number,
@@ -22,7 +21,6 @@ export const sliceTextByTokenWindow = (
   const actualEnd = Math.min(end, total);
   const empty = offset >= actualEnd;
   return {
-    // An open end retains trailing whitespace priced at zero tokens.
     text: empty
       ? ""
       : sliceByTokens(

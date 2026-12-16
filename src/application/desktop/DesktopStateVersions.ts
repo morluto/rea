@@ -14,17 +14,11 @@ import { SQLITE_SIDECARS } from "../../domain/desktop/stateFormats.js";
 
 type Version = DesktopStatePath["versions"][number];
 
-/** The checkpoints a caller named for the seed and the end; unnamed ones default. */
 export interface CheckpointSelection {
   readonly seed?: string | undefined;
   readonly end?: string | undefined;
 }
 
-/**
- * The seed and end among a capture's checkpoint names, by position: the
- * baseline and the last checkpoint unless named. Refuses a name the capture
- * does not hold exactly once, and an end before the seed.
- */
 export const selectStateEnds = (
   checkpoints: readonly string[],
   selection: CheckpointSelection,
@@ -65,29 +59,20 @@ export const selectStateEnds = (
   return { seed, end };
 };
 
-/** The changes of each path in checkpoint order. */
 type ChangeIndex = ReadonlyMap<
   string,
   readonly { readonly index: number; readonly change: DesktopStateChange }[]
 >;
 
-/** What the capture records about each path, built once per capture. */
 export interface StateIndex {
   readonly changes: ChangeIndex;
-  /** The retained digest of each path at the baseline. */
   readonly baseline: ReadonlyMap<string, string>;
   readonly baselineNonFiles: ReadonlyMap<
     string,
     "directory" | "symlink" | "other"
   >;
-  /** Paths a walk saw as files whose bytes were not retained. */
   readonly omitted: ReadonlySet<string>;
-  /**
-   * Where the baseline retained or omitted every file it saw: the content
-   * roots, or none when its walk was incomplete or its exclusions unrecorded.
-   */
   readonly contentRoots: readonly string[];
-  /** Paths every walk left out, so nothing records whether they existed. */
   readonly excluded: readonly string[];
   readonly checkpoints: number;
   /** Latest incomplete walk through each checkpoint, or -1 if all were complete. */
@@ -136,7 +121,6 @@ export const indexState = (capture: DesktopApplicationCapture): StateIndex => {
   };
 };
 
-/** Whether a path existed at the baseline, or null when the capture does not say. */
 const baselinePresence = (
   path: string,
   first: DesktopStateChange | undefined,
@@ -144,20 +128,13 @@ const baselinePresence = (
 ): boolean | null => {
   if (index.baseline.has(path)) return true;
   if (first !== undefined) return first.before?.type === "file";
-  // An omission without a change of its own was made at the baseline walk.
   if (index.omitted.has(path)) return true;
-  // The baseline kept or omitted every file it walked under the content roots;
-  // elsewhere an unchanged file and a missing one look alike.
   return isWithinAny(path, index.contentRoots) &&
     !isWithinAny(path, index.excluded)
     ? false
     : null;
 };
 
-/**
- * A file fact proven for one checkpoint, rather than the last recorded fact.
- * An incomplete walk breaks continuity until a later change names the file.
- */
 export const observedFileAt = (
   path: string,
   position: number,
@@ -210,11 +187,6 @@ export const observedFileAt = (
   return { present, sha256: index.baseline.get(path) ?? null };
 };
 
-/**
- * Versions of one path: its baseline, then its state after each checkpoint
- * where it, its write-ahead log or its rollback journal changed. A checkpoint
- * that leaves an absent file absent adds no version.
- */
 export const pathVersions = (
   capture: DesktopApplicationCapture,
   path: string,
@@ -263,7 +235,6 @@ export const pathVersions = (
   return versions;
 };
 
-/** Files the state view covers: retained at baseline or changed later. */
 export const statePaths = (index: StateIndex): readonly string[] => {
   const paths = new Set(index.baseline.keys());
   for (const [path, entries] of index.changes)

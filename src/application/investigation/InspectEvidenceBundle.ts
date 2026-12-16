@@ -16,7 +16,6 @@ import {
 
 type InspectionDetail = "complete" | "summary" | "records" | "links";
 
-/** Fields owned by particular deliveries, refused elsewhere rather than ignored. */
 const DELIVERY_FIELDS = [
   ["offset", ["summary", "records", "links"]],
   ["limit", ["summary", "records", "links"]],
@@ -25,7 +24,6 @@ const DELIVERY_FIELDS = [
   ["link_status", ["links"]],
 ] as const;
 
-/** Select complete delivery, discovery metadata, complete records, or link membership. */
 export const inspectEvidenceBundle = (
   source:
     | EvidenceBundle

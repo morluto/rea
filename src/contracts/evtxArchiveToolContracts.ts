@@ -11,7 +11,6 @@ import { evidenceEffects, toolContractMetadata } from "./toolEffects.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import { z } from "zod";
 
-/** Delivery selection does not change provider inputs or complete Evidence identity. */
 export const inspectEvtxArchiveRequestSchema = presentRootDiscriminator(
   z.discriminatedUnion("detail", [
     inspectEvtxArchiveInputSchema.extend(evtxArchiveCompleteDeliveryShape),
@@ -20,7 +19,6 @@ export const inspectEvtxArchiveRequestSchema = presentRootDiscriminator(
   "detail",
 );
 
-/** Named, provider-free contract for records in one local Windows event log. */
 export const EVTX_ARCHIVE_TOOL_CONTRACTS = [
   {
     name: "inspect_evtx_archive",

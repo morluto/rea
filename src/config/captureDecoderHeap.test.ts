@@ -158,7 +158,6 @@ it("reports the heap the selected adapter launches when decoder environment diff
   });
   const decoder = new HistoricalCaptureDecoder(
     [launched, other],
-    // Node's Windows CSPRNG initialization requires SystemRoot.
     process.platform === "win32" && process.env.SystemRoot !== undefined
       ? { SystemRoot: process.env.SystemRoot }
       : {},

@@ -68,8 +68,6 @@ const registrationSchema = launcherSchema.extend({
   tool_timeout_sec: tomlTimeoutSchema.optional(),
   startupTimeoutMs: z.number().positive().optional(),
   toolTimeoutMs: z.number().positive().optional(),
-  // Native transport tags belong to the selected profile's admission owner.
-  // Other clients may retain arbitrary metadata under these same names.
   type: z.unknown().optional(),
   transport: z.unknown().optional(),
   serverName: z.string().optional(),
@@ -82,18 +80,14 @@ const registrationActivationSchema = registrationSchema
   .pick({ disabled: true, enabled: true })
   .passthrough();
 
-// Codex, Kimi Code and Pi use enabled. Devin uses disabled. Grok reads its
-// disable list. OpenCode's effective document already uses the selected dialect.
 const ignoresDisabledKey = new Set(["codex", "kimi", "pi"]);
 const ignoresEnabledKey = new Set(["devin"]);
 
-/** Interpret activation on the effective, validated registration. */
 export const clientRegistrationActivation = (
   registration: z.output<typeof registrationActivationSchema>,
   client: SetupClient,
   parsed: ClientConfigurationDocument,
 ): "enabled" | "disabled" => {
-  // Shared storage also serves ZCode. Its flag binds every reader of the row.
   const sharedDisabled =
     (parsed.dialect === "zcode" ||
       parsed.dialect === "zcode_fallback" ||
@@ -160,7 +154,6 @@ const registrationError = (error: z.ZodError): ConfigurationError =>
     })),
   });
 
-/** Read activation from an effective row regardless of its transport. */
 export const parseClientRegistrationActivation = (
   value: unknown,
   client: SetupClient,
@@ -172,7 +165,6 @@ export const parseClientRegistrationActivation = (
     : err(registrationError(parsed.error));
 };
 
-/** Launcher identity remains usable when unrelated readiness settings are invalid. */
 export const parseClientRegistrationLauncher = (
   value: unknown,
   target: ClientRegistrationTarget,
@@ -204,11 +196,9 @@ export const parseClientRegistrationLauncher = (
     : err(registrationError(parsed.error));
 };
 
-/** Launcher ownership is independent of readiness and caller-owned policy. */
 export const clientRegistrationOwnership = (
   value: unknown,
   client: SetupClient,
-  /** Setup defaults to this process's entry point. Inspection supplies its own, even when unknown. */
   currentCommandPath?: string,
   context?: {
     readonly document: ClientConfigurationDocument;
@@ -234,14 +224,12 @@ export const clientRegistrationOwnership = (
   );
 };
 
-/** Explain the same ownership admission decision in setup and doctor. */
 export const clientRegistrationOwnershipRemediation = (
   ownership: Exclude<ClientRegistrationCommandIdentity, "owned">,
   paths: readonly string[],
 ): string =>
   `The existing "${PRODUCT_IDENTITY.mcpServerKey}" registration read from ${paths.join(", ")} has ${ownership} ownership and was not changed. Review its launcher and manually rename or remove that registration before rerunning setup. A different launcher path proves REA ownership only when it resolves to the CLI script of an installed ${PRODUCT_IDENTITY.packageName} package.`;
 
-/** Policy belongs to the client dialect, and is validated before refresh writes. */
 const validateClientPolicy = (
   value: unknown,
   client: SetupClient,
@@ -257,7 +245,6 @@ const validateClientPolicy = (
     : err(registrationError(policy.error));
 };
 
-/** Parse launcher syntax and client policy; native transport selection is admitted separately. */
 export const parseClientRegistrationPolicy = (
   value: unknown,
   client: SetupClient,
@@ -276,7 +263,6 @@ export const parseClientRegistrationPolicy = (
       ? ok(parsed.data)
       : err(registrationError(parsed.error));
   }
-  // Kilo keeps OpenCode's launcher and environment shape.
   if (client.format === "opencode" || client.format === "kilo") {
     const entry = opencodeLauncherSchema
       .extend({
@@ -287,8 +273,6 @@ export const parseClientRegistrationPolicy = (
     if (!entry.success) return err(registrationError(entry.error));
     value = entry.data;
   } else if (client.format === "fx" || client.format === "goose") {
-    // fx's command array and Goose's `cmd` are dialect launcher shapes;
-    // normalize them once through the launcher owner.
     const launcher = parseClientRegistrationLauncher(value, {
       dialect: client.format,
       profile: client.registrationProfile,
@@ -314,9 +298,6 @@ export const parseClientRegistrationPolicy = (
   return ok(registration);
 };
 
-// These fields select REA's connection and activation. Everything else belongs
-// to the caller/client, including future policy keys. Client-specific timeout
-// defaults and preservation rules are applied below.
 const managedPolicyKeys = new Set([
   "env",
   "envs",
@@ -327,7 +308,6 @@ const managedPolicyKeys = new Set([
   "serverName",
 ]);
 
-/** Own only fields selected by this native client's admitted profile. */
 export const clientRegistrationSourceFacts = (
   target: ClientRegistrationTarget,
   command: readonly string[],
@@ -384,8 +364,6 @@ export const clientRegistrationSourceFacts = (
         ? ["type", "url"]
         : connection.fields)
       fields.add(field);
-    // An existing selector that already chooses stdio stays, including one
-    // inherited through a YAML merge; only remote selectors are superseded.
     if (connection.kind === "flat")
       for (const field of stdioSelectingFields(source ?? {}, connection))
         if (!launcherFields.has(field)) fields.delete(field);
@@ -398,10 +376,6 @@ const inheritsGooseEnvironmentAlias = (inherited: unknown): boolean =>
   inherited !== null &&
   Object.hasOwn(inherited, "env");
 
-/** Explicit launcher replacement preserves policy and native environment, while
- * superseding connection selectors that could keep the old remote transport.
- * Goose's single env alias becomes envs unless a lower layer declares the
- * alias; declaring both remains ambiguous. */
 export const replaceClientRegistrationLauncher = (
   target: ClientRegistrationTarget,
   command: readonly string[],
@@ -437,8 +411,6 @@ export const replaceClientRegistrationLauncher = (
           ],
         }),
       );
-    // Goose overlays each field separately, so an alias a lower layer also
-    // declares keeps its spelling; `envs` beside it would be ambiguous.
     if (inheritsGooseEnvironmentAlias(inherited)) retained.env = alias.data;
     else {
       retained.envs = alias.data;
@@ -456,7 +428,6 @@ export const replaceClientRegistrationLauncher = (
       if (
         !launcherConnectionKeys.has(key) &&
         (Object.hasOwn(inheritedPolicy.data, key) ||
-          // Goose reads its `env` alias as `envs`.
           (dialect === "goose" &&
             key === "envs" &&
             inheritsGooseEnvironmentAlias(inherited)))
@@ -502,7 +473,6 @@ const writeRegistrationConnection = (
       }
     : { ...retained, ...fields };
 
-/** Activation fields that setup leaves under the client's control. */
 export const setupPreservedActivation = (
   client: Pick<SetupClient, "sharedRegistration">,
   dialect: string | undefined,
@@ -520,7 +490,6 @@ export const setupPreservedActivation = (
   return undefined;
 };
 
-/** Patch a source fragment, retaining client-owned settings rather than rebuilding it. */
 export const refreshClientRegistration = (
   client: SetupClient,
   dialect: ClientRegistrationDialect,
@@ -586,7 +555,6 @@ export const refreshClientRegistration = (
   ))
     if (write !== undefined)
       registration[write.setting.key] =
-        // TOML integers and floating-point values have distinct native types.
         dialect !== "opencode_v2" &&
         dialect !== "unsupported" &&
         clientConfigurationSyntaxName(dialect) === "TOML"

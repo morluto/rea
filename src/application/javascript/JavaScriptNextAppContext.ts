@@ -10,7 +10,6 @@ import type { NextAppSourceContext } from "../../domain/javascript/javascriptRou
 import { compositeKey } from "../../domain/unicodeCodePointOrder.js";
 import type { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
 
-/** Identify a package directory within its owning container. */
 const packageDirectoryKey = (container: string, directory: string): string =>
   compositeKey([container, directory]);
 
@@ -26,7 +25,6 @@ function packageIndex<File extends SourceFile>(files: readonly File[]) {
   return packages;
 }
 
-/** Package declarations and inventoried directories own source-router applicability. */
 export const createJavaScriptNextAppContext = (
   fileSet: Pick<
     JavaScriptArtifactFileSet,
@@ -78,7 +76,6 @@ export const createJavaScriptNextAppContext = (
             directory: compiled,
             package: identity,
           };
-        // Selecting src/app requires proving that the higher-priority app is absent.
         if (coverage.status !== "complete" && !directories.has(`${prefix}app`))
           return {
             kind: "unknown",

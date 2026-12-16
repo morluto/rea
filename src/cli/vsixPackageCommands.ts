@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Inspect operator-selected VS Code extensions through the same shared workflow as MCP. */
 export const registerVsixPackageCommands = (
   cli: CliInstance,
   logger: Logger,

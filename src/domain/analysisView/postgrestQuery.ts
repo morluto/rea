@@ -1,7 +1,6 @@
 import { equalJsonValues, type JsonValue } from "../jsonValue.js";
 import { iterateUrlQueryParameters } from "../recordedTransportUrl.js";
 
-/** One parsed PostgREST horizontal filter expression (e.g. `eq.42`, `in.(a,b)`, `not.is.null`). */
 export type PostgrestFilter =
   | {
       readonly operator: "eq" | "neq";
@@ -29,7 +28,6 @@ export type PostgrestFilter =
       readonly negated: boolean;
     };
 
-/** Parse the parenthesized list inside a PostgREST `in.(...)` filter value. */
 export const parsePostgrestInValues = (
   inner: string,
 ): readonly string[] | undefined => {
@@ -78,7 +76,6 @@ export const parsePostgrestInValues = (
   return values;
 };
 
-/** Parse a PostgREST horizontal filter query parameter value, or undefined for ordinary values. */
 export const parsePostgrestFilter = (
   raw: string,
 ): PostgrestFilter | undefined => {
@@ -123,12 +120,10 @@ type LikeToken =
   | { readonly kind: "literal"; readonly value: string }
   | { readonly kind: "one" | "many" };
 
-/** Interpret PostgREST aliases and SQL escapes once at the filter boundary. */
 const parseLikePattern = (
   pattern: string,
   caseInsensitive: boolean,
 ): readonly LikeToken[] | undefined => {
-  // PostgREST replaces every star with percent before passing the SQL pattern.
   const normalized = pattern.replaceAll("*", "%");
   const characters = Array.from(
     caseInsensitive ? normalized.toLowerCase() : normalized,
@@ -151,7 +146,6 @@ const parseLikePattern = (
   return tokens;
 };
 
-/** Match parsed SQL LIKE tokens against Unicode characters, including SQL escapes. */
 const matchesLikePattern = (
   text: string,
   tokens: readonly LikeToken[],
@@ -241,7 +235,6 @@ const compareOrderValues = (
       ? undefined
       : compareCanonicalDecimals(left, right);
   }
-  // Text ordering requires database collation evidence.
   if (typeof field === "string") return undefined;
   return undefined;
 };
@@ -253,7 +246,6 @@ const isScalar = (
   typeof value === "number" ||
   typeof value === "boolean";
 
-/** PostgREST equality compares numbers by exact decimal form, strings/booleans textually, and containers via JSON equality. */
 const postgrestValueEquals = (
   field: JsonValue,
   rawTarget: string,
@@ -275,7 +267,6 @@ const postgrestValueEquals = (
   }
 };
 
-/** Evaluate one parsed PostgREST filter against a single entity field value, preserving SQL UNKNOWN for nulls before negation. */
 export const evaluatePostgrestFilter = (
   filter: PostgrestFilter,
   field: JsonValue | undefined,
@@ -308,7 +299,6 @@ export const evaluatePostgrestFilter = (
       break;
     }
     case "in": {
-      // Validate every operand before membership; a matching prefix cannot hide an invalid value.
       const matches = filter.values.map((value) =>
         postgrestValueEquals(field, value),
       );
@@ -356,7 +346,6 @@ export const POSTGREST_OBSERVED_TYPES = [
 
 export type PostgrestObservedType = (typeof POSTGREST_OBSERVED_TYPES)[number];
 
-/** JSON categories observed in captured fields; these do not assert a SQL column type. */
 export const postgrestObservedType = (
   value: JsonValue | undefined,
 ): PostgrestObservedType | undefined => {
@@ -368,8 +357,6 @@ export const postgrestObservedType = (
   return Array.isArray(value) ? "array" : "object";
 };
 
-// Only operand validity is consulted, never these values' match results.
-// One representative per category shares the actual evaluator's syntax rules.
 const POSTGREST_TYPE_REPRESENTATIVES: Record<PostgrestObservedType, JsonValue> =
   {
     string: "",
@@ -380,7 +367,6 @@ const POSTGREST_TYPE_REPRESENTATIVES: Record<PostgrestObservedType, JsonValue> =
     object: {},
   };
 
-/** Validate against retained and current field types before row selection can short-circuit. */
 export const supportsPostgrestFilter = (
   filter: PostgrestFilter,
   fields: readonly (JsonValue | undefined)[],
@@ -397,8 +383,6 @@ export const supportsPostgrestFilter = (
       filter.value === "null" ||
       (known.length > 0 && known.every((value) => typeof value === "boolean"))
     );
-  // Integral JSON samples cannot distinguish SQL integer columns from decimal columns.
-  // Only a non-integral observation establishes that decimal operand syntax is usable.
   if (
     known.some((value) => typeof value === "number") &&
     !known.some(
@@ -416,7 +400,6 @@ export const supportsPostgrestFilter = (
   );
 };
 
-/** Parse a single-column PostgREST `order` value (`col.asc`, `col.desc`, optional `.nullsfirst`/`.nullslast`). */
 export const parsePostgrestOrder = (
   value: string,
 ):
@@ -450,7 +433,6 @@ const pathSegments = (path: string): string[] => {
   return parts;
 };
 
-/** Whether a path matches PostgREST's `/rest/v1/<table>` table endpoint. */
 export const isPostgrestTablePath = (path: string): boolean => {
   const segments = pathSegments(path);
   return (
@@ -461,7 +443,6 @@ export const isPostgrestTablePath = (path: string): boolean => {
   );
 };
 
-/** Whether a path matches PostgREST's `/rest/v1/rpc/<fn>` RPC endpoint. */
 export const isPostgrestRpcPath = (path: string): boolean => {
   const segments = pathSegments(path);
   return (
@@ -472,7 +453,6 @@ export const isPostgrestRpcPath = (path: string): boolean => {
   );
 };
 
-/** Whether a path matches Supabase's `/functions/v1/<name>` Edge Function endpoint. */
 export const isSupabaseEdgeFunctionPath = (path: string): boolean => {
   const segments = pathSegments(path);
   return (
@@ -480,12 +460,10 @@ export const isSupabaseEdgeFunctionPath = (path: string): boolean => {
   );
 };
 
-/** Whether segment `position` in a literal path is a PostgREST table, RPC name, or Edge Function name. */
 export const isPostgrestNamedSegment = (
   literals: readonly (string | undefined)[],
   position: number,
 ): boolean => {
-  // `/rest/v1/<table>`
   if (
     position === 2 &&
     literals[0] === "rest" &&
@@ -493,7 +471,6 @@ export const isPostgrestNamedSegment = (
     literals[2] !== "rpc"
   )
     return true;
-  // `/rest/v1/rpc/<fn>`
   if (
     position === 3 &&
     literals[0] === "rest" &&
@@ -501,20 +478,17 @@ export const isPostgrestNamedSegment = (
     literals[2] === "rpc"
   )
     return true;
-  // `/functions/v1/<name>`
   if (position === 2 && literals[0] === "functions" && literals[1] === "v1")
     return true;
   return false;
 };
 
-/** Positive `eq.` and `in.(...)` filter targets parsed from one PostgREST query string. */
 export interface PostgrestFilterTarget {
   readonly parameter: string;
   readonly operator: "eq" | "in";
   readonly values: readonly string[];
 }
 
-/** Extract positive `eq.` and `in.(...)` PostgREST filter targets from a URL query string. */
 export const postgrestFilterTargets = (
   query: string | undefined,
 ): readonly PostgrestFilterTarget[] => {

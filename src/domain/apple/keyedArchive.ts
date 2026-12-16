@@ -21,16 +21,11 @@ import {
   type PlistWrappedScalars,
 } from "./plistSourceKind.js";
 
-/**
- * The selected file is intact but is another kind of file, so another tool
- * applies. A malformed NSKeyedArchiver archive is not this error.
- */
 export class KeyedArchiveKindError extends ParseFailureError<"unsupported"> {
   override readonly name = "KeyedArchiveKindError";
 
   constructor(
     message: string,
-    /** What the selected file is instead. */
     readonly fileKind: "nib-archive" | "property-list",
   ) {
     super({
@@ -42,7 +37,6 @@ export class KeyedArchiveKindError extends ParseFailureError<"unsupported"> {
   }
 }
 
-/** Select one archive within the active bundle and optionally one named root. */
 export const keyedArchiveInputSchema = z.strictObject({
   path: localPathStringSchema
     .optional()
@@ -68,14 +62,12 @@ const linkSchema = z.strictObject({
   status: z.enum(["resolved", "nil", "unresolved", "malformed"]),
   raw: jsonValueSchema,
 });
-/** Archive object identity is its original $objects index, never a recursive copy. */
 export const keyedArchiveResultSchema = bundleResourceBoundResultSchema(
   z.string(),
   {
     archive_path: z.string(),
     archive_sha256: z.string(),
     archive_format: z.enum(["binary-plist", "xml-plist"]),
-    /** The `$archiver` the archive declares, such as `NSKeyedArchiver` or `SCNKeyedArchiver`. */
     archiver: z.string(),
     roots: jsonObjectSchema,
     objects: z.array(
@@ -110,19 +102,12 @@ export const keyedArchiveResultSchema = bundleResourceBoundResultSchema(
   },
 );
 
-/**
- * The declared archiver of a keyed archive, or undefined for another plist.
- * Foundation decodes a keyed archive whatever its $archiver names; SceneKit
- * writes SCNKeyedArchiver. Another name is an archive only with an $objects
- * table and $top roots, so an ordinary plist keeps the workflow that reads it.
- */
 const keyedArchiver = (
   archive: Record<string, JsonValue> | undefined,
   wrappedScalars: PlistWrappedScalars,
 ): string | undefined => {
   const archiver = archive?.$archiver;
   if (typeof archiver !== "string") return undefined;
-  // A UID projects as an object too, but it is not a $top roots dictionary.
   const top = archive?.$top;
   return archiver === "NSKeyedArchiver" ||
     (Array.isArray(archive?.$objects) &&
@@ -143,18 +128,14 @@ const archiverMismatch = (
 };
 
 const KEYED_ARCHIVE_FORMAT = "keyed-archive";
-/** Decode allowances for one archive; this release has no runtime override. */
 const MAX_OBJECT_TABLE_ENTRIES = 200_000;
 const MAX_VALUES_PER_SCAN = 200_000;
 const MAX_REFERENCE_EDGES = 200_000;
 
-/** Interpret decoded Foundation values without instantiating archive classes. */
 export const projectKeyedArchive = (
   value: unknown,
   selection: { root?: string | undefined; offset: number; limit: number },
 ) => {
-  // Classify generated scalar wrappers by their producer identity, never by
-  // a caller-controlled $plist_type field in an ordinary dictionary.
   const wrappedScalars = createPlistWrappedScalars();
   const projected = projectPlistValue(value, (scalar) => {
     markPlistWrappedScalar(wrappedScalars, scalar);
@@ -217,10 +198,6 @@ export const projectKeyedArchive = (
     }
     return pending;
   };
-  // Nesting needs no bound here: projectPlistValue above refuses the whole
-  // archive past MAX_PLIST_DEPTH, and every scanned value sits at least two
-  // levels below the archive root ($top or $objects, then its key or index).
-  // The queue is popped from the end, so enqueue in reverse order.
   const scan = (source: number | null, pending: Pending[]) => {
     let visited = 0;
     while (pending.length > 0) {
@@ -275,10 +252,6 @@ export const projectKeyedArchive = (
         );
     }
   };
-  // Root names belong to the `$top` map, not to the encoded value. Scanning
-  // that wrapper makes a sole scalar root named `UID` look like a UID marker.
-  // Seed one scan with each value under its key to preserve paths and share
-  // the existing aggregate visit budget across every root.
   scan(null, enqueueFields(roots, []));
   const objects = table.map((value, id) => {
     scan(id, [{ value, path: [] }]);

@@ -47,7 +47,6 @@ const decode = (
   }
 };
 
-/** Partial facts and independently verified identities survive parsing and descriptor cleanup. */
 const retainFailure = (
   failure: AnalysisError,
   input: GraphqlInput,
@@ -82,7 +81,6 @@ const retainFailure = (
   return err(failure);
 };
 
-/** Loaded only for SDL; both adapters use this verified local-file interpretation. */
 export const importGraphqlContract = async (
   input: GraphqlInput,
   resources: ArtifactResourceScope,

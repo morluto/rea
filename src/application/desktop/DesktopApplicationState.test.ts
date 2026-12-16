@@ -86,7 +86,6 @@ it("retains invalid capture JSON and the descriptor owner through failed final c
   });
 });
 
-/** The fixture capture with extra files at the baseline and the second checkpoint. */
 const extended = (extra: {
   readonly baseline?: DesktopCheckpoint["retained"];
   readonly changes?: DesktopCheckpoint["changes"];
@@ -111,7 +110,6 @@ const extended = (extra: {
   };
 };
 
-/** Inspect a capture folder and index its state paths by home path. */
 const statePathsOf = async (folder: string, using = readers) => {
   const evidence = await inspectDesktopApplicationState(folder, using);
   if (!("normalized_result" in evidence)) throw evidence;
@@ -299,7 +297,6 @@ describe("inspectDesktopApplicationState", () => {
   });
 
   it("treats unchanged files in a symlinked state directory as application state", async () => {
-    // ~/.config/linked is a symlink; the capture walked and recorded it as ~/dotfiles/linked.
     const physical = `${HOME}/dotfiles/linked`;
     const base = extended({
       baseline: [retained(`${physical}/theme.ini`, "[ui]\nwrap=false\n")],
@@ -360,7 +357,6 @@ describe("inspectDesktopApplicationState", () => {
             path: `${database}-wal`,
             kind: "created",
             before: null,
-            // The log appeared but its bytes were not retained.
             after: {
               type: "file",
               size: 6,
@@ -1037,7 +1033,6 @@ describe("inspectDesktopApplicationState database sidecars", () => {
 
 describe("inspectDesktopApplicationState database selected on its own", () => {
   const books = "/data/books.db";
-  /** The fixture capture with a database outside home retained under these content roots. */
   const selecting = (roots: readonly string[]): DesktopApplicationCapture => {
     const base = extended({
       baseline: [retained(books, `${SQLITE_HEADER}v1`)],

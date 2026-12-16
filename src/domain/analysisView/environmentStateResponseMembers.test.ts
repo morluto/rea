@@ -8,18 +8,15 @@ import type { JsonValue } from "../jsonValue.js";
 
 const OPS = "0f8b2c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e";
 const AUDIT = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
-/** A distinct request id per response. */
 const rid = (n: number): string =>
   `9c0c1161-53cf-53e8-330a-${String(n).padStart(12, "0")}`;
 
-/** A reply in an envelope that mints a request id per response. */
 const reply = (n: number, data: JsonValue): JsonValue => ({
   request_id: rid(n),
   lease_id: "",
   data,
 });
 
-/** Repeated reads of `path` with nothing written between, each minting its request id. */
 const repeats = (path: string, from: number, count: number) =>
   Array.from({ length: count }, (_, index): TimedCaptureRow => [
     "GET",

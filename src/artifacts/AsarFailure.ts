@@ -4,7 +4,6 @@ import {
 } from "../resources/index.js";
 import { InternalInvariantError } from "../domain/internalInvariant.js";
 
-/** Preserve cancellation at the ASAR boundary with its original abort reason. */
 export const asarCancellationFailure = (
   reason: unknown,
 ): ArtifactReaderFailure =>
@@ -16,14 +15,12 @@ export const assertAsarReadActive = (signal?: AbortSignal): void => {
   if (signal?.aborted === true) throw asarCancellationFailure(signal.reason);
 };
 
-/** Classify ASAR boundary failures without replacing ownership-bearing errors. */
 export const asarFailure = (
   path: string,
   operation: string,
   cause: unknown,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  // A broken REA assumption is a defect, never a fact about the archive.
   if (cause instanceof InternalInvariantError) throw cause;
   if (isFilesystemFailure(cause))
     return new ArtifactReaderFailure(
