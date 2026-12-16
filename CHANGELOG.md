@@ -326,7 +326,7 @@
 
 - Reuse clean TShark field glossary dumps across pages and retain the warnings from each dump that reports diagnostics. [#11342](https://github.com/morluto/rea/pull/11342). Thanks @mshzy.
 
-- Bound the number of buffers held while reading CLI JSON input in small chunks. Thanks @Plastic-time.
+- Bound the number of buffers held while reading CLI JSON input in small chunks. [#19984](https://github.com/morluto/rea/pull/19984). Thanks @Plastic-time.
 
 - Preserve JSON input when a stdin stream reuses its read buffer. [#19441](https://github.com/morluto/rea/pull/19441). Thanks @ShuaixinHuang.
 
