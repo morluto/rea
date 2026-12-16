@@ -200,17 +200,14 @@ type EvidenceRecordSource =
   | Pick<EvidenceBundle, "records" | "unknowns">
   | EvidenceRecordLookup;
 
-const recordSource = (
-  source: EvidenceRecordSource,
-  filters: EvidenceRecordFilters,
-) => {
+const recordSource = (source: EvidenceRecordSource, id?: string) => {
   if ("evidenceForAnalysis" in source) {
     const hasEvidence = (link: string) => source.hasEvidence(link);
-    if (filters.evidence_id === undefined) {
+    if (id === undefined) {
       const { records, unknownRevisions } = source.evidenceInspectionRecords();
       return { records, total: records.length, unknownRevisions, hasEvidence };
     }
-    const record = source.evidenceForAnalysis(filters.evidence_id);
+    const record = source.evidenceForAnalysis(id);
     const statistics = source.investigationStatistics();
     return {
       records: record === undefined ? [] : [record],
@@ -241,7 +238,7 @@ export const summarizeEvidenceBundle = (
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_SUMMARY_SELECTION_LIMIT;
   const records: EvidenceBundleSummary["records"] = [];
-  const bundle = recordSource(source, filters);
+  const bundle = recordSource(source, filters.evidence_id);
   let matchingRecords = 0;
   let directLinks = 0;
   let missingDirectLinks = 0;
@@ -324,7 +321,7 @@ export const selectEvidenceRecords = (
   const offset = page.offset ?? 0;
   const limit = page.limit ?? EVIDENCE_RECORD_SELECTION_LIMIT;
   const records: Evidence[] = [];
-  const bundle = recordSource(source, filters);
+  const bundle = recordSource(source, filters.evidence_id);
   let matching = 0;
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
     if (matching >= offset && records.length < limit) records.push(evidence);
@@ -407,8 +404,23 @@ export type EvidenceLinkInspection = z.infer<
   typeof evidenceLinkInspectionSchema
 >;
 
+const linkSource = (source: EvidenceRecordSource, directId?: string) => {
+  if ("evidenceForAnalysis" in source)
+    return {
+      ...recordSource(source, directId),
+      getEvidence: (id: string) => source.evidenceForAnalysis(id),
+    };
+  const retained = indexEvidenceById(source.records);
+  return {
+    records: source.records,
+    total: source.records.length,
+    hasEvidence: (id: string) => retained.has(id),
+    getEvidence: (id: string) => retained.get(id),
+  };
+};
+
 export const inspectEvidenceLinks = (
-  bundle: Pick<EvidenceInspectionRecords, "records">,
+  source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
   options: EvidenceRecordPage & {
     readonly traversal?:
@@ -427,7 +439,11 @@ export const inspectEvidenceLinks = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
-  const retained = indexEvidenceById(bundle.records);
+  // Closure rows follow the full canonical order, including nonmatching records.
+  const bundle = linkSource(
+    source,
+    traversal === "direct" ? filters.evidence_id : undefined,
+  );
   const examined = new Set<string>();
   const pending: Evidence[] = [];
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
@@ -440,7 +456,7 @@ export const inspectEvidenceLinks = (
     if (record === undefined) break;
     for (const link of record.evidence_links) {
       if (examined.has(link)) continue;
-      const linked = retained.get(link);
+      const linked = bundle.getEvidence(link);
       if (linked === undefined) continue;
       examined.add(link);
       pending.push(linked);
@@ -454,7 +470,7 @@ export const inspectEvidenceLinks = (
     const id = evidence.evidence_id;
     if (!examined.has(id)) continue;
     for (const link of uniqueSorted(evidence.evidence_links)) {
-      const status = retained.has(link) ? "retained" : "missing";
+      const status = bundle.hasEvidence(link) ? "retained" : "missing";
       if (status === "missing") hasMissingLink = true;
       if (linkedEvidenceId !== undefined && link !== linkedEvidenceId) continue;
       counts.total += 1;
@@ -473,7 +489,7 @@ export const inspectEvidenceLinks = (
       ? {}
       : { linked_evidence_id: linkedEvidenceId }),
     link_status: linkStatus,
-    total_retained_records: bundle.records.length,
+    total_retained_records: bundle.total,
     matching_records: matching,
     examined_records: examined.size,
     links: counts,

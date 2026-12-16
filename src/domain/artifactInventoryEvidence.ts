@@ -1,5 +1,4 @@
 import { isRecord } from "../kernel/isRecord.js";
-import { appendToMapList } from "./appendToMapList.js";
 import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
 import {
   canBorrowParsedJsonSnapshot,
@@ -637,37 +636,49 @@ const orderedInventory = (
 
 const orderOccurrences = (
   rootArtifactId: string,
-  occurrences: readonly ArtifactOccurrence[],
+  occurrences: ArtifactOccurrence[],
 ): ArtifactOccurrence[] => {
-  const groups = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    appendToMapList(groups, occurrence.logical_path, occurrence);
+  sortByStringKey(occurrences, "logical_path");
+  for (let start = 0; start < occurrences.length;) {
+    const path = occurrences[start]!.logical_path;
+    let end = start + 1;
+    while (occurrences[end]?.logical_path === path) end++;
+    if (end - start > 1) {
+      const group = occurrences.slice(start, end);
+      orderDuplicateOccurrences(rootArtifactId, path, group);
+      for (let index = start; index < end; index++)
+        occurrences[index] = group[index - start]!;
+    }
+    start = end;
   }
-  return [...groups]
-    .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
-    .flatMap(([path, group]) => {
-      if (group.length < 2) return group;
-      const ordinalById = new Map<string, number>();
-      const kinds = new Set(group.map(({ entry_kind }) => entry_kind));
-      for (let ordinal = 0; ordinal < group.length; ordinal++) {
-        for (const entryKind of kinds)
-          ordinalById.set(
-            occurrenceIdForLocation({
-              rootArtifactId,
-              logicalPath: path,
-              entryKind,
-              ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
-            }),
-            ordinal,
-          );
-      }
-      return group.sort(
-        (left, right) =>
-          (ordinalById.get(left.occurrence_id) ?? Number.MAX_SAFE_INTEGER) -
-            (ordinalById.get(right.occurrence_id) ?? Number.MAX_SAFE_INTEGER) ||
-          compareUnicodeCodePoints(left.occurrence_id, right.occurrence_id),
+  return occurrences;
+};
+
+const orderDuplicateOccurrences = (
+  rootArtifactId: string,
+  path: string,
+  group: ArtifactOccurrence[],
+): void => {
+  const ordinalById = new Map<string, number>();
+  const kinds = new Set(group.map(({ entry_kind }) => entry_kind));
+  for (let ordinal = 0; ordinal < group.length; ordinal++) {
+    for (const entryKind of kinds)
+      ordinalById.set(
+        occurrenceIdForLocation({
+          rootArtifactId,
+          logicalPath: path,
+          entryKind,
+          ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
+        }),
+        ordinal,
       );
-    });
+  }
+  group.sort(
+    (left, right) =>
+      (ordinalById.get(left.occurrence_id) ?? Number.MAX_SAFE_INTEGER) -
+        (ordinalById.get(right.occurrence_id) ?? Number.MAX_SAFE_INTEGER) ||
+      compareUnicodeCodePoints(left.occurrence_id, right.occurrence_id),
+  );
 };
 
 const validateCompleteInventory = (
@@ -684,10 +695,11 @@ const validateCompleteInventory = (
     throw new ArtifactInventoryValidationError(
       "Artifact root occurrence does not match its manifest representation",
     );
-  const duplicateOrdinalByPath = new Map<string, number>();
+  let previousPath: string | undefined;
+  let ordinal = 0;
   for (const occurrence of inventory.occurrences) {
-    const ordinal = duplicateOrdinalByPath.get(occurrence.logical_path) ?? 0;
-    duplicateOrdinalByPath.set(occurrence.logical_path, ordinal + 1);
+    ordinal = occurrence.logical_path === previousPath ? ordinal + 1 : 0;
+    previousPath = occurrence.logical_path;
     validateOccurrence(occurrence, inventory, nodes, occurrences, ordinal);
   }
   for (const edge of inventory.edges) validateEdge(edge, nodes, occurrences);

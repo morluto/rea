@@ -522,6 +522,21 @@ it("uses static artifacts only when listing is complete, unique, and tied to thi
     artifacts,
   });
   const runRecord = { id: 10, head_sha: sha("a") };
+  const select = (runId: unknown, recordedId: unknown) => {
+    const candidate = {
+      ...artifact,
+      workflow_run: { ...artifact.workflow_run, id: recordedId },
+    };
+    return selectStaticCheckArtifact(
+      { total_count: 1, artifacts: [candidate] },
+      { ...runRecord, id: runId as NonNullable<CiRun["id"]> },
+      1,
+    );
+  };
+  expect(select([10], 10)).toBeNull();
+  expect(select(10, [10])).toBeNull();
+  expect(select(10, "10")).toMatchObject({ id: 12 });
+  expect(select("10", 10)).toMatchObject({ id: 12 });
   expect(selectStaticCheckArtifact(listing(1, artifact), runRecord, 1)).toBe(
     artifact,
   );
@@ -735,7 +750,6 @@ it.each(["run", "job"] as const)(
       "rea-ci-failure-report-identity-",
     );
     const calls: string[] = [];
-    // The remote response is untrusted even when the adapter advertises a number.
     const malformedAttempt = "01" as unknown as number;
     const unexpected = async () => {
       calls.push("unexpected");
@@ -802,4 +816,22 @@ it("requires a distinct main occurrence for every repeated diagnostic", () => {
     classifyFailure({ ...repeated, mainDiagnostics: [diagnostic, diagnostic] })
       .classification,
   ).toBe("matching-main-diagnostics");
+});
+
+it("rejects coerced artifact IDs before attempting a download", async () => {
+  for (const artifactId of ["1e2", "0x10", " 4 ", true, [5]]) {
+    let requested = false;
+    await expect(
+      readStaticCheckArtifact({
+        repository: "owner/rea",
+        artifactId: artifactId as unknown as number,
+        token: "fixture-token",
+        fetchImpl: (async () => {
+          requested = true;
+          throw new Error("unexpected download");
+        }) as typeof fetch,
+      }),
+    ).rejects.toThrow("artifact ID must be a positive integer");
+    expect(requested).toBe(false);
+  }
 });

@@ -102,6 +102,8 @@ export class BoundedOutputExcerpt {
 
   get text(): string {
     const headBytes = this.#headBuffer();
+    if (!this.truncated && this.#tailLength === 0)
+      return headBytes.toString("utf8");
     const tailBytes = this.#tailBuffer();
     if (!this.truncated)
       return Buffer.concat([headBytes, tailBytes]).toString("utf8");

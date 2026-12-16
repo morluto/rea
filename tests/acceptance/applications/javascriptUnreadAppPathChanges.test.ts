@@ -76,9 +76,6 @@ cliTest.for(
             evidence.location.value.source === `${app}/main.cjs`,
         ),
       );
-      // The unread source could itself import b/main, so the existing loader
-      // owner policy also retains competition for that module. In contrast an
-      // unreferenced omitted source must not invalidate either proven root.
       const changed = [
         "unselected",
         "transitive-unselected",

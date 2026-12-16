@@ -81,8 +81,6 @@ const assertEvidenceParity = (cli, mcp, input) => {
 };
 const run = createVerifierRun();
 const root = await VerifierFixture.open({ prefix: "rea-wabt-verifier-" });
-// Keep provider scratch outside the leased private input root. On Windows the
-// root's retained DELETE handle blocks child temp creation beneath that root.
 let childTemp;
 try {
   childTemp = await VerifierFixture.open({
@@ -235,7 +233,6 @@ try {
     );
     await tool("wasm-validate", ["--enable-all", "module.wasm"], fixtureRoot);
     const original = await readFile(path);
-    // Independent modes avoid treating a custom name's text as a framing marker.
     const headers = (
       await tool("wasm-objdump", ["-h", "module.wasm"], fixtureRoot)
     ).stdout;
@@ -478,8 +475,6 @@ try {
       cases += 2;
     }
   }
-  // Source-owned inert core and raw optional payloads reproduce #6885 without
-  // asking wat2wasm to repair or regenerate the malformed name metadata.
   const core = Buffer.from(
     "0061736d0100000001040160000003020100070501016600000a040102000b",
     "hex",
@@ -622,9 +617,6 @@ try {
 } catch (cause) {
   failures.push(cause);
 }
-// The MCP server child uses both roots until it exits, so each is released
-// only after the client and transport close. The two roots are otherwise
-// independent; a leaked provider workspace keeps the child temp root.
 const closeClient = onceConfirmed(() => client.close());
 const closeTransport = onceConfirmed(() => transport.close());
 for (const fixture of [childTemp, root]) {

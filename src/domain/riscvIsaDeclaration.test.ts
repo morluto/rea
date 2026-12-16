@@ -10,8 +10,6 @@ import {
 const text = (value: string): number[] => [...Buffer.from(value, "latin1"), 0];
 const section = vendorAttributeSection("riscv");
 
-// Byte-for-byte the `.riscv.attributes` section LLVM 21 writes for
-// `-march=rv32imc -mabi=ilp32`: stack_align 16, then the ISA string.
 const LLVM_RV32IMC = Buffer.from(
   [
     "41350000",
@@ -84,7 +82,7 @@ describe("RISC-V .riscv.attributes", () => {
           1, // Tag_RISCV_unaligned_access
           8,
           0x80,
-          0x01, // two-byte ULEB128
+          0x01,
           5,
           ...text("rv32i2p1"),
           65,
@@ -183,21 +181,18 @@ describe("RISC-V .riscv.attributes", () => {
 
 describe("RISC-V Tag_RISCV_arch", () => {
   it.each([
-    // LLVM 21 for the lane's soft-float fixture.
     [
       "rv32i2p1_m2p0_c2p0_zicsr2p0_zifencei2p0_zmmul1p0_zca1p0",
       32,
       "i",
       ["m", "c", "zicsr", "zifencei", "zmmul", "zca"],
     ],
-    // GCC 14 for ESP-IDF's ESP32-C6 base string.
     [
       "rv32i2p1_m2p0_a2p1_c2p0_zicsr2p0_zifencei2p0_zaamo1p0_zalrsc1p0_zmmul1p0_zca1p0",
       32,
       "i",
       ["m", "a", "c", "zicsr", "zifencei", "zaamo", "zalrsc", "zmmul", "zca"],
     ],
-    // ESP32-P4 with Espressif's vendor extensions and versions on them.
     [
       "rv32i2p1_m2p0_a2p1_f2p2_c2p0_zicsr2p0_xesploop1p0_xespv2p1",
       32,
@@ -207,7 +202,6 @@ describe("RISC-V Tag_RISCV_arch", () => {
     ["rv64i2p1_m2p0_a2p1_f2p2_d2p2_c2p0", 64, "i", ["m", "a", "f", "d", "c"]],
     ["rv32e2p0_c2p0", 32, "e", ["c"]],
     ["rv32i", 32, "i", []],
-    // Digits inside a name are not a version.
     ["rv64i2p1_zve32x1p0_zvl128b1p0", 64, "i", ["zve32x", "zvl128b"]],
   ] as const)("reads %s", (arch, xlen, base, extensions) => {
     expect(riscvIsaDeclaration(arch)).toEqual({

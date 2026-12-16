@@ -39,22 +39,17 @@ export interface RiscvCallSite {
   readonly words: Readonly<
     Record<string, { word?: number; stack?: number } | undefined>
   >;
-  /** Caller memory at the call, by offset from the caller's incoming `sp`. */
   readonly memory: ReadonlyMap<number, { word?: number; stack?: number }>;
 }
-/** A `jalr` call whose target an `auipc` computes, through any `addi`. */
 export interface RiscvFarCall {
   readonly caller: string | undefined;
   readonly auipc: string;
   readonly jalr: string;
   readonly target: string;
-  /** Instructions from the `auipc` to the `jalr`, counting both. */
   readonly window: number;
-  /** A branch or jump reaches one of them after the `auipc`. */
   readonly entered: boolean;
   readonly fallthrough?: string;
 }
-/** What the repair's proof sees at each unrelaxed call, and its outcome. */
 export const RISCV_FAR_CALLERS: Readonly<
   Record<
     string,
@@ -69,7 +64,6 @@ export function riscvStorageLocations(storage: string): readonly string[];
 export function assertRiscvAbiTableConsistent(name: RiscvAbiName): void;
 export function parseRiscvCallSites(listing: string): readonly RiscvCallSite[];
 export function parseRiscvFarCalls(listing: string): readonly RiscvFarCall[];
-/** Runs a host command; the verifier passes its supervised owner. */
 export type RiscvCommandRunner = (
   command: string,
   args: readonly string[],

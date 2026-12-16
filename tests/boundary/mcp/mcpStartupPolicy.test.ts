@@ -66,6 +66,8 @@ describe("MCP startup policy", () => {
     expect(
       parseLinuxVmRssBytes("Name:\tnode\nVmRSS:\t  12345 kB\nThreads:\t7\n"),
     ).toBe(12_641_280);
+    expect(parseLinuxVmRssBytes("VmRSS:\n123 kB\n")).toBeNull();
+    expect(parseLinuxVmRssBytes("VmRSS: 9999999999999999 kB\n")).toBeNull();
     expect(parseLinuxVmRssBytes("VmSize:\t12345 kB\n")).toBeNull();
   });
 

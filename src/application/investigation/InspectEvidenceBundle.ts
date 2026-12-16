@@ -89,12 +89,8 @@ export const inspectEvidenceBundle = (
     return ok(summarizeEvidenceBundle(source, options.filters, options));
   if (options.detail === "records")
     return ok(selectEvidenceRecords(source, options.filters, options));
-  const bundle =
-    "evidenceInspectionRecords" in source
-      ? source.evidenceInspectionRecords()
-      : source;
   return ok(
-    inspectEvidenceLinks(bundle, options.filters, {
+    inspectEvidenceLinks(source, options.filters, {
       traversal: options.traversal,
       linkedEvidenceId: options.linked_evidence_id,
       linkStatus: options.link_status,

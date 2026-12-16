@@ -23,6 +23,7 @@ async function workflow(name: string) {
             steps: z
               .array(
                 z.object({
+                  if: z.string().optional(),
                   run: z.string().optional(),
                   uses: z.string().optional(),
                   with: z.record(z.string(), z.unknown()).optional(),
@@ -101,6 +102,24 @@ it("qualifies only ci:full label additions at the caller's merge revision", asyn
   // Metadata events must not create skipped replacements for the main CI checks.
   expect(full.jobs.required).toBeUndefined();
   expect(full.concurrency).toBeUndefined();
+});
+
+it("checks new comments against the tested merge parent before restoring the static cache", async () => {
+  const steps = (await workflow("ci.yml")).jobs.static!.steps!;
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  );
+  expect(checkout?.with?.["fetch-depth"]).toBe(
+    "${{ github.event_name == 'pull_request' && 2 || 1 }}",
+  );
+  const lint = steps.find((step) => step.run?.includes("lint:comments"));
+  expect(lint).toMatchObject({
+    if: "github.event_name == 'pull_request'",
+    env: { PR_HEAD: "${{ github.event.pull_request.head.sha }}" },
+    run: expect.stringContaining(
+      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\nnpm run lint:comments -- --staged HEAD^1',
+    ),
+  });
 });
 
 it("checks out test sources only for fast PRs and history only for revision comparisons", async () => {

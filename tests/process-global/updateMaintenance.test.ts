@@ -160,8 +160,6 @@ describe("OMP integration maintenance", () => {
   });
 
   it("preserves Grok Build disabled_mcp_servers during maintenance planning", async () => {
-    // Strict identity: a user-disabled integration must never be selected
-    // for maintenance, even with a healthy owned entry underneath.
     const registration = `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entryPoint)}, "mcp"]\nstartup_timeout_sec = 30\n`;
     const configPath = await writeClient(
       "grok_build",
@@ -623,9 +621,6 @@ describe("shared registration maintenance", () => {
   });
 
   it("leaves a ZCode-disabled shared row out of maintenance", async () => {
-    // The shared file doubles as ZCode's fallback, where `enable: false`
-    // disables the registration. Ownership evidence must not let maintenance
-    // rewrite the row as a FreeBuff registration and drop that flag.
     const configPath = await writeClient(
       "freebuff",
       JSON.stringify({
@@ -1071,8 +1066,6 @@ describe("Bun global installation update", () => {
             `${PRODUCT_IDENTITY.packageName}@3.3.0`,
           ],
         });
-      // `bun info` needs a project in its working directory, and the caller's
-      // directory must never be selected, so all commands run in the owner.
       expect(invocations).toEqual([
         versionInvocation,
         {

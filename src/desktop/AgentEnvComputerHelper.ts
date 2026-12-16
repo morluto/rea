@@ -46,7 +46,6 @@ const handshakeSchema = z.union([
   }),
   z.strictObject({ error: z.string() }),
 ]);
-/** The helper's one JSON line: where the kept computer is, or why there is none. */
 export type Handshake = z.infer<typeof handshakeSchema>;
 
 const unavailable = (operation: string, reason: string, cause?: unknown) =>
@@ -66,8 +65,6 @@ const readHead = async (
   path: string,
   resources?: ArtifactResourceScope,
 ): Promise<string> =>
-  // The artifact file owner binds one cleanup lease to both the retained owner
-  // and the failure it reports, so a later successful retry resolves both.
   withArtifactFileHandle(
     path,
     await open(path, "r"),
@@ -84,11 +81,6 @@ const readHead = async (
     },
   );
 
-/**
- * The Python the agentenv runner runs with, so the helper can import
- * `agent_env`: the interpreter its console script names on its `#!` line,
- * or the `python3` beside the resolved script in its venv.
- */
 export const agentEnvInterpreter = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   operation: string,
@@ -127,14 +119,8 @@ export const agentEnvInterpreter = async (
   );
 };
 
-/** What a Docker container name may hold, so a sandbox id outside it names no container. */
 const CONTAINER_NAME = /^[A-Za-z0-9_.-]+$/u;
 
-/**
- * The `docker ps` filters that find one sandbox's containers: agentenv's
- * local provider runs a computer as `agent-<sandbox id>` without a label, and
- * labels only the containers and relays of its VM and closed-network modes.
- */
 const sandboxFilters = (sandbox: string): readonly string[] => [
   ...(CONTAINER_NAME.test(sandbox)
     ? [`name=^agent-${sandbox.replaceAll(".", "\\.")}$`]
@@ -142,7 +128,6 @@ const sandboxFilters = (sandbox: string): readonly string[] => [
   `label=agentenv.sandbox=${sandbox}`,
 ];
 
-/** Remove the containers of one sandbox REA's helper named, by their exact name and label; undefined once removed. */
 export const removeSandbox = async (
   environment: Readonly<NodeJS.ProcessEnv>,
   sandbox: string,
@@ -182,17 +167,10 @@ const parseHandshake = (line: string): Handshake => {
   return { error: "the helper wrote something other than its handshake" };
 };
 
-/**
- * REA's helper process holding one computer up: an owned, supervised child
- * run with the agentenv runner's Python. It reads the first JSON line and
- * keeps draining stdout, so a handshake arriving after a cancelled wait still
- * names the sandbox teardown must reach.
- */
 export class ComputerHelper {
   readonly #supervisor: ProviderProcessSupervisor;
   readonly #handshake: Promise<Handshake | undefined>;
   #sandboxId: string | undefined;
-  /** The helper said no computer came up, and exits on its own after its teardown. */
   #failed = false;
   #token: string | null = null;
   #stopped:
@@ -216,7 +194,6 @@ export class ComputerHelper {
       },
       {
         captureStdout: false,
-        // A failed build's error comes last, after its package installs.
         maxDiagnosticBytes: { stdout: 0, stderr: STDERR_BYTES },
         diagnosticRetention: "tail",
       },
@@ -229,12 +206,6 @@ export class ComputerHelper {
     });
   }
 
-  /**
-   * Spawn the helper for a bundle folder; it deploys the bundle's smoke task.
-   * Python writes no bytecode, in the helper or the children that inherit its
-   * environment, such as agentenv's own import of the bundle's app class, so
-   * the bundle's files stay as they were shared.
-   */
   static async spawn(options: {
     readonly bundle: string;
     readonly environment: Readonly<NodeJS.ProcessEnv>;
@@ -281,7 +252,6 @@ export class ComputerHelper {
     }
   }
 
-  /** The handshake, or undefined when the helper ended without one; cancellation rejects with its reason. */
   async handshake(signal: AbortSignal): Promise<Handshake | undefined> {
     signal.throwIfAborted();
     let subscription: Disposable | undefined;
@@ -295,7 +265,6 @@ export class ComputerHelper {
     }
   }
 
-  /** The helper's stderr tail with the control token removed, and how it exited. */
   output(): AnalysisCapturedOutput {
     const snapshot = this.#supervisor.snapshot();
     const token = this.#token;
@@ -313,11 +282,6 @@ export class ComputerHelper {
     };
   }
 
-  /**
-   * Close stdin once the helper holds a computer; let one that reported its
-   * failure finish its own teardown; else SIGTERM. SIGTERM after a grace,
-   * then clear its process group.
-   */
   async #stop() {
     const child = this.spawned.process;
     const holding = this.#sandboxId !== undefined;
@@ -335,12 +299,6 @@ export class ComputerHelper {
       : { exit };
   }
 
-  /**
-   * Bring the computer down. The helper's exit 0 or 2 means agentenv tore
-   * down everything it kept; otherwise the containers of the sandbox it
-   * named are removed by their `agentenv.sandbox` label. A failed release
-   * can be retried.
-   */
   async release(): Promise<ComputerRelease> {
     const attempt = (this.#stopped ??= this.#stop());
     const { exit, stopped } = await attempt;

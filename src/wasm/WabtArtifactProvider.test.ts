@@ -29,7 +29,6 @@ const wabtFailure = (
   ...dialect: Parameters<typeof wabtFailureDialect>
 ) => classifyProviderFailure(cause, wabtFailureDialect(...dialect));
 
-// Admission must not outrun the `1.0.x` banners wasmArtifactSchema accepts.
 it("admits 1.0.x releases but not the 1.1.0 upper boundary", () => {
   expect(admitWabtVersion("1.0.41").status).toBe("unsupported");
   expect(admitWabtVersion(WABT_VERSION).status).toBe("verified");

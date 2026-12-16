@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
@@ -11,13 +12,16 @@ import {
 } from "../../src/domain/artifactGraph.js";
 import {
   androidBootImageRefusals,
+  appendAvbFooter,
   buildBootImage,
   buildVendorBootImage,
+  osVersionRaw,
 } from "../fixtures/androidBootImage.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { evidenceResult } from "../support/mcp/toolResult.js";
 
 cliTest(
   "inspects and extracts a vendor_boot image through the compiled CLI",
@@ -142,6 +146,156 @@ cliTest(
       expect((await call("inspect_artifact", {})).isError).not.toBe(true);
     } finally {
       await call("close_binary", {});
+    }
+  },
+);
+
+cliTest(
+  "retains Android boot image facts through packaged MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-android-boot-mcp-");
+    const path = join(root, "boot.img");
+    const kernel = Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
+    const ramdisk = Buffer.from([0x1f, 0x8b, 0x08, 0, 0x61]);
+    const signature = Buffer.from("boot-signature");
+    const image = buildBootImage({
+      version: 4,
+      kernel,
+      ramdisk,
+      signature,
+      cmdline: "console=tty0",
+      osVersion: osVersionRaw(13, 0, 0, 2024, 11),
+    });
+    const bytes = appendAvbFooter(image);
+    await writeFile(path, bytes);
+    const call = await cli.sharedMcpCall!();
+    let outputRoot: string | undefined;
+    try {
+      const opened = await call("open_binary", { path });
+      expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+      expect(opened.structuredContent).toMatchObject({
+        result: {
+          kind: "archive",
+          format: "android-boot-image",
+          architecture: null,
+        },
+      });
+      const reply = await call("inspect_artifact", {});
+      const inspection = evidenceResult(reply, artifactInspectionResultSchema);
+      const inventory = inspection.substeps[0]!.evidence.normalized_result;
+      expect(inventory.coverage.status).toBe("complete");
+      expect(inventory.occurrences).toContainEqual(
+        expect.objectContaining({
+          logical_path: ".",
+          format_metadata: expect.objectContaining({
+            kind: "android-boot-image",
+            header_version: 4,
+            os_version: "13.0.0",
+            security_patch_level: "2024-11",
+            command_line: "console=tty0",
+            signature_size: signature.length,
+            avb_footer_present: true,
+            avb_footer_size: 64,
+          }),
+        }),
+      );
+      expect(inventory.occurrences).toContainEqual(
+        expect.objectContaining({
+          logical_path: "ramdisk",
+          format_metadata: expect.objectContaining({ compression: "gzip" }),
+          source_location: { offset: 8192, length: ramdisk.length },
+        }),
+      );
+      expect(inventory.occurrences).toContainEqual(
+        expect.objectContaining({
+          logical_path: "signature",
+          source_location: { offset: 12288, length: signature.length },
+        }),
+      );
+      expect(inventory.nodes).toContainEqual(
+        expect.objectContaining({
+          sha256: createHash("sha256").update(ramdisk).digest("hex"),
+        }),
+      );
+      const extracted = await call("extract_artifact", {});
+      const result = evidenceResult(extracted, artifactExtractionResultSchema);
+      outputRoot = result.output_root;
+      expect(result.containment_verified).toBe(true);
+      expect(result.cleanup).toMatchObject({
+        verified: true,
+        residual_paths: [],
+      });
+      expect((await readFile(join(outputRoot, "kernel"))).equals(kernel)).toBe(
+        true,
+      );
+      expect(
+        (await readFile(join(outputRoot, "ramdisk"))).equals(ramdisk),
+      ).toBe(true);
+      expect(
+        (await readFile(join(outputRoot, "signature"))).equals(signature),
+      ).toBe(true);
+      expect((await readFile(path)).equals(bytes)).toBe(true);
+      await call("close_binary", {});
+
+      // The CLI adapter reports the same inventory facts for the same image.
+      const cliRun = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(cliRun.exitCode, cliRun.stdout + cliRun.stderr).toBe(0);
+      const cliInspection = artifactInspectionResultSchema.parse(
+        parseEvidence(cliRun.json).normalized_result,
+      );
+      const cliGraph = artifactInventoryResultSchema.parse(
+        cliInspection.substeps[0]?.evidence.normalized_result,
+      );
+      expect(cliGraph.manifest.root_format).toBe("android-boot-image");
+      expect(cliGraph.coverage.status).toBe(inventory.coverage.status);
+      expect(
+        cliGraph.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      ).toEqual(
+        inventory.occurrences.find((row) => row.logical_path === ".")
+          ?.format_metadata,
+      );
+      // Compare every occurrence fact (ramdisk compression, child source
+      // locations, per-entry metadata) and the node digests.
+      const occurrenceFacts = (graph: typeof cliGraph | typeof inventory) =>
+        graph.occurrences
+          .map(
+            ({
+              logical_path,
+              artifact_format,
+              hash_status,
+              source_location,
+              format_metadata,
+            }) => ({
+              logical_path,
+              artifact_format,
+              hash_status,
+              source_location,
+              format_metadata,
+            }),
+          )
+          .toSorted((left, right) =>
+            left.logical_path.localeCompare(right.logical_path),
+          );
+      expect(occurrenceFacts(cliGraph)).toEqual(occurrenceFacts(inventory));
+      expect(
+        cliGraph.occurrences.find((row) => row.logical_path === "ramdisk")
+          ?.format_metadata,
+      ).toMatchObject({ compression: "gzip" });
+      expect(
+        cliGraph.occurrences.find((row) => row.logical_path === "signature")
+          ?.source_location,
+      ).toEqual({ offset: 12288, length: signature.length });
+      expect(cliGraph.nodes).toContainEqual(
+        expect.objectContaining({
+          sha256: createHash("sha256").update(ramdisk).digest("hex"),
+        }),
+      );
+    } finally {
+      if (outputRoot !== undefined)
+        await rm(outputRoot, { recursive: true, force: true });
     }
   },
 );
