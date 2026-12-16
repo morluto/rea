@@ -35,8 +35,7 @@ it.each(["document", "selected members"] as const)(
         const read = opened.read;
         vi.spyOn(opened, "read").mockImplementation(async (...parameters) => {
           reads += 1;
-          // An in-flight physical read races the parser's abort. Node may
-          // aggregate both cancellation envelopes before the file owner closes.
+
           if (reads === 1) controller.abort(reason);
           return Reflect.apply(read, opened, parameters);
         });

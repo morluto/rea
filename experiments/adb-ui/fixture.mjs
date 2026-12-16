@@ -18,7 +18,6 @@ export const REA_CLI_PATH = resolve(
 export const UI_EXPERIMENT_MCP_PATH = resolve(import.meta.dirname, "mcp.mjs");
 const REQUEST_MS = 120_000;
 
-/** Own the admitted APK, installation attempt and MCP session through cleanup. */
 export async function withFixture(
   {
     apk,
@@ -102,8 +101,7 @@ export async function withFixture(
         environment: selection.environment,
       });
     await client.connect(transport, { timeout: REQUEST_MS, signal });
-    // Inspect a private snapshot, then install those same bytes. Replacement of
-    // the caller's path cannot change which manifest package is installed.
+
     const admitted = {
       path: resolve(apk),
       ...(await hash(apk)),
@@ -119,8 +117,7 @@ export async function withFixture(
       (path, owner) =>
         files.retain({ kind: "file-handle", resource: path, handle: owner }),
     );
-    // AAPT2 reads the binary manifest even when the fixture has no resources;
-    // a full resource decoder need not support such an APK.
+
     const arguments_ = ["dump", "packagename", snapshot];
     const captured = await run(aapt2, arguments_, { environment });
     const packageName = captured.stdout.trim();
@@ -207,8 +204,6 @@ export async function withFixture(
   }
   if (owner && commandsSettled) {
     try {
-      // Workflow cancellation must not cancel reconciliation or uninstall. One
-      // fresh deadline bounds the entire device-cleanup sequence.
       const cleanupSignal = AbortSignal.timeout(REQUEST_MS);
       let remaining = await inventory(owner.package, cleanupSignal);
       if (remaining.present) {
@@ -257,7 +252,7 @@ export async function withFixture(
       "UI verification cleanup failed",
       { cause: primary },
     );
-    // Keep the exact device/package and APK identity available for recovery.
+
     error.cleanupOwner = owner;
     error.cleanupLease = lease;
     error.cleanupResources = cleanupResources;

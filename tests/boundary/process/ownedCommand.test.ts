@@ -765,7 +765,6 @@ it("does not deliver input after the command deadline elapses", async () => {
         submissions += 1;
       },
       launcher: async () => {
-        // The host deadline passes while the process is being acquired.
         await delay(60);
         return {
           process: child,
@@ -780,8 +779,7 @@ it("does not deliver input after the command deadline elapses", async () => {
     },
   );
   await expect(failure).rejects.toMatchObject({ reason: "timeout" });
-  // A body delivered after the deadline would let the target act on its own
-  // fresh deadline, long after the caller gave up.
+
   expect(written).toEqual([]);
   expect(submissions).toBe(0);
 });

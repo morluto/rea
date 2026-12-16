@@ -54,7 +54,7 @@ const authority = (
     readonly polls?: readonly unknown[];
     readonly appliedLimit?: (requested: unknown) => unknown;
     readonly failClose?: () => boolean;
-    /** Native write result, awaited by the process before it releases the job. */
+
     readonly stdinWrite?: (bytes: Buffer) => unknown;
   } = {},
 ) => {
@@ -114,7 +114,6 @@ const authority = (
   return { native, calls };
 };
 
-/** Launch a process that owns the writable protocol stdin pipe. */
 const launchWithInput = (native: WindowsNativeAuthority): WindowsOwnedProcess =>
   new WindowsOwnedProcess(
     "C:\\runtime\\bun.exe",
@@ -442,7 +441,6 @@ describe("Windows process_spawn control vs executable classification", () => {
 });
 
 describe("Windows owned process input", () => {
-  /** A native write that stays in flight until the test releases it. */
   const deferredWrite = () => {
     let deliver: ((written: number) => void) | undefined;
     const written = new Promise<number>((resolve) => {
@@ -472,14 +470,11 @@ describe("Windows owned process input", () => {
         );
       });
 
-      // The job exits while the native write is still in flight.
       await vi.advanceTimersByTimeAsync(25);
       expect(calls.some(({ operation }) => operation === "process_close")).toBe(
         false,
       );
 
-      // Cleanup must join the same delivery wait, not schedule a second poll
-      // that tears down the streams before the write has reported.
       const cleanup = child.cleanup();
       await vi.advanceTimersByTimeAsync(25);
       expect(
@@ -523,8 +518,6 @@ describe("Windows owned process input", () => {
       await delivered;
       await vi.advanceTimersByTimeAsync(25);
 
-      // The native close failure is reported on the error channel and the
-      // job stays owned for a cleanup retry.
       expect(failures).toContain("native close failed");
       expect(
         calls.filter(({ operation }) => operation === "process_close"),
@@ -560,7 +553,7 @@ describe("Windows owned process input", () => {
         stdinWrite: (bytes) => bytes.length - 1,
       });
       const child = launchWithInput(native);
-      // A failed write also reaches the stream's error channel.
+
       child.stdin?.on("error", () => undefined);
       const failure = new Promise<Error>((resolve) => {
         child.stdin?.write("body", (error?: Error | null) =>

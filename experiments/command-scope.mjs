@@ -15,7 +15,6 @@ import {
   windowsBatchCommand,
 } from "../dist/process/WindowsBatchCommand.js";
 
-/** Settle every retained command before dependent resources can be reconciled. */
 export async function settleCommandOwners(
   owners,
   preparationOwners = new Set(),
@@ -53,7 +52,6 @@ export async function settleCommandOwners(
   }
 }
 
-/** Bounded command ownership for manual, unshipped experiments. */
 export async function withCommands(
   work,
   {
@@ -99,8 +97,6 @@ export async function withCommands(
       });
       let resolvedCommand = selected.ok ? selected.value : undefined;
       if (resolvedCommand === undefined) {
-        // One ordered, batch-aware search: batch launchers stay this caller's
-        // wrapping boundary, so stop at the first matching candidate.
         const batch = windowsPathCandidates(command, environment, {
           cwd: options.cwd,
           allowBatch: true,

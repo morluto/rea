@@ -72,7 +72,7 @@ const RESPONSE_BYTES = 256 * 1024;
 const CAPTURE_BYTES = 1024 * 1024;
 const CLEANUP_MS = 5000;
 const PROTOCOL = 2;
-// Protocol v2's runner retains at most this many UTF-16 code units until exit.
+
 const SENSITIVE_STORE_ALLOWANCE = {
   name: "The UI runner sensitive-text store",
   kind: "count",
@@ -114,7 +114,7 @@ const RESPONSE_ALLOWANCE = fixedAllowanceOptions(
       "Reduce the node limit or narrow the selector; inspect current UI state before deciding whether to replay an action.",
   },
 );
-/** Stated for every UI execution, whether it completed or was recovered. */
+
 const UI_LIMITATIONS = [
   "UI Automator observes accessibility-exposed nodes; off-screen, custom-drawn and inaccessible content can be missing.",
   "Snapshots and input dispatch are sequential observations, not an atomic UI transaction. A returned action is not proof of the intended application outcome.",
@@ -125,7 +125,7 @@ const envelope = z
     protocol: z.literal(PROTOCOL),
     request_id: z.string().uuid().nullable(),
     instance_id: z.string().uuid(),
-    // The JSON decoder owns JSON validity; named payload schemas own its facts.
+
     ok: z.boolean(),
     result: z.record(z.string(), z.unknown()).nullable(),
     error: z.strictObject({ kind: z.string(), reason: z.string() }).nullable(),
@@ -144,7 +144,7 @@ type ReplyFailure = {
   readonly kind: "unavailable" | "protocol" | "capacity";
   readonly reason: string;
 };
-/** A settled request can still lack a transportable result of its action. */
+
 type RemoteCompletion =
   | {
       readonly reply: Reply;
@@ -164,22 +164,17 @@ interface RemoteRequest {
   readonly targetPackage: string;
   readonly displayId: number;
   readonly windowId: number | undefined;
-  /** Complete identity admitted by ping, shared by transport and result validation. */
+
   readonly runner: Readonly<z.infer<typeof adbUiRunnerIdentitySchema>>;
   readonly requestId: string;
   readonly operation: string;
   readonly socketPath: string;
   settled?: boolean;
   completion?: RemoteCompletion;
-  /** Host handoff is uncertain until the matching runner answers admission. */
+
   actionAdmission?: "unconfirmed" | "accepted" | "refused";
   lateEvidenceRecorded?: boolean;
-  /**
-   * Attach a terminal reply recovered by a later cleanup retry to the outcome
-   * this request already produced. The request owns the recovery until it is
-   * forgotten, because a completed action must never disappear behind a
-   * transport failure that happened while reporting it.
-   */
+
   recover?: (completion: RemoteCompletion) => Evidence | undefined;
 }
 
@@ -202,7 +197,6 @@ const actionOutcomeUnknown = (request: RemoteRequest): boolean =>
   (request.completion === undefined ||
     request.completion.kind === "unavailable");
 
-/** Parse the producer's terminal record, never a substring inside Android diagnostics. */
 export const parseAdbUiReply = (
   stdout: string,
   channel: "control" | "input" = "control",
@@ -258,39 +252,28 @@ type UiProgress = z.infer<
   (typeof progressSchemas)[keyof typeof progressSchemas]
 >;
 
-/**
- * Own host commands and remote requests, borrowing AdbProvider's serialized
- * admission. The instrumentation process belongs to the operator.
- */
 export class AdbUiRunner {
   readonly #pending = new Map<string, RemoteRequest>();
   readonly #commands = new Map<ProviderProcessSupervisor, string>();
   readonly #preparationResources = new ArtifactResourceScope();
   #cleanupLease: AnalysisCleanupLease | undefined;
   #cleanup: Promise<readonly RecoveredActionOutcome[]> | undefined;
-  /** Outcomes survive remote forget/acknowledgement failures until reported to a caller. */
+
   #recoveredActionOutcomes = new Map<string, RecoveredActionOutcome>();
   #unknownActionOutcome: RecoveredActionOutcome | undefined;
 
   constructor(
     readonly environment: Readonly<Record<string, string | undefined>>,
-    /** Launch adapters must preserve the launch-state observations owned by this boundary. */
+
     private readonly launcher = spawnOwnedProviderProcess,
-    /** Host facts deciding how the selected adb executable reaches the launcher. */
+
     private readonly platform: NodeJS.Platform,
-    /** Test seam for Windows PATH lookup while running on another host. */
+
     private readonly windowsIsFile?: (path: string) => boolean,
-    /** Record a terminal outcome recovered after its original response was sent. */
+
     private readonly onLateEvidence?: (evidence: Evidence) => void,
   ) {}
 
-  /**
-   * The UI transport owns its adb processes, and the native Windows launcher
-   * starts a drive-path executable without a PATH search. Resolve the caller's
-   * selection against the same captured environment that the child receives,
-   * so an unset `REA_ADB_PATH` works there exactly as the `adb version` probe
-   * already does.
-   */
   #launchExecutable(binary: string, operation: string): string {
     if (this.platform !== "win32") return binary;
     const selected = resolveWindowsProviderExecutable(
@@ -317,7 +300,6 @@ export class AdbUiRunner {
     );
   }
 
-  /** One validated UI execution, shared by the success and recovery paths. */
   #execution(
     client: z.infer<typeof adbClientIdentitySchema>,
     serial: string,
@@ -358,7 +340,6 @@ export class AdbUiRunner {
     this.#cleanupLease.bindCleanupError(error);
   }
 
-  /** Attribute an adapter's retry error to this exact UI cleanup generation. */
   bindCleanupError(error: AnalysisError): void {
     this.#trackCleanupError(error);
   }
@@ -428,9 +409,6 @@ export class AdbUiRunner {
     const runId = randomUUID();
     let received: Result<Reply, AnalysisError> | undefined;
     try {
-      // Cold macOS helper compilation owns a separate preparation budget.
-      // The caller can cancel it, but the short adb transport timer starts only
-      // after preparation has completed.
       await prepareOwnedCommand(signal);
       await runOwnedCommand(
         {
@@ -458,9 +436,7 @@ export class AdbUiRunner {
                   "-T",
                   "run-as",
                   packageName,
-                  // AOSP's run-as reads the package from argv[1] and the
-                  // optional --user from argv[2], so the user option follows
-                  // the package; its header comment shows the older order.
+
                   "--user",
                   "0",
                   "/system/bin/toybox",
@@ -488,8 +464,6 @@ export class AdbUiRunner {
           timeoutMs,
           diagnosticBytes: CAPTURE_BYTES,
           observeCompleted: (result) => {
-            // Complete output is authoritative before host cleanup can fail or
-            // be cancelled. Decode once and keep admission separate from cleanup.
             received = this.#readReply(
               result,
               operation,
@@ -554,10 +528,7 @@ export class AdbUiRunner {
                         },
                       ),
                     },
-                    // An exited adb verdict (offline, unauthorized, ...) is
-                    // owned by the shared ADB classifier, as on the non-UI
-                    // path; only outcomes without an exit keep the generic
-                    // transport failure. Cleanup ownership stays with #send.
+
                     dialect: (outcome, details) =>
                       outcome.kind !== "exited" ||
                       outcome.exitCode === null ||
@@ -583,8 +554,7 @@ export class AdbUiRunner {
                           ),
                   })));
       const inspection = processInspectionFailure(cause);
-      // Running command supervisors already belong to #commands. Adopt only
-      // preparation owners here, never a second owner for that same process.
+
       const primary =
         inspection === undefined
           ? transportFailure
@@ -642,12 +612,10 @@ export class AdbUiRunner {
     return parsed;
   }
 
-  /** The provider drains accepted work before closing this transport. */
   async close(): Promise<void> {
     await this.#retryCleanup();
   }
 
-  /** Reconcile retained owners once, inside the provider's admitted turn. */
   async reconcile(
     operation: string,
     signal?: AbortSignal,
@@ -759,9 +727,7 @@ export class AdbUiRunner {
                 reply.error?.reason ??
                   "Runner identity changed during cancellation",
               );
-            // The runner settled the request but could not transport its
-            // completion. Releasing it keeps the runner's slot available; the
-            // completion itself never reached the caller.
+
             request.settled = true;
             if (actionMayHaveDispatched(request)) {
               const outcome: RecoveredActionOutcome = {
@@ -790,8 +756,7 @@ export class AdbUiRunner {
           if (result.state === "settled" || result.state === "missing") {
             request.settled = true;
             const completion = request.completion;
-            // The originating outcome may already have been returned; it still
-            // owns this request's recovery until the request is forgotten.
+
             const evidence =
               completion === undefined
                 ? undefined
@@ -846,9 +811,7 @@ export class AdbUiRunner {
       throw new AnalysisProtocolError(
         "Completed UI result belongs to a different request or runner",
       );
-    // Sensitive-store refusals use their own kind. Keep the existing capacity
-    // tag for lost output so older hosts also retain replay guards; older
-    // runners' ambiguous capacity replies cannot establish a refusal either.
+
     let completion: RemoteCompletion;
     if (!reply.ok && reply.error?.kind !== "capacity")
       completion = { reply, kind: "refusal" };
@@ -873,7 +836,6 @@ export class AdbUiRunner {
     return completion;
   }
 
-  /** Own terminal validation before host cleanup can fail or cancel delivery. */
   #observeProgress(
     request: RemoteRequest,
     reply: Reply,
@@ -933,7 +895,6 @@ export class AdbUiRunner {
     this.#pending.delete(request.requestId);
   }
 
-  /** Execute only after the provider owns the turn and reconciles prior work. */
   async execute(
     request: AdbUiRequest,
     selectedBinary: string,
@@ -946,9 +907,7 @@ export class AdbUiRunner {
     let observed: UiObservation | undefined;
     let admissionFailure: AnalysisError | undefined;
     let failureBeforeUnknownOutcome: AnalysisError | undefined;
-    // A returned outcome is final; a later recovery can only add provenance.
-    // The caller holds the composed cleanup failure, not the primary, so a late
-    // recovery attaches to whichever error this request actually produced.
+
     let delivered = false;
     let returned: AnalysisError | undefined;
     let interruptedBeforeActionSubmission: AnalysisCancelledError | undefined;
@@ -1025,7 +984,7 @@ export class AdbUiRunner {
         operation: request.operation,
         input: request.input,
       };
-      // No remote authority is retained for requests refused before transport.
+
       if (Buffer.byteLength(JSON.stringify(payload)) > REQUEST_BYTES)
         throw fixedCeilingConstraint(
           request.operation,
@@ -1053,8 +1012,7 @@ export class AdbUiRunner {
         (reply) => {
           if (reply.instance_id !== preparing.runner.instance_id || reply.ok)
             return;
-          // A matching preparation refusal created no remote slot. Observe it
-          // before host finalization can fail, without releasing that host owner.
+
           this.#pending.delete(preparing.requestId);
           admissionFailure = this.#runnerFailure(
             request,
@@ -1082,8 +1040,6 @@ export class AdbUiRunner {
           owned,
           owned.socketPath,
           (reply) => {
-            // Only the selected request and runner can decide admission. The
-            // transport already checked the request id while decoding output.
             if (reply.instance_id !== submitted.runner.instance_id) return;
             if (!reply.ok) {
               if (submitted.actionAdmission !== undefined)
@@ -1183,8 +1139,7 @@ export class AdbUiRunner {
                   "UI terminal progress has no validated completion",
                 );
               reply = progress.response;
-              // Validate the report before acknowledgement/finalization can be
-              // interrupted, and retain the parsed facts through that phase.
+
               if (completion.kind === "unavailable") throw completion.failure;
               observed =
                 completion.kind === "report"
@@ -1259,26 +1214,19 @@ export class AdbUiRunner {
     }
     if (primary instanceof AnalysisCancelledError)
       interruptedBeforeActionSubmission = primary;
-    // One recovery owner: a terminal reply discovered in this frame or by a later
-    // cleanup retry is attached to the same outcome, whichever arrives first.
-    // A recovered refusal is the runner's definitive answer, so it replaces a
-    // cancellation that is still undecided and otherwise stays visible as a
-    // secondary failure instead of being dropped with the request.
+
     const retainCompletion = (
       completion: RemoteCompletion,
     ): Evidence | undefined => {
       const { reply, kind } = completion;
       if (owned === undefined) return undefined;
-      // Cancelling the prepared slot releases ownership; it cannot supersede
-      // the authoritative body refusal or create an uncertain action outcome.
+
       if (owned.actionAdmission === "refused") return undefined;
       if (
         !delivered &&
         interruptedBeforeActionSubmission !== undefined &&
         reply.error?.kind === "cancelled"
       ) {
-        // The runner confirms it cancelled before admitting the action body.
-        // Preserve the caller's interruption instead of relabeling it unknown.
         primary = interruptedBeforeActionSubmission;
         return undefined;
       }
@@ -1300,22 +1248,17 @@ export class AdbUiRunner {
           (primary instanceof AnalysisCancelledError ||
             (kind === "refusal" && failureBeforeUnknownOutcome !== undefined))
         ) {
-          // A recovered refusal settles the temporary uncertainty before
-          // delivery. Preserve the physical failure, not a superseded inference.
           const previous = failureBeforeUnknownOutcome ?? primary;
           failureBeforeUnknownOutcome = undefined;
           primary = cause;
           primary.retainSecondaryFailure(previous, {});
         } else
-          // Callers read the projected error, not the cause chain, so the
-          // runner's definitive refusal is retained where it stays visible.
           (returned ?? primary).retainSecondaryFailure(cause, {
             recovered_refusal: projectAnalysisError(cause),
           });
         return undefined;
       }
-      // A validated report replaces only the provisional unknown-outcome
-      // inference. The physical transport failure and cleanup still apply.
+
       if (
         !delivered &&
         kind === "report" &&
@@ -1324,9 +1267,7 @@ export class AdbUiRunner {
         primary = failureBeforeUnknownOutcome;
         failureBeforeUnknownOutcome = undefined;
       }
-      // Recovered UI facts become the same Evidence a successful call returns, so an
-      // exported session records the action and its after-state even when
-      // acknowledgement, cleanup or the caller interrupted the request.
+
       const recovered = this.#execution(
         client,
         request.input.serial,
@@ -1341,8 +1282,6 @@ export class AdbUiRunner {
       );
       (returned ?? primary).retainPartialObservation(evidence);
       if (delivered && !owned.lateEvidenceRecorded) {
-        // If persistence throws, let cleanup retain this remote request. A
-        // later retry can deliver the same Evidence before releasing ownership.
         this.onLateEvidence?.(evidence);
         owned.lateEvidenceRecorded = true;
       }

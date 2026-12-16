@@ -10,8 +10,6 @@ import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 
-// Actual SDK registration/admission with sentinel handlers; no Android provider
-// is started, and advertisement widening must never authorize invalid dispatch.
 mcpTest.for(["compact"] as const)(
   "keeps UI schemas portable and canonical admission strict in %s",
   async (profile, { mcp }) => {

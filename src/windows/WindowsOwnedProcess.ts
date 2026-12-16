@@ -184,9 +184,9 @@ export class WindowsOwnedProcess extends EventEmitter {
   #memoryLimitReached = false;
   #peakJobMemoryBytes: number | undefined;
   #outputIncomplete = false;
-  /** Native input write that has not reported its delivery yet. */
+
   #pendingWrite: Promise<void> | undefined;
-  /** One release owns the wait for an in-flight input delivery. */
+
   #inputSettling = false;
 
   constructor(
@@ -253,8 +253,7 @@ export class WindowsOwnedProcess extends EventEmitter {
       ? new Writable({
           write: (chunk: unknown, _encoding, callback) => {
             const write = this.#writeInput(chunk);
-            // The native write is the delivery proof; the job may exit before
-            // it reports, so it stays owned until it answers.
+
             this.#pendingWrite = write;
             void write.then(
               () => {
@@ -501,17 +500,13 @@ export class WindowsOwnedProcess extends EventEmitter {
     }
   }
 
-  /** Report a native lifecycle failure on the error and cleanup channels. */
   #reportLifecycleFailure(cause: unknown): void {
     const failure = cause instanceof Error ? cause : new Error(String(cause));
     const repeated = this.#failure !== undefined;
     this.#failure = failure.message;
-    // Native lifecycle failures belong to the error/cleanup channels, never
-    // the captured stderr observation produced by the child itself.
+
     if (!repeated && this.listenerCount("error") > 0)
       this.emit("error", failure);
-    // Poll failures retain the job for observation. Once stream teardown has
-    // finished, a failed native close retains only that close for retry.
   }
 
   #writeOutput(stream: PassThrough, bytes: Buffer): void {
@@ -537,9 +532,7 @@ export class WindowsOwnedProcess extends EventEmitter {
     if (this.#timer !== undefined) clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#clearBlockedWake();
-    // A native write that is still in flight may already have delivered the
-    // bytes. It reports before the stream is torn down, so a delivered input
-    // is never reported as a failed write.
+
     const pending = this.#pendingWrite;
     if (this.#releasePending || pending === undefined) {
       this.#releaseStreams();
@@ -561,15 +554,11 @@ export class WindowsOwnedProcess extends EventEmitter {
       try {
         this.#releaseStreams();
       } catch (cause: unknown) {
-        // The deferred release reports through the same error and cleanup
-        // channels as the synchronous one; a native close failure must never
-        // escape as an unhandled rejection.
         this.#reportLifecycleFailure(cause);
       }
     });
   }
 
-  /** End the local streams and release the native handle exactly once. */
   #releaseStreams(): void {
     if (this.#closed) return;
     if (!this.#releasePending) {

@@ -219,7 +219,6 @@ await withCommands(async (run, signal, settleCommands) => {
           }
         }
         if (values.capacity) {
-          // This optional saturation check requires a fresh operator-started runner.
           await mirror.call("start_adb_app", scope(mirror));
           for (const text of protectedValues)
             await act(mirror, await find(mirror, "entry"), {
@@ -264,7 +263,7 @@ await withCommands(async (run, signal, settleCommands) => {
             JSON.parse(reply.content.find((part) => part.type === "text").text);
           assert.equal(reply.isError, true);
           assert.equal(data.error.code, "resource_constraint");
-          // Existing values remain admitted and masked even after the refusal.
+
           await act(mirror, await find(mirror, "entry"), {
             kind: "set_text",
             text: protectedValues[0],

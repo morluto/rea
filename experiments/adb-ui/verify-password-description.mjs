@@ -16,11 +16,6 @@ import {
   withFixture,
 } from "./fixture.mjs";
 
-/**
- * Verify that a password-marked node keeps both of its textual fields out of
- * the observation, even when the application stores the entered value in the
- * content description and REA never typed it.
- */
 const { values } = parseArgs({
   options: {
     serial: { type: "string" },
@@ -146,8 +141,6 @@ await withCommands(async (run, signal, settleCommands) => {
           ]);
         };
 
-        // The primary types an ordinary value and copies it into the mirror
-        // application, which keeps the value in its content description.
         await primary.call("start_adb_app", scope(primary));
         await act(primary, await find(primary, "entry"), {
           kind: "set_text",
@@ -164,8 +157,6 @@ await withCommands(async (run, signal, settleCommands) => {
         );
         await retain("copied-node", copied.matches[0]);
 
-        // The mirror field becomes a password field while it still holds the
-        // value in its description.
         await mutate(mirror, "password");
         const selected = await find(mirror, "entry");
         const node = selected.matches[0];
@@ -188,8 +179,7 @@ await withCommands(async (run, signal, settleCommands) => {
             reason: "The password value escaped into the observation",
             observed: node,
           });
-        // The redacted description cannot be searched, so the query coverage
-        // cannot be complete.
+
         const probe = await mirror.call("wait_for_adb_ui", {
           ...scope(mirror),
           selector: {

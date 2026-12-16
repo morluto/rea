@@ -92,7 +92,6 @@ const proposedActionEffects: ToolEffects = {
   idempotent: false,
 };
 
-/** Unregistered proposal; only the unshipped source-tree experiment binds it. */
 export const PROPOSED_ADB_UI_ACTION_CONTRACT = {
   name: "perform_adb_ui_action",
   title: "Proposed Android UI action",

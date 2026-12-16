@@ -74,8 +74,6 @@ it.each([
   };
   const example = { value: "x".repeat(2001) };
   if ("$ref" in value) {
-    // The canonical shorter control remains accepted; its upper limit is a
-    // runtime constraint after projection, not a new advertised rejection.
     expect(ajv.validate(canonical, { value: "ok" })).toBe(true);
     expect(ajv.validate(project(canonical), { value: "ok" })).toBe(true);
     expect(ajv.validate(canonical, example)).toBe(false);

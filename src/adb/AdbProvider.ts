@@ -215,7 +215,7 @@ export class AdbProvider {
   >();
   readonly #pendingOutputDirectoryCleanup =
     new Set<PendingOutputDirectoryCleanup>();
-  /** All accepted device work, including discovery and finalization, has one owner. */
+
   #tail: Promise<void> = Promise.resolve();
   readonly #localProbes = new Set<Promise<void>>();
   #closing = false;
@@ -371,25 +371,12 @@ export class AdbProvider {
     }
   }
 
-  /** Bind one failed UI cleanup attempt to its exact retained lease for retry. */
   #bindUiCleanupFailure(error: AnalysisError): AnalysisError {
     this.#uiCleanup.bindCleanupError(error);
     this.#cleanupRetryLeases.set(error, [this.#uiCleanup]);
     return error;
   }
 
-  /**
-   * Retry retained UI runner cleanup without closing the provider. A
-   * recovered completion records its late Evidence (through the provider's
-   * late-evidence callback) before this settles, so an investigation reset
-   * that joins this boundary saves that Evidence in the checkpoint it
-   * belongs to, then clears it, instead of letting it repopulate the
-   * cleared records. Failure binds the still-live close lease for the next
-   * retry. The lease itself is not released here: it stays the provider
-   * close owner's one-shot release, so reconciliation remains repeatable
-   * for later investigations on this connection and final close still
-   * drains any UI work retained after the last reset.
-   */
   async reconcileRetainedUiCleanup(
     operation: string,
   ): Promise<Result<null, AnalysisError>> {
@@ -668,9 +655,7 @@ export class AdbProvider {
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     if (this.#closing)
       return err(cancelledBy(request.operation, OwnerCancellation.ownerClosed));
-    // Client inspection is a local version probe, not device admission. It
-    // must neither wait on nor reconcile runner work, even when cleanup failed.
-    // Shutdown still owns the probe through its final process cleanup.
+
     if (request.operation === "inspect_adb_client") {
       const release = this.#beginLocalProbe();
       try {
@@ -684,8 +669,7 @@ export class AdbProvider {
     const completed = new Promise<void>((resolve) => {
       release = resolve;
     });
-    // Reserve before the first await. Even if this caller abandons its wait,
-    // its successor must still join the predecessor, not overtake it.
+
     this.#tail = predecessor.then(() => completed);
     try {
       try {

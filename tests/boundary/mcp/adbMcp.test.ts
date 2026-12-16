@@ -316,7 +316,6 @@ const results: Readonly<Record<string, unknown>> = {
   },
 };
 
-/** A provider double that answers every ADB operation from the recorded results. */
 const adbProvider = (
   execute: RequestAnalysisPort<AdbRequest>["execute"],
 ): RequestAnalysisPort<AdbRequest> => ({
@@ -327,7 +326,6 @@ const adbProvider = (
   execute,
 });
 
-/** Connect one MCP client to an ADB provider over an in-memory session. */
 const connectAdbMcpClient = async (
   provider: RequestAnalysisPort<AdbRequest>,
   name: string,
@@ -511,8 +509,7 @@ it("exports recovered UI action Evidence recorded from a failed action", async (
     element_id: "0",
     action: { kind: "tap" },
   };
-  // The producer composes the recovered observation into the same Evidence a
-  // successful call returns; this test covers the session's recording of it.
+
   const recovered = createAnalysisExecutionEvidence(
     "perform_adb_ui_action",
     input,

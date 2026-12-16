@@ -233,7 +233,6 @@ const tsharkLocatable = (environment: Readonly<NodeJS.ProcessEnv>): boolean => {
 };
 
 export interface CapabilityHostContext {
-  /** Retain ADB UI Evidence recovered after its original request completed. */
   readonly onLateAdbUiEvidence?: (evidence: Evidence) => void;
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly providerEnvironment: Readonly<NodeJS.ProcessEnv>;

@@ -8,12 +8,9 @@ import {
   adbSerialSchema,
 } from "./adbIdentity.js";
 
-// Android coordinates, identities and counters use Java signed integers,
-// independently of Node's timer range.
 const coordinate = z.int32();
 const nonnegativeJavaInt = z.int32().nonnegative();
-// A single string cannot fit a 16 KiB JSON request if its UTF-16 length already
-// exceeds that budget. The adapter checks aggregate encoded bytes before base64.
+
 const requestText = z.string().max(16 * 1024);
 const identifier = requestText.min(1);
 const textMatch = z.strictObject({
@@ -21,7 +18,6 @@ const textMatch = z.strictObject({
   match: z.enum(["exact", "contains"]).default("exact"),
 });
 
-/** Conjunctive predicates over observed accessibility facts, with no executable expressions. */
 export const adbUiSelectorSchema = z.strictObject({
   text: textMatch.optional(),
   content_description: textMatch.optional(),
@@ -82,7 +78,6 @@ const page = {
 const direction = z.enum(["up", "down", "left", "right"]);
 const percent = z.number().positive().max(1).default(0.75);
 
-/** One explicit primitive; lifecycle and screenshots reuse the existing ADB tools. */
 export const adbUiActionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("tap") }),
   z.strictObject({ kind: z.literal("double_tap") }),
@@ -158,7 +153,7 @@ export type AdbUiRequest = {
   [Name in AdbUiOperation]: {
     operation: Name;
     input: z.infer<(typeof adbUiInputSchemas)[Name]>;
-    /** Caller-selected fields, before defaults were applied. Never sent to the runner. */
+
     callerInput?: Readonly<Record<string, JsonValue>>;
   };
 }[AdbUiOperation];
@@ -249,7 +244,6 @@ const found = {
   freshness: z.enum(["captured", "retained_snapshot"]),
 };
 
-/** Runner facts are parsed once by the adapter, before host client provenance is added. */
 export const adbUiObservationSchemas = {
   inspect_adb_ui: z.strictObject({ ...common, snapshot: adbUiSnapshotSchema }),
   find_adb_ui_elements: z.strictObject(found),

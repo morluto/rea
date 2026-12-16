@@ -303,7 +303,7 @@ const receipt = await withCommands((run, signal, settleCommands) =>
       } finally {
         clearTimeout(timer);
       }
-      await byId("status"); // Proves the prior request settled before later work.
+      await byId("status");
       const screen = await call("capture_adb_screen", {
         serial,
         output_directory: join(output, "screen"),

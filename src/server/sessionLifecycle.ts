@@ -23,11 +23,7 @@ export interface SessionLifecycleOptions {
   readonly logger: Logger;
   readonly artifactResources: ArtifactResourceScope;
   readonly closeProcessResources: () => Promise<Result<null, AnalysisError>>;
-  /**
-   * Retry retained ADB UI cleanup whose recovered results are recorded as
-   * this investigation's Evidence. Reset joins it before saving or clearing
-   * records, and stays blocked while it cannot settle.
-   */
+
   readonly reconcileRetainedAdbUi?: (
     operation: string,
   ) => Promise<Result<null, AnalysisError>>;

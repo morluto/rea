@@ -33,8 +33,6 @@ export class AdbDeviceAnalysisService {
       input,
       options,
       adbRequestSchema.transform((request) => {
-        // Only the effective input goes on the runner wire. Retain a separate
-        // immutable-by-ownership snapshot of the admitted caller document.
         if (!isAdbUiOperation(request.operation)) return request;
         const callerInput = jsonObjectSchema.safeParse(input);
         return callerInput.success
@@ -56,8 +54,7 @@ export class AdbDeviceAnalysisService {
         },
       },
       "observed",
-      // The caller-selected request is Evidence; applied defaults stay in the
-      // provider's execution facts and never overwrite what the caller chose.
+
       (request, execution) =>
         createAnalysisExecutionEvidence(
           operation,

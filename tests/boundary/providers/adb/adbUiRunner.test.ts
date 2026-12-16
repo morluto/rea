@@ -686,7 +686,6 @@ it.each(
   },
 );
 
-/** Give an unconfirmed preparation its controlled slot before retrying cleanup. */
 async function restoreUnconfirmedPreparedSlot(
   stage: string,
   transport: AdbUiRunner,
@@ -699,8 +698,7 @@ async function restoreUnconfirmedPreparedSlot(
     )
   )
     return;
-  // Unmatched/malformed replies cannot prove refusal. Only the fixture supplies
-  // this slot; production still requires a validated runner settlement.
+
   const calls = (await readFile(workspace.path("calls"), "utf8"))
     .trim()
     .split("\n")
@@ -859,7 +857,6 @@ it.each(completionRecoveryCases)(
   },
 );
 
-/** Hold the producing discovery boundary; all released probes still run the real child. */
 function holdClientDiscovery() {
   const entered = createDeferred<void>();
   const resumed = createDeferred<void>();
@@ -933,8 +930,7 @@ it("classifies an offline device at UI ping through the shared ADB verdict owner
     code: "unsupported_target",
   });
   expect(projectAnalysisError(result.error).message).toContain("offline");
-  // The refusal owns no pending runner request: once the device returns,
-  // the same provider admits the next UI call.
+
   await setMode({});
   expect((await service.execute("inspect_adb_ui", scope)).ok).toBe(true);
 });
@@ -1197,7 +1193,7 @@ it("cancels only the owned remote request after host command settlement", async 
     { ...scope, selector: {}, timeout_ms: 30000 },
     { signal: controller.signal },
   );
-  // Observe the real child acquisition before interrupting its request.
+
   await expect
     .poll(() => readFile(workspace.path("active"), "utf8"), {
       interval: 50,
@@ -1321,7 +1317,7 @@ it("retains failed remote cleanup for a later close retry", async () => {
     { ...scope, selector: {} },
     { signal: controller.signal },
   );
-  // Observe the real child acquisition before interrupting its request.
+
   await expect
     .poll(() => readFile(workspace.path("active"), "utf8"), {
       interval: 50,
@@ -1438,8 +1434,7 @@ it("preserves a completed observation when acknowledgement fails and resolves cl
   });
   const result = await service.execute("inspect_adb_ui", scope);
   if (result.ok) throw new Error("Expected acknowledgement cleanup failure");
-  // A recovered observation is a complete, recordable Evidence record, so the
-  // session exports it instead of an unreferenced fact bundle.
+
   expect(parseEvidence(result.error.partialObservation)).toMatchObject({
     evidence_id: expect.any(String),
     provider: { id: "adb", version: "34.0.5-ui-fixture" },
@@ -1461,7 +1456,6 @@ it("preserves a completed observation when acknowledgement fails and resolves cl
   expect(result.error.cleanupIncomplete).toBe(false);
 });
 
-/** The runner's refusal must remain usable in the public error projection. */
 const recoveredRefusal = {
   code: "unreadable_output",
   message: "Selected element is no longer current",
@@ -1472,7 +1466,6 @@ const recoveredRefusal = {
   },
 };
 
-/** Run an action whose status reply never reached the host. */
 const runLostStatusAction = async (
   state: Awaited<ReturnType<typeof fixture>>,
 ) => {
@@ -1513,8 +1506,7 @@ it("reserves ADB admission before UI client discovery on the same MCP connection
   });
   try {
     await stopEntered.promise;
-    // Drain the accepted call's promise continuations, not a guessed child-process
-    // delay. The controlled first discovery cannot progress until released.
+
     await setImmediate();
     expect(held.discovery).toHaveBeenCalledTimes(1);
   } finally {
@@ -1640,8 +1632,7 @@ it("holds admission and shutdown through cancellation during final UI acknowledg
   });
   try {
     controller.abort(reason);
-    // The second forget is independent cleanup after the cancelled first child.
-    // Holding that child proves the caller and close still own finalization.
+
     await expect
       .poll(
         async () =>
@@ -1724,8 +1715,6 @@ it("reconciles retained UI work before a non-UI call queued during discovery on 
     '"operation":"stop_adb_app"',
   );
 
-  // Public local inspection stays usable even when runner cleanup cannot
-  // contact this device, and must not send another cancel/forget broadcast.
   const beforeLocal = await readFile(workspace.path("calls"), "utf8");
   const client = await harness.client.callTool({
     name: "inspect_adb_client",
@@ -1778,8 +1767,6 @@ it("reconciles retained UI work before reset saves and clears the investigation"
   const checkpoint = workspace.path("checkpoint.json");
   await writeFile(checkpoint, "caller checkpoint");
 
-  // While the device stays unreachable, reset must refuse before saving or
-  // clearing: the retained completion has nowhere to land yet.
   const blocked = await harness.client.callTool({
     name: "reset_investigation",
     arguments: { save_path: checkpoint, overwrite: true },
@@ -1790,9 +1777,6 @@ it("reconciles retained UI work before reset saves and clears the investigation"
   expect(harness.session.immutableEvidenceBundle()).toEqual(before);
   expect(await readFile(checkpoint, "utf8")).toBe("caller checkpoint");
 
-  // Once the device answers, reset first reconciles the retained request:
-  // its recovered action Evidence lands in the saved checkpoint, then the
-  // cleared records stay cleared instead of being repopulated by it later.
   await setMode({});
   const reset = await harness.client.callTool({
     name: "reset_investigation",
@@ -1817,9 +1801,6 @@ it("reconciles retained UI work before reset saves and clears the investigation"
       .records.map((record) => record.operation),
   ).toEqual(["stop_adb_app"]);
 
-  // Reconciliation must stay repeatable: it does not consume the provider's
-  // one-shot close lease, so work retained in the next investigation is
-  // reconciled (and blocks reset) exactly like the first cycle.
   await setMode({ status_offline: true, cancel_offline: true });
   const second = await harness.client.callTool({
     name: "inspect_adb_ui",
@@ -1867,8 +1848,7 @@ it("cancels a non-UI admission wait without cancelling the active UI caller", as
     if (!local.ok) throw local.error;
     const afterLocal = await readFile(workspace.path("calls"), "utf8");
     expect(afterLocal.startsWith(beforeLocal)).toBe(true);
-    // The active wait may keep polling while the independent local probe runs.
-    // No new admission, mutation, cancellation or cleanup is allowed here.
+
     for (const line of afterLocal
       .slice(beforeLocal.length)
       .trim()
@@ -1877,8 +1857,7 @@ it("cancels a non-UI admission wait without cancelling the active UI caller", as
       expect(JSON.parse(line).operation).toBe("status");
     const controller = new AbortController();
     const reason = new Error("cancel only the non-UI caller");
-    // This direct provider call enters the admission wait synchronously, while
-    // the existing public UI call still owns its running request.
+
     const stop = provider.execute(
       { operation: "stop_adb_app", input: scope },
       { signal: controller.signal },
@@ -1987,8 +1966,7 @@ it.each([
       cancel_offline: true,
     });
     const result = await runLostStatusAction(state);
-    // The action was submitted; the host lost the report before the runner
-    // answered, so the retry owns the outcome the caller already received.
+
     expect(result.error.partialObservation).toBeUndefined();
     expect(result.error.cleanupIncomplete).toBe(true);
     await state.setMode({});
@@ -2353,8 +2331,7 @@ it("releases a request whose completion the runner could not transport", async (
   });
   const result = await service.execute("perform_adb_ui_action", actionInput);
   if (result.ok) throw new Error("Expected the offline status failure");
-  // The runner settled the request but could not carry its completion. The
-  // request must still be released, or its runner slot stays occupied.
+
   expect(result.error.cleanupIncomplete).toBe(false);
   const calls = (await readFile(workspace.path("calls"), "utf8"))
     .trim()
@@ -2466,15 +2443,14 @@ it("retains a refusal recovered while cleaning up the interrupted request", asyn
     status_offline: true,
   });
   const result = await runLostStatusAction(state);
-  // Cleanup reached the runner and recovered its definitive refusal; that answer
-  // belongs to the caller next to the transport failure that hid it.
+
   expect(result.error.partialObservation).toBeUndefined();
   expect(result.error.cleanupIncomplete).toBe(false);
-  // The refusal is stated in the projected error the CLI and MCP return.
+
   expect(projectAnalysisError(result.error)).toMatchObject({
     details: { diagnostics: { recovered_refusal: recoveredRefusal } },
   });
-  // The recovered request was released, so the next cleanup settles without work.
+
   await state.provider.close();
   expect(result.error.cleanupIncomplete).toBe(false);
 });

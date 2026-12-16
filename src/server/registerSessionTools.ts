@@ -39,7 +39,7 @@ export interface SessionToolOptions extends Partial<CapabilityAvailabilityProbes
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly platform: NodeJS.Platform;
   readonly startedAt?: string;
-  /** Retry retained ADB UI cleanup at the reset boundary; see SessionLifecycleOptions. */
+
   readonly reconcileRetainedAdbUi?: (
     operation: string,
   ) => Promise<Result<null, AnalysisError>>;

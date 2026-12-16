@@ -8,7 +8,6 @@ import { createEvidenceToolHandler } from "../../src/server/contractToolHandler.
 import type { EvidenceMcpServer } from "../../src/server/EvidenceMcpServer.js";
 import { applicationToolRegistrationOptions } from "../../src/server/toolRegistrationOptions.js";
 
-/** Explicit test-only binding, never part of normal server composition. */
 export const registerAdbUiExperiment = (
   server: EvidenceMcpServer,
   provider: RequestAnalysisPort<AdbRequest>,

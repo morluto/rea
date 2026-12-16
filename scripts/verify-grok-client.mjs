@@ -239,8 +239,6 @@ await withVerifierCleanup(async () => {
           catalogSize = catalog.size;
           schemasChecked = catalog.size;
           if (missing !== undefined) {
-            // Native search_tool's uint8 limit caps one query, not the catalog.
-            // Query only uncovered names; never infer completeness from a page.
             catalogQuery = missing;
             return call("search_tool", { query: catalogQuery, limit: 255 });
           }

@@ -16,7 +16,7 @@ const { values } = parseArgs({
 for (const name of ["framework", "d8", "output"])
   if (!values[name]) throw new Error(`Missing --${name}`);
 const root = resolve(values.output);
-await mkdir(root); // Exclusive: never replace an existing fixture or user's output.
+await mkdir(root);
 const classes = join(root, "classes");
 const dex = join(root, "dex");
 await mkdir(classes);

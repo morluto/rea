@@ -73,8 +73,7 @@ const javaDecimalExtraValueSchema = (bits: 32 | 64) => {
     .describe(`Integer extra value as ${range} decimal text`);
 };
 export const MAX_ADB_ACTIVITY_EXTRAS = 16;
-// Signs stay outside character classes so lint fixes cannot break JSON Schema
-// consumers that compile the advertised pattern with JavaScript's v flag.
+
 const javaFloatValuePattern =
   /^[\x01-\x20]*(?:\+|-)?(?:NaN|Infinity|(?:(?:\d+(?:\.\d*)?|\.\d+)(?:[eE](?:\+|-)?\d+)?[fFdD]?|0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)[pP](?:\+|-)?\d+[fFdD]?))[\x01-\x20]*$/u;
 const activityExtraBooleanPattern = /^(true|false)$/u;

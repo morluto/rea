@@ -194,9 +194,9 @@ export const runOwnedCommand = async (
   },
   options: {
     readonly signal?: AbortSignal | undefined;
-    /** Bounded caller-owned bytes/text delivered through piped stdin, never argv or diagnostics. */
+
     readonly input?: string | Uint8Array;
-    /** Synchronously record the admitted body's handoff to child stdin. */
+
     readonly onInputSubmission?: () => void;
     /** Synchronously accept unresolved cleanup ownership; execution still returns its original outcome. Must not throw. */
     readonly retainCleanup?: (
@@ -417,8 +417,6 @@ const collectOwnedCommand = async (
   };
   try {
     if (input !== undefined || limits.stdin === "closed-pipe") {
-      // Ownership preparation and launch must not consume the deadline and
-      // still deliver a body after the caller has stopped waiting.
       const interrupted = interruptionOrObservedFailure(deadline.interruption);
       if (interrupted !== undefined) throw interrupted;
       inputCompleted = finishCommandInput(

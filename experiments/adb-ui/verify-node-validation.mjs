@@ -192,7 +192,7 @@ await withCommands((run, signal, settleCommands) =>
             after,
           });
       }
-      // A fresh selection of the checked control still permits an explicit tap.
+
       await mutate("reset");
       await mutate("checked");
       const checked = await find("toggle", { checked: true });
@@ -210,7 +210,6 @@ await withCommands((run, signal, settleCommands) =>
       assert.equal(toggledState.checked, false);
       assert.equal(toggledState.toggle_clicks, 1);
 
-      // Initial selection freshness remains mandatory for a multi-click action.
       await mutate("reset");
       const staleDouble = await find("toggle", { checked: false });
       await mutate("checked");
@@ -258,7 +257,7 @@ await withCommands((run, signal, settleCommands) =>
         if (change === "relabel_on_click" && delivered)
           assert.equal(after.toggle_text, "Toggled 2");
       }
-      // Dismiss the input keyboard before selecting lower controls.
+
       await call("perform_adb_ui_action", {
         ...scope,
         snapshot_id: (await find("entry")).snapshot.id,
@@ -299,8 +298,6 @@ await withCommands((run, signal, settleCommands) =>
           assert.equal(facts.action_error.kind, "uiautomator_error");
         }
         if (change === "leave_on_click") {
-          // Window departure can invalidate the retained node before the focus
-          // guard observes it. Both refusals must retain the first-click facts.
           if (facts.action_error.kind === "uiautomator_error")
             assert.equal(facts.action_error.reason, "StaleObjectException");
           else assert.equal(facts.action_error.kind, "focus_changed");

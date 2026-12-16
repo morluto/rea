@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import Ajv2020 from "ajv/dist/2020.js";
 
-/** Accumulate native search pages without mistaking the uint8 page limit for coverage. */
 export class GrokCatalogDiscovery {
   #expected;
   #tools = new Map();
@@ -17,7 +16,6 @@ export class GrokCatalogDiscovery {
     return this.#tools.size;
   }
 
-  /** Return only an uncovered query; fail if a targeted search makes no progress. */
   accept(discovery, query) {
     assert.equal(discovery.status, "ready");
     assert(Array.isArray(discovery.results));

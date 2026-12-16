@@ -88,11 +88,9 @@ await withVerifierCleanup(async () => {
     });
     await mkdir(retentionDirectory, { recursive: true });
     await unlink(join(retentionDirectory, "manifest.json")).catch((cause) => {
-      if (!(
-        cause instanceof Error &&
-        "code" in cause &&
-        cause.code === "ENOENT"
-      ))
+      if (
+        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      )
         throw cause;
     });
   }
@@ -287,8 +285,7 @@ await withVerifierCleanup(async () => {
 const verifierLineage = await runStage("verifier lineage", () =>
   completeVerifierRun(verifierRun),
 );
-// POSIX lineage is a required cleanup receipt. Windows command ownership is
-// established by the native Job Object checks instead of this observer.
+
 if (process.platform !== "win32")
   assertVerifierCleanupComplete(verifierLineage.process_lineage);
 if (retainedPackage !== undefined)

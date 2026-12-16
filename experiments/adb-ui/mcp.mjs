@@ -1,4 +1,3 @@
-// Unshipped proposal entrypoint. The installed CLI/server never imports this file.
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { run } from "../../dist/main.js";
 import { registerProcessShutdown } from "../../dist/main/processShutdown.js";

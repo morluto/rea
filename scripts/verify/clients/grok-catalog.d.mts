@@ -1,4 +1,4 @@
-/** Validated accumulation of native Grok discovery pages. */
+
 export class GrokCatalogDiscovery {
   constructor(expectedNames: readonly string[]);
   readonly pages: readonly unknown[];

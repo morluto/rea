@@ -98,8 +98,7 @@ describe("resolveWindowsProviderExecutable", () => {
     };
     const expected = "C:\\Android SDK\\build-tools\\apksigner.BAT";
     const lookup = windowsLookup("C:\\work", [expected]);
-    // The shared resolver searches runnable image extensions only; batch
-    // launchers stay the caller's wrapping boundary, never an implicit pick.
+
     expect(
       resolveWindowsProviderExecutable("apksigner", environment, lookup),
     ).toEqual(err({ kind: "not_found" }));

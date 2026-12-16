@@ -2,7 +2,6 @@ import { expect, it, vi } from "vitest";
 import * as windows from "../windows/WindowsOwnedProcess.js";
 import { spawnOwnedProviderProcess } from "./ProviderProcess.js";
 
-// Select the composed host fact, not Node's mutable ambient process property.
 vi.mock("../platform/HostPlatform.js", () => ({
   HOST_PLATFORM: Object.freeze({
     platform: "win32",

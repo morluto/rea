@@ -67,11 +67,7 @@ export interface OwnedProviderProcessSpawnOptions {
   readonly memoryLimitBytes?: number;
   readonly sweepTokenOwnedProcesses?: boolean;
   readonly signal?: AbortSignal;
-  /**
-   * Synchronous launch-boundary observation; must not throw. Preparation does
-   * not emit an event. `attempting` means execution may begin; `not_started`
-   * follows only when the launcher proves that process creation failed.
-   */
+
   readonly onLaunchState?: (state: "attempting" | "not_started") => void;
 }
 
@@ -283,8 +279,6 @@ export const spawnOwnedProviderProcess = async (
     platform,
   );
   if (platform === "win32" && HOST_PLATFORM.platform === "win32") {
-    // A native constructor failure can occur after execution begins. Retain
-    // the attempted state unless the native boundary supplies no-start proof.
     options.onLaunchState?.("attempting");
     let child: WindowsOwnedProcess;
     try {
@@ -333,8 +327,6 @@ export const spawnOwnedProviderProcess = async (
     });
     await waitForSpawn(child);
   } catch (cause: unknown) {
-    // A pre-spawn error proves no execution; later failures belong to the
-    // supervisor. Preserve that fact alongside the exact executable diagnostic.
     options.onLaunchState?.("not_started");
     throw nameSpawnedExecutable(cause, options.command);
   }

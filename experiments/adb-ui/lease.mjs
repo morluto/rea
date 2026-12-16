@@ -4,8 +4,6 @@ import { lstat, mkdir, open, unlink } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 
-// Shared across worktrees, output directories and ADB server spellings. Using
-// serial alone deliberately also serializes equal serials on different servers.
 const DEFAULT_DIRECTORY = join(
   userInfo().homedir,
   ".cache",
@@ -13,7 +11,6 @@ const DEFAULT_DIRECTORY = join(
   "adb-ui-leases",
 );
 
-/** Persistent cooperative lease; never infer safe recovery from a stale PID. */
 export async function acquireFixtureLease({
   serial,
   packageName,
@@ -56,7 +53,7 @@ export async function acquireFixtureLease({
       if (closed) return;
       if (!removed) {
         const [opened, named] = await Promise.all([handle.stat(), lstat(path)]);
-        // Identity, not the validity of the record's text, authorizes removal.
+
         assert(
           named.isFile() &&
             opened.dev === named.dev &&

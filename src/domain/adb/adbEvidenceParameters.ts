@@ -2,7 +2,6 @@ import type { AdbRequest } from "./adbDeviceAnalysis.js";
 import { jsonObjectSchema, type JsonValue } from "../jsonValue.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** Preserve caller inputs except text explicitly marked sensitive by caller or control. */
 export const adbEvidenceParameters = (
   request: AdbRequest,
   result: JsonValue,

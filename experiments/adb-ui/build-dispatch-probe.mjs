@@ -22,9 +22,7 @@ const runner = join(
 );
 const original = await readFile(runner, "utf8");
 let source = original;
-// Bind injection to each input's final cancellation checkpoint, not to the
-// signature or diagnostic text of an earlier preparation helper. Whitespace
-// changes are immaterial; missing or ambiguous dispatch guards still fail closed.
+
 const guards = [
   {
     action: "drag",
@@ -56,9 +54,7 @@ ${indent}if (input.getInt("timeout_ms") == 11002) call.deadline = 0;
 ${anchor}` +
     source.slice(match.index + anchor.length);
 }
-// Mask only the key admission read, leaving the actual window selection,
-// captured identity and active state intact. This is a controlled producer
-// fault, not a reproduction of Android's touch-exploration focus routing.
+
 const focusPattern =
   /(for\s*\(UiWindow window : device\.findWindows\(keyScope\)\)\s*\{\s*if\s*\(!)(window\.isFocused\(\))/gu;
 const focusReads = [...source.matchAll(focusPattern)];

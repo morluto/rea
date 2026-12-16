@@ -33,8 +33,6 @@ const evidence = (operation, parameters, result) =>
     },
   );
 
-// Real filesystem snapshots and MCP wire calls; device/inspector outcomes are
-// scripted to reproduce failures a successful emulator run cannot establish.
 async function harness(t, settings = {}) {
   const packageName = settings.package ?? FIXTURE_PACKAGE;
   const root = await mkdtemp(join(tmpdir(), "rea-ui-lifecycle-"));
@@ -145,7 +143,7 @@ async function harness(t, settings = {}) {
     const snapshotBytes = await readFile(snapshot);
     assert.equal(snapshotBytes.toString("utf8"), "admitted fixture bytes");
     state.installs++;
-    state.installed = true; // Device commit can precede any host outcome.
+    state.installed = true;
     if (settings.install) return settings.install(state);
     return {
       stdout: JSON.stringify(
@@ -177,7 +175,7 @@ async function harness(t, settings = {}) {
     transport,
     run,
     signal: new AbortController().signal,
-    settleCommands: async () => {}, // Scripted commands have no live children.
+    settleCommands: async () => {},
     leaseDirectory: join(root, "leases"),
     ...(settings.expectedPackage === undefined
       ? {}
@@ -487,8 +485,7 @@ test("unsettled installers retain package and lease identity without claiming ab
     "cleanup queried before the installer settled",
   );
   assert.equal(h.state.uninstalls, 0);
-  // Even if the outer scope's final retry later succeeds, no earlier absence
-  // observation may have discarded the package identity or released admission.
+
   installer.stop = async () => {
     h.state.installed = true;
     return { status: "terminated" };

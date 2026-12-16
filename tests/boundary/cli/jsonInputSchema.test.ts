@@ -335,7 +335,7 @@ it.each([
     };
     expect(validate(accepted), JSON.stringify(validate.errors)).toBe(true);
     for (const rejected of [
-      { ...accepted, serial: "two words" },
+      { ...accepted, serial: "two\twords" },
       { ...accepted, timeout_ms: 30001 },
       { ...accepted, unknown: true },
       { ...accepted, package: "" },

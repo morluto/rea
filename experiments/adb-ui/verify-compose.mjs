@@ -123,8 +123,7 @@ await withCommands((run, signal, settleCommands) =>
         namespace: "secure",
         key: "default_input_method",
       });
-      // The setting is a flattened Android component. Keep its source Evidence
-      // and derive the package only from that explicit producer value.
+
       const component = /^([^/]+)\/[^/]+$/u.exec(inputMethod.value ?? "");
       assert(component, "No configured input-method component was observed");
       const keyboardScope = { serial: values.serial, package: component[1] };
