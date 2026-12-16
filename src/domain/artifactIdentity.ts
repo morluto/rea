@@ -5,6 +5,7 @@ import {
 import { posix } from "node:path";
 
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 import type {
   ArtifactEdge,
   ArtifactNode,
@@ -26,13 +27,13 @@ export const logicalPathEscapesRoot = (path: string): boolean =>
   path.startsWith("/");
 
 export const artifactIdForContent = (sha256: string): string =>
-  `art_${digestCanonicalValue({ sha256 }, "Artifact")}`;
+  `art_${sha256Hex(JSON.stringify({ sha256 }))}`;
 
 export const artifactIdForNode = (
   node: Pick<ArtifactNode, "sha256" | "content_state">,
 ): string =>
   node.content_state === "virtual"
-    ? `art_${digestCanonicalValue({ sha256: node.sha256, content_state: "virtual" }, "Artifact")}`
+    ? `art_${sha256Hex(JSON.stringify({ content_state: "virtual", sha256: node.sha256 }))}`
     : artifactIdForContent(node.sha256);
 
 export const occurrenceIdForLocation = (input: {
@@ -75,9 +76,11 @@ export const artifactManifestId = (
   rootArtifactId: string,
   graphSha256: string,
 ): string =>
-  `agm_${digestCanonicalValue(
-    { root_artifact_id: rootArtifactId, graph_sha256: graphSha256 },
-    "Artifact",
+  `agm_${sha256Hex(
+    JSON.stringify({
+      graph_sha256: graphSha256,
+      root_artifact_id: rootArtifactId,
+    }),
   )}`;
 
 export const artifactContradictionId = (input: {
