@@ -83,7 +83,6 @@ import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "inspect_web_network_capture";
 
-/** A member-count reply uses the count this call sent. Other formats do not send one. */
 const memberCountRefusal = (
   format: string,
   resolved: ArtifactMemberCount | undefined,
@@ -100,7 +99,6 @@ const memberCountRefusal = (
       })
     : zipMemberCountRefusal(OPERATION, resolved);
 
-/** One owned snapshot/process/root lifecycle for replaceable historical format decoders. */
 export class HistoricalCaptureDecoder {
   readonly #resources: ArtifactResourceScope;
   readonly #heap: CaptureDecoderHeap;
@@ -120,26 +118,20 @@ export class HistoricalCaptureDecoder {
       createRuntime ??
       (() => PrivateRuntimeRoot.create({ prefix: "rea-web-capture-" }));
     this.#resources = resources ?? new ArtifactResourceScope();
-    // Adapters that launch the Node decoder already carry its parsed heap.
-    // Reuse that fact. This environment is only the fallback when none do,
-    // or when those facts disagree.
     const shared = sharedCaptureDecoderHeap(adapters);
     this.#heap = shared ?? resolveCaptureDecoderHeap(environment);
   }
 
-  /** Heap the selected adapter launches, or the shared fallback when it has none. */
   #reportedHeap(
     adapter: HistoricalCaptureFormatAdapter | undefined,
   ): CaptureDecoderHeap {
     return adapter?.heap ?? this.#heap;
   }
 
-  /** Retry retained readers and private roots at service shutdown. */
   close(): Promise<void> {
     return this.#resources.close();
   }
 
-  /** Snapshot the selected artifact, decode it offline, and release private credentials and processes. */
   async inspect(
     input: InspectWebNetworkCaptureInput,
     options?: ExecutionOptions,
@@ -263,13 +255,10 @@ export class HistoricalCaptureDecoder {
                 input.capture_timeout_ms,
               ),
               diagnosticBytes: 1024 * 1024,
-              // Node adapters declare their V8 heap; the mitmproxy decoder is Python.
               ...(adapter.heap === undefined ? {} : { runtime: "v8" as const }),
             },
             options?.signal === undefined ? {} : { signal: options.signal },
           );
-          // A decoder that survived a failed allocation may still reply; its
-          // reply is not trusted as complete once the limit was reached.
           if (completed.memoryLimitReached === true)
             throw captureMemoryFailure(
               input,
@@ -296,7 +285,6 @@ export class HistoricalCaptureDecoder {
                   message: reply.message,
                 },
               ]);
-            // No capture budget raises a ceiling the decoder's reader named.
             if (reply.reason === "fixed-limit")
               throw fixedCeilingConstraint(
                 OPERATION,
@@ -482,9 +470,6 @@ export class HistoricalCaptureDecoder {
               lease: processLease,
             });
           }
-          // Preparation transfers independent helper/descriptor owners. Keep that
-          // typed stage separate from the decoder supervisor lease above: its
-          // historical error already follows the post-launch completion owner.
           const effectiveCpuSeconds = await recordedDecoderCpuSeconds(
             runtime?.path,
             cause,
@@ -566,7 +551,6 @@ export class HistoricalCaptureDecoder {
           const owner = { kind: "lease" as const, resource: root.path, lease };
           let cause: unknown;
           if (runtimeResources.hasPending) {
-            // Failed child cleanup is retried by the service owner, after active peers settle.
             this.#resources.retain(owner);
             cause = new ProviderCleanupError(
               input.format,
@@ -601,7 +585,6 @@ export class HistoricalCaptureDecoder {
   }
 }
 
-/** One shared parsed heap, when every Node adapter agrees. Disagreement stays unresolved here. */
 const sharedCaptureDecoderHeap = (
   adapters: readonly HistoricalCaptureFormatAdapter[],
 ): CaptureDecoderHeap | undefined => {
@@ -620,7 +603,6 @@ const sharedCaptureDecoderHeap = (
     : undefined;
 };
 
-/** The Node capture decoder runs on this executable; only Node.js enforces its V8 heap flags. */
 const nodeMemoryLimitation = (heap: CaptureDecoderHeap): string => {
   const recovery = captureDecoderHeapRecovery(heap);
   if (NODE_CAPTURE_HEAP_ENFORCED)

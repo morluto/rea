@@ -5,6 +5,7 @@ import { hasAndroidBootImageMagic } from "./androidBootImageFormat.js";
 import { hasAndroidDtboMagic } from "./firmware/androidDtboFormat.js";
 import { hasBinaryPlistSignature } from "./apple/appleArchiveFormat.js";
 import { hasImage4Prefix } from "./apple/image4.js";
+import { hasApplePefMagic } from "./apple/pef.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
@@ -195,6 +196,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
   ),
   when("apple-img4", hasImage4Prefix),
+  when("apple-pef", hasApplePefMagic),
   when("mql-program", hasMqlProgramMagic),
   when("romfs", hasRomfsMagic),
   ({ prefix }) => {

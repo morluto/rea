@@ -1042,7 +1042,6 @@ const verifyWindowsSnapshotAdmission = async (
 
 it.each([
   { tool: "binary_overview", arguments: {}, priorRevision: 5 },
-  // Revision 4 overviews predate inventory_coverage and must not replay.
   { tool: "binary_overview", arguments: {}, priorRevision: 4 },
   {
     tool: "inspect_native_api",
@@ -1279,8 +1278,6 @@ describe("Ghidra composed workflow runtime-budget admission", () => {
       expect(first).toMatchObject({ operation: tool });
       const snapshot = await readAnalysisSnapshot(fixture.snapshotPath);
       if (!snapshot.ok) throw snapshot.error;
-      // Ghidra dossiers are live: a saved composed answer must not bypass
-      // admission under the runtime budgets selected for the next invocation.
       expect(snapshot.value.workflow_entries).toEqual([]);
       const initialCalls = [...fixture.calls];
 

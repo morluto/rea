@@ -58,8 +58,6 @@ def main():
     if args.guide_enabled_tools and not enabled_tools:
         parser.error('--guide-enabled-tools requires a nonempty selected tool list')
     def terminate(signum, _frame):
-        # The outer resource scope terminates descendants together. Ensure the
-        # runner's copied credentials are also removed on a resource abort.
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, terminate)
     if not args.runtime_root.is_absolute() or not args.output.is_absolute():
@@ -161,8 +159,6 @@ def main():
             'or delegate. Reply with exactly the text requested by the user.'
         )
     quote = json.dumps
-    # A disposable CODEX_HOME does not disable account-connected apps. Keep
-    # the requested feature policy identical in the config and its receipt.
     features = {
         'multi_agent': False, 'shell_snapshot': False, 'shell_tool': False,
         'unified_exec': False, 'code_mode_host': args.mode == 'client-code',
@@ -186,8 +182,6 @@ def main():
             '[mcp_servers.rea.env]',
             *[key + ' = ' + quote(value) for key, value in provider_env.items()],
         ]) + '\n'
-    # MCP read-only hints cover normal static tools. Explicitly authorize only
-    # the session-opening primitive needed by the requested native tasks.
     approved_tools = ['open_binary', 'analyze_javascript_application', 'inspect_analysis_view',
                  'inspect_android_package', 'search_android_classes',
                  'inspect_android_class', 'inspect_android_method',

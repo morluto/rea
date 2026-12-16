@@ -305,8 +305,6 @@ it("points unknown tool calls to discover_tools and only suggests currently adve
     throw new Error(`expected unknown tool call ${name} to fail`);
   };
 
-  // Cold tools (alpha_sqlite, beta_sqlite) and excluded tools are disabled and
-  // must not be leaked; remediation points to discover_tools instead of tools/list.
   const coldNoMatch = await callUnknown("unknown_decompile");
   expect(coldNoMatch).toContain(
     "Call discover_tools to find and load an in-scope tool, then retry; do not repeat the unknown tool name.",

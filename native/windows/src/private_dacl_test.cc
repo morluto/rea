@@ -102,7 +102,7 @@ void testMissingExpectedTrusteeRefusal() {
          "missing current-user trustee reports observed readback with ERROR_ACCESS_DENIED");
 }
 
-}  // namespace
+}
 
 int main() {
   testValidUserAndSystemPass();

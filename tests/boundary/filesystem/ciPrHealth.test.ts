@@ -845,6 +845,49 @@ it.each([
   },
 );
 
+it("keeps workflow run pagination stable when a new run arrives after page one", async () => {
+  const firstCreatedAt = "2026-10-13T23:00:00Z";
+  const firstPage = Array.from({ length: 100 }, (_, index) =>
+    run({
+      id: 1_000 - index,
+      head_branch: "a-different-pr",
+      created_at: firstCreatedAt,
+    }),
+  );
+  const current = run({
+    id: 900,
+    head_branch: "feature-62",
+    created_at: "2026-10-13T22:00:00Z",
+  });
+  const windows: (string | null)[] = [];
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [rawPull(62, { mergeable: true })];
+    const query = new URL(endpoint, "https://fixture.invalid").searchParams;
+    const window = query.get("created");
+    windows.push(window);
+    if (query.get("page") === "1")
+      return { total_count: 101, workflow_runs: firstPage };
+    const fixed = window?.endsWith("..2026-10-13T23:00:00.000Z");
+    return fixed
+      ? { total_count: 101, workflow_runs: [current] }
+      : { total_count: 102, workflow_runs: [firstPage.at(-1), current] };
+  });
+
+  expect(windows).toEqual([
+    ">=2026-10-13T12:00:00.000Z",
+    "2026-10-13T12:00:00.000Z..2026-10-13T23:00:00.000Z",
+  ]);
+  expect(report.scan).toMatchObject({
+    status: "complete",
+    workflowRunInventoryComplete: true,
+    workflowRunPages: 2,
+  });
+  expect(report.pullRequests[0]?.ci).toMatchObject({
+    category: "completed_success",
+    runs: [{ id: 900 }],
+  });
+});
+
 it("retains runs from a fetched page when the advertised total changes", async () => {
   const associatedRun = (id: number, conclusion: string) =>
     run({

@@ -24,6 +24,8 @@ import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import {
   checkItemRead,
+  collectionTarget,
+  entityTarget,
   itemTarget,
   SimulatedState,
 } from "./environmentStateWriteChecks.js";
@@ -2305,13 +2307,80 @@ describe("entities an unmodelled write made", () => {
     expect(retained).toBeGreaterThan(20_000);
   });
 
+  it("bounds write history probes after a collection check across unseen item reads", () => {
+    const size = 128;
+    const type = "/api/books";
+    const view = { shape: "item", type, pointer: "" } as StateItemView;
+    const unseen = new UnseenEntities([], {
+      state: new SimulatedState([], []),
+      io: {
+        withBody: () => {
+          throw new Error("a checked write cannot explain a new item");
+        },
+        retain: () => 0,
+      },
+      lastCheck: new Map([[collectionTarget(type, type), size]]),
+      idField: () => "id",
+    });
+    for (let i = 0; i < size; i++) unseen.unplanned(i);
+    let probes = 0;
+    type Predicate = (
+      value: unknown,
+      index: number,
+      list: unknown[],
+    ) => unknown;
+    const count = <T>(
+      method: (this: unknown[], test: Predicate, receiver?: unknown) => T,
+    ) =>
+      function (this: unknown[], test: Predicate, receiver?: unknown) {
+        if (
+          this.length !== size ||
+          this[0] !== 0 ||
+          this[size - 1] !== size - 1
+        )
+          return method.call(this, test, receiver);
+        return method.call(this, (value, index, list) => {
+          probes += 1;
+          return test.call(receiver, value, index, list);
+        });
+      };
+    const some = count(Array.prototype.some);
+    const findLast = count(Array.prototype.findLast);
+    const forward = vi.spyOn(Array.prototype, "some").mockImplementation(some);
+    const backward = vi
+      .spyOn(Array.prototype, "findLast")
+      .mockImplementation(findLast);
+    try {
+      for (let i = 1; i <= size; i++) {
+        const index = size + i;
+        unseen.adopt(view, {
+          index,
+          record: {
+            ordinal: index,
+            method: "GET",
+            path: `/api/books/${String(i)}`,
+            query: undefined,
+            status: 200,
+            timing: { start: undefined, end: undefined, endMs: undefined },
+          },
+        });
+      }
+    } finally {
+      backward.mockRestore();
+      forward.mockRestore();
+    }
+    expect(probes).toBeGreaterThanOrEqual(size);
+    expect(probes).toBeLessThanOrEqual(2 * size);
+  });
+
   it("finds no read's target among the held entities until an unplanned write came before the read", () => {
     const state = new SimulatedState([], []);
     const targets = vi.spyOn(state, "ofType");
+    const lastCheck = new Map<string, number>();
     const unseen = new UnseenEntities([], {
       state,
       io: { withBody: (_ordinal, use) => use(THIRD_BOOK), retain: () => 0 },
-      lastCheck: new Map(),
+      lastCheck,
       idField: () => "id",
     });
     const view = { shape: "item", type: "/api/books", pointer: "" };
@@ -2331,8 +2400,16 @@ describe("entities an unmodelled write made", () => {
     expect(adopt(1)).toBeUndefined();
     unseen.unplanned(2);
     expect(adopt(1)).toBeUndefined();
+    expect(adopt(2)).toBeUndefined();
     expect(targets).not.toHaveBeenCalled();
-    expect(adopt(3)).toMatchObject({ id: "3" });
+    unseen.unplanned(5);
+    unseen.unplanned(9);
+    unseen.unplanned(12);
+    lastCheck.set(collectionTarget(view.type, view.type), 2);
+    expect(adopt(5)).toBeUndefined();
+    lastCheck.set(entityTarget(view.type, view.type, "3"), 6);
+    expect(adopt(8)).toBeUndefined();
+    expect(adopt(10)).toMatchObject({ id: "3" });
   });
 
   it("takes back no book a modelled delete removed, so a list showing it again confirms no delete", () => {
@@ -2342,7 +2419,6 @@ describe("entities an unmodelled write made", () => {
       ["GET", "/api/books/3", THIRD_BOOK],
       ["DELETE", "/api/books/3", "", 204],
       IMPORT,
-      // The import put the deleted book back; the copy must not take it as one the import made.
       ["GET", "/api/books/3", THIRD_BOOK],
       ["GET", "/api/books", [FIRST_BOOK, SECOND_BOOK, THIRD_BOOK]],
     ];
@@ -3150,3 +3226,70 @@ it("keeps interleaved evidence order before inserting into a seeded collection",
   expect(state.ofType("books")).toEqual([first, second, inserted, third]);
   expect(state.knownCollections("books")).toEqual(["a", "b"]);
 });
+
+it.each([false, true])(
+  "borrows an item read only when it covers all four clocks (complete: %s)",
+  (complete) => {
+    const clocks = (at: JsonValue) => ({
+      updated_at: at,
+      edited_at: at,
+      touched_at: at,
+      revised_at: at,
+    });
+    const first = {
+      ...FIRST_BOOK,
+      ...clocks(FIRST_BOOK.updated_at!),
+      synopsis: "Original synopsis",
+    };
+    const second = {
+      ...SECOND_BOOK,
+      ...clocks(SECOND_BOOK.updated_at!),
+      synopsis: "Second synopsis",
+    };
+    const renamed = { ...first, name: "First update", ...clocks(bookClock(3)) };
+    const latest = {
+      ...renamed,
+      name: "Second update",
+      ...clocks(bookClock(5)),
+      synopsis: "New synopsis",
+    };
+    const item = (book: Book): Book => {
+      if (complete) return book;
+      const { revised_at: _clock, synopsis: _synopsis, ...summary } = book;
+      return summary;
+    };
+    const plan = gated(
+      [
+        ["GET", "/api/books", [first, second]],
+        ["GET", "/api/books/1", item(first)],
+        ["GET", "/api/books/2", item(second)],
+        ["PATCH", "/api/books/1", renamed, 200, { name: renamed.name }],
+        ["GET", "/api/books", [renamed, second]],
+        [
+          "PATCH",
+          "/api/books/1",
+          "",
+          204,
+          { name: latest.name, synopsis: latest.synopsis },
+        ],
+        ["GET", "/api/books/1", item(latest)],
+        ["GET", "/api/books", [latest, second]],
+        ["GET", "/api/books", [latest, second]],
+      ],
+      "patch_books_by_id",
+    );
+    expect(plan).toMatchObject({
+      served: true,
+      contradicted_by: null,
+      checked_record_ordinals: complete ? [4, 7] : [4],
+    });
+    expect(
+      plan.rules
+        .filter(({ rule }) => rule === "clock")
+        .map(({ field }) => field),
+    ).toEqual(["updated_at", "edited_at", "touched_at", "revised_at"]);
+    expect(plan.rules.find(({ field }) => field === "synopsis")?.rule).toBe(
+      complete ? "echo" : undefined,
+    );
+  },
+);

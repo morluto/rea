@@ -9,7 +9,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const ROOT = join(import.meta.dirname, "../../..");
 
-/** What a script using one export of a domain module prints, run in a 32 MiB V8 old space. */
 const inSmallHeap = async (module: string, name: string, body: string) => {
   const folder = await createTestTempDirectory("desktop-state-heap-");
   const script = join(folder, "run.mjs");
@@ -36,7 +35,6 @@ it(
   "checks JSON depth with one iterator per level, so a wide array fits a small heap",
   { tags: ["long-running"] },
   async () => {
-    // Queuing a pair per member needed more than 64 MiB here; one iterator per level runs in 18 MiB.
     const depths = await inSmallHeap(
       "jsonValue.ts",
       "jsonValueExceedsDepth",
@@ -59,7 +57,6 @@ it(
   "pairs elements with a long tag and many attributes in a small heap, spelling a selector only once chosen",
   { tags: ["long-running"] },
   async () => {
-    // Spelling the tag into a selector per attribute needed more than 140 MiB here.
     const pairing = await inSmallHeap(
       "desktop/memberPairing.ts",
       "pairMembers",
@@ -87,7 +84,6 @@ it(
   "refuses JSON over the parsed-view limit in a small heap, telling it apart from text without building it",
   { tags: ["long-running"] },
   async () => {
-    // Parsing the entry to detect its format needed more than 80 MiB here.
     const entries = await inSmallHeap(
       "desktop/zipView.ts",
       "zipEntry",
@@ -114,7 +110,6 @@ it(
   "scrubs UTF-16 XML and JSON seeds of a million elements in a small heap, telling their format without building them",
   { tags: ["long-running"] },
   async () => {
-    // Building the XML document to choose the scrubber needed more than 768 MiB here, and parsing the JSON more than 64 MiB; the syntax checks and copying only changes run in 24 MiB.
     const outcomes = await inSmallHeap(
       "desktop/seedScrub.ts",
       "scrubSeed",
@@ -142,7 +137,6 @@ it(
   "compares objects of selector keys with arrays in a small heap, however many field sets or spellings they use",
   { tags: ["long-running"] },
   async () => {
-    // An index per field set or spelling needed more than 48 MiB for either comparison here.
     const removed = await inSmallHeap(
       "desktop/stateChanges.ts",
       "diffStateViews",

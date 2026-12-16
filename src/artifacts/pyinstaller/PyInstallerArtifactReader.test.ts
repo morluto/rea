@@ -307,7 +307,6 @@ it("preserves the CArchive binary type as executable metadata", async () => {
 });
 
 it("leaves binary members of a PE carrier unmarked", async () => {
-  // The Windows bootloader sets no execute bit.
   const path = await writeArchive(
     "executable-member-pe",
     cArchiveExecutable({
@@ -844,7 +843,6 @@ it.each([false, true])(
         cleanup: { reason: closeFailure.message, resources: [path] },
       });
       await reader.close();
-      // Spooled PYZ images close after listing, so only the source owner remains.
       expect(attempts).toBe(2);
       expect(owners[0]).toBe(owners[1]);
     } finally {
@@ -1135,8 +1133,6 @@ it("keeps compressed member spans on the physical extent or unknown", async () =
         )?.size,
       ).toBeGreaterThan(fileSize);
     }
-    // Both declared sizes exceed the physical extent, so no file span can be
-    // published; a span here would point past the stored bytes.
     expect(occurrence?.source_location).toBeNull();
   }
   for (const occurrence of snapshot.occurrences) {
@@ -1200,7 +1196,7 @@ it("opens selected PYZ modules lazily and permits repeat reads without retaining
       { name: "selected", typeCode: 0, body: good },
     ],
   });
-  image[12] = 0; // Damage the first zlib header without changing the valid PYZ table.
+  image[12] = 0;
   const path = await writeArchive(
     "lazy-pyz",
     cArchiveExecutable({
@@ -1243,7 +1239,6 @@ it.each([false, true])(
       ],
     });
     const toc = original.readUInt32BE(8);
-    // Unreferenced image padding is legal and must not become retained module bytes.
     const image = Buffer.concat([
       original.subarray(0, toc),
       Buffer.alloc(64 * 1024 * 1024),
@@ -1444,7 +1439,6 @@ it("closes each spooled PYZ image after listing and reopens it for a requested m
   try {
     const iterator = reader.entries()[Symbol.asyncIterator]();
     const first = await iterator.next();
-    // Every spooled image is closed once its table is read, before any entry is yielded.
     expect(closed.size).toBeGreaterThanOrEqual(bodies.length);
     for (const owner of closed) expect(owner.handle.fd).toBe(-1);
     const listedHandles = closed.size;
@@ -1703,10 +1697,6 @@ it("keeps mixed CArchive roles distinct across declarations, bytecode, and store
   }
 });
 
-/**
- * [ELF 64B][member one][gap][member two][table of contents][cookie], so the
- * member area the cookie declares carries a controllable filler range.
- */
 const gappedMemberArchive = (gapBytes: number): Buffer =>
   cArchiveExecutable({
     layout: "2.1",
@@ -1759,7 +1749,6 @@ it("downgrades coverage when the CArchive member area has an unlisted gap", asyn
   const reader = new PyInstallerArtifactReader(path);
   try {
     const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    // The carrier prefix puts the archive start at offset 64.
     const gapStart = 64 + first.length;
     expect(coverage).toEqual([
       {
