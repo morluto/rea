@@ -687,9 +687,10 @@ describe("Linux Hopper package cancellation and disclosure", () => {
       const directory = await createTestTempDirectory("rea-tty-int-");
       const marker = join(directory, "tty");
       const pidFile = join(directory, "pid");
+      const shellDir = join(directory, "shell");
       const driver = String.raw`
-import os, signal, sys, time, fcntl, termios
-marker, pid_file = sys.argv[1], sys.argv[2]
+import os, shutil, signal, sys, time, fcntl, termios
+marker, pid_file, work = sys.argv[1], sys.argv[2], sys.argv[4]
 def quote(value):
     return "'" + value.replace("'", "'\\''") + "'"
 def alive(pid):
@@ -705,6 +706,17 @@ def stop(pid):
         os.kill(pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+def joined(child_pid):
+    deadline = time.time() + 3
+    while time.time() < deadline:
+        try:
+            finished, _status = os.waitpid(child_pid, os.WNOHANG)
+        except ChildProcessError:
+            return True
+        if finished == child_pid:
+            return True
+        time.sleep(0.05)
+    return False
 inner = "/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 30s /bin/sh -c " + quote("tty > " + quote(marker) + "; echo $$ > " + quote(pid_file) + "; sleep 30")
 leader, follower = os.openpty()
 child = os.fork()
@@ -719,7 +731,7 @@ try:
         if follower > 2:
             os.close(follower)
         fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-        os.execv("/bin/sh", ["sh", "-c", sys.argv[3], "sh", inner])
+        os.execv("/bin/sh", ["sh", "-c", sys.argv[3], "sh", inner, work])
     os.close(follower)
     deadline = time.time() + 5
     while time.time() < deadline:
@@ -743,7 +755,13 @@ try:
 finally:
     stop(pid)
     if child:
-        stop(child)
+        if not joined(child):
+            stop(child)
+            try:
+                os.waitpid(child, 0)
+            except ChildProcessError:
+                pass
+    shutil.rmtree(work, ignore_errors=True)
 `;
       const output = await new Promise<{
         readonly code: number | null;
@@ -760,6 +778,7 @@ finally:
             marker,
             pidFile,
             linuxPackageTerminalShell,
+            shellDir,
           ],
           {
             stdio: ["ignore", "pipe", "pipe"],
