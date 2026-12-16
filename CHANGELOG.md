@@ -129,8 +129,6 @@
 
 - Keep the final process capture cleanup update when a delayed live sample arrives while the progress receiver is busy. [#19607](https://github.com/morluto/rea/pull/19607). Thanks @ShuaixinHuang01.
 
-- Speed up source-map position lookups in JavaScript scripts with many lines.
-
 - Reuse task names collected during desktop export to check for duplicates and validate task ends. [#20091](https://github.com/morluto/rea/pull/20091) Thanks @Plastic-time.
 - Speed up desktop export planning for many state aliases while preserving portable names and nested overrides. [#19956](https://github.com/morluto/rea/pull/19956). Thanks @ShuaixinHuang01.
 
@@ -662,6 +660,8 @@
 - Parse long generated output filters, including key paths after an array selector. [#19781](https://github.com/morluto/rea/pull/19781). Thanks @ShuaixinHuang.
 
 - Preserve tensor names and JSON pointers in Python 2 OrderedDict model checkpoints while retaining key identity and bounded inspection. [#18637](https://github.com/morluto/rea/pull/18637). Thanks @Plastic-time.
+
+- Speed up source-map position lookups in JavaScript scripts with many lines.
 
 - Identify ciphertext file ranges in Mach-O analysis results and report virtual addresses only when the provider mapping is established. [#15175](https://github.com/morluto/rea/pull/15175). Thanks @lennartorlando.
 
