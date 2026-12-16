@@ -106,6 +106,91 @@ it("reads Microsoft COFF long names from a NUL-terminated name table", async () 
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
+it("discloses symbol and name tables outside their leading positions", async () => {
+  const hidden = "H".repeat(4096);
+  const late = await inspect(
+    arFile(
+      arMember("real.o/", "real"),
+      arMember("/", hidden),
+      arMember("//", "hidden-name.o/\n"),
+      arMember("last.o/", "last"),
+    ),
+  );
+  expect([...late.contents]).toEqual([
+    ["real.o", "real"],
+    ["last.o", "last"],
+  ]);
+  expect(late.metadata?.symbol_tables).toBe(0);
+  expect(late.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "1 ar member name(s) could not be decoded or represented as safe paths.",
+        "1 ar name table(s) duplicate an earlier name table or follow ordinary members; their bytes were used for member names but not inventoried as members.",
+      ],
+    },
+  ]);
+
+  const duplicate = await inspect(
+    arFile(
+      arMember("/", "index"),
+      arMember("//", "long.o/\n"),
+      arMember("/0", "one"),
+      arMember("//", "other.o/\n"),
+      arMember("/0", "two"),
+    ),
+  );
+  expect([...duplicate.contents]).toEqual([
+    ["long.o", "one"],
+    ["other.o", "two"],
+  ]);
+  expect(duplicate.coverage[0]?.status).toBe("unknown");
+  expect(duplicate.coverage[0]?.limitations).toHaveLength(1);
+
+  const thirdLinker = await inspect(
+    arFile(
+      arMember("/", "first"),
+      arMember("/", "second"),
+      arMember("/", hidden),
+      arMember("member.o/", "member"),
+    ),
+  );
+  expect([...thirdLinker.contents]).toEqual([["member.o", "member"]]);
+  expect(thirdLinker.metadata?.symbol_tables).toBe(2);
+  expect(thirdLinker.coverage[0]?.status).toBe("unknown");
+
+  const lateVariants = await inspect(
+    arFile(
+      arMember("real.o/", "real"),
+      arMember("/SYM64/", hidden),
+      arMember("#1/9", "__.SYMDEFpayload"),
+      arMember("last.o/", "last"),
+    ),
+  );
+  expect([...lateVariants.contents]).toEqual([
+    ["real.o", "real"],
+    ["__.SYMDEF", "payload"],
+    ["last.o", "last"],
+  ]);
+  expect(lateVariants.metadata?.symbol_tables).toBe(0);
+  expect(lateVariants.coverage[0]?.status).toBe("unknown");
+
+  const thin = await inspect(
+    Buffer.concat([
+      Buffer.from("!<thin>\n"),
+      arMember("real.o/", "", 4),
+      arMember("/", "", 4096),
+      arMember("last.o/", "", 4),
+    ]),
+  );
+  expect(thin.entries.map((entry) => entry.formatMetadata)).toMatchObject([
+    { source_path: "real.o", external: true },
+    { source_path: "/", external: true },
+    { source_path: "last.o", external: true },
+  ]);
+  expect(thin.metadata?.symbol_tables).toBe(0);
+});
+
 it("reads an llvm-lib import library whose name table ends with a newline pad", async () => {
   const result = await inspect(
     arFile(
@@ -365,9 +450,9 @@ it.each([
   {
     field: "name_table_bytes",
     exact: 8,
-    prefix: 1,
+    prefix: 0,
     parts: [
-      arMember("one/", "a"),
+      arMember("/", "index"),
       arMember("//", "long.o/\n"),
       arMember("/0", "b"),
     ],

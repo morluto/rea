@@ -94,6 +94,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
     };
     let unsafeNames = 0;
     let absoluteNames = 0;
+    let misplacedNameTables = 0;
+    let seenOrdinaryMember = false;
     let nameTable: ArNameTable | undefined;
     if (archiveKind === "thin")
       limitations.push(
@@ -170,10 +172,13 @@ export class ArArtifactReader extends PositionalArtifactReader<
       if (sourcePath?.includes("\0")) sourcePath = null;
 
       const isSymbolTable =
-        name.kind === "symbol-table" ||
-        (name.kind === "bsd-inline" &&
-          sourcePath !== null &&
-          AR_SYMBOL_NAMES.has(sourcePath));
+        !seenOrdinaryMember &&
+        (symbolTables < 2 ||
+          (name.kind === "symbol-table" && name.value === "/<ECSYMBOLS>/")) &&
+        (name.kind === "symbol-table" ||
+          (name.kind === "bsd-inline" &&
+            sourcePath !== null &&
+            AR_SYMBOL_NAMES.has(sourcePath)));
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
       const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
@@ -186,6 +191,8 @@ export class ArArtifactReader extends PositionalArtifactReader<
           limit("name_table_bytes", size);
           break;
         }
+        if (seenOrdinaryMember || nameTable !== undefined)
+          misplacedNameTables += 1;
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
         symbolTables += 1;
@@ -196,6 +203,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
         )
           leadingCoffLinkerMembers += 1;
       } else {
+        seenOrdinaryMember = true;
         const path =
           sourcePath === null
             ? null
@@ -257,13 +265,19 @@ export class ArArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `${String(unsafeNames)} ar member name(s) could not be decoded or represented as safe paths.`,
       );
+    if (misplacedNameTables > 0)
+      limitations.push(
+        `${String(misplacedNameTables)} ar name table(s) duplicate an earlier name table or follow ordinary members; their bytes were used for member names but not inventoried as members.`,
+      );
 
     return {
       entries,
       ...(terminalFailure === undefined ? {} : { terminalFailure }),
       coverage: {
         status:
-          offset === fileSize && unsafeNames === 0 ? "complete" : "unknown",
+          offset === fileSize && unsafeNames === 0 && misplacedNameTables === 0
+            ? "complete"
+            : "unknown",
         limitations,
       },
       formatMetadata: {
