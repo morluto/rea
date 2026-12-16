@@ -49,7 +49,6 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-/** Keep Goose's system layer inside the temporary home. */
 const isolated = () => ({
   platform: HOST_PLATFORM.platform,
   systemPaths: { gooseSystemConfig: join(home, "goose-system.yaml") },
@@ -113,7 +112,6 @@ describe("caller-selected maintenance platform", () => {
       if (client === undefined) throw new Error("Missing Claude Desktop");
       return client.configPath;
     };
-    // Each platform keeps Claude Desktop's file in its own location.
     expect(desktop(other)).not.toBe(desktop(HOST_PLATFORM.platform));
     const path = desktop(other);
     await mkdir(dirname(path), { recursive: true });
@@ -162,8 +160,6 @@ describe("OMP integration maintenance", () => {
   });
 
   it("preserves Grok Build disabled_mcp_servers during maintenance planning", async () => {
-    // Strict identity: a user-disabled integration must never be selected
-    // for maintenance, even with a healthy owned entry underneath.
     const registration = `[mcp_servers.rea]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entryPoint)}, "mcp"]\nstartup_timeout_sec = 30\n`;
     const configPath = await writeClient(
       "grok_build",
@@ -203,7 +199,6 @@ describe("maintenance activation and layered configuration", () => {
       return ok(
         JSON.stringify({
           status: "planned",
-          // An action for the unresolved client is outside the scope.
           plannedActions: [{ ...action, id: "configure_client:cursor" }],
         }),
       );
@@ -280,8 +275,6 @@ describe("maintenance activation and layered configuration", () => {
       }),
     );
 
-    // The fallback row is also FreeBuff's registration, and FreeBuff is the
-    // setup action that rewrites it, so both views stay in maintenance scope.
     await expect(
       existingMaintenanceScope(home, entryPoint, process.env, isolated()),
     ).resolves.toMatchObject({ clients: ["freebuff", "zcode"] });
@@ -375,7 +368,6 @@ describe("unknown client locations in maintenance", () => {
     const current = await plan(async () =>
       ok(JSON.stringify({ status: "planned", plannedActions: [] })),
     );
-    // Nothing else needs maintenance, yet the unknown client is not hidden.
     expect(current).toMatchObject({
       status: "current",
       unresolved: [{ client: "mcporter", state: "unknown" }],
@@ -575,9 +567,6 @@ describe("existing REA integration maintenance", () => {
 
 describe("shared registration maintenance", () => {
   it("refreshes an owned shared registration without its product profile", async () => {
-    // FreeBuff's registration lives in the shared user agents file. The row is
-    // owned, so maintenance must refresh it even though no FreeBuff profile
-    // exists to establish product applicability.
     await writeClient(
       "freebuff",
       JSON.stringify({
@@ -597,11 +586,6 @@ describe("shared registration maintenance", () => {
   });
 
   it("retains FreeBuff when ZCode reads the shared fallback", async () => {
-    // Both products load the one shared row, but their setup actions write
-    // different files: ZCode writes ~/.zcode/cli/config.json and deliberately
-    // leaves ~/.agents/mcp.json untouched (docs/getting-started/client-configuration.md), so
-    // its fallback view cannot cover FreeBuff's registration. The shared row
-    // would stay pinned to the old version without FreeBuff's own action.
     await writeClient("zcode", JSON.stringify({ mcp: { servers: {} } }));
     await mkdir(join(home, ".config", "freebuff-desktop"), {
       recursive: true,
@@ -637,9 +621,6 @@ describe("shared registration maintenance", () => {
   });
 
   it("leaves a ZCode-disabled shared row out of maintenance", async () => {
-    // The shared file doubles as ZCode's fallback, where `enable: false`
-    // disables the registration. Ownership evidence must not let maintenance
-    // rewrite the row as a FreeBuff registration and drop that flag.
     const configPath = await writeClient(
       "freebuff",
       JSON.stringify({
@@ -661,6 +642,49 @@ describe("shared registration maintenance", () => {
 });
 
 describe("updated executable maintenance planning", () => {
+  it("accepts an older updater's VS Code client ID without migrating its registration", async () => {
+    const original = JSON.stringify({
+      servers: {
+        rea: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "rea-agents@0.1.0", "mcp"],
+        },
+      },
+    });
+    const configPath = await writeClient("vscode", original);
+    const codexPath = await writeClient("codex", staleCodex);
+    vi.stubEnv("npm_command", "exec");
+    const result = await plan(async (command) => {
+      expect(command.slice(2)).toEqual([
+        "setup",
+        "--client",
+        "codex",
+        "--client",
+        "vscode",
+        "--skill=false",
+        "--dry-run",
+        "--json",
+      ]);
+      const executed = await updateCommands.runProbe(command, process.env);
+      return executed.ok ? executed : err(executed.error.detail);
+    });
+    expect(result).toMatchObject({
+      status: "planned",
+      plannedActions: [
+        { id: "configure_client:codex", target: codexPath },
+        { id: "configure_client:vscode", target: configPath },
+      ],
+    });
+    expect(await readFile(configPath, "utf8")).toBe(original);
+    expect(await readFile(codexPath, "utf8")).toBe(staleCodex);
+    await expect(
+      access(join(home, ".copilot", "mcp-config.json")),
+    ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("runs real setup as a noninteractive dry run and creates no new integrations or backups", async () => {
     const configPath = await writeClient("codex", staleCodex);
     const untouched = await writeClient("claude_code", '{"mcpServers":{}}');
@@ -962,7 +986,6 @@ describe("Bun global installation update", () => {
       installOutputBytes,
       installExitCode,
     ) => {
-      // A recording `bun` on PATH crosses the real subprocess boundary without registry access.
       const root = await createTestTempDirectory("rea-update-bun-");
       const {
         globalDirectory,
@@ -1043,8 +1066,6 @@ describe("Bun global installation update", () => {
             `${PRODUCT_IDENTITY.packageName}@3.3.0`,
           ],
         });
-      // `bun info` needs a project in its working directory, and the caller's
-      // directory must never be selected, so all commands run in the owner.
       expect(invocations).toEqual([
         versionInvocation,
         {

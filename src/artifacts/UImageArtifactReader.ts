@@ -1,6 +1,7 @@
 import { crc32 } from "node:zlib";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 
+import { hex32Digits } from "../domain/hex32Literal.js";
 import type {
   UImageEntryMetadata,
   UImageMetadata,
@@ -8,7 +9,7 @@ import type {
 import type { ArtifactIntegrityPolicyName } from "../domain/artifactIntegrityPolicy.js";
 import {
   ArtifactReaderFailure,
-  malformedArtifact,
+  malformedArtifactFor,
   truncatedArtifact,
 } from "../resources/index.js";
 import {
@@ -34,7 +35,6 @@ type UImageEntry = PositionalArtifactEntry & {
   readonly formatMetadata: UImageEntryMetadata;
 };
 
-/** Read a U-Boot legacy uImage without running, decompressing, or altering it. */
 export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadata> {
   override readonly format = "uimage" as const;
   readonly #integrity: ArtifactIntegrityPolicyName;
@@ -48,11 +48,6 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     this.#integrity = integrity;
   }
 
-  formatMetadata(): UImageMetadata | undefined {
-    const header = this.preparedFormatMetadata;
-    return header === undefined ? undefined : { ...header };
-  }
-
   protected override entryEndedEarly(
     entry: PositionalArtifactEntry,
   ): ArtifactReaderFailure {
@@ -63,13 +58,15 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<UImageMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const headerBytes = await readArtifactFileBytes(
+    const readBytes = createExactArtifactRead(
       "uimage",
       handle,
-      0,
-      Math.min(initial.size, UIMAGE_HEADER_SIZE),
       initial.size,
       signal,
+    );
+    const headerBytes = await readBytes(
+      0,
+      Math.min(initial.size, UIMAGE_HEADER_SIZE),
     );
     const fields = parseUImageHeaderFields(headerBytes);
     if (!fields.ok) throw parseFailure(fields.error);
@@ -77,26 +74,20 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     if (initial.size < UIMAGE_HEADER_SIZE + header.payloadSize)
       throw truncatedArtifact(
         "uimage",
-        `uImage is malformed: uImage payload is truncated: header declares ${header.payloadSize} payload bytes but only ${initial.size - UIMAGE_HEADER_SIZE} follow the header`,
+        `uImage is truncated: header declares ${header.payloadSize} payload bytes but only ${initial.size - UIMAGE_HEADER_SIZE} follow the header`,
         {
           availableBytes: initial.size - UIMAGE_HEADER_SIZE,
           requiredBytes: header.payloadSize,
         },
       );
-    // Admit the bounded size table first, then include those same bytes in the
-    // native CRC stream. No payload byte needs to be read twice for verification.
     let dataCrc32 = 0;
     let read = 0;
     let subImages: readonly UImageSubImage[] = [];
     let sizeTableLimitation: string | undefined;
     if (hasUImageSizeTable(header.type)) {
-      const tablePrefix = await readArtifactFileBytes(
-        "uimage",
-        handle,
+      const tablePrefix = await readBytes(
         UIMAGE_HEADER_SIZE,
         Math.min(header.payloadSize, UIMAGE_MULTI_TABLE_WINDOW),
-        initial.size,
-        signal,
       );
       const parsed = parseMultiImageTable(tablePrefix, header.payloadSize);
       if (parsed.ok) {
@@ -114,13 +105,9 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
     }
     while (read < header.payloadSize) {
       this.assertOpen(signal);
-      const chunk = await readArtifactFileBytes(
-        "uimage",
-        handle,
+      const chunk = await readBytes(
         UIMAGE_HEADER_SIZE + read,
         Math.min(READ_CHUNK_BYTES, header.payloadSize - read),
-        initial.size,
-        signal,
       );
       dataCrc32 = crc32(chunk, dataCrc32);
       read += chunk.length;
@@ -133,35 +120,46 @@ export class UImageArtifactReader extends PositionalArtifactReader<UImageMetadat
       }),
       ...subImages.map((sub) => entryFor("sub-image", sub.index, sub)),
     ];
-    const limitations: string[] = [];
-    if (sizeTableLimitation !== undefined) {
-      limitations.push(sizeTableLimitation);
-    } else if (hasUImageSizeTable(header.type)) {
-      limitations.push(
-        "Multi-image sub-images are split from the stored size table; the payload entry retains the full stored bytes.",
-      );
-    }
     return {
       entries,
-      coverage: {
-        status: sizeTableLimitation === undefined ? "complete" : "unknown",
-        limitations,
-      },
+      coverage: uImageCoverage(header, initial.size, sizeTableLimitation),
       formatMetadata: toMetadata(header, subImages.length, crcVerified),
       containerIntegrity: {
         algorithm: "crc32",
-        declared_crc32: crcHex(header.dataCrc32),
-        observed_crc32: crcHex(dataCrc32),
+        declared_crc32: hex32Digits(header.dataCrc32),
+        observed_crc32: hex32Digits(dataCrc32),
       },
     };
   }
 }
 
-const formatFailure = (
-  detail: string,
-  options?: ErrorOptions,
-): ArtifactReaderFailure =>
-  malformedArtifact("uimage", `uImage is malformed: ${detail}`, options);
+const uImageCoverage = (
+  header: UImageHeaderFields,
+  fileBytes: number,
+  sizeTableLimitation: string | undefined,
+): PositionalArtifactEntries<UImageMetadata>["coverage"] => {
+  const limitations: string[] = [];
+  if (sizeTableLimitation !== undefined) limitations.push(sizeTableLimitation);
+  else if (hasUImageSizeTable(header.type))
+    limitations.push(
+      "Multi-image sub-images are split from the stored size table; the payload entry retains the full stored bytes.",
+    );
+  const imageEnd = UIMAGE_HEADER_SIZE + header.payloadSize;
+  const trailingBytes = fileBytes - imageEnd;
+  if (trailingBytes > 0)
+    limitations.push(
+      `${String(trailingBytes)} byte(s) after the uImage payload, starting at offset ${String(imageEnd)}, were not exposed as entries.`,
+    );
+  return {
+    status:
+      sizeTableLimitation === undefined && trailingBytes === 0
+        ? "complete"
+        : "unknown",
+    limitations,
+  };
+};
+
+const formatFailure = malformedArtifactFor("uimage", "uImage");
 
 const parseFailure = (failure: UImageParseError): ArtifactReaderFailure =>
   failure._tag === "UImageCapacityFailure"
@@ -197,9 +195,6 @@ const entryFor = (
     sourcePath: path,
   };
 };
-
-const crcHex = (value: number): string =>
-  (value >>> 0).toString(16).padStart(8, "0");
 
 const toMetadata = (
   facts: UImageHeaderFields,

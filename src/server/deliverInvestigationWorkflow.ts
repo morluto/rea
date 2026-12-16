@@ -9,7 +9,6 @@ import type { ToolContract } from "../contracts/toolContractTypes.js";
 import { ok } from "../domain/result.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 
-/** Retain workflow sources before delivering the derived Evidence or its failure. */
 export const deliverInvestigationWorkflow = (
   server: EvidenceMcpServer,
   session: BinarySessionPort,
@@ -42,5 +41,7 @@ export const deliverInvestigationWorkflow = (
     evidence,
     contract,
     recorded.ok ? ok(evidence) : recorded,
+    undefined,
+    (summary) => session.recordEvidence(summary),
   );
 };

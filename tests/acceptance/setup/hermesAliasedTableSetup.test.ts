@@ -193,6 +193,7 @@ cliTest(
       args,
       env: { HOPPER_LAUNCHER_PATH: process.execPath },
       enabled: true,
+      timeout: 3600,
     };
     const defaults = { rea: entry, other: { command: "other-server" } };
     const original =

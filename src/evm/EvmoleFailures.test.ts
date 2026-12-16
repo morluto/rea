@@ -16,7 +16,6 @@ import {
 } from "../domain/evm/evmInterface.js";
 import type { ProviderProcessSnapshot } from "../process/ProviderProcess.js";
 
-/** Classify a raw failure the way the provider does, through EVMole's dialect. */
 const evmInterfaceFailure = (
   cause: unknown,
   context: Parameters<typeof evmFailureDialect>[0],
@@ -210,8 +209,6 @@ it("names a selected carrier that is a directory as invalid input", () => {
   });
 });
 
-// Only a path-kind reader refusal is the caller's selection; the shared
-// projection no longer treats a reader's byte-format reason as one.
 it("keeps a reader path refusal as invalid input", () => {
   const message = "Expected a regular file without a symlink: /selected.bin";
   const projected = projectAnalysisError(
@@ -385,4 +382,105 @@ it("keeps the recorded exit status when collecting worker output failed", () => 
     _tag: "ProviderAdapterError",
     diagnostics: { failure_kind: "protocol", exit_code: 3, signal: null },
   });
+});
+
+it("gives unsupported-host and invalid-limiter refusals distinct remediation instead of repeating the message", async () => {
+  const { EvmoleInterfaceProvider, evmLimiterAvailability } =
+    await import("./EvmoleInterfaceProvider.js");
+  const { resolve } = await import("node:path");
+  const unsupportedHost = new EvmoleInterfaceProvider(
+    {},
+    undefined,
+    undefined,
+    { platform: "darwin", architecture: "arm64" },
+  );
+  const hostResult = await unsupportedHost.inspect({
+    path: "/selected.hex",
+    encoding: "hex",
+  });
+  expect(hostResult.ok).toBe(false);
+  if (!hostResult.ok) {
+    const projected = projectAnalysisError(hostResult.error);
+    expect(projected.code).toBe("capability_unavailable");
+    expect(projected.message).toContain("Linux x64 only");
+    expect(projected.remediation.action).not.toBe(projected.message);
+    expect(projected.remediation.action).toContain("Linux x64 host");
+    expect(projected.remediation.action).toContain("no setting enables it");
+  }
+
+  const badLimiter = new EvmoleInterfaceProvider(
+    { REA_EVM_PRLIMIT_COMMAND: "relative-prlimit" },
+    undefined,
+    undefined,
+    { platform: "linux", architecture: "x64" },
+  );
+  const limiterResult = await badLimiter.inspect({
+    path: "/selected.hex",
+    encoding: "hex",
+  });
+  expect(limiterResult.ok).toBe(false);
+  if (!limiterResult.ok) {
+    const projected = projectAnalysisError(limiterResult.error);
+    expect(projected.code).toBe("capability_unavailable");
+    expect(projected.remediation.action).not.toBe(projected.message);
+    expect(projected.remediation.action).toContain("REA_EVM_PRLIMIT_COMMAND");
+  }
+
+  const missingPath = resolve("/missing-prlimit");
+  const enoent = Object.assign(new Error("no such file"), { code: "ENOENT" });
+  const missingAvailability = await evmLimiterAvailability(
+    { REA_EVM_PRLIMIT_COMMAND: missingPath },
+    {
+      platform: "linux",
+      arch: "x64",
+      fs: {
+        access: async () => {
+          throw enoent;
+        },
+        stat: async () => ({ isFile: () => true }),
+      },
+    },
+  );
+  expect(missingAvailability).toMatchObject({
+    status: "unavailable",
+    code: "executable_missing",
+  });
+  if (missingAvailability?.status === "unavailable") {
+    expect(missingAvailability.remediation).not.toBe(
+      missingAvailability.reason,
+    );
+    expect(missingAvailability.remediation).toContain(
+      "REA_EVM_PRLIMIT_COMMAND",
+    );
+    expect(missingAvailability.remediation).toContain("was not found");
+  }
+
+  const deniedPath = resolve("/denied-prlimit");
+  const eacces = Object.assign(new Error("permission denied"), {
+    code: "EACCES",
+  });
+  const deniedAvailability = await evmLimiterAvailability(
+    { REA_EVM_PRLIMIT_COMMAND: deniedPath },
+    {
+      platform: "linux",
+      arch: "x64",
+      fs: {
+        access: async () => {
+          throw eacces;
+        },
+        stat: async () => ({ isFile: () => true }),
+      },
+    },
+  );
+  expect(deniedAvailability).toMatchObject({
+    status: "unavailable",
+    code: "runtime_unavailable",
+  });
+  if (deniedAvailability?.status === "unavailable") {
+    expect(deniedAvailability.remediation).not.toBe(deniedAvailability.reason);
+    expect(deniedAvailability.remediation).toContain(
+      "Grant execute permission",
+    );
+    expect(deniedAvailability.remediation).toContain("REA_EVM_PRLIMIT_COMMAND");
+  }
 });

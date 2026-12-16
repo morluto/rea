@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
@@ -25,11 +26,9 @@ interface Job {
   readonly path: string;
   readonly token: string;
   readonly stdout: string;
-  /** Failures naming this job, kept to retain its completion receipt. */
   readonly failures: Set<WeakRef<ProviderCleanupError>>;
 }
 
-/** Owns REA commands that need longer than one computer-exec call permits. */
 export class BuildComputerLongRuns {
   readonly #jobs = new Set<Job>();
 
@@ -163,7 +162,7 @@ export class BuildComputerLongRuns {
         };
       }
     } catch (cause: unknown) {
-      let primary = signal.aborted
+      const primary = signal.aborted
         ? cancelledBy(OPERATION, signal)
         : cause instanceof AnalysisError
           ? cause
@@ -178,11 +177,8 @@ export class BuildComputerLongRuns {
       if (!this.#jobs.has(job)) throw primary;
       const released = await this.#cancel(job);
       const completed = released.completed ?? observedCommand;
-      if (signal.aborted && !(primary instanceof AnalysisCancelledError)) {
-        const cancelled = cancelledBy(OPERATION, signal);
-        cancelled.retainSecondaryFailure(primary);
-        primary = cancelled;
-      }
+      if (signal.aborted && !(primary instanceof AnalysisCancelledError))
+        analysisErrorWithCancellation(primary, cancelledBy(OPERATION, signal));
       if (released.verified) {
         if (completed !== undefined)
           primary.retainDiagnostics({ completed_command: completed });
@@ -195,7 +191,6 @@ export class BuildComputerLongRuns {
     }
   }
 
-  /** Stop each command and retain any job whose completion cannot be confirmed. */
   async release(): Promise<ComputerRelease> {
     const failures: string[] = [];
     for (const job of this.#jobs) {
@@ -211,10 +206,7 @@ export class BuildComputerLongRuns {
         };
   }
 
-  /** Clear retained jobs after a verified computer teardown removed their processes. */
   resolveAfterVerifiedComputerTeardown(): void {
-    // Each retained failure's release claim reads job membership, so leaving
-    // the set is what records the verified stop.
     this.#jobs.clear();
   }
 

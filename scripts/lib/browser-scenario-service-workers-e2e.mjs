@@ -92,7 +92,6 @@ export const startSite = async () => {
   };
 };
 
-/** Real attached-page policy checks, with caller-owned workers on a second origin. */
 export async function verifyScenarioServiceWorkers(endpoint, targetId) {
   const first = await startSite();
   const second = await startSite();
@@ -227,8 +226,6 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
     });
     await page.goto("about:blank");
 
-    // The caller installs a real worker at a different origin, then moves the
-    // selected target away before REA attaches. Its registration must survive.
     await page.goto(second.origin);
     await page.evaluate(async () => {
       await navigator.serviceWorker.register("/sw.js");
@@ -289,16 +286,12 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
       1,
     );
 
-    // Restoration also runs after navigation failure and active cancellation.
     await page.goto("about:blank");
     const failed = await provider.captureScenario(
       scenarioFor(`${first.origin}/failed-navigation`),
     );
     assert.equal(failed.ok, false);
-    // Chromium completes its error-document transition after goto rejects.
     await page.waitForSelector("#main-frame-error", { state: "attached" });
-    // A context replacement can defer restoration. Retained cleanup must
-    // restore the replacement document before releasing the external page.
     await provider.close();
     provider = createBrowserScenarioProvider(process.env);
     await page.goto(first.origin);
@@ -335,7 +328,6 @@ export async function verifyScenarioServiceWorkers(endpoint, targetId) {
     );
     await assertRestored();
 
-    // Caller changes made after installation belong to the caller, too.
     session = await PlaywrightScenarioSession.open(
       scenarioFor(first.origin),
       process.env,
@@ -533,8 +525,6 @@ const verifyPolicyCleanup = async ({
   await child.waitForURL(`${origin}/register`, { waitUntil: "load" });
   assert.equal(await child.locator("#state").textContent(), "blocked");
 
-  // Gate one real frame evaluation to force a new main document between live
-  // frame restorations. Browser replies and navigation remain real.
   const originalEvaluate = child.evaluate.bind(child);
   let release;
   const gate = new Promise((resolve) => {

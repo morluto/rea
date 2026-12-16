@@ -1,3 +1,4 @@
+import { v8HeapExhaustionFailure } from "../../fixtures/providerProcess.js";
 import { SqliteDatabaseProvider } from "../../../src/sqlite/SqliteDatabaseProvider.js";
 import { createSqliteDatabaseFixture } from "../../fixtures/sqlite/database.js";
 import { spawnFailure } from "../../support/process/spawnFailure.js";
@@ -145,25 +146,7 @@ it.each(["/selected.db", "./Database files/another.db"])(
   (path) => {
     const stderr =
       "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory";
-    const cause = new OwnedCommandFailure("process", "Worker exited.", {
-      stdout: { text: "", bytes: 0, observedBytes: 0 },
-      stderr: {
-        text: stderr,
-        bytes: Buffer.byteLength(stderr),
-        observedBytes: Buffer.byteLength(stderr),
-      },
-      exitCode: null,
-      signal: "SIGABRT",
-      runtimeExhaustion: {
-        runtime: "v8",
-        area: "heap",
-        stream: "stderr",
-        line: stderr.trim(),
-        lineComplete: true,
-        truncated: false,
-        invalidUtf8: false,
-      },
-    });
+    const cause = v8HeapExhaustionFailure("Worker exited.", stderr);
     const failure = classifyProviderFailure(
       cause,
       sqliteDatabaseDialect(path, "worker"),
@@ -177,7 +160,6 @@ it.each(["/selected.db", "./Database files/another.db"])(
         reported_limits: { javascript_heap_bytes: 256 * 1024 * 1024 },
         diagnostics: {
           selected_path: path,
-          // The runtime's report survives even when retention dropped it.
           runtime_exhaustion_report: {
             runtime: "v8",
             area: "heap",
@@ -210,8 +192,6 @@ it("does not infer cancellation from a later signal when cleanup carries no canc
   });
 });
 
-// A worker launch failure reaches the shared launch owner even though the
-// SQLite dialect describes no command reports.
 it.each([
   ["EAGAIN", "resource_constraint", { resource: "capacity" }],
   ["E2BIG", "resource_constraint", { resource: "transport" }],

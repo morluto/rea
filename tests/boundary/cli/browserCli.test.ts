@@ -1,3 +1,4 @@
+import { normalizedResult } from "../../support/cli/cliResult.js";
 import { afterEach, describe, expect } from "vitest";
 import { z } from "zod";
 
@@ -6,6 +7,7 @@ import { join } from "node:path";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { DEFAULT_BROWSER_SCENARIO_CAPTURE_LIMITS } from "../../../src/domain/browserScenarioCaptureLimits.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { BROWSER_STORAGE_FINGERPRINT_VERSION } from "../../../src/domain/browserScenarioCaptureValues.js";
 import { browserScenarioDiffSchema } from "../../../src/domain/browserScenarioDiffValues.js";
 import {
@@ -13,6 +15,7 @@ import {
   type FakeCdpBrowser,
   type FakeOptions,
 } from "../../fixtures/fakeCdpBrowser.js";
+import { startRuntimeBrowser } from "../../fixtures/webRuntime.js";
 
 const browsers: FakeCdpBrowser[] = [];
 
@@ -83,6 +86,68 @@ cliTest(
         },
       },
     });
+  },
+);
+
+cliTest(
+  "delivers an observe-web-execution summary only with its Evidence bundle",
+  async ({ cli }) => {
+    const browser = await startRuntimeBrowser();
+    browsers.push(browser);
+    const run = (extra: readonly string[]) =>
+      cli.run({
+        arguments: [
+          "observe-web-execution",
+          browser.endpoint,
+          "allowed-page",
+          "--observation-ms",
+          "5",
+          ...extra,
+          "--json",
+        ],
+        environment: process.env,
+      });
+    const complete = await run([]);
+    expect(complete.exitCode, complete.stderr).toBe(0);
+    expect(complete.json).toMatchObject({ operation: "observe_web_execution" });
+
+    const unbundled = await run(["--detail", "summary"]);
+    expect(unbundled.exitCode).not.toBe(0);
+
+    const directory = await createTestTempDirectory("rea-web-execution-");
+    const summary = await run([
+      "--detail",
+      "summary",
+      "--evidence_output",
+      join(directory, "bundle.json"),
+    ]);
+    expect(summary.exitCode, summary.stderr).toBe(0);
+    expect(summary.json).toMatchObject({
+      summary: {
+        operation: "inspect_analysis_view",
+        normalized_result: {
+          kind: "summary",
+          parent_operation: "observe_web_execution",
+          summary: { counts: { functions: 2, executed_functions: 1 } },
+        },
+      },
+    });
+  },
+);
+
+cliTest(
+  "refuses a retained capture reference the one-shot CLI cannot resolve",
+  async ({ cli }) => {
+    const id = `ev_${"0".repeat(64)}`;
+    const side = JSON.stringify({
+      inspection: { kind: "retained-evidence", evidence_id: id },
+    });
+    const refused = await cli.run({
+      arguments: ["compare-web-captures", side, side, "--json"],
+      environment: process.env,
+    });
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stdout + refused.stderr).toContain(id);
   },
 );
 
@@ -317,8 +382,6 @@ cliTest(
         dimensions: { network: { status: "unknown", total_changes: 0 } },
       },
     });
-    // A closed imported request inventory supplies the missing directional
-    // proof; two attachment-limited samples cannot pair repeated requests.
     const closed = redirectCapture(inspection, browser.allowedOrigin, 302);
     if (!isRecord(closed.inspection.completeness))
       throw new Error("Missing capture completeness");
@@ -780,12 +843,6 @@ const screenshotArtifact = (value: unknown): Record<string, unknown> => {
   return value.normalized_result.artifact;
 };
 
-const normalizedResult = (value: unknown): Record<string, unknown> => {
-  if (!isRecord(value) || !isRecord(value.normalized_result))
-    throw new TypeError("Missing CLI normalized result");
-  return value.normalized_result;
-};
-
 const redirectCapture = (
   inspection: Record<string, unknown>,
   origin: string,
@@ -894,7 +951,6 @@ const assertScenarioComparisonPolicy = async (cli: TestCli): Promise<void> => {
       operation: "compare_web_captures",
       issues: [
         {
-          // The issue names the CLI key that took the text.
           path: ["normalizationJson"],
           reason: "invalid_format",
           expected: "JSON",
@@ -1087,6 +1143,3 @@ const scenarioCaptureWithConsole = (
     },
   };
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);

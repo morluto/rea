@@ -1,6 +1,5 @@
 import { EventEmitter } from "node:events";
-import { access, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { expect, it } from "vitest";
@@ -52,7 +51,6 @@ it("retains the workspace until an owned protocol cleanup can be retried", async
   });
   commands.adopt(transport, "protocol child");
   await transport.start();
-  // The group can still contain work after the leader's exit.
   process.emit("exit", 0, null);
   await expect(commands.close()).rejects.toMatchObject({
     path,

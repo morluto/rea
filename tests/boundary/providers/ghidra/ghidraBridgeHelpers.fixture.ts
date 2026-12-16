@@ -86,7 +86,6 @@ const probeToolchain = async (
   }
 };
 
-/** Locate a JDK 21+ compiler and runtime, returning undefined when absent. */
 export const discoverJdk21Toolchain = async (): Promise<
   JdkToolchain | undefined
 > => {
@@ -101,7 +100,6 @@ export const discoverJdk21Toolchain = async (): Promise<
   return undefined;
 };
 
-/** Encode a UTF-16 JS string (including lone surrogates) as comma-separated hex code units. */
 export const encodeUtf16Hex = (value: string): string => {
   const units: string[] = [];
   for (let index = 0; index < value.length; index += 1) {
@@ -148,10 +146,13 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -185,6 +186,7 @@ const JAVA_GSON_STUBS = String.raw`
     }
     private static final class JsonArray extends JsonElement implements Iterable<JsonElement> {
         private final List<JsonElement> items = new ArrayList<>();
+        int size() { return items.size(); }
         void add(JsonElement value) { items.add(value == null ? JsonNull.INSTANCE : value); }
         void add(String value) { items.add(value == null ? JsonNull.INSTANCE : new JsonPrimitive(value)); }
         @Override public Iterator<JsonElement> iterator() { return items.iterator(); }
@@ -348,8 +350,22 @@ const JAVA_GSON_STUBS = String.raw`
         void setUseCharArrayWrites(boolean useCharArrayWrites) {
             this.useCharArrayWrites = useCharArrayWrites;
         }
+        JsonArray toJsonTree(List<String> values) {
+            JsonArray array = new JsonArray();
+            for (String value : values) array.add(new JsonPrimitive(value));
+            return array;
+        }
         JsonWriter newJsonWriter(Writer out) {
             return new JsonWriter(out, this);
+        }
+        void toJson(JsonElement element, JsonWriter writer) {
+            try {
+                writer.beforeValue();
+                writeElement(writer.out, element);
+            }
+            catch (IOException exception) {
+                throw new JsonIOException(exception);
+            }
         }
         void toJson(JsonElement element, Appendable appendable) {
             Writer out = (Writer) appendable;
@@ -438,6 +454,26 @@ const JAVA_GHIDRA_STUBS = String.raw`
         boolean isExternalAddress();
         long getOffset();
         String canonical();
+        default AddressSpace getAddressSpace() { return AddressSpace.BYTES; }
+    }
+    private enum AddressSpace {
+        BYTES;
+        int getAddressableUnitSize() { return 1; }
+    }
+    private record AddressRange(Address address) {
+        Address getMinAddress() { return address; }
+        Address getMaxAddress() { return address; }
+    }
+    private interface AddressRangeIterator extends Iterator<AddressRange> {}
+    private record AddressSet(Address entry) {
+        AddressRangeIterator getAddressRanges(boolean forward) {
+            Iterator<AddressRange> ranges = List.of(new AddressRange(entry)).iterator();
+            return new AddressRangeIterator() {
+                public boolean hasNext() { return ranges.hasNext(); }
+                public AddressRange next() { return ranges.next(); }
+            };
+        }
+        boolean contains(Address address) { return entry.equals(address); }
     }
     private record StubAddress(long offset, boolean external) implements Address {
         @Override public boolean isMemoryAddress() { return !external; }
@@ -497,6 +533,7 @@ const JAVA_GHIDRA_STUBS = String.raw`
         Address getEntryPoint();
         String getName();
         Symbol getSymbol();
+        default AddressSet getBody() { return new AddressSet(getEntryPoint()); }
         Address[] getFunctionThunkAddresses(boolean includeExternal);
     }
     private static final class StubFunction implements Function {
@@ -553,8 +590,35 @@ const JAVA_GHIDRA_STUBS = String.raw`
         StubSymbolTable getSymbolTable() { return symbolTable; }
         StubFunctionManager getFunctionManager() { return functionManager; }
         AddressFactory getAddressFactory() { return addressFactory; }
+        StubProgram getListing() { return this; }
+        List<Instruction> getInstructions(AddressSet body, boolean forward) {
+            return List.of(new Instruction("first caveat"), new Instruction("second caveat"));
+        }
     }
     private final StubProgram currentProgram = new StubProgram();
+    private record Instruction(String caveat) {
+        Reference[] getReferencesFrom() { return new Reference[0]; }
+    }
+    private interface Reference {
+        ReferenceType getReferenceType();
+        Address getToAddress();
+    }
+    private interface ReferenceType { boolean isRead(); }
+    private record LoaderInitializedRelocation(Address address) {}
+    private final List<LoaderInitializedRelocation> loaderInitializedRelocations = List.of();
+    private boolean isX86_32Program() { return false; }
+    private TerminalCall terminalCall(Instruction instruction) {
+        return new TerminalCall(instruction.caveat(), false);
+    }
+    private LoaderInitializedRelocation loaderInitializedRelocationAt(Address address) {
+        throw new AssertionError("No loader relocations in this probe");
+    }
+    private String loaderInitializedRelocationLimitation(LoaderInitializedRelocation relocation) {
+        throw new AssertionError("No loader relocations in this probe");
+    }
+    private String borlandSehHandlerLimitation(Function function, Instruction a, Instruction b, Instruction c) {
+        throw new AssertionError("No x86 instructions in this probe");
+    }
     private final TaskMonitor monitor = new TaskMonitor();
     private List<ProcedureEntry> procedureInventory;
     private Map<String, Object> procedureNameIndex;
@@ -885,8 +949,8 @@ const JAVA_PROBE_DRIVER = String.raw`
                 case "literal" -> literalMatcher(expr);
                 case "candidate-ascii" -> literalCandidateMatcher(expr, null);
                 case "candidate-null" -> literalCandidateMatcher(null, null);
-                case "regex-cs" -> regexMatcher(expr, true);
-                case "regex-ci" -> regexMatcher(expr, false);
+                case "regex-cs" -> regexMatcher("pattern", expr, true);
+                case "regex-ci" -> regexMatcher("pattern", expr, false);
                 default -> throw new IllegalArgumentException("Unknown matcher factory: " + factory);
             };
             int[] calls = new int[1];
@@ -934,10 +998,10 @@ const JAVA_PROBE_DRIVER = String.raw`
         List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts));
 
         StreamingResult[] streams = new StreamingResult[] {
-            out -> writeNameEntries(out, names),
-            out -> writeProcedureEntries(out, List.of(proc1, proc2)),
+            out -> writeInventoryEntries(out, names, "symbol"),
+            out -> writeProcedureEntries(out, List.of(proc1, proc2), Map.of()),
             out -> writeMatchedProcedures(out, matched),
-            out -> writeStringEntries(out, strings),
+            out -> writeInventoryEntries(out, strings, "string"),
         };
         for (int i = 0; i < streams.length; i++) {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -947,14 +1011,46 @@ const JAVA_PROBE_DRIVER = String.raw`
         }
     }
 
+    private void runExportMetadataBudget(int ceiling) throws Exception {
+        List<ProcedureEntry> entries = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            Address address = new StubAddress(0x1000L * i, false);
+            String name = "work" + i;
+            Function function = new StubFunction(address, name, null);
+            entries.add(new ProcedureEntry(function, address, name, name, true, List.of(),
+                new ProcedureFacts(false, false, null), null));
+        }
+        Map<ProcedureEntry, JsonObject> metadata = exportBodyMetadata(entries, ceiling);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(bytes, StandardCharsets.UTF_8));
+        writeStreamingSuccess(writer, 1, out -> writeProcedureEntries(out, entries, metadata));
+        System.out.print(Base64.getEncoder().encodeToString(bytes.toByteArray()));
+    }
+
+    private static void runInstructionScalarMatch() throws IOException {
+        for (String line : readStdinLines()) {
+            String[] fields = line.split("\\|", -1);
+            BigInteger query = new BigInteger(fields[0]);
+            BigInteger mask = fields[1].isEmpty() ? null : new BigInteger(fields[1]);
+            long signedValue = Long.parseLong(fields[2]);
+            long unsignedValue = Long.parseUnsignedLong(fields[3]);
+            System.out.println(
+                instructionScalarMatches(query, mask, signedValue, unsignedValue) ? "1" : "0"
+            );
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         switch (args[0]) {
             case "fold-char" -> runFoldChar();
             case "literal-batch" -> runLiteralBatch();
             case "literal-direct" -> runLiteralDirect();
             case "spelling-match" -> runSpellingMatch();
+            case "instruction-scalar-match" -> runInstructionScalarMatch();
             case "write-response" -> runWriteResponse();
             case "stream-inventory" -> runStreamInventory();
+            case "export-metadata-budget" -> new ReaGhidraBridgeHelperProbe().runExportMetadataBudget(
+                Integer.parseInt(new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).readLine()));
             case "surrogate-writer" -> runSurrogateWriterChecks();
             case "write-failures" -> runWriteFailures();
             case "resolve-procedures" -> new ReaGhidraBridgeHelperProbe().runResolveProcedures();
@@ -987,7 +1083,7 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
   );
   const streamingInventoryWriters = extractBridgeSlice(
     bridgeSource,
-    "    private static void writeNameEntries(",
+    "    private static void writeInventoryEntries(",
     "    private static JsonObject memoryRegion(",
   );
   const valueMatcherInterface = extractBridgeSlice(
@@ -1005,6 +1101,11 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     "    private record ProcedureNameMatch(",
     "    private record FunctionAnalysisObservation(",
   );
+  const instructionScalarMethods = extractBridgeSlice(
+    bridgeSource,
+    "    private static boolean instructionScalarMatches(",
+    "    private JsonObject searchInstructions(",
+  );
   const requestFailureClass = extractRequestFailureSlice(bridgeSource);
   return [
     JAVA_HEADER,
@@ -1016,14 +1117,29 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     procedureMethods,
     matchMethods,
     literalMethods,
+    instructionScalarMethods,
     streamingInventoryWriters,
     responseMethods,
+    extractBridgeSlice(
+      bridgeSource,
+      "    private Map<ProcedureEntry, JsonObject> exportBodyMetadata(",
+      "    private JsonArray listSegments(",
+    ),
+    extractBridgeSlice(
+      bridgeSource,
+      "    private final class FunctionBoundaryLimitations {",
+      "    private boolean discoveredNoReturn(",
+    ),
+    extractBridgeSlice(
+      bridgeSource,
+      "    private static JsonObject functionBody(Function function) {",
+      "    private static String exclusiveEnd(",
+    ),
     requestFailureClass,
     JAVA_PROBE_DRIVER,
   ].join("\n");
 };
 
-/** Compile the pure-JDK harness embedding production methods from ReaGhidraBridge.java. */
 export const compileBridgeProbe = async (
   jdk: JdkToolchain,
   workspaceRoot: string,
@@ -1055,7 +1171,6 @@ export const compileBridgeProbe = async (
   return { classesDir, jdk };
 };
 
-/** Execute one mode of the compiled bridge probe with optional stdin lines. */
 export const runBridgeProbe = (
   probe: CompiledBridgeProbe,
   mode: string,

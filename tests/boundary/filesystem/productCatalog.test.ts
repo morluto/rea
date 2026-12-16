@@ -1,10 +1,13 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../fixtures/temporaryDirectory.js";
 
 import { BYTE_ENTROPY_PROVIDER } from "../../../src/domain/investigationProviders.js";
 import { SUPPORTED_CLIENT_DEFINITIONS } from "../../../src/application/SupportedClients.js";
@@ -41,15 +44,6 @@ import {
 } from "../../../scripts/lib/product-catalog.mjs";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
-const temporaryRoots: string[] = [];
-
-afterEach(async () => {
-  await Promise.all(
-    temporaryRoots
-      .splice(0)
-      .map((path) => rm(path, { recursive: true, force: true })),
-  );
-});
 
 describe("canonical product catalog", () => {
   it("admits every documented browser scenario through the named contract", async () => {
@@ -207,53 +201,43 @@ describe("canonical product catalog drift", () => {
     );
   });
 
+  const createCatalogFixture = async (contents: string) => {
+    const path = await createTestTempFile(
+      "rea-generated-catalog-",
+      "catalog.json",
+      contents,
+    );
+    return {
+      path,
+      ensure: (source: string, check: boolean) =>
+        ensureGeneratedFile({
+          path,
+          source,
+          check,
+          generateCommand: "npm run docs:generate",
+        }),
+    };
+  };
+
   it("fails check mode without rewriting a stale generated artifact", async () => {
-    const directory = await createTestTempDirectory("rea-generated-check-");
-    temporaryRoots.push(directory);
-    const path = join(directory, "catalog.json");
-    await writeFile(path, "stale\n", "utf8");
-    await expect(
-      ensureGeneratedFile({
-        path,
-        source: "current\n",
-        check: true,
-        generateCommand: "npm run docs:generate",
-      }),
-    ).rejects.toThrow("missing or stale");
+    const { path, ensure } = await createCatalogFixture("stale\n");
+    await expect(ensure("current\n", true)).rejects.toThrow("missing or stale");
     expect(await readFile(path, "utf8")).toBe("stale\n");
-    await expect(
-      ensureGeneratedFile({
-        path,
-        source: "current\n",
-        check: false,
-        generateCommand: "npm run docs:generate",
-      }),
-    ).resolves.toEqual({ changed: true });
+    await expect(ensure("current\n", false)).resolves.toEqual({
+      changed: true,
+    });
     expect(await readFile(path, "utf8")).toBe("current\n");
   });
 
   it("accepts and preserves native generated-file line endings", async () => {
-    const directory = await createTestTempDirectory("rea-generated-eol-");
-    temporaryRoots.push(directory);
-    const path = join(directory, "catalog.json");
-    await writeFile(path, "current\r\n", "utf8");
-    await expect(
-      ensureGeneratedFile({
-        path,
-        source: "current\n",
-        check: true,
-        generateCommand: "npm run docs:generate",
-      }),
-    ).resolves.toEqual({ changed: false });
+    const { path, ensure } = await createCatalogFixture("current\r\n");
+    await expect(ensure("current\n", true)).resolves.toEqual({
+      changed: false,
+    });
     expect(await readFile(path, "utf8")).toBe("current\r\n");
-    await expect(
-      ensureGeneratedFile({
-        path,
-        source: "updated\n",
-        check: false,
-        generateCommand: "npm run docs:generate",
-      }),
-    ).resolves.toEqual({ changed: true });
+    await expect(ensure("updated\n", false)).resolves.toEqual({
+      changed: true,
+    });
     expect(await readFile(path, "utf8")).toBe("updated\r\n");
   });
 });

@@ -44,7 +44,6 @@ describe("apt-config shell assignments", () => {
   });
 });
 
-/** `/etc/apt/sources.list.d/ubuntu.sources` from Ubuntu 24.04 arm64, its comment block shortened. */
 const UBUNTU_SOURCES = [
   "# See http://help.ubuntu.com/community/UpgradeNotes for how to upgrade to",
   "## See the sources.list(5) manual page for further settings.",
@@ -66,7 +65,6 @@ const UBUNTU_SOURCES = [
 const TYPORA_LIST = "/etc/apt/sources.list.d/typora.list";
 const K8S_LIST = "/etc/apt/sources.list.d/kubernetes.list";
 
-/** `apt-get indextargets "Created-By: Packages"` on Ubuntu 24.04 with Typora's flat `./` repository and pkgs.k8s.io's flat `/` one. */
 const INDEX_TARGETS = [
   "MetaKey: Packages",
   "ShortDesc: Packages",
@@ -479,6 +477,24 @@ const targetFor = (
   codename: null,
 });
 
+const stanzasForAuthoredUri = (authored: string) =>
+  parseDeb822Sources(
+    `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
+    deb822LookupFile,
+  );
+
+const expectedStableSource = (authored: string) => ({
+  file: deb822LookupFile,
+  position: 1,
+  uri: authored,
+  credentials: false,
+  suite: "stable",
+  components: ["main"],
+  architectures: [],
+  signedBy: [],
+  inlineKey: null,
+});
+
 describe("single-stanza APT source identity", () => {
   it("requires a single deb822 declaration to match the observed URI and suite", () => {
     const stanzas = parseDeb822Sources(
@@ -543,21 +559,10 @@ describe("single-stanza APT source identity", () => {
   ])(
     "matches %s to the Repo-URI APT emits and keeps the authored URI",
     (authored, repoUri) => {
-      const stanzas = parseDeb822Sources(
-        `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
-        deb822LookupFile,
+      const stanzas = stanzasForAuthoredUri(authored);
+      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual(
+        expectedStableSource(authored),
       );
-      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual({
-        file: deb822LookupFile,
-        position: 1,
-        uri: authored,
-        credentials: false,
-        suite: "stable",
-        components: ["main"],
-        architectures: [],
-        signedBy: [],
-        inlineKey: null,
-      });
       const untouched = authored.endsWith("/") ? authored : `${authored}/`;
       if (untouched !== repoUri)
         expect(entryForTarget(targetFor(untouched), stanzas)).toBeUndefined();
@@ -584,8 +589,6 @@ describe("single-stanza APT source identity", () => {
         deb822LookupFile,
       );
       const description = `${observedUri} unstable/binary-amd64/ Packages`;
-      // Offline APT emits the expanded Release and no per-target Architecture
-      // on this flat index. The source file and index still retain different facts.
       const transcript = [
         `Description: ${description}`,
         "Filename: /var/lib/apt/lists/apt-owned-Packages",
@@ -615,7 +618,6 @@ describe("single-stanza APT source identity", () => {
         if (architecture === "amd64")
           expect(entry).toMatchObject({ uri, suite, components: [] });
         else expect(entry).toBeUndefined();
-        // Recorded replay facts need no second expansion against host settings.
         expect(files).toEqual(new Set([description]));
       }
     },
@@ -680,21 +682,10 @@ describe("APT architecture tokens and saturated ports", () => {
         port === ""
           ? "https://vendor.invalid/archive/"
           : `https://vendor.invalid:${port}/archive/`;
-      const stanzas = parseDeb822Sources(
-        `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
-        deb822LookupFile,
+      const stanzas = stanzasForAuthoredUri(authored);
+      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual(
+        expectedStableSource(authored),
       );
-      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual({
-        file: deb822LookupFile,
-        position: 1,
-        uri: authored,
-        credentials: false,
-        suite: "stable",
-        components: ["main"],
-        architectures: [],
-        signedBy: [],
-        inlineKey: null,
-      });
     },
   );
 });
@@ -747,21 +738,10 @@ describe("APT scheme:host shorthand", () => {
   ])(
     "matches shorthand %s to APT's Repo-URI and keeps the authored URI",
     (authored, repoUri) => {
-      const stanzas = parseDeb822Sources(
-        `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
-        deb822LookupFile,
+      const stanzas = stanzasForAuthoredUri(authored);
+      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual(
+        expectedStableSource(authored),
       );
-      expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual({
-        file: deb822LookupFile,
-        position: 1,
-        uri: authored,
-        credentials: false,
-        suite: "stable",
-        components: ["main"],
-        architectures: [],
-        signedBy: [],
-        inlineKey: null,
-      });
       const untouched = authored.endsWith("/") ? authored : `${authored}/`;
       if (untouched !== repoUri)
         expect(entryForTarget(targetFor(untouched), stanzas)).toBeUndefined();
@@ -772,21 +752,10 @@ describe("APT scheme:host shorthand", () => {
     const repeats = 16_384;
     const authored = `https://${"[a]".repeat(repeats)}:18743/archive`;
     const repoUri = `https://${"a".repeat(repeats)}:18743/archive/`;
-    const stanzas = parseDeb822Sources(
-      `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\n`,
-      deb822LookupFile,
+    const stanzas = stanzasForAuthoredUri(authored);
+    expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual(
+      expectedStableSource(authored),
     );
-    expect(entryForTarget(targetFor(repoUri), stanzas)).toEqual({
-      file: deb822LookupFile,
-      position: 1,
-      uri: authored,
-      credentials: false,
-      suite: "stable",
-      components: ["main"],
-      architectures: [],
-      signedBy: [],
-      inlineKey: null,
-    });
   });
 });
 
@@ -802,7 +771,6 @@ describe("APT source URI lookup", () => {
       deb822LookupFile,
     );
 
-    // Repo-URI values from apt-get indextargets --no-release-info (APT 3.2.0).
     const spellings = [
       ["file:/srv/a%20b/", "file:///srv/a%20b"],
       ["copy:/srv/repo/", "copy:/srv/repo"],
@@ -930,7 +898,6 @@ it("matches APT's deb822 URI and suite without splitting non-ASCII whitespace", 
     `Types: deb\nURIs: ${uri}\t ${mirror}\nSuites: ${suite} fallback/\n`,
     file,
   );
-  // Offline indextargets preserves the NBSP bytes, but splits the ASCII tab.
   for (const [repoUri, release] of [
     [uri, suite],
     [mirror, "fallback/"],
@@ -1252,3 +1219,26 @@ it.each([1, 65_536])(
     expect(fields?.get("other")).toBe("value");
   },
 );
+
+it.each([
+  ["string", (text: string): string | Buffer => text],
+  ["buffer", (text: string): string | Buffer => Buffer.from(text)],
+])("stops at the paragraph limit for %s input", (_, input) => {
+  const text = `Package: first\n\nPackage: second\n\n${"a:b\n\n".repeat(1_000)}`;
+  const paragraphs = deb822Paragraphs(input(text), 1);
+  expect(paragraphs).toHaveLength(1);
+  expect(paragraphs[0]?.get("package")).toBe("first");
+  expect(deb822Paragraphs(input(text), 2)).toHaveLength(2);
+  expect(deb822Paragraphs(input("Package: only\n"), 1)).toHaveLength(1);
+  expect(deb822Paragraphs(input(text))).toHaveLength(1_002);
+});
+
+it("trims a field with a long interior whitespace run in linear time", () => {
+  const run = " \t".repeat(500_000);
+  const started = performance.now();
+  const [fields] = deb822Paragraphs(
+    `Description: \t1${run}x \r\n ${run}tail${run}\n`,
+  );
+  expect(performance.now() - started).toBeLessThan(2_000);
+  expect(fields?.get("description")).toBe(`1${run}x\ntail`);
+});

@@ -6,8 +6,12 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { AnalysisTargetFailureError } from "../../domain/analysisErrorCore.js";
 import {
   inspectPeUnwindRangesInputSchema,
+  PE_UNWIND_LIMITATIONS,
   type PeUnwindRanges,
 } from "../../domain/native/peUnwindRanges.js";
+import { PeUnwindRangesService } from "../../application/binaryDiagnostics/PeUnwindRangesService.js";
+import { PE_UNWIND_RANGES_PROVIDER } from "../../domain/investigationProviders.js";
+import { ok } from "../../domain/result.js";
 import {
   peUnwindImage,
   runtimeFunction,
@@ -45,14 +49,12 @@ const report = async (
   return result.value;
 };
 
-/** A hot function, its cold chained split, a two-level chain and an indirect chain. */
 const primary = { begin: 0x1000, end: 0x1100, unwind: 0x2000 };
 const coldSplit = { begin: 0x1100, end: 0x1180, unwind: 0x2100 };
 const CHAINED_IMAGE: PeUnwindFixtureOptions = {
   entries: [
     primary,
     coldSplit,
-    // Low bit set: the unwind RVA names the primary RUNTIME_FUNCTION itself.
     { begin: 0x1200, end: 0x1280, unwind: 0x2200 | 1 },
     { begin: 0x1300, end: 0x1310, unwind: 0x2300 },
     { begin: 0x1400, end: 0x1400, unwind: 0x2400 },
@@ -68,6 +70,26 @@ const CHAINED_IMAGE: PeUnwindFixtureOptions = {
 };
 
 describe("x64 PE exception directory", () => {
+  it("names max_entries with the declared entry count", async () => {
+    const refused = await inspect(CHAINED_IMAGE, { max_entries: 2 });
+    if (refused.ok) throw new Error("Expected a max_entries refusal");
+    expect(refused.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_entries",
+        effective_value: 2,
+        default_value: 2_097_152,
+        required_value: 6,
+      },
+    });
+    expect(
+      (await report(CHAINED_IMAGE, { max_entries: 6 })).coverage,
+    ).toMatchObject({
+      total_entries: 6,
+    });
+  });
+
   it("separates primary function entries from chained fragments", async () => {
     const value = await report(CHAINED_IMAGE);
     expect(value.exception_directory).toEqual({
@@ -115,7 +137,6 @@ describe("x64 PE exception directory", () => {
       parent: { begin_rva: "0x1000", index: 0 },
       primary_index: 0,
     });
-    // Two levels: this fragment extends the cold split, which extends the hot entry.
     expect(nested).toMatchObject({
       kind: "chained",
       parent: { begin_rva: "0x1100", index: 1 },
@@ -170,16 +191,149 @@ describe("x64 PE exception directory", () => {
       directorySize: 2 * 12 + 5,
     });
     expect(value.coverage).toMatchObject({
+      status: "partial",
       total_entries: 2,
       chained_entries: 1,
+      unknown_entries: 0,
       trailing_bytes: 5,
     });
+    expect(value.limitations).toContain(PE_UNWIND_LIMITATIONS.trailing);
     expect(value.entries[1]).toMatchObject({
       kind: "chained",
       parent: { begin_rva: "0x1800", index: null },
       primary_index: null,
       issues: ["unsorted", "chain_parent_missing"],
     });
+  });
+
+  it("marks coverage partial when trailing bytes remain undecoded, through the service boundary", async () => {
+    const dir = await createTestTempDirectory("rea-pe-unwind-trailing-");
+    const service = createPeUnwindRangesService();
+    try {
+      for (const [
+        name,
+        options,
+        expectedStatus,
+        expectedUnknown,
+        expectedTrailing,
+      ] of [
+        [
+          "aligned.exe",
+          {
+            entries: [primary],
+            blobs: [{ rva: 0x2000, bytes: unwindInfo(0, 0) }],
+            directorySize: 12,
+          },
+          "complete",
+          0,
+          0,
+        ],
+        [
+          "trailing-only.exe",
+          { entries: [], directorySize: 5 },
+          "partial",
+          0,
+          5,
+        ],
+        [
+          "one-plus-trailing.exe",
+          {
+            entries: [primary],
+            blobs: [{ rva: 0x2000, bytes: unwindInfo(0, 0) }],
+            directorySize: 17,
+          },
+          "partial",
+          0,
+          5,
+        ],
+        [
+          "unknown-plus-trailing.exe",
+          {
+            entries: [{ begin: 0x1000, end: 0x1100, unwind: 0x9000 }],
+            blobs: [],
+            directorySize: 17,
+          },
+          "partial",
+          1,
+          5,
+        ],
+      ] as const) {
+        const path = join(dir, name);
+        await writeFile(path, peUnwindImage(options));
+        const evidence = await service.inspect({ path });
+        if (!evidence.ok) throw evidence.error;
+        const normalized = evidence.value.normalized_result as PeUnwindRanges;
+        expect(normalized.coverage).toMatchObject({
+          status: expectedStatus,
+          unknown_entries: expectedUnknown,
+          trailing_bytes: expectedTrailing,
+        });
+        expect(
+          normalized.limitations.includes(PE_UNWIND_LIMITATIONS.trailing),
+        ).toBe(expectedTrailing > 0);
+        expect(evidence.value.limitations).toEqual(normalized.limitations);
+      }
+
+      const stubPath = join(dir, "aligned.exe");
+      const aligned = await service.inspect({ path: stubPath });
+      if (!aligned.ok) throw aligned.error;
+      const baseReport = aligned.value.normalized_result as PeUnwindRanges;
+      for (const inconsistent of [
+        {
+          ...baseReport,
+          coverage: {
+            ...baseReport.coverage,
+            status: "complete" as const,
+            unknown_entries: 0,
+            trailing_bytes: 5,
+          },
+        },
+        {
+          ...baseReport,
+          coverage: {
+            ...baseReport.coverage,
+            status: "partial" as const,
+            unknown_entries: 0,
+            trailing_bytes: 0,
+          },
+        },
+        {
+          ...baseReport,
+          exception_directory: {
+            status: "absent" as const,
+            rva: null,
+            size: null,
+            file_offset: null,
+            section: null,
+          },
+          coverage: {
+            status: "complete" as const,
+            total_entries: 0,
+            primary_entries: 0,
+            chained_entries: 0,
+            unknown_entries: 0,
+            entries_with_issues: 0,
+            trailing_bytes: 5,
+          },
+          page: {
+            ...baseReport.page,
+            returned: 0,
+            total: 0,
+            next_offset: null,
+          },
+          entries: [],
+        },
+      ]) {
+        const validatingService = new PeUnwindRangesService({
+          identity: PE_UNWIND_RANGES_PROVIDER,
+          inspect: async () => ok(inconsistent),
+        });
+        const result = await validatingService.inspect({ path: stubPath });
+        expect(result.ok).toBe(false);
+      }
+    } finally {
+      await service.close();
+    }
   });
 });
 
@@ -257,11 +411,8 @@ describe("x64 PE exception directory refusals and absence", () => {
     const value = await report({
       entries: [
         primary,
-        // Its code array runs past the end of the last file-backed section.
         { begin: 0x1200, end: 0x1280, unwind: 0x3ffc },
-        // Its embedded parent begins at the primary entry but ends elsewhere.
         { begin: 0x1300, end: 0x1380, unwind: 0x2100 },
-        // Unsorted and overlapping the previous range.
         { begin: 0x1340, end: 0x1390, unwind: 0x2200 },
       ],
       blobs: [
@@ -372,7 +523,6 @@ describe("x64 PE exception directory refusals and absence", () => {
       expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
       if (!(result.error instanceof AnalysisTargetFailureError))
         throw result.error;
-      // A file cut inside the directory is truncated; the rest are malformed.
       expect(result.error.failure.kind).toBe(
         "truncateTo" in options ? "truncated" : "malformed",
       );

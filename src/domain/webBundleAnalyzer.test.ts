@@ -799,6 +799,7 @@ describe("web bundle API classification parity", () => {
         response.headers.get("content-type");
         request?.headers.delete("cookie");
         new URL(location.href).searchParams.get("page");
+        const params = new URLSearchParams(location.search); params.get("code");
         api.headers.post("/v1/headers");
         api.searchParams.request("/search");
         new Headers().get("/users");
@@ -817,7 +818,6 @@ describe("web bundle API classification parity", () => {
     ).toEqual([
       "../search",
       "/search",
-      "/users",
       "/v1/headers",
       "cache-key",
       "https://api.example.test/headers",
@@ -1012,6 +1012,38 @@ describe("web bundle endpoint candidate classification", () => {
     expect(webBundleAnalysisSchema.parse(result)).toEqual(result);
   });
 
+  it("names minified receiverless import calls by their final callee in both analyzers", () => {
+    const source =
+      `(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[7],{4821:(e,t,n)=>{"use strict";var r=n(9113),o=n(2201);` +
+      `(0,r.fetch)("/api/a");(0,o.get)("/api/b");(0,0,(0,o.post))("/api/c");(0,navigator.sendBeacon)("/api/beacon");` +
+      `(track(),r.fetch)("/api/effect");(r.fetch=other,r.fetch)("/api/rebound");(0,r.client())("/api/factory");(0,e?r.fetch:o.fetch)("/api/branch")}}]);`;
+    const result = analyzeWebBundleFixture(inspection(source));
+    expect(result.observations.endpoints).toEqual([]);
+    expect(
+      result.inferences
+        .filter(({ kind }) => kind === "endpoint_candidate")
+        .map(({ value, basis }) => [value, basis[0]?.detector]),
+    ).toEqual([
+      ["/api/a", "call:r.fetch:unverified-network-receiver"],
+      ["/api/b", "call:o.get:unverified-network-receiver"],
+      ["/api/c", "call:o.post:unverified-network-receiver"],
+      ["/api/beacon", "call:navigator.sendBeacon:unverified-network-receiver"],
+    ]);
+    expect(
+      analyzeJavaScriptStaticSource(source).endpoints.map(
+        ({ value, mechanism, interpretation }) => [
+          value,
+          mechanism,
+          interpretation,
+        ],
+      ),
+    ).toEqual([
+      ["/api/a", "call:r.fetch", "candidate"],
+      ["/api/b", "call:o.get", "candidate"],
+      ["/api/c", "call:o.post", "candidate"],
+    ]);
+  });
+
   it("deduplicates repeated candidate sites while keeping script, value and detector identity", () => {
     const source = `${'form.get("name");\n'.repeat(5_000)}translate.get("name");\nform.get("other");`;
     const captured = inspection(source);
@@ -1067,14 +1099,11 @@ describe("web bundle endpoint candidate classification", () => {
 });
 
 describe("web bundle cross-script finding deduplication", () => {
-  it("merges the same endpoint across scripts and keeps first occurrence order", () => {
-    const firstCapture = inspection("fetch('/shared'); fetch('/only-first');");
-    const secondScript = inspection("fetch('/shared'); fetch('/only-second');")
-      .scripts.items[0];
+  const pairedInspection = (firstSource: string, secondSource: string) => {
+    const firstCapture = inspection(firstSource);
+    const secondScript = inspection(secondSource).scripts.items[0];
     if (secondScript === undefined)
       throw new Error("Missing second script fixture");
-    const firstKey = firstCapture.scripts.items[0]?.script_key;
-    if (firstKey === undefined) throw new Error("Missing first script fixture");
     const secondKey = `scr_${"2".repeat(64)}`;
     firstCapture.scripts.items.push({
       ...secondScript,
@@ -1082,6 +1111,16 @@ describe("web bundle cross-script finding deduplication", () => {
       url: `${origin}/assets/second.js`,
     });
     firstCapture.scripts.total += 1;
+    return { firstCapture, secondKey };
+  };
+
+  it("merges the same endpoint across scripts and keeps first occurrence order", () => {
+    const { firstCapture, secondKey } = pairedInspection(
+      "fetch('/shared'); fetch('/only-first');",
+      "fetch('/shared'); fetch('/only-second');",
+    );
+    const firstKey = firstCapture.scripts.items[0]?.script_key;
+    if (firstKey === undefined) throw new Error("Missing first script fixture");
 
     const result = analyzeWebBundleFixture(firstCapture);
     const endpoints = result.observations.endpoints;
@@ -1106,23 +1145,12 @@ describe("web bundle cross-script finding deduplication", () => {
   });
 
   it("merges the same route across scripts", () => {
-    const firstCapture = inspection(
+    const { firstCapture, secondKey } = pairedInspection(
       'const routes = [{ path: "/users" }, { path: "/only-first" }];',
-    );
-    const secondScript = inspection(
       'const routes = [{ path: "/users" }, { path: "/only-second" }];',
-    ).scripts.items[0];
-    if (secondScript === undefined)
-      throw new Error("Missing second script fixture");
+    );
     const firstKey = firstCapture.scripts.items[0]?.script_key;
     if (firstKey === undefined) throw new Error("Missing first script fixture");
-    const secondKey = `scr_${"2".repeat(64)}`;
-    firstCapture.scripts.items.push({
-      ...secondScript,
-      script_key: secondKey,
-      url: `${origin}/assets/second.js`,
-    });
-    firstCapture.scripts.total += 1;
 
     const result = analyzeWebBundleFixture(firstCapture);
     const routes = result.observations.routes;
@@ -1141,19 +1169,10 @@ describe("web bundle cross-script finding deduplication", () => {
   });
 
   it("keeps the same endpoint value under different mechanisms separate", () => {
-    const firstCapture = inspection("fetch('/shared');");
-    const secondScript = inspection(
+    const { firstCapture } = pairedInspection(
+      "fetch('/shared');",
       'const xhr = new XMLHttpRequest(); xhr.open("GET", "/shared");',
-    ).scripts.items[0];
-    if (secondScript === undefined)
-      throw new Error("Missing second script fixture");
-    const secondKey = `scr_${"2".repeat(64)}`;
-    firstCapture.scripts.items.push({
-      ...secondScript,
-      script_key: secondKey,
-      url: `${origin}/assets/second.js`,
-    });
-    firstCapture.scripts.total += 1;
+    );
 
     const result = analyzeWebBundleFixture(firstCapture);
     const endpoints = result.observations.endpoints;
@@ -1185,16 +1204,13 @@ describe("web bundle method-first request candidates", () => {
       request("https://example.test/health", "GET");
     `;
     const expectedCandidates = [
-      // An exact string after a standard method token, in any case.
       "/api/v1/profile",
       "/api/v1/items",
       "/api/v1/items/1",
       "https://api.example.test/items/1",
       "users",
-      // A computed target leaves the method token as the candidate.
       "delete",
       "POST",
-      // Any other first argument is still the candidate.
       "initialize",
       "GET /repos/{owner}/{repo}",
       "https://example.test/health",
@@ -1977,6 +1993,16 @@ describe("web metadata key semantics", () => {
   });
 
   it("projects only exact input schema property names", () => {
+    const expectedSchemaFields = (
+      name: string,
+      propertyNames: readonly string[],
+      coverage: "partial" | "not_present" | "unknown",
+    ) => ({
+      name,
+      schema_property_names: propertyNames,
+      schema_property_names_coverage: coverage,
+    });
+
     const result = analyzeWebBundleFixture(
       inspection(`
       document.modelContext.registerTool({
@@ -2009,51 +2035,15 @@ describe("web metadata key semantics", () => {
         }),
       ),
     ).toEqual([
-      {
-        name: "literal",
-        schema_property_names: ["", "properties", "type"],
-        schema_property_names_coverage: "partial",
-      },
-      {
-        name: "missing properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "dynamic properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "null properties",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "missing schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "dynamic schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "null schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "not_present",
-      },
-      {
-        name: "spread schema",
-        schema_property_names: [],
-        schema_property_names_coverage: "unknown",
-      },
-      {
-        name: "computed literal keys",
-        schema_property_names: ["", "literal"],
-        schema_property_names_coverage: "partial",
-      },
+      expectedSchemaFields("literal", ["", "properties", "type"], "partial"),
+      expectedSchemaFields("missing properties", [], "not_present"),
+      expectedSchemaFields("dynamic properties", [], "unknown"),
+      expectedSchemaFields("null properties", [], "unknown"),
+      expectedSchemaFields("missing schema", [], "not_present"),
+      expectedSchemaFields("dynamic schema", [], "unknown"),
+      expectedSchemaFields("null schema", [], "not_present"),
+      expectedSchemaFields("spread schema", [], "unknown"),
+      expectedSchemaFields("computed literal keys", ["", "literal"], "partial"),
     ]);
   });
 });
@@ -2486,8 +2476,6 @@ it.each([
   ["XMLHttpRequest.prototype.open = replacement;", false],
   ["const alias = xhr; alias.open = replacement;", false],
   ["mutate(xhr);", false],
-  // Global code between construction and the call may patch the prototype,
-  // so the call, not the constructor reference, bounds its timing.
   ['eval("XMLHttpRequest.prototype.open = replacement");', false],
   ['Function("XMLHttpRequest.prototype.open = replacement")();', false],
 ])(
@@ -2511,3 +2499,16 @@ it.each([
     );
   },
 );
+
+it("keeps a request unresolved when credentials cannot be removed from its recorded spelling", () => {
+  const raw = "/\t/fixture:placeholder@api.example.test:443/items";
+  const source = "fetch(" + JSON.stringify(raw) + ");";
+  const result = analyzeWebBundleFixture(inspection(source));
+  expect(result.observations.endpoints).toEqual([]);
+  expect(result.unknowns).toContainEqual(
+    expect.objectContaining({
+      dimension: "endpoints",
+      call_sites: [expect.objectContaining({ mechanism: "call:fetch" })],
+    }),
+  );
+});

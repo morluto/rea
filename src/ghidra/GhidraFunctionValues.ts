@@ -13,11 +13,18 @@ import {
   nativeFunctionAnnotationsInputSchema,
   nativeFunctionAnnotationsSchema,
 } from "../domain/native/nativeFunctionAnnotations.js";
-import { nativeDataTypeSchema } from "../domain/native/nativeDataType.js";
+import {
+  nativeDataTypeDefinitionsInputSchema,
+  nativeDataTypeDefinitionsSchema,
+  nativeDataTypeSchema,
+  NATIVE_DATA_TYPE_SELECTOR_RULE,
+} from "../domain/native/nativeDataType.js";
 import {
   nativeInstructionSchema,
   nativeCallTargetsSchema,
 } from "../domain/native/nativeInstruction.js";
+import { attributeNativeReferenceTarget } from "../domain/native/nativeReferenceMmio.js";
+import { isCortexMLanguageId } from "./GhidraLanguageIds.js";
 
 import {
   type AnalysisInputError,
@@ -38,7 +45,6 @@ import {
   swiftSmallStringLiteralOmissionSchema,
   swiftLargeStringLiteralOmissionSchema,
 } from "../domain/native/swiftStringLiteral.js";
-import { functionBodyEntryAgrees } from "../domain/native/functionBody.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
 import {
@@ -53,17 +59,16 @@ import {
   ghidraInputAddressSchema,
   ghidraFunctionClassificationSchema as classification,
   ghidraFunctionBodySchema as ghidraFunctionBody,
+  ghidraProcedureBodyEntryAgrees,
   ghidraProcedureIdentitySchema as procedureIdentity,
   ghidraFunctionIdentitySchema as dossierProcedureIdentity,
 } from "./GhidraInventoryValues.js";
 
-/** One function-analysis operation implemented by the packaged Java bridge. */
 export type GhidraFunctionOperation =
   (typeof GHIDRA_FUNCTION_OPERATIONS)[number];
 
 const operationSet: ReadonlySet<string> = new Set(GHIDRA_FUNCTION_OPERATIONS);
 
-/** Narrow an application operation to the Ghidra function-analysis surface. */
 export const isGhidraFunctionOperation = (
   operation: string,
 ): operation is GhidraFunctionOperation => operationSet.has(operation);
@@ -74,6 +79,7 @@ const directProcedure = { document, procedure };
 
 const inputSchemas = {
   annotate_native_function: nativeFunctionAnnotationsInputSchema,
+  define_native_data_types: nativeDataTypeDefinitionsInputSchema,
   inspect_native_data_type: z
     .object({
       document,
@@ -83,7 +89,7 @@ const inputSchemas = {
     .strict()
     .refine(
       (value) => (value.type === null) !== (value.address === null),
-      "Supply exactly one of type or address",
+      NATIVE_DATA_TYPE_SELECTOR_RULE,
     ),
   inspect_native_instruction: z
     .object({ document, address: ghidraInputAddressSchema })
@@ -107,7 +113,6 @@ const inputSchemas = {
   xrefs: z.object({ document, address: ghidraInputAddressSchema }).strict(),
 } satisfies Readonly<Record<GhidraFunctionOperation, z.ZodType>>;
 
-/** Validate and default one function request before it crosses the socket. */
 export const parseGhidraFunctionInput = (
   operation: GhidraFunctionOperation,
   value: Readonly<Record<string, JsonValue>>,
@@ -149,11 +154,6 @@ const referenceEdge = z
     kind: referenceKind,
   })
   .strict();
-/**
- * The target of incoming references selected by an explicit address outside
- * every function, such as an import address-table slot: its primary symbol
- * when one exists, and no function classification or body.
- */
 const nonFunctionTarget = z.strictObject({
   address: nativeAddressObservationSchema,
   name: z.string().min(1),
@@ -187,10 +187,12 @@ const procedureInfo = procedureInfoSchema
   .strict()
   .superRefine((value, context) => {
     if (
-      !functionBodyEntryAgrees(value.body, value.entrypoint) ||
-      (value.body.available &&
-        (value.length !== value.body.total_bytes ||
-          (!value.classification.external && !value.body.contains_entry)))
+      !ghidraProcedureBodyEntryAgrees(
+        value.body,
+        value.entrypoint,
+        value.classification.external,
+      ) ||
+      value.length !== value.body.total_bytes
     )
       context.addIssue({
         code: "custom",
@@ -295,10 +297,8 @@ const ghidraFunctionInstructionWindow = functionInstructionWindowSchema
   .extend({ procedure: procedureIdentity })
   .strict();
 
-// Ghidra emits containment exactly for an interior listing address. The shared
-// schema keeps it optional: other statuses have no container.
-const ghidraInstruction = nativeInstructionSchema.superRefine(
-  (value, context) => {
+const ghidraInstruction = nativeInstructionSchema
+  .superRefine((value, context) => {
     if (
       (value.status === "not-instruction-boundary") !==
       (value.containing_instruction !== undefined)
@@ -337,8 +337,28 @@ const ghidraInstruction = nativeInstructionSchema.superRefine(
             "Ghidra containing instruction must enclose the queried byte in the same address space",
         });
     }
-  },
-);
+  })
+  .transform((instruction) => {
+    // Attribution is derived here only. A raw provider `mmio` is dropped
+    // first so it can never pass through on an unattributed reference.
+    const attribute = (reference: (typeof instruction.references)[number]) => {
+      const { mmio: _providerMmio, ...provider } = reference;
+      const mmio = attributeNativeReferenceTarget(
+        isCortexMLanguageId(instruction.architecture),
+        reference.target_address,
+      );
+      return mmio === undefined ? provider : { ...provider, mmio };
+    };
+    return {
+      ...instruction,
+      references: instruction.references.map(attribute),
+      ...(instruction.incoming_references
+        ? {
+            incoming_references: instruction.incoming_references.map(attribute),
+          }
+        : {}),
+    };
+  });
 
 const resultSchemas = {
   annotate_native_function: nativeFunctionAnnotationsSchema.safeExtend({
@@ -352,6 +372,7 @@ const resultSchemas = {
   procedure_pseudo_code: z.string().nullable(),
   read_function_instructions: ghidraFunctionInstructionWindow,
   inspect_native_instruction: ghidraInstruction,
+  define_native_data_types: nativeDataTypeDefinitionsSchema,
   inspect_native_data_type: nativeDataTypeSchema,
   resolve_native_call_targets: nativeCallTargetsSchema,
   procedure_references: procedureReferences,
@@ -393,7 +414,6 @@ export interface ParsedGhidraFunctionResult {
   readonly relationshipCoverage?: RelationshipCoverage;
 }
 
-/** Require exact, bounded Java-bridge function output before creating Evidence. */
 export const parseGhidraFunctionResult = (
   operation: GhidraFunctionOperation,
   value: JsonValue,
@@ -439,8 +459,6 @@ export const parseGhidraFunctionResult = (
   const parsed = resultSchemas[operation].safeParse(observation.value);
   return parsed.success
     ? ok({
-        // `observation.value` comes from an admitted JsonValue and `resultSchemas[operation]`
-        // outputs fresh plain objects/arrays whose fields are all JSON-safe.
         value: parsed.data as JsonValue,
         limitations: observation.limitations,
         ...(observation.cache_policy === undefined
@@ -452,7 +470,6 @@ export const parseGhidraFunctionResult = (
         ...(observation.selection === undefined
           ? {}
           : {
-              // Generic locations retain coordinates but not their mapping roles.
               rawResult: value,
               locations: [
                 {

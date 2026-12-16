@@ -1,4 +1,7 @@
+import { addAbortListener } from "node:events";
+import { hexOffset as hex } from "./UefiBytes.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
+import { SerialTaskQueue } from "../kernel/SerialTaskQueue.js";
 import type { UefiDecodeFormat } from "./FfsSections.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
@@ -28,12 +31,14 @@ import { jsonValueSchema, ownedJsonValueSchema } from "../domain/jsonValue.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Result } from "../domain/result.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
+import { Budget } from "../domain/budget.js";
 import {
   uefiResultSchemas,
   type UefiExtractResult,
   type UefiInspectResult,
   type UefiNvramInspectResult,
   type UefiRequest,
+  type UefiPartialObservation,
 } from "../domain/uefi/uefiFirmwareAnalysis.js";
 import type {
   UefiImageScanSummary,
@@ -41,7 +46,11 @@ import type {
   UefiPayload,
 } from "./UefiScanContext.js";
 import { scanUefiImage } from "./UefiImageScan.js";
-import { scanAmiNvramStores } from "./UefiNvram.js";
+import {
+  scanEdk2VariableStores,
+  type Edk2NvramStore,
+} from "./UefiEdk2Nvram.js";
+import { scanAmiNvramStores, type AmiNvramStore } from "./UefiNvram.js";
 import { uefiFailureDialect } from "./UefiFailures.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import {
@@ -53,12 +62,103 @@ import { UEFI_PROVIDER_IDENTITY } from "./UefiProviderIdentity.js";
 
 const inflateBounded = promisify(inflate);
 
-const hex = (value: number): string => `0x${value.toString(16)}`;
+const createUefiExecution = (
+  result: UefiInspectResult | UefiNvramInspectResult | UefiExtractResult,
+  path: string,
+  sha256: string,
+  limitations: readonly string[],
+): AnalysisExecution =>
+  createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
+    subject: { path, sha256, format: "file" },
+    locations: [{ kind: "artifact-path", path }],
+    limitations,
+  });
 
-const targetInputError = (message: string): AnalysisInputError =>
-  new AnalysisInputError("extract_uefi_firmware", { cause: undefined }, [
-    { path: ["target"], reason: "invalid_value", message },
-  ]);
+const projectVariableData = (
+  image: Buffer,
+  {
+    dataOffset,
+    dataLength,
+  }: { readonly dataOffset: number; readonly dataLength: number },
+  checkpoint: () => void,
+) => {
+  checkpoint();
+  return {
+    data_offset: dataOffset,
+    data_length: dataLength,
+    data_sha256: sha256Hex(image.subarray(dataOffset, dataOffset + dataLength)),
+  };
+};
+
+const mapAmiNvramStores = (
+  stores: readonly AmiNvramStore[],
+  image: Buffer,
+  checkpoint: () => void,
+): UefiNvramInspectResult["stores"] =>
+  stores.map((store) => ({
+    offset: store.offset,
+    name: store.name,
+    variables: store.variables.map((variable) => ({
+      offset: variable.offset,
+      name: variable.name,
+      attributes: variable.attributes,
+      next: variable.next,
+      guid_index: variable.guidIndex,
+      guid: variable.guid,
+      depth: variable.depth,
+      parent_offset: variable.parentOffset,
+      ...projectVariableData(image, variable, checkpoint),
+    })),
+    trailing_padding: store.trailingPadding,
+  }));
+
+const mapEdk2NvramStores = (
+  stores: readonly Edk2NvramStore[],
+  image: Buffer,
+  checkpoint: () => void,
+): NonNullable<UefiNvramInspectResult["edk2_stores"]> =>
+  stores.map((store) => ({
+    offset: store.offset,
+    store_guid: store.storeGuid,
+    size: store.size,
+    store_format: store.storeFormat,
+    store_state: store.storeState,
+    authenticated: store.authenticated,
+    variables: store.variables.map((variable) => ({
+      offset: variable.offset,
+      name: variable.name,
+      state: variable.state,
+      state_raw: variable.stateRaw,
+      attributes: variable.attributes,
+      vendor_guid: variable.vendorGuid,
+      ...projectVariableData(image, variable, checkpoint),
+    })),
+  }));
+
+const AMI_NVRAM_ABSENT =
+  "No AMI NVRAM variable stores (NVAR chains) were found in the image.";
+const EDK2_NVRAM_ABSENT =
+  "No EDK2 variable stores (gEfiVariableGuid / gEfiAuthenticatedVariableGuid) were found in the image.";
+const EDK2_NVRAM_UNESTABLISHED =
+  "No formatted EDK2 variable store was found; the store signatures listed above were examined and rejected, so the image may still hold a damaged store.";
+const EDK2_NVRAM_UNCHECKED =
+  "EDK2 variable-store search did not finish; whether the image holds a store remains unknown.";
+
+const nvramLimitations = (
+  ami: ReturnType<typeof scanAmiNvramStores>,
+  edk2: ReturnType<typeof scanEdk2VariableStores>,
+): string[] => {
+  const limitations = [...ami.limitations, ...edk2.limitations];
+  if (ami.stores.length === 0 && edk2.stores.length === 0) {
+    if (ami.absent) limitations.push(AMI_NVRAM_ABSENT);
+    if (edk2.absent) limitations.push(EDK2_NVRAM_ABSENT);
+    else if (edk2.rejectedSignatures > 0)
+      limitations.push(EDK2_NVRAM_UNESTABLISHED);
+    else if (edk2.coverage === "partial")
+      limitations.push(EDK2_NVRAM_UNCHECKED);
+  }
+  return limitations;
+};
 
 type ExtractInput = Extract<
   UefiRequest,
@@ -66,10 +166,6 @@ type ExtractInput = Extract<
 >["input"];
 type ExtractedFile = UefiExtractResult["files"][number];
 
-/**
- * Map each FFS file and section logical path to the file that owns it. Decoded
- * streams are named by their carrier section, so they resolve to that file.
- */
 const ffsFileOwners = (
   scan: UefiImageScanSummary,
 ): ReadonlyMap<string, NonNullable<ExtractedFile["ffs_file"]>> => {
@@ -90,7 +186,6 @@ const ffsFileOwners = (
 };
 type ExtractionRange = UefiPayload["range"];
 
-/** Offsets are scoped to the scanner's exact stream and may repeat across streams. */
 const selectTarget = (
   scan: UefiImageScanSummary,
   target: ExtractInput["target"],
@@ -121,27 +216,38 @@ const selectTarget = (
   const selected = records.filter(matches);
   const record = selected[0];
   if (record === undefined) {
-    throw targetInputError(
-      `No mapped ${target.kind} at ${hex(target.offset)} in the selected stream.`,
+    const message = `No mapped ${target.kind} at ${hex(target.offset)} in the selected stream.`;
+    throw new AnalysisInputError(
+      "extract_uefi_firmware",
+      {
+        userMessage: message,
+        remediationAction:
+          "Find valid volume, file and section offsets with inspect_uefi_firmware (view kind uefi-firmware), then pass one as target.offset with its source_stream.",
+        conformsToInputContract: true,
+        related: { operations: ["inspect_uefi_firmware"] },
+      },
+      [{ path: ["target"], reason: "invalid_value", message }],
     );
   }
   if (selected.length > 1) {
-    throw targetInputError(
-      `The ${target.kind} offset ${hex(target.offset)} appears in multiple streams. Select one with source_stream: ${selected.map(({ source_stream }) => JSON.stringify(source_stream)).join(", ")}.`,
+    const message = `The ${target.kind} offset ${hex(target.offset)} appears in multiple streams. Select one with source_stream: ${selected.map(({ source_stream }) => JSON.stringify(source_stream)).join(", ")}.`;
+    throw new AnalysisInputError(
+      "extract_uefi_firmware",
+      {
+        userMessage: message,
+        remediationAction:
+          "Retry with target.source_stream set to one of the listed streams.",
+        conformsToInputContract: true,
+      },
+      [{ path: ["target"], reason: "invalid_value", message }],
     );
   }
   return record;
 };
 
-/**
- * Pure TypeScript UEFI provider: static flash-image cartography plus budgeted
- * extraction. LZMA payloads decode through one owned, freshly spawned node
- * worker per stream; budgets are enforced by the worker reply contract. No
- * prlimit wrapper and no external tools are involved.
- */
 export class UefiAnalysisProvider implements UefiAnalysisPort {
   #closing = false;
-  #tail: Promise<void> = Promise.resolve();
+  readonly #operations = new SerialTaskQueue();
   readonly #resources = new ArtifactResourceScope();
   readonly #workerModulePath: string;
   #lastScan:
@@ -170,7 +276,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
 
   async close(): Promise<void> {
     this.#closing = true;
-    await this.#tail.catch(() => undefined);
+    await this.#operations.drain().catch(() => undefined);
     this.#lastScan = undefined;
     await this.#resources.close();
   }
@@ -191,19 +297,16 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         ]),
       };
     }
-    // Admit one operation at a time so the advertised single decode-worker lane
-    // cannot become one worker per overlapping call.
     const signal = options?.signal;
     if (signal?.aborted) return this.#cancelled(request, signal.reason);
     const started = { value: false };
-    const queued = this.#serialize(async () => {
+    const queued = this.#operations.run(async () => {
       started.value = true;
       // A queued request cancelled while waiting must not run behind the active
       // one; skip it when it reaches the head of the queue.
       if (signal?.aborted) return this.#cancelled(request, signal.reason);
       return this.#executeWithDeadline(request, options);
     });
-    // Let a caller stop waiting on a not-yet-started request immediately.
     return signal === undefined
       ? queued
       : this.#raceWithAbort(queued, request, signal, started);
@@ -230,18 +333,16 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     }
     return new Promise<Result<AnalysisExecution, AnalysisError>>((resolve) => {
       const onAbort = () => {
-        // Only a not-yet-started job may return early; a started job must finish
-        // so its cleanup and completed work are preserved.
         if (!started.value) resolve(this.#cancelled(request, signal.reason));
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      const subscription = addAbortListener(signal, onAbort);
       queued.then(
         (result) => {
-          signal.removeEventListener("abort", onAbort);
+          subscription[Symbol.dispose]();
           resolve(result);
         },
         (cause: unknown) => {
-          signal.removeEventListener("abort", onAbort);
+          subscription[Symbol.dispose]();
           resolve({
             ok: false,
             error: classifyProviderFailure(
@@ -254,16 +355,6 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     });
   }
 
-  #serialize<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.#tail.then(task, task);
-    this.#tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  }
-
-  /** Bound the whole request with one deadline, including every decode stage. */
   async #executeWithDeadline(
     request: UefiRequest,
     options?: ExecutionOptions,
@@ -282,8 +373,11 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       controller.abort(
         cancelledBy(request.operation, carriedReason(parent?.reason)),
       );
+    const parentAbort =
+      parent?.aborted === false
+        ? addAbortListener(parent, onParentAbort)
+        : undefined;
     if (parent?.aborted) onParentAbort();
-    else parent?.addEventListener("abort", onParentAbort, { once: true });
     const checkpoint = (): void => {
       if (performance.now() >= deadline) expire();
       controller.signal.throwIfAborted();
@@ -307,7 +401,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       };
     } finally {
       clearTimeout(timer);
-      parent?.removeEventListener("abort", onParentAbort);
+      parentAbort?.[Symbol.dispose]();
     }
   }
 
@@ -324,7 +418,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         kind: "uefi",
         result: value.result,
         provenance: jsonValueSchema.parse(value.subject),
-      });
+      } satisfies UefiPartialObservation);
     const finishObservation = (value: AnalysisExecution): AnalysisExecution => {
       try {
         checkpoint();
@@ -496,79 +590,50 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         coverage: scan.coverage,
         limitations: [...scan.limitations],
       });
-    return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
-      subject: {
-        path: request.input.path,
-        sha256: imageSha256,
-        format: "file",
-      },
-      locations: [{ kind: "artifact-path", path: request.input.path }],
-      limitations: [
-        ...scan.limitations,
-        "Static cartography only; no executable code is loaded or emulated.",
-      ],
-    });
+    return createUefiExecution(result, request.input.path, imageSha256, [
+      ...scan.limitations,
+      "Static cartography only; no executable code is loaded or emulated.",
+    ]);
   }
 
-  /** AMI NVRAM stores are parsed from the raw image; no firmware-volume walk needed. */
   #inspectNvram(
     request: Extract<UefiRequest, { operation: "inspect_uefi_nvram" }>,
     imageSha256: string,
     image: Buffer,
     checkpoint: () => void,
   ): AnalysisExecution {
-    const scan = scanAmiNvramStores(
+    const records = new Budget(UEFI_FIRMWARE_LIMITS.scanRecords);
+    const ami = scanAmiNvramStores(
       image,
       request.input.max_stores,
       request.input.max_depth,
       checkpoint,
+      records,
     );
+    const edk2 = scanEdk2VariableStores(
+      image,
+      request.input.max_stores,
+      checkpoint,
+      records,
+    );
+    const limitations = nvramLimitations(ami, edk2);
     const result: UefiNvramInspectResult =
       uefiResultSchemas.inspect_uefi_nvram.parse({
         parser: { name: "rea-uefi", version: UEFI_PROVIDER_IDENTITY.version },
         input_size: image.length,
         image_sha256: imageSha256,
-        stores: scan.stores.map((store) => ({
-          offset: store.offset,
-          name: store.name,
-          variables: store.variables.map((variable) => {
-            checkpoint();
-            return {
-              offset: variable.offset,
-              name: variable.name,
-              attributes: variable.attributes,
-              next: variable.next,
-              guid_index: variable.guidIndex,
-              guid: variable.guid,
-              depth: variable.depth,
-              parent_offset: variable.parentOffset,
-              data_offset: variable.dataOffset,
-              data_length: variable.dataLength,
-              data_sha256: sha256Hex(
-                image.subarray(
-                  variable.dataOffset,
-                  variable.dataOffset + variable.dataLength,
-                ),
-              ),
-            };
-          }),
-          trailing_padding: store.trailingPadding,
-        })),
-        coverage: scan.coverage,
-        limitations: [...scan.limitations],
+        stores: mapAmiNvramStores(ami.stores, image, checkpoint),
+        edk2_stores: mapEdk2NvramStores(edk2.stores, image, checkpoint),
+        coverage:
+          ami.coverage === "partial" || edk2.coverage === "partial"
+            ? "partial"
+            : "complete",
+        limitations,
       });
-    return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
-      subject: {
-        path: request.input.path,
-        sha256: imageSha256,
-        format: "file",
-      },
-      locations: [{ kind: "artifact-path", path: request.input.path }],
-      limitations: [
-        ...scan.limitations,
-        "Static AMI NVRAM parsing only; variable bytes are reported, never interpreted or executed.",
-      ],
-    });
+    return createUefiExecution(result, request.input.path, imageSha256, [
+      ...limitations,
+      "Static AMI NVAR and EDK2 variable-store parsing only; variable bytes are reported, never interpreted or executed.",
+    ]);
   }
 
   async #extract(
@@ -588,6 +653,9 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     const plan: UefiPublicationEntry[] = [];
     const emittedStreams = new Set<string>();
     let stagedBytes = 0;
+    const unpublished = { max_output_files: 0, max_output_bytes: 0 };
+    let unpublishedBytes = 0;
+    const budgetGaps = new Set<UefiExtractResult["extraction_gaps"][number]>();
 
     const gap = (
       kind: UefiExtractResult["extraction_gaps"][number]["kind"],
@@ -595,14 +663,16 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       source_stream: string | null,
       range: ExtractionRange | null,
       detail: string,
-    ): void => {
-      gaps.push({
+    ): UefiExtractResult["extraction_gaps"][number] => {
+      const entry = {
         kind,
         logical_path,
         source_stream,
         range: range !== null && range.length > 0 ? range : null,
         detail,
-      });
+      };
+      gaps.push(entry);
+      return entry;
     };
 
     const owners = ffsFileOwners(scan);
@@ -619,21 +689,26 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     ): string | null => {
       checkpoint();
       if (payload.bytes.length === 0) return null;
-      if (
-        plan.length >= input.max_output_files ||
-        stagedBytes + payload.bytes.length > input.max_output_bytes
-      ) {
-        gap(
-          "size-truncated",
-          logicalPath,
-          payload.sourceStream,
-          payload.range,
-          `Output file or byte limit prevented publication of ${logicalPath}.`,
+      const stoppedBy =
+        plan.length >= input.max_output_files
+          ? "max_output_files"
+          : stagedBytes + payload.bytes.length > input.max_output_bytes
+            ? "max_output_bytes"
+            : undefined;
+      if (stoppedBy !== undefined) {
+        unpublished[stoppedBy] += 1;
+        unpublishedBytes += payload.bytes.length;
+        budgetGaps.add(
+          gap(
+            "size-truncated",
+            logicalPath,
+            payload.sourceStream,
+            payload.range,
+            `${stoppedBy} ${String(input[stoppedBy])} prevented publication of ${logicalPath}.`,
+          ),
         );
         return null;
       }
-      // Logical labels retain ':' and brackets. Output paths use portable
-      // characters and distinguish repeated GUIDs by their observed file offset.
       const relativePath = `${logicalPath.replaceAll(":", "-").replaceAll("[", "-").replaceAll("]", "")}.${suffix}.bin`;
       stagedBytes += payload.bytes.length;
       plan.push({
@@ -783,19 +858,38 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         kind: "uefi",
         result: ownedJsonValueSchema.parse(result),
         provenance: { path: input.path, sha256: imageSha256 },
-      });
+      } satisfies UefiPartialObservation);
     }
-    return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
-      subject: { path: input.path, sha256: imageSha256, format: "file" },
-      locations: [{ kind: "artifact-path", path: input.path }],
-      limitations:
-        input.target.kind === "whole-image"
-          ? scan.limitations
-          : gaps
-              .filter(({ kind }) => kind !== "pad-file")
-              .slice(0, 512)
-              .map(({ detail }) => detail),
-    });
+    const unpublishedCount =
+      unpublished.max_output_files + unpublished.max_output_bytes;
+    const budgetLimitation =
+      unpublishedCount === 0
+        ? []
+        : [
+            `The output budget kept ${String(unpublishedCount)} payload(s) (${String(unpublishedBytes)} bytes) from publication: ${[
+              unpublished.max_output_files > 0
+                ? `max_output_files ${String(input.max_output_files)} (maximum ${String(UEFI_FIRMWARE_LIMITS.maxOutputFiles)}) stopped ${String(unpublished.max_output_files)}`
+                : undefined,
+              unpublished.max_output_bytes > 0
+                ? `max_output_bytes ${String(input.max_output_bytes)} (maximum ${String(UEFI_FIRMWARE_LIMITS.maxOutputBytes)}) stopped ${String(unpublished.max_output_bytes)}`
+                : undefined,
+            ]
+              .filter((part) => part !== undefined)
+              .join(
+                "; ",
+              )}. Extract again into another absent output_directory with a larger limit, or select a volume, file or section target.`,
+          ];
+    return createUefiExecution(result, input.path, imageSha256, [
+      ...budgetLimitation,
+      ...(input.target.kind === "whole-image"
+        ? scan.limitations
+        : gaps
+            .filter(
+              (entry) => entry.kind !== "pad-file" && !budgetGaps.has(entry),
+            )
+            .slice(0, UEFI_FIRMWARE_LIMITS.limitationLines)
+            .map(({ detail }) => detail)),
+    ]);
   }
 
   async #decodeStream(

@@ -41,7 +41,6 @@ const DRAFT_LIMITATIONS = [
   "Views longer than 200 items or strings longer than 2,000 characters are cut here (view_cut); inspect-desktop-application-state shows every view whole.",
 ];
 
-/** Checks with ids `PREFIX-1`, `PREFIX-2` and on, in order. */
 const numbered = <Check extends object>(
   prefix: string,
   checks: readonly Check[],
@@ -51,7 +50,6 @@ const numbered = <Check extends object>(
     ...check,
   }));
 
-/** Which checkpoints a draft reads, and which files it leaves out as withheld sign-in state. */
 export type DraftSelection = CheckpointSelection & {
   readonly withhold?: WithholdSelection | undefined;
 };
@@ -90,6 +88,8 @@ const draft = async (
   if (!withheld.ok)
     throw new AnalysisInputError(OPERATION, {
       userMessage: `REA cannot withhold the sign-in state: ${withheld.error}.`,
+      remediationAction:
+        "Take the step the refusal names: mark the missing or misordered sign-in checkpoint, capture again when a walk may have missed a file, or name only captured paths under the app's home directory. Then draft the task again.",
       conformsToInputContract: true,
     });
   const held = (home: string) => isWithinAny(home, withheld.value);
@@ -180,10 +180,6 @@ const draft = async (
   });
 };
 
-/**
- * Describe how a capture's files changed between the seed and end
- * checkpoints, with a task draft an agent completes and passes to the export.
- */
 export const draftDesktopApplicationTask = async (
   folder: string,
   readers: DesktopStateReaders,

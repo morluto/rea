@@ -1,10 +1,12 @@
 import { EventEmitter } from "node:events";
 import { beforeEach, expect, it, vi } from "vitest";
+import { phaseArrival } from "../../tests/support/lifecycleHarness.js";
 import { waitFor } from "../../tests/support/testWait.js";
 
 const { fakeWorkers } = vi.hoisted(() => ({
   fakeWorkers: {
     generation: 0,
+    onReplyHeld: undefined as (() => void) | undefined,
     constructed: 0,
     alive: 0,
     maxAlive: 0,
@@ -19,6 +21,7 @@ const { fakeWorkers } = vi.hoisted(() => ({
     }[],
     reset(): void {
       this.generation += 1;
+      this.onReplyHeld = undefined;
       this.constructed = 0;
       this.alive = 0;
       this.maxAlive = 0;
@@ -87,6 +90,7 @@ vi.mock("node:worker_threads", () => ({
       };
       if (job.pattern.startsWith("HOLD")) {
         this.releaseReply = deliver;
+        fakeWorkers.onReplyHeld?.();
         return;
       }
       queueMicrotask(deliver);
@@ -217,7 +221,6 @@ it("reclaims the incompatible idle worker instead of starting a fifth", async ()
     const replacements = fakeWorkers.instances.filter((worker) =>
       worker.patterns.includes("storage"),
     );
-    // Four original workers plus the one replacement. A second spawn is a fifth live worker.
     expect(fakeWorkers.constructed).toBe(5);
     expect(fakeWorkers.maxAlive).toBeLessThanOrEqual(4);
     expect(exited).toEqual([finished]);
@@ -413,4 +416,64 @@ it("keeps the deadline when termination fails and retries the owned worker", asy
   expect(worker.exited).toBe(true);
   expect(fakeWorkers.constructed).toBe(2);
   expect(fakeWorkers.maxAlive).toBeLessThanOrEqual(4);
+});
+
+it("does not post to or terminate an idle worker when the signal aborts after acquisition and before dispatch", async () => {
+  const first = await search("alpha", ["alpha", "beta"]);
+  expect(first).toEqual({ ok: true, value: [0] });
+  const worker = fakeWorkers.instances[0]!;
+  expect(worker.patterns).toEqual(["alpha"]);
+
+  const controller = new AbortController();
+  const reason = { phase: "after-acquisition" };
+  const pending = search("beta", ["alpha", "beta"], {
+    signal: controller.signal,
+  });
+  controller.abort(reason);
+  const aborted = await pending;
+
+  if (aborted.ok) throw new Error("expected cancellation");
+  expect(aborted.error.cause).toBe(reason);
+  expect(projectAnalysisError(aborted.error)).toMatchObject({
+    code: "cancelled",
+    details: { operation: "search_strings" },
+  });
+  expect(worker.patterns).toEqual(["alpha"]);
+  expect(worker.exited).toBe(false);
+  expect(worker.terminateCalls).toBe(0);
+  expect(await search("gamma", ["gamma"])).toEqual({ ok: true, value: [0] });
+  expect(worker.patterns).toEqual(["alpha", "gamma"]);
+  expect(fakeWorkers.constructed).toBe(1);
+});
+
+it("discards a worker reply when another listener stops abort propagation", async () => {
+  const caller = new AbortController();
+  caller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  const reason = new Error("stop matching");
+  const held = phaseArrival();
+  fakeWorkers.onReplyHeld = held.arrive;
+  const pending = search("HOLD", ["HOLD"], {
+    signal: caller.signal,
+    deadlineMs: 5000,
+  });
+  try {
+    await held.reached(pending, "worker holding the match reply");
+    const worker = fakeWorkers.instances[0]!;
+    caller.abort(reason);
+    const deliver = worker.releaseReply!;
+    worker.releaseReply = undefined;
+    deliver();
+    const result = await pending;
+    if (result.ok) throw new Error("worker success replaced cancellation");
+    expect(result.error.cause).toBe(reason);
+    expect(worker.exited).toBe(true);
+  } finally {
+    fakeWorkers.onReplyHeld = undefined;
+    releaseHeldWorkers();
+    await pending;
+  }
 });

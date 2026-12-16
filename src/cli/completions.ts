@@ -26,7 +26,6 @@ import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "./mcpDoctorOptions.js";
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 const ROOT_FLAGS = new Set(["--mcp", "--update", "--version"]);
 
-/** Supplement the completion setup page with Zsh initialization guidance. */
 export const completionHelpNote = (
   global: CliGlobalArguments,
 ): string | undefined => {
@@ -42,22 +41,19 @@ export const completionHelpNote = (
       ))
   )
     return undefined;
-  const values = new Set(global.outputValues.map(({ index }) => index));
-  const flags = global.arguments.filter((_, index) => !values.has(index));
+  const { flags } = global;
   if (
-    flags.some((word) =>
-      [
-        "--schema",
-        "--llms",
-        "--llms-full",
-        "--mcp",
-        "--update",
-        "--version",
-      ].includes(word),
-    )
+    [
+      "--schema",
+      "--llms",
+      "--llms-full",
+      "--mcp",
+      "--update",
+      "--version",
+    ].some((flag) => flags.has(flag))
   )
     return undefined;
-  if (rest.length > 0 && !flags.includes("--help") && !flags.includes("-h"))
+  if (rest.length > 0 && !flags.has("--help") && !flags.has("-h"))
     return undefined;
   return "Zsh: initialize completion with `autoload -Uz compinit; compinit` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.\n";
 };
@@ -86,7 +82,6 @@ const standardGlobals = (root: boolean): z.ZodObject =>
     ]),
   );
 
-/** Registered commands in registration order, then the builtin groups. */
 const completionCommands = (
   cli: CliInstance,
 ): ReadonlyMap<string, CompletionCommand> => {
@@ -113,11 +108,6 @@ const completionCommands = (
   return commands;
 };
 
-/**
- * One tree owns command scope; completionProtocol owns candidates and shell
- * encoding. `complete` answers the shell's completion protocol, whose words
- * are transport data; `writeScript` answers `completions <shell>`.
- */
 export const createCliCompletions = (
   cli: CliInstance,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -151,15 +141,12 @@ export const createCliCompletions = (
       shell === "bash" && bashLine && bashFragment !== undefined
         ? bashCompletionInput(words, index, bashLine, bashFragment)
         : undefined;
-    // Consume global option values before scope resolution. A value named
-    // 'mcp' is still data; retain an unfinished flag for enum hints.
     const before = parseCliGlobalArguments(
       bash?.before ?? words.slice(1, index),
     ).command;
     if (before.includes("--")) return true;
     const current = bash?.current ?? words[index] ?? "";
     const previous = before.at(-1);
-    // A flag-shaped token can still be the preceding output option's value.
     const inlineOutputValue =
       current.startsWith("--") &&
       current.includes("=") &&
@@ -171,8 +158,7 @@ export const createCliCompletions = (
       ? []
       : completeWords(completionCommands(cli), input, input.length - 1, {
           schema: doctor
-            ? // The launcher consumes this global before doctor parses options.
-              MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
+            ? MCP_DOCTOR_OPTIONS.extend({ timings: z.boolean().optional() })
             : standardGlobals(before.length === 0),
           alias: doctor ? MCP_DOCTOR_ALIAS : { help: "h" },
         });
@@ -204,18 +190,13 @@ export const createCliCompletions = (
       command.length !== offset + 2
     )
       return false;
-    // Help, manifests and server controls precede a completion script.
-    const values = new Set(global.outputValues.map(({ index }) => index));
-    if (
-      global.arguments.some(
-        (token, index) =>
-          !values.has(index) &&
-          CLI_BUILTIN_FLAGS.has(token) &&
-          token !== "--schema" &&
-          !OUTPUT_SWITCHES.has(token),
+    for (const flag of global.flags)
+      if (
+        CLI_BUILTIN_FLAGS.has(flag) &&
+        flag !== "--schema" &&
+        !OUTPUT_SWITCHES.has(flag)
       )
-    )
-      return false;
+        return false;
     if (!readCliOutputArguments(global).validation.ok) return false;
     writer(options)(`${script(selected)}\n`);
     return true;

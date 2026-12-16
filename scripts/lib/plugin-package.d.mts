@@ -4,14 +4,13 @@ interface PackageManifest {
   devDependencies?: Record<string, string>;
   dependencies?: Record<string, string>;
   overrides?: Record<string, unknown>;
-  // npm manifests are extensible; preserve metadata outside this projection.
+  scripts?: Record<string, string>;
   [key: string]: unknown;
 }
 
 interface LockedPackage {
   version?: string;
   dev?: boolean;
-  // Keep unmodified integrity, resolution, platform, and other lock-entry facts.
   [key: string]: unknown;
 }
 
@@ -20,7 +19,6 @@ interface PackageLock {
   version: string;
   lockfileVersion: number;
   packages: Record<string, LockedPackage>;
-  // Preserve other npm lock metadata rather than dropping unfamiliar fields.
   [key: string]: unknown;
 }
 
@@ -28,8 +26,20 @@ export function pluginPackageMetadata<Manifest extends PackageManifest>(
   manifest: Manifest,
   lock: PackageLock,
 ): {
-  packageJson: Omit<Manifest, "devDependencies" | "overrides"> & {
+  packageJson: Omit<Manifest, "devDependencies" | "overrides" | "scripts"> & {
     bundleDependencies: string[];
+    scripts?: Omit<NonNullable<Manifest["scripts"]>, "prepare">;
   };
   shrinkwrap: PackageLock;
 };
+
+export interface PluginPlatformPackage {
+  name: string;
+  path: string;
+  version: string;
+  integrity: string;
+}
+
+export function pluginPlatformPackages(
+  shrinkwrap: PackageLock,
+): PluginPlatformPackage[];

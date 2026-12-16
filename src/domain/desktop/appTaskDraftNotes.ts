@@ -11,7 +11,6 @@ import {
 } from "./desktopState.js";
 import { diffStateViews } from "./stateChanges.js";
 
-/** Why a task draft holds no files, one code per reason; a new reason adds its code. */
 const EMPTY_DRAFT_CODES = [
   "no_change",
   "incomplete_capture",
@@ -21,13 +20,11 @@ const EMPTY_DRAFT_CODES = [
   "no_document",
 ] as const;
 
-/** Why a draft is empty, or a file in it has few or no suggested checks: one code per reason. */
 export const DRAFT_NOTE_CODES = [
   ...EMPTY_DRAFT_CODES,
   ...FILE_NOTE_CODES,
 ] as const;
 
-/** A draft's note as the draft writes it. */
 export const draftNoteSchema = z.strictObject({
   code: z.enum(DRAFT_NOTE_CODES),
   message: z.string(),
@@ -66,28 +63,17 @@ export const draftNoteSchema = z.strictObject({
     ),
 });
 
-/** One reason a task draft holds no files, with the facts it rests on. */
 export interface EmptyDraftNote {
   readonly code: (typeof EMPTY_DRAFT_CODES)[number];
   readonly message: string;
-  /**
-   * `unowned_changes`: the changed home paths outside the owned paths, with
-   * their roles, up to five. `uncheckable_changes`: the dconf databases whose
-   * application keys changed. `unreadable_changes`: the dconf databases that
-   * changed but could not be read.
-   */
   readonly files?: readonly { readonly file: string; readonly role: string }[];
-  /** `unowned_changes`: how many more changed. */
   readonly more?: number;
-  /** `unreadable_changes`: why REA could not read them. */
   readonly error?: string;
 }
 
-/** Why a draft is empty, or why one of its files has thin suggestions. */
 export type DraftNote = EmptyDraftNote | FileNote;
 
 const MAX_NOTED_FILES = 5;
-/** Files a user may have made first, desktop services' last. */
 const ROLE_ORDER: Readonly<Record<DesktopStatePath["role"], number>> = {
   document: 0,
   application_state: 1,
@@ -100,12 +86,6 @@ const homeList = (paths: readonly string[]) =>
 
 type Version = DesktopStatePath["versions"][number];
 
-/**
- * How a changed dconf database's application keys differ between two
- * versions: why one could not be read, whether its application groups
- * differ, or undefined when only other groups changed. A version kept without
- * its bytes stays unread: the missing copy is not an empty key list.
- */
 const dconfKeysChange = (
   baseline: Version,
   final: Version,
@@ -135,27 +115,14 @@ const dconfKeysChange = (
     : undefined;
 };
 
-/**
- * Why a draft of `drafted` files is thin: for a draft with files, each file's
- * own notes; for one with none, that nothing changed between the seed and end
- * checkpoints, that the files that changed lie outside the owned paths, that
- * the app's keys in a dconf database changed, which no check reads, or that a
- * dconf database changed that could not be read, so whether the app's keys
- * did is unknown; and, whichever, when no file has the document role.
- */
 export const draftNotes = (
   files: ReadonlyMap<string, DesktopStatePath>,
   facts: {
     readonly drafted: readonly Pick<TaskDraftFile, "notes">[];
     readonly owned: readonly string[];
-    /** The capture's dconf databases by home path, which `files` leaves out. */
     readonly dconf: ReadonlyMap<string, DesktopStatePath>;
     readonly ends: StateEnds;
     readonly checkpoints: readonly string[];
-    /**
-     * False when the seed or end checkpoint stopped early or could not read
-     * part of the home, so an empty change list is not evidence of no change.
-     */
     readonly observed: boolean;
   },
 ): readonly DraftNote[] => {
@@ -204,28 +171,18 @@ export const draftNotes = (
       code: "incomplete_capture",
       message: `Checkpoint ${seed} or ${end} did not cover the whole home, so a change can be missing from the list. Walk it again before treating an empty list as no change.`,
     });
-  if (
-    facts.observed &&
-    changed.length === 0 &&
-    settings.length === 0 &&
-    unread.length === 0 &&
-    !unresolvedFileChanges
-  )
-    notes.push({
-      code: "no_change",
-      message: `No file under the home changed between checkpoints ${seed} and ${end}: save the change in the app before taking ${end}.`,
-    });
-  if (
-    facts.observed &&
-    unresolvedFileChanges &&
-    changed.length === 0 &&
-    settings.length === 0 &&
-    unread.length === 0
-  )
-    notes.push({
-      code: "uncheckable_changes",
-      message: `File identities changed or could not be compared between ${seed} and ${end}, but the captured values do not yield a draftable change. Inspect the files and write an appropriate check.`,
-    });
+  else if (changed.length === 0 && settings.length === 0 && unread.length === 0)
+    notes.push(
+      unresolvedFileChanges
+        ? {
+            code: "uncheckable_changes",
+            message: `File identities changed or could not be compared between ${seed} and ${end}, but the captured values do not yield a draftable change. Inspect the files and write an appropriate check.`,
+          }
+        : {
+            code: "no_change",
+            message: `No file under the home changed between checkpoints ${seed} and ${end}: save the change in the app before taking ${end}.`,
+          },
+    );
   if (changed.length > 0) {
     const { items: listed, omitted: more } = boundedList(
       changed,

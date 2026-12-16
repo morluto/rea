@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import {
   artifactCli,
   artifactCliEvidence,
@@ -33,7 +33,6 @@ const sourceRoot = fileURLToPath(
   new URL("../../../tests/conformance/interface-builder/", import.meta.url),
 );
 const mainSource = join(sourceRoot, "Main.xib");
-// ibtool property names mapped to the keys AppKit archives for NSControl.
 const buttonBooleanKeys = {
   continuous: "NSControlContinuous",
   refusesFirstResponder: "NSControlRefusesFirstResponder",
@@ -51,7 +50,6 @@ const compileNib = (source) =>
     nibPath,
     source,
   ]);
-/** Apple's source-level property values: the oracle for compiled booleans. */
 const exportedButtonBooleans = async (source) => {
   const exported = join(fixtureRoot, "export.plist");
   const { stdout } = await exec("xcrun", [
@@ -101,9 +99,7 @@ await withVerifierFixture(fixture, async () => {
     appPath,
   );
   const decoded = evidence.normalized_result;
-  const executableSha256 = createHash("sha256")
-    .update(await readFile(executablePath))
-    .digest("hex");
+  const executableSha256 = await sha256File(executablePath);
   await withBundleResourcesMcp(appPath, async (client) => {
     const mcp = await artifactMcpResult(client, "decode_interface_builder");
     assert.deepEqual(
@@ -160,7 +156,6 @@ await withVerifierFixture(fixture, async () => {
   );
   assert.equal(decoded.graph.truncated, false);
 
-  // Compiled booleans must keep their source polarity in both directions.
   const properties = Object.keys(buttonBooleanKeys);
   await writeFile(
     join(fixtureRoot, "export-request.plist"),

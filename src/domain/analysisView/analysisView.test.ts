@@ -4,6 +4,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { expect, it, vi } from "vitest";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 
 import {
   freezeJsonSnapshot,
@@ -27,6 +28,7 @@ import {
   analysisViewLayoutFixture,
 } from "../../../tests/fixtures/analysisView.js";
 import {
+  createJavaScriptApplicationEdge,
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,
   createImmutableJavaScriptApplicationGraphSteps,
@@ -41,7 +43,14 @@ import {
   inspectAnalysisViewInputSchema,
   type AnalysisViewRequest,
 } from "./analysisViewRequest.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
+import { AnalysisInputError } from "../analysisErrorCore.js";
+import { RETAINED_VIEW_OPERATIONS } from "./retainedViewOperations.js";
+import {
+  NATIVE_INVENTORY_OPERATIONS,
+  NATIVE_OBSERVATION_OPERATIONS,
+} from "../native/nativeOperations.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { analysisViewResultSchema } from "./analysisViewResult.js";
 
@@ -77,6 +86,28 @@ const nativeParent = (
   artifact: { path: "/fixtures/example.exe", sha256: "a".repeat(64) },
 });
 
+const nativePage = (
+  facet: Extract<AnalysisViewRequest, { kind: "native" }>["facet"],
+  offset: number,
+  limit: number,
+) => ({ kind: "native", facet, offset, limit }) as const;
+
+type LayoutItemRequest = Extract<
+  AnalysisViewRequest,
+  { kind: "item"; collection: "sections" | "symbols" }
+>;
+const layoutItem = (
+  collection: LayoutItemRequest["collection"],
+  selector: LayoutItemRequest["selector"],
+) => ({ kind: "item", collection, selector }) as const;
+
+type ModuleItemRequest = Extract<
+  AnalysisViewRequest,
+  { kind: "item"; collection: "modules" }
+>;
+const moduleItem = (selector: ModuleItemRequest["selector"]) =>
+  ({ kind: "item", collection: "modules", selector }) as const;
+
 it("returns input errors for malformed parent Evidence identifiers before projection", () => {
   for (const evidenceId of [`xx_${"a".repeat(64)}`, "ev_bad"])
     expect(
@@ -92,12 +123,7 @@ it("returns input errors for malformed parent Evidence identifiers before projec
 
 it("projects native procedure and bounded assembly and high-pcode with exact parent identity", () => {
   const parent = nativeParent();
-  const procedure = projectAnalysisView(parent, {
-    kind: "native",
-    facet: "procedure",
-    offset: 0,
-    limit: 64,
-  });
+  const procedure = projectAnalysisView(parent, nativePage("procedure", 0, 64));
   if (!procedure.ok) throw procedure.error;
   expect(procedure.value).toMatchObject({
     kind: "native",
@@ -106,23 +132,16 @@ it("projects native procedure and bounded assembly and high-pcode with exact par
     item: { address: "0x401000" },
   });
   expect(procedure.value.view_digest).not.toBe(parent.evidenceId.slice(3));
-  const assembly = projectAnalysisView(parent, {
-    kind: "native",
-    facet: "assembly",
-    offset: 0,
-    limit: 1,
-  });
+  const assembly = projectAnalysisView(parent, nativePage("assembly", 0, 1));
   if (!assembly.ok) throw assembly.error;
   expect(assembly.value).toMatchObject({
     coverage: { examined: 1, total: 2, next_offset: 1 },
     item: ["0x401000: CALL 0x401020"],
   });
-  const flow = projectAnalysisView(parent, {
-    kind: "native",
-    facet: "value_flow_operations",
-    offset: 0,
-    limit: 1,
-  });
+  const flow = projectAnalysisView(
+    parent,
+    nativePage("value_flow_operations", 0, 1),
+  );
   if (!flow.ok) throw flow.error;
   expect(flow.value).toMatchObject({ item: [{ opcode: "COPY" }] });
 });
@@ -149,8 +168,6 @@ it("projects a compact analyze_function summary that validates and retains the d
 
 it("keeps omitted optional dossier records unknown in the analyze_function summary", () => {
   const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
-  // The fixture omits unresolved_calls and Swift literals, as IDA and Kuna
-  // dossiers and non-Swift targets do: their counts are unknown, not zero.
   const omitted = projectAnalysisView(nativeParent(dossier), {
     kind: "summary",
   });
@@ -205,7 +222,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
     value_flow_parameters: null,
     value_flow_parameter_uses: null,
   };
-  // IDA and Kuna dossiers record no value flow at all.
   const unrecorded = projectAnalysisView(
     nativeParent({ ...dossier, native_value_flow: null }),
     { kind: "summary" },
@@ -218,7 +234,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
     },
     unknowns: expect.arrayContaining(["native_value_flow was not recorded"]),
   });
-  // A Ghidra dossier can declare value flow unavailable with a reason.
   const unavailable = projectAnalysisView(
     nativeParent({
       ...dossier,
@@ -237,7 +252,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
       "native_value_flow unavailable: High p-code was not produced.",
     ]),
   });
-  // Available value flow keeps its observed counts, including empty ones.
   const available = projectAnalysisView(nativeParent(dossier), {
     kind: "summary",
   });
@@ -263,7 +277,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
 });
 
 it("keeps provider-unavailable facets unknown in the analyze_function summary", () => {
-  // A Kuna-style dossier: empty rows with explicit unavailability for several facets.
   const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
   const unsupported = {
     ...dossier,
@@ -298,7 +311,6 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
         incoming_references: null,
         outgoing_references: null,
         basic_blocks: null,
-        // Declared-available facets keep their observed counts.
         assembly: 2,
         callers: 0,
         referenced_strings: dossier.referenced_strings.length,
@@ -310,7 +322,6 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
       "cfg unavailable: Kuna exports no basic blocks.",
     ]),
   });
-  // A dossier that declares nothing reports null availability and plain counts.
   const { facet_availability: _declared, ...undeclared } = dossier;
   const silent = projectAnalysisView(nativeParent(undeclared), {
     kind: "summary",
@@ -321,13 +332,45 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
   });
 });
 
+it("requires each retained view operation's declared parent Evidence predicate", () => {
+  const analysisParents = new Set<string>([
+    ...NATIVE_OBSERVATION_OPERATIONS,
+    ...NATIVE_INVENTORY_OPERATIONS,
+    "analyze_function",
+    "procedure_references",
+    "procedure_pseudo_code",
+    "inspect_native_instruction",
+    "trace_feature",
+    "batch_decompile",
+    "read_bytes",
+  ]);
+  const requiredPredicate = (operation: string) => {
+    const result = projectAnalysisView(
+      { ...nativeParent(), operation, predicateType: "rea.unrelated" },
+      { kind: "summary" },
+    );
+    if (result.ok || !(result.error instanceof AnalysisInputError))
+      return undefined;
+    const [issue] = result.error.issues;
+    return issue?.path.join(".") === "source.predicate_type"
+      ? issue.expected
+      : undefined;
+  };
+  for (const operation of Object.keys(RETAINED_VIEW_OPERATIONS))
+    expect({ operation, predicate: requiredPredicate(operation) }).toEqual({
+      operation,
+      predicate:
+        operation === "match_native_functions"
+          ? "rea.native-function-matching"
+          : analysisParents.has(operation)
+            ? "rea.analysis"
+            : undefined,
+    });
+  expect(requiredPredicate("unregistered_operation")).toBeUndefined();
+});
+
 it("rejects invalid native parents, unsupported source operations and singleton offsets", () => {
-  const view = {
-    kind: "native",
-    facet: "assembly",
-    offset: 0,
-    limit: 4,
-  } as const;
+  const view = nativePage("assembly", 0, 4);
   expect(projectAnalysisView(nativeParent({}), view)).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisInputError" },
@@ -347,23 +390,13 @@ it("rejects invalid native parents, unsupported source operations and singleton 
     error: { _tag: "AnalysisInputError" },
   });
   expect(
-    projectAnalysisView(nativeParent(), {
-      kind: "native",
-      facet: "procedure",
-      offset: 1,
-      limit: 2,
-    }),
+    projectAnalysisView(nativeParent(), nativePage("procedure", 1, 2)),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
 });
 
 it("preserves native API limitations and unavailable residual unknowns", () => {
   const original = functionDossierSchema.parse(ghidraFunctionDossier());
-  const view = {
-    kind: "native",
-    facet: "procedure",
-    offset: 0,
-    limit: 64,
-  } as const;
+  const view = nativePage("procedure", 0, 64);
   const unavailable = projectAnalysisView(
     nativeParent({
       ...original,
@@ -420,12 +453,10 @@ it("pages every retained dossier collection and the native API record", () => {
       | "swift_string_literals",
     result: unknown = original,
   ) => {
-    const view = projectAnalysisView(nativeParent(result), {
-      kind: "native",
-      facet,
-      offset: 0,
-      limit: 64,
-    });
+    const view = projectAnalysisView(
+      nativeParent(result),
+      nativePage(facet, 0, 64),
+    );
     if (!view.ok) throw view.error;
     return view.value;
   };
@@ -472,12 +503,10 @@ it("pages every retained dossier collection and the native API record", () => {
       },
     }),
   ).toMatchObject({ item: { available: false, reason: "not recorded" } });
-  const api = projectAnalysisView(nativeParent(), {
-    kind: "native",
-    facet: "native_api",
-    offset: 0,
-    limit: 64,
-  });
+  const api = projectAnalysisView(
+    nativeParent(),
+    nativePage("native_api", 0, 64),
+  );
   if (!api.ok) throw api.error;
   expect(api.value).toMatchObject({
     item: original.native_api,
@@ -491,12 +520,7 @@ it("reports the malformed native dossier field", () => {
       ...functionDossierSchema.parse(ghidraFunctionDossier()),
       pseudocode: 12,
     }),
-    {
-      kind: "native",
-      facet: "pseudocode",
-      offset: 0,
-      limit: 64,
-    },
+    nativePage("pseudocode", 0, 64),
   );
   expect(result).toMatchObject({
     ok: false,
@@ -536,19 +560,9 @@ it("native pseudocode pages do not split surrogate pairs", () => {
   const original = functionDossierSchema.parse(ghidraFunctionDossier());
   const parent = nativeParent({ ...original, pseudocode: "ab😀cd" });
   expect(
-    projectAnalysisView(parent, {
-      kind: "native",
-      facet: "pseudocode",
-      offset: 3,
-      limit: 2,
-    }),
+    projectAnalysisView(parent, nativePage("pseudocode", 3, 2)),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
-  const safe = projectAnalysisView(parent, {
-    kind: "native",
-    facet: "pseudocode",
-    offset: 2,
-    limit: 3,
-  });
+  const safe = projectAnalysisView(parent, nativePage("pseudocode", 2, 3));
   if (!safe.ok) throw safe.error;
   expect(safe.value).toMatchObject({
     item: { text: "😀c", unit: "utf16-code-units" },
@@ -558,7 +572,7 @@ it("native pseudocode pages do not split surrogate pairs", () => {
 
 it.each([
   { kind: "page", collection: "sections", offset: 0, limit: 500 },
-  { kind: "native", facet: "assembly", offset: 0, limit: 500 },
+  nativePage("assembly", 0, 500),
 ])(
   "accepts caller-selected page sizes and rejects malformed bounds: $kind",
   (view) => {
@@ -602,22 +616,20 @@ it("projects layout summary, facet, item, and stable pages", () => {
   if (mitigations.value.kind !== "facet")
     throw new Error("expected facet view");
   expect(mitigations.value.facet).toEqual(layout.mitigations);
-  const data = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "sections",
-    selector: { name: ".data" },
-  });
+  const data = projectAnalysisView(
+    parent,
+    layoutItem("sections", { name: ".data" }),
+  );
   if (!data.ok) throw data.error;
   if (data.value.kind !== "item") throw new Error("expected item view");
   expect(data.value.item).toMatchObject({
     index: 2,
     name: { display: ".data" },
   });
-  const indexed = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "sections",
-    selector: { index: 0 },
-  });
+  const indexed = projectAnalysisView(
+    parent,
+    layoutItem("sections", { index: 0 }),
+  );
   if (!indexed.ok) throw indexed.error;
   expect(indexed.value.view_digest).not.toBe(data.value.view_digest);
   expect(indexed.value.view_digest).not.toBe(parent.evidenceId.slice(3));
@@ -685,32 +697,25 @@ it.each(["sections", "symbols"] as const)(
         [collection]: [opaque, valid],
       },
     };
-    const selected = projectAnalysisView(parent, {
-      kind: "item",
-      collection,
-      selector: { name: "�name" },
-    });
+    const selected = projectAnalysisView(
+      parent,
+      layoutItem(collection, { name: "�name" }),
+    );
     expect(selected).toMatchObject({ ok: true, value: { item: valid } });
     expect(
-      projectAnalysisView(parent, {
-        kind: "item",
-        collection,
-        selector: { name: "\ud800name" },
-      }).ok,
+      projectAnalysisView(
+        parent,
+        layoutItem(collection, { name: "\ud800name" }),
+      ).ok,
     ).toBe(false);
     expect(
-      projectAnalysisView(parent, {
-        kind: "item",
-        collection,
-        selector: { name: "provider-formatted-name" },
-      }).ok,
+      projectAnalysisView(
+        parent,
+        layoutItem(collection, { name: "provider-formatted-name" }),
+      ).ok,
     ).toBe(false);
     expect(
-      projectAnalysisView(parent, {
-        kind: "item",
-        collection,
-        selector: { index: 0 },
-      }),
+      projectAnalysisView(parent, layoutItem(collection, { index: 0 })),
     ).toMatchObject({ ok: true, value: { item: opaque } });
     expect(parent.normalizedResult[collection]).toEqual([opaque, valid]);
   },
@@ -730,11 +735,7 @@ it.each([
     };
     expect(isImmutableJsonSnapshot(layout[collection])).toBe(false);
     const select = (name: string) =>
-      projectAnalysisView(parent, {
-        kind: "item",
-        collection,
-        selector: { name },
-      });
+      projectAnalysisView(parent, layoutItem(collection, { name }));
 
     const first = select(name);
     expect(first).toMatchObject({
@@ -752,11 +753,10 @@ it.each([
 
 it("rejects ambiguous layout names with candidate indexes", () => {
   const parent = layoutParent();
-  const result = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "sections",
-    selector: { name: ".text" },
-  });
+  const result = projectAnalysisView(
+    parent,
+    layoutItem("sections", { name: ".text" }),
+  );
   expect(result).toMatchObject({
     ok: false,
     error: {
@@ -831,11 +831,7 @@ it("projects JavaScript summary and preserves selected module observations", () 
   });
   expect(JSON.stringify(summary.value)).not.toMatch(/"graph"/);
   expect(summary.value.summary).not.toHaveProperty("semantic_graph");
-  const item = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { path: "renderer.js" },
-  });
+  const item = projectAnalysisView(parent, moduleItem({ path: "renderer.js" }));
   if (!item.ok) throw item.error;
   if (item.value.kind !== "item") throw new Error("expected item view");
   expect(item.value.item).toMatchObject({
@@ -991,19 +987,14 @@ it("counts retained range observations including repeats and skips unavailable l
   const parent = javascriptParent(
     analysisViewBindJavaScriptGraphs(analysis, graph),
   );
-  const references = projectAnalysisView(parent, {
-    kind: "javascript",
-    collection: "modules",
-    projection: "references",
-    where: {},
-    offset: 0,
-    limit: 1,
-  });
-  const item = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { node_id: node.node_id },
-  });
+  const references = projectAnalysisView(
+    parent,
+    moduleReferencesPage({}, 0, 1),
+  );
+  const item = projectAnalysisView(
+    parent,
+    moduleItem({ node_id: node.node_id }),
+  );
   if (!references.ok) throw references.error;
   if (!item.ok) throw item.error;
   expect(references.value).toMatchObject({
@@ -1089,14 +1080,7 @@ it("keeps mixed observation support distinct instead of promoting a module to ob
   });
   const result = projectAnalysisView(
     javascriptParent(analysisViewBindJavaScriptGraphs(analysis, graph)),
-    {
-      kind: "javascript",
-      collection: "modules",
-      projection: "references",
-      where: {},
-      offset: 0,
-      limit: 1,
-    },
+    moduleReferencesPage({}, 0, 1),
   );
   if (!result.ok) throw result.error;
   if (result.value.kind !== "javascript")
@@ -1149,11 +1133,10 @@ it("rejects ambiguous JavaScript module paths with candidate node ids", () => {
   const parent = javascriptParent(
     analysisViewBindJavaScriptGraphs(analysis, graph),
   );
-  const result = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { path: "renderer.js" },
-  });
+  const result = projectAnalysisView(
+    parent,
+    moduleItem({ path: "renderer.js" }),
+  );
   if (result.ok) throw new Error("expected ambiguous path");
   expect(result.error).toMatchObject({
     _tag: "AnalysisInputError",
@@ -1167,14 +1150,7 @@ it("rejects ambiguous JavaScript module paths with candidate node ids", () => {
       },
     ],
   });
-  const view = {
-    kind: "javascript",
-    collection: "modules",
-    projection: "references",
-    where: { path: "renderer.js" },
-    offset: 0,
-    limit: 1,
-  } as const;
+  const view = moduleReferencesPage({ path: "renderer.js" }, 0, 1);
   const ids: string[] = [];
   for (const offset of [0, 1, 2, Number.MAX_SAFE_INTEGER]) {
     const page = projectAnalysisView(parent, { ...view, offset });
@@ -1256,11 +1232,7 @@ it("keeps export bindings out of module pages and path selection", () => {
     examined: 1,
     exhausted: true,
   });
-  const item = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { path: "renderer.js" },
-  });
+  const item = projectAnalysisView(parent, moduleItem({ path: "renderer.js" }));
   if (!item.ok) throw item.error;
   if (item.value.kind !== "item") throw new Error("expected item view");
   expect(item.value.item).toMatchObject({ node_id: original.node_id });
@@ -1371,23 +1343,15 @@ it("pages actual modules, including unknown and empty paths, without unrelated r
       expect.objectContaining({ kind: "source-module", path: "" }),
     ]),
   );
-  const emptyPath = projectAnalysisView(parent, {
-    kind: "item",
-    collection: "modules",
-    selector: { path: "" },
-  });
+  const emptyPath = projectAnalysisView(parent, moduleItem({ path: "" }));
   for (const [path, kind] of [
     [null, "javascript-module"],
     ["", "source-module"],
   ] as const) {
-    const references = projectAnalysisView(parent, {
-      kind: "javascript",
-      collection: "modules",
-      projection: "references",
-      where: { path },
-      offset: 0,
-      limit: 1,
-    });
+    const references = projectAnalysisView(
+      parent,
+      moduleReferencesPage({ path }, 0, 1),
+    );
     if (!references.ok) throw references.error;
     expect(references.value).toMatchObject({
       rows: [{ path, kind }],
@@ -1398,28 +1362,18 @@ it("pages actual modules, including unknown and empty paths, without unrelated r
   const role = nodes.find((node) => node.kind === "electron-renderer");
   if (role === undefined) throw new Error("missing role");
   expect(
-    projectAnalysisView(parent, {
-      kind: "item",
-      collection: "modules",
-      selector: { node_id: role.node_id },
-    }).ok,
+    projectAnalysisView(parent, moduleItem({ node_id: role.node_id })).ok,
   ).toBe(false);
 });
-
-const complete = <Value>(steps: Generator<void, Value>): Value => {
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-};
 
 it("reuses authenticated graphs while rejecting malformed metadata and imported companions", () => {
   const analysis = analysisViewJavaScriptAnalysis();
   const { graph_id: _applicationId, ...application } = analysis.graph;
-  const graph = complete(
+  const graph = completeSteps(
     createImmutableJavaScriptApplicationGraphSteps(application),
   );
   const { graph_id: _semanticId, ...semantic } = analysis.semantic_graph;
-  const semanticGraph = complete(
+  const semanticGraph = completeSteps(
     sealTransferredJavaScriptSemanticGraphSteps({
       ...semantic,
       application_graph_id: graph.graph_id,
@@ -1633,27 +1587,9 @@ it.each(["partial", "unknown"] as const)(
     });
     for (const view of [
       { kind: "page", collection: "modules", offset: 0, limit: 10 },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: {},
-        offset: 0,
-        limit: 10,
-      },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: { path: "not-retained.js" },
-        offset: 0,
-        limit: 10,
-      },
-      {
-        kind: "item",
-        collection: "modules",
-        selector: { path: "renderer.js" },
-      },
+      moduleReferencesPage({}, 0, 10),
+      moduleReferencesPage({ path: "not-retained.js" }, 0, 10),
+      moduleItem({ path: "renderer.js" }),
     ] as const) {
       const result = projectAnalysisView(parent, view);
       if (!result.ok) throw result.error;
@@ -1701,11 +1637,7 @@ it("does not match unavailable layout names using a display placeholder", () => 
         ],
       },
     },
-    {
-      kind: "item",
-      collection: "sections",
-      selector: { name: "<unavailable>" },
-    },
+    layoutItem("sections", { name: "<unavailable>" }),
   );
   expect(result.ok).toBe(false);
 });
@@ -1731,7 +1663,7 @@ it("rejects unsupported parent operations and incompatible collections", () => {
   );
   expect(unsupported).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisTargetFailureError" },
+    error: { _tag: "AnalysisInputError", conformsToInputContract: true },
   });
   const modulesOnLayout = projectAnalysisView(layoutParent(), {
     kind: "page",
@@ -1743,11 +1675,10 @@ it("rejects unsupported parent operations and incompatible collections", () => {
     ok: false,
     error: { _tag: "AnalysisInputError" },
   });
-  const sectionsOnJs = projectAnalysisView(javascriptParent(), {
-    kind: "item",
-    collection: "sections",
-    selector: { name: ".text" },
-  });
+  const sectionsOnJs = projectAnalysisView(
+    javascriptParent(),
+    layoutItem("sections", { name: ".text" }),
+  );
   expect(sectionsOnJs).toMatchObject({
     ok: false,
     error: { _tag: "AnalysisInputError" },
@@ -1795,12 +1726,7 @@ it("preserves selected native facet unavailability instead of an exhausted empty
     ["comments", "Typed comments unavailable"],
     ["incoming_references", "Typed references unavailable"],
   ] as const) {
-    const result = projectAnalysisView(parent, {
-      kind: "native",
-      facet,
-      offset: 0,
-      limit: 8,
-    });
+    const result = projectAnalysisView(parent, nativePage(facet, 0, 8));
     if (!result.ok) throw result.error;
     expect(result.value).toMatchObject({
       item: { available: false, reason },
@@ -1840,11 +1766,7 @@ it("selects a unique content-deduplicated module by any retained path", () => {
     analysisViewBindJavaScriptGraphs(source, graph),
   );
   for (const path of ["renderer.js", "renderer-alias.js"]) {
-    const selected = projectAnalysisView(parent, {
-      kind: "item",
-      collection: "modules",
-      selector: { path },
-    });
+    const selected = projectAnalysisView(parent, moduleItem({ path }));
     if (!selected.ok) throw selected.error;
     expect(selected.value).toMatchObject({
       kind: "item",
@@ -1895,6 +1817,105 @@ it("ranks only the longest byte entropy runs with stable offset ties", () => {
       },
     },
   });
+});
+
+const entropyParent = (blockCount: number) => {
+  const blocks = Array.from({ length: blockCount }, (_, index) => ({
+    offset: 16 + index * 256,
+    length: 256,
+    entropy: index % 3 === 2 ? 4 : index % 3 === 0 ? 7.9 : 0.1,
+  }));
+  const runs = blocks.flatMap((block) =>
+    block.entropy === 4
+      ? []
+      : [
+          {
+            offset: block.offset,
+            length: block.length,
+            classification: block.entropy > 4 ? "high" : "low",
+          },
+        ],
+  );
+  return {
+    predicateType: "rea.byte-entropy",
+    evidenceId: `ev_${"3".repeat(64)}`,
+    operation: "inspect_byte_entropy",
+    limitations: [],
+    normalizedResult: {
+      artifact: {
+        path: "/tmp/fixture",
+        bytes: 16 + blockCount * 256,
+        sha256: "4".repeat(64),
+      },
+      block_size: 256,
+      window: { offset: 16, length: blockCount * 256 },
+      file_entropy: 4,
+      thresholds: { high: 7.2, low: 1 },
+      blocks,
+      runs,
+      limitations: [],
+    },
+  };
+};
+
+it("lists the first runs in offset order in the byte entropy summary", () => {
+  const parent = entropyParent(200);
+  const runs = parent.normalizedResult.runs;
+  const result = projectAnalysisView(parent, { kind: "summary" });
+  if (!result.ok) throw result.error;
+  expect(result.value).toMatchObject({
+    summary: { block_count: 200, run_count: runs.length },
+  });
+  expect(runs.length).toBeGreaterThan(64);
+  expect((result.value as { summary: { runs: unknown } }).summary.runs).toEqual(
+    runs.slice(0, 64),
+  );
+});
+
+it("pages retained byte entropy blocks and runs by index with a cursor", () => {
+  const parent = entropyParent(200);
+  const blocks = projectAnalysisView(parent, {
+    kind: "byte-entropy",
+    collection: "blocks",
+    offset: 190,
+    limit: 4,
+  });
+  if (!blocks.ok) throw blocks.error;
+  expect(blocks.value).toMatchObject({
+    kind: "byte-entropy",
+    parent_evidence_id: parent.evidenceId,
+    entropy: {
+      block_size: 256,
+      window: { offset: 16, length: 51200 },
+      block_count: 200,
+      run_count: parent.normalizedResult.runs.length,
+    },
+    items: parent.normalizedResult.blocks.slice(190, 194),
+    coverage: { status: "page", total: 200, next_offset: 194 },
+  });
+  const runs = projectAnalysisView(parent, {
+    kind: "byte-entropy",
+    collection: "runs",
+    offset: 130,
+    limit: 64,
+  });
+  if (!runs.ok) throw runs.error;
+  expect(runs.value).toMatchObject({
+    items: parent.normalizedResult.runs.slice(130),
+    coverage: {
+      total: parent.normalizedResult.runs.length,
+      next_offset: null,
+      exhausted: true,
+    },
+  });
+  expect(
+    projectAnalysisView(parent, {
+      kind: "native-exports",
+      collection: "issues",
+      offset: 0,
+      limit: 1,
+    }),
+  ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
 });
 
 const multiModuleJavaScriptAnalysis = () => {
@@ -1992,44 +2013,16 @@ it("preserves exact parity and WeakMap reuse for indexed JavaScript module and f
   try {
     const views: AnalysisViewRequest[] = [
       { kind: "summary" },
-      { kind: "item", collection: "modules", selector: { node_id: ids.modB } },
-      { kind: "item", collection: "modules", selector: { node_id: "missing" } },
-      { kind: "item", collection: "modules", selector: { path: "c.js" } },
-      { kind: "item", collection: "modules", selector: { path: "a.js" } },
-      { kind: "item", collection: "modules", selector: { path: "none.js" } },
+      moduleItem({ node_id: ids.modB }),
+      moduleItem({ node_id: "missing" }),
+      moduleItem({ path: "c.js" }),
+      moduleItem({ path: "a.js" }),
+      moduleItem({ path: "none.js" }),
       { kind: "page", collection: "modules", offset: 1, limit: 2 },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: {},
-        offset: 1,
-        limit: 2,
-      },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: { path: "b.js" },
-        offset: 0,
-        limit: 10,
-      },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: { kind: "javascript-module" },
-        offset: 0,
-        limit: 10,
-      },
-      {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: { kind: "javascript-asset", path: "b.js" },
-        offset: 0,
-        limit: 10,
-      },
+      moduleReferencesPage({}, 1, 2),
+      moduleReferencesPage({ path: "b.js" }, 0, 10),
+      moduleReferencesPage({ kind: "javascript-module" }, 0, 10),
+      moduleReferencesPage({ kind: "javascript-asset", path: "b.js" }, 0, 10),
       {
         kind: "javascript-facts",
         where: {},
@@ -2038,25 +2031,15 @@ it("preserves exact parity and WeakMap reuse for indexed JavaScript module and f
         offset: 1,
         limit: 5,
       },
-      {
-        kind: "javascript-facts",
-        where: { kinds: ["javascript-asset"], paths: ["a.js"] },
-        property_keys: ["tag"],
-        include_available_property_keys: false,
-        offset: 0,
-        limit: 10,
-      },
-      {
-        kind: "javascript-facts",
-        where: {
+      tagFactsPage({ kinds: ["javascript-asset"], paths: ["a.js"] }, 0, 10),
+      tagFactsPage(
+        {
           kinds: ["javascript-module", "javascript-asset"],
           paths: ["b.js", "a.js"],
         },
-        property_keys: ["tag"],
-        include_available_property_keys: false,
-        offset: 1,
-        limit: 4,
-      },
+        1,
+        4,
+      ),
       {
         kind: "javascript-facts",
         where: { kinds: [] },
@@ -2104,6 +2087,37 @@ it("preserves exact parity and WeakMap reuse for indexed JavaScript module and f
   } finally {
     parseSpy.mockRestore();
   }
+});
+
+const moduleReferencesPage = (
+  where: NonNullable<
+    Extract<
+      AnalysisViewRequest,
+      { kind: "javascript"; projection: "references" }
+    >["where"]
+  >,
+  offset: number,
+  limit: number,
+) => ({
+  kind: "javascript" as const,
+  collection: "modules" as const,
+  projection: "references" as const,
+  where,
+  offset,
+  limit,
+});
+
+const tagFactsPage = (
+  where: NonNullable<Parameters<typeof projectJavaScriptFacts>[1]["where"]>,
+  offset: number,
+  limit: number,
+) => ({
+  kind: "javascript-facts" as const,
+  where,
+  property_keys: ["tag"],
+  include_available_property_keys: false,
+  offset,
+  limit,
 });
 
 const interleavedFactsJavaScriptAnalysis = () => {
@@ -2224,7 +2238,6 @@ const interleavedFactsJavaScriptAnalysis = () => {
       { kind: "source-range", source: "d.js", tag: "mod-d-1" },
       { kind: "artifact-path", path: "b.js", tag: "mod-b-2" },
     ]),
-    // Skewed large bucket in (javascript-asset, a.js) plus small interleaved entries
     makeNode(
       "javascript-asset",
       Array.from({ length: 14 }, (_, idx) => ({
@@ -2255,8 +2268,7 @@ const interleavedFactsJavaScriptAnalysis = () => {
   return analysisViewBindJavaScriptGraphs(base, graph);
 };
 
-it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
+const factViewParents = (analysis = interleavedFactsJavaScriptAnalysis()) => {
   const unsealed = javascriptParent(analysis);
   const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
   const sealed: AnalysisViewParent = {
@@ -2265,6 +2277,119 @@ it("paginates multi-bucket JavaScript facts with exact parity across kinds, path
     normalizedResult: sealedResult,
   };
   const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  return { analysis, unsealed, sealedResult, sealed, sealedNodes };
+};
+
+it("pages retained direct importers in module order for mutable and sealed Evidence", () => {
+  const base = interleavedFactsJavaScriptAnalysis();
+  const nodeForTag = (tag: string) =>
+    base.graph.nodes.find((node) =>
+      node.observations.some(({ properties }) => properties.tag === tag),
+    );
+  const asset = nodeForTag("asset-a-1");
+  const firstModule = nodeForTag("mod-b-1");
+  const secondModule = nodeForTag("mod-d-1");
+  const nonImporter = nodeForTag("asset-b-2");
+  if (!asset || !firstModule || !secondModule || !nonImporter)
+    throw new Error("missing expected module fixtures");
+  const importEdge = (
+    source: typeof firstModule,
+    target: typeof firstModule,
+    label: string,
+    relation: "imports" | "calls" = "imports",
+  ) =>
+    createJavaScriptApplicationEdge({
+      relation,
+      source_node_id: source.node_id,
+      target_node_id: target.node_id,
+      properties: { label },
+      evidence: source.observations[0]!.evidence,
+    });
+  const { graph_id: _id, ...graphFields } = base.graph;
+  const analysis = analysisViewBindJavaScriptGraphs(
+    base,
+    createJavaScriptApplicationGraph({
+      ...graphFields,
+      edges: [
+        importEdge(secondModule, asset, "first edge"),
+        importEdge(firstModule, asset, "one binding"),
+        importEdge(firstModule, asset, "another binding"),
+        importEdge(asset, firstModule, "other target"),
+        importEdge(nonImporter, asset, "another relation", "calls"),
+      ],
+    }),
+  );
+  const { sealed, unsealed } = factViewParents(analysis);
+  const matching = { imports_node_id: asset.node_id };
+  const orderedImporters = [firstModule.node_id, secondModule.node_id].sort();
+  const cases = [
+    {
+      where: matching,
+      offset: 0,
+      total: 2,
+      next: 1,
+      nodeIds: orderedImporters.slice(0, 1),
+    },
+    {
+      where: matching,
+      offset: 1,
+      total: 2,
+      next: null,
+      nodeIds: orderedImporters.slice(1),
+    },
+    {
+      where: { ...matching, path: "a.js" },
+      offset: 0,
+      total: 1,
+      next: null,
+      nodeIds: [firstModule.node_id],
+    },
+    {
+      where: { ...matching, kind: "javascript-asset" as const },
+      offset: 0,
+      total: 0,
+      next: null,
+      nodeIds: [],
+    },
+    {
+      where: { imports_node_id: firstModule.node_id },
+      offset: 0,
+      total: 1,
+      next: null,
+      nodeIds: [asset.node_id],
+    },
+    {
+      where: { imports_node_id: "jag_node_" + "f".repeat(64) },
+      offset: 0,
+      total: 0,
+      next: null,
+      nodeIds: [],
+    },
+  ];
+  for (const { where, offset, total, next, nodeIds } of cases) {
+    const view = moduleReferencesPage(where, offset, 1);
+    const cold = projectAnalysisView(unsealed, view);
+    const cached = projectAnalysisView(sealed, view);
+    expect(cached).toEqual(cold);
+    if (!cached.ok) throw cached.error;
+    if (cached.value.kind !== "javascript")
+      throw new Error("expected a JavaScript module reference page");
+    expect(cached.value.rows.map((row) => row.node_id)).toEqual(nodeIds);
+    if ("path" in where)
+      expect(cached.value.rows.map((row) => row.path)).toEqual([where.path]);
+    expect(cached.value.coverage).toMatchObject({ total, next_offset: next });
+  }
+  expect(
+    inspectAnalysisViewInputSchema.safeParse({
+      source: { kind: "retained-evidence", evidence_id: sealed.evidenceId },
+      view: moduleReferencesPage({ imports_node_id: "filename.js" }, 0, 1),
+    }).success,
+  ).toBe(false);
+});
+
+it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   const whereModes: readonly {
     readonly paths?: readonly string[];
@@ -2343,17 +2468,14 @@ it("paginates multi-bucket JavaScript facts with exact parity across kinds, path
       const collected: typeof baseline.rows = [];
       let cursor = 0;
       while (true) {
-        const view: AnalysisViewRequest = {
-          kind: "javascript-facts",
-          where: {
+        const view: AnalysisViewRequest = tagFactsPage(
+          {
             ...(where.paths ? { paths: [...where.paths] } : {}),
             ...(where.kinds ? { kinds: [...where.kinds] } : {}),
           },
-          property_keys: ["tag"],
-          include_available_property_keys: false,
-          offset: cursor,
-          limit: pageLimit,
-        };
+          cursor,
+          pageLimit,
+        );
         const sealedRes = projectAnalysisView(sealed, view);
         const unsealedRes = projectAnalysisView(unsealed, view);
         expect(sealedRes).toEqual(unsealedRes);
@@ -2423,16 +2545,9 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
     nodes: [base.graph.nodes[0]!, ...nodes],
     edges: [],
   });
-  const analysis = analysisViewBindJavaScriptGraphs(base, graph);
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
-  const total = 640; // 160 * 4 across 9 (kind, path) buckets; seekThreshold = max(64, 9 * 8) = 72
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents(analysisViewBindJavaScriptGraphs(base, graph));
+  const total = 640;
 
   for (const [offset, limit] of [
     [0, 5],
@@ -2462,91 +2577,51 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
 });
 
 it("handles missing buckets, deduplicated filters, and single-bucket fallback", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
   const edgeViews: readonly AnalysisViewRequest[] = [
-    // Missing filter values mixed with populated multi-bucket filters
-    {
-      kind: "javascript-facts",
-      where: {
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "unknown", "javascript-module"],
         paths: ["a.js", "missing.js", "b.js"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 1,
-      limit: 6,
-    },
-    {
-      kind: "javascript-facts",
-      where: { paths: ["missing.js", "a.js", "b.js"] },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 2,
-      limit: 5,
-    },
-    // All-missing buckets (buckets.length === 0)
-    {
-      kind: "javascript-facts",
-      where: { kinds: ["unknown"], paths: ["missing.js"] },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 0,
-      limit: 5,
-    },
-    // Single matching bucket alongside missing entries (buckets.length === 1)
-    {
-      kind: "javascript-facts",
-      where: {
+      1,
+      6,
+    ),
+    tagFactsPage({ paths: ["missing.js", "a.js", "b.js"] }, 2, 5),
+    tagFactsPage({ kinds: ["unknown"], paths: ["missing.js"] }, 0, 5),
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "unknown"],
         paths: ["a.js", "missing.js"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 3,
-      limit: 4,
-    },
-    {
-      kind: "javascript-facts",
-      where: {
+      3,
+      4,
+    ),
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "unknown"],
         paths: ["a.js", "missing.js"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 999,
-      limit: 4,
-    },
-    // Duplicate entries collapsing to single bucket vs multi-bucket
-    {
-      kind: "javascript-facts",
-      where: {
+      999,
+      4,
+    ),
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "javascript-asset"],
         paths: ["a.js", "a.js"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 0,
-      limit: 50,
-    },
-    {
-      kind: "javascript-facts",
-      where: {
+      0,
+      50,
+    ),
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "javascript-asset", "javascript-module"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 1,
-      limit: 8,
-    },
+      1,
+      8,
+    ),
   ];
 
   for (const view of edgeViews) {
@@ -2561,17 +2636,9 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
 });
 
 it("enforces limit boundaries and filter-order determinism across cold and warm caches", () => {
-  const analysis = interleavedFactsJavaScriptAnalysis();
-  const unsealed = javascriptParent(analysis);
-  const sealedResult = freezeJsonSnapshot(structuredClone(analysis));
-  const sealed: AnalysisViewParent = {
-    ...unsealed,
-    sealedResult: true,
-    normalizedResult: sealedResult,
-  };
-  const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
+  const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
+    factViewParents();
 
-  // Schema rejects limit: 0
   expect(
     javascriptFactsViewRequestSchema.safeParse({
       kind: "javascript-facts",
@@ -2586,7 +2653,6 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
     }).success,
   ).toBe(false);
 
-  // Direct call parity for limit: 0 across unfiltered, single-bucket, and multi-bucket
   for (const where of [
     {},
     { kinds: ["javascript-asset" as const], paths: ["a.js"] },
@@ -2595,14 +2661,7 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
       paths: ["a.js", "b.js"],
     },
   ]) {
-    const directZeroLimit = {
-      kind: "javascript-facts" as const,
-      where,
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 0,
-      limit: 0,
-    };
+    const directZeroLimit = tagFactsPage(where, 0, 0);
     const indexedZero = projectJavaScriptFacts(
       sealedNodes,
       directZeroLimit,
@@ -2617,24 +2676,20 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
     expect(indexedZero.total).toBeGreaterThan(0);
   }
 
-  // Determinism across reversed filter order and cold vs warm WeakMap cache
   const freshColdResult = freezeJsonSnapshot(structuredClone(analysis));
   const freshColdParent: AnalysisViewParent = {
     ...unsealed,
     sealedResult: true,
     normalizedResult: freshColdResult,
   };
-  const forwardView = {
-    kind: "javascript-facts" as const,
-    where: {
+  const forwardView = tagFactsPage(
+    {
       kinds: ["javascript-asset" as const, "javascript-module" as const],
       paths: ["a.js", "b.js", "d.js"],
     },
-    property_keys: ["tag"],
-    include_available_property_keys: false,
-    offset: 2,
-    limit: 6,
-  };
+    2,
+    6,
+  );
   const reversedView = {
     ...forwardView,
     where: {
@@ -2704,14 +2759,54 @@ it("caches sealed inspect_byte_entropy and analyze_function parents across repea
       true,
     );
     expect(
-      projectAnalysisView(
-        { ...sealedNative },
-        { kind: "native", facet: "procedure", offset: 0, limit: 64 },
-      ).ok,
+      projectAnalysisView({ ...sealedNative }, nativePage("procedure", 0, 64))
+        .ok,
     ).toBe(true);
     expect(dossierSpy).toHaveBeenCalledTimes(1);
   } finally {
     entropySpy.mockRestore();
     dossierSpy.mockRestore();
   }
+});
+
+it("continues byte-bounded binary layout pages without losing symbol names", () => {
+  const layout = analysisViewLayoutFixture();
+  const template = layout.symbols[0]!;
+  const symbols = Array.from({ length: 16 }, (_, index) => {
+    const name = String(index) + ":" + "x".repeat(45_000);
+    return {
+      ...template,
+      name: {
+        ...template.name,
+        display: name,
+        bytes_base64: Buffer.from(name).toString("base64"),
+      },
+    };
+  });
+  const parent = {
+    ...layoutParent(),
+    normalizedResult: { ...layout, symbols },
+  };
+  const read = (offset: number) => {
+    const result = projectAnalysisView(parent, {
+      kind: "page",
+      collection: "symbols",
+      offset,
+      limit: symbols.length,
+    });
+    if (!result.ok) throw result.error;
+    if (result.value.kind !== "page") throw new Error("Expected a layout page");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    expect(result.value.coverage.total).toBe(symbols.length);
+    return result.value;
+  };
+  const first = read(0);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected a second layout page");
+  expect(next).toBe(first.items.length);
+  const second = read(next);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.items, ...second.items]).toEqual(symbols);
 });

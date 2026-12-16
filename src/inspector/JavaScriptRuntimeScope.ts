@@ -28,7 +28,6 @@ export type RuntimeLocationDecision =
       readonly reason: BrowserExclusionReason;
     };
 
-/** Throw the operation's typed cancellation error whenever its signal is aborted. */
 export const throwIfRuntimeObservationCancelled = (
   signal?: AbortSignal,
   operation:
@@ -38,21 +37,13 @@ export const throwIfRuntimeObservationCancelled = (
   if (signal?.aborted === true) throw cancelledBy(operation, signal);
 };
 
-/**
- * Wire bucket for inspector script exclusions. The V8 observation schemas
- * fix the `unsupported_location` key, so every canonical denial reason maps
- * onto it; the reason itself stays available on the decision for logs and
- * limitations text.
- */
 export const inspectorExclusionKey = (
   reason: BrowserExclusionReason,
 ): "unsupported_location" => {
-  // Every canonical denial collapses onto the fixed V8 wire bucket.
   void reason;
   return "unsupported_location";
 };
 
-/** Resolve a protocol location exposed by the explicitly selected Inspector endpoint. */
 export const authorizeRuntimeLocation = async (
   value: string,
   signal?: AbortSignal,
@@ -79,7 +70,6 @@ export const authorizeRuntimeLocation = async (
   return projectReportedRuntimeUrl(value);
 };
 
-/** Project non-file Inspector URLs without filesystem access. */
 export const projectReportedRuntimeUrl = (
   value: string,
 ): RuntimeLocationDecision => {
@@ -92,7 +82,6 @@ export const projectReportedRuntimeUrl = (
   try {
     url = new URL(value);
   } catch (cause: unknown) {
-    // Non-URL input is outside the authorized runtime scope.
     void cause;
     return { allowed: false, reason: "unsupported_url" };
   }
@@ -111,7 +100,6 @@ export const projectReportedRuntimeUrl = (
   };
 };
 
-/** Interpret Node's lossy discovery metadata separately from scriptParsed URLs. */
 export const authorizeRuntimeTargetLocation = async (
   value: string,
   context: { readonly type: string; readonly product: string },

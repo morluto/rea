@@ -13,7 +13,6 @@ const entries = (path) =>
     throw cause;
   });
 
-/** Independent native oracle; uses source hex fields rather than JS numeric addresses. */
 export const nativeKunaStrings = async ({
   executable,
   cacheRoot,
@@ -82,7 +81,6 @@ export const nativeKunaStrings = async ({
     });
 };
 
-/** Verify focused/complete string operations before any procedure analysis starts. */
 export const verifyKunaStrings = async ({
   call,
   cacheRoot,
@@ -107,7 +105,7 @@ export const verifyKunaStrings = async ({
     entries(join(cacheRoot, "projects")),
     entries(join(cacheRoot, "staging")),
   ]);
-  const cold = await call("search_strings", { pattern });
+  const cold = await call("search_strings", { detail: "complete", pattern });
   assert.deepEqual(
     cold.value,
     selected,
@@ -129,18 +127,22 @@ export const verifyKunaStrings = async ({
       `Required string ${JSON.stringify(value)} was not recovered`,
     );
   assert.equal(complete.structured.raw_result.strings.sha256, source.sha256);
-  const repeated = await call("search_strings", { pattern });
+  const repeated = await call("search_strings", {
+    detail: "complete",
+    pattern,
+  });
   assert.deepEqual(repeated.value, selected);
   let exact;
   if (selected.length > 0) {
     const address = selected[0].address;
-    exact = await call("list_strings", { address });
+    exact = await call("list_strings", { detail: "complete", address });
     assert.deepEqual(
       exact.value,
       expected.filter((item) => item.address === address),
     );
   }
   const regex = await call("search_strings", {
+    detail: "complete",
     pattern: "^.{5,12}$",
     mode: "regex",
     case_sensitive: true,
@@ -150,6 +152,7 @@ export const verifyKunaStrings = async ({
     expected.filter(({ value }) => /^.{5,12}$/u.test(value)),
   );
   const missing = await call("search_strings", {
+    detail: "complete",
     pattern: "\u0000REA-negative-string-query\u0000",
   });
   assert.deepEqual(missing.value, []);

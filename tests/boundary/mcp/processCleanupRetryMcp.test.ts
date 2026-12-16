@@ -2,9 +2,7 @@ import {
   closeVerifierResources,
   withVerifierCleanup,
 } from "../../../scripts/lib/verifier-cleanup.mjs";
-import { access, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { access, rm } from "node:fs/promises";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -204,8 +202,6 @@ it.each(["returned", "thrown", "synchronous"] as const)(
       const composed = delivery.mock.calls.at(-1)?.[0];
       if (composed === undefined)
         throw new Error("Expected the composed lifecycle error at delivery");
-      // The session failure did not retire its target under a retained
-      // cleanup, so its own recovery applies before any close retry.
       expect(failed.error).not.toHaveProperty("recovery");
       expect(failed.error).toMatchObject({
         code: "cleanup_incomplete",

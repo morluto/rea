@@ -17,6 +17,7 @@ import { stopTestChild } from "../../../support/process/stopTestChild.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
+import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
   NATIVE_FAILURE_DIAGNOSTIC_BYTES,
   NativeCommandFailure,
@@ -59,7 +60,6 @@ import {
 import { releaseOwnedCleanup } from "../../../support/cleanupRelease.js";
 import { NATIVE_COMMAND_OUTPUT_BUDGET_BYTES } from "../../../../src/domain/native/nativeCommandOutput.js";
 
-/** The file runner identifies selected .plist inputs as XML. */
 const writeFixturePlist = async (path: string): Promise<void> => {
   await writeFile(path, build(JSON.parse(await fixture("plist.json"))));
 };
@@ -455,8 +455,6 @@ describe("native command failure capture and limits", () => {
         stdin: "pipe",
       });
       launchedProcess = launched.process;
-      // The awaiting runner installs its supervisor in a microtask before this
-      // callback. Hold child output until its capture listeners are in place.
       setImmediate(() => {
         const { stdin, stdout, stderr } = launched.process;
         if (stdin == null || stdout === null || stderr === null) {
@@ -589,13 +587,11 @@ describe("native owned cancellation boundary", () => {
           try {
             readyObserved = (await readFile(ready, "utf8")) === "ready";
           } catch (cause: unknown) {
-            if (
-              !(
-                cause instanceof Error &&
-                "code" in cause &&
-                cause.code === "ENOENT"
-              )
-            )
+            if (!(
+              cause instanceof Error &&
+              "code" in cause &&
+              cause.code === "ENOENT"
+            ))
               throw cause;
           }
           if (readyObserved) break;
@@ -710,13 +706,11 @@ describe("native cancellation cleanup provenance", () => {
                     "ready"
                   );
                 } catch (cause: unknown) {
-                  if (
-                    !(
-                      cause instanceof Error &&
-                      "code" in cause &&
-                      cause.code === "ENOENT"
-                    )
-                  )
+                  if (!(
+                    cause instanceof Error &&
+                    "code" in cause &&
+                    cause.code === "ENOENT"
+                  ))
                     throw cause;
                   return false;
                 }
@@ -839,13 +833,11 @@ describe("native returned cleanup ownership", () => {
           try {
             readyObserved = (await readFile(ready, "utf8")) === "ready";
           } catch (cause: unknown) {
-            if (
-              !(
-                cause instanceof Error &&
-                "code" in cause &&
-                cause.code === "ENOENT"
-              )
-            )
+            if (!(
+              cause instanceof Error &&
+              "code" in cause &&
+              cause.code === "ENOENT"
+            ))
               throw cause;
           }
           if (readyObserved) break;
@@ -867,8 +859,6 @@ describe("native returned cleanup ownership", () => {
         ).toBe(true);
         expect(cleanupCalls).toBe(1);
 
-        // Client close retries the same retained owner and returns a live
-        // aggregate marker when that retry is still incomplete.
         const closed = await client.close();
         expect(cleanupCalls).toBe(2);
         if (closed.ok) throw new Error("Expected cleanup to remain incomplete");
@@ -1008,10 +998,8 @@ describe("native command failure capture and limits", () => {
         ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
       ),
     );
-    // "é" is two bytes and straddles the excerpt boundary, so it is dropped whole.
     const stdout = `${"x".repeat(NATIVE_FAILURE_DIAGNOSTIC_BYTES - 1)}é${"y".repeat(1024)}`;
     const stderr = "z".repeat(NATIVE_FAILURE_DIAGNOSTIC_BYTES + 1024);
-    // Build the output in the child: one Linux argument is limited to 128 KiB.
     const result = await runner.run(
       "file",
       [
@@ -1059,7 +1047,6 @@ describe("native command failure capture and limits", () => {
       (result.error.capture?.stdoutBytes ?? 0) +
         (result.error.capture?.stderrBytes ?? 0),
     ).toBeLessThanOrEqual(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES);
-    // The failure carries an excerpt, not the whole retained output budget.
     expect(result.error.capture?.stdout.length).toBe(
       NATIVE_FAILURE_DIAGNOSTIC_BYTES,
     );
@@ -1564,8 +1551,6 @@ it("rejects malformed selected plist bytes that plutil also rejects instead of i
     async run(tool, arguments_, options) {
       tools.push(tool);
       const result = await replay.run(tool, arguments_, options);
-      // REA's XML reader refuses these bytes, so plutil decides (#12234);
-      // like the real tool, it rejects them rather than printing a plist.
       if (tool !== "plutil" || !result.ok) return result;
       return ok({
         ...result.value,
@@ -1600,7 +1585,6 @@ it("rejects malformed selected plist bytes that plutil also rejects instead of i
   expect(await readFile(path, "utf8")).toBe("fixture");
 });
 
-/** Emit the given entitlements plist for `codesign --entitlements`. */
 class EntitlementsRunner extends FixtureRunner {
   constructor(readonly entitlements: string) {
     super();
@@ -1677,7 +1661,6 @@ describe("native signature repeated entitlement keys", () => {
   });
 });
 
-/** Fail every codesign call nonzero after writing more than one excerpt. */
 class VerboseCodeSignFailureRunner extends FixtureRunner {
   override async run(tool: string, arguments_: readonly string[]) {
     const result = await super.run(tool, arguments_);
@@ -1796,12 +1779,23 @@ describe("native macOS provider failures and parsing", () => {
 
   it.each([
     {
-      ...machoTarget("/fixture.dll"),
+      path: "/fixture.dll",
+      sha256: "0".repeat(64),
+      kind: "executable" as const,
       format: "pe" as const,
+      architecture: "arm64" as const,
+      availableArchitectures: ["arm64"] as const,
       executableRole: "shared-library" as const,
       managed: false,
     },
-    { ...machoTarget("/fixture.elf"), format: "elf" as const },
+    {
+      path: "/fixture.elf",
+      sha256: "0".repeat(64),
+      kind: "executable" as const,
+      format: "elf" as const,
+      architecture: "arm64" as const,
+      availableArchitectures: ["arm64"] as const,
+    },
   ])(
     "refuses to list architectures of a $format target without running lipo",
     async (target) => {
@@ -1838,7 +1832,9 @@ describe("native macOS provider failures and parsing", () => {
     expect(!result.ok && result.error._tag).toBe("AnalysisCancelledError");
     expect(runner.calls).toBe(0);
   });
+});
 
+describe("native output parsing", () => {
   it("parses thin and universal lipo fixtures", async () => {
     expect(parseLipoFixture(await fixture("lipo-thin.txt"))).toMatchObject({
       format: "thin",
@@ -1905,23 +1901,18 @@ describe("native macOS provider failures and parsing", () => {
 });
 
 describe("native signature inspection target scope", () => {
-  // This provider's inspect_signature path is scoped to Mach-O targets; on
-  // another container a codesign verdict cannot see a format-level signature
-  // such as a xar pkg signature.
-  it.each([
-    {
-      path: "/fixture.pkg",
-      sha256: "0".repeat(64),
-      kind: "archive" as const,
-      format: "pkg" as const,
-    },
-    {
-      ...machoTarget("/fixture.elf"),
-      format: "elf" as const,
-    },
-  ])(
-    "refuses inspect_signature on a $format target without running codesign",
-    async (target) => {
+  it.each(["pkg", "elf"] as const)(
+    "refuses inspect_signature on a %s target without running codesign",
+    async (format) => {
+      const target =
+        format === "pkg"
+          ? {
+              path: "/fixture.pkg",
+              sha256: "0".repeat(64),
+              kind: "archive" as const,
+              format: "pkg" as const,
+            }
+          : await nativeElfTarget();
       const runner = new CountingRunner();
       const result = await new NativeMacOSProvider({}, runner, "darwin")
         .createClient(target)
@@ -1935,6 +1926,23 @@ describe("native signature inspection target scope", () => {
     },
   );
 });
+
+const nativeElfTarget = async () => {
+  directory = await createTestTempDirectory("rea-native-elf-target-");
+  const path = join(directory, "fixture.elf");
+  const header = Buffer.alloc(64);
+  header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+  header.writeUInt16LE(2, 16); // ET_EXEC
+  header.writeUInt16LE(62, 18); // EM_X86_64
+  header.writeUInt32LE(1, 20); // EV_CURRENT
+  header.writeUInt16LE(64, 52); // ELF64 header size
+  await writeFile(path, header);
+  const result = await parseBinaryTarget(path);
+  if (!result.ok) throw result.error;
+  if (result.value.kind !== "executable" || result.value.format !== "elf")
+    throw new Error("Expected an admitted ELF executable target");
+  return result.value;
+};
 
 class FailingRunner implements NativeCommandRunner {
   constructor(private readonly reason: NativeCommandFailure["reason"]) {}
@@ -2088,7 +2096,6 @@ it("reports the selected command deadline when preparation times out", async () 
       operation: "demangle_swift",
       timeout_ms: 1_500,
     });
-    // The setting and the fixed output allowance exist only in this prose.
     expect(projected.remediation.action).toMatch(
       new RegExp(
         `^Increase native_command_timeout_ms above 1500 .*The ${String(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES)}-byte command output allowance`,
@@ -2143,7 +2150,6 @@ it("projects an ownership-helper compile timeout independently from the command 
       retryable: true,
     });
     expect(projected.details).toMatchObject({ timeout_ms: 1 });
-    // The compile-timeout setting exists only in this prose.
     expect(projected.remediation.action).toMatch(
       /^The effective REA_SWIFTC_COMPILE_TIMEOUT_MS value is 1 ms/u,
     );

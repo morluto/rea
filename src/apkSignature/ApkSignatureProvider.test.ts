@@ -1,3 +1,4 @@
+import { u16, u32, u64 } from "../../tests/fixtures/apkSignature/integers.js";
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -36,19 +37,10 @@ const zipOf = async (names: readonly string[]): Promise<Uint8Array> => {
   return writer.close();
 };
 
-const u16 = (v: number): number[] => [v & 0xff, (v >> 8) & 0xff];
-const u32 = (v: number): number[] => [
-  v & 0xff,
-  (v >> 8) & 0xff,
-  (v >> 16) & 0xff,
-  (v >>> 24) & 0xff,
-];
-const u64 = (v: number): number[] => [...u32(v), ...u32(0)];
 const lp = (b: readonly number[]): number[] => [...u32(b.length), ...b];
 const seq = (els: readonly (readonly number[])[]): number[] =>
   lp(els.flatMap((e) => lp(e)));
 
-/** [entries][signing block with the given pairs][central directory][EOCD]. */
 const syntheticSigned = (
   pairs: readonly { readonly id: number; readonly value: Uint8Array }[],
   options: {
@@ -72,7 +64,6 @@ const syntheticSigned = (
     Buffer.from("APK Sig Block 42", "latin1"),
   ]);
   if (options.corruptLeadingSize) block[0] = 0xff;
-  // An empty central directory unless a test declares (bogus) records in it.
   const cd =
     options.cdEntries === undefined
       ? Buffer.alloc(0)
@@ -103,13 +94,11 @@ const BOGUS_DIGEST = [
 ];
 const BOGUS_CERT = [0x30, 0x03, 1, 2, 3];
 
-/** A v2 value with one signer: bogus certificate bytes and a bogus SHA-256 digest. */
 const bogusV2Value = (): Uint8Array =>
   apkSchemeValue(
     Uint8Array.from([...seq([BOGUS_DIGEST]), ...seq([BOGUS_CERT]), ...seq([])]),
   );
 
-/** A v3-layout value whose one signer carries the given attributes. */
 const v3Value = (attributes: readonly (readonly number[])[]): Uint8Array =>
   apkSchemeValue(
     Uint8Array.from([
@@ -122,7 +111,6 @@ const v3Value = (attributes: readonly (readonly number[])[]): Uint8Array =>
     { min: 28, max: 0x7fffffff },
   );
 
-/** Length-prefix a large buffer without spreading it into a number array. */
 const lpBuf = (bytes: Uint8Array): Buffer =>
   Buffer.concat([Buffer.from(u32(bytes.length)), bytes]);
 
@@ -172,7 +160,6 @@ describe("ApkSignatureProvider without the Android SDK", () => {
     );
     expect(r.schemes.v2!.present).toBe(true);
     const signer = r.schemes.v2!.signers![0]!;
-    // Identity is the raw-DER fingerprint even when X.509 parsing fails.
     expect(signer.certificate).toEqual({
       sha256_fingerprint: createHash("sha256")
         .update(Uint8Array.from(BOGUS_CERT))
@@ -348,7 +335,6 @@ describe("ApkSignatureProvider v1 signers", () => {
       certificates: [],
       decode_error: expect.stringContaining("malformed PKCS#7") as string,
     });
-    // Two SignerInfos and nothing verified: no single signer certificate.
     expect(ambiguous?.certificate).toBeNull();
     expect(ambiguous?.signer_infos.map((i) => i.certificate_sha256)).toEqual([
       LEAF_SHA256,
@@ -367,7 +353,6 @@ describe("ApkSignatureProvider v1 signers", () => {
         { name: "META-INF/E.RSA", data: OPENSSL_BLOCK_ISSUER_SERIAL },
       ]),
     );
-    // Under-declare both uncompressed sizes in the central directory.
     const cdOffset = zip.readUInt32LE(zip.length - 22 + 16);
     for (const name of ["META-INF/D.RSA", "META-INF/E.RSA"]) {
       const at = zip.indexOf(Buffer.from(name), cdOffset) - 46;
@@ -421,7 +406,7 @@ const registerSignatureInputAdmissionCases = () => {
     if (result.ok) return;
     expect(result.error._tag).toBe("AnalysisInputError");
     const text = JSON.stringify(result.error);
-    expect(text).toContain("No regular file can be read");
+    expect(text).toContain("Selected APK could not be read (ENOENT)");
     expect(text).not.toContain("no such file or directory, lstat");
   });
 
@@ -434,7 +419,7 @@ const registerSignatureInputAdmissionCases = () => {
     expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
-  it("reports a damaged supported Zip64 end record as input failure while accepting the intact and restored controls", async () => {
+  it("reports a damaged supported Zip64 end record as a malformed target while accepting the intact and restored controls", async () => {
     const classic = Buffer.from(await zipOf(["entry.txt"]));
     const endOffset = classic.length - 22;
     expect(classic.readUInt32LE(endOffset)).toBe(0x06054b50);
@@ -489,7 +474,7 @@ const registerSignatureInputAdmissionCases = () => {
     });
     expect(damaged.ok).toBe(false);
     if (!damaged.ok) {
-      expect(damaged.error._tag).toBe("AnalysisInputError");
+      expect(damaged.error._tag).toBe("AnalysisTargetFailureError");
       expect(JSON.stringify(damaged.error)).toContain(
         "invalid Zip64 EOCD signature",
       );
@@ -498,7 +483,7 @@ const registerSignatureInputAdmissionCases = () => {
 };
 
 const registerSigningStructureFailureCases = () => {
-  it("reports a malformed signing block as an input error", async () => {
+  it("reports a malformed signing block as a malformed target", async () => {
     const result = await provider.inspect({
       path: await write(
         "bad.apk",
@@ -509,7 +494,7 @@ const registerSigningStructureFailureCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
   it("reports a malformed declared lineage instead of dropping it", async () => {
@@ -552,7 +537,7 @@ const registerSigningStructureFailureCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
     expect(JSON.stringify(result.error)).toContain(
       "Malformed ZIP central directory",
     );
@@ -573,7 +558,7 @@ const registerSigningStructureFailureCases = () => {
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
   it("says why the digest was not recomputed when the EOCD does not follow the directory", async () => {
@@ -632,9 +617,6 @@ describe("ApkSignatureProvider failure surfaces", () => {
 
 describe("ApkSignatureProvider output budget", () => {
   it("counts the limitations, which repeat archive names, in the output budget", async () => {
-    // Five signers whose names escape to 6 JSON bytes per byte: the report
-    // alone fits, and the trailing-bytes note per signer, which repeats the
-    // block name, takes the emitted output past the budget.
     const archive = (trailing: number): Promise<Uint8Array> =>
       zipWith(
         Array.from({ length: 5 }, (_, i) => {

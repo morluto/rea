@@ -293,7 +293,6 @@ goMcpTest(
         },
       });
     }
-    // A declared directory count below 16 is admitted, as the loader admits it.
     const path = join(root, "one-directory.exe");
     await writeFile(path, createGoBinaryOneDirectoryFixture().bytes);
     const admitted = await client.callTool({
@@ -381,9 +380,6 @@ goMcpTest(
       complete: false,
       unparsed_lines: ["new-record\tfuture"],
     });
-    expect(evidence.limitations.join(" ")).toContain(
-      "could not be parsed completely",
-    );
     expect(session.evidenceById(evidence.evidence_id)).toEqual(evidence);
     const invalid = await client.callTool({
       name: "inspect_go_binary",

@@ -2,12 +2,10 @@ import { readFile } from "node:fs/promises";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import {
-  DEBUGGER_COMMAND_DEADLINE_SETTING,
-  DEBUGGER_MAX_COMMAND_OUTPUT_BYTES_SETTING,
+  runtimeDebuggerSetting,
   type DebuggerAdmissionLimit,
 } from "../config/debuggerSessionLimits.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
-import type { AnalysisSettingId } from "../domain/analysisSettings.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
@@ -23,6 +21,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type {
   DebuggerCleanupIncomplete,
   DebuggerCleanupIncompleteCode,
+  InferiorDispositionState,
 } from "../domain/debuggerSessionErrors.js";
 import { parseLinuxProcessStat } from "./LinuxProcessStat.js";
 import {
@@ -31,15 +30,24 @@ import {
 } from "./ownedDebuggerCleanupError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Result of terminating one debugger process owned by this application. */
+export type InferiorDisposition =
+  | { readonly state: Exclude<InferiorDispositionState, "unknown"> }
+  | { readonly state: "unknown"; readonly reason: string };
+
 export type OwnedDebuggerStopResult =
-  | { readonly status: "stopped" | "already_exited" }
+  | {
+      readonly status: "stopped" | "already_exited";
+      readonly inferior: InferiorDisposition;
+    }
   | ({ readonly status: "incomplete" } & DebuggerCleanupIncomplete);
 
-/**
- * A provider's refusal or failure to detach its inferior, naming why. Other
- * detach errors are reported as `detach-failed`.
- */
+export const inferiorUnknownReason = (
+  stopped: OwnedDebuggerStopResult,
+): string | undefined =>
+  stopped.status !== "incomplete" && stopped.inferior.state === "unknown"
+    ? stopped.inferior.reason
+    : undefined;
+
 export class OwnedDebuggerDetachFailure extends Error {
   constructor(
     readonly code: Extract<
@@ -57,20 +65,6 @@ export class OwnedDebuggerDetachFailure extends Error {
   }
 }
 
-const RUNTIME_DEBUGGER_SETTINGS = {
-  [DEBUGGER_COMMAND_DEADLINE_SETTING]: "debugger.command_deadline_ms",
-  [DEBUGGER_MAX_COMMAND_OUTPUT_BYTES_SETTING]:
-    "debugger.max_command_output_bytes",
-} as const satisfies Partial<Record<string, AnalysisSettingId>>;
-
-const runtimeDebuggerSetting = (
-  admission: DebuggerAdmissionLimit,
-): AnalysisSettingId | undefined =>
-  RUNTIME_DEBUGGER_SETTINGS[
-    admission.setting as keyof typeof RUNTIME_DEBUGGER_SETTINGS
-  ];
-
-/** Structured limit for a debugger budget that update_analysis_settings can change. */
 export const debuggerAnalysisLimit = (admission: DebuggerAdmissionLimit) => {
   const setting = runtimeDebuggerSetting(admission);
   return setting === undefined
@@ -78,7 +72,6 @@ export const debuggerAnalysisLimit = (admission: DebuggerAdmissionLimit) => {
     : analysisSettingLimit(setting, admission.value, admission.source);
 };
 
-/** Structured facts a limit error exposes. The sentence is display text. */
 export const debuggerAdmissionDiagnostics = (
   admission: DebuggerAdmissionLimit,
 ) => {
@@ -100,7 +93,6 @@ export const debuggerAdmissionDiagnostics = (
   };
 };
 
-/** Name the setting, the effective value, its source, and the range. */
 export const debuggerAdmissionRecovery = (
   admission: DebuggerAdmissionLimit,
 ): string => {
@@ -116,7 +108,6 @@ export const debuggerAdmissionRecovery = (
   return `The effective ${identity} value is ${String(admission.value)} ${admission.unit} (source ${admission.source}; default ${String(admission.defaultValue)} ${admission.unit}, floor ${String(admission.minimum)} ${admission.unit}, maximum ${String(admission.maximum)} ${admission.unit}). ${change}`;
 };
 
-/** Fixed startup deadline. Distinct from the shared command deadline setting. */
 export const fixedDeadlineGuidance = (
   what: string,
   timeoutMs: number,
@@ -125,7 +116,6 @@ export const fixedDeadlineGuidance = (
   remediationAction: `This ${String(timeoutMs)} ms deadline has no runtime override. Allow execution, cleanup and delivery headroom in the outer MCP client deadline. Confirm outstanding work and cleanup before retrying.`,
 });
 
-/** Shared command deadline. The setting, not a per-provider constant, owns the cap. */
 export const configurableDeadlineGuidance = (
   what: string,
   admission: DebuggerAdmissionLimit,
@@ -140,7 +130,6 @@ export const configurableDeadlineGuidance = (
   };
 };
 
-/** Capacity refusal whose projection carries the setting, value, source, and range. */
 export const debuggerResourceConstraintError = (
   operation: string,
   resource: "memory" | "transport",
@@ -158,23 +147,14 @@ export const debuggerResourceConstraintError = (
     `${summary} ${recovery}`,
     { ...facts, ...reported },
     {
-      remediationAction: `${remediation} ${recovery}`,
       diagnostics: facts,
-      ...(limit === undefined ? {} : { limit }),
+      ...(limit === undefined
+        ? { remediationAction: `${remediation} ${recovery}` }
+        : { limit }),
     },
   );
 };
 
-/**
- * Failure a debugger session keeps while its process is not confirmed stopped.
- * A later cleanup retry reports it again, so it keeps the primary outcome: a
- * cancellation stays a cancellation with the caller's reason instead of
- * becoming a capability refusal for the target.
- */
-/**
- * The cleanup observation and diagnostic an incomplete stop adds to any error
- * that reports it. The code projects as `details.diagnostics.debugger_cleanup`.
- */
 export const incompleteStopFacts = (
   { code, reason }: DebuggerCleanupIncomplete,
   resources: readonly string[],
@@ -226,7 +206,12 @@ const DETACH_TIMEOUT_MS = 1_000;
 const MAX_LATE_DEBUGGER_OUTPUT_BYTES = 64 * 1024;
 export type OwnedDebuggerDetachResult =
   | { readonly status: "no-inferior" }
-  | { readonly status: "detached"; readonly outputSink: "durable" };
+  | { readonly status: "detached"; readonly outputSink: "durable" }
+  | { readonly status: "inferior-ended" }
+  | {
+      readonly status: "unavailable";
+      readonly reason: string;
+    };
 export interface OwnedInferiorIdentity {
   readonly pid: string;
   readonly startTime: string;
@@ -234,7 +219,6 @@ export interface OwnedInferiorIdentity {
 
 export type ProcessStartTimeReader = (pid: string) => Promise<string | null>;
 
-/** Read one Linux identity; absence is distinct from unreadable or malformed data. */
 export const readLinuxProcessStartTime: ProcessStartTimeReader = async (
   pid,
 ) => {
@@ -261,7 +245,6 @@ export const readLinuxProcessStartTime: ProcessStartTimeReader = async (
   return parsed.startTime;
 };
 
-/** Confirm only that every previously identified inferior process has ended. */
 export const verifyOwnedInferiorsEnded = async (
   identities: Iterable<OwnedInferiorIdentity>,
   readStartTime: ProcessStartTimeReader = readLinuxProcessStartTime,
@@ -279,21 +262,57 @@ const detachAttempts = new WeakMap<
   object,
   Promise<OwnedDebuggerDetachResult>
 >();
-const detachOutcomes = new WeakMap<
-  object,
-  "confirmed" | "unconfirmed" | "inferior-ended"
->();
+export type VerifiedInferiorDisposition = Exclude<
+  InferiorDispositionState,
+  "unknown"
+>;
+
+type DetachOutcome =
+  | {
+      readonly kind: "confirmed";
+      readonly inferior: VerifiedInferiorDisposition;
+    }
+  | { readonly kind: "unconfirmed" }
+  | { readonly kind: "unavailable"; readonly reason: string };
+const detachOutcomes = new WeakMap<object, DetachOutcome>();
+
+type VerifiedDetachResult =
+  | { readonly status: "no-inferior" | "inferior-ended" }
+  | { readonly status: "detached"; readonly outputSink: "durable" };
 
 const isVerifiedDetachResult = (
   result: unknown,
-): result is OwnedDebuggerDetachResult =>
+): result is VerifiedDetachResult =>
   typeof result === "object" &&
   result !== null &&
-  (("status" in result && result.status === "no-inferior") ||
+  (("status" in result &&
+    (result.status === "no-inferior" || result.status === "inferior-ended")) ||
     ("status" in result &&
       result.status === "detached" &&
       "outputSink" in result &&
       result.outputSink === "durable"));
+
+const verifiedDisposition = (
+  result: VerifiedDetachResult,
+): VerifiedInferiorDisposition => {
+  switch (result.status) {
+    case "no-inferior":
+      return "none_observed";
+    case "detached":
+      return "detached";
+    case "inferior-ended":
+      return "exited";
+    default:
+      return result satisfies never;
+  }
+};
+
+const detachOutcomeFor = (result: OwnedDebuggerDetachResult): DetachOutcome =>
+  isVerifiedDetachResult(result)
+    ? { kind: "confirmed", inferior: verifiedDisposition(result) }
+    : result.status === "unavailable"
+      ? { kind: "unavailable", reason: result.reason }
+      : { kind: "unconfirmed" };
 
 const waitForInferiorDetach = async (
   session: object,
@@ -301,20 +320,16 @@ const waitForInferiorDetach = async (
 ): Promise<OwnedDebuggerDetachResult | undefined> => {
   let attempt = detachAttempts.get(session);
   if (attempt === undefined) {
-    // Providers may use `this` to access their command transport.
     const pending = Promise.resolve().then(() => detach.call(session));
     const tracked = pending.then(
       (result) => {
         detachAttempts.delete(session);
-        detachOutcomes.set(
-          session,
-          isVerifiedDetachResult(result) ? "confirmed" : "unconfirmed",
-        );
+        detachOutcomes.set(session, detachOutcomeFor(result));
         return result;
       },
       (cause: unknown) => {
         detachAttempts.delete(session);
-        detachOutcomes.set(session, "unconfirmed");
+        detachOutcomes.set(session, { kind: "unconfirmed" });
         throw cause;
       },
     );
@@ -337,20 +352,16 @@ const waitForInferiorDetach = async (
 interface OwnedDebuggerProcess {
   readonly id: string;
   readonly exited: boolean;
-  readonly inferiorStateUnknown?: () => boolean;
+  readonly verifiedInferior?: () => VerifiedInferiorDisposition | undefined;
   readonly verifyInferiorsEndedAfterExit?: () => Promise<boolean>;
   readonly launched: {
     readonly process: { kill(signal: NodeJS.Signals): boolean };
   };
-  /** Must return only after the provider verifies detachment or no inferior. */
-  /** Confirms no inferior, or detaches only after verifying a durable output sink. */
   readonly detachInferior?: () => Promise<OwnedDebuggerDetachResult>;
   readonly supervisor: {
     waitForExit(timeoutMs: number): Promise<boolean>;
-    /** WindowsOwnedProcess closes output only after the whole Job Object settles. */
     waitForOutputClose(timeoutMs: number): Promise<boolean>;
     unrefOutputStreams(): void;
-    /** Cap bytes retained after debugger shutdown while continuing to drain. */
     limitAdditionalOutputBytes(maxBytes: number): void;
     dispose(): void;
   };
@@ -361,6 +372,7 @@ const finishExitedDebuggerSession = async (
   debuggerName: string,
   platform: NodeJS.Platform,
   status: "stopped" | "already_exited",
+  inferior: InferiorDisposition,
 ): Promise<OwnedDebuggerStopResult> => {
   try {
     session.supervisor.limitAdditionalOutputBytes(
@@ -388,14 +400,25 @@ const finishExitedDebuggerSession = async (
   }
   if (platform !== "win32") session.supervisor.unrefOutputStreams();
   session.supervisor.dispose();
-  return { status };
+  return { status, inferior };
 };
 
-/**
- * Stop only the directly owned debugger process, never its process group or target.
- * The caller must permanently close command admission before the first attempt;
- * retries retain completed detach facts while process termination is pending.
- */
+const recordedDisposition = (
+  outcome: DetachOutcome | undefined,
+): InferiorDisposition | undefined => {
+  switch (outcome?.kind) {
+    case "confirmed":
+      return { state: outcome.inferior };
+    case "unavailable":
+      return { state: "unknown", reason: outcome.reason };
+    case "unconfirmed":
+    case undefined:
+      return undefined;
+    default:
+      return outcome satisfies never;
+  }
+};
+
 export const stopOwnedDebuggerProcess = async (
   session: OwnedDebuggerProcess,
   debuggerName: string,
@@ -410,10 +433,12 @@ export const stopOwnedDebuggerProcess = async (
         reason: `Owned ${debuggerName} inferior detach is still pending after the process exited.`,
       };
     const detachOutcome = detachOutcomes.get(session);
-    if (
-      detachOutcome === "unconfirmed" ||
-      (detachOutcome === undefined && session.inferiorStateUnknown?.() === true)
-    ) {
+    let inferior = recordedDisposition(detachOutcome);
+    if (inferior === undefined && detachOutcome === undefined) {
+      const verified = session.verifiedInferior?.();
+      if (verified !== undefined) inferior = { state: verified };
+    }
+    if (inferior === undefined) {
       try {
         if ((await session.verifyInferiorsEndedAfterExit?.()) !== true)
           return {
@@ -421,7 +446,8 @@ export const stopOwnedDebuggerProcess = async (
             code: "inferior-disposition-unverified",
             reason: `Owned ${debuggerName} inferior disposition was not verified before the debugger exited, and no owner proof confirms the identified inferior processes have ended.`,
           };
-        detachOutcomes.set(session, "inferior-ended");
+        detachOutcomes.set(session, { kind: "confirmed", inferior: "exited" });
+        inferior = { state: "exited" };
       } catch (cause: unknown) {
         return {
           status: "incomplete",
@@ -435,6 +461,7 @@ export const stopOwnedDebuggerProcess = async (
       debuggerName,
       platform,
       "already_exited",
+      inferior,
     );
   }
   if (platform === "win32")
@@ -443,14 +470,12 @@ export const stopOwnedDebuggerProcess = async (
       code: "windows-stop-unsafe",
       reason: `Owned ${debuggerName} process cannot be stopped safely on Windows because job termination can also terminate its inferior processes.`,
     };
-  // Admission remains closed once cleanup starts. A verified detach is an
-  // owned completion fact, even when terminating the debugger later fails.
-  // Retrying the command transport can no longer improve that fact and may
-  // block termination if shutdown already made the transport unavailable.
-  if (detachOutcomes.get(session) !== "confirmed") {
+  const detachOutcome = detachOutcomes.get(session);
+  let inferior = recordedDisposition(detachOutcome);
+  if (inferior === undefined) {
     try {
       if (session.detachInferior === undefined) {
-        detachOutcomes.set(session, "unconfirmed");
+        detachOutcomes.set(session, { kind: "unconfirmed" });
         return {
           status: "incomplete",
           code: "detach-unsupported",
@@ -467,15 +492,15 @@ export const stopOwnedDebuggerProcess = async (
           code: "detach-timeout",
           reason: `Owned ${debuggerName} inferior detach was not verified within ${String(DETACH_TIMEOUT_MS)} ms. This release has no runtime override.`,
         };
-      if (!isVerifiedDetachResult(detached)) {
-        detachOutcomes.set(session, "unconfirmed");
+      if (detached.status === "unavailable") {
+        inferior = { state: "unknown", reason: detached.reason };
+      } else if (!isVerifiedDetachResult(detached)) {
         return {
           status: "incomplete",
           code: "detach-unconfirmed",
           reason: `Owned ${debuggerName} provider did not confirm no inferior or detachment with a durable output sink.`,
         };
-      }
-      detachOutcomes.set(session, "confirmed");
+      } else inferior = { state: verifiedDisposition(detached) };
     } catch (cause: unknown) {
       return {
         status: "incomplete",
@@ -497,6 +522,7 @@ export const stopOwnedDebuggerProcess = async (
         debuggerName,
         platform,
         "stopped",
+        inferior,
       );
     return {
       status: "incomplete",
@@ -509,10 +535,10 @@ export const stopOwnedDebuggerProcess = async (
     debuggerName,
     platform,
     "stopped",
+    inferior,
   );
 };
 
-/** What closing all sessions needs from a session it may have to retain. */
 interface RetainableDebuggerSession {
   readonly id: string;
   readonly launched: {
@@ -521,16 +547,6 @@ interface RetainableDebuggerSession {
   readonly supervisor: { ref(): void; unref(): void };
 }
 
-/**
- * Stop every owned session and retain failed sessions for possible recovery.
- * Callers must block replacement admission and drain in-flight starts until
- * this settles; incomplete cleanup leaves the old owner in the map for retry.
- *
- * Closing all sessions means their owner is finishing, so a retained session
- * stops holding the host's event loop, as a supervised provider does after
- * incomplete cleanup. Ownership in this process is unchanged, and a retry
- * restores the references.
- */
 export const closeOwnedDebuggerSessions = async <
   Session extends RetainableDebuggerSession,
 >(

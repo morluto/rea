@@ -7,13 +7,26 @@ import {
 } from "../../src/ports/AnalysisProvider.js";
 import { ok } from "../../src/domain/result.js";
 
-const FIXTURE_PROVIDER = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-} as const;
+export const createFixtureProviderIdentity = () =>
+  ({
+    id: "fixture",
+    name: "Fixture analysis provider",
+    version: "1",
+  }) as const;
 
-/** Wrap fixture output in the same atomic provider envelope as production. */
+const FIXTURE_PROVIDER = createFixtureProviderIdentity();
+
+export const noProviderEffects = () =>
+  ({
+    mutatesArtifact: false,
+    launchesProcess: false,
+    mayShowUi: false,
+    mayAccessNetwork: false,
+    mayWriteFilesystem: false,
+    changesPermissions: false,
+    requiresRoot: false,
+  }) as const satisfies CapabilityDescriptor["effects"];
+
 export const observed = (value: unknown) =>
   ok(createAnalysisExecution(value, FIXTURE_PROVIDER));
 

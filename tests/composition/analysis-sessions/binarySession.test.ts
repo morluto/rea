@@ -23,7 +23,11 @@ import { err, ok as resultOk } from "../../../src/domain/result.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
-import { observed as ok } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
+  observed as ok,
+} from "../../fixtures/analysisExecution.js";
 import {
   ControllableAnalysisClient,
   createBinarySessionTargets,
@@ -48,7 +52,6 @@ const client = (fail = false): AnalysisClient => ({
   close: () => Promise.resolve(resultOk(null)),
 });
 
-/** Open a target and run one address_name query, asserting both succeed. */
 const openAndExecuteAddressName = async (
   session: BinarySession,
   target: string,
@@ -58,7 +61,6 @@ const openAndExecuteAddressName = async (
   expect((await session.execute("address_name", parameters)).ok).toBe(true);
 };
 
-/** Shared network-reachability unknown input at one severity. */
 const networkReachabilityUnknown = (
   severity: "medium" | "high",
 ): RecordUnknownInput => ({
@@ -76,7 +78,6 @@ const networkReachabilityUnknown = (
   relationships: [],
 });
 
-/** Record the shared network-reachability unknown, asserting success. */
 const recordNetworkReachabilityUnknown = (
   session: BinarySession,
   severity: "medium" | "high",
@@ -791,7 +792,6 @@ describe("Evidence display metadata refresh", () => {
         expect(replay.value.result).toEqual(initial.value.result);
         expect(replay.value.subject?.path).toBe(target);
         expect(calls).toEqual(callsAfterInitialRead);
-        // Import follows the same display-refresh path without poisoning the session.
         expect(
           session.importAnalysisSnapshot({
             ...baseline.value,
@@ -1414,15 +1414,7 @@ describe("typed unavailability without dispatching", () => {
           operation: "address_name",
           available: false,
           reason: "fixture intentionally omits symbol lookup",
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
           limitations: ["No symbol lookup implementation."],
         },
       ],
@@ -1455,7 +1447,6 @@ describe("typed unavailability without dispatching", () => {
     const session = createTestBinarySession(() => client());
     expect((await session.execute("binary_overview", {})).ok).toBe(false);
     expect((await session.open(first)).ok).toBe(true);
-    // The call has been admitted but has not resumed after the transition wait.
     const admitted = session.execute("binary_overview", {});
     const closing = session.close();
     expect((await admitted).ok).toBe(true);
@@ -1528,6 +1519,9 @@ it.each(["direct", "composed"] as const)(
     });
     await awaitAcknowledgement(loading.promise, opening, "snapshot load");
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = { request: "cancel queued call" };
     const call =
       entry === "direct"
@@ -1635,7 +1629,6 @@ describe("active client replacement", () => {
     const reopening = session.openResolvedTarget(preview.value, {
       signal: controller.signal,
     });
-    // The resolved route needs no I/O; one event-loop turn lets it reach the drain.
     await new Promise<void>((resolve) => setImmediate(resolve));
     controller.abort();
     const switching = session.open(second);
@@ -1696,7 +1689,6 @@ describe("cancellation during profile resolution", () => {
           cause: failure,
         },
       });
-      // Allow Node to report any rejection abandoned by the cancellation path.
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(session.activeTarget()).toBeUndefined();
     } finally {
@@ -1941,13 +1933,10 @@ it("requires explicit close before an external mutation of an active Ghidra sess
     mutate,
     (_value, error) => error,
   );
-  expect(result).toMatchObject({
-    ok: false,
-    error: {
-      message: expect.stringContaining(
-        "Close the active Ghidra session explicitly",
-      ),
-    },
+  if (result.ok) throw new Error("external mutation was admitted");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "capability_unavailable",
+    remediation: { action: expect.stringContaining("call close_binary") },
   });
   expect(mutate).not.toHaveBeenCalled();
   expect(session.activeTarget()?.path).toBe(target);
@@ -1959,11 +1948,7 @@ describe("reference truncation forwarding", () => {
     referencesTruncated: boolean | undefined,
     calls: string[],
   ): AnalysisProvider => {
-    const identity = {
-      id: "fixture",
-      name: "Fixture analysis provider",
-      version: "1",
-    } as const;
+    const identity = createFixtureProviderIdentity();
     return {
       identity: () => identity,
       resolveAnalysisProfile: () =>
@@ -1978,15 +1963,7 @@ describe("reference truncation forwarding", () => {
           operation: "xrefs",
           available: true,
           reason: null,
-          effects: {
-            mutatesArtifact: false,
-            launchesProcess: false,
-            mayShowUi: false,
-            mayAccessNetwork: false,
-            mayWriteFilesystem: false,
-            changesPermissions: false,
-            requiresRoot: false,
-          },
+          effects: noProviderEffects(),
           limitations: [],
         },
       ],

@@ -64,7 +64,17 @@ it("rejects invalid request options at their input paths", () => {
     [
       { headers: [header(literal("agent"), "User-Agent")] },
       ["headers", 0, "name"],
-      "cannot set",
+      "cannot set User-Agent: the browser controls it",
+    ],
+    [
+      { headers: [header(literal("trace"), "Sec-Trace")] },
+      ["headers", 0, "name"],
+      "cannot set Sec-Trace: names starting with Proxy- or Sec- are reserved",
+    ],
+    [
+      { headers: [header(literal("auth"), "proxy-authorization")] },
+      ["headers", 0, "name"],
+      "cannot set proxy-authorization: names starting with Proxy- or Sec-",
     ],
     [
       { headers: [header(literal("a\r\nX-B: b"))] },
@@ -100,7 +110,6 @@ interface FakeFetch {
 
 const fakePage = (options: {
   readonly url?: string;
-  /** The origin the page reports when the request is sent, if it moved after the check. */
   readonly sendingOrigin?: string;
   readonly cookies?: readonly { name: string; value: string }[];
   readonly storage?: Record<string, string>;
@@ -124,8 +133,6 @@ const fakePage = (options: {
       fn: (arg: Arg) => Result | Promise<Result>,
       arg: Arg,
     ): Promise<Result> => {
-      // Like Playwright, run the callback from its source text with a cloned
-      // argument, so it cannot reach this module's imports or closures.
       const pageFunction = new Function(
         "arg",
         `return (${fn.toString()})(arg);`,
@@ -232,7 +239,6 @@ describe("request dispatch boundary", () => {
     const page = fakePage({});
     const evaluate = page.evaluate.bind(page);
     vi.spyOn(page, "evaluate").mockImplementation((fn, arg) => {
-      // Advance the page clock at evaluation without expiring the host's monotonic clock.
       vi.setSystemTime(Date.now() + 20);
       return evaluate(fn, arg);
     });
@@ -889,7 +895,9 @@ describe("saved value credentials and limits", () => {
     await expect(
       perform(fakePage({}), parsed.actions[0]!, secrets),
     ).rejects.toThrow("is not JSON");
-    expect(() => secrets.savedValue("folder")).toThrow();
+    expect(() => secrets.savedValue("folder")).toThrow(
+      "No earlier step saved folder",
+    );
   });
 
   it.each([
@@ -1331,21 +1339,13 @@ interface FakeResponse {
   readonly url: string;
   readonly status: number;
   readonly body: string;
-  /** A request already running when the step began, such as an earlier autosave. */
   readonly earlier?: boolean;
-  /** The body size the browser received, when it differs from the body's. */
   readonly size?: number;
   readonly encoding?: string;
-  /** The Content-Length the response declares. */
   readonly length?: string;
-  /** A body still arriving: the text resolves with it. */
   readonly late?: Promise<string>;
 }
 
-/**
- * A page whose click starts the given requests, emitting each that did not start earlier to request listeners, and
- * answers them in order; waitForResponse resolves with the first answer it names once the click acted.
- */
 const uiPage = (responses: readonly FakeResponse[], clickFails = false) => {
   const order: string[] = [];
   const reads = { count: 0 };
@@ -1703,6 +1703,9 @@ describe("saved response limits and deadlines", () => {
         },
       ]);
       const cancel = new AbortController();
+      cancel.signal.addEventListener("abort", (event) => {
+        event.stopImmediatePropagation();
+      });
       const outcome = perform(
         page,
         parsed.actions[0]!,
@@ -1768,7 +1771,6 @@ describe("saved response limits and deadlines", () => {
         url: `${ORIGIN}/api/items`,
         status: 201,
         body: '{"id":"item-9"}',
-        // Two million three-byte characters, as CJK text spells them in UTF-8.
         size: 6_000_000,
       },
     ]);
@@ -1833,8 +1835,6 @@ it.each([
   "rejects an oversized %s %s before encoding or dispatch",
   async (kind, _size, unit, allowanceFraction) => {
     const repetitions = 1_000;
-    // One CJK code unit expands to nine ASCII bytes. The Unicode rows fit
-    // as raw text and exceed the current heap allowance only after encoding.
     const value = unit.repeat(
       Math.ceil(
         (scenarioSerializationAllowance() * allowanceFraction) / repetitions,

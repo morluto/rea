@@ -2,16 +2,10 @@ import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { jadxBridgeIdentity } from "../../../dist/android/JadxRelease.js";
+import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
 
-/** Retained Java diagnostics tail; a failing bridge can be arbitrarily noisy. */
 const STDERR_TAIL_BYTES = 64 * 1024;
 
-/**
- * Input schemas and property types the bridge advertises for the tools it
- * reimplements. REA owns these, so a caller can page, select over one overload
- * and read manifest facts without depending on whichever schema the pinned
- * engine happens to publish.
- */
 const expectedInputs = {
   list_classes: {
     properties: { offset: "integer", limit: "integer", query: "string" },
@@ -56,7 +50,6 @@ const expectedInputs = {
   get_android_manifest: { properties: {}, required: [] },
 };
 
-/** Prove the real bridge advertises a serializable, REA-owned tool catalog. */
 export const verifyAndroidBridgeCatalog = async ({
   java,
   jar,
@@ -76,7 +69,9 @@ export const verifyAndroidBridgeCatalog = async ({
   transport.stderr?.on("data", (chunk) => {
     diagnostics = `${diagnostics}${chunk}`.slice(-STDERR_TAIL_BYTES);
   });
-  const client = new Client({ name: "rea-bridge-catalog", version: "1" });
+  const client = completeEvidenceClient(
+    new Client({ name: "rea-bridge-catalog", version: "1" }),
+  );
   try {
     await client.connect(transport);
     assert.deepEqual(

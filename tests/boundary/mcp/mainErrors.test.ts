@@ -30,7 +30,6 @@ const wrappedListenerDisconnect = (
     Object.assign(new Error("SECRET listener stack"), { code }),
     "serving",
   );
-  // Consumers must use the owner's parsed facts, not re-read its native cause.
   Object.defineProperty(error, "cause", { value: new Error("opaque cause") });
   return error;
 };
@@ -100,6 +99,16 @@ describe("MCP runtime errors", () => {
     {
       name: "a broken pipe",
       cause: Object.assign(new Error("SECRET broken pipe"), { code: "EPIPE" }),
+      message: MCP_CONNECTION_LOST,
+    },
+    {
+      name: "a broken pipe whose reported code changes on a second read",
+      get cause() {
+        const codes = ["EPIPE", "EIO"];
+        return Object.defineProperty(new Error("SECRET broken pipe"), "code", {
+          get: () => codes.shift(),
+        });
+      },
       message: MCP_CONNECTION_LOST,
     },
     ...notConnectedCases,

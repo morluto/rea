@@ -46,7 +46,6 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()));
 });
 
-/** An echo server whose protocol onclose hook counts as a shutdown, as rea's provider cleanup does. */
 const createEchoServer = (onShutdown: () => void): RequestTrackingMcpServer => {
   const server = new RequestTrackingMcpServer({
     name: "echo-fixture",
@@ -99,7 +98,6 @@ const connect = async (url: string) => {
   return { transport, client };
 };
 
-/** Reserve an ephemeral port, release it, and return the number for a later bind. */
 const listenEphemeral = async (): Promise<number> =>
   new Promise((resolve, reject) => {
     const probe = createServer();
@@ -119,7 +117,6 @@ const echo = async (client: Client, text: string): Promise<unknown> => {
   return result.content;
 };
 
-/** Return the socket that actually carried a complete reply. */
 const keepAliveRequest = (
   agent: Agent,
   url: URL,
@@ -161,7 +158,6 @@ const waitForSocketClose = async (socket: Socket) => {
     });
 };
 
-/** A new client's initialize as the bridge hands it to the slot: no session id yet. */
 const initializeRequest = (): Request =>
   new Request("http://127.0.0.1/mcp", {
     method: "POST",
@@ -180,6 +176,42 @@ const initializeRequest = (): Request =>
       },
     }),
   });
+
+const sessionPost = (sessionId: string, body: unknown): Request =>
+  new Request("http://127.0.0.1/mcp", {
+    method: "POST",
+    headers: {
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-session-id": sessionId,
+    },
+    body: JSON.stringify(body),
+  });
+
+const echoCall = {
+  jsonrpc: "2.0",
+  id: 2,
+  method: "tools/call",
+  params: { name: "echo", arguments: { text: "kept" } },
+};
+
+const initializationResult = async (response: Response): Promise<unknown> => {
+  const body = await response.text();
+  const results = body.split(/\r?\n/u).flatMap((line) => {
+    if (!line.startsWith("data: ")) return [];
+    const payload = line.slice("data: ".length);
+    if (payload.length === 0) return [];
+    const message = JSON.parse(payload) as { result?: unknown };
+    return message.result === undefined ? [] : [message.result];
+  });
+  expect(results).toHaveLength(1);
+  return results[0];
+};
+
+const completedInitialization = {
+  protocolVersion: "2025-11-25",
+  serverInfo: { name: "echo-fixture", version: "1" },
+};
 
 it("closes a bound listener without announcing it when startup aborts during factory creation", async () => {
   const controller = new AbortController();
@@ -219,16 +251,16 @@ it("announces the bound URL and serves one session at a time on one live instanc
   await expect(echo(first.client, "hi")).resolves.toEqual([
     { type: "text", text: "hi" },
   ]);
-  // A new client's initialize replaces the open session; the earlier client is refused.
   const second = await connect(served.url);
   expect(second.transport.sessionId).toEqual(expect.any(String));
   expect(second.transport.sessionId).not.toBe(sessionId);
-  await expect(echo(first.client, "stale")).rejects.toThrow();
+  await expect(echo(first.client, "stale")).rejects.toThrow(
+    "Session not found",
+  );
   await expect(echo(second.client, "live")).resolves.toEqual([
     { type: "text", text: "live" },
   ]);
   await first.client.close();
-  // DELETE ends the session, not the server: the instance keeps serving.
   await second.transport.terminateSession();
   expect(second.transport.sessionId).toBeUndefined();
   await second.client.close();
@@ -242,7 +274,6 @@ it("announces the bound URL and serves one session at a time on one live instanc
     messages().filter((msg) => msg === "MCP HTTP session opened"),
   ).toHaveLength(3);
   expect(messages()).toContain("MCP HTTP session replaced by a new client");
-  // Closing the listener with a session open is the shutdown the instance's hook waits for.
   await served.close();
   expect(shutdownHooks()).toBe(1);
   await third.client.close();
@@ -258,18 +289,129 @@ it("keeps the instance's shutdown hook when two initialize requests race to repl
   );
   const opened = await slot.handle(initializeRequest());
   expect(opened.status).toBe(200);
-  // Both requests see the same open session and end it in lockstep.
+  await expect(initializationResult(opened)).resolves.toMatchObject(
+    completedInitialization,
+  );
   const raced = await Promise.all([
     slot.handle(initializeRequest()),
     slot.handle(initializeRequest()),
   ]);
-  expect(raced.map((response) => response.status).sort()).toEqual([200, 400]);
-  const winner = raced.find((response) => response.status === 200);
-  expect(winner?.headers.get("mcp-session-id")).toEqual(expect.any(String));
+  expect(raced.map((response) => response.status)).toEqual([200, 200]);
+  const ids = raced.map((response) => response.headers.get("mcp-session-id"));
+  expect(ids[0]).toEqual(expect.any(String));
+  expect(ids[1]).toEqual(expect.any(String));
+  expect(ids[0]).not.toBe(ids[1]);
+  for (const response of raced) {
+    await expect(initializationResult(response)).resolves.toMatchObject(
+      completedInitialization,
+    );
+  }
   expect(shutdownHooks).toBe(0);
-  // Only the slot's own close is the shutdown the instance's hook waits for.
   await slot.close();
   expect(shutdownHooks).toBe(1);
+});
+
+it("refuses a session id that is not live and does not arm a transport", async () => {
+  let connections = 0;
+  const server = createEchoServer(() => undefined);
+  const connectServer = server.connect.bind(server);
+  const admitted = phaseGate();
+  server.connect = async (transport) => {
+    connections += 1;
+    await admitted.hold();
+    await connectServer(transport);
+  };
+  const slot = new McpSessionSlot(server, undefined);
+  let arming: Promise<Response> | undefined;
+  try {
+    const absent = await slot.handle(sessionPost("missing-session", echoCall));
+    expect(absent.status).toBe(404);
+    await expect(absent.json()).resolves.toMatchObject({
+      error: { message: "Session not found" },
+    });
+    expect(connections).toBe(0);
+
+    arming = slot.handle(initializeRequest());
+    await admitted.reached(arming, "transport connect");
+    const during = await slot.handle(sessionPost("missing-session", echoCall));
+    expect(during.status).toBe(404);
+    await expect(during.json()).resolves.toMatchObject({
+      error: { message: "Session not found" },
+    });
+    expect(connections).toBe(1);
+    admitted.release();
+    const opened = await arming;
+    expect(opened.status).toBe(200);
+    const sessionId = opened.headers.get("mcp-session-id");
+    expect(sessionId).toEqual(expect.any(String));
+
+    const wrong = await slot.handle(sessionPost("other-session", echoCall));
+    expect(wrong.status).toBe(404);
+    expect(connections).toBe(1);
+
+    const live = await slot.handle(sessionPost(sessionId ?? "", echoCall));
+    expect(live.status).toBe(200);
+    expect(await live.text()).toContain('"text":"kept"');
+    expect(connections).toBe(1);
+  } finally {
+    admitted.release();
+    await arming?.catch(() => undefined);
+    await slot.close();
+  }
+});
+
+it("refuses an unknown session id without waiting for a session drain", async () => {
+  const drainHold = phaseGate();
+  const server = createEchoServer(() => undefined);
+  const drain = server.drainRequests.bind(server);
+  server.drainRequests = async (timeoutMs) => {
+    await drainHold.hold();
+    return drain(timeoutMs);
+  };
+  const slot = new McpSessionSlot(server, undefined);
+  let replacement: Promise<Response> | undefined;
+  let matching: Promise<Response> | undefined;
+  try {
+    const opened = await slot.handle(initializeRequest());
+    const sessionId = opened.headers.get("mcp-session-id");
+    expect(sessionId).toEqual(expect.any(String));
+    await expect(initializationResult(opened)).resolves.toMatchObject(
+      completedInitialization,
+    );
+    let replaced = false;
+    replacement = slot.handle(initializeRequest()).then((response) => {
+      replaced = true;
+      return response;
+    });
+    await drainHold.reached(replacement, "session drain");
+    const stale = await slot.handle(sessionPost("missing-session", echoCall));
+    expect(stale.status).toBe(404);
+    await expect(stale.json()).resolves.toMatchObject({
+      error: { message: "Session not found" },
+    });
+    expect(replaced).toBe(false);
+    let matched = false;
+    matching = slot
+      .handle(sessionPost(sessionId ?? "", echoCall))
+      .then((response) => {
+        matched = true;
+        return response;
+      });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(matched).toBe(false);
+    drainHold.release();
+    expect((await matching).status).toBe(404);
+    const replacedResponse = await replacement;
+    expect(replacedResponse.status).toBe(200);
+    await expect(initializationResult(replacedResponse)).resolves.toMatchObject(
+      completedInitialization,
+    );
+    expect(replaced).toBe(true);
+  } finally {
+    drainHold.release();
+    await Promise.allSettled([replacement, matching]);
+    await slot.close();
+  }
 });
 
 it("serves plain routes beside the MCP endpoint and answers unknown paths with 404", async () => {
@@ -312,8 +454,6 @@ it("refuses a non-loopback bind without an operator host allowlist as a typed li
   const refused = start({ host: "0.0.0.0", port });
   await expect(refused).rejects.toBeInstanceOf(StreamableHttpListenError);
   await expect(refused).rejects.toThrow(/MCP_ALLOWED_HOSTS/u);
-  // The refusal happens after the bind, so the staged close must have released it.
-  // `start` owns the re-bound listener: afterEach closes it even if an assertion above throws.
   const rebind = start({ host: "127.0.0.1", port });
   await expect(rebind).resolves.toMatchObject({
     served: { close: expect.any(Function) },
@@ -400,6 +540,33 @@ it("serves every declared repeated host while refusing undeclared hosts and orig
       })
     ).status,
   ).toBe(403);
+});
+
+it("admits declared hosts on a loopback bind alongside the loopback names", async () => {
+  const { served } = await start({
+    host: "127.0.0.1",
+    allowedHosts: mcpAllowedHostsTextSchema.parse("rea.lan"),
+    routes: [
+      {
+        method: "GET",
+        path: "/probe",
+        handle: () => Response.json({ allowed: true }),
+      },
+    ],
+  });
+  const url = new URL(served.url);
+  expect(url.hostname).toBe("127.0.0.1");
+  url.pathname = "/probe";
+  for (const host of ["rea.lan", "127.0.0.1", "localhost"]) {
+    const response = await rawHttpRequest(url, {
+      headers: {
+        host: `${host}:${url.port}`,
+        origin: `http://${host}:${url.port}`,
+      },
+    });
+    expect(response.status, host).toBe(200);
+  }
+  await expectForeignHostRefused(url);
 });
 
 it("announces an admitted non-loopback URL and gates it on the operator allowlist", async () => {
@@ -680,7 +847,6 @@ it("keeps a session whose transport shutdown failed so the next close retries it
     }),
     undefined,
   );
-  // The slot binds the transport's close when it arms, so the spy must exist before the first request.
   const close = vi
     .spyOn(WebStandardStreamableHTTPServerTransport.prototype, "close")
     .mockImplementationOnce(() => Promise.reject(new Error("transport stuck")));
@@ -718,7 +884,6 @@ it("answers an oversized sessionless POST promptly instead of stalling on the pr
   const { served } = await start();
   const { client } = await connect(served.url);
   const url = new URL(served.url);
-  // The SDK refuses the body as soon as it exceeds the bound, so the upload may end in a broken pipe.
   await rawHttpRequest(url, {
     method: "POST",
     headers: {
@@ -757,7 +922,6 @@ it("closes the connection after a reply sent before the request body was read, o
     expect(unread.status).toBe(404);
     expect(unread.headers.connection).toBe("close");
     await waitForSocketClose(unread.socket);
-    // Node's parser refuses a chunked GET body itself; a declared Content-Length reaches the bridge.
     const bodyOnGet = await keepAliveRequest(agent, new URL("/nowhere", url), {
       method: "GET",
       headers: { "content-type": "text/plain", "content-length": "15" },
@@ -797,7 +961,6 @@ it("answers a method Fetch refuses instead of letting it escape the request guar
   await client.close();
 });
 
-/** One request with a caller-controlled request target, which URL-based clients normalize away. */
 const rawTargetRequest = (
   served: URL,
   target: string,
@@ -849,13 +1012,11 @@ it("keeps a network-path request target as a path and refuses absolute-form targ
   );
   const absolute = await rawTargetRequest(url, "http://attacker.example/card");
   expect(absolute.status).toBe(400);
-  // Dot segments would route a different path than the one requested; they are refused, not canonicalized.
   for (const target of ["/public/../mcp", "/public/%2e%2e/mcp", "/./mcp"])
     expect((await rawTargetRequest(url, target)).status).toBe(400);
   expect((await rawTargetRequest(url, "/card?x=1")).status).toBe(200);
   const plain = await rawTargetRequest(url, "/card");
   expect(plain.status).toBe(200);
-  // Both successful route calls saw only the bound host, never the attacker-selected one.
   expect(seen).toEqual([`127.0.0.1:${url.port}`, `127.0.0.1:${url.port}`]);
 });
 
@@ -1189,7 +1350,6 @@ it.each(["chunk", "headers"])(
     let cancelled = 0;
     const source = new ReadableStream<Uint8Array>({
       start(controller) {
-        // Node's Response accepts this malformed producer; the HTTP writer rejects it.
         controller.enqueue(
           failure === "chunk"
             ? ({} as unknown as Uint8Array)
@@ -1228,7 +1388,9 @@ it.each(["chunk", "headers"])(
       await waitFor(() => {
         expect(cancelled).toBe(1);
       });
-      expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+      // A busy dispatch is transient, so it is answered 429 with Retry-After
+      // rather than the 503 this listener uses for a terminal cleanup failure.
+      expect((await fetch(new URL("/health", served.url))).status).toBe(429);
       let closed = false;
       closing = served.prepareShutdown().then(() => {
         closed = true;
@@ -1311,7 +1473,11 @@ it("retains failed response cleanup and blocks provider teardown and further adm
   try {
     await response.body?.cancel();
     await waitFor(async () => {
-      expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+      const refused = await fetch(new URL("/health", served.url));
+      expect(refused.status).toBe(503);
+      // Terminal, unlike the transient 429: no retry hint may be sent, or the
+      // documented distinction between the two refusals is not observable.
+      expect(refused.headers.get("retry-after")).toBeNull();
     });
     await expect(served.prepareShutdown()).rejects.toMatchObject({
       _tag: "ProviderAdapterError",
@@ -1327,7 +1493,6 @@ it("retains failed response cleanup and blocks provider teardown and further adm
     });
   } finally {
     await served.close().catch(() => undefined);
-    // The deliberate finalizer failure is retained; this fixture owns no real provider.
     servers.splice(servers.indexOf(served), 1);
   }
 });
@@ -1358,14 +1523,16 @@ it("retains plain-response admission until asynchronous cancellation settles", a
   });
   const response = await fetch(new URL("/stream", served.url));
   try {
-    expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+    // The held permit is a transient capacity refusal, not a terminal failure.
+    expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     await response.body?.cancel();
-    // The client-side cancel has already settled; only the deadline bounds this wait.
     await streamCancel.reached(
       new Promise(() => {}),
       "server stream cancellation",
     );
-    expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+    // Still transient after the cancel: the permit returns once the stream's
+    // cancellation settles, so this stays a retryable 429 rather than 503.
+    expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     expect(health).not.toHaveBeenCalled();
     streamCancel.release();
     await waitFor(async () => {
@@ -1566,7 +1733,8 @@ it("retains admission for an unread upload attached to a long response", async (
     await waitFor(() => {
       expect(received).toBe(true);
     });
-    expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+    // The unread upload holds the only permit, so this is a transient refusal.
+    expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     upload.destroy();
     await waitFor(async () => {
       expect((await fetch(new URL("/health", served.url))).status).toBe(200);
@@ -1611,10 +1779,8 @@ it("bounds HTTP input dispatch globally and releases admission when an upload le
         }),
       );
     }
-    // A plain route observes the same budget while both sessionless MCP probes
-    // wait for the rest of their bodies. Idle SSE connections consume no permit.
     await waitFor(async () => {
-      expect((await fetch(new URL("/health", served.url))).status).toBe(503);
+      expect((await fetch(new URL("/health", served.url))).status).toBe(429);
     });
     const refused = await rawHttpRequest(new URL(served.url), {
       method: "POST",
@@ -1624,7 +1790,10 @@ it("bounds HTTP input dispatch globally and releases admission when an upload le
         "content-length": String(4 * 1024 * 1024),
       },
     });
-    expect(refused.status).toBe(503);
+    // Capacity is transient, so the refusal is retryable and says so. The
+    // terminal cleanup failure below keeps 503 and sends no Retry-After.
+    expect(refused.status).toBe(429);
+    expect(refused.headers["retry-after"]).toBe("1");
     expect(refused.headers.connection).toBe("close");
     uploads[0]?.destroy();
     await pending[0];
@@ -1809,12 +1978,10 @@ it.each(["replacement", "DELETE", "shutdown"])(
           "mcp-session-id": sessionId ?? "",
         },
         body,
-        // Node requires duplex for streaming Web Requests.
         duplex: "half",
       } as RequestInit),
     );
     try {
-      // With no stream prefetch, this proves the SDK is waiting on the old body.
       await requestBodyRead.reached(pending, "request body read");
       if (ending === "shutdown") await slot.close();
       else {
@@ -1883,8 +2050,6 @@ it.each(["replacement", "shutdown"])(
         }),
       );
       try {
-        // Exercise public Request/SDK scheduling, without mocking dispatch or
-        // requiring one particular number of internal SDK await boundaries.
         for (let step = 0; step < offset; step += 1) await Promise.resolve();
         if (ending === "replacement") {
           expect((await slot.handle(initializeRequest())).status).toBe(200);
@@ -1944,7 +2109,6 @@ it.each(["after timeout", "during drain"])(
         },
         body: await initializeRequest().text(),
       }).catch((cause: unknown) => {
-        // Full shutdown closes listener sockets, including this pending handover.
         if (shutdownTiming === "during drain") return undefined;
         throw cause;
       });

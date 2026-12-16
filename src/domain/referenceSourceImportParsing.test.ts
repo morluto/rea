@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 
+import { analysisErrorRemediationAction } from "./analysisErrorPresentation.js";
 import { javaScriptMemberMutationRefusal } from "./javascript/javascriptSemanticWorkAllowance.js";
 import { parseReferenceSourceImports } from "./referenceSourceImportParsing.js";
 
-/** Conditional self-selections before one member write (#8294). */
 const SOURCE = [
   "function probe(input, env) { var m; if (env.first) m = env.first.info;",
   ...Array.from(
@@ -16,6 +16,31 @@ const SOURCE = [
   'const other = require.call(null, "./other");',
   'import("./lazy");',
 ].join("\n");
+
+it.each([
+  "",
+  'async function acquire() { return await import("node:events"); }',
+  'const acquired = process.getBuiltinModule("events");',
+])(
+  "keeps default-budget require proofs beside unrelated acquisitions: %s",
+  (extra) => {
+    const parsed = parseReferenceSourceImports(
+      "probe.js",
+      Buffer.from(SOURCE + "\n" + extra),
+      "JavaScript",
+      "commonjs",
+    );
+    expect(parsed.relationships.map(({ kind, to }) => [kind, to])).toEqual(
+      expect.arrayContaining([
+        ["requires", "./other"],
+        ["imports", "./lazy"],
+      ]),
+    );
+    expect(parsed.limitations).not.toContainEqual(
+      expect.stringContaining("member-mutation phase was refused"),
+    );
+  },
+);
 
 it("keeps declaration-level imports when the member-mutation phase is refused", () => {
   const admitted = parseReferenceSourceImports(
@@ -41,7 +66,6 @@ it("keeps declaration-level imports when the member-mutation phase is refused", 
     ["imports", "./lazy"],
   ]);
   expect(refused.parse_failures).toEqual([]);
-  // The limitation carries the owning formatter's recovery for this file.
   const owner = javaScriptMemberMutationRefusal(
     "analyze_javascript_semantics",
     {
@@ -49,11 +73,13 @@ it("keeps declaration-level imports when the member-mutation phase is refused", 
       source: "setting",
     },
   );
+  const recovery = analysisErrorRemediationAction(owner);
+  if (recovery === undefined)
+    throw new Error("expected typed member-mutation recovery");
   expect(
     refused.limitations.filter(
       (limitation) =>
-        limitation.includes("probe.js") &&
-        limitation.includes(owner.remediationAction ?? "<missing>"),
+        limitation.includes("probe.js") && limitation.includes(recovery),
     ),
   ).toHaveLength(1);
 });

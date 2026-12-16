@@ -55,6 +55,7 @@ import {
 import { failedConfigurationMessage } from "./SetupClients.js";
 import {
   setupInstallFailure,
+  setupInstallerDiagnostic,
   type SetupHopperInstallResult,
 } from "./SetupInstallFailure.js";
 import {
@@ -117,13 +118,11 @@ export const filterClientsNeedingConfigure = async (
   return detectedClients.filter((_, index) => needs[index]);
 };
 
-/** Refuse a Node.js runtime REA does not support before any setup work. */
 export const hostRemediation = (host: SetupHost): string | undefined =>
   supportsNodeVersion(host.nodeVersion)
     ? undefined
     : `Install ${SUPPORTED_NODE_VERSION_PROSE} and rerun setup.`;
 
-/** Production setup effects for Hopper, agent configuration, and the canonical skill directory. */
 export const systemSetupHost = (
   selectedDoctorHost: DoctorHost | undefined = undefined,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -174,6 +173,7 @@ export const systemSetupHost = (
   ]);
   return {
     platform,
+    architecture: doctorHost.architecture,
     homeDirectory,
     ...(platform === "linux"
       ? {
@@ -257,8 +257,8 @@ export const systemSetupHost = (
               packageFailure: result.packageFailure,
               platform: "linux",
               download: result.download,
+              distribution: result.distribution,
             });
-            // A failed vendor request is already described by its owned facts.
             const detail =
               result.download !== undefined
                 ? undefined
@@ -315,7 +315,13 @@ export const systemSetupHost = (
       }),
     detectedClients: () => detectClients(homeDirectory, platform, environment),
     supportedClients: () =>
-      resolveSupportedClients(homeDirectory, platform, environment),
+      resolveSupportedClients(
+        homeDirectory,
+        platform,
+        environment,
+        undefined,
+        resources,
+      ),
     ...clientConfigurationOperations(
       resources,
       doctorHost.resolveProviderRequestBudget,
@@ -362,21 +368,6 @@ const desktopBuildHost = (
     doctorHost.clientRegistrations,
     resources,
   );
-
-const setupInstallerDiagnostic = (
-  value: string | undefined,
-): string | undefined => {
-  if (value === undefined) return undefined;
-  const normalized = value
-    .replace(/\u001b(?:\[[0-9;?]*[ -/]*[@-~]|\([0-9A-Za-z]|[@-Z\\^_])/gu, "")
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "")
-    .replace(/\s+/gu, " ")
-    .trim();
-  if (normalized === "") return undefined;
-  return normalized.length <= 400
-    ? normalized
-    : `${normalized.slice(0, 397).trimEnd()}...`;
-};
 
 const clientConfigurationOperations = (
   resources: ArtifactResourceScope,
@@ -487,7 +478,6 @@ const configurationCleanupError = (
   return error;
 };
 
-/** Detect supported agents from their config files or stable installation markers. */
 export const detectClients = async (
   home: string,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
@@ -520,7 +510,6 @@ const exists = async (path: string): Promise<boolean> => {
     await access(path);
     return true;
   } catch (cause: unknown) {
-    // best-effort cleanup: optional host probing; absence means unavailable.
     void cause;
     return false;
   }

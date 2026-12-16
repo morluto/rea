@@ -1,13 +1,8 @@
-import { describe, it } from "vitest";
 import { fileURLToPath } from "node:url";
-import { RuleTester } from "oxlint/plugins-dev";
+import { createRuleTester } from "../support/createRuleTester.js";
 import rule from "../../scripts/lint/rules/project-wait-deadline.mjs";
 
-RuleTester.describe = describe;
-RuleTester.it = it;
-const tester = new RuleTester({
-  languageOptions: { parserOptions: { lang: "ts" } },
-});
+const tester = createRuleTester();
 const filename = fileURLToPath(
   new URL("../boundary/ruleControl.test.ts", import.meta.url),
 );
@@ -19,7 +14,6 @@ tester.run("project-wait-deadline", rule, {
     `${vitest} await expect.poll(() => ready, { message: "ready" }).toBe(true);`,
     `${vitest} await expect.poll(() => ready, { ["interval"]: 10 }).toBe(true);`,
     `import { waitFor } from "../support/testWait.js"; await waitFor(() => ready, { interval: 10 });`,
-    // Same names that are not Vitest's: a fixture method, or a shadowed local.
     `${vitest} await fixture.vi.waitFor(() => ready, { timeout: 5_000 });`,
     `import { expect } from "vitest"; const vi = { waitFor: (f: Function) => f() }; await vi.waitFor(() => ready);`,
     `import { vi } from "./local.js"; await vi.waitFor(() => ready);`,

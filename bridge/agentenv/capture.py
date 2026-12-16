@@ -66,7 +66,6 @@ def _apt(work: str, timeout: float) -> dict:
             'Debug::NoLocking "true";\n'
             'APT::Update::Error-Mode "any";\n'
         )
-    # apt keeps lists compressed as it fetched them, such as *_Packages.lz4 on Ubuntu.
     count = lambda: len([name for name in os.listdir(lists) if re.search(r"_Packages(\.\w+)?$", name)])  # noqa: E731
     # A marker left by an update that fetched nothing is not a success; download again.
     if os.path.exists(updated) and count() > 0:
@@ -80,7 +79,6 @@ def _apt(work: str, timeout: float) -> dict:
         return {"lists": count(), "updated": True, "error": f"{type(error).__name__}: {error}"}
     lists_fetched = count()
     if code == 0 and lists_fetched > 0:
-        # Only a whole update that fetched lists is kept, so a failed or empty one runs again.
         open(updated, "w").close()
         return {"lists": lists_fetched, "updated": True, "exit_code": code}
     if code == 0:
@@ -159,8 +157,6 @@ def _state_paths(values: list, work: str):
         path = os.path.normpath(os.path.join(home, relative))
         if ".." in relative.split("/") or not any(path.startswith(spelling + os.sep) for spelling in spellings):
             return None, f"The state path {value} is not under the computer's home, {home}."
-        # Every link on the way is followed, a dangling one too; a path that does not exist yet resolves
-        # through its nearest existing folder.
         resolved = os.path.realpath(path)
         if not resolved.startswith(real_home + os.sep):
             return None, f"The state path {value} leads through a link to {resolved}, which is not under the computer's home, {home}."
@@ -195,7 +191,6 @@ def start(arguments: dict) -> int:
         argv += ["--state-path", path]
     if arguments.get("package_file"):
         argv += ["--package-file", arguments["package_file"]]
-    # Reading and writing, so the capture never reads the end of its input between requests.
     reader = os.open(control, os.O_RDWR)
     process = None
     try:
@@ -208,7 +203,6 @@ def start(arguments: dict) -> int:
                     cwd=os.path.expanduser("~"), env=_environment(work), stdin=reader, stdout=out, stderr=progress,
                     start_new_session=True)
         except Exception as cause:
-            # Nothing will write exit. Record one and drop the FIFO, so stop does not wait on it.
             try:
                 with open(os.path.join(capture, "exit"), "w", encoding="utf-8") as handle:
                     handle.write("1")
@@ -297,7 +291,6 @@ def mark(arguments: dict) -> int:
     log = os.path.join(capture, "progress.log")
     if code is not None:
         return _say(_ended(capture, code))
-    # A checkpoint already taken, whose answer was lost, is answered from the capture's own log.
     taken = _event_line(log, 0, {"checkpoint"}, name)
     if taken is not None:
         return _say({"line": taken})
@@ -312,8 +305,6 @@ def stop(arguments: dict) -> int:
     control = os.path.join(capture, "control")
     deadline = time.monotonic() + arguments.get("timeout_s", 600)
     if _exit_code(capture) is None and not os.path.exists(control):
-        # Claim the folder exclusively. exist_ok would adopt a start() directory
-        # that does not have its FIFO yet and then report the capture absent.
         parent = os.path.dirname(capture)
         if parent:
             os.makedirs(parent, exist_ok=True)
@@ -325,8 +316,6 @@ def stop(arguments: dict) -> int:
             if _stop_claimed_absent(capture):
                 return _say({"absent": True})
         else:
-            # Publish the claim before the reply. A retry must see it and
-            # return absent instead of waiting for a FIFO start() will not create.
             descriptor = os.open(_absent_marker(capture), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             os.close(descriptor)
             return _say({"absent": True})
@@ -365,12 +354,6 @@ def run(arguments: dict) -> int:
                  "stderr": done.stderr[-TAIL_BYTES:].decode("utf-8", "replace")})
 
 
-# The controller is sent with python -c, so a detached supervisor needs its
-# own source. It alone holds the child process handle. One SIGINT is not
-# enough: a leader can ignore it, and a child in the same session can outlive
-# the leader and keep stderr open. Signals go only to processes still in that
-# session. A descendant that called setsid is reported, not signaled, and is
-# not treated as exited.
 LONG_RUN = r'''
 import json, os, signal, subprocess, sys, threading, time
 job = sys.argv[1]
@@ -581,6 +564,7 @@ def abandon_drain():
             time.sleep(0.2)
 
 def finish_stop():
+    global output_incomplete
     stop_owned()
     if leader_unsettled and drainer is not None and drainer.is_alive():
         output_incomplete = True
@@ -724,17 +708,26 @@ def run_poll(arguments: dict) -> int:
 def run_cancel(arguments: dict) -> int:
     job = os.path.abspath(arguments["job"])
     os.makedirs(os.path.dirname(job), exist_ok=True)
+    absent_path = os.path.join(job, "absent")
     try:
         os.mkdir(job, 0o700)
     except FileExistsError:
         pass
     else:
-        # A late begin cannot launch into a folder cancellation claimed.
         with open(os.path.join(job, "owner"), "x", encoding="ascii") as owner:
             owner.write(arguments["token"])
+        descriptor = os.open(absent_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(descriptor)
         return _say({"absent": True})
+    deadline = time.monotonic() + min(max(arguments.get("timeout_s", 1), 0.1), 1.0)
+    while not os.path.exists(os.path.join(job, "owner")) and not os.path.exists(absent_path):
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.02)
     if not _owns_run(job, arguments["token"]):
         return _say({"error": "the command job ownership is not confirmed"})
+    if os.path.exists(absent_path):
+        return _say({"absent": True})
     with open(os.path.join(job, "cancel"), "a", encoding="utf-8"):
         pass
     return run_poll(arguments)
@@ -754,7 +747,6 @@ def listing(arguments: dict) -> int:
 
     for directory, folders, names in os.walk(os.path.abspath(arguments["root"]), onerror=fail_walk):
         folders.sort()
-        # os.walk does not follow directory symlinks; disclose them to the consumer.
         for name in folders[:]:
             path = os.path.join(directory, name)
             if os.path.islink(path):

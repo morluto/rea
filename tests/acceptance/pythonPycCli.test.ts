@@ -6,8 +6,11 @@ import { pythonPycSchema } from "../../src/domain/python/pythonPyc.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
   marshalCode,
+  marshalUnicode,
   pythonPycFixture,
   pythonPycHeader,
+  pythonPycWithCode,
+  signedInt64Constants,
 } from "../../src/python/PythonPyc.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -102,24 +105,9 @@ cliTest(
   },
 );
 
-const marshalUtf8 = (bytes: Buffer): Buffer => {
-  const length = Buffer.alloc(4);
-  length.writeUInt32LE(bytes.length);
-  return Buffer.concat([Buffer.from([0x75]), length, bytes]);
-};
-
-const marshalInt64 = (value: bigint): Buffer => {
-  const payload = Buffer.alloc(8);
-  payload.writeBigInt64LE(value);
-  return Buffer.concat([Buffer.from([0x49]), payload]);
-};
-
 cliTest(
   "retains distinct Python 3.13 code objects after STORE_SLICE",
   async ({ cli }) => {
-    // CPython 3.13.17 marshal output: a module with a frozenset of two
-    // compiler-produced functions differing only in the LOAD_FAST operand
-    // immediately after STORE_SLICE. CPython retains both through round-trip.
     const pyc = Buffer.from(
       "8w0NCgAAAAAAAAAAAAAAAOMAAAAAAAAAAAAAAAABAAAAAAAAAPMEAAAAlQBnACkCTj4CAAAA4wIAAAAAAAAAAAAAAAQAAAADAAAA8w4AAACVAFgQUwFTAiYAVQAkACkDTukBAAAA6QIAAACpACkC2gFh2gFicwIAAAAgINoKZml4dHVyZS5wedoBZnIKAAAAAQAAAHMQAAAAgADYDQ6AYYgBgEbYCwyASPMAAAAA4wIAAAAAAAAAAAAAAAQAAAADAAAA8w4AAACVAFgQUwFTAiYAVQEkACkDTnIEAAAAcgUAAAByBgAAACkCcgcAAAByCAAAAHMCAAAAICByCQAAAHIKAAAAcgoAAAABAAAAcxAAAACAANgNDoBhiAGARtgLDIBIcgsAAAByBgAAAHIGAAAAcgsAAAByCQAAANoIPG1vZHVsZT5yDgAAAAEAAABzCAAAAPADAQEB2AAEcgsAAAA=",
       "base64",
@@ -160,7 +148,6 @@ cliTest.for([
     version: "3.15.0b3",
     pythonVersion: "3.15",
     magic: 3666,
-    // 3.15 loads None through LOAD_COMMON_CONSTANT, so it is not a constant.
     moduleConsts: [
       { kind: "code", name: "f", firstlineno: 1 },
       { kind: "frozenset", length: 2 },
@@ -171,9 +158,6 @@ cliTest.for([
 ])(
   "reads CPython $version output with a slice constant and distinct lambdas",
   async ({ version, pythonVersion, magic, moduleConsts, encoded }, { cli }) => {
-    // CPython marshal output of `def f(a): return a[1:10:2]` plus a frozenset
-    // of two same-line lambdas, `(a.x, b)` and `(a.x, a)`, whose bytecode
-    // differs only in the LOAD_FAST_BORROW operand after LOAD_ATTR's caches.
     const pyc = Buffer.from(encoded, "base64");
     const root = await createTestTempDirectory("rea-python-pyc-slice-");
     const path = join(root, `slice-${version}.pyc`);
@@ -203,12 +187,6 @@ cliTest.for([
 );
 
 cliTest("reads a CPython 3.15 magic 3666 stdlib pyc", async ({ cli }) => {
-  // `encodings/__pycache__/utf_8.cpython-315.pyc`, byte for byte as shipped in
-  // python-build-standalone cpython-3.15.2+20261026-aarch64-apple-darwin
-  // (install_only tarball, SHA-256 285a6b92...e64a6): the header carries magic 3666.
-  // The expected rows are what CPython 3.15.0b3 (magic 3666) reports for
-  // these bytes through its own `marshal.loads` (qualname, first line,
-  // SHA-256 of `co_code`), so they are not derived from this reader.
   const pyc = Buffer.from(
     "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",
     "base64",
@@ -317,13 +295,10 @@ cliTest(
       name: "inner",
       firstlineno: -7,
     });
-    const bytes = Buffer.concat([
-      pythonPycHeader(3531),
-      marshalCode("py311", {
-        firstlineno: -1,
-        consts: [nested],
-      }),
-    ]);
+    const bytes = pythonPycWithCode(3531, "py311", {
+      firstlineno: -1,
+      consts: [nested],
+    });
     await writeFile(path, bytes);
     const result = await cli.run({
       arguments: ["inspect-python-pyc", path, "--json"],
@@ -369,12 +344,9 @@ cliTest(
       const path = join(root, `${testCase.name}.pyc`);
       await writeFile(
         path,
-        Buffer.concat([
-          pythonPycHeader(3531),
-          marshalCode("py311", {
-            constsObject: Buffer.from(testCase.consts, "hex"),
-          }),
-        ]),
+        pythonPycWithCode(3531, "py311", {
+          constsObject: Buffer.from(testCase.consts, "hex"),
+        }),
       );
       const result = await cli.run({
         arguments: ["inspect-python-pyc", path, "--json"],
@@ -448,10 +420,9 @@ cliTest(
       const path = join(root, `${testCase.name}.pyc`);
       await writeFile(
         path,
-        Buffer.concat([
-          pythonPycHeader(testCase.magic),
-          marshalCode(testCase.layout, { consts: [frozenSet, dict] }),
-        ]),
+        pythonPycWithCode(testCase.magic, testCase.layout, {
+          consts: [frozenSet, dict],
+        }),
       );
       const result = await cli.run({
         arguments: ["inspect-python-pyc", path, "--json"],
@@ -474,15 +445,12 @@ cliTest(
       const rawPath = join(root, `raw-${testCase.name}.pyc`);
       await writeFile(
         rawPath,
-        Buffer.concat([
-          pythonPycHeader(testCase.magic),
-          marshalCode(testCase.layout, {
-            name: "f",
-            flags: 0x40,
-            freevars: testCase.freevars,
-            cellvars: testCase.cellvars,
-          }),
-        ]),
+        pythonPycWithCode(testCase.magic, testCase.layout, {
+          name: "f",
+          flags: 0x40,
+          freevars: testCase.freevars,
+          cellvars: testCase.cellvars,
+        }),
       );
       const rawResult = await cli.run({
         arguments: ["inspect-python-pyc", rawPath, "--json"],
@@ -499,16 +467,13 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-python-pyc-cli-rel-");
     const path = join(root, "sample.pyc");
-    const bytes = Buffer.concat([
-      pythonPycHeader(3394),
-      marshalCode("py37", {
-        flags: 0,
-        consts: [
-          ...[42n, -1n, -(1n << 63n), (1n << 63n) - 1n].map(marshalInt64),
-          Buffer.from([0x69, 0xd6, 0xff, 0xff, 0xff]),
-        ],
-      }),
-    ]);
+    const bytes = pythonPycWithCode(3394, "py37", {
+      flags: 0,
+      consts: [
+        ...signedInt64Constants(),
+        Buffer.from([0x69, 0xd6, 0xff, 0xff, 0xff]),
+      ],
+    });
     await writeFile(path, bytes);
     const result = await cli.run({
       arguments: ["inspect-python-pyc", "sample.pyc", "--json"],
@@ -623,11 +588,8 @@ cliTest(
       ...cases.map(({ input }) => Buffer.from(input, "utf8")),
       scalar,
       separate,
-    ].map(marshalUtf8);
-    const bytes = Buffer.concat([
-      pythonPycHeader(3531),
-      marshalCode("py311", { consts }),
-    ]);
+    ].map(marshalUnicode);
+    const bytes = pythonPycWithCode(3531, "py311", { consts });
     const root = await createTestTempDirectory("rea-python-pyc-preview-");
     const path = join(root, "unicode.pyc");
     await writeFile(path, bytes);
@@ -673,10 +635,7 @@ cliTest(
       name,
       ...Array.from({ length: 100 }, () => Buffer.from([0x72, 0, 0, 0, 0])),
     ]);
-    const bytes = Buffer.concat([
-      pythonPycHeader(3531),
-      marshalCode("py311", { namesObject }),
-    ]);
+    const bytes = pythonPycWithCode(3531, "py311", { namesObject });
     await writeFile(path, bytes);
 
     for (const [flag, field, boundary, maximum, resource] of [
@@ -702,13 +661,42 @@ cliTest(
       expect.soft(result.json, flag).toMatchObject({
         code: "resource_constraint",
         retryable: false,
-        details: { resource, reported_limits: { boundary, maximum } },
+        details: {
+          resource,
+          reported_limits: { boundary, maximum },
+          limit: { parameter: field, effective_value: maximum, cli_flag: flag },
+        },
         remediation: {
-          action: expect.stringContaining(
-            `Raise ${field} (${flag}) above ${maximum}`,
-          ),
+          action: expect.stringContaining(`Pass a larger ${flag}`),
         },
       });
     }
+  },
+);
+
+cliTest(
+  "adds the CLI flag to a pyc budget refusal's structured limit",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-pyc-cli-limit-");
+    const path = join(directory, "sample.pyc");
+    await writeFile(path, pythonPycFixture("py311", { nested: true }));
+    const refused = await cli.run({
+      arguments: ["inspect-python-pyc", path, "--max-objects", "1", "--json"],
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_objects",
+          effective_value: 1,
+          cli_flag: "--max-objects",
+        },
+      },
+    });
+    expect(
+      (refused.json as { remediation: { action: string } }).remediation.action,
+    ).toContain("Pass a larger --max-objects");
   },
 );

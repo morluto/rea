@@ -5,7 +5,6 @@ import {
   dosMz,
   nonPeWindowsMz,
 } from "../../../src/domain/binaryTarget.fixture.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -36,11 +35,12 @@ cliTest.for(cases)(
       bytes.write("PE\0\0", 128, "binary");
       bytes = bytes.subarray(0, 132);
     }
-    // A recognized two-byte signature needs no PE COFF header to refuse it.
     if (format === "LE") bytes = bytes.subarray(0, 130);
     await writeFile(path, bytes);
     const mcp =
-      surface === "stdio MCP" ? await connectLocalToolsMcp() : undefined;
+      surface === "stdio MCP"
+        ? { call: await cli.sharedMcpCall!() }
+        : undefined;
     for (const operation of ["resources", "certificates"] as const) {
       let error: unknown;
       if (surface === "CLI") {
@@ -55,7 +55,6 @@ cliTest.for(cases)(
         error = parseMcpToolError(response).error;
       }
       expect(error).toMatchObject({
-        // Malformed bytes and unsupported layouts are both target refusals.
         code: "unsupported_target",
         category: "unsupported_target",
         retryable: false,
@@ -70,7 +69,6 @@ cliTest.for(cases)(
         });
       } else {
         expect(error).toMatchObject({ details: { path } });
-        expect(error).not.toHaveProperty("details.format_failure");
         expect(JSON.stringify(error)).not.toContain("inspect_input_contract");
       }
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);

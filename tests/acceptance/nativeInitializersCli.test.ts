@@ -160,7 +160,6 @@ cliTest(
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = contract.outputSchema.parse(result.json);
     expect(evidence.normalized_result.coverage).toMatchObject({
-      // Every slot read counts, including the two omitted .ctors sentinels.
       examined_entries: 4,
       total_entries: 2,
       returned_entries: 1,
@@ -208,7 +207,6 @@ cliTest.for([
     const root = await createTestTempDirectory("rea-native-init-dynamic-cli-");
     const path = join(root, "library.so");
     const bytes = elf64PieInitializers();
-    // The second ELF64 program header declares PT_DYNAMIC at file offset 0x300.
     bytes.writeBigUInt64LE(BigInt(size), 120 + 32);
     bytes.writeBigUInt64LE(BigInt(size), 120 + 40);
     await writeFile(path, bytes);
@@ -225,12 +223,47 @@ cliTest.for([
           ? { path, failure_kind: "malformed" }
           : {
               reported_limits: {
-                boundary: "structure",
+                boundary: "max_structure_bytes",
                 maximum: dynamicTableCeiling,
+              },
+              limit: {
+                control_kind: "parameter",
+                parameter: "max_structure_bytes",
+                effective_value: dynamicTableCeiling,
+                default_value: dynamicTableCeiling,
+                applies_at: "next_call",
               },
             }),
       },
     });
+  },
+);
+
+cliTest(
+  "admits an oversized PT_DYNAMIC with a larger --max-structure-bytes",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-native-init-structure-cli-",
+    );
+    const path = join(root, "library.so");
+    const bytes = elf64PieInitializers();
+    const size = dynamicTableCeiling + 16;
+    bytes.writeBigUInt64LE(BigInt(size), 120 + 32);
+    bytes.writeBigUInt64LE(BigInt(size), 120 + 40);
+    await writeFile(path, bytes);
+    await truncate(path, 0x300 + size);
+    const result = await cli.run({
+      arguments: [
+        "inspect-native-initializers",
+        path,
+        "--max-structure-bytes",
+        String(dynamicTableCeiling * 2),
+        "--json",
+      ],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const evidence = contract.outputSchema.parse(result.json);
+    expect(evidence.normalized_result.entries.length).toBeGreaterThan(0);
   },
 );
 

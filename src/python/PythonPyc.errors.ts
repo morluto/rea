@@ -1,10 +1,8 @@
 import { decodeLimit } from "../domain/parseFailure.js";
 import type { PythonPycLimits } from "../domain/python/pythonPyc.js";
 
-/** The ParseFailure format of a standalone CPython pyc. */
 export const PYTHON_PYC_FORMAT = "python-pyc";
 
-/** Caller controls that determine each parser-owned allowance. */
 const LIMIT_CONTROLS = {
   max_objects: ["max_objects"],
   max_depth: ["max_depth"],
@@ -21,7 +19,13 @@ export const pythonPycLimit = (
   name: keyof typeof LIMIT_CONTROLS,
   maximum: number,
   detail: string,
-) => decodeLimit(PYTHON_PYC_FORMAT, detail, { name, maximum });
+  required?: number,
+) =>
+  decodeLimit(PYTHON_PYC_FORMAT, detail, {
+    name,
+    maximum,
+    ...(required === undefined ? {} : { required }),
+  });
 
 export const pythonPycLimitControls = (
   boundary: string,

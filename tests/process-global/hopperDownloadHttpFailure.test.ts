@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sha256 } from "../support/sha256.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -53,8 +54,6 @@ const dmgUrl =
 const packageBytes = Buffer.from("fixture package");
 const sha1 = (bytes: Uint8Array) =>
   createHash("sha1").update(bytes).digest("hex");
-const sha256 = (bytes: Uint8Array) =>
-  createHash("sha256").update(bytes).digest("hex");
 const credentialed =
   "https://fixture-user:fixture-secret@downloads.hopperapp.com/redirected";
 
@@ -78,13 +77,11 @@ const feed = (mainExeHash?: string) =>
     "Ubuntu / Mint": linuxRelease(mainExeHash),
   });
 
-/** Route controlled vendor responses by the exact caller-selected URL. */
 const vendor = (
   responses: Readonly<Record<string, () => Response | Promise<Response>>>,
 ) => {
   const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const respond = responses[String(input)];
-    // Native Fetch refuses credentialed URLs offline, echoing them in its error.
     if (respond === undefined && String(input) === credentialed)
       return nativeFetch(input, init);
     if (respond === undefined)
@@ -99,7 +96,6 @@ const failed = (status: number, cancel?: () => void) => () =>
     status,
   });
 
-/** Delivered guidance comes from the owning formatters; facts are checked independently. */
 const expectRequestFailure = (
   result: SetupHopperInstallResult,
   code: SetupFailureCode,

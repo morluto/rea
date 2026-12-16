@@ -1,4 +1,6 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { z } from "zod";
+import { rustDependencyBudgetFields } from "./rustDependencyBudget.js";
 import {
   RUST_PRODUCER_DEFAULTS,
   rustProducerLimitsField,
@@ -17,17 +19,19 @@ import {
   machoSliceArchitectureSchema,
   machoTargetSelectionSchema,
 } from "../apple/machoTargetSelection.js";
+import { maxStructureBytesSchema } from "../native/nativeStructureBudget.js";
+import {
+  parameterBudgetLimit,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 
-/** Known revisions used to interpret compatible cargo-auditable documents. */
 export const RUST_AUDITABLE_FORMAT_VERSIONS = [0, 1, 8] as const;
-/** Default compiler-path retention; callers can select a larger bounded prefix. */
 export const DEFAULT_RUSTC_HASH_LIMIT = 64;
 
 const index = z.int().nonnegative();
 const rustcHash = z.string().regex(/^[0-9a-f]{40}$/u);
 export const rustPackageFeaturesSchema = z.array(z.string().min(1)).nullable();
 
-/** One embedded package, with omitted kind and root preserved as null and false. */
 export const rustPackageSchema = z.strictObject({
   name: z.string().min(1),
   version: z.string().min(1),
@@ -45,22 +49,17 @@ const dependencyEdgeSchema = z.strictObject({
 
 const DEPENDENCY_SECTION_NAMES = [".dep-v0", "__DATA,.dep-v0"] as const;
 
-/** The dependency section's name in a container: Mach-O qualifies it with its segment. */
 export const rustDependencySectionName = (
   format: "elf" | "pe" | "macho" | "wasm",
 ): (typeof DEPENDENCY_SECTION_NAMES)[number] =>
   format === "macho" ? "__DATA,.dep-v0" : ".dep-v0";
 
-/** zlib JSON from one `.dep-v0` section, in the section's package order. */
 export const rustAuditableMetadataSchema = z.strictObject({
   section_name: z.enum(DEPENDENCY_SECTION_NAMES),
   file_offset: index,
-  /** Stored section range, including accepted PE file-alignment bytes. */
   section_bytes: z.int().positive(),
-  /** Bytes consumed by the zlib stream; the inflate ratio uses this size. */
   compressed_bytes: z.int().positive(),
   uncompressed_bytes: z.int().positive(),
-  /** Original embedded revision; null means the source omitted the field. */
   format_version: z.int().nonnegative().max(0xffff_ffff).nullable(),
   packages: z.array(rustPackageSchema),
   root_package_index: index.nullable(),
@@ -68,7 +67,6 @@ export const rustAuditableMetadataSchema = z.strictObject({
   cyclic_dependency_indices: z.array(index),
 });
 
-/** Inferred compiler id from read-only `/rustc/<40-hex>/` paths. */
 export const rustcCommitSchema = z.strictObject({
   evidence_kind: z.literal("inferred"),
   coverage: z
@@ -76,7 +74,6 @@ export const rustcCommitSchema = z.strictObject({
       status: z.literal("partial"),
       reason: z.enum(["max_rustc_hashes", "report_bytes"]),
       effective_limit: z.int().positive(),
-      /** The request parameter that bounded retention, and how to change it. */
       limit: analysisParameterLimitSchema.exactOptional(),
     })
     .exactOptional(),
@@ -90,10 +87,6 @@ export const rustcCommitSchema = z.strictObject({
     .min(1),
 });
 
-/**
- * The complete-report allowance left no room for any compiler path; the
- * control that bounded it, recorded outside the dropped compiler record.
- */
 export const rustcCommitOmissionSchema = z.strictObject({
   reason: z.literal("report_bytes"),
   limit: analysisParameterLimitSchema,
@@ -101,11 +94,6 @@ export const rustcCommitOmissionSchema = z.strictObject({
 
 type RustcCoverage = NonNullable<z.infer<typeof rustcCommitSchema>["coverage"]>;
 
-/**
- * Partial compiler-path coverage and the per-call control that bounded it:
- * `max_rustc_hashes` for the path count, `producer_limits.output_bytes` for
- * the complete-report allowance. Each adapter names the option that sets it.
- */
 export const rustcPartialCoverage = (
   reason: RustcCoverage["reason"],
   effectiveLimit: number,
@@ -132,13 +120,35 @@ export const rustcPartialCoverage = (
         },
 });
 
-/** One explicit local executable or library, independent of a disassembler target. */
+export const RUST_WASM_SECTION_BUDGET = {
+  minimum: 1,
+  maximum: 16_777_216,
+  default_value: 65_536,
+  unit: "count",
+} as const satisfies ParameterBudget;
+
+export const rustWasmSectionLimit = (effectiveValue: number) =>
+  parameterBudgetLimit(
+    "max_wasm_sections",
+    RUST_WASM_SECTION_BUDGET,
+    effectiveValue,
+  );
+
 export const inspectRustBinaryInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to the selected executable or library",
   ),
   architecture: machoSliceArchitectureSchema.exactOptional(),
   producer_limits: rustProducerLimitsField,
+  max_structure_bytes: maxStructureBytesSchema,
+  max_wasm_sections: z
+    .int()
+    .min(RUST_WASM_SECTION_BUDGET.minimum)
+    .max(RUST_WASM_SECTION_BUDGET.maximum)
+    .exactOptional()
+    .describe(
+      "Maximum WebAssembly sections to walk (default 65536); each costs a frame read",
+    ),
   max_rustc_hashes: z
     .int()
     .positive()
@@ -146,6 +156,7 @@ export const inspectRustBinaryInputSchema = z.strictObject({
     .describe(
       `Maximum distinct inferred compiler paths to retain (default ${String(DEFAULT_RUSTC_HASH_LIMIT)}). Omitted paths leave compiler coverage partial without discarding dependency facts. Raise this value on the next call to recover a larger prefix; complete-report byte admission still applies.`,
     ),
+  ...rustDependencyBudgetFields,
 });
 
 /**
@@ -155,7 +166,6 @@ export const inspectRustBinaryInputSchema = z.strictObject({
  */
 export type RustContainerBits = 32 | 64 | null;
 
-/** `32 | 64 | null`. Null is valid only for a WebAssembly report. */
 export const rustContainerBitsSchema = z
   .union([z.literal(32), z.literal(64)])
   .nullable()
@@ -163,12 +173,10 @@ export const rustContainerBitsSchema = z
     "Container word size: 32 or 64 for ELF, PE and Mach-O. null for WebAssembly, which declares no container word size. null is not a number and must not be coerced to 32 or 64.",
   ) satisfies z.ZodType<RustContainerBits>;
 
-/** Bounded cargo-auditable observation. A missing section is null, not an empty dependency list. */
 export const rustBinarySchema = z
   .strictObject({
     artifact: z.strictObject({
       path: localPathStringSchema,
-      /** Source-host basename, retained for projection on other hosts. Older Evidence may omit it. */
       file_name: localPathStringSchema.exactOptional(),
       sha256: digestSchema,
       bytes: index,
@@ -177,14 +185,9 @@ export const rustBinarySchema = z
     architecture: z.string(),
     bits: rustContainerBitsSchema,
     byte_order: z.enum(["little", "big"]),
-    /** The universal slice that was read; file offsets stay inside it. */
     selected_slice: machoTargetSelectionSchema.exactOptional(),
     auditable_metadata: rustAuditableMetadataSchema.nullable(),
     rustc_commit: rustcCommitSchema.nullable(),
-    /**
-     * Present when the complete-report allowance left no room for any
-     * compiler path, so `rustc_commit` is null: the control that bounded it.
-     */
     rustc_commit_omission: rustcCommitOmissionSchema.exactOptional(),
     limitations: z.array(z.string()),
   })
@@ -282,9 +285,7 @@ const checkPackages = (
       );
       continue;
     }
-    const grouped = edgesByPackage.get(edge.from_index);
-    if (grouped === undefined) edgesByPackage.set(edge.from_index, [edge]);
-    else grouped.push(edge);
+    appendToMapList(edgesByPackage, edge.from_index, edge);
   }
   for (const [packageIndex, pkg] of metadata.packages.entries()) {
     if (pkg.root) roots.push(packageIndex);
@@ -329,7 +330,6 @@ const checkPackages = (
     );
 };
 
-/** Package indices that participate in a dependency cycle, in ascending order. */
 export const cyclicDependencyIndices = (
   packages: readonly { readonly dependencies: readonly number[] }[],
 ): number[] => {
@@ -337,15 +337,15 @@ export const cyclicDependencyIndices = (
   const order = dependencyPostorder(edges);
   const reversed = reversedDependencyEdges(edges);
   const seen = new Uint8Array(edges.length);
-  const cyclic = new Set<number>();
+  const cyclic: number[] = [];
   for (let cursor = order.length - 1; cursor >= 0; cursor -= 1) {
     const start = order[cursor];
     if (start === undefined || seen[start] === 1) continue;
     const component = dependencyComponent(start, reversed, seen);
-    if (dependencyComponentInCycle(component, edges))
-      for (const index of component) cyclic.add(index);
+    if (component.length > 1 || edges[start]?.includes(start))
+      for (const index of component) cyclic.push(index);
   }
-  return [...cyclic].sort((left, right) => left - right);
+  return cyclic.sort((left, right) => left - right);
 };
 
 interface DependencyWalkFrame {
@@ -410,15 +410,6 @@ const dependencyComponent = (
     }
   }
   return component;
-};
-
-const dependencyComponentInCycle = (
-  component: readonly number[],
-  edges: readonly (readonly number[])[],
-): boolean => {
-  if (component.length > 1) return true;
-  const only = component[0];
-  return only !== undefined && (edges[only]?.includes(only) ?? false);
 };
 
 const checkSlice = (report: RustBinary, context: z.RefinementCtx): void => {

@@ -1,3 +1,4 @@
+import { throwIfElectronInspectionCancelled } from "./CdpCaptureValues.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import type {
   ElectronPageInspection,
@@ -6,16 +7,22 @@ import type {
 import type { CdpConnection } from "./CdpConnection.js";
 import { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 import type { CdpEndpointTarget } from "./CdpEndpoint.js";
-import { optionalCdpCommand } from "./CdpOptionalCommand.js";
-import { authorizedElectronFile } from "./ElectronFileScope.js";
-import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { cancelledBy } from "../domain/analysisErrorCore.js";
 import {
-  parseCdpWorkerTarget,
-  workerTargetOwnership,
-} from "./CdpWorkerTarget.js";
+  authorizedElectronFile,
+  type ElectronFileScope,
+} from "./ElectronFileScope.js";
+import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import { observedWorkerTarget } from "./CdpWorkerTarget.js";
+import { observeCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
 
-/** Inventory local worker targets without attaching to them. */
+export const electronFrameSections = [
+  "frames",
+  "dom",
+  "scripts",
+  "script_sources",
+  "resources",
+] as const;
+
 export const captureElectronWorkers = async (input: {
   readonly connection: CdpConnection;
   readonly signal?: AbortSignal;
@@ -25,19 +32,17 @@ export const captureElectronWorkers = async (input: {
   readonly completeness: CdpCaptureCompleteness;
   readonly limitations: string[];
   readonly asarHeaderAdmission: AsarHeaderAdmission;
+  readonly files?: ElectronFileScope;
 }): Promise<ElectronPageInspection["workers"]> => {
-  const result = await optionalCdpCommand(
-    {
-      connection: input.connection,
-      sessionId: undefined,
-      ...(input.signal === undefined ? {} : { signal: input.signal }),
-    },
-    "Target.getTargets",
-    {},
+  const result = await observeCdpFrameTargetCoverage(
+    input,
+    input.target.id,
+    input.frameIds,
+    input.completeness,
     input.limitations,
+    electronFrameSections,
   );
   if (!result.ok) {
-    // A malformed target list is unreadable, not empty.
     if (result.error._tag === "CdpMalformedReply")
       input.completeness.exclude("workers", "invalid_protocol_value", null);
     else input.completeness.unavailable("workers");
@@ -46,24 +51,11 @@ export const captureElectronWorkers = async (input: {
   const workers: ElectronPageInspection["workers"] = [];
   const { targetInfos } = result.value;
   for (const entry of targetInfos) {
-    throwIfElectronWorkerCaptureCancelled(input.signal);
-    const parsed = parseCdpWorkerTarget(entry);
-    if (!parsed.ok) {
-      input.completeness.exclude("workers", "invalid_protocol_value");
-      continue;
-    }
-    const target = parsed.value;
-    if (target.kind === "non_worker") continue;
-    const ownership = workerTargetOwnership(
-      target,
-      input.target.id,
-      input.frameIds,
-    );
-    if (ownership !== "selected") {
-      input.completeness.exclude(
-        "workers",
-        ownership === "unknown" ? "unattributed_target" : "out_of_target_scope",
-      );
+    throwIfElectronInspectionCancelled(input.signal);
+    const target = observedWorkerTarget(entry, input.target.id, input.frameIds);
+    if (target === undefined) continue;
+    if (typeof target === "string") {
+      input.completeness.exclude("workers", target);
       continue;
     }
     const path = await authorizedElectronFile(
@@ -71,6 +63,7 @@ export const captureElectronWorkers = async (input: {
       input.signal,
       "inspect_electron_page",
       input.asarHeaderAdmission,
+      input.files,
     );
     if (path === undefined) {
       input.completeness.exclude("workers", "out_of_target_scope");
@@ -88,9 +81,4 @@ export const captureElectronWorkers = async (input: {
   return workers.sort((left, right) =>
     compareUnicodeCodePoints(left.target_id, right.target_id),
   );
-};
-
-const throwIfElectronWorkerCaptureCancelled = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
-    throw cancelledBy("inspect_electron_page", signal);
 };

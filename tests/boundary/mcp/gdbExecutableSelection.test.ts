@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -134,7 +133,6 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-/** The fake acknowledges only modeled MI operations, and never runs an inferior. */
 const fixture = async (
   mode: "load" | "refuse" | "wait",
   options: Pick<
@@ -267,8 +265,6 @@ it.skipIf(process.platform === "win32")(
     expect(validate({ executable: f.executable, unexpected: true })).toBe(
       false,
     );
-    // Advertised patterns may widen; canonical admission must still refuse
-    // a relative path before any debugger operation is sent.
     const invalid = await f.client.callTool({
       name: "start_gdb_session",
       arguments: { executable: "relative-file" },

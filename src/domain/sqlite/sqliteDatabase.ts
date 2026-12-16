@@ -1,21 +1,35 @@
+import { producerLimitControl } from "../producerResourceLimits.js";
 import { timerDurationMsSchema } from "../analysisResourceLimits.js";
 import { z } from "zod";
 import { requirePresence } from "../schemaConstraints.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { JsonValue } from "../jsonValue.js";
+import type { AnalysisParameterLimit } from "../analysisSettings.js";
 
-/** Fixed SQLite value/record and complete-worker-reply allowance. */
 export const SQLITE_DATABASE_OUTPUT_BYTES = 16 * 1024 * 1024;
 
-/** SQLite exposes this table as a row source but omits its own catalog entry. */
 export const SQLITE_SCHEMA_TABLE_NAME = "sqlite_schema";
+export const SQLITE_SCHEMA_TABLE_ALIAS = "sqlite_master";
+export const sqliteCatalogSpelling = (name: string): string =>
+  name === SQLITE_SCHEMA_TABLE_ALIAS ? SQLITE_SCHEMA_TABLE_NAME : name;
 export const sqliteSchemaHasObjectDeclaration = (name: string): boolean =>
-  name !== SQLITE_SCHEMA_TABLE_NAME;
+  sqliteCatalogSpelling(name) !== SQLITE_SCHEMA_TABLE_NAME;
 
-/** Default ordinary-table sample size when the caller selects a table. */
 export const SQLITE_ROW_LIMIT_DEFAULT = 20;
-/** Execution budget, bounded by the runtime's signed 32-bit timer range. */
 export const DEFAULT_SQLITE_WORKER_TIMEOUT_MS = 30_000;
+export const DEFAULT_SQLITE_INPUT_BYTES = 2 * 1024 * 1024 * 1024;
+
+export const sqliteInputLimit = (
+  effectiveValue: number,
+  requiredValue?: number,
+): AnalysisParameterLimit => ({
+  ...producerLimitControl(
+    "input_bytes",
+    effectiveValue,
+    DEFAULT_SQLITE_INPUT_BYTES,
+  ),
+  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
+});
 
 const nonnegative = z.int().nonnegative();
 const hex = z.string().regex(/^(?:[0-9a-f]{2})*$/);
@@ -26,14 +40,12 @@ const artifactSchema = z.strictObject({
   bytes: nonnegative,
 });
 
-/** Fields that require the caller to select one ordinary table. */
 export const SQLITE_TABLE_REQUIRED_SELECTION_FIELDS = [
   "row_limit",
   "columns",
   "row_offset",
 ] as const;
 
-/** Shared row/schema selection constraints, independent of path transport. */
 export const sqliteTableSelectionSchema = requirePresence(
   z.strictObject({
     table: z
@@ -85,7 +97,6 @@ export const sqliteTableSelectionSchema = requirePresence(
   ],
 );
 
-/** Inspect one frozen database and its sibling WAL, with optional ordinary-table rows. */
 export const inspectSqliteDatabaseInputSchema = sqliteTableSelectionSchema
   .safeExtend({
     path: absoluteLocalPathStringSchema.describe(
@@ -96,11 +107,16 @@ export const inspectSqliteDatabaseInputSchema = sqliteTableSelectionSchema
       .describe(
         `Deadline in milliseconds for worker startup, queries and reply writing (default ${String(DEFAULT_SQLITE_WORKER_TIMEOUT_MS)}), not snapshot acquisition or the whole call. Allow client headroom for acquisition, reply reads, cleanup and delivery. Fixed byte/heap limits do not change.`,
       ),
+    producer_limits: z
+      .strictObject({ input_bytes: z.int().positive().safe().optional() })
+      .optional()
+      .describe(
+        `Per-call producer limits in bytes. input_bytes bounds the combined database and WAL copied into the private snapshot (default ${String(DEFAULT_SQLITE_INPUT_BYTES)}); the copy streams to disk. Applies on the next call; no restart. Does not raise the worker heap, the value/record/reply allowances or worker_timeout_ms.`,
+      ),
   })
   .describe("When schema_scope is selected_table, also provide table.")
   .meta(sqliteTableSelectionSchema.meta() ?? {});
 
-/** JSON-safe SQLite cells retain integers, binary content and special REAL values. */
 export const sqliteValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("null") }),
   z.strictObject({
@@ -120,7 +136,6 @@ export const sqliteValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("blob"), hex }),
 ]);
 
-/** Frozen schema facts and explicitly bounded selected records, without arbitrary SQL. */
 export const sqliteDatabaseSchema = z.strictObject({
   artifact: artifactSchema,
   wal: artifactSchema.nullable(),
@@ -247,7 +262,6 @@ export type InspectSqliteDatabaseInput = z.infer<
 export type SqliteDatabase = z.infer<typeof sqliteDatabaseSchema>;
 export type SqliteValue = z.infer<typeof sqliteValueSchema>;
 
-/** Preserve explicit caller selections while omitting absent optional values from JSON. */
 export const sqliteInspectionParameters = (
   input: InspectSqliteDatabaseInput,
 ): Readonly<Record<string, JsonValue>> => ({
@@ -262,9 +276,16 @@ export const sqliteInspectionParameters = (
     : { schema_scope: input.schema_scope }),
   ...(input.row_limit === undefined ? {} : { row_limit: input.row_limit }),
   ...(input.row_offset === undefined ? {} : { row_offset: input.row_offset }),
+  ...(input.producer_limits === undefined
+    ? {}
+    : {
+        producer_limits:
+          input.producer_limits.input_bytes === undefined
+            ? {}
+            : { input_bytes: input.producer_limits.input_bytes },
+      }),
 });
 
-/** One contract owner interprets omitted scope for adapters and selection checks. */
 export const sqliteSchemaScope = (
   input: InspectSqliteDatabaseInput,
 ): SqliteDatabase["schema"]["scope"] =>

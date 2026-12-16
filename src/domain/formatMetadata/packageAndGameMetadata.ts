@@ -1,9 +1,8 @@
 import { z } from "zod";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { jsonValueSchema } from "../jsonValue.js";
-import { offset, uint32 } from "./primitives.js";
+import { offset, sha256Hex, uint16, uint32, uint8 } from "./primitives.js";
 
-/** Parsed source fields owned by the PCK adapter, independent of content hashes. */
 export const godotPckMetadataSchema = z.strictObject({
   kind: z.literal("godot-pck"),
   format_version: uint32,
@@ -30,7 +29,6 @@ export const godotPckEntryMetadataSchema = z.strictObject({
   md5_status: z.enum(["declared", "all-zero"]),
 });
 
-/** Parsed source fields owned by the UnityFS adapter, independent of member bytes. */
 export const unityFsMetadataSchema = z.strictObject({
   kind: z.literal("unityfs"),
   signature: z.string(),
@@ -44,7 +42,6 @@ export const unityFsMetadataSchema = z.strictObject({
   blocks_info_at_end: z.boolean(),
   data_start: offset.nullable(),
   block_count: uint32.nullable(),
-  /** The 16-byte producer hash of the uncompressed block stream, as declared. */
   data_hash: z.string().nullable(),
   directory_status: z.enum([
     "available",
@@ -63,7 +60,6 @@ export const unityFsEntryMetadataSchema = z.strictObject({
   flags: uint32,
 });
 
-/** Parsed source fields owned by the wxapkg adapter, independent of member bytes. */
 export const wxapkgMetadataSchema = z.strictObject({
   kind: z.literal("wxapkg"),
   info: uint32.nullable(),
@@ -81,7 +77,6 @@ export const wxapkgEntryMetadataSchema = z.strictObject({
   declared_offset: offset,
 });
 
-/** Source cookie fields and derived directory counts without Python execution. */
 export const pyInstallerMetadataSchema = z.strictObject({
   kind: z.literal("pyinstaller"),
   layout_version: z.enum(["2.0", "2.1"]),
@@ -101,7 +96,6 @@ export const pyInstallerMetadataSchema = z.strictObject({
 });
 export type PyInstallerMetadata = z.infer<typeof pyInstallerMetadataSchema>;
 
-/** Primitive facts preserve source spelling and keep metadata copies independent. */
 export const pyInstallerEntryMetadataSchema = z.strictObject({
   kind: z.literal("pyinstaller-entry"),
   container: z.enum(["carchive", "pyz"]),
@@ -140,7 +134,6 @@ export type PyInstallerEntryMetadata = z.infer<
   typeof pyInstallerEntryMetadataSchema
 >;
 
-/** Ordinary .NET bundle manifest facts, not proof of managed assembly validity. */
 export const dotnetBundleEntryMetadataSchema = z.strictObject({
   kind: z.literal("dotnet-bundle-entry"),
   major_version: uint32,
@@ -148,10 +141,6 @@ export const dotnetBundleEntryMetadataSchema = z.strictObject({
   file_type: z.number().int().min(0).max(255),
 });
 
-/**
- * Node.js single-executable blob facts. Lengths use 64-bit little-endian
- * `size_t`. The fuse sentinel is a separate carrier scan.
- */
 export const nodeSeaMetadataSchema = z.strictObject({
   kind: z.literal("node-sea"),
   magic: z.literal(0x143da20),
@@ -177,7 +166,6 @@ export type NodeSeaMainCodeFormat = NonNullable<
   NodeSeaMetadata["main_code_format"]
 >;
 
-/** One injected script, snapshot, code cache, or asset. Bytes stay opaque. */
 export const nodeSeaEntryMetadataSchema = z.strictObject({
   kind: z.literal("node-sea-entry"),
   role: z.enum(["main-script", "snapshot", "code-cache", "asset"]),
@@ -190,10 +178,6 @@ const bunHex = z
   .regex(/^[0-9a-f]+$/u)
   .nullable();
 
-/**
- * Container facts for one Bun standalone module graph. `flags` stays the raw
- * u32 because Bun 1.3 and 1.4 reuse the low bits for different meanings.
- */
 export const bunStandaloneMetadataSchema = z.strictObject({
   kind: z.literal("bun-standalone"),
   layout_revision: z.enum(["bun-1.3.3", "bun-1.3.9"]),
@@ -215,7 +199,6 @@ export const bunStandaloneMetadataSchema = z.strictObject({
 });
 export type BunStandaloneMetadata = z.infer<typeof bunStandaloneMetadataSchema>;
 
-/** One stored region of a Bun module. Siblings repeat the module's source facts. */
 export const bunStandaloneEntryMetadataSchema = z.strictObject({
   kind: z.literal("bun-standalone-entry"),
   index: uint32,
@@ -249,10 +232,6 @@ const denoEnvVarSchema = z.strictObject({
   value_byte_length: offset,
 });
 
-/**
- * Container facts for one Deno compile section. The metadata JSON has no Deno
- * version field. Environment-file values and CA bytes are retained as local evidence.
- */
 export const denoStandaloneMetadataSchema = z.strictObject({
   kind: z.literal("deno-standalone"),
   carrier: z.enum(["mach-o", "elf", "pe"]),
@@ -294,7 +273,6 @@ export type DenoStandaloneMetadata = z.infer<
   typeof denoStandaloneMetadataSchema
 >;
 
-/** One stored region of a Deno virtual file, symlink, or remote module. */
 export const denoStandaloneEntryMetadataSchema = z.strictObject({
   kind: z.literal("deno-standalone-entry"),
   role: z.enum([
@@ -321,42 +299,290 @@ export type DenoStandaloneEntryMetadata = z.infer<
   typeof denoStandaloneEntryMetadataSchema
 >;
 
-/** What the tar walk observed about the archive, independent of member bytes. */
 export const tarMetadataSchema = z.strictObject({
   kind: z.literal("tar"),
   /** `gzip` when the tar stream is the RFC 1952 decompression of the file. */
   compression: z.enum(["none", "gzip"]),
-  /** Header dialects seen, from each header's magic: POSIX ustar or GNU. */
   dialects: z.array(z.enum(["gnu", "ustar"])),
   pax_headers: offset,
   member_count: offset,
-  /** Bytes of the tar stream examined; for gzip, the decompressed bytes. */
   tar_stream_bytes: offset,
-  /**
-   * `end-marker`: a zero block ended the archive. `eof`: the stream ended at a
-   * header boundary without one. `malformed` and `truncated` stopped the walk.
-   */
   end_state: z.enum(["end-marker", "eof", "malformed", "truncated"]),
-  /** Tar-stream offset of the end marker or of the failure. */
   end_offset: offset,
   trailing_nonzero_bytes: offset,
 });
 export type TarMetadata = z.infer<typeof tarMetadataSchema>;
 
-/** One tar header's declared fields after pax and GNU long-name records apply. */
 export const tarEntryMetadataSchema = z.strictObject({
   kind: z.literal("tar-entry"),
-  /** Tar-stream offsets; for gzip, offsets in the decompressed stream. */
   header_offset: offset,
   data_offset: offset,
   typeflag: z.string().length(1),
-  /** Permission bits, including set-ID and sticky bits. */
   mode: z.int().min(0).max(0o7777),
   uid: offset.nullable(),
   gid: offset.nullable(),
-  /** Seconds since the epoch, negative before 1970; null past a safe integer. */
   mtime: z.int().nullable(),
   uname: z.string().nullable(),
   gname: z.string().nullable(),
   link_name: z.string().nullable(),
 });
+
+const switchExtentSchema = z.strictObject({ offset: uint32, size: uint32 });
+
+export const switchExecutableMetadataSchema = z.strictObject({
+  kind: z.literal("switch-executable"),
+  format: z.enum(["nso", "nro"]),
+  version: uint32,
+  flags: uint32,
+  unknown_flags: uint32,
+  module_id: z.string().regex(/^[0-9a-f]{64}$/u),
+  bss_size: uint32,
+  mod0_offset: uint32.nullable(),
+  mod0_present: z.boolean().nullable(),
+  embedded: switchExtentSchema,
+  dynstr: switchExtentSchema,
+  dynsym: switchExtentSchema,
+  image_size: uint32.nullable(),
+  asset_section: z.strictObject({ offset, version: uint32 }).nullable(),
+});
+export type SwitchExecutableMetadata = z.infer<
+  typeof switchExecutableMetadataSchema
+>;
+
+export const switchExecutableEntryMetadataSchema = z.strictObject({
+  kind: z.literal("switch-executable-entry"),
+  role: z.enum(["text", "rodata", "data", "icon", "nacp", "romfs"]),
+  file_offset: offset,
+  memory_offset: offset.nullable(),
+  file_size: offset,
+  compressed: z.boolean(),
+  declared_sha256: sha256Hex.nullable(),
+  observed_sha256: sha256Hex.nullable(),
+  hash_status: z.enum(["match", "mismatch", "not-checked", "unavailable"]),
+});
+export type SwitchExecutableEntryMetadata = z.infer<
+  typeof switchExecutableEntryMetadataSchema
+>;
+
+const amigaHunkMemorySchema = z.enum(["any", "chip", "fast", "extended"]);
+
+const amigaHunkLimitationSchema = z.strictObject({
+  kind: z.enum([
+    "unknown-block",
+    "truncated",
+    "missing-end",
+    "size-mismatch",
+    "relocation-target",
+    "relocation-offset",
+    "trailing-bytes",
+    "header",
+    "missing-body",
+  ]),
+  offset: offset,
+  detail: z.string(),
+});
+
+const amigaHunkRecordSchema = z.strictObject({
+  index: uint32,
+  unit: uint32.nullable(),
+  type: z.enum(["code", "data", "bss"]).nullable(),
+  memory: amigaHunkMemorySchema,
+  extended_flags: uint32.nullable(),
+  declared_longwords: uint32.nullable(),
+  stored_longwords: uint32.nullable(),
+  stored_bytes: offset.nullable(),
+  file_offset: offset.nullable(),
+  name: z.string().nullable(),
+  relocations: z.array(
+    z.strictObject({
+      kind: z.enum(["reloc32", "reloc32short", "drel32"]),
+      target_hunk: uint32,
+      count: uint32,
+    }),
+  ),
+  symbols: z.array(z.strictObject({ name: z.string(), offset: uint32 })),
+  debug: z.boolean(),
+  debug_longwords: uint32,
+});
+
+export const amigaHunkMetadataSchema = z.strictObject({
+  kind: z.literal("amiga-hunk"),
+  file_kind: z.enum(["load", "object"]),
+  resident_libraries: z.array(z.string()),
+  table_size: uint32.nullable(),
+  first_hunk: uint32.nullable(),
+  last_hunk: uint32.nullable(),
+  hunks: z.array(amigaHunkRecordSchema),
+  units: z.array(
+    z.strictObject({ index: uint32, name: z.string(), offset: offset }),
+  ),
+  limitations: z.array(amigaHunkLimitationSchema),
+});
+export type AmigaHunkMetadata = z.infer<typeof amigaHunkMetadataSchema>;
+
+export const amigaHunkEntryMetadataSchema = z.strictObject({
+  kind: z.literal("amiga-hunk-entry"),
+  hunk: uint32,
+  role: z.enum(["code", "data"]),
+  memory: amigaHunkMemorySchema,
+  extended_flags: uint32.nullable(),
+  declared_bytes: offset,
+  stored_bytes: offset,
+});
+export type AmigaHunkEntryMetadata = z.infer<
+  typeof amigaHunkEntryMetadataSchema
+>;
+
+const megaDriveRawHex = z.string().regex(/^(?:[0-9a-f]{2})+$/u);
+
+const megaDriveTextSchema = z.strictObject({
+  text: z.string(),
+  raw_hex: megaDriveRawHex,
+});
+
+const megaDriveVectorSchema = z.strictObject({
+  index: uint8,
+  name: z.string(),
+  value: uint32,
+});
+
+const megaDriveChecksumSchema = z.strictObject({
+  declared: uint16,
+  computed: uint16,
+  matches: z.boolean(),
+  summed_bytes: offset,
+});
+
+const megaDriveAddressRangeSchema = z.strictObject({
+  start: uint32,
+  end: uint32,
+  bus_start: uint32,
+  bus_end: uint32,
+});
+
+const megaDriveExternalRamSchema = z.strictObject({
+  present: z.boolean(),
+  raw_hex: megaDriveRawHex,
+  type: uint8.nullable(),
+  battery_backed: z.boolean().nullable(),
+  access: z.enum(["word", "byte-even", "byte-odd"]).nullable(),
+  start: uint32.nullable(),
+  end: uint32.nullable(),
+});
+
+export const megaDriveRomMetadataSchema = z.strictObject({
+  kind: z.literal("mega-drive-rom"),
+  layout: z.enum(["plain", "smd"]),
+  system_kind: z.enum(["mega-drive", "genesis", "32x", "sega-cd", "other"]),
+  system: megaDriveTextSchema,
+  copyright: megaDriveTextSchema,
+  domestic_title: megaDriveTextSchema,
+  overseas_title: megaDriveTextSchema,
+  serial: megaDriveTextSchema,
+  revision: megaDriveTextSchema,
+  device_support: megaDriveTextSchema,
+  devices: z.array(z.string().regex(/^[046BCFJKLMPRSTV]$/u)),
+  unknown_device_characters: z.string(),
+  region: megaDriveTextSchema,
+  region_characters: z.array(z.string().length(1)).max(16),
+  region_style: z.enum(["letters", "hex", "ambiguous", "empty", "other"]),
+  region_mask: uint8.nullable(),
+  modem: megaDriveTextSchema,
+  memo: megaDriveTextSchema,
+  initial_ssp: uint32,
+  reset_pc: uint32,
+  reset_pc_bus: uint32,
+  vectors: z.array(megaDriveVectorSchema).length(64),
+  checksum: megaDriveChecksumSchema,
+  rom: megaDriveAddressRangeSchema,
+  ram: megaDriveAddressRangeSchema,
+  external_ram: megaDriveExternalRamSchema,
+  image_bytes: offset,
+  smd_blocks: uint16.nullable(),
+});
+export type MegaDriveRomMetadata = z.infer<typeof megaDriveRomMetadataSchema>;
+
+export const megaDriveRomEntryMetadataSchema = z.strictObject({
+  kind: z.literal("mega-drive-rom-entry"),
+  role: z.enum(["vectors", "header", "program"]),
+  image_offset: offset,
+});
+export type MegaDriveRomEntryMetadata = z.infer<
+  typeof megaDriveRomEntryMetadataSchema
+>;
+export const N64_BYTE_ORDERS = ["z64", "v64", "n64"] as const;
+export const N64_CIC_IDS = [
+  "6101",
+  "6102/7101",
+  "6103/7103",
+  "6105/7105",
+  "6106/7106",
+  "unknown",
+] as const;
+export const N64_MEDIA_NAMES = [
+  "cartridge",
+  "64dd",
+  "expandable-cartridge",
+  "expandable-64dd",
+  "aleck64",
+] as const;
+export const N64_DESTINATION_NAMES = [
+  "Asia",
+  "Brazil",
+  "China",
+  "Germany",
+  "North America",
+  "France",
+  "Gateway 64 NTSC",
+  "Netherlands",
+  "Italy",
+  "Japan",
+  "Korea",
+  "Gateway 64 PAL",
+  "Canada",
+  "Europe",
+  "Spain",
+  "Australia",
+  "Scandinavia",
+  "Beta",
+] as const;
+
+const n64CrcSchema = z.strictObject({
+  status: z.enum(["match", "mismatch", "not-checked"]),
+  declared_crc1: uint32,
+  declared_crc2: uint32,
+  computed_crc1: uint32.nullable(),
+  computed_crc2: uint32.nullable(),
+});
+
+export const n64RomMetadataSchema = z.strictObject({
+  kind: z.literal("n64-rom"),
+  source_order: z.enum(N64_BYTE_ORDERS),
+  rom_bytes: offset,
+  pi_dom1_config: uint32,
+  clock_rate: uint32,
+  boot_address: uint32,
+  libultra_release: uint32,
+  crc: n64CrcSchema,
+  ipl3_crc32: uint32.nullable(),
+  cic: z.enum(N64_CIC_IDS),
+  title_raw_hex: z.string().regex(/^[0-9a-f]{40}$/u),
+  title_ascii: z.string().length(20),
+  media_byte: uint8,
+  media_name: z.enum(N64_MEDIA_NAMES).nullable(),
+  cartridge_id: z.string().length(2),
+  cartridge_id_hex: z.string().regex(/^[0-9a-f]{4}$/u),
+  destination_byte: uint8,
+  destination_code: z.string().length(1),
+  destination_name: z.enum(N64_DESTINATION_NAMES).nullable(),
+  version: uint8,
+});
+export type N64RomMetadata = z.infer<typeof n64RomMetadataSchema>;
+
+export const n64RomEntryMetadataSchema = z.strictObject({
+  kind: z.literal("n64-rom-entry"),
+  role: z.enum(["header", "ipl3", "program"]),
+  source_order: z.enum(N64_BYTE_ORDERS),
+  decoded: z.boolean(),
+});
+export type N64RomEntryMetadata = z.infer<typeof n64RomEntryMetadataSchema>;

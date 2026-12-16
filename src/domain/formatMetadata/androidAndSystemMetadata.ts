@@ -7,7 +7,20 @@ import {
   ntfsAttributeListResolutionSchema,
 } from "../windows/ntfsMftAttributes.js";
 import { MFT_INLINE_HEADER_LIMIT } from "../windows/ntfsMft.js";
-import { offset, uint32 } from "./primitives.js";
+import { JOURNAL_INLINE_OBJECT_LIMIT } from "../linux/systemdJournal.js";
+import {
+  AUDITD_INLINE_DIAGNOSTIC_LIMIT,
+  AUDITD_INLINE_EVENT_LIMIT,
+  AUDITD_INLINE_EVENT_TYPE_LIMIT,
+} from "../linux/auditdLog.js";
+import { KUBERNETES_AUDIT_STAGES } from "../linux/kubernetesAuditEventProbe.js";
+import {
+  KUBERNETES_AUDIT_INLINE_DIAGNOSTIC_LIMIT,
+  KUBERNETES_AUDIT_INLINE_EVENT_LIMIT,
+  KUBERNETES_AUDIT_INLINE_STAGE_LIMIT,
+  KUBERNETES_AUDIT_INLINE_VERB_LIMIT,
+} from "../linux/kubernetesAuditLog.js";
+import { byteRange, offset, uint32 } from "./primitives.js";
 
 const ntfsRecordHeaderSchema = z.strictObject({
   index: offset,
@@ -48,7 +61,6 @@ const ntfsRecordHeaderSchema = z.strictObject({
   }),
 });
 
-/** NTFS $MFT record-header and resident file-name coverage facts. */
 export const ntfsMftMetadataSchema = z.strictObject({
   kind: z.literal("ntfs-mft"),
   record_bytes: offset,
@@ -84,10 +96,19 @@ const androidOtaOperationCountSchema = z.strictObject({
   count: uint32,
 });
 
-/**
- * CrAU v2 DeltaArchiveManifest facts. Signatures are counted, not verified.
- * Partition images are reconstructed only from REPLACE, ZERO and REPLACE_ZSTD.
- */
+const androidOtaPartitionShape = {
+  new_partition_info: androidOtaPartitionInfoSchema,
+  old_partition_info: androidOtaPartitionInfoSchema.nullable(),
+  version: z.string().nullable(),
+  run_postinstall: z.boolean().nullable(),
+  postinstall_path: z.string().nullable(),
+  filesystem_type: z.string().nullable(),
+  operation_counts: z.array(androidOtaOperationCountSchema),
+  total_data_length: offset,
+  merge_operation_count: uint32,
+  estimate_cow_size: offset.nullable(),
+};
+
 export const androidOtaPayloadMetadataSchema = z.strictObject({
   kind: z.literal("android-ota-payload"),
   magic: z.literal("CrAU"),
@@ -118,16 +139,7 @@ export const androidOtaPayloadMetadataSchema = z.strictObject({
       index: uint32,
       name: z.string(),
       path: z.string(),
-      new_partition_info: androidOtaPartitionInfoSchema,
-      old_partition_info: androidOtaPartitionInfoSchema.nullable(),
-      version: z.string().nullable(),
-      run_postinstall: z.boolean().nullable(),
-      postinstall_path: z.string().nullable(),
-      filesystem_type: z.string().nullable(),
-      operation_counts: z.array(androidOtaOperationCountSchema),
-      total_data_length: offset,
-      merge_operation_count: uint32,
-      estimate_cow_size: offset.nullable(),
+      ...androidOtaPartitionShape,
       extractable: z.boolean(),
     }),
   ),
@@ -151,32 +163,56 @@ export type AndroidOtaPayloadMetadata = z.infer<
   typeof androidOtaPayloadMetadataSchema
 >;
 
-/** One partition the payload writes; reconstructed bytes are not a file range. */
 export const androidOtaPartitionMetadataSchema = z.strictObject({
   kind: z.literal("android-ota-partition"),
   index: uint32,
   name: z.string(),
   extractable: z.boolean(),
-  new_partition_info: androidOtaPartitionInfoSchema,
-  old_partition_info: androidOtaPartitionInfoSchema.nullable(),
-  version: z.string().nullable(),
-  run_postinstall: z.boolean().nullable(),
-  postinstall_path: z.string().nullable(),
-  filesystem_type: z.string().nullable(),
-  operation_counts: z.array(androidOtaOperationCountSchema),
-  total_data_length: offset,
-  merge_operation_count: uint32,
-  estimate_cow_size: offset.nullable(),
+  ...androidOtaPartitionShape,
 });
 export type AndroidOtaPartitionMetadata = z.infer<
   typeof androidOtaPartitionMetadataSchema
 >;
 
-/**
- * Android boot and vendor_boot header facts. Addresses, names, and the
- * command line are declarations from the image. The digest, v4 signature,
- * and AVB footer are recorded and not verified.
- */
+const androidSparseChunkCountsSchema = z.strictObject({
+  raw: uint32,
+  fill: uint32,
+  dont_care: uint32,
+  crc32: uint32,
+});
+
+export const androidSparseImageMetadataSchema = z.strictObject({
+  kind: z.literal("android-sparse-image"),
+  magic: z.literal("0xed26ff3a"),
+  major_version: z.literal(1),
+  minor_version: z.number().int().min(0).max(0xffff),
+  file_header_size: z.number().int().min(28).max(0xffff),
+  chunk_header_size: z.number().int().min(12).max(0xffff),
+  block_size: uint32,
+  total_blocks: uint32,
+  total_chunks: uint32,
+  expanded_size: offset,
+  image_checksum: uint32,
+  checksums_verified: z.literal(false),
+  chunk_counts: androidSparseChunkCountsSchema,
+  covered_bytes: z.strictObject({
+    raw: offset,
+    fill: offset,
+    dont_care: offset,
+  }),
+  fill_patterns: z.array(z.string().regex(/^[0-9a-f]{8}$/u)).max(16),
+  crc32_chunks: z
+    .array(z.strictObject({ file_offset: offset, value: uint32 }))
+    .max(16),
+  undecoded_file_header_bytes: uint32,
+  undecoded_file_header_hex: z.string().regex(/^[0-9a-f]*$/u),
+  undecoded_chunk_header_bytes: uint32,
+  trailing_bytes: offset,
+});
+export type AndroidSparseImageMetadata = z.infer<
+  typeof androidSparseImageMetadataSchema
+>;
+
 export const androidBootImageMetadataSchema = z.strictObject({
   kind: z.literal("android-boot-image"),
   image_kind: z.enum(["boot", "vendor-boot"]),
@@ -241,7 +277,6 @@ export type AndroidBootImageMetadata = z.infer<
   typeof androidBootImageMetadataSchema
 >;
 
-/** One stored boot-image component. Compression is a leading-magic observation. */
 export const androidBootImageEntryMetadataSchema = z.strictObject({
   kind: z.literal("android-boot-image-entry"),
   role: z.enum([
@@ -272,6 +307,415 @@ export type AndroidBootImageEntryMetadata = z.infer<
   typeof androidBootImageEntryMetadataSchema
 >;
 
+export const systemdJournalHeaderSchema = z.strictObject({
+  compatible_flags: uint32,
+  compatible_flag_names: z.array(z.string()),
+  incompatible_flags: uint32,
+  incompatible_flag_names: z.array(z.string()),
+  state: z.string(),
+  file_id: z.string(),
+  machine_id: z.string(),
+  tail_entry_boot_id: z.string().nullable(),
+  boot_id: z.string().nullable(),
+  seqnum_id: z.string(),
+  header_size: offset,
+  arena_size: offset,
+  data_hash_table_offset: offset,
+  data_hash_table_size: offset,
+  field_hash_table_offset: offset,
+  field_hash_table_size: offset,
+  tail_object_offset: offset,
+  n_objects: offset,
+  n_entries: offset,
+  tail_entry_seqnum: offset,
+  head_entry_seqnum: offset,
+  entry_array_offset: offset,
+  head_entry_realtime: offset,
+  tail_entry_realtime: offset,
+  tail_entry_monotonic: offset,
+  n_data: offset.nullable(),
+  n_fields: offset.nullable(),
+  n_tags: offset.nullable(),
+  n_entry_arrays: offset.nullable(),
+  data_hash_chain_depth: offset.nullable(),
+  field_hash_chain_depth: offset.nullable(),
+  tail_entry_array_offset: uint32.nullable(),
+  tail_entry_array_n_entries: uint32.nullable(),
+  tail_entry_offset: offset.nullable(),
+  overflowed_fields: z.array(z.string()),
+  unread_fields: z.array(z.string()),
+});
+
+export const systemdJournalObjectHeaderSchema = z.strictObject({
+  offset: offset,
+  type: z.string(),
+  raw_type: uint32,
+  flags: uint32,
+  flag_names: z.array(z.string()),
+  size: offset,
+  size_overflowed: z.boolean(),
+  compressed: z.boolean(),
+});
+
+export const systemdJournalMetadataSchema = z.strictObject({
+  kind: z.literal("systemd-journal"),
+  header: systemdJournalHeaderSchema,
+  object_count: offset,
+  valid_object_count: offset,
+  truncated_object_count: offset,
+  unknown_type_object_count: offset,
+  object_type_counts: z.array(
+    z.strictObject({ type: z.string(), count: offset }),
+  ),
+  object_headers: z
+    .array(systemdJournalObjectHeaderSchema)
+    .max(JOURNAL_INLINE_OBJECT_LIMIT),
+  omitted_object_headers: offset,
+  trailing_bytes: offset,
+});
+
+export const ANDROID_DTBO_COMPRESSION_MODES = [
+  "none",
+  "zlib",
+  "gzip",
+  "unknown",
+] as const;
+
+export type AndroidDtboCompressionMode =
+  (typeof ANDROID_DTBO_COMPRESSION_MODES)[number];
+
+export const androidDtboMetadataSchema = z.strictObject({
+  kind: z.literal("android-dtbo"),
+  magic: z.number().int().min(0).max(0xffff_ffff),
+  total_size: z.number().int().nonnegative(),
+  header_size: z.number().int().nonnegative(),
+  dt_entry_size: z.number().int().nonnegative(),
+  dt_entry_count: z.number().int().nonnegative(),
+  dt_entries_offset: z.number().int().nonnegative(),
+  page_size: z.number().int().nonnegative(),
+  version: z.number().int().nonnegative(),
+  emitted_entry_count: z.number().int().nonnegative(),
+});
+export type AndroidDtboMetadata = z.infer<typeof androidDtboMetadataSchema>;
+
+export const androidDtboEntryMetadataSchema = z.strictObject({
+  kind: z.literal("android-dtbo-entry"),
+  index: z.number().int().nonnegative(),
+  dt_size: z.number().int().nonnegative(),
+  dt_offset: z.number().int().nonnegative(),
+  id: z.number().int().min(0).max(0xffff_ffff),
+  rev: z.number().int().min(0).max(0xffff_ffff),
+  flags: z.number().int().min(0).max(0xffff_ffff).nullable(),
+  compression: z.enum(ANDROID_DTBO_COMPRESSION_MODES).nullable(),
+  custom: z.array(z.number().int().min(0).max(0xffff_ffff)),
+  fdt_magic_valid: z.boolean().nullable(),
+});
+export type AndroidDtboEntryMetadata = z.infer<
+  typeof androidDtboEntryMetadataSchema
+>;
+
+const auditdHex = z.string().regex(/^(?:[0-9a-f]{2})+$/u);
+const auditdTypeCount = z.strictObject({
+  type: z.string(),
+  type_hex: auditdHex.exactOptional(),
+  count: offset,
+});
+export const auditdLogMetadataSchema = z.strictObject({
+  kind: z.literal("auditd-log"),
+  line_count: offset,
+  record_count: offset,
+  event_count: offset,
+  event_count_upper_bound: z.boolean(),
+  event_count_lower_bound: z.boolean(),
+  event_count_identity_omitted: z.boolean(),
+  event_type_counts: z.array(auditdTypeCount),
+  malformed_line_count: offset,
+  malformed_lines: z
+    .array(
+      z.strictObject({
+        line: offset,
+        reason: z.string(),
+        excerpt: z.string(),
+        excerpt_hex: auditdHex.exactOptional(),
+      }),
+    )
+    .max(AUDITD_INLINE_DIAGNOSTIC_LIMIT),
+  omitted_malformed_lines: offset,
+  out_of_order_record_count: offset,
+  duplicate_record_count: offset,
+  interleaved_event_count: offset,
+  events: z
+    .array(
+      z.strictObject({
+        event_id: z.string(),
+        node: z.string().nullable(),
+        node_hex: auditdHex.exactOptional(),
+        event_seconds: offset,
+        event_millis: offset,
+        serial: offset,
+        record_count: offset,
+        record_types: z
+          .array(auditdTypeCount)
+          .max(AUDITD_INLINE_EVENT_TYPE_LIMIT),
+        record_types_omitted: offset,
+        record_types_omitted_exact: z.boolean(),
+        first_line: offset,
+        last_line: offset,
+        duplicate_record_count: offset,
+        interleaved: z.boolean(),
+      }),
+    )
+    .max(AUDITD_INLINE_EVENT_LIMIT),
+  omitted_events: offset,
+  trailing_bytes: offset,
+});
+
+const kubernetesAuditStageSchema = z.enum(KUBERNETES_AUDIT_STAGES);
+const kubernetesAuditCount = z.strictObject({
+  label: z.string(),
+  count: offset,
+});
+const kubernetesAuditStageRecordSchema = z.strictObject({
+  stage: kubernetesAuditStageSchema,
+  line: offset,
+  source_range: byteRange.exactOptional(),
+  request_received_timestamp_raw: z.string().nullable().exactOptional(),
+  stage_timestamp_raw: z.string().nullable().exactOptional(),
+  timestamp_text_omitted: z.literal(true).exactOptional(),
+  request_received_timestamp: z.number().int().nullable(),
+  response_code: z.number().int().nullable(),
+});
+export const kubernetesAuditLogMetadataSchema = z.strictObject({
+  kind: z.literal("kubernetes-audit-log"),
+  line_count: offset,
+  event_count: offset,
+  oversized_line_count: offset,
+  line_bytes_limit: offset,
+  malformed_line_count: offset,
+  malformed_lines: z
+    .array(
+      z.strictObject({
+        line: offset,
+        reason: z.string(),
+        excerpt: z.string(),
+      }),
+    )
+    .max(KUBERNETES_AUDIT_INLINE_DIAGNOSTIC_LIMIT),
+  omitted_malformed_lines: offset,
+  sample_missing_terminal_stage_count: offset,
+  sample_duplicate_stage_line_count: offset,
+  stage_counts: z.array(kubernetesAuditCount),
+  verb_counts: z
+    .array(kubernetesAuditCount)
+    .max(KUBERNETES_AUDIT_INLINE_VERB_LIMIT),
+  unlisted_verb_line_count: offset,
+  events: z
+    .array(
+      z.strictObject({
+        audit_id: z.string(),
+        request_uri: z.string().nullable(),
+        verb: z.string().nullable(),
+        username: z.string().nullable(),
+        user_groups: z.array(z.string()).nullable(),
+        source_ips: z.array(z.string()).nullable(),
+        user_agent: z.string().nullable(),
+        resource: z.string().nullable(),
+        namespace: z.string().nullable(),
+        object_name: z.string().nullable(),
+        response_code: z.number().int().nullable(),
+        response_code_line: offset.nullable(),
+        stages: z
+          .array(kubernetesAuditStageRecordSchema)
+          .max(KUBERNETES_AUDIT_INLINE_STAGE_LIMIT),
+        omitted_stage_lines: offset,
+        request_fields_omitted: z.boolean(),
+        depth_limited: z.boolean(),
+        unsupported_version: z.boolean(),
+      }),
+    )
+    .max(KUBERNETES_AUDIT_INLINE_EVENT_LIMIT),
+  unsampled_event_line_count: offset,
+  depth_limited_line_count: offset,
+  trailing_bytes: offset,
+});
+
+const vbmetaHex = z.string().regex(/^[0-9a-f]*$/u);
+const vbmetaU64Decimal = z.string().regex(/^(?:0|[1-9][0-9]*)$/u);
+const vbmetaSha256 = z.string().regex(/^[0-9a-f]{64}$/u);
+const vbmetaAlgorithmName = z.enum([
+  "NONE",
+  "SHA256_RSA2048",
+  "SHA256_RSA4096",
+  "SHA256_RSA8192",
+  "SHA512_RSA2048",
+  "SHA512_RSA4096",
+  "SHA512_RSA8192",
+  "UNKNOWN",
+]);
+
+const vbmetaDescriptorCommon = {
+  offset: offset,
+  num_bytes_following: offset,
+};
+
+const androidVbmetaPropertyDescriptorSchema = z.strictObject({
+  ...vbmetaDescriptorCommon,
+  tag: z.literal(0),
+  tag_name: z.literal("PROPERTY"),
+  key: z.string().nullable(),
+  key_bytes_hex: vbmetaHex,
+  value: z.string().nullable(),
+  value_bytes_hex: vbmetaHex,
+});
+
+const androidVbmetaHashtreeDescriptorSchema = z.strictObject({
+  ...vbmetaDescriptorCommon,
+  tag: z.literal(1),
+  tag_name: z.literal("HASHTREE"),
+  partition_name: z.string().nullable(),
+  partition_name_bytes_hex: vbmetaHex,
+  dm_verity_version: uint32,
+  image_size: vbmetaU64Decimal,
+  tree_offset: vbmetaU64Decimal,
+  tree_size: vbmetaU64Decimal,
+  data_block_size: uint32,
+  hash_block_size: uint32,
+  fec_num_roots: uint32,
+  fec_offset: vbmetaU64Decimal,
+  fec_size: vbmetaU64Decimal,
+  hash_algorithm: z.string().nullable(),
+  hash_algorithm_bytes_hex: z.string().regex(/^[0-9a-f]{64}$/u),
+  salt_hex: vbmetaHex,
+  root_digest_hex: vbmetaHex,
+  flags: uint32,
+  flag_names: z.array(z.string()),
+});
+
+const androidVbmetaHashDescriptorSchema = z.strictObject({
+  ...vbmetaDescriptorCommon,
+  tag: z.literal(2),
+  tag_name: z.literal("HASH"),
+  partition_name: z.string().nullable(),
+  partition_name_bytes_hex: vbmetaHex,
+  image_size: vbmetaU64Decimal,
+  hash_algorithm: z.string().nullable(),
+  hash_algorithm_bytes_hex: z.string().regex(/^[0-9a-f]{64}$/u),
+  salt_hex: vbmetaHex,
+  digest_hex: vbmetaHex,
+  flags: uint32,
+  flag_names: z.array(z.string()),
+});
+
+const androidVbmetaKernelCmdlineDescriptorSchema = z.strictObject({
+  ...vbmetaDescriptorCommon,
+  tag: z.literal(3),
+  tag_name: z.literal("KERNEL_CMDLINE"),
+  flags: uint32,
+  flag_names: z.array(z.string()),
+  cmdline: z.string().nullable(),
+  cmdline_bytes_hex: vbmetaHex,
+});
+
+const androidVbmetaChainPartitionDescriptorSchema = z.strictObject({
+  ...vbmetaDescriptorCommon,
+  tag: z.literal(4),
+  tag_name: z.literal("CHAIN_PARTITION"),
+  rollback_index_location: uint32,
+  partition_name: z.string().nullable(),
+  partition_name_bytes_hex: vbmetaHex,
+  public_key_size: offset,
+  public_key_sha256: vbmetaSha256,
+  flags: uint32,
+  flag_names: z.array(z.string()),
+});
+
+const androidVbmetaUnknownDescriptorSchema = z.strictObject({
+  ...vbmetaDescriptorCommon,
+  tag: vbmetaU64Decimal,
+  tag_name: z.literal("UNKNOWN"),
+});
+
+export const androidVbmetaDescriptorSchema = z.discriminatedUnion("tag_name", [
+  androidVbmetaPropertyDescriptorSchema,
+  androidVbmetaHashtreeDescriptorSchema,
+  androidVbmetaHashDescriptorSchema,
+  androidVbmetaKernelCmdlineDescriptorSchema,
+  androidVbmetaChainPartitionDescriptorSchema,
+  androidVbmetaUnknownDescriptorSchema,
+]);
+export type AndroidVbmetaDescriptor = z.infer<
+  typeof androidVbmetaDescriptorSchema
+>;
+
+export const androidVbmetaMetadataSchema = z.strictObject({
+  kind: z.literal("android-vbmeta"),
+  magic: z.literal("AVB0"),
+  required_libavb_version_major: uint32,
+  required_libavb_version_minor: uint32,
+  algorithm_type: uint32,
+  algorithm_name: vbmetaAlgorithmName,
+  authentication_data_block_size: offset,
+  auxiliary_data_block_size: offset,
+  hash_offset: offset,
+  hash_size: offset,
+  signature_offset: offset,
+  signature_size: offset,
+  public_key_offset: offset,
+  public_key_size: offset,
+  public_key_sha256: vbmetaSha256.nullable(),
+  public_key_metadata_offset: offset,
+  public_key_metadata_size: offset,
+  descriptors_offset: offset,
+  descriptors_size: offset,
+  rollback_index: vbmetaU64Decimal,
+  rollback_index_location: uint32,
+  flags: uint32,
+  flag_names: z.array(z.string()),
+  release_string: z.string().nullable(),
+  release_string_bytes_hex: z.string().regex(/^[0-9a-f]{96}$/u),
+  image_size: offset,
+  trailing_bytes: offset,
+  signatures_verified: z.literal(false),
+  descriptors: z.array(androidVbmetaDescriptorSchema),
+  descriptor_failure: z
+    .strictObject({
+      kind: z.enum(["malformed", "truncated"]),
+      detail: z.string(),
+      field: z.string().nullable(),
+      offset,
+      descriptor_offset: offset,
+      unexamined_bytes: offset,
+    })
+    .nullable(),
+});
+export type AndroidVbmetaMetadata = z.infer<typeof androidVbmetaMetadataSchema>;
+
+export const androidVbmetaEntryMetadataSchema = z.strictObject({
+  kind: z.literal("android-vbmeta-entry"),
+  role: z.enum(["authentication-block", "public-key", "public-key-metadata"]),
+});
+export type AndroidVbmetaEntryMetadata = z.infer<
+  typeof androidVbmetaEntryMetadataSchema
+>;
+
+export const androidVbmetaDescriptorEntryMetadataSchema = z.strictObject({
+  kind: z.literal("android-vbmeta-descriptor"),
+  index: uint32,
+  tag: vbmetaU64Decimal,
+  tag_name: z.enum([
+    "PROPERTY",
+    "HASHTREE",
+    "HASH",
+    "KERNEL_CMDLINE",
+    "CHAIN_PARTITION",
+    "UNKNOWN",
+  ]),
+  descriptor_size: offset,
+});
+export type AndroidVbmetaDescriptorEntryMetadata = z.infer<
+  typeof androidVbmetaDescriptorEntryMetadataSchema
+>;
+
 /**
  * ISO 9660 primary volume descriptor facts, with what the rest of the
  * descriptor set declares. The identifiers, sizes, set and sequence numbers,
@@ -280,7 +724,7 @@ export type AndroidBootImageEntryMetadata = z.infer<
  * calendar times are null). `volume_descriptor_count`,
  * `el_torito_boot_record`, `joliet_level`, `name_source`, `directory_count`
  * and `file_count` are derived from the descriptors present and the walked
- * tree. Rock Ridge, UDF and El Torito boot images are not decoded.
+ * tree. UDF and El Torito boot images are not decoded.
  */
 export const iso9660MetadataSchema = z.strictObject({
   kind: z.literal("iso9660"),
@@ -314,12 +758,14 @@ export type Iso9660Metadata = z.infer<typeof iso9660MetadataSchema>;
  * One ISO 9660 directory member, from its directory record or records.
  * `identifier`, `extent_location`, `extended_attribute_length`, `file_flags`,
  * `recording_date`, `file_unit_size` and `interleave_gap_size` are observed in
- * the member's first record. `index`, `extent_count`, `extent_layout`,
+ * the member's first record. `rock_ridge_name`, when present, is its inline
+ * alternate name from the primary tree. `index`, `extent_count`, `extent_layout`,
  * `hidden` and `associated` are derived.
  */
 export const iso9660EntryMetadataSchema = z.strictObject({
   kind: z.literal("iso9660-entry"),
   index: uint32,
+  rock_ridge_name: z.string().min(1).exactOptional(),
   identifier: z.string(),
   extent_location: uint32,
   extended_attribute_length: uint32,

@@ -2,7 +2,10 @@ import { unknownTarget } from "../domain/targetIdentity.js";
 import { isDeepStrictEqual } from "node:util";
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
-import type { BrowserScenario } from "../domain/browserScenario.js";
+import {
+  scenarioWithRedactedLiteralCredentials,
+  type BrowserScenario,
+} from "../domain/browserScenario.js";
 import type { BrowserScenarioCapture } from "../domain/browserScenarioCapture.js";
 import {
   createEvidence,
@@ -11,7 +14,6 @@ import {
 } from "../domain/evidence.js";
 import { jsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 
-/** The own JSON capture and the facts admitted by its named output contract. */
 export interface BrowserScenarioEvidenceReport {
   readonly source: JsonValue;
   readonly facts: BrowserScenarioCapture;
@@ -20,13 +22,13 @@ export interface BrowserScenarioEvidenceReport {
 const browserScenarioParameters = (
   scenario: BrowserScenario,
 ): EvidenceObservation["parameters"] => {
+  const recorded = scenarioWithRedactedLiteralCredentials(scenario);
   return {
-    ...jsonObjectSchema.parse(scenario),
-    scenario_sha256: digestCanonicalValue(scenario, "Browser scenario"),
+    ...jsonObjectSchema.parse(recorded),
+    scenario_sha256: digestCanonicalValue(recorded, "Browser scenario"),
   };
 };
 
-/** Create Evidence without retaining resolved scenario secret values. */
 export const createBrowserScenarioEvidence = (
   scenario: BrowserScenario,
   report: BrowserScenarioEvidenceReport,

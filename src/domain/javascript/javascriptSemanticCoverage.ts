@@ -1,3 +1,4 @@
+import { knownCoverage } from "../coverageAccumulator.js";
 import { semanticResourceLimitFacts } from "./javascriptSemanticResourceLimits.js";
 import type { JavaScriptSourceRange } from "./javascriptStaticAnalysisTypes.js";
 import type { JavaScriptSemanticResourceLimit } from "./javascriptSemanticValueTypes.js";
@@ -7,7 +8,6 @@ import {
   type JavaScriptSemanticPrecision,
 } from "./javascriptSemanticPrecision.js";
 
-/** Exact retention state for one callable's direct returns. */
 export type JavaScriptSemanticReturnCoverage = {
   readonly retainedCount: number;
 } & {
@@ -15,35 +15,19 @@ export type JavaScriptSemanticReturnCoverage = {
   readonly omittedCount: 0 | null;
 };
 
-/** Coverage state for one semantic recovery pass. */
-export type JavaScriptSemanticCoverage =
-  | {
-      readonly status: "complete";
-      readonly omittedCount: 0;
-      readonly resourceLimits?: readonly JavaScriptSemanticResourceLimit[];
-      readonly precision?: JavaScriptSemanticPrecision;
-      readonly widenedReturnedReferences?: readonly JavaScriptSourceRange[];
-    }
-  | {
-      readonly status: "partial";
-      readonly omittedCount: 0 | null;
-      readonly resourceLimits?: readonly JavaScriptSemanticResourceLimit[];
-      readonly precision?: JavaScriptSemanticPrecision;
-      readonly widenedReturnedReferences?: readonly JavaScriptSourceRange[];
-    }
-  | {
-      readonly status: "failed";
-      readonly omittedCount: null;
-      readonly resourceLimits?: readonly JavaScriptSemanticResourceLimit[];
-      readonly precision?: JavaScriptSemanticPrecision;
-      readonly widenedReturnedReferences?: readonly JavaScriptSourceRange[];
-    };
+export type JavaScriptSemanticCoverage = {
+  readonly resourceLimits?: readonly JavaScriptSemanticResourceLimit[];
+  readonly precision?: JavaScriptSemanticPrecision;
+  readonly widenedReturnedReferences?: readonly JavaScriptSourceRange[];
+} & (
+  | { readonly status: "complete"; readonly omittedCount: 0 }
+  | { readonly status: "partial"; readonly omittedCount: 0 | null }
+  | { readonly status: "failed"; readonly omittedCount: null }
+);
 
-/** Source-local effect candidates broadened at a projection merge, without dropping targets. */
 export const RETURNED_REFERENCE_WIDENING_LIMITATION =
   "Local returned-reference projections were conservatively widened; effects include additional source-local candidates.";
 
-/** Classify whole-file semantic coverage from parsing, value bounds and widened projections. */
 export const semanticCoverage = (
   parserPartial: boolean,
   resourceLimits: readonly JavaScriptSemanticResourceLimit[] = [],
@@ -75,13 +59,11 @@ export const semanticCoverage = (
   };
 };
 
-/** Read typed resource-limit classifications from any coverage state. */
 export const semanticCoverageResourceLimits = (
   coverage: JavaScriptSemanticCoverage,
   // optional-fact-default: typed classifications only; the coverage state carries completeness.
 ): readonly JavaScriptSemanticResourceLimit[] => coverage.resourceLimits ?? [];
 
-/** Effective evaluator facts, rather than reconstructed default-only bounds. */
 export const semanticResourceLimitCoverage = (
   resourceLimits: readonly JavaScriptSemanticResourceLimit[],
   precision: JavaScriptSemanticPrecision = JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS,
@@ -98,12 +80,11 @@ export const semanticResourceLimitCoverage = (
     };
   });
 
-/** Classify one callable's direct-return coverage. */
 export const semanticReturnCoverage = (
   retainedCount: number,
   parserPartial: boolean,
 ): JavaScriptSemanticReturnCoverage => ({
-  status: parserPartial ? "partial" : "complete",
+  status: knownCoverage(!parserPartial, "parser recovery was partial"),
   retainedCount,
   omittedCount: 0,
 });

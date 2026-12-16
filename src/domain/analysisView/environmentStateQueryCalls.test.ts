@@ -1,4 +1,8 @@
-import { StateRecordChronology } from "./StateRecordChronology.js";
+import {
+  StateRecordChronology,
+  type StateRecordFacts,
+  type StateTimeline,
+} from "../environment/StateRecordChronology.js";
 import { parseOffsetDateTimeInstant } from "../offsetDateTime.js";
 import { describe, expect, it } from "vitest";
 
@@ -7,11 +11,7 @@ import {
   readOnlyTools,
   type QueryCallIo,
 } from "./environmentStateQueryCalls.js";
-import type {
-  StateRecordFacts,
-  StateTimeline,
-  StateToolFacts,
-} from "./environmentStateRules.js";
+import type { StateToolFacts } from "./environmentStateRules.js";
 
 interface Call {
   readonly method: string;
@@ -26,13 +26,11 @@ interface Call {
   readonly end?: number | null;
 }
 
-/** How the read-only pass parses response bodies and charges what it keeps of them, when a test watches either. */
 interface Bodies {
   readonly withBody?: QueryCallIo["withBody"];
   readonly retain?: (bytes: number) => void;
 }
 
-/** The read-only tools of a timeline of calls, ordinals in order; a call spans its index unless it gives its times. */
 const readOnlyOf = (
   calls: readonly Call[],
   bodies: Bodies = {},
@@ -133,7 +131,6 @@ describe("POSTs that read state", () => {
     expect(
       readOnlyOf([tunnel(["tableList"]), tunnel(["tableCreate"])]),
     ).toEqual([]);
-    // A container operation names no operation of its own.
     expect(readOnlyOf([{ ...tunnel([]), request: {} }])).toEqual([]);
     const queried = {
       method: "POST",
@@ -238,58 +235,52 @@ describe("POSTs that read state", () => {
 });
 
 describe("POSTs that read state but stay writes", () => {
+  const readMembers = (members: string[]): Call => ({
+    method: "GET",
+    path: "/api/members",
+    tool: "get_members",
+    response: members,
+  });
+  const lookupMemberIds = (): Call => ({
+    method: "POST",
+    path: "/api/members/ids",
+    tool: "post_ids",
+    response: ["a"],
+  });
+
   it("keeps a lookup-named POST a write when a read its path relates to changes across it alone", () => {
-    const read = (members: string[]): Call => ({
-      method: "GET",
-      path: "/api/members",
-      tool: "get_members",
-      response: members,
-    });
-    const post: Call = {
-      method: "POST",
-      path: "/api/members/ids",
-      tool: "post_ids",
-      response: ["a"],
-    };
-    expect(readOnlyOf([read(["a"]), post, read(["a", "b"])])).toEqual([]);
-    expect(readOnlyOf([read(["a"]), post, read(["a"])])).toEqual(["post_ids"]);
-    // Another write between explains the change, so the POST stays read-only.
+    const post = lookupMemberIds();
+    expect(
+      readOnlyOf([readMembers(["a"]), post, readMembers(["a", "b"])]),
+    ).toEqual([]);
+    expect(readOnlyOf([readMembers(["a"]), post, readMembers(["a"])])).toEqual([
+      "post_ids",
+    ]);
     const other: Call = {
       method: "PUT",
       path: "/api/members/b",
       tool: "put_member",
       response: {},
     };
-    expect(readOnlyOf([read(["a"]), post, other, read(["a", "b"])])).toEqual([
-      "post_ids",
-    ]);
+    expect(
+      readOnlyOf([readMembers(["a"]), post, other, readMembers(["a", "b"])]),
+    ).toEqual(["post_ids"]);
   });
 
   it("keeps a lookup-named POST a write when only another read-only POST sits between it and a changed read", () => {
-    const read = (members: string[]): Call => ({
-      method: "GET",
-      path: "/api/members",
-      tool: "get_members",
-      response: members,
-    });
-    const post: Call = {
-      method: "POST",
-      path: "/api/members/ids",
-      tool: "post_ids",
-      response: ["a"],
-    };
+    const post = lookupMemberIds();
     const refresh: Call = {
       method: "POST",
       path: "/api/collections/_superusers/auth-refresh",
       tool: "post_auth_refresh",
       response: { token: "x" },
     };
-    expect(readOnlyOf([read(["a"]), post, refresh, read(["a", "b"])])).toEqual([
-      "post_auth_refresh",
-    ]);
-    expect(readOnlyOf([read(["a"]), refresh, post, read(["a", "b"])])).toEqual([
-      "post_auth_refresh",
-    ]);
+    expect(
+      readOnlyOf([readMembers(["a"]), post, refresh, readMembers(["a", "b"])]),
+    ).toEqual(["post_auth_refresh"]);
+    expect(
+      readOnlyOf([readMembers(["a"]), refresh, post, readMembers(["a", "b"])]),
+    ).toEqual(["post_auth_refresh"]);
   });
 
   it("keeps a POST a write when one of its calls was redirected or went unanswered", () => {
@@ -302,7 +293,6 @@ describe("POSTs that read state but stay writes", () => {
     });
     expect(readOnlyOf([post(200), post(302)])).toEqual([]);
     expect(readOnlyOf([post(200), post(null)])).toEqual([]);
-    // A refused call changed nothing, so it does not hold the tool.
     expect(readOnlyOf([post(200), post(400)])).toEqual(["post_ids"]);
   });
 
@@ -393,11 +383,9 @@ describe("the reads either side of a POST", () => {
     expect(readOnlyOf([at(renamed, 0, 5), post, at(renamed, 40, 41)])).toEqual([
       "post_note",
     ]);
-    // A read still running when the POST began may already show its change.
     expect(readOnlyOf([at(renamed, 0, 30), post, at(renamed, 40, 41)])).toEqual(
       [],
     );
-    // A read begun before the POST ended may not show it yet, so the later read decides.
     expect(
       readOnlyOf([
         at(original, 0, 5),
@@ -406,7 +394,6 @@ describe("the reads either side of a POST", () => {
         at(renamed, 40, 41),
       ]),
     ).toEqual([]);
-    // Of the reads finished before the POST began, the one that finished last decides, not the one begun last.
     expect(
       readOnlyOf([
         at(original, 0, 9),
@@ -656,7 +643,6 @@ describe("the bodies read-only decisions compare", () => {
     tool: "post_auth_refresh",
     response: { token: "x" },
   };
-  // The change across the lookup's calls drops it on the first pass, so the refresh is checked again.
   const calls = [read(["a"]), lookup, lookup, refresh, read(["a", "b"])];
 
   it("parses each read once across a tool's calls and the passes that drop vetoed tools", () => {
@@ -703,7 +689,6 @@ describe("the bodies read-only decisions compare", () => {
       }),
     ).toEqual(["post_auth_refresh"]);
     expect([...outside]).toEqual([]);
-    // Each body is kept as its digest's hex text, charged before it is.
     expect(retained).toBeGreaterThanOrEqual(parsed.size * 64);
   });
 });

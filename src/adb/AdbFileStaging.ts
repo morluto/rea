@@ -1,3 +1,4 @@
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { constants as fsConstants } from "node:fs";
 import {
   access,
@@ -11,7 +12,6 @@ import {
 import { basename, extname } from "node:path";
 
 import { ADB_PROVIDER_IDENTITY } from "./AdbProviderIdentity.js";
-import { adbFilesystemErrorCode } from "./AdbFilesystemAdmission.js";
 import { displayDevicePath } from "./AdbDeviceOutput.js";
 import {
   absoluteCallerPath,
@@ -48,10 +48,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 export type AdbFileDigest = Awaited<ReturnType<typeof hashStableFile>>;
 
-/**
- * A pushed file's device-side digest together with its source, so a receipt
- * cannot name `sha256sum` as the source of a digest that was never parsed.
- */
 export type AdbDeviceDigest =
   | {
       readonly device_sha256: string;
@@ -63,7 +59,6 @@ export type AdbDeviceDigest =
       readonly reason: string;
     };
 
-/** Carry the exact digest owner through caller-specific partial-result mapping. */
 export class AdbDigestFailure extends Error {
   constructor(
     readonly fileFailure:
@@ -113,7 +108,6 @@ export const hashAdbFile = async (
   }
 };
 
-/** Report a pulled file's digest that was cancelled or whose handle stayed open. */
 export const adbDigestError = (
   cause: AdbDigestFailure,
   operation: string,
@@ -267,7 +261,6 @@ export const syncStagedAdbFile = async (
   if (primary !== undefined) throw primary;
 };
 
-/** Materialize the caller's output directory, refusing existing files inside. */
 export const prepareOutputDirectory = async (
   operation: string,
   directory: string,
@@ -277,7 +270,7 @@ export const prepareOutputDirectory = async (
     await mkdir(root, { recursive: true });
     await access(root, fsConstants.W_OK);
   } catch (cause) {
-    const code = adbFilesystemErrorCode(cause);
+    const code = systemCodeFromError(cause);
     if (code === "EEXIST" || code === "ENOTDIR")
       return err(
         new AnalysisInputError(operation, { cause }, [
@@ -310,9 +303,21 @@ export const refuseExistingTarget = async (
       () => false,
     )
   )
-    return new AnalysisOutputError(
+    return new AnalysisInputError(
       operation,
-      `The output file already exists: ${path}`,
+      {
+        userMessage: `The output file already exists: ${path}`,
+        remediationAction:
+          "Choose an output_directory that does not already contain this file, or remove the file if it is yours, then retry. REA does not overwrite local files.",
+        conformsToInputContract: true,
+      },
+      [
+        {
+          path: ["output_directory"],
+          reason: "invalid_value",
+          message: `The output file already exists: ${path}`,
+        },
+      ],
     );
   return undefined;
 };
@@ -330,7 +335,6 @@ export interface ScreenPublicationCloseFailure {
   bindCleanupError(error: ProviderCleanupError): void;
 }
 
-/** Exclusive-create fallback for filesystems that cannot hard-link staged files. */
 export const publishScreenExclusively = async (
   outputPath: string,
   bytes: Buffer,
@@ -340,8 +344,6 @@ export const publishScreenExclusively = async (
 ): Promise<ScreenPublicationCloseFailure | undefined> => {
   if (signal?.aborted === true) throw cancelledBy(operation, signal);
   const output = await open(outputPath, "wx", 0o600);
-  // Successful exclusive creation is this fallback's cutoff. Finish and sync
-  // the visible file despite later cancellation so its receipt remains known.
   const ownedOutput = new OwnedFileHandle(output);
   const handleResource = `${outputPath} (ADB publication handle)`;
   const closeOnly = new AnalysisCleanupLease(
@@ -472,7 +474,6 @@ export const publishScreenExclusively = async (
   throw writeFailure.cause;
 };
 
-/** Publish an ADB-produced archive without replacing an existing caller file. */
 export const publishBugreport = async (
   source: string,
   directory: string,
@@ -499,7 +500,6 @@ export const publishBugreport = async (
 
 export type AdbRuntimeRoot = Pick<PrivateRuntimeRoot, "path" | "close">;
 
-/** A root lease releases its children before removing their containing root. */
 export const runtimeRootLease = (
   root: AdbRuntimeRoot,
   children: ArtifactResourceScope,
@@ -598,12 +598,7 @@ export const reservePackageDestinations = async (
         },
       });
     } catch (cause: unknown) {
-      const errorCode =
-        cause instanceof Error &&
-        "code" in cause &&
-        typeof cause.code === "string"
-          ? cause.code
-          : null;
+      const errorCode = systemCodeFromError(cause) ?? null;
       return new AnalysisOutputError(
         operation,
         "local_destination_unavailable",
@@ -638,12 +633,7 @@ export const reservePackageDestinations = async (
         );
       await rmdir(reservation.path);
     } catch (cause: unknown) {
-      const errorCode =
-        cause instanceof Error &&
-        "code" in cause &&
-        typeof cause.code === "string"
-          ? cause.code
-          : null;
+      const errorCode = systemCodeFromError(cause) ?? null;
       return new AnalysisOutputError(
         operation,
         "local_destination_unavailable",

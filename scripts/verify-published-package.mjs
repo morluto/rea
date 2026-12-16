@@ -1,3 +1,4 @@
+import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
 import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -16,15 +17,17 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const verifierRun = createVerifierRun();
 
-const version = process.argv[2];
+const [version, mode, ...extra] = process.argv.slice(2);
 if (
   typeof version !== "string" ||
   valid(version) !== version ||
-  process.argv.length !== 3
+  (mode !== undefined && mode !== "--recovery") ||
+  extra.length > 0
 )
-  throw new Error("Usage: node scripts/verify-published-package.mjs <version>");
+  throw new Error(
+    "Usage: node scripts/verify-published-package.mjs <version> [--recovery]",
+  );
 
-// npm and the package's children write beneath the root, as under the former mkdtemp.
 const fixture = await VerifierFixture.open({
   prefix: "rea-published-canary-",
   private: false,
@@ -35,7 +38,6 @@ const serverEnvironment = {
   npm_config_cache: join(canaryRoot, "npm-cache"),
 };
 const commands = await createPackageVerifierCommands({
-  // The package command owner releases the fixture after its commands close.
   workspace: { path: canaryRoot, close: () => fixture.release() },
 });
 let surface;
@@ -57,6 +59,7 @@ await withVerifierCleanup(async () => {
     version,
     canaryRoot,
     updaterRoot: publishedRoot,
+    allowSuperseded: mode === "--recovery",
   });
 }, [() => commands.close()]);
 process.stdout.write(
@@ -67,29 +70,18 @@ async function verifyPublishedUpdate({
   version: targetVersion,
   canaryRoot,
   updaterRoot,
+  allowSuperseded,
 }) {
   const updateVersion = stableUpdateVersion(
     targetVersion,
     await readNpmRelease(targetVersion),
+    { allowSuperseded },
   );
   const prefix = join(canaryRoot, "update-prefix");
   const home = join(canaryRoot, "update-home");
   const environment = {
     ...process.env,
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: join(home, "AppData", "Roaming"),
-    LOCALAPPDATA: join(home, "AppData", "Local"),
-    CLAUDE_CONFIG_DIR: home,
-    CODEX_HOME: join(home, ".codex"),
-    COPILOT_HOME: join(home, ".copilot"),
-    GROK_HOME: join(home, ".grok"),
-    SAND_DATA_ROOT: join(home, ".grokbot"),
-    OMP_PROFILE: undefined,
-    PI_CODING_AGENT_DIR: undefined,
-    PI_CONFIG_DIR: undefined,
-    PI_PROFILE: undefined,
-    XDG_CONFIG_HOME: join(home, ".config"),
+    ...packageVerifierHomeEnvironment(home),
     OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"),
     npm_config_cache: join(canaryRoot, "npm-cache"),
     npm_config_prefix: prefix,
@@ -126,8 +118,6 @@ async function verifyPublishedUpdate({
       maxBuffer: 16 * 1024 * 1024,
     })
   ).stdout.trim();
-  // Older releases may predate the update command. Exercise the new published
-  // updater's production workflow against that real previous installation.
   const harness = join(canaryRoot, "update.mjs");
   await writeFile(
     harness,

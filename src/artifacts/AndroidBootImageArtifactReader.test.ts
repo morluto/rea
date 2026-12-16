@@ -1,6 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import type { Readable } from "node:stream";
+import { readFile } from "node:fs/promises";
+import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
@@ -14,21 +13,11 @@ import {
   osVersionRaw,
   truncateImage,
 } from "../../tests/fixtures/androidBootImage.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { elf } from "../domain/binaryTarget.fixture.js";
 
-const collect = async (stream: Readable): Promise<Buffer> => {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks);
-};
-
-const writeCarrier = async (name: string, bytes: Buffer): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-android-boot-");
-  const path = join(directory, name);
-  await writeFile(path, bytes);
-  return path;
-};
+const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
+  createTestTempFile("rea-android-boot-", name, bytes);
 
 const openAll = async (path: string): Promise<ReadonlyMap<string, Buffer>> => {
   const reader = new AndroidBootImageArtifactReader(path);
@@ -37,7 +26,7 @@ const openAll = async (path: string): Promise<ReadonlyMap<string, Buffer>> => {
     const entries = [];
     for await (const entry of reader.entries()) entries.push(entry);
     for (const entry of entries)
-      out.set(entry.path, await collect(await reader.open(entry)));
+      out.set(entry.path, await buffer(await reader.open(entry)));
     return out;
   } finally {
     await reader.close();
@@ -104,7 +93,6 @@ it("extracts a v2 DTB, a v4 signature, and compressed ramdisks as stored", async
     "v2.img",
     buildBootImage({
       version: 2,
-      // A decodable ELF64 little-endian x86-64 header, as classification requires.
       kernel: elf(2, 1, 62),
       ramdisk: Buffer.alloc(0),
       dtb,
@@ -296,7 +284,6 @@ it("inventories an image whose final page padding is absent", async () => {
   const kernel = Buffer.from("kernel-bytes");
   const ramdisk = Buffer.from("ramdisk-bytes");
   const padded = buildBootImage({ version: 0, kernel, ramdisk });
-  // The ramdisk starts on page 2; drop only the zero padding after it.
   const unpadded = padded.subarray(0, 4096 + ramdisk.length);
   expect(padded.subarray(unpadded.length).every((byte) => byte === 0)).toBe(
     true,
@@ -364,7 +351,6 @@ it("finds an AVB footer before the final boot page boundary", async () => {
     ramdisk: Buffer.alloc(0),
   });
   const unpadded = padded.subarray(0, pageSize + kernel.length);
-  // avbtool append_vbmeta_image uses 4 KiB blocks independently of boot pages.
   const path = await writeCarrier(
     "early-footer.img",
     appendAvbFooter(unpadded, {
@@ -409,7 +395,6 @@ it("retains boot components with unknown coverage when optional trailing AVB foo
     kernel,
     ramdisk: Buffer.alloc(0),
   });
-  // Append an AVB footer whose original_image_size is smaller than dataEnd (non-overlap parse failure).
   const badFooter = Buffer.alloc(64);
   badFooter.write("AVBf", 0, "ascii");
   badFooter.writeUInt32BE(1, 4);
@@ -445,8 +430,6 @@ it("retains header metadata and other components when vendor ramdisk table parsi
     bootconfig,
   });
   const corrupted = Buffer.from(vendor);
-  // Header page (4096) + ramdisk page (4096) + dtb page (4096) = table at 12288.
-  // Corrupt entry 0's size so it overruns vendorRamdiskSize (non-overlap failure).
   corrupted.writeUInt32LE(0x10_0000, 12288);
   const path = await writeCarrier("bad-vendor-table.img", corrupted);
   const snapshot = await scanCanonicalArtifactInventory(path);
@@ -466,6 +449,57 @@ it("retains header metadata and other components when vendor ramdisk table parsi
   expect(stored.get("bootconfig")?.equals(bootconfig)).toBe(true);
 });
 
+it.each([
+  {
+    name: "a vendor ramdisk section without table entries",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        section: Buffer.from("uncovered-section"),
+      }),
+    children: [],
+    limitation: "outside the ramdisk table were not exposed",
+  },
+  {
+    name: "table entries that cover part of the vendor ramdisk section",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        ramdisks: [{ name: "one", bytes: Buffer.from("ramdisk-one") }],
+        section: Buffer.from("ramdisk-onetail-bytes"),
+      }),
+    children: ["vendor_ramdisk/one"],
+    limitation: "outside the ramdisk table were not exposed",
+  },
+  {
+    name: "bytes between the sequential layout and recovery_dtbo",
+    image: () =>
+      buildBootImage({
+        version: 1,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+        recoveryDtbo: Buffer.from("dtbo"),
+        recoveryDtboOffset: 4096 * 5,
+      }),
+    children: ["kernel", "recovery_dtbo"],
+    limitation: "Bytes between the sequential layout and recovery_dtbo",
+  },
+])(
+  "keeps coverage unknown for $name",
+  async ({ image, children, limitation }) => {
+    const path = await writeCarrier("unexposed.img", image());
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations.join(" ")).toContain(limitation);
+    expect(
+      snapshot.occurrences
+        .filter((row) => row.logical_path !== ".")
+        .map((row) => row.logical_path)
+        .sort(),
+    ).toEqual(children);
+  },
+);
+
 it("refuses an AVB footer whose vbmeta overlaps the boot header even when original_image_size is also invalid", async () => {
   const image = buildBootImage({
     version: 0,
@@ -475,7 +509,6 @@ it("refuses an AVB footer whose vbmeta overlaps the boot header even when origin
   const badFooter = Buffer.alloc(64);
   badFooter.write("AVBf", 0, "ascii");
   badFooter.writeUInt32BE(1, 4);
-  // Both faults present: original_image_size < dataEnd AND vbmeta overlaps header at offset 0.
   badFooter.writeBigUInt64BE(16n, 12);
   badFooter.writeBigUInt64BE(0n, 20);
   badFooter.writeBigUInt64BE(16n, 28);
@@ -498,7 +531,6 @@ it("refuses a vendor ramdisk table with overlapping entries even when an entry a
   });
   const corrupted = Buffer.from(vendor);
   const entrySize = corrupted.readUInt32LE(2120);
-  // Entry 0 overruns vendorRamdiskSize AND entry 1 overlaps entry 0 at offset 0.
   corrupted.writeUInt32LE(0x10_0000, 8192);
   corrupted.writeUInt32LE(0, 8192 + entrySize + 4);
   const path = await writeCarrier("vendor-overrun-and-overlap.img", corrupted);

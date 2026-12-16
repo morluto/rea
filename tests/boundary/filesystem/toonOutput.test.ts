@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { open, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { Writable } from "node:stream";
+import { failingDestination } from "../../support/cli/capturedOutput.js";
 
 import { decode, encode } from "@toon-format/toon";
 import { expect, it, vi } from "vitest";
@@ -84,13 +85,7 @@ it("cleans staged output after a destination failure", async () => {
   process.env[tmp] = path;
   try {
     expect(tmpdir()).toBe(path);
-    const output = outputFor(
-      new Writable({
-        write(_part, _encoding, callback) {
-          callback(cause);
-        },
-      }),
-    );
+    const output = outputFor(failingDestination(cause));
     const value = {
       rows: Array.from({ length: 20 }, () => ({
         value: "x".repeat(64 * 1024),

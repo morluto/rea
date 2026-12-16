@@ -1,9 +1,11 @@
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  checkOnly,
   ensureGeneratedFile,
+  readNormalizedText,
   regularFilePaths,
 } from "./lib/generated-file.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
@@ -13,18 +15,12 @@ const { addSkillManifestToolCount } = await importVerifierSource(
   import.meta.url,
 );
 
-const arguments_ = new Set(process.argv.slice(2));
-for (const argument of arguments_)
-  if (argument !== "--check")
-    throw new Error(`Unknown skill metadata option: ${argument}`);
+const check = checkOnly("skill metadata");
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sourceRoot = join(root, ".agents/skills/reverse-engineer-anything");
 const outputRoot = join(root, "skills/reverse-engineer-anything");
-const check = arguments_.has("--check");
-const current = (
-  await readFile(join(sourceRoot, "SKILL.md"), "utf8")
-).replaceAll("\r\n", "\n");
+const current = await readNormalizedText(join(sourceRoot, "SKILL.md"));
 const cacheBust = String(Date.now());
 const { DEFAULT_CATALOG_IDENTITY } = await import(
   `${pathToFileURL(join(root, "dist/contracts/catalog/catalogIdentity.js")).href}?${cacheBust}`
@@ -32,7 +28,6 @@ const { DEFAULT_CATALOG_IDENTITY } = await import(
 const { PRODUCT_IDENTITY } = await import(
   `${pathToFileURL(join(root, "dist/identity.js")).href}?${cacheBust}`
 );
-// A shipped skill must run the version it ships with, not whatever `@latest` resolves to.
 const latestSpecifier = PRODUCT_IDENTITY.packageSpecifier;
 const pinnedSpecifier = PRODUCT_IDENTITY.registrationPackageSpecifier;
 const generated = addSkillManifestToolCount(
@@ -44,7 +39,6 @@ const source = generated.value.replaceAll(latestSpecifier, pinnedSpecifier);
 const invalidSkillEntry = (path) =>
   `Skill bundle requires regular files or directories: ${path}`;
 const paths = await regularFilePaths(sourceRoot, invalidSkillEntry);
-// Rebuild this owned output directory so removed references cannot survive a build.
 if (!check) await rm(outputRoot, { recursive: true, force: true });
 for (const relativePath of paths) {
   const path = join(outputRoot, relativePath);
@@ -54,10 +48,7 @@ for (const relativePath of paths) {
     source:
       relativePath === "SKILL.md"
         ? source
-        : (await readFile(join(sourceRoot, relativePath), "utf8")).replaceAll(
-            "\r\n",
-            "\n",
-          ),
+        : await readNormalizedText(join(sourceRoot, relativePath)),
     check,
     generateCommand: "npm run docs:generate",
   });

@@ -1,17 +1,36 @@
+import { getEventListeners } from "node:events";
 import { createRequire } from "node:module";
+import { Socket } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { ArtifactResourceScope } from "../../../src/resources/index.js";
 import { UefiLzmaSession } from "../../../src/uefi/UefiLzmaSession.js";
 import type { UefiDecodeResult } from "../../../src/uefi/UefiScanContext.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import { testWaitDeadline } from "../../support/testWait.js";
 
 const { compressFile } = createRequire(import.meta.url)("lzma-purejs") as {
   compressFile(
     bytes: Buffer,
     output?: undefined,
-    options?: { eos: boolean },
+    options?: {
+      readonly eos?: boolean;
+      readonly lc?: number;
+      readonly lp?: number;
+      readonly pb?: number;
+    },
   ): Uint8Array;
 };
+
+const LIBLZMA_ALONE = Buffer.from(
+  "5d00008000ffffffffffffffff0022910593f2a4283ff5c5369524668fa2489934894d7be376f4b5c9a9df635eac35da2b9d0e5814bf13159f5fc05e856ba3a24078083542bbeff03782781f989cc07e2a0820c2b13429eafee0048c4896ffff064e0000",
+  "hex",
+);
+const LIBLZMA_PLAIN = Buffer.concat([
+  Buffer.from("EDK II LZMA custom section known answer ".repeat(16)),
+  Buffer.from(Array.from({ length: 32 }, (_, index) => index)),
+]);
 const workerPath = fileURLToPath(
   new URL("../../../dist/uefi/UefiLzmaWorker.js", import.meta.url),
 );
@@ -67,8 +86,6 @@ it("returns typed limit and framing refusals through stdio without losing the ne
     "Static firmware data for the LZMA worker's read boundary.".repeat(5),
   );
   const valid = Buffer.from(compressFile(plain));
-  const dictionary = Buffer.from(valid);
-  dictionary.writeUInt32LE(128 * 1024 * 1024, 1);
   const wrongLeadIn = Buffer.from(valid);
   wrongLeadIn[13] = 1;
   const unknownSize = Buffer.from(
@@ -97,13 +114,6 @@ it("returns typed limit and framing refusals through stdio without losing the ne
         1024,
         "malformed",
         "range coder byte must be zero",
-      ],
-      [
-        "oversized dictionary",
-        dictionary,
-        1024,
-        "output-limit",
-        "dictionary exceeds the worker memory budget",
       ],
       [
         "declared output budget",
@@ -150,4 +160,113 @@ it("accounts for optional and required end markers in the reported consumed span
       );
     }
   });
+});
+
+it("sizes the decoder from the output, not the dictionary, and decodes an independent encoder's stream", async () => {
+  const plain = Buffer.from("tiny raw payload in an LZMA section");
+  const valid = Buffer.from(compressFile(plain));
+  const large = Buffer.from(valid);
+  large.writeUInt32LE(32 * 1024 * 1024, 1);
+  const overLimit = Buffer.from(valid);
+  overLimit.writeUInt32LE(0x7000_0000, 1);
+  await withDecoder(async (decode) => {
+    expectDecoded(await decode(large, plain.length), plain, large.length);
+    expectDecoded(
+      await decode(overLimit, plain.length),
+      plain,
+      overLimit.length,
+    );
+    expectDecoded(
+      await decode(LIBLZMA_ALONE, LIBLZMA_PLAIN.length),
+      LIBLZMA_PLAIN,
+      LIBLZMA_ALONE.length,
+    );
+  });
+});
+
+it("applies the LZMA1 property bounds and reports a corrupt stream as malformed", async () => {
+  const plain = Buffer.from(
+    "LZMA1 property bounds on a UEFI section ".repeat(6),
+  );
+  const wide = Buffer.from(
+    compressFile(plain, undefined, { lc: 4, lp: 1, pb: 2 }),
+  );
+  const outOfRange = Buffer.from(compressFile(plain));
+  outOfRange[0] = 225;
+  const corrupt = Buffer.from(compressFile(plain));
+  for (let index = 20; index < corrupt.length; index += 3)
+    corrupt[index]! ^= 0x5a;
+  await withDecoder(async (decode) => {
+    expectDecoded(await decode(wide, plain.length), plain, wide.length);
+    expect(await decode(outOfRange, plain.length)).toEqual({
+      ok: false,
+      reason: "malformed",
+      message: expect.stringContaining("LZMA properties are outside"),
+    });
+    expect(await decode(corrupt, plain.length)).toMatchObject({
+      ok: false,
+      reason: "malformed",
+    });
+  });
+});
+
+it("cancels a pending LZMA worker frame write when another abort listener stops propagation", async () => {
+  const plain = Buffer.from("UEFI LZMA stdin cancellation ".repeat(16));
+  const payload = Buffer.from(compressFile(plain));
+  const resources = new ArtifactResourceScope();
+  const session = new UefiLzmaSession(
+    workerPath,
+    "inspect_uefi_firmware",
+    resources,
+  );
+  onTestFinished(() => resources.close());
+
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => {
+      event.stopImmediatePropagation();
+    },
+    { once: true },
+  );
+  const reason = { phase: "lzma-stdin-write" };
+  const writeGate = phaseGate();
+  const originalWrite = Socket.prototype.write;
+  const writeSpy = vi
+    .spyOn(Socket.prototype, "write")
+    .mockImplementation(function (this: Socket, ...args: unknown[]) {
+      const [chunk] = args;
+      if (Buffer.isBuffer(chunk) && chunk.equals(payload)) {
+        void writeGate
+          .hold()
+          .then(() => Reflect.apply(originalWrite, this, args));
+        return false;
+      }
+      return Reflect.apply(originalWrite, this, args) as boolean;
+    } as typeof Socket.prototype.write);
+
+  const pending = resources
+    .run(() => session.decode(payload, "lzma", plain.length, controller.signal))
+    .catch((cause: unknown) => cause);
+
+  const waitController = new AbortController();
+  try {
+    await writeGate.reached(pending, "LZMA payload frame write");
+    controller.abort(reason);
+    const result = await Promise.race([
+      pending,
+      delay(testWaitDeadline(), "timed-out", { signal: waitController.signal }),
+    ]);
+    expect(result).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+    });
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+  } finally {
+    waitController.abort();
+    writeGate.release();
+    await pending;
+    await session.close();
+    writeSpy.mockRestore();
+  }
 });

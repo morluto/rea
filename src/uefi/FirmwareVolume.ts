@@ -1,6 +1,9 @@
 import { Budget } from "../domain/budget.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
-import { BinaryReader } from "../domain/binaryContainer.js";
+import {
+  BinaryReader,
+  createBinaryReaderCache,
+} from "../domain/binaryContainer.js";
 import { Buffer } from "node:buffer";
 import { absoluteOffset, alignUp, type ScanRegion } from "./UefiBytes.js";
 import {
@@ -26,14 +29,13 @@ const FV_EXT_TYPE_GUID = 0x02;
 const FV_EXT_TYPE_USED_SIZE = 0x03;
 const USED_SIZE_LENGTH = 4;
 
-const FVH_SIGNATURE = 0x4856465f; // "_FVH" read as a little-endian word
+const FVH_SIGNATURE = 0x4856465f;
 
 export interface FirmwareVolumeBlockMapEntry {
   readonly numBlocks: number;
   readonly blockLength: number;
 }
 
-/** Verified-or-rejected firmware volume header observation. */
 export interface FirmwareVolumeHeader {
   readonly localBase: number;
   readonly absoluteBase: number;
@@ -53,33 +55,16 @@ export interface FirmwareVolumeHeader {
   readonly fileSystem: "ffs2" | "ffs3" | "unsupported";
   readonly blockMap: readonly FirmwareVolumeBlockMapEntry[];
   readonly checksumValid: boolean;
-  /** Plausibility findings that gate the hit; empty when fully plausible. */
   readonly implausibilities: readonly string[];
 }
 
-/** Explain the unparsed body using the exact GUID reported by the header. */
 export const unsupportedVolumeBodyReason = (
   header: FirmwareVolumeHeader,
 ): string =>
   `Firmware volume at 0x${header.absoluteBase.toString(16)} has an unsupported file-system GUID (${header.fileSystemGuid ?? "unavailable"}); its body was not parsed.`;
 
-const fvReaders = new WeakMap<Buffer, BinaryReader>();
+const fvReaderFor = createBinaryReaderCache(true, "UEFI firmware volume");
 
-const fvReaderFor = (buffer: Buffer): BinaryReader => {
-  let reader = fvReaders.get(buffer);
-  if (reader === undefined) {
-    reader = new BinaryReader(buffer, true, "UEFI firmware volume");
-    fvReaders.set(buffer, reader);
-  }
-  return reader;
-};
-
-/**
- * Parse one header at a local position. Returns null when the position cannot
- * hold a structurally complete header (bounds or signature); returns header
- * data plus implausibility findings otherwise. Mismatched declared checksums
- * stay an observation, never a rejection.
- */
 export function parseFirmwareVolumeHeader(
   region: ScanRegion,
   localHeaderBase: number,
@@ -229,8 +214,6 @@ export function parseFirmwareVolumeHeader(
           firstFileLocal,
           erasePolarity,
         );
-        // GenFv places the extension in a pad file. Preserve that file when
-        // its validated body owns the entire extension.
         if (
           pad?.typeCode !== 0xf0 ||
           !pad.headerChecksumValid ||
@@ -287,7 +270,6 @@ interface FirmwareVolumeExtensionIssue {
   readonly detail: string;
 }
 
-/** Check extension metadata in admitted volumes without changing FFS bounds. */
 export function* inspectFirmwareVolumeExtension(
   region: ScanRegion,
   header: FirmwareVolumeHeader,
@@ -427,8 +409,6 @@ function minimumExtensionEntrySize(
     return FV_EXTENSION_ENTRY_HEADER_LENGTH + GUID_LENGTH;
   if (type !== FV_EXT_TYPE_OEM) return FV_EXTENSION_ENTRY_HEADER_LENGTH;
 
-  // The OEM TypeMask declares one GUID per set bit. Count only after proving
-  // that the entire mask belongs to this entry.
   const prefixLength = FV_EXTENSION_ENTRY_HEADER_LENGTH + 4;
   if (size < prefixLength) return prefixLength;
   let guidCount = 0;
@@ -437,7 +417,6 @@ function minimumExtensionEntrySize(
   return prefixLength + guidCount * GUID_LENGTH;
 }
 
-/** Sum of 16-bit header words must reach zero (mod 2^16). */
 function verifyFirmwareVolumeChecksum(
   buffer: Buffer,
   localHeaderBase: number,
@@ -477,16 +456,10 @@ export interface FirmwareVolumeScanResult {
   readonly limit: "candidates" | "structural-records" | null;
 }
 
-/**
- * Scan for `_FVH` hits with a shared reservation for candidate and block-map
- * records. Keep plausible headers and distinguish rejected candidates from a
- * stopped scan. Format admission applies its own alignment check.
- */
 export function scanFirmwareVolumes(
   region: ScanRegion,
   maxCandidates: number,
   options: {
-    /** Charge a record against the caller's operation-wide budget when supplied. */
     readonly reserve?: () => boolean;
     readonly checkpoint?: () => void;
     readonly skipNested?: boolean;
@@ -566,7 +539,6 @@ export function scanFirmwareVolumes(
     }
     volumes.push({ header });
     if (options.skipNested || header.fileSystem === "unsupported") {
-      // Resume at the signature position of the first possible sibling header.
       searchFrom = Math.max(
         searchFrom,
         headerLocal + header.declaredLength + FV_HEADER_LAYOUT.signatureOffset,

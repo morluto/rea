@@ -10,13 +10,29 @@ import {
 describe("Hopper verifier semantic rejection", () => {
   it("rejects empty and embedded per-item decompilation failures", () => {
     expect(requirePseudocode("return 0;", "batch_decompile")).toBe("return 0;");
-    for (const invalid of ["", "   ", "No output", "Error: invalid address"])
-      expect(() => requirePseudocode(invalid, "batch_decompile")).toThrow();
+    for (const [invalid, failure] of [
+      ["", "batch_decompile returned empty pseudocode"],
+      ["   ", "batch_decompile returned empty pseudocode"],
+      ["No output", "batch_decompile returned an embedded failure: No output"],
+      [
+        "Error: invalid address",
+        "batch_decompile returned an embedded failure: Error: invalid address",
+      ],
+    ])
+      expect(() => requirePseudocode(invalid, "batch_decompile")).toThrow(
+        failure,
+      );
   });
 
   it("requires address-shaped relationship evidence", () => {
     expect(requireAddressArray(["0x1000"], "xrefs")).toEqual(["0x1000"]);
-    expect(() => requireAddressArray(["main"], "xrefs")).toThrow();
+    expect(() => requireAddressArray(["main"], "xrefs")).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({ code: "invalid_format", path: [0] }),
+        ],
+      }),
+    );
   });
 
   it("rejects success-shaped dossiers without truthful semantic content", () => {
@@ -57,14 +73,14 @@ describe("Hopper verifier fixture assertions", () => {
       }),
     ).not.toThrow();
 
-    for (const field of [
-      "callees",
-      "callers",
-      "outgoing_references",
-      "referenced_strings",
-      "referenced_names",
-      "comments",
-      "assembly",
+    for (const [field, failure] of [
+      ["callees", "omitted the expected fixture callee"],
+      ["callers", "omitted the expected fixture caller"],
+      ["outgoing_references", "omitted the expected fixture reference"],
+      ["referenced_strings", "omitted the expected fixture string"],
+      ["referenced_names", "omitted the expected fixture name"],
+      ["comments", "omitted the verifier comment"],
+      ["assembly", "omitted fixture assembly"],
     ] as const) {
       expect(() =>
         requireFunctionDossierOracle(
@@ -80,7 +96,7 @@ describe("Hopper verifier fixture assertions", () => {
             require_assembly: true,
           },
         ),
-      ).toThrow();
+      ).toThrow(`analyze_function ${failure}`);
     }
     expect(() =>
       requireFunctionDossierOracle(
@@ -99,7 +115,7 @@ describe("Hopper verifier fixture assertions", () => {
           referenced_name: "rea_c_global",
         },
       ),
-    ).toThrow();
+    ).toThrow("analyze_function omitted the expected fixture name");
     expect(() =>
       requireFunctionDossierOracle(
         {

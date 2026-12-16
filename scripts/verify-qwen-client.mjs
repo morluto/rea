@@ -17,7 +17,8 @@ import { isPathWithinRoot } from "../dist/domain/localPath.js";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
-import { publishClientReceipt } from "./verify/clients/receipt.mjs";
+import { readClientVersion } from "./verify/clients/version.mjs";
+import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import {
   CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
   assertClientJavaScriptFixtureEvidence,
@@ -27,7 +28,7 @@ import {
   isClientJavaScriptEvidence,
 } from "./verify/clients/result-discovery.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import {
   createQwenSkillReadback,
   hasQwenSuccessfulResult,
@@ -39,6 +40,11 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const { path: lab } = await VerifierFixture.keepArtifacts({
   prefix: "rea-qwen-client-",
 });
@@ -49,8 +55,6 @@ assert(
   "Usage: node scripts/verify-qwen-client.mjs [chat|call]",
 );
 const command = process.env.REA_VERIFY_QWEN_COMMAND ?? "qwen";
-// npm exposes only qwen.cmd on Windows. Resolve a selected JavaScript entry
-// before the verifier switches to its disposable workspace.
 const entryPoint = /\.(c|m)?js$/iu.test(command) ? resolve(command) : undefined;
 const reducedPath = process.env.REA_VERIFY_QWEN_REDUCED_PATH === "1";
 assert(
@@ -101,13 +105,13 @@ await withVerifierCleanup(async () => {
       REA_PROCESS_RUN_ID: verifier.run_id,
     };
     try {
-      clientVersion = (
-        await commands.exec(...launch(["--version"]), {
-          env: baseEnvironment,
-          timeout: 30_000,
-          stdin: "pipe",
-        })
-      ).stdout.trim();
+      const [binary, args] = launch(["--version"]);
+      clientVersion = await readClientVersion(
+        commands,
+        binary,
+        baseEnvironment,
+        { args },
+      );
     } catch (cause) {
       const windowsHint =
         process.platform === "win32"
@@ -202,8 +206,6 @@ await withVerifierCleanup(async () => {
       );
       clientPath = join(lab, "client-bin");
       await mkdir(clientPath);
-      // Qwen's Evidence readback uses its shell tool, which launches bare bash.
-      // Keep that fixture dependency available without exposing node/npm/npx.
       const bash = await commands.exec("bash", ["-c", "command -v bash"], {
         env: baseEnvironment,
         timeout: 5_000,
@@ -257,6 +259,7 @@ await withVerifierCleanup(async () => {
           const { evidence } = await assertClientJavaScriptFixtureEvidence(
             JSON.parse(artifact.toString("utf8")),
             target,
+            toolContract,
           );
           evidenceSeen = true;
           await writeFile(
@@ -274,6 +277,7 @@ await withVerifierCleanup(async () => {
             const { evidence } = await assertClientJavaScriptFixtureEvidence(
               candidate,
               target,
+              toolContract,
             );
             evidenceSeen = true;
             await writeFile(
@@ -336,7 +340,6 @@ await withVerifierCleanup(async () => {
             ),
           );
           const script = `const fs=require('node:fs');const e=JSON.parse(fs.readFileSync(${JSON.stringify(artifactPath)},'utf8'));console.log(JSON.stringify({REA_CLIENT_FIXTURE:JSON.stringify(e.normalized_result).includes('REA_CLIENT_FIXTURE'),evidence_id:e.evidence_id,graph_nodes:e.normalized_result.graph.nodes.length}));`;
-          // Keep paths and JSON quotes out of shell syntax on Windows and POSIX.
           const encodedScript = Buffer.from(script).toString("base64");
           const nodeCommand =
             process.platform === "win32"
@@ -452,7 +455,7 @@ await withVerifierCleanup(async () => {
 }, [
   async () => {
     const lineage = await completeVerifierRun(verifier);
-    const receipt = {
+    await publishReceipt({
       client: "Qwen Code",
       clientVersion,
       mode,
@@ -460,13 +463,7 @@ await withVerifierCleanup(async () => {
       ...(reducedPath ? { clientPath } : {}),
       registrationCommand,
       passed,
-      artifacts: lab,
-      runtimeRoot,
-      host: {
-        platform: process.platform,
-        architecture: process.arch,
-        node: process.versions.node,
-      },
+      ...receiptContext(lab, runtimeRoot),
       modelFixture:
         "loopback deterministic OpenAI-compatible endpoint; no live model-provider claim",
       skillDiscovery:
@@ -482,7 +479,6 @@ await withVerifierCleanup(async () => {
       finalSeen,
       fixtureFailure: fixture?.failure,
       verifier: lineage,
-    };
-    await publishClientReceipt(lab, receipt);
+    });
   },
 ]);

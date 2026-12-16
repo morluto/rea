@@ -63,10 +63,10 @@ it("records bundle plist digests under the executable and keeps outside files se
     target,
   );
   if (!bound.ok) throw bound.error;
-  expect(bound.value.subject).toMatchObject({
-    sha256: target.sha256,
-    format: "mach-o",
-    path: executable,
+  expect(bound.value.subject).toEqual({
+    path: info,
+    sha256: infoDigest,
+    format: "plist",
   });
 
   const helper = await client.execute("inspect_plist", { path: nested });
@@ -84,7 +84,11 @@ it("records bundle plist digests under the executable and keeps outside files se
     target,
   );
   if (!helperBound.ok) throw helperBound.error;
-  expect(helperBound.value.subject?.sha256).toBe(target.sha256);
+  expect(helperBound.value.subject).toEqual({
+    path: nested,
+    sha256: helperDigest,
+    format: "plist",
+  });
 
   const inBundleAlias = "Contents/Helper.plist";
   const outsideAlias = "Contents/Outside.plist";
@@ -216,3 +220,37 @@ it.each([
     await expect(access(operand!)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+it("binds a plist read beside a standalone binary to the plist", async () => {
+  const root = await createTestTempDirectory("rea-plist-standalone-subject-");
+  const dylib = join(root, "Client.debug.dylib");
+  await writeFile(dylib, "standalone-dylib");
+  const selected = join(root, "Expo.plist");
+  const bytes = plist("standalone");
+  await writeFile(selected, bytes);
+  const target = await nativeMachoTargetForFile(dylib);
+  const client = new NativeMacOSProvider(
+    {},
+    new NativeFixtureRunner(),
+    "darwin",
+  ).createClient(target);
+  onTestFinished(async () => {
+    await client.close();
+  });
+
+  const inspected = await client.execute("inspect_plist", { path: selected });
+  if (!inspected.ok) throw inspected.error;
+  const bound = bindExecutionTarget(
+    ok(inspected.value),
+    "inspect_plist",
+    target,
+  );
+  if (!bound.ok) throw bound.error;
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  expect(digest).not.toBe(target.sha256);
+  expect(bound.value.subject).toEqual({
+    path: selected,
+    sha256: digest,
+    format: "plist",
+  });
+});

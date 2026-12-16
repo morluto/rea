@@ -13,10 +13,7 @@ import {
   AnalysisOutputError,
 } from "../domain/analysisErrorCore.js";
 import type { FirmwareRequest } from "../domain/firmware/firmwareAnalysis.js";
-import {
-  MAX_FIRMWARE_STAGING_BYTES,
-  MAX_FIRMWARE_STAGING_ENTRIES,
-} from "../domain/firmware/firmwareAnalysis.js";
+import { firmwareStagingBudgetLimit } from "../domain/firmware/firmwareAnalysis.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { readLinuxResourceLimits } from "../process/LinuxResourceLimits.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
@@ -40,7 +37,20 @@ import { decodeDirectoryEntryName } from "../filesystem/decodeDirectoryEntryName
 import { NonRegularFileReadError } from "../filesystem/RegularFile.js";
 import { observedSymlinkTarget } from "../domain/symlinkTarget.js";
 
-/** One regular file or unpublished filesystem entry in a private extraction. */
+const ignoreMissingStagedEntry = (cause: unknown): undefined => {
+  if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+    return undefined;
+  throw cause;
+};
+
+export const lstatStagedEntry = (path: string | Buffer) =>
+  lstat(path).catch(ignoreMissingStagedEntry);
+
+export const openStagedDirectory = (path: string | Buffer) =>
+  opendir(path, { encoding: "buffer" as BufferEncoding }).catch(
+    ignoreMissingStagedEntry,
+  );
+
 export interface FirmwareEntry {
   readonly relativePath: string;
   readonly path: string;
@@ -50,7 +60,6 @@ export interface FirmwareEntry {
   readonly linkTargetHex?: string;
 }
 
-/** An aborted inventory reports its phase deadline's timeout or its caller's cancellation. */
 export const throwIfFirmwareInventoryCancelled = (
   signal: AbortSignal | undefined,
   operation: string,
@@ -60,21 +69,17 @@ export const throwIfFirmwareInventoryCancelled = (
     throw firmwareSignalInterruption(operation, signal, deadline);
 };
 
-/** Own all firmware reads, including rejected admission and final descriptor cleanup. */
 export class FirmwareFileAccess {
   readonly resources = new ArtifactResourceScope();
 
-  /** Retry retained descriptors without closing admission for future operations. */
   retryCleanup(): Promise<void> {
     return this.resources.retryCleanup();
   }
 
-  /** Wait for admitted operations and retry every retained descriptor. */
   close(): Promise<void> {
     return this.resources.close();
   }
 
-  /** Read inherited file policy through this same retryable descriptor owner. */
   async fileSizeCeiling(signal?: AbortSignal): Promise<number> {
     return this.resources.run(async () => {
       assertArtifactReadActive(signal);
@@ -91,7 +96,6 @@ export class FirmwareFileAccess {
     });
   }
 
-  /** Hash one admitted regular file without retaining its bytes in memory. */
   hash(path: string, signal?: AbortSignal): Promise<string> {
     return this.resources.run(() => this.#hash(path, signal));
   }
@@ -113,7 +117,6 @@ export class FirmwareFileAccess {
     );
   }
 
-  /** Copy and identify the exact bytes consumed by firmware providers. */
   snapshot(request: FirmwareRequest, root: string, signal: AbortSignal) {
     return this.resources.run(() => this.#snapshot(request, root, signal));
   }
@@ -152,7 +155,6 @@ export class FirmwareFileAccess {
       },
       "follow",
     ).catch((cause: unknown) => {
-      // Destination writes and reads after admission retain their own failure.
       throw sourceAdmitted
         ? cause
         : firmwareSourceAdmissionFailure(request.operation, sourcePath, cause);
@@ -215,7 +217,6 @@ export class FirmwareFileAccess {
     };
   }
 
-  /** Own the exact source descriptor consumed by publication through its final close. */
   publish(
     entry: FirmwareEntry,
     sha256: string | null | undefined,
@@ -230,8 +231,6 @@ export class FirmwareFileAccess {
         ({ handle }) =>
           tree.write(
             entry.relativePath,
-            // SafeOutputTree awaits destination setup before consuming. Defer
-            // the abort-bound descriptor stream until it has a consumer.
             Readable.from(
               (async function* () {
                 assertArtifactReadActive(signal);
@@ -248,11 +247,6 @@ export class FirmwareFileAccess {
     );
   }
 
-  /**
-   * Read a complete bounded report; oversized data is never reported as complete.
-   * Each refusal records its observed report state, so an absent or empty report
-   * is never conflated with an empty scan or a malformed one.
-   */
   async report(
     path: string,
     operation: string,
@@ -315,7 +309,6 @@ export class FirmwareFileAccess {
   }
 }
 
-/** Observed state of a producer report that cannot supply analysis Evidence. */
 type FirmwareReportState =
   | "missing"
   | "empty"
@@ -334,7 +327,6 @@ const firmwareReportFailure = (
     diagnostics: { report_state: state },
   });
 
-/** Attribute only failures observed while admitting the caller-selected source. */
 const firmwareSourceAdmissionFailure = (
   operation: string,
   path: string,
@@ -373,10 +365,6 @@ const firmwareInputFailure = (operation: string, cause?: unknown) => {
   ]);
 };
 
-/**
- * Inventory private output without following links, enforcing aggregate staging
- * budgets and the producer's per-file limit.
- */
 export const inventoryFirmwareOutput = async (
   root: string,
   maxBytes: number,
@@ -384,7 +372,6 @@ export const inventoryFirmwareOutput = async (
   fileSizeBytes: number,
   operation: string,
   signal?: AbortSignal,
-  /** The phase deadline that owns an expiry of `signal`. */
   deadline?: FirmwareDeadline,
 ): Promise<FirmwareEntry[]> => {
   const entries: FirmwareEntry[] = [];
@@ -395,24 +382,14 @@ export const inventoryFirmwareOutput = async (
     throwIfFirmwareInventoryCancelled(signal, operation, deadline);
     const directory = pending.pop();
     if (directory === undefined) break;
-    const directoryStat = await lstat(directory).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
-      throw cause;
-    });
+    const directoryStat = await lstatStagedEntry(directory);
     if (
       directoryStat === undefined ||
       !directoryStat.isDirectory() ||
       directoryStat.isSymbolicLink()
     )
       continue;
-    const handle = await opendir(directory, {
-      encoding: "buffer" as BufferEncoding,
-    }).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        return undefined;
-      throw cause;
-    });
+    const handle = await openStagedDirectory(directory);
     if (handle === undefined) continue;
     const names: string[] = [];
     for await (const entry of handle) {
@@ -455,15 +432,7 @@ export const inventoryFirmwareOutput = async (
         try {
           throwIfFirmwareInventoryCancelled(signal, operation, deadline);
           const path = join(directory, name);
-          const stat = await lstat(path).catch((cause: unknown) => {
-            if (
-              cause instanceof Error &&
-              "code" in cause &&
-              cause.code === "ENOENT"
-            )
-              return undefined;
-            throw cause;
-          });
+          const stat = await lstatStagedEntry(path);
           if (stat === undefined) continue;
           const linkTarget = stat.isSymbolicLink()
             ? observedSymlinkTarget(
@@ -514,28 +483,6 @@ export const inventoryFirmwareOutput = async (
   );
 };
 
-/**
- * Recovery for one staging budget refusal. At the schema ceiling a larger
- * selection is impossible, so that case must not recommend raising the value.
- */
-export const firmwareStagingBudgetRemediation = (
-  budget: "max_output_files" | "max_output_bytes",
-  selectedLimit: number,
-): string => {
-  const maximum =
-    budget === "max_output_files"
-      ? MAX_FIRMWARE_STAGING_ENTRIES
-      : MAX_FIRMWARE_STAGING_BYTES;
-  const description =
-    budget === "max_output_files"
-      ? "staging entry budget, which counts extracted directories and links"
-      : "staging file-byte budget, checked during extraction";
-  if (selectedLimit < maximum)
-    return `The ${description} was exceeded (${budget}=${String(selectedLimit)}; supported maximum ${String(maximum)}). Increase ${budget} up to ${String(maximum)} if the larger extraction is required, or select a materially narrower firmware byte range. analysis_timeout_ms does not raise this staging allowance.`;
-  return `The ${description} reached its supported maximum (${budget}=${String(selectedLimit)}; maximum ${String(maximum)}). Raising ${budget} further is not supported. Select a smaller firmware byte range or analyze a smaller image. analysis_timeout_ms does not raise this staging allowance.`;
-};
-
-/** The same selected aggregate budget is enforced during and after extraction. */
 export const firmwareStagingLimit = (
   operation: string,
   field: "max_output_files" | "max_output_bytes",
@@ -548,15 +495,10 @@ export const firmwareStagingLimit = (
     { [field]: maximum },
     {
       retryable: false,
-      remediationAction: firmwareStagingBudgetRemediation(field, maximum),
+      limit: firmwareStagingBudgetLimit(field, maximum),
     },
   );
 
-/**
- * The kernel stops a write at RLIMIT_FSIZE without extending the file, so a
- * staged file that reaches the producer's limit may be truncated. That limit
- * sits one byte above every budget unless an inherited ceiling removed the byte.
- */
 export const firmwareFileSizeLimitReached = (
   operation: string,
   fileSizeBytes: number,
@@ -568,11 +510,11 @@ export const firmwareFileSizeLimitReached = (
     { file_size_bytes: fileSizeBytes },
     {
       retryable: false,
+      measuredExhaustion: true,
       remediationAction: `REA inherited a ${String(fileSizeBytes)}-byte file-size limit (RLIMIT_FSIZE), so it could not keep one byte of headroom above max_output_bytes and the report and diagnostic allowances. A staged file that reaches the limit cannot be told apart from one the kernel cut short. Raise the file-size limit REA inherits (for example ulimit -f in the launching shell or service) above the largest file the extraction needs. analysis_timeout_ms does not raise it, and repeating the unchanged request fails the same way.`,
     },
   );
 
-/** Bind producer paths to the selected input or private extraction tree. */
 export const firmwareLogicalPath = (
   path: string,
   inputPath: string,

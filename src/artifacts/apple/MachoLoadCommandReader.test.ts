@@ -27,6 +27,7 @@ import {
 } from "./MachoImage.fixture.js";
 import {
   MAX_LOAD_COMMAND_BYTES,
+  readMachoContainer,
   readMachoImage,
 } from "../../domain/apple/machoLoadCommandReader.js";
 import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
@@ -36,12 +37,16 @@ import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
 import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../domain/apple/jvmClassFile.js";
 import { DirectoryArtifactReader } from "../../resources/index.js";
 
-// Independently exercise the dependency and reference budgets.
 const MAX_LAZY_INFO_DEPENDENCIES = 1024;
 const MAX_LAZY_INFO_SYMBOL_REFERENCES = 64 * 1024;
 
 const read = (bytes: Uint8Array) =>
   readMachoImage(readerOf(bytes), bytes.length);
+
+const expectedReadFailure = (kind: string, detail: unknown) => ({
+  status: "failed",
+  failure: expect.objectContaining({ kind, detail }),
+});
 
 it.skipIf(process.platform === "win32")(
   "keeps non-UTF-8 symlink targets distinct from a real replacement character",
@@ -165,10 +170,6 @@ it("retains unknown executable-root traversal after a complete callback and keep
   }
 });
 
-// Legacy `LC_VERSION_MIN_*` commands carry no simulator flag: per dyld
-// rules Intel images are simulator, ARM images are device (tvOS simulator
-// is x86_64 only). A legacy simulator executable must not fail resolution
-// against a modern simulator dylib.
 it.each([
   { command: LC.VERSION_MIN_IPHONEOS, cpu: CPU.i386, platform: 7 },
   { command: LC.VERSION_MIN_IPHONEOS, cpu: CPU.x86_64, platform: 7 },
@@ -187,6 +188,22 @@ it.each([
     );
     if (facts.status !== "parsed") throw new Error(facts.status);
     expect(facts.slices[0]).toMatchObject({ platform, platforms: [platform] });
+  },
+);
+
+it.each([
+  { declared: [], platform: null },
+  { declared: [1], platform: 1 },
+  { declared: [1, 1], platform: 1 },
+  { declared: [1, 6], platform: null },
+])(
+  "keeps each build platform declaration $declared",
+  async ({ declared, platform }) => {
+    const facts = await read(
+      machoImage({ commands: declared.map((id) => buildVersionCommand(id)) }),
+    );
+    if (facts.status !== "parsed") throw new Error(facts.status);
+    expect(facts.slices[0]).toMatchObject({ platform, platforms: declared });
   },
 );
 
@@ -478,8 +495,6 @@ it.each([false, true] as const)(
   },
 );
 
-// dyld absolute paths start with "/". On Windows the test root is a drive path
-// (`E:\...`), so a load path built from it is not dyld-absolute there.
 describe("absolute dyld candidate paths at the filesystem reader boundary", () => {
   it
     .skipIf(process.platform === "win32")
@@ -617,7 +632,6 @@ describe("absolute dyld candidate paths at the filesystem reader boundary", () =
 });
 
 describe("absolute dyld candidate traversal", () => {
-  // Needs symlink privilege, and its install name is built from a drive path.
   it.skipIf(process.platform === "win32")(
     "maps an absolute candidate spelled through the selected root symlink",
     async () => {
@@ -832,11 +846,13 @@ it.each([false, true])(
     bytes.writeUInt32BE(bytes.readUInt32BE(20), 40);
     if (hidden) bytes.writeUInt32BE(1, 4);
     const readAt = vi.fn(readerOf(bytes));
-    expect(await readMachoImage(readAt, bytes.length)).toEqual({
-      status: "malformed",
-      reason: "Mach-O slices 0 and 1 overlap.",
+    expect(await readMachoImage(readAt, bytes.length)).toMatchObject({
+      status: "failed",
+      failure: {
+        kind: "malformed",
+        detail: "Mach-O slices 0 and 1 overlap.",
+      },
     });
-    // Header identity probes are allowed; load-command payloads are not.
     const firstOffset = bytes.readUInt32BE(16);
     expect(
       readAt.mock.calls.some(
@@ -860,6 +876,22 @@ it("keeps Apple's hidden ARM64 FAT row outside the raw declared slice list", asy
     status: "parsed",
     slices: [{ architecture: "arm" }],
     hiddenSlices: [{ architecture: "arm64", cpu_type: CPU.arm64.type }],
+  });
+});
+
+it("reports a hidden ARM64 FAT row declared past the end of the file as truncated", async () => {
+  const armv7 = { type: 12, subtype: 9 };
+  const bytes = Buffer.from(
+    fatImage([
+      { cpu: armv7, bytes: machoImage({ cpu: armv7 }) },
+      { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) },
+    ]),
+  );
+  bytes.writeUInt32BE(1, 4);
+  bytes.writeUInt32BE(bytes.length, 40);
+  expect(await readMachoImage(readerOf(bytes), bytes.length)).toMatchObject({
+    status: "failed",
+    failure: { kind: "truncated", format: "macho", field: "fat_arch[1]" },
   });
 });
 
@@ -999,7 +1031,7 @@ describe("LC_LAZY_LOAD_DYLIB_INFO payload", () => {
     const facts = await read(image);
     if (facts.status !== "parsed")
       throw new Error(
-        facts.status === "not-mach-o" ? facts.status : facts.reason,
+        facts.status === "not-mach-o" ? facts.status : facts.failure.detail,
       );
     expect(
       facts.slices[0]?.dependencies.map(
@@ -1041,7 +1073,9 @@ describe("LC_LAZY_LOAD_DYLIB_INFO payload", () => {
       }),
     );
     if (weak.status !== "parsed")
-      throw new Error(weak.status === "not-mach-o" ? weak.status : weak.reason);
+      throw new Error(
+        weak.status === "not-mach-o" ? weak.status : weak.failure.detail,
+      );
     expect(weak.slices[0]?.dependencies[0]).toMatchObject({ weak: true });
     const universal = await read(
       fatImage([
@@ -1056,11 +1090,32 @@ describe("LC_LAZY_LOAD_DYLIB_INFO payload", () => {
     );
     if (universal.status !== "parsed")
       throw new Error(
-        universal.status === "not-mach-o" ? universal.status : universal.reason,
+        universal.status === "not-mach-o"
+          ? universal.status
+          : universal.failure.detail,
       );
     expect(universal.slices[0]?.dependencies[0]?.install_name).toBe(
       "@rpath/libl.dylib",
     );
+  });
+
+  it("reports a lazy-info payload read that comes up short of the measured slice as changed", async () => {
+    const image = machoImageWithLazyLoadDylibInfo({
+      path: "@rpath/libl.dylib",
+    });
+    const payloadAt =
+      image.length -
+      lazyLoadDylibInfoPayload({
+        path: "@rpath/libl.dylib",
+      }).length;
+    const shrunk = async (offset: number, length: number) =>
+      offset >= payloadAt
+        ? image.subarray(offset, offset + length - 1)
+        : image.subarray(offset, offset + length);
+    expect(await readMachoImage(shrunk, image.length)).toMatchObject({
+      status: "failed",
+      failure: { kind: "changed", format: "macho", offset: payloadAt },
+    });
   });
 
   it("rejects a lazy-info payload that is truncated, mis-pointed, or has unknown flags", async () => {
@@ -1070,7 +1125,7 @@ describe("LC_LAZY_LOAD_DYLIB_INFO payload", () => {
     const view = new DataView(outside.buffer);
     const commandAt = 32;
     view.setUint32(commandAt + 8, outside.length, true);
-    expect((await read(outside)).status).toBe("malformed");
+    expect((await read(outside)).status).toBe("failed");
 
     const badPayload = lazyLoadDylibInfoPayload({
       path: "@rpath/libl.dylib",
@@ -1080,19 +1135,20 @@ describe("LC_LAZY_LOAD_DYLIB_INFO payload", () => {
     });
     const payloadAt = badPath.length - badPayload.length;
     new DataView(badPath.buffer).setUint32(payloadAt, badPath.length, true);
-    expect(await read(badPath)).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("load path"),
-    });
+    expect(await read(badPath)).toMatchObject(
+      expectedReadFailure("malformed", expect.stringContaining("load path")),
+    );
 
     const unknownFlags = machoImageWithLazyLoadDylibInfo({
       path: "@rpath/libl.dylib",
       flags: 0x2,
     });
-    expect(await read(unknownFlags)).toMatchObject({
-      status: "unsupported",
-      reason: expect.stringContaining("unrecognized bits"),
-    });
+    expect(await read(unknownFlags)).toMatchObject(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringContaining("unrecognized bits"),
+      ),
+    );
   });
 });
 
@@ -1104,20 +1160,24 @@ describe("LC_LAZY_LOAD_DYLIB_INFO image offsets", () => {
         flagImageOffset: 0x4001,
       }),
     );
-    expect(beyondPage).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("flag image offset 0x4001"),
-    });
+    expect(beyondPage).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringContaining("flag image offset 0x4001"),
+      ),
+    );
     const beyondChain = await read(
       machoImageWithLazyLoadDylibInfo({
         path: "@rpath/libl.dylib",
         chainStartImageOffset: 0x4001,
       }),
     );
-    expect(beyondChain).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("chain start image offset 0x4001"),
-    });
+    expect(beyondChain).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringContaining("chain start image offset 0x4001"),
+      ),
+    );
     const onPage = await read(
       machoImageWithLazyLoadDylibInfo({
         path: "@rpath/libl.dylib",
@@ -1150,10 +1210,12 @@ describe("LC_LAZY_LOAD_DYLIB_INFO image offsets", () => {
         }),
       );
     expect((await readAtOffset(0xa001)).status).toBe("parsed");
-    expect(await readAtOffset(0xa002)).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("slice VM range 0xa001"),
-    });
+    expect(await readAtOffset(0xa002)).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringContaining("slice VM range 0xa001"),
+      ),
+    );
   });
 
   it("excludes only the exact __LINKEDIT name when no __TEXT supplies a base", async () => {
@@ -1167,10 +1229,12 @@ describe("LC_LAZY_LOAD_DYLIB_INFO image offsets", () => {
           ],
         }),
       );
-    expect(await readNamed("__LINKEDIT")).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("slice VM range 0x4000"),
-    });
+    expect(await readNamed("__LINKEDIT")).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringContaining("slice VM range 0x4000"),
+      ),
+    );
     expect((await readNamed("\uFEFF__LINKEDIT")).status).toBe("parsed");
   });
 
@@ -1189,17 +1253,20 @@ describe("LC_LAZY_LOAD_DYLIB_INFO image offsets", () => {
           commandsBefore,
         }),
       );
-    expect(await readLazy([short])).toEqual({
-      status: "malformed",
-      reason:
+    expect(await readLazy([short])).toEqual(
+      expectedReadFailure(
+        "malformed",
         "load command 0 is too short to establish the slice VM range for LC_LAZY_LOAD_DYLIB_INFO",
-    });
+      ),
+    );
     const unterminated = rpathCommand("x");
     unterminated.fill(0x61, 12);
-    expect(await readLazy([short, unterminated])).toEqual({
-      status: "malformed",
-      reason: "load command 1 has an unterminated string",
-    });
+    expect(await readLazy([short, unterminated])).toEqual(
+      expectedReadFailure(
+        "malformed",
+        "load command 1 has an unterminated string",
+      ),
+    );
   });
 });
 
@@ -1283,10 +1350,12 @@ describe("LC_LAZY_LOAD_DYLIB_INFO payload budget", () => {
         );
       return prefix.subarray(offset, offset + length);
     }, MAX_LOAD_COMMAND_BYTES);
-    expect(facts).toMatchObject({
-      status: "unsupported",
-      reason: expect.stringContaining("aggregate limit"),
-    });
+    expect(facts).toMatchObject(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringContaining("aggregate limit"),
+      ),
+    );
   });
 
   it("keeps equal-size payload identities in load-command order", async () => {
@@ -1322,7 +1391,9 @@ describe("LC_LAZY_LOAD_DYLIB_INFO dependency limit", () => {
     const atLimit = await read(imageFor(MAX_LAZY_INFO_DEPENDENCIES));
     if (atLimit.status !== "parsed")
       throw new Error(
-        atLimit.status === "not-mach-o" ? atLimit.status : atLimit.reason,
+        atLimit.status === "not-mach-o"
+          ? atLimit.status
+          : atLimit.failure.detail,
       );
     expect(atLimit.slices[0]?.dependencies).toHaveLength(
       MAX_LAZY_INFO_DEPENDENCIES,
@@ -1336,10 +1407,12 @@ describe("LC_LAZY_LOAD_DYLIB_INFO dependency limit", () => {
         );
       return over.subarray(offset, offset + size);
     }, over.length);
-    expect(refused).toMatchObject({
-      status: "unsupported",
-      reason: expect.stringContaining("dependency limit"),
-    });
+    expect(refused).toMatchObject(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringContaining("dependency limit"),
+      ),
+    );
   });
 });
 
@@ -1363,10 +1436,9 @@ describe("LC_LAZY_LOAD_DYLIB_INFO string bounds", () => {
       [afterNul - 2, "unterminated"],
       [afterNul - 1, "unterminated"],
     ] as const)
-      expect(await readShorter(size)).toMatchObject({
-        status: "malformed",
-        reason: expect.stringContaining(diagnostic),
-      });
+      expect(await readShorter(size)).toMatchObject(
+        expectedReadFailure("malformed", expect.stringContaining(diagnostic)),
+      );
   });
 
   it("rejects a load path taken from the payload header", async () => {
@@ -1374,19 +1446,20 @@ describe("LC_LAZY_LOAD_DYLIB_INFO string bounds", () => {
     const view = new DataView(payload.buffer);
     view.setUint32(0, 4, true);
     view.setUint32(20, 24, true);
-    expect(await read(imageWithLazyPayload(payload))).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("inside the payload header"),
-    });
+    expect(await read(imageWithLazyPayload(payload))).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringContaining("inside the payload header"),
+      ),
+    );
     const symbolPayload = lazyLoadDylibInfoPayload({
       path: "@rpath/libl.dylib",
       symbols: ["_lf"],
     });
     new DataView(symbolPayload.buffer).setUint32(24, 4, true);
-    expect(await read(imageWithLazyPayload(symbolPayload))).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("symbol 0"),
-    });
+    expect(await read(imageWithLazyPayload(symbolPayload))).toMatchObject(
+      expectedReadFailure("malformed", expect.stringContaining("symbol 0")),
+    );
   });
 
   it("charges repeated and overlapping symbol scans against the string budget", async () => {
@@ -1416,14 +1489,18 @@ describe("LC_LAZY_LOAD_DYLIB_INFO string bounds", () => {
       slices: [{ dependencies: [{ install_name: "@rpath/libl.dylib" }] }],
     });
     const over = Math.floor(MAX_LOAD_COMMAND_BYTES / (stringBytes + 1)) + 2;
-    expect(await read(imageFor(over, 0))).toMatchObject({
-      status: "unsupported",
-      reason: expect.stringContaining("string validation"),
-    });
-    expect(await read(imageFor(over, 1))).toMatchObject({
-      status: "unsupported",
-      reason: expect.stringContaining("string validation"),
-    });
+    expect(await read(imageFor(over, 0))).toMatchObject(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringContaining("string validation"),
+      ),
+    );
+    expect(await read(imageFor(over, 1))).toMatchObject(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringContaining("string validation"),
+      ),
+    );
   });
 });
 
@@ -1433,8 +1510,6 @@ const lazyInfoPayloadWithSymbolCount = (
 ): Uint8Array => {
   const path = new TextEncoder().encode(pathText);
   const pathOffset = 24 + symbolCount * 4;
-  // One byte after the path NUL, because a load-path terminator in the
-  // payload's final byte is unterminated.
   const payload = new Uint8Array(pathOffset + path.length + 2);
   const view = new DataView(payload.buffer);
   view.setUint32(0, pathOffset, true);
@@ -1453,10 +1528,12 @@ describe("LC_LAZY_LOAD_DYLIB_INFO symbol cardinality", () => {
       MAX_LAZY_INFO_SYMBOL_REFERENCES + 1,
       "@rpath/libl.dylib",
     );
-    expect(await read(imageWithLazyPayload(overLimit))).toMatchObject({
-      status: "unsupported",
-      reason: expect.stringContaining("65536-reference limit"),
-    });
+    expect(await read(imageWithLazyPayload(overLimit))).toMatchObject(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringContaining("65536-reference limit"),
+      ),
+    );
   });
 
   it("counts symbol references across distinct lazy-info payloads", async () => {
@@ -1469,10 +1546,12 @@ describe("LC_LAZY_LOAD_DYLIB_INFO symbol cardinality", () => {
       [0, first.length],
       [first.length, second.length],
     ]);
-    expect(await read(bytes)).toMatchObject({
-      status: "unsupported",
-      reason: expect.stringContaining("65536-reference limit"),
-    });
+    expect(await read(bytes)).toMatchObject(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringContaining("65536-reference limit"),
+      ),
+    );
   });
 });
 
@@ -1484,10 +1563,9 @@ describe("LC_LAZY_LOAD_DYLIB_INFO path terminator", () => {
     view.setUint32(20, 24, true);
     payload[24] = 0x61;
     expect((await read(imageWithLazyPayload(payload))).status).toBe("parsed");
-    expect(await read(imageWithLazyPayload(payload, [[0, 26]]))).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("unterminated"),
-    });
+    expect(await read(imageWithLazyPayload(payload, [[0, 26]]))).toMatchObject(
+      expectedReadFailure("malformed", expect.stringContaining("unterminated")),
+    );
   });
 });
 
@@ -1641,17 +1719,16 @@ describe("Mach-O load command reader: reads and validates universal binary slice
     ] as const) {
       const mismatch = original.slice();
       new DataView(mismatch.buffer).setUint32(fieldOffset, value, false);
-      expect(await read(mismatch)).toMatchObject({
-        status: "malformed",
-        reason: expect.stringContaining("disagrees"),
-      });
+      expect(await read(mismatch)).toMatchObject(
+        expectedReadFailure("malformed", expect.stringContaining("disagrees")),
+      );
     }
-    const unaligned = original.slice();
+    const unaligned = new Uint8Array(original.length + 1);
+    unaligned.set(original);
     new DataView(unaligned.buffer).setUint32(16, 4097, false);
-    expect(await read(unaligned)).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("not aligned"),
-    });
+    expect(await read(unaligned)).toMatchObject(
+      expectedReadFailure("malformed", expect.stringContaining("not aligned")),
+    );
   });
 
   it("preserves unknown CPU table facts when the embedded slice is Mach-O", async () => {
@@ -1675,7 +1752,6 @@ describe("Mach-O load command reader inputs", () => {
     expect(i386.status === "parsed" && i386.slices[0]?.architecture).toBe(
       "i386",
     );
-    // A Java class file shares the FAT magic; version fields are not a slice count.
     const javaClasses = [
       javaClassFile(),
       javaClassFile(4000),
@@ -1692,20 +1768,21 @@ describe("Mach-O load command reader inputs", () => {
     malformedFat.writeUInt32BE(4096, 16);
     malformedFat.writeUInt32BE(32, 20);
     malformedFat.writeUInt32BE(12, 24);
-    expect(await read(malformedFat)).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("slice range extends beyond the file"),
-    });
+    expect(await read(malformedFat)).toMatchObject(
+      expectedReadFailure(
+        "truncated",
+        expect.stringContaining("slice range extends beyond the file"),
+      ),
+    );
     expect(await read(new TextEncoder().encode("#!/bin/sh\n"))).toEqual({
       status: "not-mach-o",
     });
     expect(await read(Uint8Array.from([0xcf, 0xfa]))).toEqual({
       status: "not-mach-o",
     });
-    // A recognized magic without room for a header is a truncated image.
     expect(
       await read(Uint8Array.from([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00])),
-    ).toEqual({ status: "malformed", reason: "Mach-O header is truncated" });
+    ).toEqual(expectedReadFailure("truncated", "Mach-O header is truncated"));
   });
 
   it.each([MAX_JVM_CLASS_IDENTITY_BYTES, MAX_JVM_CLASS_IDENTITY_BYTES + 1])(
@@ -1720,10 +1797,12 @@ describe("Mach-O load command reader inputs", () => {
       const readAt = vi.fn(async (offset: number, length: number) =>
         header.subarray(offset, offset + length),
       );
-      expect(await readMachoImage(readAt, size)).toMatchObject({
-        status: "malformed",
-        reason: expect.stringContaining("slice range extends beyond the file"),
-      });
+      expect(await readMachoImage(readAt, size)).toMatchObject(
+        expectedReadFailure(
+          "truncated",
+          expect.stringContaining("slice range extends beyond the file"),
+        ),
+      );
       expect(Math.max(...readAt.mock.calls.map(([, length]) => length))).toBe(
         28,
       );
@@ -1751,12 +1830,12 @@ describe("Mach-O load command reader inputs", () => {
       return result;
     };
 
-    expect(await readMachoImage(sparseReadAt, size)).toEqual({
-      status: "unsupported",
-      reason: expect.stringContaining(
-        "class identity scan exceeds the 16 MiB limit",
+    expect(await readMachoImage(sparseReadAt, size)).toEqual(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringContaining("class identity scan exceeds the 16 MiB limit"),
       ),
-    });
+    );
   });
 });
 
@@ -1769,30 +1848,34 @@ describe("Mach-O load command reader failures", () => {
 
   it("reports malformed command tables with the failing command", async () => {
     for (const size of [0, 4096])
-      expect(await read(withCommandSize(size))).toMatchObject({
-        status: "malformed",
-        reason: expect.stringMatching(
-          new RegExp(
-            `load command 0\\b.*offset 0\\b.*invalid.*cmdsize ${size}\\b`,
-            "iu",
+      expect(await read(withCommandSize(size))).toMatchObject(
+        expectedReadFailure(
+          "malformed",
+          expect.stringMatching(
+            new RegExp(
+              `load command 0\\b.*offset 0\\b.*invalid.*cmdsize ${size}\\b`,
+              "iu",
+            ),
           ),
         ),
-      });
+      );
     const extraCommand = machoImage({ commands: [rpathCommand("x")] });
     new DataView(extraCommand.buffer).setUint32(16, 2, true);
-    expect(await read(extraCommand)).toMatchObject({
-      status: "malformed",
-      reason: "load command 1 starts beyond sizeofcmds",
-    });
+    expect(await read(extraCommand)).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        "load command 1 starts beyond sizeofcmds",
+      ),
+    );
   });
 
   it("requires 8-byte command alignment in 64-bit images", async () => {
-    expect(await read(machoImageWithUnknownCommand(true, 12))).toMatchObject({
-      status: "malformed",
-      reason: expect.stringMatching(
-        /load command 0\b.*invalid.*cmdsize 12\b/iu,
+    expect(await read(machoImageWithUnknownCommand(true, 12))).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringMatching(/load command 0\b.*invalid.*cmdsize 12\b/iu),
       ),
-    });
+    );
     expect(await read(machoImageWithUnknownCommand(false, 12))).toMatchObject({
       status: "parsed",
       slices: [{ architecture: "i386" }],
@@ -1806,15 +1889,16 @@ describe("Mach-O load command reader failures", () => {
     }));
     const facts = await read(fatImage(slices));
     expect(facts.status === "parsed" && facts.slices).toHaveLength(128);
-    // An empty table is not a Java class file, whose major version is nonzero.
     for (const magic of [
       [0xca, 0xfe, 0xba, 0xbe],
       [0xbf, 0xba, 0xfe, 0xca],
     ])
-      expect(await read(Uint8Array.from([...magic, 0, 0, 0, 0]))).toEqual({
-        status: "malformed",
-        reason: "FAT header declares no architectures",
-      });
+      expect(await read(Uint8Array.from([...magic, 0, 0, 0, 0]))).toEqual(
+        expectedReadFailure(
+          "malformed",
+          "FAT header declares no architectures",
+        ),
+      );
   });
 
   it("reports command-specific payload defects after accepting the frame", async () => {
@@ -1846,20 +1930,22 @@ describe("Mach-O load command reader failures", () => {
       [invalid, /not UTF-8/iu],
     ] as const) {
       const result = await read(machoImage({ commands: [command] }));
-      expect(result).toMatchObject({ status: "malformed" });
-      if (result.status !== "malformed")
+      expect(result).toMatchObject({
+        status: "failed",
+        failure: { kind: "malformed" },
+      });
+      if (result.status !== "failed")
         throw new Error("Expected a malformed command");
-      expect(result.reason).toMatch(/load command 0\b/iu);
-      expect(result.reason).toMatch(issue);
+      expect(result.failure.detail).toMatch(/load command 0\b/iu);
+      expect(result.failure.detail).toMatch(issue);
     }
   });
 
   it("refuses truncated, oversized, big-endian and out-of-range images", async () => {
     const image = machoImage({ commands: [rpathCommand("@loader_path")] });
-    expect(await read(image.subarray(0, 20))).toMatchObject({
-      status: "malformed",
-      reason: "Mach-O header is truncated",
-    });
+    expect(await read(image.subarray(0, 20))).toMatchObject(
+      expectedReadFailure("truncated", "Mach-O header is truncated"),
+    );
     const payloadRead = new Error("Mach-O command table read");
     const readDeclaredTable = (commandBytes: number) => {
       const prefix = machoImage({}).subarray(0, 32);
@@ -1872,35 +1958,46 @@ describe("Mach-O load command reader failures", () => {
     await expect(readDeclaredTable(MAX_LOAD_COMMAND_BYTES)).rejects.toBe(
       payloadRead,
     );
-    expect(await readDeclaredTable(MAX_LOAD_COMMAND_BYTES + 8)).toMatchObject({
-      status: "unsupported",
-      reason: expect.stringMatching(/above the .* limit/iu),
-    });
+    expect(await readDeclaredTable(MAX_LOAD_COMMAND_BYTES + 8)).toMatchObject(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringMatching(/above the .* limit/iu),
+      ),
+    );
     const beyond = machoImage({ commands: [rpathCommand("x")] });
     new DataView(beyond.buffer).setUint32(20, beyond.length, true);
-    expect(await read(beyond)).toMatchObject({
-      status: "malformed",
-      reason: "load commands extend beyond the Mach-O slice",
-    });
-    const bigEndian = Uint8Array.from([0xfe, 0xed, 0xfa, 0xcf, 0, 0, 0, 0]);
-    expect(await read(bigEndian)).toMatchObject({ status: "unsupported" });
-    const fat = fatImage([{ cpu: CPU.arm64, bytes: machoImage({}) }]);
-    expect(await read(fat.subarray(0, 4100))).toMatchObject({
-      status: "malformed",
-      reason: expect.stringMatching(
-        /FAT architecture 0\b.*slice range.*beyond.*file/iu,
+    expect(await read(beyond)).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        "load commands extend beyond the Mach-O slice",
       ),
+    );
+    const bigEndian = Uint8Array.from([0xfe, 0xed, 0xfa, 0xcf, 0, 0, 0, 0]);
+    expect(await read(bigEndian)).toMatchObject({
+      status: "failed",
+      failure: { kind: "unsupported" },
     });
+    const fat = fatImage([{ cpu: CPU.arm64, bytes: machoImage({}) }]);
+    expect(await read(fat.subarray(0, 4100))).toMatchObject(
+      expectedReadFailure(
+        "truncated",
+        expect.stringMatching(
+          /FAT architecture 0\b.*slice range.*beyond.*file/iu,
+        ),
+      ),
+    );
   });
 
   it("preserves unsupported status for an unsupported FAT alignment exponent", async () => {
     const fat = fatImage([{ cpu: CPU.arm64, bytes: machoImage({}) }]);
     new DataView(fat.buffer).setUint32(24, 53, false);
 
-    expect(await read(fat)).toMatchObject({
-      status: "unsupported",
-      reason: expect.stringContaining("alignment exponent 53 is unsupported"),
-    });
+    expect(await read(fat)).toMatchObject(
+      expectedReadFailure(
+        "unsupported",
+        expect.stringContaining("alignment exponent 53 is unsupported"),
+      ),
+    );
   });
 });
 
@@ -1912,43 +2009,40 @@ describe("Mach-O load command reader defect precedence", () => {
     shortView.setUint32(4, 8, true);
     const unsized = new Uint8Array(16);
     new DataView(unsized.buffer).setUint32(0, LC.RPATH, true);
-    const decodeFirst = {
-      status: "malformed",
-      reason: expect.stringMatching(
-        /load command 0\b.*too short.*string offset/iu,
-      ),
-    };
-    // An earlier command's decode defect wins over a later framing defect,
+    const decodeFirst = expectedReadFailure(
+      "malformed",
+      expect.stringMatching(/load command 0\b.*too short.*string offset/iu),
+    );
     expect(await read(machoImage({ commands: [shortRpath, unsized] }))).toEqual(
       decodeFirst,
     );
-    // An impossible declared count prevents any command from being decoded.
     const missing = machoImage({ commands: [shortRpath] });
     new DataView(missing.buffer).setUint32(16, 2, true);
-    expect(await read(missing)).toMatchObject({
-      status: "malformed",
-      reason: expect.stringMatching(/count 2 cannot fit/iu),
-    });
-    // An earlier decode defect wins over unconsumed command bytes.
+    expect(await read(missing)).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringMatching(/count 2 cannot fit/iu),
+      ),
+    );
     const unconsumed = machoImage({
       commands: [shortRpath, rpathCommand("x")],
     });
     new DataView(unconsumed.buffer).setUint32(16, 1, true);
     expect(await read(unconsumed)).toEqual(decodeFirst);
 
-    // A table whose declared size leaves the slice is malformed.
     const oversized = machoImage({});
     new DataView(oversized.buffer).setUint32(
       20,
       MAX_LOAD_COMMAND_BYTES + 8,
       true,
     );
-    expect(await read(oversized)).toMatchObject({
-      status: "malformed",
-      reason: expect.stringMatching(/extend beyond.*slice/iu),
-    });
+    expect(await read(oversized)).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringMatching(/extend beyond.*slice/iu),
+      ),
+    );
 
-    // A malformed FAT slice wins over an earlier or later unsupported one.
     const bigEndian = new Uint8Array(32);
     new DataView(bigEndian.buffer).setUint32(0, 0xfeedfacf, false);
     const overlong = machoImage({});
@@ -1959,12 +2053,15 @@ describe("Mach-O load command reader defect precedence", () => {
     ]) {
       const fat = fatImage(slices.map((bytes) => ({ cpu: CPU.arm64, bytes })));
       expect(await read(fat)).toEqual({
-        status: "malformed",
-        reason: "load commands extend beyond the Mach-O slice",
+        status: "failed",
+        fatTableEnd: 48,
+        failure: expect.objectContaining({
+          kind: "malformed",
+          detail: "load commands extend beyond the Mach-O slice",
+        }),
       });
     }
 
-    // The first FAT range issue is reported, whatever its category.
     const ranged = fatImage([
       { cpu: CPU.arm64, bytes: machoImage({}) },
       { cpu: CPU.x86_64, bytes: machoImage({ cpu: CPU.x86_64 }) },
@@ -1972,10 +2069,14 @@ describe("Mach-O load command reader defect precedence", () => {
     new DataView(ranged.buffer).setUint32(8 + 16, 53, false);
     new DataView(ranged.buffer).setUint32(8 + 20 + 12, ranged.length, false);
     expect(await read(ranged)).toEqual({
-      status: "unsupported",
-      reason: expect.stringMatching(
-        /FAT architecture 0\b.*alignment exponent 53\b.*unsupported/iu,
-      ),
+      status: "failed",
+      fatTableEnd: 48,
+      failure: expect.objectContaining({
+        kind: "unsupported",
+        detail: expect.stringMatching(
+          /FAT architecture 0\b.*alignment exponent 53\b.*unsupported/iu,
+        ),
+      }),
     });
   });
 });
@@ -1985,10 +2086,9 @@ it.each([true, false])(
   async (wide) => {
     const bytes = machoImage({ wide, commands: [rpathCommand("ignored")] });
     new DataView(bytes.buffer).setUint32(16, 0, true);
-    expect(await read(bytes)).toMatchObject({
-      status: "malformed",
-      reason: expect.stringContaining("sizeofcmds"),
-    });
+    expect(await read(bytes)).toMatchObject(
+      expectedReadFailure("malformed", expect.stringContaining("sizeofcmds")),
+    );
   },
 );
 
@@ -2015,20 +2115,23 @@ it("reads the common header at exactly its supported physical boundaries", async
       ),
     ).toBe(true);
   }
-  expect(await readMachoImage(readerOf(common(true)), 28)).toEqual({
-    status: "malformed",
-    reason: "load commands extend beyond the Mach-O slice",
-  });
+  expect(await readMachoImage(readerOf(common(true)), 28)).toEqual(
+    expectedReadFailure(
+      "malformed",
+      "load commands extend beyond the Mach-O slice",
+    ),
+  );
 });
 
 it("does not borrow Mach-O header bytes beyond a short FAT declaration", async () => {
   const short = machoImage({ cpu: CPU.arm64 });
-  const bytes = fatImage([
+  const fat = fatImage([
     { cpu: CPU.x86_64, bytes: machoImage({ cpu: CPU.x86_64 }) },
     { cpu: CPU.arm64, bytes: short.subarray(0, 12) },
   ]);
-  const { offset, size } = fatSliceRange(bytes, 1);
-  // Keep a complete header physically readable after the declared slice ends.
+  const { offset, size } = fatSliceRange(fat, 1);
+  const bytes = new Uint8Array(offset + short.length);
+  bytes.set(fat);
   bytes.set(short, offset);
   const readAt = vi.fn(readerOf(bytes));
   const result = await readMachoImage(readAt, bytes.length);
@@ -2041,7 +2144,74 @@ it("does not borrow Mach-O header bytes beyond a short FAT declaration", async (
     ),
   ).toEqual([]);
   expect(result).toEqual({
-    status: "malformed",
-    reason: "Mach-O header is truncated",
+    status: "failed",
+    fatTableEnd: 48,
+    failure: expect.objectContaining({
+      kind: "truncated",
+      detail: "Mach-O header is truncated",
+    }),
+  });
+});
+
+describe("Mach-O container read failures", () => {
+  const universal = () =>
+    Buffer.from(
+      fatImage([
+        { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64, wide: true }) },
+        {
+          cpu: CPU.x86_64,
+          bytes: machoImage({ cpu: CPU.x86_64, wide: true }),
+        },
+      ]),
+    );
+
+  it("reports a FAT table cut off by the file's end as truncated, with its extent", async () => {
+    const cut = universal().subarray(0, 20);
+    expect(await readMachoContainer(readerOf(cut), cut.length)).toMatchObject({
+      kind: "issue",
+      failure: {
+        kind: "truncated",
+        format: "macho",
+        extent: { availableBytes: 20, requiredBytes: 48 },
+      },
+    });
+  });
+
+  it("reports a short magic-only file as truncated and a short re-read as changed", async () => {
+    const magic = universal().subarray(0, 4);
+    expect(await readMachoContainer(readerOf(magic), 4)).toMatchObject({
+      kind: "issue",
+      failure: { kind: "truncated", format: "macho" },
+    });
+    expect(await readMachoContainer(readerOf(magic), 64)).toMatchObject({
+      kind: "issue",
+      failure: { kind: "changed", format: "macho" },
+    });
+  });
+
+  it("reports a FAT table re-read that comes up short as changed, not as foreign bytes", async () => {
+    const bytes = universal();
+    let reads = 0;
+    const shrinking = (offset: number, length: number) =>
+      Promise.resolve(
+        bytes.subarray(offset, offset + (reads++ === 0 ? length : 2)),
+      );
+    expect(await readMachoContainer(shrinking, bytes.length)).toMatchObject({
+      kind: "issue",
+      failure: { kind: "changed", format: "macho" },
+    });
+  });
+
+  it("reports a slice header re-read that comes up short as changed", async () => {
+    const bytes = universal();
+    const tableEnd = 8 + 2 * 20;
+    const shrinking = (offset: number, length: number) =>
+      Promise.resolve(
+        bytes.subarray(offset, Math.min(offset + length, tableEnd)),
+      );
+    expect(await readMachoContainer(shrinking, bytes.length)).toMatchObject({
+      kind: "issue",
+      failure: { kind: "changed", format: "macho" },
+    });
   });
 });

@@ -10,6 +10,11 @@ import { CaptureFormatError } from "./CaptureFormatError.js";
 import { decodeSazHttp } from "./SazHttp.js";
 import { decodeSazMetadata } from "./SazMetadata.js";
 import { projectSazRecord, type SazValue } from "./SazProjection.js";
+import {
+  operationZipMemberCount,
+  ZIP_MEMBER_COUNT_PARAMETER,
+  zipMemberCountReason,
+} from "../../config/artifactMemberCount.js";
 
 const SESSION_MEMBER_KINDS = {
   "c.txt": "request",
@@ -26,15 +31,18 @@ interface SessionMember {
   readonly kind: SessionMemberKind;
 }
 
-/** Decode native SAZ sessions without extracting files, running Fiddler or converting to HAR. */
 export const decodeSazCapture = async (
   snapshotPath: string,
   sensitiveValues: readonly string[],
+  memberCount: number = operationZipMemberCount(process.env).value,
 ) => {
   const reader = new ZipArtifactReader(
     snapshotPath,
     "zip",
     captureBudgets().inputBytes,
+    undefined,
+    undefined,
+    memberCount,
   );
   try {
     const groups = new Map<string, SessionMember[]>();
@@ -146,7 +154,6 @@ export const decodeSazCapture = async (
           );
         const bytes = Buffer.concat(chunks, length);
         if (kind === "request" || kind === "response") {
-          // Fiddler stores a session without this message as a zero-byte member.
           if (length === 0)
             limitations.push(
               `The stored ${kind} member is empty (zero bytes); the ${kind} is reported as null.`,
@@ -192,8 +199,6 @@ export const decodeSazCapture = async (
   } catch (cause: unknown) {
     if (cause instanceof CaptureFormatError) throw cause;
     if (cause instanceof ArtifactReaderFailure && cause.reason === "limit") {
-      // A ceiling the ZIP reader names stays its own; only the metadata read
-      // budget this decoder gave the reader is the expanded-input budget.
       if (cause.fixedAllowance !== undefined)
         throw new CaptureFormatError(
           {
@@ -201,6 +206,14 @@ export const decodeSazCapture = async (
             boundary: cause.boundary ?? "memory",
           },
           cause.message,
+        );
+      if (cause.readerLimit?.parameter === ZIP_MEMBER_COUNT_PARAMETER)
+        throw new CaptureFormatError(
+          {
+            name: "zip-member-count",
+            maximum: cause.readerLimit.effective_value,
+          },
+          zipMemberCountReason(cause.readerLimit.effective_value),
         );
       throw new CaptureFormatError(
         { name: "expanded-input", maximum: captureBudgets().inputBytes },

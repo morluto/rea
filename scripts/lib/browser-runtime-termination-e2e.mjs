@@ -3,7 +3,6 @@ import { CdpConnection } from "../../dist/browser/CdpConnection.js";
 import { mcpTextValue, requireMcpToolError } from "./mcp-verifier-results.mjs";
 import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 
-/** Close a separately owned fixture page after actual MCP arming and inspect native cleanup diagnostics. */
 export async function verifyRuntimeTargetTermination(client, input, origin) {
   const version = await (
     await fetch(`${input.cdp_endpoint}/json/version`)
@@ -26,6 +25,7 @@ export async function verifyRuntimeTargetTermination(client, input, origin) {
           ...input,
           target_id: targetId,
           observation_ms: 2_147_483_647,
+          detail: "complete",
         },
       },
       {

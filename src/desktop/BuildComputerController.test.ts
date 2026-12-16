@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { sha256 } from "../../tests/support/sha256.js";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getHeapStatistics } from "node:v8";
@@ -17,10 +17,6 @@ import {
 
 const MIB = 1024 * 1024;
 const EXPECTED_LINUX_SINGLE_ARGUMENT_BYTES = 32 * 4096 - 1;
-const sha256 = (bytes: Buffer) =>
-  createHash("sha256").update(bytes).digest("hex");
-
-/** A computer whose controller lists `files` into a file beside the folder and whose data/get answers them, noting each fetch of a file. */
 const computer = (
   files: ReadonlyMap<string, Buffer>,
   steps: string[],
@@ -187,6 +183,15 @@ describe("fetchHomeFolder", () => {
 });
 
 describe("controller arguments", () => {
+  const emptyControllerReply = () =>
+    Promise.resolve({
+      exit_code: 0,
+      stdout: "{}\n",
+      stderr: "",
+      truncated: false,
+      timed_out: false,
+    });
+
   it("splits a full start request so each argument fits Linux and the pieces join back", async () => {
     const launchArguments = Array.from({ length: 32 }, () => "a".repeat(4096));
     const payload = {
@@ -203,13 +208,7 @@ describe("controller arguments", () => {
       {
         exec: (next) => {
           argv = next;
-          return Promise.resolve({
-            exit_code: 0,
-            stdout: "{}\n",
-            stderr: "",
-            truncated: false,
-            timed_out: false,
-          });
+          return emptyControllerReply();
         },
         homeFiles: () => Promise.resolve(new Map()),
         redacted: (text) => text,
@@ -243,13 +242,7 @@ describe("controller arguments", () => {
         {
           exec: () => {
             called = true;
-            return Promise.resolve({
-              exit_code: 0,
-              stdout: "{}\n",
-              stderr: "",
-              truncated: false,
-              timed_out: false,
-            });
+            return emptyControllerReply();
           },
           homeFiles: () => Promise.resolve(new Map()),
           redacted: (text) => text,
@@ -265,9 +258,40 @@ describe("controller arguments", () => {
         actual_bytes: expect.any(Number),
         max_bytes: LINUX_ARGUMENT_VECTOR_BYTES,
       },
-      remediationAction: expect.any(String),
+      fixedAllowance: {
+        name: "The Linux command argument vector allowance",
+        kind: "bytes",
+        limit: LINUX_ARGUMENT_VECTOR_BYTES,
+        unit: "bytes",
+      },
     } satisfies Partial<AnalysisResourceConstraintError>);
     expect(called).toBe(false);
+  });
+
+  it("names the argument vector ceiling as a fixed allowance, not as retryable prose", async () => {
+    const payload = { prompt: "a".repeat(LINUX_ARGUMENT_VECTOR_BYTES) };
+    const failure = await runBuildController(
+      {
+        exec: () =>
+          Promise.resolve({
+            exit_code: 0,
+            stdout: "{}\n",
+            stderr: "",
+            truncated: false,
+            timed_out: false,
+          }),
+        homeFiles: () => Promise.resolve(new Map()),
+        redacted: (text) => text,
+      },
+      "run",
+      payload,
+      { timeoutS: 1 },
+    ).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
+    const refusal = failure as AnalysisResourceConstraintError;
+    expect(refusal.remediationAction).toBeUndefined();
+    expect(refusal.fixedAllowance?.limit).toBe(LINUX_ARGUMENT_VECTOR_BYTES);
+    expect(refusal.retryable).toBe(false);
   });
 
   it("keeps a character split on a UTF-16 pair whole and joins the controller's real entry point", async () => {
@@ -278,13 +302,7 @@ describe("controller arguments", () => {
       {
         exec: (next) => {
           argv = next;
-          return Promise.resolve({
-            exit_code: 0,
-            stdout: "{}\n",
-            stderr: "",
-            truncated: false,
-            timed_out: false,
-          });
+          return emptyControllerReply();
         },
         homeFiles: () => Promise.resolve(new Map()),
         redacted: (value) => value,

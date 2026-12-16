@@ -1,4 +1,7 @@
-import { WEB_SOURCE_MAP_LIMITS } from "../../domain/sourceMapLimits.js";
+import {
+  WEB_SOURCE_MAP_LIMITS,
+  sourceMapBudgetLimit,
+} from "../../domain/sourceMapLimits.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCapabilityUnavailableError,
@@ -9,12 +12,14 @@ import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { javaScriptRuntime } from "../../domain/runtimeVersion.js";
 import type { WebSourceMapReport } from "../../domain/webSourceLocation.js";
-import { sourceMapCodecReplySchema } from "./SourceMapCodecProtocol.js";
+import {
+  sourceMapCodecReplySchema,
+  type CodecSourceMapLimitField,
+} from "./SourceMapCodecProtocol.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 const OPERATION = "trace_web_source_location";
 
-/** Interpret the complete codec reply before its command owner finalizes. */
 export const parseSourceMapReply = (
   text: string,
   path: string,
@@ -41,7 +46,12 @@ export const parseSourceMapReply = (
       ),
     );
   if (reply.data.state === "failure")
-    return codecFailure(path, reply.data.reason, reply.data.message);
+    return codecFailure(
+      path,
+      reply.data.reason,
+      reply.data.message,
+      reply.data.reason === "limit" ? reply.data.limit : undefined,
+    );
   const runtimeFailure = codecRuntimeFailure(
     reply.data.report.runtime,
     processMemoryLimitBytes,
@@ -52,7 +62,6 @@ export const parseSourceMapReply = (
     : err(new AnalysisOutputError(OPERATION, runtimeFailure));
 };
 
-/** Only the launched Node runtime's V8 heap, or Bun's process limit, is admitted. */
 const codecRuntimeFailure = (
   runtime: WebSourceMapReport["runtime"],
   processMemoryLimitBytes: number | null,
@@ -80,6 +89,10 @@ const codecFailure = (
   path: string,
   reason: "malformed" | "unsupported" | "limit",
   detail: string,
+  limit?: {
+    readonly field: CodecSourceMapLimitField;
+    readonly maximum: number;
+  },
 ): Result<never, AnalysisError> =>
   err(
     reason === "limit"
@@ -88,7 +101,9 @@ const codecFailure = (
           "limit",
           undefined,
           `${path}: ${detail}`,
-          { remediationAction: detail },
+          limit === undefined
+            ? { remediationAction: detail }
+            : { limit: sourceMapBudgetLimit(limit.field, limit.maximum) },
         )
       : reason === "unsupported"
         ? new AnalysisCapabilityUnavailableError(

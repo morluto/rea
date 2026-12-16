@@ -1,14 +1,13 @@
 import { z } from "zod";
+import { binaryMetadataArchitecture } from "../binaryMetadataArchitecture.js";
 
 import type { AnalysisProfileCommitment } from "../analysisProfile.js";
 import type { BinaryArchitecture } from "../binaryTargetTypes.js";
 import {
-  machoArchitectureFamily,
   machoKnownArm64Subtype,
   machoKnownX86_64Subtype,
 } from "./machoCpuIdentity.js";
 
-/** Provider-neutral observed identity of one Mach-O image selected from a source. */
 export const machoTargetSelectionSchema = z
   .strictObject({
     kind: z.literal("macho-selected-image-v1"),
@@ -16,7 +15,6 @@ export const machoTargetSelectionSchema = z
     offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     byte_length: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     cpu_type: z.number().int().nonnegative().max(0xffff_ffff),
-    /** Keep the complete raw subtype, including capability bits. */
     cpu_subtype: z.number().int().nonnegative().max(0xffff_ffff),
     container_table_sha256: z
       .string()
@@ -24,22 +22,20 @@ export const machoTargetSelectionSchema = z
       .nullable(),
   })
   .superRefine((selection, context) => {
-    if (
-      (selection.container === "thin" &&
-        (selection.offset !== 0 ||
-          selection.container_table_sha256 !== null)) ||
-      (selection.container === "fat" &&
-        selection.container_table_sha256 === null)
-    )
-      context.addIssue({
-        code: "custom",
-        message: "Invalid Mach-O container identity",
-      });
+    const problem =
+      selection.container === "thin"
+        ? selection.offset !== 0 || selection.container_table_sha256 !== null
+          ? "A thin Mach-O selection has offset 0 and container_table_sha256 null"
+          : undefined
+        : selection.container_table_sha256 === null
+          ? "A fat Mach-O selection requires the container_table_sha256 of its fat header table"
+          : undefined;
+    if (problem !== undefined)
+      context.addIssue({ code: "custom", message: problem });
   });
 
 export type MachoTargetSelection = z.infer<typeof machoTargetSelectionSchema>;
 
-/** Read only the provider-neutral fact committed by an analysis profile. */
 export const profileMachoTargetSelection = (
   profile: AnalysisProfileCommitment | undefined,
 ): MachoTargetSelection | undefined => {
@@ -49,7 +45,6 @@ export const profileMachoTargetSelection = (
   return parsed.success ? parsed.data : undefined;
 };
 
-/** mach/machine.h CPU types of the families a Mach-O slice can be selected by. */
 export const MACHO_CPU_TYPES = {
   x86: 7,
   x86_64: 0x01000007,
@@ -57,37 +52,41 @@ export const MACHO_CPU_TYPES = {
   arm64: 0x0100000c,
 } as const satisfies Partial<Record<BinaryArchitecture, number>>;
 
-/** Caller-selected architecture of one universal Mach-O slice. */
 export const machoSliceArchitectureSchema = z
-  .enum(["x86", "x86_64", "arm", "arm64", "arm64e"])
+  .enum(["x86", "x86_64", "arm", "arm64", "arm64e", "arm64e.x1"])
   .describe(
-    "Architecture of the slice to read from a universal (FAT) Mach-O. Required for universal files and rejected for every other image. A CPU family with one slice is selected by its family name; arm64e reads only an arm64e slice. When several slices share a family, the value must name the slice's subtype, as lipo -thin does: arm64 reads the arm64 or arm64v8 slice, arm64e the arm64e or arm64e.x1 slice, and x86_64 the x86_64 slice but not x86_64h; capability bits are ignored. A value that matches no slice or several, such as arm64e beside arm64e.x1, is refused.",
-  ) satisfies z.ZodType<keyof typeof MACHO_CPU_TYPES | "arm64e">;
+    "Architecture of the slice to read from a universal (FAT) Mach-O. Required for universal files and rejected for every other image. A CPU family with one slice is selected by its family name; arm64e and arm64e.x1 each read only a slice of that subtype, as lipo -thin does. When several slices share a family, the value must name the slice's subtype: arm64 reads the arm64 or arm64v8 slice, and x86_64 the x86_64 slice but not x86_64h; capability bits are ignored. A value that matches no slice or several is refused.",
+  ) satisfies z.ZodType<keyof typeof MACHO_CPU_TYPES | "arm64e" | "arm64e.x1">;
 export type MachoSliceArchitecture = z.infer<
   typeof machoSliceArchitectureSchema
 >;
 
-/** The CPU family whose slices an architecture value selects; arm64e is an arm64 subtype. */
+export const machoSliceNamesSubtypeOnly = (
+  architecture: MachoSliceArchitecture,
+): architecture is "arm64e" | "arm64e.x1" =>
+  architecture === "arm64e" || architecture === "arm64e.x1";
+
 export const machoSliceFamily = (
   architecture: MachoSliceArchitecture,
 ): keyof typeof MACHO_CPU_TYPES =>
-  architecture === "arm64e" ? "arm64" : architecture;
+  machoSliceNamesSubtypeOnly(architecture) ? "arm64" : architecture;
 
-/**
- * The architecture value that names a slice's subtype exactly, as
- * `lipo -thin` does, or undefined when no accepted value names it. Capability
- * bits are ignored; `arm64v8` reads as `arm64` and `arm64e.x1` as `arm64e`.
- */
 export const machoSliceSubtypeSelector = (
   cpuType: number,
   cpuSubtype: number,
 ): MachoSliceArchitecture | undefined => {
-  if (cpuType === MACHO_CPU_TYPES.arm64) {
-    const name = machoKnownArm64Subtype(cpuSubtype);
-    const family =
-      name === undefined ? undefined : machoArchitectureFamily(name);
-    return family === "arm64" || family === "arm64e" ? family : undefined;
-  }
+  if (cpuType === MACHO_CPU_TYPES.arm64)
+    switch (machoKnownArm64Subtype(cpuSubtype)) {
+      case "arm64":
+      case "arm64v8":
+        return "arm64";
+      case "arm64e":
+        return "arm64e";
+      case "arm64e.x1":
+        return "arm64e.x1";
+      default:
+        return undefined;
+    }
   if (cpuType === MACHO_CPU_TYPES.x86_64)
     return machoKnownX86_64Subtype(cpuSubtype) === "x86_64"
       ? "x86_64"
@@ -95,12 +94,6 @@ export const machoSliceSubtypeSelector = (
   return undefined;
 };
 
-/**
- * Whether a reported universal slice answers the caller's architecture value.
- * Only a universal image has a selection, and only one needs a value. The
- * slice must be of the value's CPU family; arm64e also requires its subtype,
- * while a family name may read the family's only slice whatever its subtype.
- */
 export const machoSelectionAnswersArchitecture = (
   selection:
     | { readonly cpu_type: number; readonly cpu_subtype: number }
@@ -112,11 +105,17 @@ export const machoSelectionAnswersArchitecture = (
     ? (selection === null || selection === undefined) ===
       (architecture === undefined)
     : selection.cpu_type === MACHO_CPU_TYPES[machoSliceFamily(architecture)] &&
-      (architecture !== "arm64e" ||
+      (!machoSliceNamesSubtypeOnly(architecture) ||
         machoSliceSubtypeSelector(selection.cpu_type, selection.cpu_subtype) ===
-          "arm64e");
+          architecture);
 
-/** Confirm the selected header's CPU family agrees with the caller's request. */
+export const metadataReportAnswersSelection = (
+  report: { artifact: { path: string }; selected_slice?: MachoTargetSelection },
+  input: { path: string; architecture?: MachoSliceArchitecture | undefined },
+): boolean =>
+  report.artifact.path === input.path &&
+  machoSelectionAnswersArchitecture(report.selected_slice, input.architecture);
+
 export const machoTargetSelectionMatchesArchitecture = (
   selection: MachoTargetSelection,
   architecture: BinaryArchitecture,
@@ -125,7 +124,6 @@ export const machoTargetSelectionMatchesArchitecture = (
   return cpuTypes[architecture] === selection.cpu_type;
 };
 
-/** Whether a file-offset range lies inside the selected image and its file. */
 export const machoSelectionContainsRange = (
   selection: MachoTargetSelection,
   fileBytes: number,
@@ -136,13 +134,11 @@ export const machoSelectionContainsRange = (
   offset >= selection.offset &&
   bytes <= selection.offset + selection.byte_length - offset;
 
-/** Confirm the parser-observed container agrees with the target's declared format. */
 export const machoTargetSelectionMatchesFormat = (
   selection: MachoTargetSelection,
   format: "mach-o" | "mach-o-universal",
 ): boolean => selection.container === (format === "mach-o" ? "thin" : "fat");
 
-/** Exact range and raw CPU identity equality; null is never treated as a match. */
 export const sameMachoTargetSelection = (
   left: MachoTargetSelection | undefined,
   right: MachoTargetSelection | undefined,
@@ -156,14 +152,14 @@ export const sameMachoTargetSelection = (
   left.cpu_subtype === right.cpu_subtype &&
   left.container_table_sha256 === right.container_table_sha256;
 
-/**
- * Evidence subject format of a metadata report that read an ELF, PE, thin
- * Mach-O or universal slice, or a WebAssembly module, which is a file as for WABT.
- */
-export const metadataReportSubjectFormat = (report: {
+type MetadataReportContainer = {
   readonly format: "elf" | "pe" | "macho" | "wasm";
-  readonly selected_slice?: MachoTargetSelection;
-}): "elf" | "pe" | "mach-o" | "mach-o-universal" | "file" =>
+  readonly selected_slice?: MachoTargetSelection | undefined;
+};
+
+export const metadataReportSubjectFormat = (
+  report: MetadataReportContainer,
+): "elf" | "pe" | "mach-o" | "mach-o-universal" | "file" =>
   report.format === "wasm"
     ? "file"
     : report.format !== "macho"
@@ -172,10 +168,19 @@ export const metadataReportSubjectFormat = (report: {
         ? "mach-o"
         : "mach-o-universal";
 
-/**
- * Whether a metadata report's own container and CPU agree with the universal
- * slice it says it read: the report must be Mach-O and name the slice's CPU family.
- */
+export const metadataReportSubjectFacts = (
+  report: MetadataReportContainer & { readonly architecture: string | null },
+) => {
+  const architecture =
+    report.architecture === null
+      ? undefined
+      : binaryMetadataArchitecture(report.architecture);
+  return {
+    format: metadataReportSubjectFormat(report),
+    ...(architecture === undefined ? {} : { architecture }),
+  };
+};
+
 export const selectedSliceAgreesWithReport = (
   selection: MachoTargetSelection,
   format: "elf" | "pe" | "macho" | "wasm",

@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { isRegularFileSync } from "../filesystem/regularFileProbe.js";
 import { win32 } from "node:path";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -7,26 +7,10 @@ import {
 } from "../process/executableSearch.js";
 
 export interface WindowsExecutableLookup {
-  /** Windows-formatted working directory; defaults to the process CWD. */
   readonly cwd?: string;
-  /** Test seam for Windows paths when running on a non-Windows host. */
   readonly isFile?: (path: string) => boolean;
 }
 
-const isRegularFile = (path: string): boolean => {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
-/**
- * Resolve a configured command against the captured child environment. A
- * path is resolved against `cwd`; a bare name must be found on PATH/PATHEXT,
- * and is never returned unresolved, because Windows would then also search
- * the current directory.
- */
 export const resolveWindowsProviderExecutable = (
   executable: string,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -47,6 +31,6 @@ export const resolveWindowsProviderExecutable = (
   const candidates = windowsPathCandidates(executable, environment, { cwd });
   if (!candidates.ok) return candidates;
   for (const { path } of candidates.value)
-    if ((lookup.isFile ?? isRegularFile)(path)) return ok(path);
+    if ((lookup.isFile ?? isRegularFileSync)(path)) return ok(path);
   return err({ kind: "not_found" });
 };

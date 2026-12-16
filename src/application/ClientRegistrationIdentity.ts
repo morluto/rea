@@ -3,10 +3,12 @@ import {
   accessSync,
   constants,
   lstatSync,
+  readFileSync,
   readlinkSync,
   realpathSync,
+  statSync,
 } from "node:fs";
-import { isAbsolute, posix } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
 import {
   CURRENT_ENTRYPOINT_PATH,
   normalizeEntrypointPath,
@@ -17,16 +19,25 @@ import {
   javaScriptRuntime,
   type JavaScriptRuntime,
 } from "../domain/runtimeVersion.js";
-import { posixPathCandidates } from "../process/executableSearch.js";
+import {
+  posixPathCandidates,
+  windowsPathCandidates,
+} from "../process/executableSearch.js";
 import {
   absoluteCallerPath,
   appendCallerPath,
+  hasParentTraversal,
 } from "../filesystem/callerPath.js";
+import {
+  isExecutableFileSync,
+  isRegularFileSync,
+} from "../filesystem/regularFileProbe.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   aubeShimLauncher,
   aubeShimRegistration,
   inspectAubeShim,
+  type AubeShimInspection,
   type AubeShimLauncher,
   registeredAubeShim,
 } from "../process/AubeBinShim.js";
@@ -34,11 +45,13 @@ import {
   msixPackagesDirectory,
   packagePrivateLauncherBlocker,
 } from "./MsixPackageStorage.js";
+import {
+  installedReaPackageEvidence,
+  removedNpxReaScript,
+} from "./InstalledReaPackage.js";
 
-/** Package runners recognized for invocation guidance and legacy registrations. */
 type PackageRunner = "npx" | "bunx";
 
-/** Read one variable; Windows variable names are case-insensitive. */
 const environmentValue = (
   environment: Readonly<NodeJS.ProcessEnv>,
   name: string,
@@ -52,14 +65,12 @@ const environmentValue = (
   return key === undefined ? undefined : environment[key];
 };
 
-/** Identify the package runner that launched this process, if any. */
 export const invokingPackageRunner = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): PackageRunner | undefined => {
   if (environmentValue(environment, "npm_command", platform) !== "exec")
     return undefined;
-  // `bunx` and `bun x` also report npm_command=exec, with a bun user agent.
   return environmentValue(
     environment,
     "npm_config_user_agent",
@@ -69,7 +80,6 @@ export const invokingPackageRunner = (
     : "npx";
 };
 
-/** Copy an environment without the variable that marks a package-runner launch. */
 export const withoutPackageRunnerIdentity = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -82,7 +92,6 @@ export const withoutPackageRunnerIdentity = (
     ),
   );
 
-/** A supported managed shim owns both the script and interpreter. */
 export const managedClientLauncher = (
   entrypoint: string | undefined,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -107,7 +116,6 @@ export const managedClientLauncher = (
   );
   if (launcher === undefined || usesTransientLauncherPath(launcher.shim, roots))
     return undefined;
-  // A fallback that walks through the sibling fails when the sibling disappears.
   const fallbackRuntime = registrationRuntimePath(
     process.execPath,
     "node",
@@ -120,7 +128,6 @@ export const managedClientLauncher = (
     : { shim: launcher.shim, fallbackRuntime };
 };
 
-/** Restrictions on the automatically selected launcher shared by setup and mcp add. */
 export const defaultClientRegistrationBlocker = (
   command: readonly string[],
   platform: NodeJS.Platform,
@@ -137,7 +144,6 @@ export const defaultClientRegistrationBlocker = (
   return undefined;
 };
 
-/** Bind the selected REA entrypoint to the runtime already executing setup. */
 export const currentClientRegistrationCommand = (
   selection: {
     readonly platform?: NodeJS.Platform;
@@ -145,7 +151,6 @@ export const currentClientRegistrationCommand = (
     readonly environment?: Readonly<NodeJS.ProcessEnv>;
   } = {},
 ): readonly string[] => {
-  // The registration names this process's runtime, so it defaults to this host.
   const platform = selection.platform ?? HOST_PLATFORM.platform;
   const environment = selection.environment ?? process.env;
   const entrypointPath = Object.hasOwn(selection, "entrypointPath")
@@ -170,16 +175,160 @@ export const currentClientRegistrationCommand = (
     : [runtime, script, "mcp"];
 };
 
+const commandFileName = (path: string): string =>
+  (path.split(/[/\\]/u).at(-1) ?? path).toLowerCase();
+
 const unwrapCmdCommand = (command: readonly string[]): readonly string[] => {
-  const executable = command[0]?.toLowerCase();
-  if (executable !== "cmd" && executable !== "cmd.exe") return command;
+  const executable = command[0];
+  if (executable === undefined) return command;
+  const name = commandFileName(executable);
+  if (name !== "cmd" && name !== "cmd.exe") return command;
   if (command[1]?.toLowerCase() === "/c") return command.slice(2);
   if (command[1]?.toLowerCase() === "/d" && command[2]?.toLowerCase() === "/c")
     return command.slice(3);
   return [];
 };
 
-/** Preserve the package argument from a supported package-runner command. */
+const NPM_CMD_SHIM_BYTES = 64 * 1024;
+
+const readBoundedRegularFile = (
+  path: string,
+  maximumBytes: number,
+): string | undefined => {
+  try {
+    const stat = statSync(path);
+    if (!stat.isFile() || stat.size === 0 || stat.size > maximumBytes)
+      return undefined;
+    const contents = readFileSync(path, {
+      flag: constants.O_RDONLY | constants.O_NONBLOCK,
+    });
+    return contents.length <= maximumBytes
+      ? contents.toString("utf8")
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const NPM_CMD_SHIM_PREAMBLE_LINES: readonly RegExp[] = [
+  /^@echo off$/iu,
+  /^goto start$/iu,
+  /^:find_dp0$/iu,
+  /^set dp0=%~dp0$/iu,
+  /^exit \/b$/iu,
+  /^:start$/iu,
+  /^setlocal$/iu,
+  /^call :find_dp0$/iu,
+  /^if exist "%dp0%[\\/]node\.exe" \($/iu,
+  /^set "_prog=%dp0%[\\/]node\.exe"$/iu,
+  /^\) else \($/iu,
+  /^set "_prog=node"$/iu,
+];
+
+const NPM_CMD_SHIM_LAUNCH =
+  /^endLocal & (?:goto #_undefined_# 2>NUL \|\| title %COMSPEC% & )?(set PATHEXT=%PATHEXT:;\.JS;=;% & )?"%_prog%"\s+"%dp0%([\\/][^"%!]+)"\s+%\*$/iu;
+
+const windowsReaCmdScript = (cmdPath: string): string | undefined => {
+  if (commandFileName(cmdPath) !== `${PRODUCT_IDENTITY.cliBinary}.cmd`)
+    return undefined;
+  if (/[\r\n"&|<>^%!]/u.test(cmdPath)) return undefined;
+  const text = readBoundedRegularFile(cmdPath, NPM_CMD_SHIM_BYTES);
+  if (text === undefined) return undefined;
+  const lines = text
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  const legacy = lines.length === NPM_CMD_SHIM_PREAMBLE_LINES.length + 3;
+  if (!legacy && lines.length !== NPM_CMD_SHIM_PREAMBLE_LINES.length + 2)
+    return undefined;
+  for (let index = 0; index < NPM_CMD_SHIM_PREAMBLE_LINES.length; index++) {
+    if (!NPM_CMD_SHIM_PREAMBLE_LINES[index]!.test(lines[index]!))
+      return undefined;
+  }
+  if (lines.at(-2) !== ")") return undefined;
+  if (legacy && !/^set pathext=%pathext:;\.js;=;%$/iu.test(lines.at(-3)!))
+    return undefined;
+  const match = NPM_CMD_SHIM_LAUNCH.exec(lines[lines.length - 1]!);
+  if (match === null || (match[1] === undefined) !== legacy) return undefined;
+  const relative = match[2]!.replace(/^[\\/]/u, "");
+  const rawParts = relative.split(/[/\\]/u);
+  if (rawParts.slice(1).includes("..")) return undefined;
+  const joined =
+    HOST_PLATFORM.platform === "win32"
+      ? win32.join(win32.dirname(cmdPath), relative.replace(/\//gu, "\\"))
+      : posix.join(posix.dirname(cmdPath), relative.replace(/\\/gu, "/"));
+  const joinedParts = joined.split(/[/\\]/u).map((part) => part.toLowerCase());
+  const modules = joinedParts.lastIndexOf("node_modules");
+  if (
+    modules < 0 ||
+    joinedParts[modules + 1] !== PRODUCT_IDENTITY.packageName.toLowerCase() ||
+    joinedParts.length <= modules + 2
+  )
+    return undefined;
+  return joined;
+};
+
+const resolveBareCliOnPath = (
+  name: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+): string | "unknown" | undefined => {
+  if (HOST_PLATFORM.platform === "win32") {
+    const search = windowsPathCandidates(name, environment, {
+      allowBatch: true,
+      cwd: "C:\\",
+    });
+    if (!search.ok) return "unknown";
+    for (const candidate of search.value) {
+      if (candidate.relativeEntry) return "unknown";
+      if (!isRegularFileSync(candidate.path)) continue;
+      return candidate.path;
+    }
+    return undefined;
+  }
+  for (const candidate of posixPathCandidates(name, environment.PATH ?? "", {
+    relativeEntries: "resolve",
+    unreadableWorkingDirectory: "as-written",
+  })) {
+    if (candidate.relativeEntry) return "unknown";
+    if (!isExecutableFileSync(candidate.path)) continue;
+    return candidate.path;
+  }
+  return undefined;
+};
+
+const launcherBelongsToProduct = (launcher: string): boolean => {
+  let resolved = launcher;
+  try {
+    resolved = realpathSync.native(launcher);
+  } catch {
+    // Keep the spelled path when realpath cannot prove the leaf.
+  }
+  let directory = dirname(resolved);
+  for (let depth = 0; depth < 8; depth++) {
+    try {
+      const name = (
+        JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {
+          name?: unknown;
+        }
+      ).name;
+      if (typeof name === "string")
+        return name === PRODUCT_IDENTITY.packageName;
+    } catch {
+      // Climb until a package.json is readable or the root is reached.
+    }
+    const parent = dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+  return false;
+};
+
+const bareCliLaunchTarget = (resolved: string): string | undefined => {
+  if (commandFileName(resolved) === `${PRODUCT_IDENTITY.cliBinary}.cmd`)
+    return windowsReaCmdScript(resolved);
+  return resolved;
+};
+
 const clientRegistrationPackageReference = (
   command: readonly string[],
 ): string | undefined => {
@@ -200,23 +349,18 @@ const clientRegistrationPackageReference = (
   return undefined;
 };
 
-/** Check that one parsed command points to REA's MCP entry point. */
 export type ClientRegistrationCommandIdentity = "owned" | "foreign" | "unknown";
 
-/** Compare entrypoint paths without turning failed resolution into a foreign identity. */
 const entrypointIdentity = (
   candidate: string,
   current: string,
 ): ClientRegistrationCommandIdentity => {
   if (!isAbsolute(candidate) || !isAbsolute(current)) return "unknown";
   if (candidate === current) return "owned";
-  // Bun's realpath can normalize parent segments differently from its launcher.
-  // Without matching traversal semantics it cannot prove ownership of an alias.
-  // The comparison resolves paths on this host's filesystem.
   if (
     HOST_PLATFORM.platform !== "win32" &&
     javaScriptRuntime(process.versions).id === "bun" &&
-    [candidate, current].some((path) => path.split("/").includes(".."))
+    [candidate, current].some(hasParentTraversal)
   )
     return "unknown";
   try {
@@ -228,7 +372,58 @@ const entrypointIdentity = (
   }
 };
 
-/** A direct launcher may be a native executable or a Node shebang script. */
+type EntrypointOwnership = Pick<
+  ClientRegistrationCommandFacts,
+  "identity" | "installation"
+>;
+
+const entrypointOwnership = (
+  identity: ClientRegistrationCommandIdentity,
+  candidate: string,
+): EntrypointOwnership => {
+  if (identity === "owned") return { identity, installation: "current" };
+  if (identity !== "foreign") return { identity };
+  const evidence = installedReaPackageEvidence(candidate);
+  if (evidence === "verified")
+    return { identity: "owned", installation: "other" };
+  return evidence === "unknown" ? { identity: "unknown" } : { identity };
+};
+
+const otherRuntimeScriptOwnership = (
+  script: string,
+  currentCommandPath: string,
+): EntrypointOwnership => {
+  const current = [...new Set([script, resolve(script)])].map(
+    (spelling) => entrypointIdentity(spelling, currentCommandPath) === "owned",
+  );
+  if (current.every(Boolean))
+    return { identity: "owned", installation: "other" };
+  if (current.some(Boolean)) return { identity: "unknown" };
+  return entrypointOwnership("foreign", script);
+};
+
+const aubeShimOwnership = (
+  shim: AubeShimInspection | undefined,
+  currentCommandPath: string | undefined,
+): EntrypointOwnership | undefined => {
+  if (
+    shim === undefined ||
+    currentCommandPath === undefined ||
+    currentCommandPath.length === 0
+  )
+    return undefined;
+  if (shim.runtime === "current")
+    return entrypointOwnership(
+      entrypointIdentity(shim.target, currentCommandPath),
+      shim.target,
+    );
+  const ownership = otherRuntimeScriptOwnership(
+    shim.target,
+    currentCommandPath,
+  );
+  return ownership.identity === "foreign" ? undefined : ownership;
+};
+
 const directEntrypointIdentity = (
   candidate: string,
   current: string,
@@ -236,15 +431,12 @@ const directEntrypointIdentity = (
   const nativeIdentity = entrypointIdentity(candidate, current);
   const scriptPath = normalizeEntrypointPath(candidate, "node");
   if (scriptPath === candidate) return nativeIdentity;
-  // A shebang can pass the original spelling to Node, which selects its script
-  // lexically. Without executing the launcher, divergent interpretations are unknown.
   return scriptPath !== undefined &&
     entrypointIdentity(scriptPath, current) === nativeIdentity
     ? nativeIdentity
     : "unknown";
 };
 
-/** Preserve a manager-owned executable alias only when it selects the same file. */
 const sameFileExecutableAlias = (
   selected: string,
   name: string,
@@ -285,7 +477,6 @@ const sameFileExecutableAlias = (
   return fallback;
 };
 
-/** Follow directory and file links in POSIX order before realpath erases the hops. */
 const launcherPathWalksThrough = (
   path: string,
   matches: (hop: string) => boolean,
@@ -327,8 +518,6 @@ const launcherPathWalksThrough = (
   try {
     return walk(path, "/") === matched;
   } catch {
-    // Missing evidence cannot prove that a path goes through the matched hop.
-    // Ownership and launch readiness are checked independently.
     return false;
   }
 };
@@ -351,7 +540,6 @@ const transientLauncherRoots = (
       // Its spelling is still useful when the runtime directory is already gone.
     }
   }
-  // fnm's session directory is itself a link to the installed version.
   return roots.flatMap((root) => {
     if (root === undefined || !posix.isAbsolute(root)) return [];
     const directory = absoluteCallerPath(root, { platform: "linux" }).replace(
@@ -362,7 +550,6 @@ const transientLauncherRoots = (
   });
 };
 
-/** A fnm session path can outlive its shell environment but still be transient. */
 const transientLauncherPath = (
   path: string,
   roots: readonly string[],
@@ -393,14 +580,11 @@ export const transientClientLauncherPaths = (
   return paths.filter((path) => usesTransientLauncherPath(path, roots));
 };
 
-/** Prefer an executable PATH alias that proves the same selected REA file. */
 const registrationEntrypointPath = (
   entrypoint: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
 ): string | undefined =>
-  // A Windows command shim is a different program; file identity cannot prove
-  // its script target. Keep that platform's existing Node/script registration.
   platform === "win32"
     ? entrypoint
     : sameFileExecutableAlias(
@@ -410,7 +594,6 @@ const registrationEntrypointPath = (
         directEntrypointIdentity,
       );
 
-/** Prefer a same-file runtime alias that can survive its manager's version switch. */
 export const registrationRuntimePath = (
   executable: string,
   runtime: JavaScriptRuntime["id"],
@@ -428,7 +611,6 @@ export const registrationRuntimePath = (
         excludedPath,
       );
 
-/** Preserve aliases only when the execution form and selected file agree. */
 export const equivalentClientRegistrationCommands = (
   previous: readonly string[],
   requested: readonly string[],
@@ -449,6 +631,7 @@ export const equivalentClientRegistrationCommands = (
   return (
     prior.entrypoint !== undefined &&
     prior.identity === "owned" &&
+    prior.installation === "current" &&
     prior.launch === requestedFacts.launch &&
     (prior.launch !== "managed_shim" || prior.independentFallback === true)
   );
@@ -456,16 +639,15 @@ export const equivalentClientRegistrationCommands = (
 
 export interface ClientRegistrationCommandFacts {
   readonly identity: ClientRegistrationCommandIdentity;
-  /** Execution form is separate from ownership of the selected REA file. */
   readonly launch:
     | "runtime_script"
     | "managed_shim"
     | "direct"
     | "package_runner"
     | "unknown";
-  /** Selected absolute launcher/script path; excludes package and unresolved PATH commands. */
   readonly entrypoint: string | undefined;
-  /** The fallback must reach the current interpreter without the shim's sibling. */
+  readonly installation?: "current" | "other";
+  readonly removedNpxCache?: true;
   readonly independentFallback?: boolean;
   readonly package:
     | {
@@ -475,10 +657,15 @@ export interface ClientRegistrationCommandFacts {
     | undefined;
 }
 
-/** Parse package identity once, retaining exact source spelling and version facts. */
+export interface ClientRegistrationCommandLookup {
+  readonly environment?: Readonly<NodeJS.ProcessEnv>;
+  readonly unresolvedPath?: boolean;
+}
+
 export const inspectClientRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
+  lookup: ClientRegistrationCommandLookup = {},
 ): ClientRegistrationCommandFacts => {
   const reference = clientRegistrationPackageReference(command);
   if (reference !== undefined) {
@@ -502,120 +689,189 @@ export const inspectClientRegistrationCommand = (
       },
     };
   }
-  return inspectDirectRegistrationCommand(command, currentCommandPath);
+  return inspectDirectRegistrationCommand(command, currentCommandPath, lookup);
 };
 
-/** Ownership-only consumers share the same parsed command facts. */
 export const classifyClientRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
+  lookup: ClientRegistrationCommandLookup = {},
 ): ClientRegistrationCommandIdentity =>
-  inspectClientRegistrationCommand(command, currentCommandPath).identity;
+  inspectClientRegistrationCommand(command, currentCommandPath, lookup)
+    .identity;
+
+const inspectManagedShimCommand = (
+  managed: NonNullable<ReturnType<typeof registeredAubeShim>>,
+  currentCommandPath: string | undefined,
+): ClientRegistrationCommandFacts => {
+  const shim =
+    HOST_PLATFORM.platform === "win32"
+      ? undefined
+      : inspectAubeShim(managed.shim, process.execPath, managed);
+  return {
+    launch: "managed_shim",
+    ...(aubeShimOwnership(shim, currentCommandPath) ?? { identity: "unknown" }),
+    entrypoint: shim?.target,
+    independentFallback:
+      shim?.runtime === "current" &&
+      shim.durableWrapper &&
+      entrypointIdentity(managed.fallbackRuntime, process.execPath) ===
+        "owned" &&
+      !launcherPathWalksThrough(
+        managed.fallbackRuntime,
+        (hop) => hop === shim.siblingRuntime,
+      ),
+    package: undefined,
+  };
+};
+
+const unresolvedRegistrationCommand = (
+  launch: "runtime_script" | "direct",
+): ClientRegistrationCommandFacts => ({
+  identity: "unknown",
+  launch,
+  entrypoint: undefined,
+  package: undefined,
+});
 
 const inspectDirectRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
+  lookup: ClientRegistrationCommandLookup,
 ): ClientRegistrationCommandFacts => {
   const currentPathAvailable =
     currentCommandPath !== undefined && currentCommandPath.length > 0;
   const managed = registeredAubeShim(command);
-  if (managed !== undefined) {
-    const shim =
-      HOST_PLATFORM.platform === "win32"
-        ? undefined
-        : inspectAubeShim(managed.shim, process.execPath, managed);
-    return {
-      launch: "managed_shim",
-      identity:
-        shim === undefined || !currentPathAvailable
-          ? "unknown"
-          : entrypointIdentity(shim.target, currentCommandPath),
-      entrypoint: shim?.target,
-      independentFallback:
-        shim !== undefined &&
-        shim.durableWrapper &&
-        entrypointIdentity(managed.fallbackRuntime, process.execPath) ===
-          "owned" &&
-        !launcherPathWalksThrough(
-          managed.fallbackRuntime,
-          (hop) => hop === shim.siblingRuntime,
-        ),
-      package: undefined,
-    };
-  }
+  if (managed !== undefined)
+    return inspectManagedShimCommand(managed, currentCommandPath);
   if (command.length === 3 && command[2] === "mcp") {
     const interpreter = command[0] ?? "";
     const entrypoint = command[1] ?? "";
     if (!isAbsolute(interpreter) || !isAbsolute(entrypoint))
+      return unresolvedRegistrationCommand("runtime_script");
+    if (removedNpxReaScript(entrypoint, HOST_PLATFORM.platform))
       return {
-        identity: "unknown",
+        identity: "owned",
+        installation: "other",
+        removedNpxCache: true,
         launch: "runtime_script",
-        entrypoint: undefined,
+        entrypoint,
         package: undefined,
       };
     const interpreterIdentity = entrypointIdentity(
       interpreter,
       process.execPath,
     );
-    if (interpreterIdentity !== "owned")
-      return {
-        identity: currentPathAvailable ? interpreterIdentity : "unknown",
-        launch: "runtime_script",
-        entrypoint: undefined,
-        package: undefined,
-      };
-    // The proven current runtime owns script selection: Node normalizes argv,
-    // while Bun follows native traversal through symlink/.. on POSIX.
+    if (interpreterIdentity !== "owned") {
+      if (!currentPathAvailable)
+        return unresolvedRegistrationCommand("runtime_script");
+      if (interpreterIdentity === "foreign")
+        return {
+          ...otherRuntimeScriptOwnership(entrypoint, currentCommandPath),
+          launch: "runtime_script",
+          entrypoint: undefined,
+          package: undefined,
+        };
+      const runtimeName = commandFileName(interpreter);
+      if (
+        (runtimeName === "node" ||
+          runtimeName === "node.exe" ||
+          runtimeName === "bun" ||
+          runtimeName === "bun.exe") &&
+        installedReaPackageEvidence(entrypoint) === "verified"
+      )
+        return {
+          identity: "owned",
+          installation: "other",
+          launch: "runtime_script",
+          entrypoint: undefined,
+          package: undefined,
+        };
+      return unresolvedRegistrationCommand("runtime_script");
+    }
     const selectedEntrypoint = normalizeEntrypointPath(entrypoint);
     return {
       launch: "runtime_script",
-      identity:
-        selectedEntrypoint === undefined || !currentPathAvailable
-          ? "unknown"
-          : entrypointIdentity(selectedEntrypoint, currentCommandPath),
+      ...(selectedEntrypoint === undefined || !currentPathAvailable
+        ? { identity: "unknown" }
+        : entrypointOwnership(
+            entrypointIdentity(selectedEntrypoint, currentCommandPath),
+            selectedEntrypoint,
+          )),
       entrypoint: selectedEntrypoint,
       package: undefined,
     };
   }
   if (command.length === 2 && command[1] === "mcp") {
     const executable = command[0] ?? "";
-    if (executable === PRODUCT_IDENTITY.cliBinary)
+    if (executable === PRODUCT_IDENTITY.cliBinary) {
+      if (lookup.unresolvedPath === true)
+        return unresolvedRegistrationCommand("direct");
+      const resolved = resolveBareCliOnPath(
+        executable,
+        lookup.environment ?? process.env,
+      );
+      if (resolved === undefined || resolved === "unknown")
+        return unresolvedRegistrationCommand("direct");
+      const target = bareCliLaunchTarget(resolved);
+      if (target === undefined) return unresolvedRegistrationCommand("direct");
+      const pathIdentity = currentPathAvailable
+        ? directEntrypointIdentity(target, currentCommandPath)
+        : "unknown";
       return {
-        identity: "owned",
         launch: "direct",
-        entrypoint: undefined,
+        identity:
+          pathIdentity === "owned" || launcherBelongsToProduct(target)
+            ? "owned"
+            : pathIdentity,
+        entrypoint: target,
         package: undefined,
       };
-    const managedTarget =
+    }
+    const shim =
       HOST_PLATFORM.platform !== "win32" &&
       javaScriptRuntime(process.versions).id === "node"
-        ? inspectAubeShim(executable, process.execPath)?.target
+        ? inspectAubeShim(executable, process.execPath)
         : undefined;
-    if (managedTarget !== undefined)
+    const ownership = aubeShimOwnership(shim, currentCommandPath);
+    if (shim?.runtime === "current" || ownership !== undefined)
       return {
         launch: "direct",
-        identity: currentPathAvailable
-          ? entrypointIdentity(managedTarget, currentCommandPath)
-          : "unknown",
-        entrypoint: managedTarget,
+        ...(ownership ?? { identity: "unknown" }),
+        entrypoint: shim?.target,
         package: undefined,
       };
-    if (isAbsolute(executable))
+    if (isAbsolute(executable)) {
+      if (commandFileName(executable) === `${PRODUCT_IDENTITY.cliBinary}.cmd`) {
+        const cmdScript = windowsReaCmdScript(executable);
+        if (cmdScript === undefined)
+          return unresolvedRegistrationCommand("direct");
+        return {
+          launch: "direct",
+          ...(currentPathAvailable
+            ? entrypointOwnership(
+                entrypointIdentity(cmdScript, currentCommandPath),
+                cmdScript,
+              )
+            : { identity: "unknown" }),
+          entrypoint: cmdScript,
+          package: undefined,
+        };
+      }
       return {
         launch: "direct",
-        identity: currentPathAvailable
-          ? directEntrypointIdentity(executable, currentCommandPath)
-          : "unknown",
+        ...(currentPathAvailable
+          ? entrypointOwnership(
+              directEntrypointIdentity(executable, currentCommandPath),
+              executable,
+            )
+          : { identity: "unknown" }),
         entrypoint: executable,
         package: undefined,
       };
+    }
     if (/[./\\]/u.test(executable))
-      return {
-        identity: "unknown",
-        launch: "direct",
-        entrypoint: undefined,
-        package: undefined,
-      };
+      return unresolvedRegistrationCommand("direct");
   }
   return {
     identity: "foreign",

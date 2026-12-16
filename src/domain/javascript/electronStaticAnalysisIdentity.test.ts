@@ -140,6 +140,98 @@ it.each([
   },
 );
 
+const netTarget = '"https://api.example.test/v1/config"';
+
+it.each([
+  [`const { net } = require("electron"); net.fetch(${netTarget});`, true, true],
+  [`import { net } from "electron/main"; net.request(${netTarget});`, true],
+  [
+    `import * as electron from "electron"; electron.net.fetch(${netTarget});`,
+    true,
+  ],
+  [
+    `const electron = require("electron"); electron.net.request(${netTarget}).end();`,
+    true,
+    true,
+  ],
+  [`import electron from "electron"; electron.net?.fetch(${netTarget});`, true],
+  [
+    `const { net } = require("electron"); const { fetch } = net; fetch(${netTarget});`,
+    true,
+    true,
+  ],
+  [
+    `const net = { fetch(value) { return value; } }; net.fetch(${netTarget});`,
+    false,
+  ],
+  [
+    `import { net } from "electron"; function local(net) { net.request(${netTarget}); }`,
+    false,
+  ],
+  [
+    `const { net } = require("electron"); net.fetch = (value) => value; net.fetch(${netTarget});`,
+    false,
+    true,
+  ],
+  [`const net = require("net"); net.request(${netTarget});`, false, true],
+])(
+  "observes Electron net requests only through proven module identity: %s",
+  (source, proven, commonJs = false) => {
+    const analysis = commonJs
+      ? analyzeCommonJsStaticFixture(source)
+      : analyzeJavaScriptStaticSource(source);
+    expect(analysis.parse_error_count).toBe(0);
+    expect(
+      analysis.endpoints.map(({ value, interpretation }) => ({
+        value,
+        interpretation,
+      })),
+    ).toEqual([
+      {
+        value: "https://api.example.test/v1/config",
+        interpretation: proven ? undefined : "candidate",
+      },
+    ]);
+  },
+);
+
+it("keeps Electron net requests candidates until the require loader is established", () => {
+  const source = `
+    const { net } = require("electron");
+    const exact = "https://api.example.test/v1/exact";
+    net.fetch(${netTarget});
+    net.request(exact);
+    net.request(runtimeOptions);
+  `;
+  const targets = (interpretation: "candidate" | undefined) => [
+    {
+      value: "https://api.example.test/v1/config",
+      interpretation,
+      resolution: undefined,
+    },
+    {
+      value: "https://api.example.test/v1/exact",
+      interpretation,
+      resolution: undefined,
+    },
+    { value: "runtimeOptions", interpretation, resolution: "partial" },
+  ];
+  const summary = (
+    analysis: ReturnType<typeof analyzeJavaScriptStaticSource>,
+  ) =>
+    analysis.endpoints.map(({ value, interpretation, resolution }) => ({
+      value,
+      interpretation,
+      resolution,
+    }));
+  expect(summary(analyzeJavaScriptStaticSource(source))).toEqual(
+    targets("candidate"),
+  );
+  expect(summary(analyzeCommonJsStaticFixture(source))).toEqual(
+    targets(undefined),
+  );
+});
+
 it("recovers APIs through an ES module default import of Electron", () => {
   const analysis = analyzeJavaScriptStaticSource(`
     import electron from "electron";
@@ -335,4 +427,68 @@ it("preserves one initializer across variable redeclarations without accepting w
   expect(
     analysis.electron.browser_windows.map(({ preload_path }) => preload_path),
   ).toEqual(["./redeclared.js"]);
+});
+
+it("recovers bound IPC through a guard wrapper and a prebound channel", () => {
+  const analysis = analyzeCommonJsStaticFixture(`
+    const electron = require("electron");
+    const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+    const raw = (channel, listener) =>
+      handle(channel, async (event, ...args) => listener(event, ...args));
+    const protect = (channel, listener) =>
+      raw(channel, async (event, ...args) => listener(event, ...args));
+    protect("sites:list", async () => []);
+    const invoke = electron.ipcRenderer.invoke.bind(electron.ipcRenderer, "sites:list");
+    invoke();
+  `);
+  expect(
+    analysis.electron.ipc.map(({ side, operation, channel }) => ({
+      side,
+      operation,
+      channel,
+    })),
+  ).toEqual(
+    expect.arrayContaining([
+      { side: "main", operation: "handle", channel: "sites:list" },
+      { side: "renderer", operation: "invoke", channel: "sites:list" },
+    ]),
+  );
+});
+
+it.each(["Function.prototype.bind", "electron.ipcMain.handle.bind"])(
+  "does not infer a registration after replacing %s",
+  (bind) => {
+    const analysis = analyzeCommonJsStaticFixture(`
+      const electron = require("electron");
+      ${bind} = replacement;
+      const handle = electron.ipcMain.handle.bind(electron.ipcMain);
+      handle("unproven", () => 1);
+    `);
+    expect(analysis.electron.ipc).toEqual([]);
+  },
+);
+
+it.each([
+  "first.bind = replacement",
+  "alias.bind = replacement",
+  'Object.defineProperty(alias, "bind", { value: replacement })',
+])("keeps separate bound IPC identities when %s", (mutation) => {
+  const analysis = analyzeCommonJsStaticFixture(`
+    const { ipcMain } = require("electron");
+    const first = ipcMain.handle.bind(ipcMain);
+    const earlier = first.bind(ipcMain);
+    const alias = first;
+    ${mutation};
+    const rebound = first.bind(ipcMain);
+    const separate = ipcMain.handle.bind(ipcMain);
+    earlier("earlier", () => 1);
+    first("original", () => 1);
+    rebound("unproven", () => 1);
+    separate("separate", () => 1);
+  `);
+  expect(analysis.electron.ipc.map(({ channel }) => channel)).toEqual([
+    "earlier",
+    "original",
+    "separate",
+  ]);
 });

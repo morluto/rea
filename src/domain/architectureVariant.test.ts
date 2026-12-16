@@ -54,7 +54,6 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)("architecture variant %s", (name) => {
     expect(
       rawBinarySelectionError({ ...selection, baseAddress: "0x8000000" }),
     ).toBeUndefined();
-    // A variant never maps the image at its entry.
     for (const unbased of [
       selection,
       { ...selection, entryPoint: "0x8000000" },
@@ -67,7 +66,6 @@ describe.each(ARCHITECTURE_VARIANT_NAMES)("architecture variant %s", (name) => {
 });
 
 describe("architecture variant vocabulary", () => {
-  // armv8.1m.main is the LLVM triple's spelling of armv8.1-m.main.
   it.each(["cortex-m", "ARMv7-M", "armv7m", "armv8-m", "armv8.1m.main", ""])(
     "accepts no spelling outside the table: %j",
     (spelling) => {
@@ -78,8 +76,6 @@ describe("architecture variant vocabulary", () => {
 });
 
 describe("persisted architecture variant names", () => {
-  // Saved segments Evidence and snapshots carry these names. Retiring one from
-  // the input table must not make that Evidence unreadable.
   it.each([
     "armv6-m",
     "armv7-m",

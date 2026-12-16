@@ -30,8 +30,6 @@ const TARGET: BinaryTarget = {
   availableArchitectures: ["x86_64"],
 };
 
-// Exercise the real provider descriptors, profile, input/output projection and
-// session cache; only the installed Ghidra process is replaced at its seam.
 const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
   const config = parseConfig({ GHIDRA_INSTALL_DIR: "/opt/ghidra" });
   if (!config.ok) throw config.error;
@@ -91,11 +89,30 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
               cancelStarted();
             });
           }
-          // Active cancellation discards Ghidra's ephemeral annotations; the
-          // next request reimports the original artifact under the same profile.
           name = "original";
           return err(new GhidraSessionError("cancelled", "Cancelled"));
         }
+        if (operation === "define_native_data_types")
+          return err(
+            new GhidraSessionError(
+              "remote",
+              "The database already holds types with these names: session",
+              {},
+              { remoteCode: "data_type_conflict" },
+            ),
+          );
+        if (
+          operation === "annotate_native_function" &&
+          parameters.signature !== undefined
+        )
+          return err(
+            new GhidraSessionError(
+              "remote",
+              "signature repeats parameter name a",
+              {},
+              { remoteCode: "invalid_function_signature" },
+            ),
+          );
         if (operation === "annotate_native_function") {
           if (typeof parameters.name !== "string")
             throw new Error("Expected an annotation name");
@@ -128,6 +145,9 @@ const fixture = (version = "12.2", coverage?: RelationshipCoverage) => {
               name,
               comment: null,
               inline_comment: null,
+              signature: `undefined ${name}()`,
+              signature_source: "default",
+              calling_convention: "unknown",
             },
             dossier,
             effects: {
@@ -173,11 +193,6 @@ const open = async (session: ReturnType<typeof fixture>["session"]) => {
   expect((await session.openResolvedTarget(preview.value)).ok).toBe(true);
 };
 
-/**
- * Windows must admit the native source with a live operation before it may
- * replay an imported query. Use a different query so the imported entry is
- * still the one under test.
- */
 const admitWindowsNativeSource = async (
   replay: ReturnType<typeof fixture>,
   operation: AnalysisOperation,
@@ -456,6 +471,45 @@ describe("Ghidra snapshot cache", () => {
     expect(changed.calls).toEqual([]);
     await changed.session.close();
   });
+
+  it.each([
+    {
+      operation: "define_native_data_types",
+      edit: { declarations: "struct session { long other; };" },
+      field: "declarations",
+    },
+    {
+      operation: "annotate_native_function",
+      edit: { procedure: "0x1000", signature: "int f(int a, int a)" },
+      field: "signature",
+    },
+  ] as const)(
+    "stops replaying the snapshot once $operation is dispatched, even when the bridge refuses it",
+    async ({ operation, edit, field }) => {
+      const { session, calls } = fixture();
+      await open(session);
+      const parameters = { procedure: "0x1000", document: "fixture" };
+      const reads = () =>
+        calls.filter((call) => call === "procedure_pseudo_code").length;
+      for (let index = 0; index < 2; index += 1)
+        expect(
+          (await session.execute("procedure_pseudo_code", parameters)).ok,
+        ).toBe(true);
+      expect(reads()).toBe(1);
+      expect(session.exportAnalysisSnapshot().ok).toBe(true);
+      expect(await session.execute(operation, edit)).toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisInputError", issues: [{ path: [field] }] },
+      });
+      expect(session.exportAnalysisSnapshot().ok).toBe(false);
+      for (let index = 0; index < 2; index += 1)
+        expect(
+          (await session.execute("procedure_pseudo_code", parameters)).ok,
+        ).toBe(true);
+      expect(reads()).toBe(3);
+      await session.close();
+    },
+  );
 
   it("keeps annotation-dependent reads live after cancellation reimports the original artifact", async () => {
     const { session, calls, cancellationReady } = fixture();

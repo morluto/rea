@@ -19,17 +19,8 @@ import type {
 } from "../../../../src/hopper/BridgeLauncher.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
 import { waitFor } from "../../../support/testWait.js";
+import { stopProviderProcessFixture } from "../../../fixtures/providerProcess.js";
 
-const stop = async (child: ChildProcess): Promise<void> => {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) =>
-    child.once("exit", () => resolve()),
-  );
-  child.kill("SIGKILL");
-  await exited;
-};
-
-// The GUI is a sibling owned by the test, never a descendant owned by REA's helper.
 class ExternalBridgeLauncher implements BridgeLauncher {
   readonly fixture: HopperFixtureLauncher;
   readonly sessions: BridgeSession[] = [];
@@ -87,7 +78,9 @@ const setup = (
   onTestFinished(async () => {
     await client.close();
     await Promise.all(
-      [...launcher.helpers, ...launcher.fixture.processes].map(stop),
+      [...launcher.helpers, ...launcher.fixture.processes].map(
+        stopProviderProcessFixture,
+      ),
     );
     await Promise.all(
       launcher.sessions.map(({ directory }) =>
@@ -127,7 +120,7 @@ it.each(["missing", "not-listening"] as const)(
     onTestFinished(async () => {
       await Promise.all(
         [...(helper === undefined ? [] : [helper]), ...fixture.processes].map(
-          stop,
+          stopProviderProcessFixture,
         ),
       );
       if (session !== undefined)
@@ -147,8 +140,6 @@ it.each(["missing", "not-listening"] as const)(
         session.socketPath,
       ]);
     const closing = client.close();
-    // Publish after close has encountered an unavailable endpoint, within its
-    // cleanup window rather than before the caller requests cleanup.
     await delay(150);
     await rm(session.socketPath, { force: true });
     await fixture.launch(session);
@@ -201,8 +192,6 @@ it.each(["wrong-run", "wrong-token"] as const)(
 it.each([false, true])(
   "reconnects for authenticated cleanup after a previously valid bridge transport fails (seed refused after start: %s)",
   async (refuseSeed) => {
-    // Cleanup uses the ceilings admitted at start, so a seed the runtime view
-    // refuses once its override is reset cannot block reauthentication.
     let seedRefused = false;
     const { client, launcher } = setup(undefined, undefined, undefined, {
       get maximumBytes(): number {
