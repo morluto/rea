@@ -14,7 +14,6 @@ import {
   readArtifactFileChunks,
   artifactReaderLimitFailure,
   malformedArtifact,
-  truncatedArtifact,
   truncatedArtifactFor,
   unsupportedArtifact,
   copyArtifactEntry,
