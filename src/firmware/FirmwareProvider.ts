@@ -2,7 +2,7 @@ import { FIRMWARE_OPERATION_ENGINES } from "../contracts/firmware/firmwareToolRe
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
-import { addAbortListener } from "node:events";
+import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { join } from "node:path";
 import type { FirmwareAnalysisPort } from "../ports/firmware/FirmwareAnalysisPort.js";
 import {
@@ -22,7 +22,6 @@ import {
   providerCleanupErrorFromFailures,
 } from "../domain/analysisErrorCleanup.js";
 import {
-  AnalysisCancelledError,
   AnalysisOutputError,
   cancelledBy,
   isAborted,
@@ -126,29 +125,6 @@ const combineCleanupFailures = (
     { operation: "close_firmware" },
   );
 };
-const waitForPredecessor = (
-  predecessor: Promise<void>,
-  operation: string,
-  signal?: AbortSignal,
-): Promise<Result<void, AnalysisCancelledError>> => {
-  if (signal === undefined) return predecessor.then(() => ok(undefined));
-  if (signal.aborted)
-    return Promise.resolve(err(cancelledBy(operation, signal)));
-  return new Promise((resolve) => {
-    let settled = false;
-    let abortListener: ReturnType<typeof addAbortListener> | undefined;
-    const finish = (outcome: Result<void, AnalysisCancelledError>): void => {
-      if (settled) return;
-      settled = true;
-      abortListener?.[Symbol.dispose]();
-      resolve(outcome);
-    };
-    abortListener = addAbortListener(signal, () =>
-      finish(err(cancelledBy(operation, signal))),
-    );
-    void predecessor.then(() => finish(ok(undefined)));
-  });
-};
 const limitations = [
   "Signature matches and reported sizes do not establish partition validity, encryption or runtime mappings. Binwalk may infer unknown lengths before emitting its report.",
   "Only Linux is supported by this integration. One worker, inherited per-process address-space/file-size/CPU limits and a deadline constrain execution; staging byte and entry budgets are polled and may transiently overshoot. Limits are not aggregate process-memory or filesystem quotas.",
@@ -198,14 +174,10 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
       release = resolve;
     });
     // Cancel the caller promptly without letting a later request bypass its predecessor.
-    const waited = await waitForPredecessor(
-      predecessor,
-      request.operation,
-      options?.signal,
-    );
-    if (!waited.ok) {
+    const waited = await waitForAbortable(predecessor, options?.signal);
+    if (waited instanceof AbortedWait) {
       void predecessor.then(release);
-      return err(waited.error);
+      return err(cancelledBy(request.operation, waited));
     }
     try {
       if (this.#closed)
