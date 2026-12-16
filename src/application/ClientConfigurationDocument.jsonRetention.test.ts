@@ -242,3 +242,26 @@ it.each(["object", "array"])(
     );
   },
 );
+
+it.each(["", ',"keep":1e+03'])(
+  "replaces a wide metadata object with retained suffix %s",
+  (suffix) => {
+    const old = Array.from(
+      { length: 20000 },
+      (_, i) => '"old' + i + '":0',
+    ).join(",");
+    const source =
+      '{"mcpServers":{"rea":{"command":"rea","data":{' + old + suffix + "}}}}";
+    const parsed = expectResultValue(parseClientConfiguration(source, "json"));
+    const data = suffix ? { fresh: true, keep: 1000 } : { fresh: true };
+    const edited = withClientServers(
+      parsed,
+      { rea: { command: "rea", data } },
+      HOST_PLATFORM.platform,
+    );
+    const result = serializeClientConfiguration(edited, "json", source, [
+      clientServerPath(parsed, "rea"),
+    ]);
+    expect(expectResultValue(result)).toBe(source.replace(old, '"fresh":true'));
+  },
+);
