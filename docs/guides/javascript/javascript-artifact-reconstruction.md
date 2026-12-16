@@ -663,7 +663,10 @@ roles or storage observations. Path `join`, `resolve`, and `fileURLToPath` use
 proven Node imports, as does a `worker_threads` Worker reached through a
 CommonJS or default-import module object; source-relative URL conversion
 additionally requires an unmodified global or proven Node `url.URL` constructor
-and `import.meta.url`.
+and `import.meta.url`. The source directory is an unmodified `__dirname` or
+`import.meta.dirname`, or a proven `path.dirname` of `__filename`,
+`import.meta.filename` or `fileURLToPath(import.meta.url)`; a visible write to
+that global or `import.meta` property keeps the expression unknown.
 Native constructor aliases retain that identity; their local spelling does not
 determine URL semantics, and replaced exports or local constructors remain unknown.
 Relative results of native path operations retain filesystem-expression context;
