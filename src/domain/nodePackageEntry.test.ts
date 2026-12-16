@@ -118,11 +118,63 @@ describe("packageExportMembers", () => {
     ).toEqual(["index.js", "lib x.js", "q.js"]);
   });
 
+  it.each([
+    [
+      "ruled out by an earlier sibling",
+      { a: "./real.js", default: { a: "./decoy.js", b: "./b.js" } },
+      ["real.js", "b.js"],
+    ],
+    [
+      "already active above",
+      { a: { a: "./real.js", default: "./decoy.js" } },
+      ["real.js"],
+    ],
+    [
+      "that may still be active after an unmatched branch",
+      { a: { b: "./b.js" }, default: { a: "./a.js" } },
+      ["b.js", "a.js"],
+    ],
+    [
+      "in a separate subpath",
+      { ".": { a: "./one.js" }, "./two": { a: "./two.js" } },
+      ["one.js", "two.js"],
+    ],
+  ])("follows a repeated condition %s", (_, value, expected) =>
+    expect(members(value)).toEqual(expected),
+  );
+
+  it("reads a nested key starting with a dot as a condition", () => {
+    // `node --conditions=.debug` selects z.js; without it Node selects a.js.
+    expect(members({ ".": { ".debug": "./z.js", default: "./a.js" } })).toEqual(
+      ["z.js", "a.js"],
+    );
+  });
+
   it("leaves a pattern target unresolved instead of naming a literal *", () => {
     expect(read({ "./*": "./dist/*.js" })).toMatchObject({
       members: new Set(),
       unresolvedPattern: true,
     });
+  });
+
+  it.each([
+    ["an exact key", { ".": "./a*.js" }],
+    ["the whole value", "./a*.js"],
+  ])("names a literal * member for %s", (_, value) =>
+    expect(read(value)).toMatchObject({
+      members: new Set(["a*.js"]),
+      unresolvedPattern: false,
+    }),
+  );
+
+  it("names the fixed target of a pattern key but not of a key no request matches", () => {
+    expect(
+      members({
+        "./*": "./any.js",
+        "./folder/": "./folder-decoy.js",
+        "./*/*": "./stars-decoy.js",
+      }),
+    ).toEqual(["any.js"]);
   });
 
   it.each([

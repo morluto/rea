@@ -355,6 +355,21 @@ describe("reachableAsarPaths", () => {
     expect(reachable.has("z-real.js")).toBe(true);
   });
 
+  it("keeps an entrypoint behind a nested condition that starts with a dot", () => {
+    const { reachable } = reachableAsarPaths(
+      Buffer.from(
+        JSON.stringify({
+          exports: {
+            ".": { ".debug": "./z-real.js", default: "./a-fallback.js" },
+          },
+        }),
+        "utf8",
+      ),
+    );
+    expect(reachable.has("z-real.js")).toBe(true);
+    expect(reachable.has("a-fallback.js")).toBe(true);
+  });
+
   it("discloses exports that Node refuses to read", () => {
     const { reachable, limitation } = reachableAsarPaths(
       Buffer.from(

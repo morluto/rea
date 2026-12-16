@@ -160,15 +160,23 @@ export interface PackageExportMembers {
  *   that can go unmatched, such as `{}`, leaves them live.
  * - An array takes its first entry that yields a path, so later entries are dead
  *   once one always does.
+ * - Only the root object maps subpaths. Deeper keys are all condition names, even
+ *   one starting with `.`, which `node --conditions` accepts.
  *
- * Conditions are read independently, so a name tested twice on one path can keep
- * a branch that no single set of conditions selects.
+ * A condition settled earlier on a path stays settled below it, so a repeated
+ * name does not revive a dead branch. What an earlier array entry implies is not
+ * tracked; that can only keep an extra member, never drop one.
  */
 export const packageExportMembers = (
   exportsValue: unknown,
   limits: PackageExportLimits,
 ): PackageExportMembers => {
   const members = new Set<string>();
+  // Node expands a target's `*` only under a pattern key; elsewhere it is a
+  // literal filename character.
+  let matchesPattern = false;
+  // What the path being walked already implies about each condition.
+  const assumed = new Map([["default", true]]);
   let unresolvedPattern = false;
   let invalidConfiguration = false;
   let memberLimitReached = false;
@@ -177,7 +185,7 @@ export const packageExportMembers = (
   const visitString = (target: string): TargetOutcome => {
     const url = exportTargetUrl(target);
     if (url === null) return REFUSED;
-    if (target.includes("*")) {
+    if (matchesPattern && target.includes("*")) {
       unresolvedPattern = true;
       return SETTLED;
     }
@@ -214,17 +222,28 @@ export const packageExportMembers = (
       invalidConfiguration = true;
       return SETTLED;
     }
+    let canMiss = true;
     let canRefuse = false;
+    const ruledOut: string[] = [];
     for (const key of keys) {
-      if (memberLimitReached) return UNEXAMINED;
-      // A condition name cannot start with `.`; only the root maps subpaths.
-      if (key.startsWith(".")) continue;
+      if (memberLimitReached) break;
+      const known = assumed.get(key);
+      if (known === false) continue;
+      assumed.set(key, true);
       const outcome = visit(conditions[key], depth);
       canRefuse ||= outcome.canRefuse;
-      if (key === "default" && !outcome.canMiss)
-        return { canMiss: false, canRefuse };
+      if (known === undefined) assumed.delete(key);
+      if (outcome.canMiss) continue;
+      if (known === true) {
+        canMiss = false;
+        break;
+      }
+      // Node would have stopped here, so later keys imply this one is inactive.
+      assumed.set(key, false);
+      ruledOut.push(key);
     }
-    return { canMiss: true, canRefuse };
+    for (const key of ruledOut) assumed.delete(key);
+    return { canMiss, canRefuse };
   };
 
   const visit = (target: unknown, depth: number): TargetOutcome => {
@@ -246,6 +265,10 @@ export const packageExportMembers = (
     else
       for (const key of subpaths) {
         if (memberLimitReached) break;
+        const stars = key.split("*").length - 1;
+        // No request matches a key with two `*`, or a folder key without one.
+        if (stars > 1 || (stars === 0 && key.endsWith("/"))) continue;
+        matchesPattern = stars === 1;
         visit(exportsValue[key], 1);
       }
   } else if (exportsValue !== undefined) visit(exportsValue, 0);
