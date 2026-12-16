@@ -87,6 +87,26 @@ export async function verifyBrowserNetworkEvidence(
       parseEvidence(JSON.parse(stdout)).normalized_result,
     );
     const cliProof = assertBrowserNetworkEvidence(cli, site.origin);
+    // The oracle must reject a deliberately incorrect same-URL association.
+    const swapped = structuredClone(cli);
+    const responses = swapped.events.items.filter(
+      (event) =>
+        event.kind === "network-content" &&
+        event.phase === "response" &&
+        event.body.state === "captured" &&
+        Buffer.from(event.body.content, "base64")
+          .toString()
+          .includes('"marker":'),
+    );
+    assert.equal(responses.length, 2);
+    [responses[0].transaction_id, responses[1].transaction_id] = [
+      responses[1].transaction_id,
+      responses[0].transaction_id,
+    ];
+    assert.throws(
+      () => assertBrowserNetworkEvidence(swapped, site.origin),
+      /associated with a different same-URL request/,
+    );
     const timing = structuredClone(cli);
     const request = timing.events.items.find(
       (event) => event.kind === "request",
@@ -111,26 +131,6 @@ export async function verifyBrowserNetworkEvidence(
     }
     finished.elapsed_ms = 0;
     verifyTiming();
-    // The oracle must reject a deliberately incorrect same-URL association.
-    const swapped = structuredClone(cli);
-    const responses = swapped.events.items.filter(
-      (event) =>
-        event.kind === "network-content" &&
-        event.phase === "response" &&
-        event.body.state === "captured" &&
-        Buffer.from(event.body.content, "base64")
-          .toString()
-          .includes('"marker":'),
-    );
-    assert.equal(responses.length, 2);
-    [responses[0].transaction_id, responses[1].transaction_id] = [
-      responses[1].transaction_id,
-      responses[0].transaction_id,
-    ];
-    assert.throws(
-      () => assertBrowserNetworkEvidence(swapped, site.origin),
-      /associated with a different same-URL request/,
-    );
     transport = browserVerifierMcpTransport(entrypoint, env);
     client = browserVerifierMcpClient("network-real-e2e");
     let mcpProof;
