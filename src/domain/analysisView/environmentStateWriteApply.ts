@@ -328,13 +328,14 @@ const withBlanks = (
   unheld: ReadonlySet<string>,
 ): WriteCall => {
   const given = call.body ?? {};
-  const left = (body.blank ?? []).filter(
-    ({ member }, index, blank) =>
-      !Object.hasOwn(given, member) &&
-      !unheld.has(member) &&
-      !(body.defaults ?? []).some((entry) => entry.member === member) &&
-      blank.findIndex((entry) => entry.member === member) === index,
-  );
+  if (!body.blank?.length) return call;
+  const excluded = new Set(body.defaults?.map(({ member }) => member));
+  const left = body.blank.filter(({ member }) => {
+    if (Object.hasOwn(given, member) || unheld.has(member) || excluded.has(member))
+      return false;
+    excluded.add(member);
+    return true;
+  });
   return left.length === 0
     ? call
     : {
