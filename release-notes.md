@@ -341,6 +341,7 @@
 * **cutter:** evict unauthenticated bridge peers when worker slots are full ([#16240](https://github.com/morluto/rea/issues/16240)) ([fb2f81e](https://github.com/morluto/rea/commit/fb2f81eac58bc54e7965e4ddc8452dbad7573312))
 * **cutter:** name list_cutter_sessions for cutter_command recovery ([#15796](https://github.com/morluto/rea/issues/15796)) ([b922dc0](https://github.com/morluto/rea/commit/b922dc037deac818f2cb92c00bf13387ad6ab117))
 * **cutter:** report the descriptor discovery allowance ([#19406](https://github.com/morluto/rea/issues/19406)) ([af8c5dd](https://github.com/morluto/rea/commit/af8c5dd7cc7681a597a1b2eff7f58a18ed143dfd))
+* **cutter:** settle cancelled bridge discovery and dispatched requests ([#19745](https://github.com/morluto/rea/issues/19745)) ([4fac4c9](https://github.com/morluto/rea/commit/4fac4c93c8531108e54d4f9275dffa4f2b786867))
 * **deb:** cancel pending XZ reads when a decoder stops producing bytes ([#19749](https://github.com/morluto/rea/issues/19749)) ([0ddc88d](https://github.com/morluto/rea/commit/0ddc88d120db6499b32278e2aaac4cbaa7b9f822))
 * **deb:** deliver inspect_deb_package within the agent result budget ([#15432](https://github.com/morluto/rea/issues/15432)) ([8ca74c4](https://github.com/morluto/rea/commit/8ca74c46c7a2db441a2a44304bd42a8acb0306dd))
 * **deb:** honor local PAX size deletions ([#19085](https://github.com/morluto/rea/issues/19085)) ([2a11475](https://github.com/morluto/rea/commit/2a1147580e8b15b94b8ba5e16fc2602ebdc490f7))
