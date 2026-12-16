@@ -137,6 +137,28 @@ it("bounds both discovery refusals, then loads the same inventory in fitting pag
     expect(await f.client.listTools()).toEqual(initial);
     expect(f.changed).not.toHaveBeenCalled();
   }
+  const preview = await f.discover({ query: "bulk", limit: 19, load: false });
+  expect(preview.isError).not.toBe(true);
+  expect(Buffer.byteLength(JSON.stringify(preview))).toBeLessThanOrEqual(
+    replyBytes - 1024,
+  );
+  const candidates = DISCOVER_TOOLS.outputSchema.parse(
+    preview.structuredContent,
+  );
+  expect(candidates).toMatchObject({
+    loaded_count: initial.tools.length,
+    total_matches: f.bulkNames.length,
+    next_offset: 19,
+  });
+  expect(candidates.tools.map(({ name }) => name)).toEqual(
+    f.bulkNames.slice(0, 19),
+  );
+  expect(
+    candidates.tools.every((tool) => !Object.hasOwn(tool, "input_schema")),
+  ).toBe(true);
+  expect(await f.client.listTools()).toEqual(initial);
+  expect(f.changed).not.toHaveBeenCalled();
+
   const pageSize = 3;
   for (let offset = 0; offset < f.bulkNames.length; offset += pageSize) {
     const result = await f.discover({ query: "bulk", limit: pageSize, offset });
