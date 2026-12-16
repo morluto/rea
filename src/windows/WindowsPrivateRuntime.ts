@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -174,8 +175,10 @@ export class WindowsPrivateRuntime {
     const cancel = (): void => {
       this.authority.call("runtime_snapshot_cancel", [this.observation.handle]);
     };
-    signal?.addEventListener("abort", cancel, { once: true });
+    let subscription: Disposable | undefined;
     if (signal?.aborted === true) cancel();
+    else if (signal !== undefined)
+      subscription = addAbortListener(signal, cancel);
     try {
       return snapshotSchema.parse(await pending);
     } catch (cause: unknown) {
@@ -186,7 +189,7 @@ export class WindowsPrivateRuntime {
         throw new WindowsSnapshotCancelledError(signal.reason, cause);
       throw cause;
     } finally {
-      signal?.removeEventListener("abort", cancel);
+      subscription?.[Symbol.dispose]();
       if (this.#pending === pending) this.#pending = undefined;
     }
   }

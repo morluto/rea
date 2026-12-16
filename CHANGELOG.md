@@ -270,6 +270,8 @@
 
 - Report `none` as the source when `rea config --get` has no provider setting value. [#14040](https://github.com/morluto/rea/pull/14040). Thanks @KrishPatel1905.
 
+- Forward caller cancellation to pending Windows snapshot copies and preserve native error details. [#19790](https://github.com/morluto/rea/pull/19790). Thanks @ShuaixinHuang.
+
 - Resolve Windows Git executables on PATH before MCP registration, skipping relative search entries and batch launchers. [#15129](https://github.com/morluto/rea/pull/15129). Thanks @Adolanium.
 
 - Quote the setup command printed by the installer so it works when the install path contains spaces or shell punctuation. [#19579](https://github.com/morluto/rea/pull/19579). Thanks @Zarl-prog.
