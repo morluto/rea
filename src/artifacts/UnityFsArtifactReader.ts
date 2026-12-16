@@ -34,6 +34,7 @@ import {
   type UnityFsBlock,
   type UnityFsNode,
 } from "./UnityFsStructures.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
 
 const CHUNK_BYTES = 64 * 1024;
 
@@ -63,9 +64,13 @@ export class UnityFsArtifactReader implements ArtifactReader {
     CHUNK_BYTES,
   );
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #header: UnityFsMetadata | undefined;
   #blocks: readonly UnityFsBlock[] = [];
+  #coverageLimitations: readonly string[] = [];
   #dataStart = 0;
   #decodeBytes = new Budget(0);
   #remainingReadOperations = 0;
@@ -96,11 +101,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     const { initial } = await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       return this.#source.read(signal);
     });
     this.#assertOpen(signal);
@@ -137,7 +138,12 @@ export class UnityFsArtifactReader implements ArtifactReader {
     }
     // A close while paused at yield must not turn a cleared map into completion.
     this.#assertOpen(signal);
-    options?.onCoverage?.(readerCoverageFromLimitations(trailing));
+    options?.onCoverage?.(
+      readerCoverageFromLimitations([
+        ...this.#coverageLimitations,
+        ...trailing,
+      ]),
+    );
   }
 
   async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
@@ -172,6 +178,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     await this.#source.close();
     this.#entries.clear();
     this.#blocks = [];
+    this.#coverageLimitations = [];
     this.#cachedBlock = undefined;
   }
 
@@ -214,13 +221,11 @@ export class UnityFsArtifactReader implements ArtifactReader {
       await this.#source.read(signal);
       this.#assertOpen(signal);
       this.#header = metadata;
+      this.#coverageLimitations = [];
       return;
     }
-    const { dataHash, blocks, nodes, dataStart } = await readUnityFsBlocksInfo(
-      handle,
-      header,
-      signal,
-    );
+    const { dataHash, blocks, nodes, dataStart, limitations } =
+      await readUnityFsBlocksInfo(handle, header, signal);
     const budget = artifactExpansionBudgetBytes(header.declaredSize);
     let streamBytes = 0n;
     for (const block of blocks) {
@@ -246,6 +251,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     this.#header = preparedMetadata;
+    this.#coverageLimitations = limitations;
     this.#dataStart = dataStart;
     this.#blocks = readableBlocks;
     this.#decodeBytes = new Budget(budget);
@@ -443,14 +449,10 @@ const blockEndingAfter = (
   blocks: readonly UnityFsBlock[],
   offset: number,
 ): number => {
-  let low = 0,
-    high = blocks.length;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2),
-      block = blocks[middle]!;
-    if (block.streamStart + block.uncompressedSize <= offset) low = middle + 1;
-    else high = middle;
-  }
+  const low = partitionPoint(blocks.length, (middle) => {
+    const block = blocks[middle]!;
+    return block.streamStart + block.uncompressedSize <= offset;
+  });
   return low < blocks.length ? low : -1;
 };
 
@@ -498,12 +500,11 @@ const firstUnavailableBlock = (
   if (first < 0) return undefined;
   const before = first === 0 ? 0 : blocks[first - 1]!.unavailableCount;
   if (blocks[last]!.unavailableCount === before) return undefined;
-  let low = first,
-    high = last;
-  while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
-    if (blocks[middle]!.unavailableCount > before) high = middle;
-    else low = middle + 1;
-  }
-  return blocks[low];
+  const index =
+    first +
+    partitionPoint(
+      last - first,
+      (offset) => !(blocks[first + offset]!.unavailableCount > before),
+    );
+  return blocks[index];
 };

@@ -23,6 +23,7 @@ const {
   transport,
   mode = "success",
   handshakeReports = {},
+  existingProject = false,
 } = configuration ?? {};
 
 if (
@@ -658,6 +659,7 @@ const handlePing = (socket, request, state) => {
       profileDigest: state.profileDigest,
       targetSha256: state.targetSha256,
       timedOut: state.mode === "analysis_timeout",
+      existingProject,
     }),
     ...handshakeReports,
   };

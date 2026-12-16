@@ -1,3 +1,4 @@
+import { appendAll } from "../domain/appendAll.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
@@ -96,14 +97,14 @@ export const readOpenCodePolicyBlock = async (
     const read = await readConfigurationFile(path, "opencode", resources);
     if (!read.ok) return read;
     if (read.value !== undefined)
-      statements.push(...mcpStatements(read.value.document, path));
+      appendAll(statements, mcpStatements(read.value.document, path));
   }
   const current = await currentUpperLayers(client, resources);
   if (!current.ok) return current;
   for (const { document, readOnlyPath } of current.value.inlineConfiguration
     ?.documents ?? [])
     if (readOnlyPath !== undefined)
-      statements.push(...mcpStatements(document, readOnlyPath));
+      appendAll(statements, mcpStatements(document, readOnlyPath));
   const name = PRODUCT_IDENTITY.mcpServerKey;
   const decisive = statements.findLast(({ resource }) =>
     matches(resource, name, platform),

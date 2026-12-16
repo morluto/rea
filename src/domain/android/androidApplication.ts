@@ -1,3 +1,4 @@
+import { isJavaScriptApplicationFormat } from "../javascript/javascriptApplicationFormats.js";
 import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
 import { z } from "zod";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
@@ -14,7 +15,6 @@ import {
   invalidInventoryRootFormat,
   projectedComponentSchema,
   projectedInventoryEntries,
-  projectedFileComponents,
   projectManagedNativeCandidates,
   projectionCoverage,
   projectionCoverageSchema,
@@ -81,13 +81,12 @@ export const projectAndroidInventory = (
       "project_android_application_graph",
       `Android application projection requires APK inventory Evidence; the inventory root format is ${inventory.manifest.root_format}. APK is chosen for a ZIP archive whose name ends in .apk.`,
     );
-  const { entries, limitations: unresolved } =
+  const { entries, fileComponents, unresolved } =
     projectedInventoryEntries(inventory);
-  const all = projectedFileComponents(entries);
   const unavailable = entries.flatMap(({ unavailable }) =>
     unavailable === undefined ? [] : [unavailable],
   );
-  const { components, runtimeFamilies } = classify(all);
+  const { components, runtimeFamilies } = classify(fileComponents);
   const bridgeProjection = projectManagedNativeCandidates(
     [...components.dex, ...components.jvm_classes],
     components.native_libraries,
@@ -173,7 +172,7 @@ const classify = (all: readonly Component[]) => {
       const convention = nativeRuntimeConvention(path);
       if (convention !== null) families.add(convention);
     }
-    if (format === "javascript-bundle") javascript.push(component);
+    if (isJavaScriptApplicationFormat(format)) javascript.push(component);
     if (isV1SignatureMetadataName(path)) signing.push(component);
   }
   if (dex.length > 0) families.add("dalvik-art");

@@ -184,6 +184,7 @@ export class DrainingStdioTransport implements Transport {
   }
 
   async start(): Promise<void> {
+    if (this.closed) throw new Error("MCP stdio transport closed");
     if (this.started) throw new Error("DrainingStdioTransport already started");
     this.started = true;
     this.inner.onmessage = (message: JSONRPCMessage) => {
@@ -203,17 +204,7 @@ export class DrainingStdioTransport implements Transport {
       this.onerror?.(error);
     };
     this.inner.onclose = () => {
-      this.closed = true;
-      this.abortWrites(new Error("MCP stdio transport closed"));
-      this.stdout.off("error", this.onStdoutError);
-      if (this.drainTimer !== undefined) {
-        clearTimeout(this.drainTimer);
-        this.drainTimer = undefined;
-      }
-      this.detachStdin();
-      this.pendingCounts.clear();
-      this.sendingCounts.clear();
-      this.activeSends = 0;
+      this.clearClosedState();
       this.onclose?.();
     };
     this.stdout.on("error", this.onStdoutError);
@@ -223,6 +214,7 @@ export class DrainingStdioTransport implements Transport {
       this.stdout.off("error", this.onStdoutError);
       throw cause;
     }
+    if (this.closed) return;
     this.stdin.pipe(this.proxyInput, { end: false });
     this.stdin.on("error", this.onStdinError);
     this.stdin.on("end", this.onStdinEnd);
@@ -268,8 +260,7 @@ export class DrainingStdioTransport implements Transport {
     }
   }
 
-  async close(): Promise<void> {
-    if (this.closed) return;
+  private clearClosedState(): void {
     this.closed = true;
     this.abortWrites(new Error("MCP stdio transport closed"));
     // The SDK retains its own guard for errors from already queued writes.
@@ -282,6 +273,11 @@ export class DrainingStdioTransport implements Transport {
     this.pendingCounts.clear();
     this.sendingCounts.clear();
     this.activeSends = 0;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.clearClosedState();
     this.proxyInput.destroy();
     await this.inner.close();
   }

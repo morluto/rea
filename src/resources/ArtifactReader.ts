@@ -267,6 +267,7 @@ export interface ArtifactReader {
     | "game-boy-rom"
     | "gba-rom"
     | "nds"
+    | "lua-bytecode"
     | "mega-drive-rom"
     | "n64-rom"
     | "psx-exe"
@@ -294,6 +295,7 @@ export interface ArtifactReader {
     | "android-sparse-image"
     | "android-super-image"
     | "ubi-image"
+    | "romfs"
     | "iso9660"
     | "uefi"
     | "pyinstaller"
@@ -307,6 +309,7 @@ export interface ArtifactReader {
     | "esp-image"
     | "uf2"
     | "dfuse"
+    | "amiga-hunk"
     | "bflt"
     | "esp-flash-image"
     | "fit"
@@ -699,6 +702,22 @@ export const unsupportedArtifact = (
     },
     options,
   );
+
+/**
+ * Bind the diagnostic used when bytes end before a structure `format` declares.
+ * A reader whose only difference per call site is the format id and the label it
+ * names shares this instead of restating the sentence.
+ */
+export const truncatedArtifactFor =
+  (
+    format: string,
+    label: string,
+  ): ((
+    detail: string,
+    site?: ArtifactTruncationSite,
+  ) => ArtifactReaderFailure) =>
+  (detail, site) =>
+    truncatedArtifact(format, `${label} is truncated: ${detail}`, site);
 
 /** The bytes end before a structure `format` declares. */
 export const truncatedArtifact = (

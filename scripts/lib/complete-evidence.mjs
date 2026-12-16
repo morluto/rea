@@ -113,7 +113,7 @@ export const completeEvidenceCliArguments = async (arguments_, cwd) => {
 /** The arguments for one MCP tool call that reads complete Evidence. */
 export const completeEvidenceToolArguments = async (name, arguments_) => {
   budgetedOperations ??= new Set(
-    (await import("../../dist/domain/agentBudgetOperations.js"))
+    (await import("../../dist/domain/analysisView/retainedViewOperations.js"))
       .AGENT_BUDGET_OPERATIONS,
   );
   if (!budgetedOperations.has(name)) return arguments_;
@@ -122,6 +122,12 @@ export const completeEvidenceToolArguments = async (name, arguments_) => {
     ? arguments_
     : { ...selected, detail: "complete" };
 };
+
+/** Request complete Evidence before the public contract applies its defaults. */
+export const completeEvidenceToolInput = async (contract, arguments_) =>
+  contract.inputSchema.parse(
+    await completeEvidenceToolArguments(contract.name, arguments_),
+  );
 
 const wrapped = new WeakSet();
 

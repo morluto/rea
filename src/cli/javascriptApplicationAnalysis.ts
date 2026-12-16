@@ -28,6 +28,8 @@ import { artifactCloseFailureDialect } from "../providers/artifactCloseFailure.j
 
 const OPERATION = "analyze_javascript_application";
 const CLI_ERROR = "JavaScript application analysis failed";
+/** At most one per-source progress line a second; the newest is at most a second old. */
+const CLI_SOURCE_PROGRESS_INTERVAL_MS = 1000;
 
 /**
  * Combine repeated `--source-path` values with `--source-paths-json`, an inline
@@ -115,6 +117,7 @@ export const runCliJavaScriptApplicationAnalysis = async (
   environment: Readonly<Record<string, string | undefined>>,
   signal?: AbortSignal,
   delivery?: {
+    readonly callerInputPath?: string;
     readonly detail: "complete" | "summary" | undefined;
     readonly evidenceOutput: string | undefined;
     readonly view?: AnalysisViewRequest;
@@ -126,19 +129,28 @@ export const runCliJavaScriptApplicationAnalysis = async (
       import("../application/javascript/JavaScriptApplicationService.js"),
       import("../composition/javascriptSourceAnalysis.js"),
     ]);
+  // Every stage is reported once, while the per-source stream is coalesced:
+  // it alternates six phases per file, so a per-phase bound would print
+  // nearly every update into the agent's context.
   const progress = createProgressReporter(
     async (update) => {
       writeCliProgressLine(update);
     },
-    { minimumIntervalMs: 0 },
+    { minimumIntervalMs: 0, streamIntervalMs: CLI_SOURCE_PROGRESS_INTERVAL_MS },
   );
   const resources = host.scope();
-  let result = await analyzeJavaScriptApplication(input, resources, {
-    sourceAnalysis: javascriptSourceAnalysis,
-    environment,
-    progress,
-    ...(signal === undefined ? {} : { signal }),
-  });
+  let result: Awaited<ReturnType<typeof analyzeJavaScriptApplication>>;
+  try {
+    result = await analyzeJavaScriptApplication(input, resources, {
+      sourceAnalysis: javascriptSourceAnalysis,
+      environment,
+      progress,
+      ...(signal === undefined ? {} : { signal }),
+    });
+  } finally {
+    // No deferred progress line may follow the result on a reused host.
+    progress.close();
+  }
   let completedBeforeCleanup:
     | ReturnType<typeof completeProviderEvidence>
     | undefined;
@@ -275,7 +287,10 @@ export const runJavaScriptApplicationCommand =
     host: CliJavaScriptAnalysisHost = processJavaScriptAnalysis,
   ) =>
   async (
-    input: object & { readonly source_paths?: readonly string[] | undefined },
+    input: {
+      readonly input_path: string;
+      readonly source_paths?: readonly string[] | undefined;
+    },
     {
       signal,
       delivery,
@@ -299,7 +314,9 @@ export const runJavaScriptApplicationCommand =
       },
       environment,
       signal,
-      delivery,
+      delivery === undefined
+        ? undefined
+        : { ...delivery, callerInputPath: input.input_path },
       host,
     );
   };

@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, safeUnsignedBinaryNumber } from "../binaryContainer.js";
 import type { TargetFailureOf, TruncatedExtent } from "../targetFailure.js";
 import type { UnaccountedBytes } from "../unaccountedBytes.js";
 import {
@@ -510,10 +510,10 @@ export const readFatSliceDeclarations = (
   for (let index = 0; index < count; index++) {
     const base = index * entrySize;
     const offset = wide
-      ? safeNumber(fields.word(base + 8, 64))
+      ? safeUnsignedBinaryNumber(fields.word(base + 8, 64))
       : fields.u32(base + 8);
     const size = wide
-      ? safeNumber(fields.word(base + 16, 64))
+      ? safeUnsignedBinaryNumber(fields.word(base + 16, 64))
       : fields.u32(base + 12);
     if (offset === null || size === null)
       return {
@@ -695,6 +695,3 @@ export const validateFatSliceIdentity = (
   embedded.cpuSubtype === declaration.cpuSubtype
     ? null
     : `FAT architecture ${declaration.index} CPU type/subtype disagrees with its Mach-O header`;
-
-const safeNumber = (value: bigint): number | null =>
-  value > BigInt(Number.MAX_SAFE_INTEGER) ? null : Number(value);

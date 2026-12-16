@@ -1,12 +1,10 @@
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
 import { dfuseFile } from "../../src/domain/firmware/dfuse.fixture.js";
 import {
   RP2040_FAMILY,
@@ -60,12 +58,6 @@ const cases = [
   },
 ] as const;
 
-const graphFrom = (json: unknown) =>
-  artifactInventoryResultSchema.parse(
-    artifactInspectionResultSchema.parse(parseEvidence(json).normalized_result)
-      .substeps[0]?.evidence.normalized_result,
-  );
-
 cliTest.for(cases)(
   "inventories and extracts $format regions through the compiled CLI",
   async ({ format, name, bytes, root, regions }, { cli }) => {
@@ -75,11 +67,7 @@ cliTest.for(cases)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = graphFrom(inspected.json);
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe(format);
     expect(graph.coverage.status).toBe("complete");
     expect(
@@ -147,8 +135,8 @@ cliTest(
         "--json",
       ],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    expect(graphFrom(inspected.json).integrity_contradictions).toEqual([
+    const { graph } = readArtifactInspection(inspected);
+    expect(graph.integrity_contradictions).toEqual([
       expect.objectContaining({
         logical_path: ".",
         algorithm: "dfu-crc32",

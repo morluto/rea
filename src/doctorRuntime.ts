@@ -35,6 +35,10 @@ import {
 } from "./kuna/KunaDoctor.js";
 import { readIdaConfiguration } from "./ida/IdaConfiguration.js";
 import { selectLinuxPrivateDisplayStrategy } from "./hopper/LinuxPrivateDisplayProbe.js";
+import {
+  createMacHopperPythonHost,
+  inspectMacHopperPython,
+} from "./hopper/MacHopperPython.js";
 import { ok } from "./domain/result.js";
 import type { AnalysisProviderSelector } from "./domain/providerSelection.js";
 import { cancelledBy, carriedReason } from "./domain/analysisErrorCore.js";
@@ -814,6 +818,25 @@ export const createSystemDoctorHost = (
             inspectionSignal,
           ),
       ),
+    macHopperPythonCheck: ({
+      launcherPath,
+      run,
+      resourceScope,
+      signal: inspectionSignal,
+      environment: probeEnvironment,
+    }) =>
+      withProbeResourceScope(resourceScope, "hopper-python", (probeScope) =>
+        inspectMacHopperPython(
+          createMacHopperPythonHost({
+            run,
+            environment: probeEnvironment,
+            architecture: host.architecture,
+            resourceScope: probeScope,
+            signal: inspectionSignal,
+          }),
+          launcherPath,
+        ),
+      ),
   });
 };
 
@@ -833,15 +856,7 @@ const inspectLinuxHopperDemoRuntime = async (
   });
   if (!selection.ok && selection.cleanup !== undefined) {
     const { lease, reason } = selection.cleanup;
-    resourceScope.retain(
-      {
-        close: () => lease.release(),
-        get cleanupResources() {
-          return lease.cleanupResources;
-        },
-      },
-      "hopper-private-display-probe",
-    );
+    resourceScope.retain(lease.asCloseOwner(), "hopper-private-display-probe");
     const cleanup = {
       reason,
       resources: [

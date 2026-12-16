@@ -1,4 +1,5 @@
 import { knownCoverage } from "./coverageAccumulator.js";
+import { resolveBundleClientSdkFindings } from "./javascript/javascriptClientSdkEndpoints.js";
 import { buildJavaScriptRouteInventorySteps } from "./javascript/javascriptRouteInventory.js";
 import { completeSemanticSteps } from "./javascript/javascriptSemanticTraversal.js";
 import { RETURNED_REFERENCE_WIDENING_LIMITATION } from "./javascript/javascriptSemanticCoverage.js";
@@ -58,7 +59,10 @@ export const buildCapturedWebBundleAnalysis = (
   const unavailableAnalyses = orderedResults.filter(
     (result) => result.status === "unavailable",
   );
-  const accumulator = mergeScriptResults(orderedResults);
+  const urlByScriptKey = new Map(
+    sourceScripts.map((script) => [script.script_key, script.url]),
+  );
+  const accumulator = mergeScriptResults(orderedResults, urlByScriptKey);
   const semanticUnknowns = orderedResults.flatMap((result) =>
     result.status !== "analyzed" || result.semantic_limits === undefined
       ? []
@@ -203,10 +207,53 @@ export const buildCapturedWebBundleAnalysis = (
 
 const mergeScriptResults = (
   results: readonly WebBundleScriptAnalysis[],
+  urlByScriptKey: ReadonlyMap<string, string>,
 ): AnalysisAccumulator => {
   const accumulator = createWebBundleAnalysisAccumulator();
   const routeKeys = new Map<string, BundleFinding>();
   const endpointKeys = new Map<string, BundleFinding>();
+  const sdkInputUnits = results.flatMap((result) =>
+    result.status === "analyzed" &&
+    result.parse_status !== "failed" &&
+    (result.observations.endpoints.some(
+      (endpoint) => endpoint.sdk_profile !== undefined,
+    ) ||
+      (result.observations.sdk_clients?.length ?? 0) > 0 ||
+      (result.observations.deferred_sdk_calls?.length ?? 0) > 0)
+      ? [
+          {
+            id: result.script_key,
+            ...(urlByScriptKey.get(result.script_key) === undefined
+              ? {}
+              : { url: urlByScriptKey.get(result.script_key)! }),
+            endpoints: result.observations.endpoints,
+            sdkClients: result.observations.sdk_clients ?? [],
+            deferredCalls: (result.observations.deferred_sdk_calls ?? []).map(
+              (call) => ({
+                ...call,
+                module_key: null,
+                location: {
+                  start: {
+                    line: call.location.line ?? 1,
+                    column: call.location.column ?? 0,
+                  },
+                  end: {
+                    line: call.location.line ?? 1,
+                    column: call.location.column ?? 0,
+                  },
+                },
+              }),
+            ),
+          },
+        ]
+      : [],
+  );
+  const resolvedSdkByKey = new Map(
+    (sdkInputUnits.length > 0
+      ? resolveBundleClientSdkFindings(sdkInputUnits)
+      : []
+    ).map((unit) => [unit.id, unit]),
+  );
   for (const result of results) {
     if (result.status === "unavailable") {
       // A refused script still parsed; its text inferences remain.
@@ -233,11 +280,30 @@ const mergeScriptResults = (
       result.observations.routes,
       routeKeys,
     );
-    appendDeduplicatedFindings(
-      accumulator.endpoints,
-      result.observations.endpoints,
-      endpointKeys,
-    );
+    const resolvedSdk = resolvedSdkByKey.get(result.script_key);
+    const endpoints: readonly BundleFinding[] =
+      resolvedSdk === undefined
+        ? result.observations.endpoints
+        : [
+            ...resolvedSdk.endpoints,
+            ...resolvedSdk.promotedCalls.map((call): BundleFinding => ({
+              value: call.resolvedValue,
+              mechanism: call.mechanism,
+              sdk_profile: call.profile,
+              target_name: call.target_name,
+              binding_evidence: call.binding_evidence,
+              ...(call.method === undefined ? {} : { method: call.method }),
+              ...(call.argument_keys === undefined
+                ? {}
+                : { argument_keys: [...call.argument_keys] }),
+              location: {
+                script_key: result.script_key,
+                line: call.location.start.line,
+                column: call.location.start.column,
+              },
+            })),
+          ];
+    appendDeduplicatedFindings(accumulator.endpoints, endpoints, endpointKeys);
     appendAll(
       accumulator.unresolvedEndpoints,
       result.observations.unresolved_endpoints,
@@ -262,7 +328,13 @@ const appendDeduplicatedFindings = (
   seen: Map<string, BundleFinding>,
 ): void => {
   for (const finding of findings) {
-    const key = compositeKey([finding.value, finding.mechanism]);
+    const key = compositeKey([
+      finding.value,
+      finding.mechanism,
+      finding.method ?? null,
+      finding.resolution ?? null,
+      finding.binding_evidence ?? null,
+    ]);
     const retained = seen.get(key);
     if (retained === undefined) {
       seen.set(key, finding);
@@ -277,6 +349,17 @@ const appendDeduplicatedFindings = (
       ];
     } else {
       retained.script_keys.push(finding.location.script_key);
+    }
+    if (
+      finding.argument_keys !== undefined &&
+      finding.argument_keys.length > 0
+    ) {
+      retained.argument_keys = [
+        ...new Set([
+          ...(retained.argument_keys ?? []),
+          ...finding.argument_keys,
+        ]),
+      ].sort();
     }
   }
 };

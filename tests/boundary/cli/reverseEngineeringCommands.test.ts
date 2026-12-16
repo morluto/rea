@@ -80,8 +80,9 @@ const runObjdump = async (
   )?.definition;
   if (command === undefined)
     throw new Error("objdump CLI command was not registered");
-  return command.run({
+  const outcome = await command.run({
     structuredOutput: false,
+    stdoutIsTerminal: false,
     args: { path, operation: selection.operation ?? "file_headers" },
     options: {
       followDebugLinks: false,
@@ -94,6 +95,7 @@ const runObjdump = async (
         : { commandTimeoutMs: selection.commandTimeoutMs }),
     },
   });
+  return outcome.value;
 };
 
 it("forwards the selected native symbol to the shared workflow", async () => {
@@ -160,8 +162,9 @@ it("lists objdump architectures without inventing an artifact path", async () =>
   if (command === undefined)
     throw new Error("architecture command was not registered");
 
-  const result = await command.run({
+  const { value: result } = await command.run({
     structuredOutput: false,
+    stdoutIsTerminal: false,
     args: {},
     options: { detail: "complete" },
   });
@@ -501,6 +504,7 @@ it.each([false, true])(
 
     await command.run({
       structuredOutput: false,
+      stdoutIsTerminal: false,
       args: { path: "./sample.bin", command: "dr" },
       options: { inferiorTty: "/dev/pts/7" },
     });
@@ -652,8 +656,9 @@ it.each(["incomplete", "interrupt", "control"] as const)(
       throw new Error("Rizin CLI command was not registered");
     try {
       process.exitCode = 0;
-      const result = await command.run({
+      const { value: result } = await command.run({
         structuredOutput: false,
+        stdoutIsTerminal: false,
         args: { path: "./sample.bin", command: "dr" },
         options: { inferiorTty: "/dev/pts/7" },
       });

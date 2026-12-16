@@ -501,6 +501,58 @@ it("returns unknown lengths for unknown GGUF types without inventing storage siz
   expect(report.totals.tensor_bytes).toBeNull();
 });
 
+it("keeps a GGUF with no unindexed tail at complete tensor ranges", async () => {
+  const report = await readFixtureHeader(ggufFixture().bytes);
+  expect(report.coverage.tensor_ranges).toBe("complete");
+  expect(
+    report.limitations.some((line) =>
+      line.includes("unindexed byte(s) after the last declared GGUF extent"),
+    ),
+  ).toBe(false);
+});
+
+it("keeps the writer's alignment padding after the last GGUF tensor at complete tensor ranges", async () => {
+  const fixture = ggufFixture();
+  // quant ends at dataOffset + 50; writers pad it to the 32-byte alignment.
+  expect(fixture.dataOffset % 32).toBe(0);
+  const report = await readFixtureHeader(
+    Buffer.concat([fixture.bytes, Buffer.alloc(14)]),
+  );
+  expect(report.coverage.tensor_ranges).toBe("complete");
+  expect(
+    report.limitations.some((line) => line.includes("unindexed byte(s)")),
+  ).toBe(false);
+});
+
+it("discloses a GGUF tail one byte past the alignment padding", async () => {
+  const fixture = ggufFixture();
+  const report = await readFixtureHeader(
+    Buffer.concat([fixture.bytes, Buffer.alloc(15)]),
+  );
+  expect(report.limitations).toContainEqual(
+    `15 unindexed byte(s) after the last declared GGUF extent, starting at offset ${String(fixture.dataOffset + 50)}, were not decoded.`,
+  );
+  expect(report.coverage.tensor_ranges).toBe("partial");
+});
+
+it("discloses unindexed bytes after the last declared GGUF extent as partial tensor ranges", async () => {
+  const fixture = ggufFixture();
+  // weight covers [dataOffset, dataOffset + 16) and quant [.. + 32, .. + 50).
+  const extentEnd = fixture.dataOffset + 50;
+  const report = await readFixtureHeader(
+    Buffer.concat([fixture.bytes, Buffer.alloc(4096, 0x5a)]),
+  );
+  expect(report.limitations).toContainEqual(
+    `4096 unindexed byte(s) after the last declared GGUF extent, starting at offset ${String(extentEnd)}, were not decoded.`,
+  );
+  // The unindexed tail downgrades tensor ranges; storage sizes stay complete.
+  expect(report.coverage.tensor_ranges).toBe("partial");
+  expect(report.coverage.storage_sizes).toBe("complete");
+  // The declared tensors still read normally.
+  expect(report.tensors.map(({ name }) => name)).toEqual(["weight", "quant"]);
+  expect(report.totals.tensor_bytes).toBe(34);
+});
+
 it.each([
   { version: 2, bigEndian: false, blockBytes: 36 },
   { version: 2, bigEndian: false, blockBytes: 40 },
@@ -929,43 +981,87 @@ it.each([
     "header-bytes",
     { maximum_header_bytes: MODEL_HEADER_BYTES },
     `header allowance is ${MODEL_HEADER_BYTES.toLocaleString("en-US")} bytes`,
+    "parser",
+    "bytes",
   ],
   [
     "report-bytes",
     { maximum_report_bytes: MODEL_REPORT_BYTES },
     `report allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
+    "bytes",
+    "bytes",
   ],
   [
     "representation-bytes",
     { maximum_representation_bytes: MODEL_REPORT_BYTES },
     `representation allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
+    "bytes",
+    "bytes",
   ],
   [
     "exact-offset",
     { maximum_exact_offset: Number.MAX_SAFE_INTEGER },
     `offset precision stops at ${String(Number.MAX_SAFE_INTEGER)}`,
+    "parser",
+    undefined,
   ],
   [
     "metadata-nesting",
     { maximum_array_frames: MODEL_METADATA_NESTING },
     `GGUF metadata nesting is limited to ${String(MODEL_METADATA_NESTING)} array frames`,
+    "parser",
+    "array frames",
   ],
   [
     "json-nesting",
     { maximum_json_depth: MODEL_JSON_NESTING },
     `Safetensors JSON nesting is limited to ${String(MODEL_JSON_NESTING)} levels`,
+    "parser",
+    "levels",
   ],
 ] as const)(
-  "projects legacy fields and recovery for %s",
-  (limit, reportedLimits, remediation) => {
+  "projects legacy fields and a typed fixed allowance for %s",
+  (limit, reportedLimits, remediation, kind, unit) => {
     const cause = modelCapacityFailure(limit, "Model allowance exhausted");
     const error = modelCapacityConstraint("inspect_model_artifact", cause);
+    if (error === undefined)
+      throw new Error(`No capacity constraint projected for ${limit}`);
     expect(error).toMatchObject({
       reason: "Model allowance exhausted",
-      remediationAction: expect.stringContaining(remediation),
+      retryable: false,
+      fixedAllowance: {
+        name: expect.stringContaining(remediation),
+        kind,
+        limit: Object.values(reportedLimits)[0],
+      },
       cause,
     });
-    expect(error?.reportedLimits).toEqual(reportedLimits);
+    expect(error.fixedAllowance?.unit).toBe(unit);
+    expect(error.remediationAction).toBeUndefined();
+    expect(error.reportedLimits).toEqual(reportedLimits);
+    // Report and representation refusals can retain partial Evidence, so
+    // their recovery must distinguish it from a complete report instead of
+    // denying that any Evidence record was left to retrieve.
+    const narrowing =
+      kind === "bytes"
+        ? "Use any partial Evidence returned with this refusal only for the facts decoded before the limit, and select a smaller complete model artifact when a complete report is needed."
+        : undefined;
+    expect(error.fixedAllowance?.narrowing).toBe(narrowing);
+    const projected = projectAnalysisError(error);
+    expect(projected.remediation.action).not.toContain(
+      "does not leave a completed report or Evidence record",
+    );
+    if (narrowing !== undefined)
+      expect(projected.remediation.action).toContain(narrowing);
+    expect(projected.details?.refusal).toEqual({
+      kind: "fixed_ceiling",
+      operation: "inspect_model_artifact",
+      allowance: expect.stringContaining(remediation),
+      allowance_kind: kind,
+      limit: Object.values(reportedLimits)[0],
+      ...(unit === undefined ? {} : { unit }),
+      ...(narrowing === undefined ? {} : { narrowing }),
+    });
   },
 );
 
@@ -1301,6 +1397,14 @@ it("retains GGUF representation capacity when the declared directory can fit", a
     _tag: "AnalysisResourceConstraintError",
     reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
   });
+  // Declared counts were published before the representation charge, so the
+  // refusal retains partial Evidence and its recovery must not deny it.
+  expect(result.error.partialObservation).toBeDefined();
+  const remediation = projectAnalysisError(result.error).remediation.action;
+  expect(remediation).toContain("partial Evidence");
+  expect(remediation).not.toContain(
+    "does not leave a completed report or Evidence record",
+  );
 });
 
 it("retains GGUF declarations and metadata when storage overlap is refused", async () => {

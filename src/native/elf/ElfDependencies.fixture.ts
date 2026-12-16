@@ -1,3 +1,5 @@
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
+import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 
 /** SysV ELF hash used by GNU version aux records. */
@@ -11,8 +13,6 @@ export const elfHash = (name: string): number => {
   }
   return h;
 };
-
-const concat = (...parts: readonly Buffer[]): Buffer => Buffer.concat(parts);
 
 export interface ElfDependencyImportSpec {
   readonly name: string;
@@ -769,13 +769,7 @@ const writeElfIdent = (
   layout: DependencyLayout,
 ): void => {
   const { bits, little } = config;
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = bits === 64 ? 2 : 1;
-  bytes[5] = little ? 1 : 2;
-  bytes[6] = 1;
-  write16(bytes, 16, config.type, little);
-  write16(bytes, 18, config.machine, little);
-  write32(bytes, 20, 1, little);
+  writeElfFixturePrefix(bytes, bits, little, config.type, config.machine);
   writeWord(bytes, bits === 64 ? 32 : 28, layout.phoff, bits, little);
   writeWord(bytes, bits === 64 ? 40 : 32, layout.shoff, bits, little);
   write16(bytes, bits === 64 ? 52 : 40, layout.headerSize, little);

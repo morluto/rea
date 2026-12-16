@@ -665,6 +665,9 @@ it("uses the actual SDK abort outcome to preserve the caller reason", async () =
     idaConnectionDependencies(),
   );
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = { caller: "exact opaque reason" };
   try {
     await connection.connect();
@@ -1225,6 +1228,9 @@ it("closes an acquired parked error reader after caller abort and preserves the 
   });
   const connection = cleanupConnection();
   const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const reason = { caller: "parked diagnostic abort" };
   try {
     await connection.connect();

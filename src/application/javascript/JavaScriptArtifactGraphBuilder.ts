@@ -16,6 +16,7 @@ import {
 } from "../../domain/javascript/javascriptApplicationGraph.js";
 import type { JavaScriptArtifactAnalysis } from "./JavaScriptArtifactAnalysisTypes.js";
 import {
+  hermesBytecodeLimitation,
   javaScriptApplicationInputPresence,
   type JavaScriptArtifactFileSet,
 } from "../../domain/javascript/javascriptArtifactFiles.js";
@@ -44,7 +45,6 @@ import {
   partialApplicationCoverage,
   truncatedApplicationCoverage,
 } from "../../domain/javascript/javascriptApplicationEvidenceSchemas.js";
-import type { JavaScriptSemanticResourceLimit } from "../../domain/javascript/javascriptSemanticValueTypes.js";
 import {
   semanticCoverageResourceLimits,
   semanticResourceLimitCoverage,
@@ -254,7 +254,8 @@ function* buildJavaScriptArtifactGraphInputSteps(
     yield* addJavaScriptModuleRelationshipsSteps(projectionContext);
   const findingLimitations =
     yield* addJavaScriptStaticFindingsSteps(projectionContext);
-  const coverage = graphCoverage(context);
+  const resourceBounds = semanticResourceBounds(context);
+  const coverage = graphCoverage(context, resourceBounds);
   // Graph-wide partial coverage can describe unrelated dynamic values or
   // source maps. Qualify IPC pairing by omitted JavaScript sources instead:
   // their hidden handlers could compete with an observed match.
@@ -298,14 +299,19 @@ function* buildJavaScriptArtifactGraphInputSteps(
           coverage.status,
           relationshipOmissions,
           ipc,
+          resourceBounds,
         ),
       ],
     },
   };
 }
 
-const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
-  const resourceLimits = semanticResourceLimits(context);
+type SemanticResourceBounds = ReturnType<typeof semanticResourceBounds>;
+
+const graphCoverage = (
+  context: JavaScriptArtifactGraphContext,
+  resourceBounds: SemanticResourceBounds,
+) => {
   const sourceMapPolicyGap = context.analysis.source_maps.some(
     ({ status }) => status === "invalid",
   );
@@ -321,6 +327,7 @@ const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
     context.snapshot.coverage.status !== "complete" ||
     (context.fileSet.source_selection?.unselected_files ?? 0) > 0 ||
     context.fileSet.unavailable_relevant_files.length > 0 ||
+    context.fileSet.files.some(({ kind }) => kind === "hermes-bytecode") ||
     context.analysis.files.some(
       ({ analysis_failure, application_projection_failure }) =>
         analysis_failure !== undefined ||
@@ -345,14 +352,14 @@ const graphCoverage = (context: JavaScriptArtifactGraphContext) => {
   const inlineScriptsTruncated =
     omittedHtmlInlineScriptLocations(context.analysis.html_inline_scripts) > 0;
   if (
-    resourceLimits.length > 0 ||
+    resourceBounds.length > 0 ||
     executionLimits.length > 0 ||
     inlineScriptsTruncated
   ) {
     const limits = [
       ...new Map(
         [
-          ...semanticResourceBounds(context).flatMap(({ limit, precision }) =>
+          ...resourceBounds.flatMap(({ limit, precision }) =>
             semanticResourceLimitCoverage([limit], precision),
           ),
           ...executionLimits,
@@ -396,13 +403,6 @@ const semanticResourceBounds = (context: JavaScriptArtifactGraphContext) => [
   ).values(),
 ];
 
-const semanticResourceLimits = (
-  context: JavaScriptArtifactGraphContext,
-): JavaScriptSemanticResourceLimit[] =>
-  [
-    ...new Set(semanticResourceBounds(context).map(({ limit }) => limit)),
-  ].sort();
-
 /** Complete traversal found no entries, so there was nothing to analyze. */
 const EMPTY_INPUT_LIMITATION =
   "No JavaScript inputs were found: the complete inventory contains no files. Select the directory or .asar that holds the application sources; for a desktop installation directory, call inspect_desktop_application or audit_release_exposure.";
@@ -420,6 +420,7 @@ const graphLimitations = (
   coverage: "complete" | "partial" | "unknown" | "unavailable",
   relationshipOmissions: JavaScriptModuleRelationshipOmissions,
   ipcContext: ElectronIpcContext,
+  resourceBounds: SemanticResourceBounds,
 ): string[] => {
   const ipc = ipcContext.records;
   const pairings = ipcContext.states;
@@ -435,6 +436,9 @@ const graphLimitations = (
         ]),
     ...context.snapshot.limitations,
     ...emptyInputLimitations(context),
+    ...context.fileSet.files.flatMap(({ kind, path }) =>
+      kind === "hermes-bytecode" ? [hermesBytecodeLimitation(path)] : [],
+    ),
     ...context.snapshot.integrity_contradictions.map((contradiction) =>
       "signing_explanation" in contradiction &&
       contradiction.signing_explanation !== undefined
@@ -491,7 +495,7 @@ const graphLimitations = (
           "Sender, frame, URL, and origin checks are observations only; REA does not claim that they enforce a complete authorization policy.",
         ]
       : []),
-    ...semanticResourceBounds(context).map(({ limit, precision }) =>
+    ...resourceBounds.map(({ limit, precision }) =>
       semanticResourceLimitReason(limit, precision),
     ),
     ...(context.analysis.files.some(

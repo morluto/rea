@@ -970,18 +970,27 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
     const record = clientConfigurationRecordSchema.safeParse(value);
     if (record.success) {
       const members = node.children ?? [];
-      const removed = members.filter((member) => {
+      // Index effective values once. Later duplicate keys replace earlier ones.
+      const effective = new Map<string, Node>();
+      const removed: Node[] = [];
+      for (const member of members) {
         const key: unknown = member.children?.[0]?.value;
-        return (
-          typeof key === "string" &&
-          (!Object.hasOwn(record.data, key) || record.data[key] === undefined)
-        );
-      });
+        if (typeof key !== "string") continue;
+        if (
+          !Object.hasOwn(record.data, key) ||
+          record.data[key] === undefined
+        ) {
+          removed.push(member);
+          continue;
+        }
+        const child = member.children?.[1];
+        if (child !== undefined) effective.set(key, child);
+      }
       const edits = jsonChildRemovalEdits(text, node, removed);
       const added: string[] = [];
       for (const [key, next] of Object.entries(record.data)) {
         if (next === undefined) continue;
-        const child = effectiveJsonProperty(node, key)?.children?.[1];
+        const child = effective.get(key);
         if (child === undefined)
           added.push(`${JSON.stringify(key)}:${JSON.stringify(next)}`);
         else edits.push(...jsonValueEdits(text, child, next));

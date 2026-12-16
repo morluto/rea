@@ -422,3 +422,71 @@ function runReporter(fixture: Awaited<ReturnType<typeof createFixture>>) {
     },
   });
 }
+
+it("excludes rolled dates from queue and step metrics while retaining valid execution", async () => {
+  const invalid = "2026-02-29T00:00:00Z";
+  const start = "2026-03-01T00:00:10Z";
+  const fixture = await completedJobFixture("calendar", {
+    created_at: invalid,
+    started_at: start,
+    completed_at: "2026-03-01T00:00:21Z",
+    steps: [
+      {
+        name: "Install dependencies (npm ci)",
+        started_at: invalid,
+        completed_at: start,
+      },
+      {
+        name: "Install dependencies (npm ci)",
+        started_at: start,
+        completed_at: "2026-03-01T00:00:21Z",
+      },
+    ],
+  });
+  await runReporter(fixture);
+  const report = JSON.parse(
+    await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+  );
+  expect(report.jobs[0]).toMatchObject({
+    createdAt: invalid,
+    queue: { seconds: null, reason: "invalid timestamp" },
+    execution: { seconds: 11 },
+  });
+  expect(report.stepCosts.npmCi).toMatchObject([
+    { duration: { seconds: null, reason: "invalid timestamp" } },
+    { duration: { seconds: 11 } },
+  ]);
+  expect(await readFile(fixture.summary, "utf8")).toContain(
+    "| npmCi | 2 | 11 | 1 |",
+  );
+  expect(report.aggregates.queueSeconds.count).toBe(0);
+});
+
+it.each([
+  { status: "in_progress", seconds: 0, expected: null },
+  { status: "completed", seconds: 4, expected: 4 },
+  { status: undefined, seconds: 6, expected: 6 },
+])(
+  "measures install time from the step's own status ($status)",
+  async ({ status, seconds, expected }) => {
+    const fixture = await completedJobFixture("Build", {
+      status: "in_progress",
+      steps: [
+        {
+          name: "Install dependencies (npm ci)",
+          status,
+          started_at: "2026-10-13T00:00:10Z",
+          completed_at: new Date(
+            Date.parse("2026-10-13T00:00:10Z") + seconds * 1000,
+          ).toISOString(),
+        },
+      ],
+    });
+    await runReporter(fixture);
+    const report = JSON.parse(
+      await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
+    );
+    expect(report.jobs[0].steps[0].duration.seconds).toBe(expected);
+    expect(report.stepCosts.npmCi[0].duration.seconds).toBe(expected);
+  },
+);

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -13,8 +14,8 @@ import {
   ArtifactReaderFailure,
   readArtifactFileChunks,
   artifactReaderLimitFailure,
-  malformedArtifact,
-  truncatedArtifact,
+  malformedArtifactFor,
+  truncatedArtifactFor,
   unsupportedArtifact,
   copyArtifactEntry,
   assertProducedEntry,
@@ -83,7 +84,10 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
   readonly #streams = new Set<Readable>();
   readonly #source: ArtifactFileSource;
   readonly #decoding: RegionDecoding<Image>;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   /** Whole-file facts only; the region map is the sole owner of region bytes. */
   #described: Omit<DecodedRegions, "regions"> | undefined;
   #closing = false;
@@ -131,11 +135,7 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
@@ -179,8 +179,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
           ),
         );
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      output.once("close", () => signal?.removeEventListener("abort", onAbort));
+      const subscription = signal && addAbortListener(signal, onAbort);
+      output.once("close", () => subscription?.[Symbol.dispose]());
       output.on("error", () => undefined);
       this.#streams.add(output);
       output.once("close", () => this.#streams.delete(output));
@@ -311,14 +311,10 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     const label = this.#decoding.label;
     switch (failure.kind) {
       case "malformed":
-        return malformedArtifact(
-          this.format,
-          `${label} is malformed: ${failure.message}`,
-        );
+        return malformedArtifactFor(this.format, label)(failure.message);
       case "truncated":
-        return truncatedArtifact(
-          this.format,
-          `${label} is truncated: ${failure.message}`,
+        return truncatedArtifactFor(this.format, label)(
+          failure.message,
           failure.extent ?? {},
         );
       case "unsupported":
