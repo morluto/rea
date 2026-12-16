@@ -82,6 +82,8 @@
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
+- Format JSON numbers, booleans and null directly when hashing canonical Evidence.
+
 - Name the type of failed GitHub request in release proposal logs.
 
 - Run the triage label checks and scheduled routing on GitHub-hosted Linux ARM64 to reduce runner waits.
