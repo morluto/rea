@@ -28,6 +28,7 @@ const repositorySchema = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 
 /** Require the original release's successful qualification and npm write. */
 export function selectRecoveryRelease({
+  runId,
   repository,
   version,
   run,
@@ -39,7 +40,7 @@ export function selectRecoveryRelease({
   versionSchema.parse(version);
   const original = z
     .object({
-      id: positive,
+      id: z.literal(z.number().int().positive().parse(runId)),
       run_attempt: positive,
       referenced_workflows: z
         .array(z.object({ path: z.string(), sha }))
@@ -65,6 +66,7 @@ export function selectRecoveryRelease({
     .array(
       z.object({
         name: z.string(),
+        run_id: z.literal(original.id),
         status: z.string(),
         run_attempt: positive.optional(),
         conclusion: z.string().nullable(),
@@ -233,6 +235,7 @@ async function main() {
       ? await releaseResponse.json()
       : undefined;
     const selection = selectRecoveryRelease({
+      runId,
       repository,
       version,
       run,
