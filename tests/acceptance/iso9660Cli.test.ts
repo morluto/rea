@@ -1,12 +1,14 @@
-import { createHash } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
 
 import { pe } from "../../src/domain/binaryTarget.fixture.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
+import {
+  artifactExtractionResultSchema,
+  type ArtifactInventoryResult,
+} from "../../src/domain/artifactGraph.js";
 import { buildIso9660Image } from "../../src/domain/iso9660/iso9660.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
@@ -16,8 +18,29 @@ import { cliTest } from "../support/cli/cliFixture.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
 import { sha256 } from "../support/sha256.js";
 
+const occurrenceFacts = (inventory: ArtifactInventoryResult) =>
+  inventory.occurrences
+    .map(
+      ({
+        logical_path,
+        artifact_format,
+        hash_status,
+        source_location,
+        format_metadata,
+      }) => ({
+        logical_path,
+        artifact_format,
+        hash_status,
+        source_location,
+        format_metadata,
+      }),
+    )
+    .toSorted((left, right) =>
+      left.logical_path.localeCompare(right.logical_path),
+    );
+
 cliTest(
-  "inspects and extracts a Joliet ISO 9660 image through the compiled CLI",
+  "compares Joliet ISO 9660 facts across CLI and MCP and extracts through CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-iso9660-cli-");
     const setup = pe(0x14c);
@@ -100,29 +123,9 @@ cliTest(
     const reply = await call("inspect_artifact", {});
     const inspection = evidenceResult(reply, artifactInspectionResultSchema);
     const inventory = inspection.substeps[0]!.evidence.normalized_result;
-    expect(inventory.manifest.root_format).toBe("iso9660");
-    expect(inventory.coverage.status).toBe("unknown");
-    const cliRootMetadata = graph.occurrences.find(
-      (row) => row.logical_path === ".",
-    )?.format_metadata;
-    const mcpRootMetadata = inventory.occurrences.find(
-      (row) => row.logical_path === ".",
-    )?.format_metadata;
-    expect(cliRootMetadata).toBeDefined();
-    expect(mcpRootMetadata).toEqual(cliRootMetadata);
-    expect(
-      inventory.occurrences.find((row) => row.logical_path === "bin/setup.exe"),
-    ).toMatchObject({
-      artifact_format: "pe",
-      hash_status: "verified",
-    });
-    expect(
-      inventory.occurrences.find((row) => row.logical_path === "README.TXT"),
-    ).toMatchObject({
-      hash_status: "verified",
-      source_location: { length: 128 * 1024 },
-      format_metadata: { extent_layout: "fragmented", extent_count: 2 },
-    });
+    expect(inventory.manifest.root_format).toBe(graph.manifest.root_format);
+    expect(inventory.coverage.status).toBe(graph.coverage.status);
+    expect(occurrenceFacts(inventory)).toEqual(occurrenceFacts(graph));
     await call("close_binary", {});
   },
 );
@@ -178,11 +181,15 @@ cliTest(
     );
     expect(inventory.nodes).toContainEqual(
       expect.objectContaining({
-        sha256: createHash("sha256").update(payload).digest("hex"),
+        sha256: sha256(payload),
       }),
     );
     // A whole-image extraction cannot materialize the interleaved file.
-    const { error } = parseMcpToolError(await call("extract_artifact", {}));
+    const { error } = parseMcpToolError(
+      await call("extract_artifact", {
+        output_root: join(root, "whole-image"),
+      }),
+    );
     expect(error).toMatchObject({
       details: { operation: "extract_artifact", reason: "unavailable" },
     });
@@ -190,20 +197,18 @@ cliTest(
       (row: { logical_path: string }) =>
         row.logical_path === "data/payload.bin",
     )!;
+    const outputRoot = join(root, "selected-occurrence");
     const extracted = await call("extract_artifact", {
+      output_root: outputRoot,
       occurrence_ids: [payloadOccurrence.occurrence_id],
     });
     const result = evidenceResult(extracted, artifactExtractionResultSchema);
-    const outputRoot: string = result.output_root;
-    try {
-      expect(result.containment_verified).toBe(true);
-      expect(
-        (await readFile(join(outputRoot, "data/payload.bin"))).equals(payload),
-      ).toBe(true);
-      expect((await readFile(path)).equals(bytes)).toBe(true);
-    } finally {
-      await rm(outputRoot, { recursive: true, force: true });
-    }
+    expect(result.output_root).toBe(outputRoot);
+    expect(result.containment_verified).toBe(true);
+    expect(
+      (await readFile(join(outputRoot, "data/payload.bin"))).equals(payload),
+    ).toBe(true);
+    expect((await readFile(path)).equals(bytes)).toBe(true);
     await call("close_binary", {});
   },
 );
