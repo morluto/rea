@@ -57,6 +57,7 @@ export {
   artifactFormatFailure,
   malformedArtifact,
   malformedArtifactFor,
+  truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
   readFailureError,

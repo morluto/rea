@@ -1882,8 +1882,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-uniffi-library": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/uniffiLibraryMcp.test.ts",
-        "advertises inspect_uniffi_library and recovers the interface",
+        "tests/acceptance/uniffiLibraryCli.test.ts",
+        "compares UniFFI interfaces across CLI and MCP at the export limit",
       ),
     ),
     covered(

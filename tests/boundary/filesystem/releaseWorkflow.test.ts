@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
-import { promisify } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
@@ -80,6 +80,20 @@ const releaseStepCommand = (
       workflow.jobs["release-please"].steps.find((step) => step.name === name)
         ?.run,
     );
+
+function stepEnvironment(
+  step: z.infer<typeof stepSchema>,
+  context: Record<string, unknown>,
+) {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, raw] of Object.entries(step.env ?? {})) {
+    const value = z.string().parse(raw);
+    env[key] = value.startsWith("${{")
+      ? z.string().parse(conditionValue(value, context))
+      : value;
+  }
+  return env;
+}
 
 it("validates the proposed PR head before generating and checking release docs", async () => {
   const steps = (await readReleaseWorkflow()).jobs["release-please"].steps;
@@ -523,13 +537,8 @@ printf '%s\\n' '${tip}'
         GITHUB_REPOSITORY: "fixture/rea",
         GITHUB_SHA: dispatchSha,
         GITHUB_OUTPUT: output,
+        ...stepEnvironment(step, context),
       };
-      for (const [key, raw] of Object.entries(step.env ?? {})) {
-        const value = z.string().parse(raw);
-        env[key] = value.startsWith("${{")
-          ? z.string().parse(conditionValue(value, context))
-          : value;
-      }
       const result = execFileAsync(
         "bash",
         ["-e", "-o", "pipefail", "-c", z.string().parse(step.run)],
@@ -613,17 +622,8 @@ it("binds npm and MCP publication to the same immutable release SHA", async () =
     run: "node scripts/ci/release-attempt.mjs publish",
     env: { RELEASE_BRANCH: "${{ inputs.release_branch }}" },
   });
-  const authorizationNotes = authorization.steps.find((step) =>
-    step.run?.includes("release-notes.mjs publication"),
-  );
-  expect(authorizationNotes?.env?.RELEASE_TARGET_BRANCH).toBe(
-    releaseActions[0]?.step.with?.["target-branch"],
-  );
-  expect(authorizationNotes?.run).toContain(
-    '--target-branch "$RELEASE_TARGET_BRANCH"',
-  );
   const notesIndex = tag.steps.findIndex((step) =>
-    step.run?.includes("release-notes.mjs publication"),
+    step.run?.includes("release-notes.mjs"),
   );
   const tagIndex = tag.steps.findIndex((step) => step.id === "release");
   const inspectIndex = tag.steps.findIndex((step) =>
@@ -639,14 +639,6 @@ it("binds npm and MCP publication to the same immutable release SHA", async () =
   expect(notesIndex).toBeLessThan(tagIndex);
   expect(tag.steps.at(-1)?.run).toContain(
     "node scripts/ci/release-attempt.mjs verify-github",
-  );
-  expect(tag.steps[notesIndex]?.run).toContain('--source "$GITHUB_SHA"');
-  expect(tag.steps[notesIndex]?.run).toContain('--pr "$RELEASE_PR"');
-  expect(tag.steps[notesIndex]?.run).toContain(
-    '--target-branch "$RELEASE_TARGET_BRANCH"',
-  );
-  expect(tag.steps[notesIndex]?.env?.RELEASE_TARGET_BRANCH).toBe(
-    tag.steps[tagIndex]?.with?.["target-branch"],
   );
   expect(publish.needs).toBe("authorize-npm");
   expect(workflow.jobs["verify-npm"].needs).toBe("publish");
@@ -675,6 +667,84 @@ it("binds npm and MCP publication to the same immutable release SHA", async () =
     '--registry=https://registry.npmjs.org --access=public --tag="$NPM_RELEASE_TAG"',
   );
 });
+
+it.each([
+  { branch: "main", pr: "1399" },
+  { branch: "release/5.0.0", pr: "" },
+])(
+  "checks the reviewed notes before npm authorization and GitHub release on $branch",
+  async ({ branch, pr }) => {
+    const { jobs } = await readReleaseWorkflow();
+    const repository = "fixture/rea";
+    const source = "a".repeat(40);
+    const context = {
+      github: {
+        repository,
+        sha: source,
+        event: { pull_request: { number: pr } },
+      },
+      inputs: { release_branch: pr ? "" : branch },
+      secrets: { GITHUB_TOKEN: "fixture" },
+    };
+    for (const id of ["authorize-npm", "tag-release"] as const) {
+      const notes = jobs[id].steps.find((step) =>
+        step.run?.includes("release-notes.mjs"),
+      );
+      if (!notes) throw new Error(`Missing notes validation in ${id}`);
+      const enabled = (published: boolean) =>
+        stepConditionValue(notes.if ?? "true", {
+          ...context,
+          steps:
+            id === "tag-release"
+              ? { github: { outputs: { published: String(published) } } }
+              : {},
+        });
+      expect(enabled(false), id).toBe(true);
+      if (id === "tag-release") expect(enabled(true), id).toBe(false);
+      expect(notes["continue-on-error"] ?? false, id).toBe(false);
+      const env = stepEnvironment(notes, context);
+      expect(env.RELEASE_TARGET_BRANCH, id).toBe(branch);
+      if (process.platform === "win32") continue;
+
+      // Capture the arguments after Bash expands the optional merged PR.
+      const mock = `
+        PATH=/dev/null
+        exec 3>&1 >/dev/null
+        node() { printf '%s\\0' "$@" >&3; return "$fixture_exit"; }
+      `;
+      const run = (exit: number) =>
+        execFileAsync(
+          "bash",
+          ["-e", "-o", "pipefail", "-c", mock + notes.run],
+          {
+            env: { GITHUB_SHA: source, ...env, fixture_exit: String(exit) },
+          },
+        );
+      const { stdout } = await run(0);
+      const args = parseArgs({
+        args: stdout.split("\0").slice(0, -1),
+        allowPositionals: true,
+        options: {
+          repository: { type: "string" },
+          source: { type: "string" },
+          "target-branch": { type: "string" },
+          pr: { type: "string" },
+        },
+      });
+      expect(args.positionals, id).toEqual([
+        "scripts/release-notes.mjs",
+        "publication",
+      ]);
+      expect(args.values, id).toEqual({
+        repository,
+        source,
+        "target-branch": branch,
+        ...(pr ? { pr } : {}),
+      });
+      await expect(run(17), id).rejects.toMatchObject({ code: 17, stdout });
+    }
+  },
+);
 
 const releaseChain = [
   "qualification",

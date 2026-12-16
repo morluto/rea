@@ -88,7 +88,9 @@ const mainExecutables = (files: readonly DesktopFile[]): DesktopFile[] => {
     }),
   );
   const depth = (file: DesktopFile): number => file.path.split("/").length;
-  const shallowest = Math.min(...executables.map(depth));
+  let shallowest = Infinity;
+  for (const file of executables)
+    shallowest = Math.min(shallowest, depth(file));
   return executables.filter((file) => depth(file) === shallowest);
 };
 
