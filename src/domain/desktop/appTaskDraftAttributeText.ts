@@ -165,12 +165,19 @@ export const textAttributes = (
 /** Whether a change at a pointer, read in a view, is one an attribute-text check reads: its attribute in the checked element, or a run holding it there; another attribute or element is no part of it. */
 export const readsText =
   (checked: readonly { readonly element: string; readonly key: string }[]) =>
-  (pointer: string, view: JsonValue | null): boolean =>
-    checked.some(({ element, key }) => {
-      const run = resolvePointer(view, pointer, "xml");
-      return (
-        pointer.startsWith(`${element}/`) &&
-        (attributeKeyOf(pointer) === key ||
-          (isXmlElement(run) && typeof run.attributes[key] === "string"))
-      );
-    });
+  (pointer: string, view: JsonValue | null): boolean => {
+    let run: JsonValue | undefined;
+    let resolved = false;
+    const attribute = attributeKeyOf(pointer);
+    for (const { element, key } of checked) {
+      if (!pointer.startsWith(`${element}/`)) continue;
+      if (attribute === key) return true;
+      if (!resolved) {
+        run = resolvePointer(view, pointer, "xml");
+        resolved = true;
+      }
+      if (isXmlElement(run) && typeof run.attributes[key] === "string")
+        return true;
+    }
+    return false;
+  };
