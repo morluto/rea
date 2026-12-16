@@ -1,6 +1,7 @@
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import type {
   DenoStandaloneEntryMetadata,
   DenoStandaloneMetadata,
@@ -18,6 +19,7 @@ import {
   type ArtifactEntry,
   ArtifactPathRegistry,
   normalizeArtifactPath,
+  type ArtifactReaderTraversal,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -39,6 +41,7 @@ import {
   DENO_UNSAFE_PATH_LIMITATION,
   denoLogicalPathFits,
   denoPathPartsLimitation,
+  denoVfsMemberExtents,
   type DenoVfsMember,
 } from "./deno/DenoVirtualFs.js";
 import { splitArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
@@ -191,14 +194,46 @@ export class DenoStandaloneArtifactReader extends PositionalArtifactReader<
     this.#admission = undefined;
     return {
       entries: [...entries.values()],
-      coverage:
-        header.vfs_listing === "unsupported"
-          ? { status: "unknown", limitations: [UNLISTED_VFS_LIMITATION] }
-          : { status: "complete", limitations: [] },
+      coverage: denoSectionCoverage(location.offset, section),
       formatMetadata: header,
     };
   }
 }
+
+/**
+ * Every remote-module body range becomes an entry region and the specifier,
+ * redirect and header tables are parsed byte by byte, so the only section
+ * bytes no entry or parsed structure accounts for are the declared npm
+ * snapshot and the virtual filesystem bytes outside every member range.
+ */
+const denoSectionCoverage = (
+  sectionOffset: number,
+  section: DenoParsedSection,
+): ArtifactReaderTraversal => {
+  const limitations: string[] = [];
+  if (section.vfs.listing === "unsupported")
+    limitations.push(UNLISTED_VFS_LIMITATION);
+  if (section.npmSnapshot.length > 0)
+    limitations.push(
+      `${String(section.npmSnapshot.length)} byte(s) of declared npm snapshot, starting at offset ${String(sectionOffset + section.npmSnapshot.sectionOffset)}, were not decoded and were not exposed as entries.`,
+    );
+  if (section.vfs.listing === "listed") {
+    const vfs = section.vfsFileData;
+    const unaccounted = unaccountedBytes(
+      vfs.sectionOffset,
+      vfs.sectionOffset + vfs.length,
+      denoVfsMemberExtents(vfs.sectionOffset, section.vfs.members),
+    );
+    if (unaccounted.firstOffset !== null)
+      limitations.push(
+        `${String(unaccounted.bytes)} byte(s) in ${String(unaccounted.ranges)} range(s), the first at offset ${String(sectionOffset + unaccounted.firstOffset)}, lie outside every Deno virtual filesystem member and were not exposed as entries.`,
+      );
+  }
+  return {
+    status: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
+  };
+};
 
 const sectionHeader = (
   location: {
@@ -222,7 +257,7 @@ const sectionHeader = (
   unstable_config: section.metadata.unstableConfig,
   app_name: section.metadata.appName,
   self_extracting: section.metadata.selfExtracting,
-  npm_snapshot_byte_length: section.npmSnapshotByteLength,
+  npm_snapshot_byte_length: section.npmSnapshot.length,
   env_var_count: section.metadata.envVarCount,
   env_vars:
     section.metadata.envVars === null
