@@ -417,6 +417,62 @@ it.each([
   },
 );
 
+it("charges gzip plaintext equally across encodings and retains the selected entry", async () => {
+  const payload = Buffer.from("package documentation", "utf8");
+  const block = Buffer.alloc(512);
+  payload.copy(block);
+  const tar = Buffer.concat([
+    tarHeader("usr/share/doc/example.txt", payload.length),
+    block,
+    Buffer.alloc(1024),
+  ]);
+  const stored = gzipSync(tar, { level: 0 });
+  const compressed = gzipSync(tar);
+  expect(stored.length).toBeGreaterThan(tar.length);
+  expect(compressed.length).toBeLessThan(tar.length);
+  for (const [index, gzip] of [compressed, stored].entries()) {
+    const packageBytes = Buffer.concat([
+      buildDebArchive("data.tar.gz", gzip),
+      arMember("metadata", "following ar member"),
+    ]);
+    const path = await createTestTempFile(
+      "rea-deb-gzip-budget-",
+      `example-${String(index)}.deb`,
+      packageBytes,
+    );
+    const reader = new DebArtifactReader(path, undefined, tar.length);
+    try {
+      const entries = [];
+      let coverage: string | undefined;
+      for await (const entry of reader.entries(undefined, {
+        onCoverage: (result) => {
+          coverage = result.status;
+        },
+      }))
+        entries.push(entry);
+      expect(coverage).toBe("complete");
+      expect(entries.map((entry) => entry.path)).toEqual([
+        "usr/share/doc/example.txt",
+      ]);
+      for (let opened = 0; opened < 2; opened++) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of await reader.open(entries[0]!))
+          chunks.push(chunk as Buffer);
+        expect(Buffer.concat(chunks)).toEqual(payload);
+      }
+    } finally {
+      await reader.close();
+    }
+    expect(await readDebFailure(path, tar.length - 1)).toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: tar.length - 1,
+      },
+    });
+  }
+});
+
 it("extracts Debian packages using BSD #1/N inline member names", async () => {
   const payload = Buffer.from("bsd inline payload", "utf8");
   const block = Buffer.alloc(512, 0);

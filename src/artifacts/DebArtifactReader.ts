@@ -46,6 +46,7 @@ import {
   debDataCompression,
   debExpandedBytesLimitFailure,
   expandDebDataArchive,
+  type DebDataMemberRange,
 } from "./debDataArchive.js";
 import { OwnedAsyncArtifactStreams } from "./OwnedAsyncArtifactStreams.js";
 import {
@@ -68,10 +69,7 @@ class BufferTarStream implements TarByteStream {
 
   constructor(
     private readonly buffer: Uint8Array,
-    private readonly gzipTail?: {
-      readonly offset: number;
-      readonly bytes: Uint8Array;
-    },
+    private readonly gzipTail?: TrailingCarrierBytes,
   ) {}
 
   get position(): number {
@@ -91,24 +89,10 @@ class BufferTarStream implements TarByteStream {
     return Promise.resolve(skipped);
   }
 
-  async trailingCarrierNonZero(
-    signal?: AbortSignal,
-  ): Promise<TrailingCarrierBytes> {
-    const tail = this.gzipTail;
-    if (tail === undefined) return { offset: this.#position, nonZeroBytes: 0 };
-    let nonZeroBytes = 0;
-    for (
-      let position = 0;
-      position < tail.bytes.length;
-      position += CHUNK_BYTES
-    ) {
-      if (position > 0 && position % (64 * CHUNK_BYTES) === 0)
-        await setImmediate();
-      assertArtifactReadActive(signal);
-      for (const byte of tail.bytes.subarray(position, position + CHUNK_BYTES))
-        if (byte !== 0) nonZeroBytes += 1;
-    }
-    return { offset: tail.offset, nonZeroBytes };
+  trailingCarrierNonZero(): Promise<TrailingCarrierBytes> {
+    return Promise.resolve(
+      this.gzipTail ?? { offset: this.#position, nonZeroBytes: 0 },
+    );
   }
 
   close(): void {
@@ -136,12 +120,6 @@ const toArtifactEntry = (
   limitations: [...member.limitations],
   adapterKey,
 });
-
-interface DebArMemberLocation {
-  readonly name: string;
-  readonly start: number;
-  readonly size: number;
-}
 
 type TarEntryRead = (
   offset: number,
@@ -297,7 +275,7 @@ export class DebArtifactReader implements ArtifactReader {
   }
 
   async #findDataMember(signal?: AbortSignal): Promise<{
-    readonly member: DebArMemberLocation;
+    readonly member: DebDataMemberRange;
     readonly source: StableRegularFileDescriptor;
     readonly limitations: readonly string[];
   }> {
@@ -326,7 +304,7 @@ export class DebArtifactReader implements ArtifactReader {
     let offset = DEB_AR_MAGIC.length;
     let count = 0;
     let stringTable: ArNameTable | undefined;
-    let selected: DebArMemberLocation | undefined;
+    let selected: DebDataMemberRange | undefined;
     let additionalDataMembers = 0;
     let unresolvedNames = 0;
     const limitations: string[] = [];
@@ -419,7 +397,7 @@ export class DebArtifactReader implements ArtifactReader {
     dataStart: number,
     stringTable: ArNameTable | undefined,
     readExact: (offset: number, length: number) => Promise<Buffer>,
-  ): Promise<DebArMemberLocation | undefined> {
+  ): Promise<DebDataMemberRange | undefined> {
     if (header.name.kind === "bsd-inline") {
       const nameLength = header.name.length;
       if (nameLength > header.size)
@@ -509,26 +487,14 @@ export class DebArtifactReader implements ArtifactReader {
         );
     } else {
       const budget = this.#expandedBytesLimit ?? DEFAULT_EXPANDED_BYTES;
-      if (member.size > budget)
-        throw debExpandedBytesLimitFailure(budget, member.size);
-      const input = await read(member.start, member.size);
       const expanded = await expandDebDataArchive(
-        member.name,
+        member,
         compression,
-        input,
+        handle,
         budget,
         signal,
       );
-      const consumed = expanded.gzipBytesConsumed;
-      stream = new BufferTarStream(
-        expanded.bytes,
-        consumed === undefined
-          ? undefined
-          : {
-              offset: member.start + consumed,
-              bytes: input.subarray(consumed),
-            },
-      );
+      stream = new BufferTarStream(expanded.bytes, expanded.gzipTail);
       readTar = (offset, length) =>
         Promise.resolve(
           Buffer.from(expanded.bytes.subarray(offset, offset + length)),

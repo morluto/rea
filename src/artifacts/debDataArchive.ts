@@ -1,13 +1,12 @@
+import type { FileHandle } from "node:fs/promises";
 import { constants, zstdDecompressSync } from "node:zlib";
 
 import { decodeXz, type XzDecodeFailure } from "../compression/xzDecoder.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { Budget } from "../domain/budget.js";
 import { ZSTANDARD_WINDOW_LOG_MAX } from "../domain/compression/zstandardExactFrame.js";
 import { debArchiveCompressionFromName } from "../domain/deb/debPackage.js";
-import {
-  gunzipWithConsumedBytes,
-  isGzip,
-} from "../domain/desktop/gzipDocument.js";
+import { isGzip } from "../domain/desktop/gzipDocument.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
   ArtifactReaderFailure,
@@ -18,6 +17,12 @@ import {
   unsupportedArtifact,
   type ArtifactFixedLimit,
 } from "../resources/index.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
+import {
+  GzipTarStream,
+  TarStreamEnded,
+  type TrailingCarrierBytes,
+} from "./tar/TarByteStream.js";
 
 const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
@@ -132,7 +137,7 @@ const expandXzData = async (
 
 interface ExpandedDebDataArchive {
   readonly bytes: Uint8Array;
-  readonly gzipBytesConsumed?: number;
+  readonly gzipTail?: TrailingCarrierBytes;
 }
 
 export const debDataCompression = (name: string, bytes: Uint8Array) => {
@@ -148,25 +153,61 @@ export const debDataCompression = (name: string, bytes: Uint8Array) => {
           : fromName;
 };
 
-export const expandDebDataArchive = async (
-  name: string,
-  compression: Exclude<ReturnType<typeof debDataCompression>, "none">,
-  bytes: Uint8Array,
+const expandGzipData = async (
+  member: DebDataMemberRange,
+  handle: FileHandle,
   maxBytes: number,
   signal: AbortSignal | undefined,
 ): Promise<ExpandedDebDataArchive> => {
-  if (compression === "gzip") {
-    const out = gunzipWithConsumedBytes(bytes, maxBytes);
-    if (!out.ok) {
-      if (out.error === "too_large")
-        throw debExpandedBytesLimitFailure(maxBytes);
-      throw malformedArtifact("deb", `${name} is not a readable gzip stream.`);
+  const budget = new Budget(maxBytes);
+  const stream = new GzipTarStream(
+    handle,
+    member.size,
+    (bytes) =>
+      budget.charge(bytes, () => debExpandedBytesLimitFailure(maxBytes)),
+    member.start,
+  );
+  try {
+    const chunks: Buffer[] = [];
+    for (;;) {
+      const chunk = await stream.read(64 * 1024, signal);
+      if (chunk.length === 0) break;
+      chunks.push(chunk);
     }
-    return {
-      bytes: out.value.bytes,
-      gzipBytesConsumed: out.value.consumedBytes,
-    };
+    const gzipTail = await stream.trailingCarrierNonZero(signal);
+    assertArtifactReadActive(signal);
+    return { bytes: Buffer.concat(chunks, budget.used), gzipTail };
+  } catch (cause: unknown) {
+    if (!(cause instanceof TarStreamEnded)) throw cause;
+    throw malformedArtifact(
+      "deb",
+      `${member.name} is not a readable gzip stream.`,
+      { cause },
+    );
+  } finally {
+    stream.close();
   }
+};
+
+export interface DebDataMemberRange {
+  readonly name: string;
+  readonly start: number;
+  readonly size: number;
+}
+
+export const expandDebDataArchive = async (
+  member: DebDataMemberRange,
+  compression: Exclude<ReturnType<typeof debDataCompression>, "none">,
+  handle: FileHandle,
+  maxBytes: number,
+  signal: AbortSignal | undefined,
+): Promise<ExpandedDebDataArchive> => {
+  if (compression === "gzip")
+    return expandGzipData(member, handle, maxBytes, signal);
+  const { name, start, size } = member;
+  if (size > maxBytes) throw debExpandedBytesLimitFailure(maxBytes, size);
+  const read = createExactArtifactRead("deb", handle, start + size, signal);
+  const bytes = await read(start, size);
   if (compression === "zstd")
     return { bytes: expandZstdData(name, bytes, maxBytes) };
   if (compression === "xz")

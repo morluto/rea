@@ -27,22 +27,12 @@ export const UNREADABLE_GZIP = "not a readable gzip stream";
 export const isGzip = (bytes: Uint8Array): boolean =>
   bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 0x08;
 
-export const gunzipWithConsumedBytes = (
+export const gunzip = (
   bytes: Uint8Array,
   limit: number,
-): Result<
-  { readonly bytes: Buffer; readonly consumedBytes: number },
-  "too_large" | "unreadable"
-> => {
+): Result<Buffer, "too_large" | "unreadable"> => {
   try {
-    const output = gunzipSync(bytes, {
-      maxOutputLength: limit,
-      info: true,
-    }) as unknown as { readonly buffer: Buffer; readonly engine: Zlib };
-    return ok({
-      bytes: output.buffer,
-      consumedBytes: output.engine.bytesWritten,
-    });
+    return ok(gunzipSync(bytes, { maxOutputLength: limit }));
   } catch (error: unknown) {
     return err(
       (error as { code?: unknown }).code === "ERR_BUFFER_TOO_LARGE"
@@ -50,14 +40,6 @@ export const gunzipWithConsumedBytes = (
         : "unreadable",
     );
   }
-};
-
-export const gunzip = (
-  bytes: Uint8Array,
-  limit: number,
-): Result<Buffer, "too_large" | "unreadable"> => {
-  const output = gunzipWithConsumedBytes(bytes, limit);
-  return output.ok ? ok(output.value.bytes) : output;
 };
 
 const pastZero = (bytes: Uint8Array, start: number): number => {
