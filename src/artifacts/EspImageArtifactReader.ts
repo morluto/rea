@@ -34,20 +34,12 @@ import {
 } from "./PositionalArtifactReader.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/** ESP32-family images, or images whose caller named the ESP8266 chip. */
 type EspImageReaderFormat = "esp-image" | "esp8266-image";
 type EspImageReaderMetadata = EspImageMetadata | Esp8266ImageMetadata;
 
-/** How messages name the image the caller selected. */
 const espImageLabel = (format: EspImageReaderFormat): string =>
   format === "esp8266-image" ? "ESP8266 image" : "ESP image";
 
-/**
- * Inventory one ESP image as its header-declared segments and, for an
- * ESP32-family image, its Secure Boot v2 signature blocks. Decoding reads the
- * file once; each entry is a positional read of the carrier, rechecked
- * against its identity.
- */
 export class EspImageArtifactReader extends PositionalArtifactReader<EspImageReaderMetadata> {
   override readonly format: EspImageReaderFormat;
   #metadata: EspImageReaderMetadata | undefined;
@@ -118,8 +110,6 @@ export class EspImageArtifactReader extends PositionalArtifactReader<EspImageRea
     const { metadata } = image;
     if (metadata.kind === "esp8266-image") this.#metadata = metadata;
     else {
-      // The flash-dump check reads the ESP32-family chip id and descriptor,
-      // which an ESP8266 image header does not carry.
       const dump = await this.#flashDump(metadata, signal);
       this.#metadata = {
         ...metadata,
@@ -140,10 +130,6 @@ export class EspImageArtifactReader extends PositionalArtifactReader<EspImageRea
     };
   }
 
-  /**
-   * Whether this image is the bootloader at the start of a flash dump read
-   * from a later flash address. An app carries `esp_app_desc_t` and is not.
-   */
   async #flashDump(
     metadata: EspImageMetadata,
     signal?: AbortSignal,
@@ -161,12 +147,10 @@ export class EspImageArtifactReader extends PositionalArtifactReader<EspImageRea
     return espFlashDumpOrigin(
       (position, length) => readEspFlashRange(context, position, length),
       initial.size,
-      // A truncated image has no end, so no table can follow it.
       { chip, fileOffset: 0, end: metadata.image_end ?? initial.size },
     );
   }
 
-  /** Stream the carrier once, stopping when later bytes cannot matter. */
   async #decode(
     signal?: AbortSignal,
   ): Promise<EspImage<EspImageReaderMetadata>> {
@@ -185,7 +169,6 @@ export class EspImageArtifactReader extends PositionalArtifactReader<EspImageRea
         decoder.write(chunk);
         if (decoder.satisfied) break;
       }
-    // A changed carrier is an identity failure, not a malformed image.
     await this.verifyCarrier(signal);
     const image = decoder.finish();
     if (!image.ok) throw espImageReaderFailure(image.error, this.format);
@@ -199,10 +182,6 @@ const flashDumpLimitation = (
 ): string =>
   `This file looks like a flash dump read from flash ${offsetText(dump.flashOffset)}, not one ESP image: its ${metadata.chip?.target ?? "ESP"} image at file offset 0 is where the ROM loads the bootloader from ${offsetText(dump.flashOffset)}, and a partition table sits at file offset ${offsetText(dump.tableFileOffset)}, which is flash 0x8000 from that origin. Reopen it with format esp-flash-image and flash_offset ${offsetText(dump.flashOffset)}.`;
 
-/**
- * The reader failure for an image the decoder or the ESP8266 header admission
- * refused, named for the format the caller selected.
- */
 export const espImageReaderFailure = (
   failure: EspImageFailure,
   format: EspImageReaderFormat,

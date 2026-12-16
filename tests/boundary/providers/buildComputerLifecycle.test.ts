@@ -34,7 +34,6 @@ it("joins a start still in progress when the owner closes, and refuses later sta
   const started = await pending;
   expect(started.ok).toBe(false);
   if (!started.ok) expect(started.error._tag).toBe("AnalysisCancelledError");
-  // Shutdown cancelled the deploy, whose own interruption tore it down.
   expect(await runner.notes("interrupted.jsonl")).toEqual(helper);
   const later = await start();
   expect(later.ok).toBe(false);
@@ -57,7 +56,6 @@ it("keeps a failed start whose teardown is unconfirmed, so close and shutdown ca
   );
   const started = await start();
   if (started.ok) throw new Error("readiness failed, so the start must fail");
-  // The primary failure stays the error; the unconfirmed teardown rides on it.
   expect(started.error.userMessage).toContain("Xvfb exited");
   expect(started.error.cleanupIncomplete).toBe(true);
   expect(started.error.cleanup?.reason).toContain(
@@ -65,7 +63,6 @@ it("keeps a failed start whose teardown is unconfirmed, so close and shutdown ca
   );
   const id = started.error.diagnostics?.computer_id;
   if (typeof id !== "string") throw new Error("the failure names its owner");
-  // The retained owner retries the same sandbox; it cannot be driven.
   expect((await computers.close(id)).ok).toBe(false);
   expect(
     (
@@ -77,7 +74,6 @@ it("keeps a failed start whose teardown is unconfirmed, so close and shutdown ca
   ).toBe(false);
   await rm(down);
   await computers.closeAll();
-  // closeAll released the owner, so the id is now unknown, not still retained.
   expect(await computers.close(id)).toMatchObject({
     ok: false,
     error: {
@@ -97,7 +93,6 @@ it("waits for a command the computer answers after fetch's wait for headers ends
   if (!started.ok) throw started.error;
   const steps = computers.steps(started.value.value.computer_id);
   if (steps === undefined) throw new Error("the started computer is held");
-  // fetch's dispatcher with undici's 300 s wait for headers cut to 200 ms, which fires after about 1 s.
   const key = Symbol.for("undici.globalDispatcher.1");
   const global = globalThis as Record<symbol, unknown>;
   const dispatcher = global[key] as {

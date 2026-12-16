@@ -119,7 +119,6 @@ fileInspectionTest(
 fileInspectionTest(
   "reads the arm64 or arm64e slice that the architecture names",
   async ({ client }) => {
-    // The x86_64, arm64 and arm64e layout of stock tools such as /usr/bin/file.
     const thin = machoArm64Initializers();
     const universal = universalMacho([
       { bytes: thin, cpuType: CPU_X86_64, cpuSubtype: 3 },
@@ -149,7 +148,6 @@ fileInspectionTest(
       },
     });
     expect(arm64.entries.length).toBeGreaterThan(0);
-    // The arm64e slice is not read, and the result names the value that reads it.
     expect(arm64.limitations).toContain(
       `Only the selected arm64 slice (arm64 (subtype 0x0) at file offset ${String(universal.slices[1]?.offset)}) was read; this universal Mach-O also holds arm64 (subtype 0x80000002) at file offset ${String(universal.slices[2]?.offset)} (architecture arm64e selects it).`,
     );

@@ -69,7 +69,6 @@ describe("withReusableJavaScriptScopeForTest", () => {
     expect(created).toBe(1);
     expect(closeAttempts).toBe(1);
 
-    // Next call must retry the retained failed scope before creating a new one.
     await expect(
       withReusableJavaScriptScopeForTest(async () => "blocked", {
         testPath: "/suite/retry.test.ts",

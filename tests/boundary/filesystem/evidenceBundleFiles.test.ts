@@ -117,8 +117,6 @@ it("admits the live process-payload validation working set before writing an own
     "The caller's previous checkpoint remains intact.\n",
   );
   await writeFile(path, original);
-  // This minimal authored process fixture proves the format boundary. It does
-  // not claim a real process/provider capture or an actual heap exhaustion.
   const capture = createEvidence(
     unknownTarget("not-observed"),
     PROCESS_PROVIDER,
@@ -281,8 +279,6 @@ it("retains a malformed artifact parent and refuses its publication", async () =
       evidenceOutput: join(root, "cli.json"),
     },
   );
-  // The one-shot CLI explains that malformed embedded sources could not be
-  // collected before exit.
   expect(cli).toMatchObject({
     details: {
       partial_observation: evidence,
@@ -675,7 +671,6 @@ it.each([1, 2])(
   },
 );
 
-/** Publish a parent's complete bundle and deliver the parent itself. */
 const publishParent = (parent: Evidence, path: string, signal: AbortSignal) =>
   publishEvidenceDelivery({
     bundle: createImmutableEvidenceBundle([parent]),
@@ -871,7 +866,6 @@ describe("evidence bundle process-capture payloads", () => {
     const absent = join(directory, "new.json");
     const existing = join(directory, "existing.json");
     await writeFile(existing, "original");
-    // Authenticate the enclosing Evidence while breaking the typed payload's commitment.
     const capture = EMPTY_PROCESS_CAPTURE_EXAMPLE;
     const record = createEvidence(
       unknownTarget("not-observed"),

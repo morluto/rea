@@ -12,7 +12,6 @@ import type { ExportedWebScript } from "../domain/webScriptExport.js";
 import type { WebTraceObservation } from "../domain/webTraceObservation.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** Bind actual source text to the selected manifest entry before analysis. */
 export const validateSelectedWebScript = (
   input: SelectedWebScriptInput,
   data: SelectedWebScriptArtifacts,
@@ -37,7 +36,6 @@ export const validateSelectedWebScript = (
   return ok(selected);
 };
 
-/** Carry reported capture context alongside independently verified manifest bytes. */
 export const capturedWebManifestIdentity = (
   data: SelectedWebScriptArtifacts,
 ) => ({
@@ -50,7 +48,6 @@ export const capturedWebManifestIdentity = (
   source_evidence_id: data.manifest.source_evidence_id,
 });
 
-/** Retain admitted capture identities on both the trace failure and its primary. */
 export const retainIncompleteWebTraceObservation = (
   error: AnalysisError,
   data: SelectedWebScriptArtifacts,

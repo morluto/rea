@@ -28,7 +28,6 @@ describe("PE load-config stable filesystem boundary", () => {
   });
 
   it("cites the TLS structure it read past a short directory Size", async () => {
-    // corkami tls.exe declares TLS Size 0; the loader reads the structure.
     const root = await createTestTempDirectory("rea-pe-load-config-tls-");
     const path = join(root, "app.exe");
     await writeFile(path, peLoadConfigImage({ malformed: "tls-truncated" }));

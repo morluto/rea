@@ -214,12 +214,6 @@ interface ActiveLzmaWorker {
   readonly resources: readonly string[];
 }
 
-/**
- * Per-scan bounded LZMA worker session. Spawns at most one isolated Node child
- * inside one `PrivateRuntimeRoot`, streams multiple compressed UEFI sections
- * over length-prefixed stdio frames, and stops the child before removing its
- * workspace root.
- */
 export class UefiLzmaSession {
   #active: ActiveLzmaWorker | undefined;
 

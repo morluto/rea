@@ -51,7 +51,6 @@ it("logs completed modules and the oldest active files on each progress interval
 
 const fixture = async () => {
   const root = await createTestTempDirectory("rea-test-group-cancellation-");
-  // The group spawns the exclusive-lock scripts.
   await copyScriptsWithImports(
     [
       "scripts/ci/test-group.mjs",
@@ -67,9 +66,6 @@ const fixture = async () => {
     process.platform === "win32" ? "junction" : undefined,
   );
   await writeFile(join(root, "package.json"), '{"type":"module"}');
-  // Disable Vitest's disk module cache in nested fixture configs; root/node_modules
-  // symlinks the parent workspace's node_modules, so a lockfile mismatch would
-  // otherwise clear the parent runner's node_modules/.vitest-cache mid-run.
   await writeFile(
     join(root, "vitest.config.mjs"),
     'export default { test: { fsModuleCache: false, projects: ["domain", "boundary"].map(name => ({ test: { name, fsModuleCache: false, include: ["value.test.ts"], pool: "forks" } })) } };',

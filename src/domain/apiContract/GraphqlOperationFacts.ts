@@ -98,7 +98,6 @@ const spread = (
   inventory.retain(inventory.spreads, row);
 };
 
-/** Only output selections affect field binding; input values/directives remain outside this profile. */
 function* collectSelections(
   set: SelectionSetNode,
   context: DefinitionContext,
@@ -118,7 +117,6 @@ function* collectSelections(
         } else if (node.kind === Kind.FRAGMENT_SPREAD) {
           spread(node, parentId, context);
         }
-        // Bound hashing/binding work within one wide query or fragment, too.
         if (++context.progress.examined % 128 === 0) yield;
         if (
           node.kind !== Kind.FRAGMENT_SPREAD &&
@@ -134,7 +132,6 @@ function* collectSelections(
   }
 }
 
-/** Record each definition once; fragment edges never recursively expand its body. */
 export function* collectGraphqlOperationFacts(
   document: DocumentNode,
   input: GraphqlSourceDocument,

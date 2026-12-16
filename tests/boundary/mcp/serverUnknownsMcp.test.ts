@@ -254,7 +254,6 @@ it("does not record capability unavailability without supporting Evidence", asyn
     { name: "unavailable-unknown", version: "1" },
     resources,
   );
-  // With nothing open the call below fails for another reason.
   await callOk(client, "open_binary", { path: process.execPath });
 
   const unavailable = await client.callTool({
@@ -733,7 +732,6 @@ it("returns exact committed unknown receipts when creation and update replies ov
               kind: "retained-evidence",
               evidence_id: unknown.mutation_evidence_ids[0],
             },
-            // Export, not a list_unknowns page: one head may not fit a page.
             next_operation: "export_evidence_bundle",
           },
         },
@@ -748,7 +746,6 @@ it("returns exact committed unknown receipts when creation and update replies ov
     arguments: { offset: 0, limit: 1 },
   });
   expect(singlePage.isError).toBe(true);
-  // A one-row page cannot shrink; the route is export, not another page.
   expect(parseMcpToolError(singlePage).error).toMatchObject({
     details: { reported_limits: { next_operation: "export_evidence_bundle" } },
   });
@@ -886,8 +883,6 @@ it("preserves graph constraint facts and rejects atomically until input is corre
   const conflict = parseMcpToolError(
     await client.callTool({ name: "update_unknown", arguments: update }),
   ).error;
-  // The stale revision cannot succeed unchanged; the conflict names the
-  // stored revision to retry with.
   expect(conflict).toMatchObject({
     code: "revision_conflict",
     retryable: false,
@@ -929,7 +924,6 @@ it("recovers an oversized list with same-session paging or export", async () => 
       arguments: { domain: "overflow-list" },
     }),
   ).error;
-  // The list pages again on this connection rather than falling back to CLI.
   expect(overflow).toMatchObject({
     code: "resource_constraint",
     details: { reported_limits: { next_operation: "list_unknowns" } },

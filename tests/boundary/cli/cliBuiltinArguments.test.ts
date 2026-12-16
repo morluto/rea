@@ -13,7 +13,6 @@ import {
   readMcpAddArguments,
 } from "../../../src/cliBuiltinArguments.js";
 
-/** Whether these caller arguments ask for a project-scoped Amp registration. */
 const projectScoped = (arguments_: readonly string[]): boolean =>
   isProjectScopedAmpRegistration(parseCliGlobalArguments(arguments_));
 
@@ -94,7 +93,6 @@ describe("project-scoped Amp registration guard", () => {
   });
 
   it("reads equals-form agents the same way dispatch does", () => {
-    // --agent=claude-code is a non-Amp registration, not the default Amp.
     expect(
       projectScoped(["mcp", "add", "--no-global", "--agent=claude-code"]),
     ).toBe(false);

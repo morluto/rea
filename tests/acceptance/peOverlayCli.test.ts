@@ -169,7 +169,6 @@ cliTest.for([1, 9])(
       arguments: ["inspect-pe-certificates", path, "--json"],
     });
     expect(certificates.exitCode).toBe(1);
-    // The certificate walk names the defect it reaches in the short table.
     expect(certificates.json).toMatchObject({
       code: "unsupported_target",
       details: {

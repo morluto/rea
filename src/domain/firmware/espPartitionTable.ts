@@ -1,14 +1,8 @@
+import { nulTerminatedBytes as cStringBytes } from "../nulTerminatedBytes.js";
 import { createHash } from "node:crypto";
 
 import { err, ok, type Result } from "../result.js";
-import {
-  cString,
-  cStringBytes,
-  hex,
-  offsetText,
-  u16,
-  u32,
-} from "./espImageStructures.js";
+import { cString, hex, offsetText, u16, u32 } from "./espImageStructures.js";
 
 /*
  * The partition table, from ESP-IDF v6.1 `esp_flash_partitions.h`,

@@ -1,14 +1,6 @@
 import { godotPckHeaderEnd } from "../domain/godotPckFormat.js";
 import type { GodotPckMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
 
-/**
- * Account in-pack bytes the directory does not claim: the header, the
- * directory and the member extents tile the pack; any other byte belongs to
- * no listed member, and members the directory does not list may exist there.
- * The exporter aligns region boundaries to 16 bytes, so a padding gap of at
- * most 15 bytes ending on such a boundary stays structural; anything else is
- * unaccounted. Embedded packs can also have zero padding before the trailer.
- */
 export const godotPckByteAccountLimitations = async (
   header: GodotPckMetadata,
   directoryEnd: number,
@@ -19,12 +11,10 @@ export const godotPckByteAccountLimitations = async (
   }[],
   readDirectoryTail: (length: number) => Promise<Uint8Array>,
 ): Promise<string[]> => {
-  // Encrypted directory records declare the plaintext size.
   if (entries.some((entry) => entry.encrypted))
     return [
       "Godot PCK byte coverage is unknown because encrypted member records do not declare their stored sizes.",
     ];
-  // Members may alias one physical range; identical extents are one claim.
   const memberExtents = new Map<string, { start: number; end: number }>();
   for (const entry of entries) {
     if (entry.declaredSize <= 0) continue;

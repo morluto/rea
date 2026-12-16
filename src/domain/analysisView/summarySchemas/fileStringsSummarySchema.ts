@@ -16,7 +16,6 @@ export const fileStringsSummaryViewResultSchema = z.strictObject({
   parent_operation: z.literal("inspect_file_strings"),
 });
 
-/** One index page of the retained strings. */
 export const fileStringsPageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
   kind: z.literal("file-strings"),

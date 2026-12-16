@@ -284,7 +284,6 @@ it("leaves another owner's retained ASAR descriptor to that owner's retry", asyn
     authorizedElectronFile(location, undefined, undefined, undefined, files),
   ).rejects.toBeInstanceOf(ArtifactReaderFailure);
 
-  // A provider's shutdown retries only the descriptors it owns.
   await new CdpElectronProvider().close();
   expect(handleState.events).toEqual(["open", "close"]);
 

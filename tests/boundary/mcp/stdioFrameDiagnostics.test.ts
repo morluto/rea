@@ -11,7 +11,6 @@ import { byteEntropySchema } from "../../../src/domain/native/byteEntropy.js";
 import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
@@ -49,8 +48,6 @@ workspaceCliTest.for([
     );
     try {
       await client.connect(transport);
-      // Bypass the client's request-ID allocator, but keep the real SDK wire.
-      // A valid ping is the processing barrier; rejected IDs need no timeout.
       for (const id of [Number.MAX_SAFE_INTEGER + 1, 1.5])
         await transport.send({ jsonrpc: "2.0", id, method: "ping" });
       await client.ping();

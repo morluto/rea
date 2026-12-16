@@ -15,7 +15,6 @@ it("lists only ASAR members with regular-file declarations while preserving unre
   const files = {
     "empty.html": { size: 0, offset: "0" },
     "unpacked.html": { size: 1, unpacked: true },
-    // Authorization does not interpret optional artifact-analysis metadata.
     "metadata.html": { size: 1, integrity: "uninterpreted", executable: null },
     "negative.html": { size: -1 },
     "fractional.html": { size: 0.5 },

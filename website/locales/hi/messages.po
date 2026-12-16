@@ -15132,85 +15132,85 @@ msgctxt "runtime"
 msgid "Contributors: {count}"
 msgstr "योगदानकर्ता: {count}"
 
-#: website/public/assets/dino-demo.js:77
+#: website/public/assets/dino-demo.js:75
 #, python-brace-format
 msgctxt "runtime"
 msgid "Distance {distance}"
 msgstr "दूरी {distance}"
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Hit a cactus. Try another speed."
 msgstr "कैक्टस से टकरा गए। कोई दूसरी स्पीड आज़माएँ।"
 
-#: website/public/assets/dino-demo.js:87
+#: website/public/assets/dino-demo.js:85
 msgctxt "runtime"
 msgid "Space or Jump ↑"
 msgstr "Space या जंप ↑"
 
-#: website/public/assets/dino-demo.js:97
+#: website/public/assets/dino-demo.js:95
 msgctxt "runtime"
 msgid "Play again"
 msgstr "फिर से खेलें"
 
-#: website/public/assets/dino-demo.js:97
-#: website/public/assets/dino-demo.js:111
+#: website/public/assets/dino-demo.js:95
+#: website/public/assets/dino-demo.js:109
 msgctxt "runtime"
 msgid "Play"
 msgstr "खेलें"
 
-#: website/public/assets/dino-demo.js:112
+#: website/public/assets/dino-demo.js:110
 msgctxt "runtime"
 msgid "Press Play, then jump over the cactus."
 msgstr "खेलें दबाएँ, फिर कैक्टस के ऊपर से कूदें।"
 
-#: website/public/assets/dino-demo.js:147
+#: website/public/assets/dino-demo.js:145
 msgctxt "runtime"
 msgid "Hit a cactus. Press Play again, or change the speed and restart."
 msgstr ""
 "कैक्टस से टकरा गए। फिर से खेलें दबाएँ, या स्पीड बदलकर दोबारा शुरू करें।"
 
-#: website/public/assets/dino-demo.js:172
+#: website/public/assets/dino-demo.js:169
 msgctxt "runtime"
 msgid "Pause"
 msgstr "रोकें"
 
-#: website/public/assets/dino-demo.js:173
+#: website/public/assets/dino-demo.js:170
 msgctxt "runtime"
 msgid "Running. Space or Jump clears a cactus."
 msgstr "चल रहा है। Space या जंप से कैक्टस पार करें।"
 
-#: website/public/assets/dino-demo.js:184
-#: website/public/assets/dino-demo.js:220
-#: website/public/assets/dino-demo.js:226
+#: website/public/assets/dino-demo.js:181
+#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:222
 msgctxt "runtime"
 msgid "Paused. Press Play to continue."
 msgstr "रुका हुआ है। जारी रखने के लिए खेलें दबाएँ।"
 
-#: website/public/assets/dino-demo.js:204
+#: website/public/assets/dino-demo.js:201
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Space or Jump clears a cactus."
 msgstr "तय स्पीड: {speed}। Space या जंप से कैक्टस पार करें।"
 
-#: website/public/assets/dino-demo.js:207
+#: website/public/assets/dino-demo.js:204
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}. Press Play to try it."
 msgstr "तय स्पीड: {speed}। आज़माने के लिए खेलें दबाएँ।"
 
-#: website/public/assets/dino-demo.js:216
+#: website/public/assets/dino-demo.js:213
 msgctxt "runtime"
 msgid "Recovered rule: start at 6, then increase toward 13."
 msgstr "निकाला गया नियम: 6 से शुरू करें, फिर 13 की ओर बढ़ाएँ।"
 
-#: website/public/assets/dino-demo.js:217
+#: website/public/assets/dino-demo.js:214
 #, python-brace-format
 msgctxt "runtime"
 msgid "Fixed speed: {speed}."
 msgstr "तय स्पीड: {speed}।"
 
-#: website/public/assets/dino-demo.js:251
+#: website/public/assets/dino-demo.js:247
 msgctxt "runtime"
 msgid ""
 "Replayed the recovered rule. All four values match the controlled original-"
@@ -15219,7 +15219,7 @@ msgstr ""
 "निकाले गए नियम को फिर से चलाया। तीन दशमलव तक राउंड करने पर चारों वैल्यू मूल "
 "गेम की नियंत्रित जाँच से मेल खाती हैं।"
 
-#: website/public/assets/dino-demo.js:254
+#: website/public/assets/dino-demo.js:250
 msgctxt "runtime"
 msgid ""
 "The replay differs from the recorded original-game values. Compare the speed"
@@ -15243,48 +15243,48 @@ msgctxt "runtime"
 msgid "For multiplication, 10 becomes 0.1. Press = to multiply."
 msgstr "गुणा में 10 बन जाता है 0.1। गुणा करने के लिए = दबाएँ।"
 
-#: website/public/assets/main.js:206
+#: website/public/assets/main.js:204
 msgctxt "runtime"
 msgid "Copy section as Markdown"
 msgstr "अनुभाग को Markdown के रूप में कॉपी करें"
 
-#: website/public/assets/main.js:227
+#: website/public/assets/main.js:225
 msgctxt "runtime"
 msgid "Copy manually"
 msgstr "खुद कॉपी करें"
 
-#: website/public/assets/main.js:73 website/public/assets/main.js:215
+#: website/public/assets/main.js:71 website/public/assets/main.js:213
 msgctxt "runtime"
 msgid "Copied"
 msgstr "कॉपी हो गया"
 
-#: website/public/assets/main.js:75
+#: website/public/assets/main.js:73
 msgctxt "runtime"
 msgid "Code copied to clipboard."
 msgstr "कोड क्लिपबोर्ड पर कॉपी हो गया।"
 
-#: website/public/assets/main.js:84
+#: website/public/assets/main.js:82
 msgctxt "runtime"
 msgid "Selected"
 msgstr "चुना गया"
 
-#: website/public/assets/main.js:86
+#: website/public/assets/main.js:84
 msgctxt "runtime"
 msgid "Code selected. Use your keyboard to copy it."
 msgstr "कोड चुन लिया गया। कॉपी करने के लिए कीबोर्ड का इस्तेमाल करें।"
 
-#: website/public/assets/main.js:12
+#: website/public/assets/main.js:10
 #, python-brace-format
 msgctxt "runtime"
 msgid "REA on GitHub ({count})"
 msgstr "GitHub पर REA ({count})"
 
-#: website/public/assets/theme.js:47
+#: website/public/assets/theme.js:44
 msgctxt "runtime"
 msgid "Switch to light mode"
 msgstr "लाइट मोड पर जाएँ"
 
-#: website/public/assets/theme.js:48
+#: website/public/assets/theme.js:45
 msgctxt "runtime"
 msgid "Switch to dark mode"
 msgstr "डार्क मोड पर जाएँ"
@@ -18286,17 +18286,18 @@ msgctxt "runtime"
 msgid "Search guides"
 msgstr "गाइड में खोजें"
 
-#: website/public/assets/guide-search.js:69
+#: website/public/assets/guide-search.js:74
 msgctxt "runtime"
 msgid "No matching guides"
 msgstr "कोई मिलती-जुलती गाइड नहीं मिली"
 
-#: website/public/assets/guide-search.js:74
+#: website/public/assets/guide-search.js:79
 msgctxt "runtime"
 msgid "Guide search unavailable"
 msgstr "गाइड में खोज उपलब्ध नहीं है"
 
-#: website/public/assets/guide-search.js:65
+#: website/public/assets/guide-search.js:70
+#, python-brace-format
 msgctxt "runtime"
 msgid "Results ({count})"
 msgstr "परिणाम ({count})"

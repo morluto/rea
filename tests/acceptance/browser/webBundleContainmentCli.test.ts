@@ -44,7 +44,6 @@ cliTest(
           details: z.object({ partial_observation: z.unknown() }),
         })
         .parse(interrupted.json);
-      // The analyzer names the deadline field; the CLI adds its flag.
       expect(interrupted.json).toMatchObject({
         details: {
           limit: {

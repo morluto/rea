@@ -552,7 +552,6 @@ cliTest(
       "left_observations",
       "right_observations",
     ] as const) {
-      // Keep fresh-process coverage for both source-admission routes on left.
       const run = (invocation: CliInvocation) =>
         cli.run({ ...invocation, freshProcess: field === "left" });
       const observation = field.endsWith("observations");
@@ -705,8 +704,6 @@ cliTest(
 cliTest(
   "native matching admits the request representation before authenticating observation carriers",
   async () => {
-    // Reach the native matching representation boundary with this intentionally
-    // oversized carrier fixture, rather than stopping at MCP's lower default.
     const { call } = await connectLocalToolsMcp({
       REA_MCP_MAX_INPUT_ELEMENTS: "1048576",
     });

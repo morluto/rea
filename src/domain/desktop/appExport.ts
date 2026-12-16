@@ -200,10 +200,21 @@ export const ownedPaths = (
     );
   for (const file of documents) folders.add(owner(file, parentPath(file)));
   const sorted = [...folders].filter((folder) => folder.length > 0).sort();
-  return sorted.filter(
-    (folder) =>
-      !sorted.some((other) => other !== folder && isWithinAny(folder, [other])),
-  );
+  // Only slash boundaries can end an owning ancestor. Keep lexical output
+  // order even when an unrelated sibling sorts before the first descendant.
+  return sorted.filter((folder) => {
+    for (
+      let at = folder.indexOf("/");
+      at !== -1;
+      at = folder.indexOf("/", at + 1)
+    ) {
+      if (at > 0 && folder[at - 1] !== "/" && folders.has(folder.slice(0, at)))
+        return false;
+      if (at + 1 < folder.length && folders.has(folder.slice(0, at + 1)))
+        return false;
+    }
+    return true;
+  });
 };
 
 /** Omit portable no-op components without interpreting traversal through links. */
@@ -244,15 +255,15 @@ export const capturedHomePlan = (capture: DesktopApplicationCapture) => {
     if (target !== null && !stateTargets.has(physical))
       stateTargets.set(physical, target);
   const stateAliases = capturedStateAliases(selections, stateTargets, portable);
-  const aliasPaths = [...stateAliases].sort(
-    (left, right) => right.alias.length - left.alias.length,
-  );
+  const aliasPaths = new Map<string, CapturedStateAlias>();
+  // Stable longest-first lookup used the first mapping for identical aliases.
+  for (const entry of stateAliases)
+    if (!aliasPaths.has(entry.alias)) aliasPaths.set(entry.alias, entry);
   const selectedSpelling = (path: string) => {
-    for (const { alias, target } of aliasPaths) {
-      if (isWithinAny(path, [alias]))
-        return `${target}${path.slice(alias.length)}`;
-    }
-    return path;
+    const match = aliasPaths.get(path) ?? parentAlias(aliasPaths, path);
+    return match === undefined
+      ? path
+      : match.target + path.slice(match.alias.length);
   };
   const recorded = [
     ...(capture.state.content_roots ?? []),
@@ -425,6 +436,22 @@ type CapturedStateAlias = NonNullable<
   DesktopAppExportPlan["stateAliases"]
 >[number];
 
+/** Portable alias names contain no empty components or trailing slashes. */
+const parentAlias = (
+  aliases: ReadonlyMap<string, CapturedStateAlias>,
+  path: string,
+): CapturedStateAlias | undefined => {
+  for (
+    let end = path.lastIndexOf("/");
+    end > 0;
+    end = path.lastIndexOf("/", end - 1)
+  ) {
+    const parent = aliases.get(path.slice(0, end));
+    if (parent !== undefined) return parent;
+  }
+  return undefined;
+};
+
 /** Selected links to an app state root must keep both the app's name and the selected name. */
 const capturedStateAliases = (
   selections: NonNullable<DesktopApplicationCapture["state"]["selected_paths"]>,
@@ -445,12 +472,11 @@ const capturedStateAliases = (
       : [{ alias, target, kind: recorded }];
   });
   const retained: CapturedStateAlias[] = [];
+  const byAlias = new Map<string, CapturedStateAlias>();
   for (const entry of aliases.toSorted(
     (left, right) => left.alias.length - right.alias.length,
   )) {
-    const parent = retained.findLast(
-      ({ alias }) => alias !== entry.alias && isWithinAny(entry.alias, [alias]),
-    );
+    const parent = parentAlias(byAlias, entry.alias);
     if (
       parent !== undefined &&
       `${parent.target}${entry.alias.slice(parent.alias.length)}` ===
@@ -458,6 +484,7 @@ const capturedStateAliases = (
     )
       continue;
     retained.push(entry);
+    byAlias.set(entry.alias, entry);
   }
   return retained;
 };

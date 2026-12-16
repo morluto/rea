@@ -589,7 +589,6 @@ const resolveWith = async (
         global: true,
         cwd: home,
         home,
-        // Real temporary paths need the host's path rules.
         platform: process.platform,
         environment: Object.fromEntries(
           Object.entries(environment).map(([key, value]) => [
@@ -627,7 +626,6 @@ it.each([
   "/",
   "<home>",
   "<home>/",
-  // Aliases of the home folder would give it the profile's private mode.
   "<home>/.",
   "<home>/profile/..",
 ])("refuses an FX_HOME of %s that fx itself refuses", async (value) => {

@@ -1,6 +1,7 @@
 import { crc32 } from "node:zlib";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { floatingPointText } from "../floatingPointText.js";
 import { decodeStrictUtf8, isStrictUtf8 } from "../strictUtf8.js";
 import {
   BinaryReader,
@@ -457,7 +458,7 @@ export const decodeWrittenNvsSlot = (
       span: 1,
       ...emptyValues,
       ...(dataType === "float" || dataType === "double"
-        ? { value_float: Object.is(value, -0) ? "-0" : String(value) }
+        ? { value_float: floatingPointText(value) }
         : { value_integer: String(value) }),
       crc_valid: true,
       completeness: "complete",

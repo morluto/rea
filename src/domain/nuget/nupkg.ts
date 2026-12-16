@@ -7,6 +7,7 @@ import { z } from "zod";
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { zipLogicalPath } from "../zipLogicalPath.js";
 
 /** Format identity for typed NuGet package parse failures. */
 export const NUGET_NUPKG_FORMAT = "nuget-nupkg";
@@ -77,13 +78,9 @@ const FOLDER_ROLES: ReadonlyMap<string, NugetNupkgEntryRole> = new Map(
   NUGET_NUPKG_FOLDER_ROLES.map((role) => [role.toLowerCase(), role] as const),
 );
 
-/** Logical ZIP path with unified separators and without a leading `./`. */
-export const nugetNupkgLogicalPath = (name: string): string =>
-  name.replaceAll("\\", "/").replace(/^(?:\.\/)+/u, "");
-
 /** Folder convention for one ZIP member name; unknown when no convention matches. */
 export const nugetNupkgEntryRole = (name: string): NugetNupkgEntryRole => {
-  const logical = nugetNupkgLogicalPath(name);
+  const logical = zipLogicalPath(name);
   const lower = logical.toLowerCase();
   // NuGet excludes `_rels/`, `package/` and `[Content_Types].xml` from package
   // files; `nuget pack` writes the OPC core properties part under

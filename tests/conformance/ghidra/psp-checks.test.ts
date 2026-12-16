@@ -5,7 +5,6 @@ import { ghidraMipsProfileParameters } from "../../../src/ghidra/GhidraMipsProfi
 import type { BinaryTarget } from "../../../src/domain/binaryTargetTypes.js";
 import { parsePspReadelfMips } from "./psp-fixture.mjs";
 
-// GNU readelf 2.44 output from the maintained PSPDEV v20261001 fixture.
 const observed = `MIPS ABI Flags Version: 0
 ISA: MIPS2
 GPR size: 32
@@ -19,8 +18,6 @@ FLAGS 1: 00000001
 FLAGS 2: 00000000
 `;
 
-// Constructed section-table controls combined with the captured ABI declaration;
-// this does not establish a real PSPSDK or Allegrex-provider run.
 const metadata = `ELF Header:
   Class: ELF32
   Data: 2's complement, little endian
@@ -107,8 +104,6 @@ it.each([
   assert.throws(() => parsePspReadelfMips(metadata.replace(before, after)));
 });
 
-// GNU readelf 2.40 independently decoded this declaration from a constructed
-// ELF32/PSP-shaped control, not a PSPSDK build or a real Allegrex import.
 const gnuDeclaration = `Attribute Section: gnu
 File Attributes
   Tag_GNU_MIPS_ABI_FP: Hard float (single precision)

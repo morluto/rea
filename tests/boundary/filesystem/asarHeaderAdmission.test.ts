@@ -119,7 +119,6 @@ const writeSparseHeaderArchive = async (
   prefix.writeUInt32LE(headerBytes, 4);
   prefix.writeUInt32LE(headerBytes - 4, 8);
   prefix.writeUInt32LE(2, 12);
-  // Supply the extent without allocating a header-sized buffer.
   await writeFile(archive, Buffer.concat([prefix, Buffer.from("{}")]));
   await truncate(archive, headerBytes + 8);
 };
@@ -364,7 +363,6 @@ it("refuses invalid settings at startup validation and at each owner", async () 
       );
   }
 
-  // Owners refuse rather than falling back to the default.
   const { archive } = await createFixture();
   const invalid = { REA_ASAR_MAX_HEADER_BYTES: "0" };
   await expect(
