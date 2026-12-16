@@ -538,9 +538,7 @@ const released = (body: WriteBody, read: ReadonlySet<string>): WriteBody => {
     fixed: body.fixed.filter((entry) => !releasedEntries.has(entry)),
     blank: [
       ...(body.blank ?? []),
-      ...freed.filter(
-        ({ member }) => !blankMembers.has(member),
-      ),
+      ...freed.filter(({ member }) => !blankMembers.has(member)),
     ],
     accepted: [
       ...body.accepted,
