@@ -285,6 +285,7 @@
 * **capture:** refuse unsupported Linux PTY runtimes before loading ([#19420](https://github.com/morluto/rea/issues/19420)) ([28de447](https://github.com/morluto/rea/commit/28de447fa4e1f9fe4fc7bd96353ab949676c1d31))
 * **captures:** keep oversized complete capture records readable ([#19093](https://github.com/morluto/rea/issues/19093)) ([fdd40da](https://github.com/morluto/rea/commit/fdd40daa8c97ca43e0aba3e914561dba93ff6ddc))
 * **captures:** keep oversized retained facet rows readable ([#19099](https://github.com/morluto/rea/issues/19099)) ([34cfb6c](https://github.com/morluto/rea/commit/34cfb6c937747ad7fe30fd9a749448e95d5de0c3))
+* **ci:** check for macOS tests in mixed selections ([#19830](https://github.com/morluto/rea/issues/19830)) ([3415e49](https://github.com/morluto/rea/commit/3415e49c82bcc68ad3a30bc199197904dddc0cfc))
 * **ci:** clear stale typed diagnostics before validating changed files ([#19032](https://github.com/morluto/rea/issues/19032)) ([b955ce3](https://github.com/morluto/rea/commit/b955ce314ec893480e731e028f7e3f5aa0344532))
 * **ci:** declare Android verification's local cache policy ([#19721](https://github.com/morluto/rea/issues/19721)) ([6b57f9d](https://github.com/morluto/rea/commit/6b57f9db6fe5759f647cffbe530482c48df1c6f8))
 * **ci:** exclude rolled calendar dates from job timing aggregates ([#19429](https://github.com/morluto/rea/issues/19429)) ([feac1d8](https://github.com/morluto/rea/commit/feac1d8dc9ddd68440bdcf6ae5ff5eb090b206a6))
