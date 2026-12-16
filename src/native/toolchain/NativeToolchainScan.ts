@@ -16,6 +16,7 @@ import {
   type NativeToolchainMarker,
   type NativeToolchainReport,
 } from "../../domain/native/nativeToolchain.js";
+import { isPrintableAsciiOrTab } from "../../domain/printableAscii.js";
 
 /** Recovery for a control that stopped the search, by whether it can still be raised. */
 export const toolchainScanRetry = (
@@ -40,10 +41,6 @@ interface NamedRange {
   readonly end: number;
   readonly name: string;
 }
-
-/** Printable ASCII and horizontal tab form one string run. */
-const printable = (byte: number): boolean =>
-  (byte >= 0x20 && byte <= 0x7e) || byte === 0x09;
 
 const sectionRanges = (container: BinaryContainer): NamedRange[] =>
   container.sections.flatMap((section) =>
@@ -275,7 +272,7 @@ export const scanToolchainMarkers = async (
       );
       let segmentStart = 0;
       for (let index = 0; index < chunk.length; index += 1) {
-        if (printable(chunk[index]!)) {
+        if (isPrintableAsciiOrTab(chunk[index]!)) {
           if (runStart < 0) {
             runStart = base + index;
             segmentStart = index;

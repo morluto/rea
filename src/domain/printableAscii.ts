@@ -2,6 +2,10 @@
 export const isPrintableAsciiByte = (byte: number): boolean =>
   byte >= 0x20 && byte <= 0x7e;
 
+/** True for printable ASCII or the horizontal tab; one string-run byte. */
+export const isPrintableAsciiOrTab = (byte: number): boolean =>
+  isPrintableAsciiByte(byte) || byte === 0x09;
+
 /** Render a fixed-width field, replacing bytes outside printable ASCII. */
 export const printableAscii = (
   bytes: Uint8Array,
