@@ -2,7 +2,6 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { positiveDecimalIntegerSchema } from "../domain/positiveDecimalInteger.js";
 
-/** Parse a bounded launch duration while preserving the caller's default object. */
 export const createLaunchDurationParser = <Value>(
   setting: string,
   minimum: number,

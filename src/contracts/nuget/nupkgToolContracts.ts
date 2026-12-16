@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static NuGet package inspection is independent of restore, feeds, and active native providers. */
 export const NUGET_NUPKG_TOOL_CONTRACTS = [
   {
     name: "inspect_nuget_nupkg",

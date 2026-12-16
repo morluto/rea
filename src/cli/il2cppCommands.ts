@@ -12,10 +12,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverCompleteWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/**
- * Inspection with the CLI-only Ghidra seed output: `--ghidra-seeds` writes
- * seeds for the linked methods, and `--seed-base` rebases them.
- */
 const il2cppService = (
   ghidraSeeds: string | undefined,
   seedBase: string | undefined,
@@ -50,7 +46,6 @@ const il2cppService = (
   };
 };
 
-/** CLI and MCP share inspection; one-shot summaries preserve a complete Evidence file. */
 export const registerIl2cppCommands = (
   cli: CliInstance,
   logger: Logger,

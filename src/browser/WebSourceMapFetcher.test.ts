@@ -72,8 +72,6 @@ it("pipelines the next fetch against decode but admits in request order", async 
   }
   const result = await pending;
   if (!result.ok) throw result.error;
-  // Host fetches stay sequential (one chain at a time, in request order);
-  // the overlap is the next fetch against the current decode.
   expect(maxActive).toBe(1);
   expect(started).toEqual([0, 1, 2, 3, 4, 5]);
   expect(result.value.items.map((item) => item.status)).toEqual([
@@ -218,8 +216,6 @@ it("keeps an included map when an unadmitted sibling cleanup fails", async () =>
   const physical = new Error("sibling response cancellation failed");
   const requests = lookaheadRequests;
   const siblingUrl = requests[1]!.fetchUrl;
-  // Large enough to include this map and to start the next fetch, and too
-  // small to admit that fetch once the included text is charged.
   const fatMap = JSON.stringify({
     version: 3,
     sources: ["map0.js"],

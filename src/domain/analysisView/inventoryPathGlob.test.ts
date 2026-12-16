@@ -41,7 +41,6 @@ describe("inventory path globs", () => {
     expect(matches(glob, path)).toBe(expected);
   });
 
-  // Repeated wildcards once backtracked polynomially in the name length.
   it("rejects repeated wildcard non-matches without backtracking", () => {
     const started = performance.now();
     expect(matches("*a*a*a*a*a*a*a*a*b", "a".repeat(20_000))).toBe(false);

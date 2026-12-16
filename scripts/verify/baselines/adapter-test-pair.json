@@ -47,7 +47,6 @@
   "tests/boundary/cli/adbCli.test.ts + tests/boundary/mcp/adbMcp.test.ts": 1,
   "tests/boundary/cli/analysisViewCli.test.ts + tests/boundary/mcp/analysisViewMcp.test.ts": 1,
   "tests/boundary/cli/apktoolCli.test.ts + tests/boundary/mcp/apktoolMcp.test.ts": 1,
-  "tests/boundary/cli/artifactArmSlicesCli.test.ts + tests/boundary/mcp/artifactArmSlicesMcp.test.ts": 1,
   "tests/boundary/cli/browserCli.test.ts + tests/boundary/mcp/browserMcp.test.ts": 1,
   "tests/boundary/cli/bundleComparisonCli.test.ts + tests/boundary/mcp/bundleComparisonMcp.test.ts": 1,
   "tests/boundary/cli/desktopApplicationCli.test.ts + tests/boundary/mcp/desktopApplicationMcp.test.ts": 1,

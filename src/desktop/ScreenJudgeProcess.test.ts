@@ -260,7 +260,6 @@ it("waits for final process cleanup after cancellation and keeps its owner", asy
     .finally(() => {
       settled = true;
     });
-  // Wait for the mocked command to receive control, not just for the judge to start.
   await waitFor(() =>
     expect(vi.mocked(runOwnedCommand).mock.calls.at(-1)?.[2]?.signal).toBe(
       controller.signal,

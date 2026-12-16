@@ -33,19 +33,6 @@ const appBundleDirectoryOf = (executablePath: string): string | null => {
   }
 };
 
-/**
- * Pre-flight verification for active Electron scenario capture.
- *
- * Playwright attaches to Electron processes using Node CLI inspect arguments
- * (--inspect=0 or --remote-debugging-port=0). When an Electron executable disables
- * the EnableNodeCliInspectArguments fuse, the runtime silently ignores inspect
- * flags and Playwright hangs until the 60-second startup deadline expires.
- *
- * When the fuse wire is present and index 3 is explicitly disabled or removed,
- * this check fast-fails with an unsupported target failure before any child
- * process is launched. When the fuse state is unknown (missing sentinel, wire
- * version != 1, or unsupported container format), launch proceeds normally.
- */
 export const assertNodeCliInspectArgumentsSupported = async (
   executablePath: string,
   options?: InspectArgumentsPreflightOptions,
@@ -76,7 +63,6 @@ export const assertNodeCliInspectArgumentsSupported = async (
     });
     if (image.slices.length === 0) return;
 
-    // The fuses that matter are the ones in the slice this host launches.
     const { architecture } = HOST_PLATFORM;
     const hostArchitecture = architecture === "x64" ? "x86_64" : architecture;
     const targetSlice =
@@ -118,6 +104,5 @@ export const assertNodeCliInspectArgumentsSupported = async (
         "executable_path",
       );
     assertArtifactReadActive(options?.signal);
-    // Missing sentinels, format failures, or unreadable fuses leave inspection capability unknown; proceed with launch.
   }
 };

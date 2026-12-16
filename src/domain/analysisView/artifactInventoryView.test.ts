@@ -267,7 +267,6 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
     }).items,
   ).toEqual([]);
 
-  // Switch selectors on the same sealed inventory, then revisit the first page.
   const request = { kind: "inventory", collection: "occurrences" };
   expect(
     page(source, {

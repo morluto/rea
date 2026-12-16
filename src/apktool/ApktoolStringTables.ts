@@ -42,7 +42,6 @@ type UnavailableTable =
   | { readonly status: "malformed"; readonly message: string };
 type PhysicalTable = PresentTable | UnavailableTable;
 
-/** One physical read owns parsed counts independently of output allocation. */
 const readTable = async (
   resources: Pick<ApktoolWorkspace, "readText">,
   path: string,
@@ -79,8 +78,6 @@ const readTable = async (
     bytes,
     fact: {
       status: "present",
-      // Cache only the requested page for aliases. Counts describe the whole
-      // examined table, independently of selection and output allocation.
       entries: parsed.value.entries.slice(
         offset,
         offset +
@@ -119,7 +116,6 @@ export interface ApktoolStringProjection {
   readonly coverage: "complete" | "partial";
 }
 
-/** Project caller labels from shared physical facts for both request shapes. */
 export const projectApktoolStringTables = async (
   resources: Pick<ApktoolWorkspace, "readText">,
   workspace: string,
@@ -250,8 +246,6 @@ export const projectApktoolStringTables = async (
         );
         continue;
       }
-      // The default batch shape repeats primary entries in strings and tables;
-      // table-only output charges one copy. Account before selecting entries.
       const copies =
         index === 0 && includeTables && input.string_tables_only !== true
           ? 2
@@ -266,7 +260,6 @@ export const projectApktoolStringTables = async (
         locale,
         status: skipped ? "skipped" : "present",
         strings: selected,
-        // Output exhaustion cannot erase counts from an already examined table.
         total_count: fact.totalCount,
         unparsed_count: fact.unparsedCount,
         ...(includePage

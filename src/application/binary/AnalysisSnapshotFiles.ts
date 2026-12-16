@@ -33,7 +33,6 @@ import type { JsonObjectMemberReader } from "../JsonInputFile.js";
 type SnapshotFailure = EvidenceFileError | EvidenceIntegrityError;
 const READ_OPERATION = "open_binary";
 
-/** Read and validate an analysis snapshot from the caller's path. */
 export const readAnalysisSnapshot = async (
   path: string,
   signal?: AbortSignal,
@@ -85,7 +84,6 @@ export const readAnalysisSnapshot = async (
       entries.finish(),
       workflows.finish(),
     );
-    // Deliver queued cancellation before handing a complete cache to the session.
     await setImmediate();
     signal?.throwIfAborted();
     return ok(snapshot);
@@ -96,7 +94,6 @@ export const readAnalysisSnapshot = async (
   }
 };
 
-/** Locate an entry's schema issues within its snapshot collection. */
 const locateEntryFailure = (
   cause: unknown,
   collection: string,
@@ -146,7 +143,6 @@ const snapshotEntryReader = (kind: "provider" | "workflow") => {
   };
 };
 
-/** Atomically write a deterministic analysis snapshot to the caller's path. */
 export const writeAnalysisSnapshot = async (
   snapshot: AnalysisSnapshot,
   path: string,
@@ -166,7 +162,6 @@ export const writeAnalysisSnapshot = async (
 };
 
 const snapshotValidationError = (cause: unknown): EvidenceIntegrityError => {
-  // The Evidence format owner's refusal carries the recreate guidance.
   const message =
     cause instanceof z.ZodError
       ? `Analysis snapshot validation failed ${describeValidationFailure(cause)}`
