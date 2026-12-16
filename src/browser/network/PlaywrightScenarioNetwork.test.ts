@@ -1111,9 +1111,13 @@ it("reserves redaction expansion before creating replacement copies", async () =
   );
 });
 
-it.each([0, Number.MAX_VALUE, 253402300800000])(
-  "retains request timing while omitting an unavailable or out-of-range start (%s)",
-  async (invalidStart) => {
+it.each([
+  [0, -1],
+  [Number.MAX_VALUE, 0],
+  [Date.UTC(10_000, 0, 1), 12.5],
+])(
+  "retains request timing while omitting an unavailable or out-of-range start (%s, %s)",
+  async (invalidStart, responseEnd) => {
     vi.useFakeTimers({ now: Date.parse("2026-10-24T05:00:00.250Z") });
     const { collector, events } = harness({
       request_body: false,
@@ -1137,7 +1141,7 @@ it.each([0, Number.MAX_VALUE, 253402300800000])(
       Date.parse("2026-10-24T05:00:00.200Z"),
       12.5,
     );
-    const failed = new TimedRequest("untimed", invalidStart, -1);
+    const failed = new TimedRequest("untimed", invalidStart, responseEnd);
     collector.request(finished);
     collector.request(failed);
     collector.finished(finished);
@@ -1157,7 +1161,11 @@ it.each([0, Number.MAX_VALUE, 253402300800000])(
     const failure = events.find(({ kind }) => kind === "request-failed");
     expect(failure).toBeDefined();
     expect(failure).not.toHaveProperty("started_at");
-    expect(failure).not.toHaveProperty("elapsed_ms");
+    if (responseEnd >= 0) {
+      expect(failure).toHaveProperty("elapsed_ms", responseEnd);
+    } else {
+      expect(failure).not.toHaveProperty("elapsed_ms");
+    }
   },
 );
 
