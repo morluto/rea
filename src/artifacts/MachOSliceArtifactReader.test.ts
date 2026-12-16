@@ -355,6 +355,9 @@ it("keeps a borrowed source usable after idle and active cancelled slice reads",
   const controller = new AbortController();
   const truncated = await reader.open(verified, controller.signal);
   const bufferedCaller = new AbortController();
+  bufferedCaller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
   const buffered = await reader.open(verified, bufferedCaller.signal);
   await truncate(path, 4097);
   const incomplete = { reason: "integrity", integrityCheck: "declared-size" };

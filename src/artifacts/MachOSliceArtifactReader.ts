@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
@@ -588,9 +589,9 @@ export class MachOSliceArtifactReader implements ArtifactReader {
         if (failure !== undefined) output.destroy(failure);
       }
     };
-    signal?.addEventListener("abort", onAbort, { once: true });
+    const subscription = signal && addAbortListener(signal, onAbort);
     output.once("close", () => {
-      signal?.removeEventListener("abort", onAbort);
+      subscription?.[Symbol.dispose]();
       if (!sourceStream.destroyed) sourceStream.destroy();
     });
     if (signal?.aborted) onAbort();
