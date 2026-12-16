@@ -44,9 +44,10 @@ of them would call a valid chunk malformed.
 
 ## Prototypes
 
-Every prototype is one member at `prototypes/<index>/code.bin`, numbered in
-the order the chunk writes them: the main chunk is `0`, then its children in
-file order, depth first. `source_location` is the file range of that
+Every prototype is one member at `prototypes/NNNN/code.bin`, numbered in
+the order the chunk writes them, with the index padded with zeros to at least
+four digits: the main chunk is `prototypes/0000/code.bin`, then its children
+in file order, depth first. `source_location` is the file range of that
 prototype's instruction array, so extraction writes those bytes unchanged.
 
 `kind: "lua-bytecode-entry"` on a member reports:
@@ -117,7 +118,7 @@ instruction bytes also count toward `artifact_limits.expanded_bytes`.
 
 ## Using the extracted code
 
-Extraction writes `prototypes/<index>/code.bin` for each prototype: that
+Extraction writes `prototypes/NNNN/code.bin` for each prototype: that
 prototype's instruction array, starting at its first instruction. Disassembly
 happens outside REA. The instruction encoding is the version's own: 5.1 and
 5.2 use the 32-bit ABC layout, 5.3 adds the `Bx`/`Ax` split, and 5.4 changes
