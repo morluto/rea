@@ -285,6 +285,7 @@ const isObjectArray = (value: unknown): value is Record<string, unknown>[] =>
 const isWordCharacter = (character: string | undefined): boolean =>
   character !== undefined && /[\p{L}\p{N}]/u.test(character);
 
+/** Underscore runs between word characters cannot open or close emphasis. */
 const escapeInlineSyntax = (
   match: string,
   offset: number,
