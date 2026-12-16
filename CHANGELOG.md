@@ -152,6 +152,8 @@
 
 - Preserve PR CI reports when workflow timestamps are invalid and mark the affected run order as unknown. Thanks @2SinceJuly. [#19685](https://github.com/morluto/rea/pull/19685)
 
+- Defer PR CI health decisions when pages overlap, while keeping observations with unknown PR numbers visible. [#19947](https://github.com/morluto/rea/pull/19947). Thanks @ShuaixinHuang.
+
 - Exclude invalid calendar dates from CI job and step timing aggregates while preserving raw timestamps and valid intervals. [#19429](https://github.com/morluto/rea/pull/19429). Thanks @ShuaixinHuang.
 
 - Ignore non-string workflow timestamps before selecting recent CI runs. [#19595](https://github.com/morluto/rea/pull/19595). Thanks @ShuaixinHuang01.
