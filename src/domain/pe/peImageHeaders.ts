@@ -1,4 +1,5 @@
 import { malformedInput } from "../parseFailure.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 
 /** The bytes violate the PE structure this parser admits. */
 export const peFailure = (message: string): never => {
@@ -10,13 +11,7 @@ export const requirePeExtent = (
   offset: number,
   length: number,
 ): void => {
-  if (
-    !Number.isSafeInteger(offset) ||
-    !Number.isSafeInteger(length) ||
-    offset < 0 ||
-    length < 0 ||
-    offset > fileSize - length
-  )
+  if (!isSafeByteRange(offset, length) || offset > fileSize - length)
     peFailure(
       `PE range ${String(offset)} + ${String(length)} leaves the artifact.`,
     );

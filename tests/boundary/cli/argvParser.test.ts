@@ -2,6 +2,7 @@ import { z } from "zod";
 import { describe, expect, it } from "vitest";
 
 import { parseCliArgv } from "../../../src/cli/argvParser.js";
+import { cliDecimalField } from "../../../src/cli/options.js";
 
 const schemas = {
   args: z.object({ path: z.string(), rest: z.array(z.string()).optional() }),
@@ -24,8 +25,11 @@ const bound = (
   return result.value;
 };
 
-const failure = (argv: readonly string[]) => {
-  const result = parseCliArgv(argv, schemas);
+const failure = (
+  argv: readonly string[],
+  selected: Parameters<typeof parseCliArgv>[1] = schemas,
+) => {
+  const result = parseCliArgv(argv, selected);
   if (result.ok) throw new Error("parse succeeded");
   return result.error;
 };
@@ -54,6 +58,125 @@ describe("parseCliArgv", () => {
     });
   });
 
+  it("accepts only true and false as inline boolean values", () => {
+    expect(bound(["file", "--yes=true", "--global=false"]).options).toEqual({
+      blockSize: 4096,
+      global: false,
+      yes: true,
+    });
+    for (const literal of ["yes", "1", "TRUE", ""])
+      expect(failure(["file", `--yes=${literal}`])).toMatchObject({
+        kind: "validation",
+        fieldErrors: [{ path: "yes", expected: "boolean" }],
+      });
+    expect(failure(["file", "--block-size="])).toMatchObject({
+      kind: "validation",
+      fieldErrors: [{ path: "blockSize", expected: "number" }],
+    });
+  });
+
+  it("keeps a rejected boolean or number literal when a later occurrence is valid", () => {
+    const rejectedBoolean = {
+      kind: "validation",
+      fieldErrors: [{ path: "yes", code: "invalid_type", expected: "boolean" }],
+    };
+    expect(failure(["file", "--yes=1", "--yes"])).toMatchObject(
+      rejectedBoolean,
+    );
+    expect(failure(["file", "--yes=1", "--yes=true"])).toMatchObject(
+      rejectedBoolean,
+    );
+    expect(failure(["file", "--yes=1", "-y"])).toMatchObject(rejectedBoolean);
+    expect(failure(["file", "--global=no", "--no-global"])).toMatchObject({
+      kind: "validation",
+      fieldErrors: [
+        { path: "global", code: "invalid_type", expected: "boolean" },
+      ],
+    });
+    expect(
+      failure(["file", "--block-size=abc", "--block-size=8"]),
+    ).toMatchObject({
+      kind: "validation",
+      fieldErrors: [
+        {
+          path: "blockSize",
+          code: "invalid_type",
+          expected: "number",
+          received: "NaN",
+        },
+      ],
+    });
+    expect(bound(["file", "--yes=false", "--yes"]).options.yes).toBe(true);
+    expect(bound(["file", "--yes=true", "--yes=false"]).options.yes).toBe(
+      false,
+    );
+    expect(
+      bound(["file", "--block-size=8", "--block-size=16"]).options.blockSize,
+    ).toBe(16);
+
+    const counted = {
+      options: z.object({
+        verbosity: z.number().default(0).meta({ count: true }),
+      }),
+      alias: { verbosity: "v" },
+    };
+    expect(failure(["--verbosity=no", "-v"], counted)).toMatchObject({
+      kind: "validation",
+      fieldErrors: [
+        { path: "verbosity", code: "invalid_type", expected: "number" },
+      ],
+    });
+    expect(bound(["-vv"], counted).options).toEqual({ verbosity: 2 });
+
+    const decimal = {
+      options: z.object({
+        limit: cliDecimalField(z.number().int().nonnegative().optional()),
+      }),
+    };
+    expect(failure(["--limit=no", "--limit=4"], decimal)).toMatchObject({
+      kind: "validation",
+      fieldErrors: [{ path: "limit", code: "invalid_union" }],
+    });
+    expect(bound(["--limit=4", "--limit=8"], decimal).options).toEqual({
+      limit: 8,
+    });
+
+    const widths = {
+      options: z.object({
+        bits: cliDecimalField(z.literal([4, 8, 16, 32, 64]).optional()),
+      }),
+    };
+    expect(failure(["--bits=17", "--bits=16"], widths)).toMatchObject({
+      kind: "validation",
+      fieldErrors: [{ path: "bits", code: "invalid_union" }],
+    });
+    expect(bound(["--bits=8", "--bits=16"], widths).options).toEqual({
+      bits: 16,
+    });
+  });
+
+  it.each(["0x10", "1e3", "-1", "4.0", "abc"])(
+    "names the decimal rule when a decimal option is given %j",
+    (value) => {
+      const decimal = {
+        options: z.object({
+          limit: cliDecimalField(z.number().int().nonnegative().optional()),
+        }),
+      };
+      expect(failure([`--limit=${value}`], decimal)).toMatchObject({
+        kind: "validation",
+        message: "Expected a decimal integer",
+        fieldErrors: [
+          {
+            code: "invalid_union",
+            path: "limit",
+            message: "Expected a decimal integer",
+          },
+        ],
+      });
+    },
+  );
+
   it.each([
     [["file", "--blockSize", "512"], "--blockSize", "--block-size"],
     [["file", "--blockSize=512"], "--blockSize", "--block-size"],
@@ -69,6 +192,49 @@ describe("parseCliArgv", () => {
       });
     },
   );
+
+  it("binds canonical and legacy flags to the same option", () => {
+    const selected = {
+      options: z.object({
+        rule_paths: z.array(z.string()),
+        all_matches: z.boolean(),
+        evidence_output: z.string(),
+      }),
+    };
+    expect(
+      bound(
+        [
+          "--rule-paths",
+          "first",
+          "--rule_paths=second",
+          "--all_matches",
+          "--no-all-matches",
+          "--evidence_output",
+          "bundle.json",
+        ],
+        selected,
+      ).options,
+    ).toEqual({
+      rule_paths: ["first", "second"],
+      all_matches: false,
+      evidence_output: "bundle.json",
+    });
+  });
+
+  it("suggests the declared flag when a caller swaps separators", () => {
+    expect(failure(["file", "--block_size=256"])).toMatchObject({
+      kind: "flag_spelling",
+      documented: "--block-size",
+    });
+    expect(
+      failure(["--evidence-output", "bundle.json"], {
+        options: z.object({ evidence_output: z.string() }),
+      }),
+    ).toMatchObject({
+      kind: "flag_spelling",
+      documented: "--evidence_output",
+    });
+  });
 
   it("stacks short aliases when all but the last are booleans", () => {
     expect(bound(["file", "-ym", "a"]).options).toMatchObject({
@@ -150,10 +316,5 @@ describe("parseCliArgv", () => {
       verbosity: 3,
       yes: true,
     });
-  });
-
-  it("reads boolean text as true only for 'true'", () => {
-    expect(bound(["file", "--yes=maybe"]).options.yes).toBe(false);
-    expect(bound(["file", "--yes=true"]).options.yes).toBe(true);
   });
 });

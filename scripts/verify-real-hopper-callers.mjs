@@ -1,20 +1,20 @@
 // Run from the repository root after `npm run build:cached` on macOS arm64,
 // with Hopper and the Xcode command-line tools installed. No target is executed.
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { runOwnedCommand } from "../dist/process/OwnedCommand.js";
 import { artifactMcpCall } from "./lib/artifact-e2e.mjs";
 import { snapshotHopperRuntime } from "./lib/real-hopper-cleanup.mjs";
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
-  assertVerifierCleanupComplete,
-  completeVerifierRun,
+  finalizeVerifierFixtureRun,
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { HOPPER_TARGET_LEASE_DIRECTORY } from "../dist/process/HopperLease.js";
@@ -100,10 +100,7 @@ const large = join(directory, "long-scan");
 const source = fileURLToPath(
   new URL("./fixtures/hopper-tail-call.c", import.meta.url),
 );
-const digest = async (path) =>
-  createHash("sha256")
-    .update(await readFile(path))
-    .digest("hex");
+
 const sessionsBefore = (
   await snapshotHopperRuntime("/tmp", HOPPER_TARGET_LEASE_DIRECTORY)
 ).paths;
@@ -181,8 +178,8 @@ try {
     "-o",
     large,
   ]);
-  const before = await digest(fixture),
-    beforeLarge = await digest(large);
+  const before = await sha256File(fixture),
+    beforeLarge = await sha256File(large);
   await client.connect(transport);
   if (transport.pid === null)
     throw new Error("MCP process identity unavailable");
@@ -274,7 +271,7 @@ try {
     ),
   );
   await call("close_binary", {});
-  assert.equal(await digest(fixture), before);
+  assert.equal(await sha256File(fixture), before);
   console.log(
     JSON.stringify({
       event: "tail_call_verified",
@@ -349,7 +346,7 @@ try {
   );
   assert(retry.normalized_result.graph, "retry did not return graph");
   await call("close_binary", {});
-  assert.equal(await digest(large), beforeLarge);
+  assert.equal(await sha256File(large), beforeLarge);
   console.log(
     JSON.stringify({
       event: "progress_cancel_retry_verified",
@@ -406,45 +403,10 @@ if (hopperCleanupFailure !== undefined)
           [primaryFailure, hopperCleanupFailure],
           "Hopper caller verification and Hopper cleanup both failed",
         );
-let commandCleanupFailure;
-try {
-  await workspace.closeEarly([() => commands.close()]);
-} catch (cause) {
-  commandCleanupFailure = cause;
-}
-if (commandCleanupFailure !== undefined)
-  throw workspace.retainedError(
-    `Hopper caller command cleanup failed; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? commandCleanupFailure
-          : new AggregateError(
-              [primaryFailure, commandCleanupFailure],
-              "Hopper caller verification and command cleanup both failed",
-            ),
-    },
-  );
-const completedVerifierRun = await completeVerifierRun(verifierRun);
-try {
-  assertVerifierCleanupComplete(completedVerifierRun.process_lineage);
-} catch (cause) {
-  throw workspace.retainedError(
-    `Cleanup unverified; retained diagnostic workspace: ${directory}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cause
-          : new AggregateError(
-              [primaryFailure, cause],
-              "Hopper caller verification failed and cleanup was unverified",
-            ),
-    },
-  );
-}
-if (primaryFailure !== undefined)
-  throw workspace.retainedError(
-    `Hopper caller verification failed; retained workspace: ${directory}`,
-    { cause: primaryFailure },
-  );
-await workspace.release();
+await finalizeVerifierFixtureRun({
+  run: verifierRun,
+  workspaceFixture: workspace,
+  closeCommands: () => commands.close(),
+  primaryFailure,
+  label: "Hopper caller",
+});

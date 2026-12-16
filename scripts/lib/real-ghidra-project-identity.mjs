@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   appendFile,
   copyFile,
   mkdtemp,
-  readFile,
   readdir,
   rm,
   writeFile,
@@ -14,6 +12,8 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { ghidraFixtureHome } from "./ghidra-fixture-home.mjs";
+import { sha256File } from "./verifier-file-sha256.mjs";
 import { requireMcpToolError } from "./mcp-verifier-results.mjs";
 import {
   completeEvidenceCliArguments,
@@ -34,28 +34,18 @@ export async function verifyGhidraProjectIdentity({ target, entrypoint, env }) {
   const targetPath = target.path;
   const different = join(root, "different-target");
   const headless = join(env.GHIDRA_INSTALL_DIR, "support", "analyzeHeadless");
-  const fixtureEnv = {
-    ...env,
-    HOME: root,
-    XDG_CONFIG_HOME: join(root, "config"),
-    XDG_CACHE_HOME: join(root, "cache"),
-    XDG_DATA_HOME: join(root, "data"),
-    JDK_JAVA_OPTIONS: `-Duser.home="${root}"`,
-  };
+  const fixtureEnv = { ...env, ...(await ghidraFixtureHome(root, env)) };
   const program = basename(targetPath);
   const known = join(root, "known.gpr");
   const unknown = join(root, "unknown.gpr");
   const runtimeRootsBefore = (await readdir(env.TMPDIR))
     .filter((name) => name.startsWith("rea-ghidra-"))
     .sort();
-  const sha = async (path) =>
-    createHash("sha256")
-      .update(await readFile(path))
-      .digest("hex");
+
   try {
     await copyFile(targetPath, different);
     await appendFile(different, "\nREA_IDENTITY_VERIFIER\n");
-    assert.notEqual(await sha(different), await sha(targetPath));
+    assert.notEqual(await sha256File(different), await sha256File(targetPath));
     await writeFile(
       join(root, "ClearImportDigest.java"),
       `import ghidra.app.script.GhidraScript;
@@ -87,7 +77,12 @@ public class ClearImportDigest extends GhidraScript {
       { env: fixtureEnv, timeout: 180000, maxBuffer: 8 * 1024 * 1024 },
     );
     assert.match(cleared.stdout, /REA_DIGEST_AFTER=unknown/u);
-    const before = await projectState([known, unknown, targetPath, different]);
+    const before = await snapshotGhidraProjectFiles([
+      known,
+      unknown,
+      targetPath,
+      different,
+    ]);
 
     const knownEnv = {
       ...env,
@@ -143,7 +138,7 @@ public class ClearImportDigest extends GhidraScript {
       assert.equal(failed.details.diagnostics.remote_code, expected);
     }
     assert.deepEqual(
-      await projectState([known, unknown, targetPath, different]),
+      await snapshotGhidraProjectFiles([known, unknown, targetPath, different]),
       before,
     );
     assert.deepEqual(
@@ -232,7 +227,8 @@ async function selectedProjectMcp({
   }
 }
 
-async function projectState(paths) {
+/** Hash the selected files and regular entries in each project's companion directory. */
+export async function snapshotGhidraProjectFiles(paths) {
   const files = [];
   const walk = async (dir) => {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -246,12 +242,5 @@ async function projectState(paths) {
     if (path.endsWith(".gpr")) await walk(`${path.slice(0, -4)}.rep`);
   }
   files.sort();
-  return Promise.all(
-    files.map(async (path) => [
-      path,
-      createHash("sha256")
-        .update(await readFile(path))
-        .digest("hex"),
-    ]),
-  );
+  return Promise.all(files.map(async (path) => [path, await sha256File(path)]));
 }

@@ -4,6 +4,7 @@ import type {
   SolidityMetadata,
   SolidityMetadataScalar,
 } from "../domain/evm/solidityMetadata.js";
+import { bufferView } from "../domain/binaryContainer.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const PROFILE = "terminal-cbor-scalars-v1";
@@ -20,11 +21,7 @@ const decodeOptions = {
 } as const;
 
 const uint8ArrayToHex = (bytes: Uint8Array): string =>
-  Buffer.isBuffer(bytes)
-    ? bytes.toString("hex")
-    : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString(
-        "hex",
-      );
+  bufferView(bytes).toString("hex");
 
 const fastScalarKey = (value: unknown): string => {
   if (typeof value === "string") return `s:${value}`;

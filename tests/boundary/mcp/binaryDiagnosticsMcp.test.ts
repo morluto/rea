@@ -35,6 +35,7 @@ import {
 import { parseNativeExports } from "../../../src/domain/native/nativeExportParser.js";
 import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics/nativeExports.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("reports the exhausted native export allowance through MCP", async () => {
   const root = await createTestTempDirectory("rea-native-export-mcp-limits-");
@@ -42,19 +43,16 @@ it("reports the exhausted native export allowance through MCP", async () => {
     throw new Error("deep provider must not start");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "native-export-limits", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "native-export-limits", version: "1" },
+    resources,
+  );
 
   const cases = [
     {
@@ -62,16 +60,18 @@ it("reports the exhausted native export allowance through MCP", async () => {
       bytes: peRepeatedExportNamesImage(0x3000),
       boundary: "retained_text",
       maximum: 16777216,
-      expected: "fixed byte allowance",
-      excluded: "fixed count",
+      parameter: "max_text_bytes",
+      excluded: "max_entries",
+      unit: "bytes",
     },
     {
       filename: "count-limit.dll",
       bytes: peStoredExportTableImage(0x40001),
       boundary: "rows",
       maximum: 262144,
-      expected: "fixed count",
-      excluded: "fixed byte allowance",
+      parameter: "max_entries",
+      excluded: "max_text_bytes",
+      unit: "count",
     },
   ];
   for (const fixture of cases) {
@@ -79,20 +79,27 @@ it("reports the exhausted native export allowance through MCP", async () => {
     await writeFile(path, fixture.bytes);
     const response = await client.callTool({
       name: "inspect_native_exports",
-      arguments: { detail: "complete", path },
+      arguments: { path },
     });
     const { error } = parseMcpToolError(response);
     expect(error).toMatchObject({
       code: "resource_constraint",
       retryable: false,
       details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: fixture.parameter,
+          effective_value: fixture.maximum,
+          unit: fixture.unit,
+          applies_at: "next_call",
+        },
         reported_limits: {
           boundary: fixture.boundary,
           maximum: fixture.maximum,
         },
       },
     });
-    expect(error.remediation.action).toContain(fixture.expected);
+    expect(error.remediation.action).toContain(fixture.parameter);
     expect(error.remediation.action).not.toContain(fixture.excluded);
   }
 });
@@ -231,7 +238,7 @@ it.each([false, true])(
     await client.connect(clientTransport);
     const response = await client.callTool({
       name: "inspect_byte_entropy",
-      arguments: { detail: "complete", path, block_size: 256 },
+      arguments: { path, block_size: 256 },
     });
     const failure = parseMcpToolError(response).error;
     expect(failure).toMatchObject({
@@ -333,10 +340,7 @@ it("records inline layout with compact schemas and canonical path checks", async
     }),
   ).toBe(false);
   const response = await client.callTool(
-    {
-      name: "inspect_binary_layout",
-      arguments: { detail: "complete", path: value.artifact.path },
-    },
+    { name: "inspect_binary_layout", arguments: { path: value.artifact.path } },
     { toolDefinition: schemas.toolDefinition },
   );
   const evidence = assertRecordedMcpEvidence(
@@ -368,7 +372,7 @@ it("records inline layout with compact schemas and canonical path checks", async
   });
   const relative = await client.callTool({
     name: "inspect_binary_layout",
-    arguments: { detail: "complete", path: "relative.elf" },
+    arguments: { path: "relative.elf" },
   });
   expect(parseMcpToolError(relative).error.code).toBe("invalid_request");
   expect(providerCalls).toBe(1);
@@ -389,19 +393,16 @@ it("profiles real bytes with exact offsets, valid advertised schemas and read-on
     throw new Error("No provider needed");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "entropy-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "entropy-contract", version: "1" },
+    resources,
+  );
   for (const [options, field, reason] of [
     [{ detail: "summary", surprise: true }, "surprise", "unknown_argument"],
     [{ block_size: 257 }, "block_size", "invalid_value"],
@@ -421,7 +422,7 @@ it("profiles real bytes with exact offsets, valid advertised schemas and read-on
   );
   expect(ajv.validate(inputSchema, { path, surprise: true })).toBe(false);
   const response = await client.callTool(
-    { name: "inspect_byte_entropy", arguments: { detail: "complete", path } },
+    { name: "inspect_byte_entropy", arguments: { path } },
     { toolDefinition },
   );
   expect(response.isError).not.toBe(true);
@@ -450,7 +451,7 @@ it("profiles real bytes with exact offsets, valid advertised schemas and read-on
     (
       await client.callTool({
         name: "inspect_byte_entropy",
-        arguments: { detail: "complete", path, offset: 999999 },
+        arguments: { path, offset: 999999 },
       })
     ).isError,
   ).toBe(true);
@@ -472,26 +473,23 @@ it("records a portable export inventory through MCP without a binary target", as
     throw new Error("deep provider must not start");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "native-exports-contract", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const resources: Array<{ close(): Promise<void> }> = [];
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
+    for (const resource of resources) await resource.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await connectFixtureClient(
+    server,
+    { name: "native-exports-contract", version: "1" },
+    resources,
+  );
   const schemas = await advertisedMcpToolSchemas(
     client,
     "inspect_native_exports",
   );
   expect(schemas.ajv.validate(schemas.inputSchema, { path })).toBe(true);
   const response = await client.callTool(
-    { name: "inspect_native_exports", arguments: { detail: "complete", path } },
+    { name: "inspect_native_exports", arguments: { path } },
     { toolDefinition: schemas.toolDefinition },
   );
   expect(
@@ -523,7 +521,7 @@ it("records a portable export inventory through MCP without a binary target", as
   );
   const relative = await client.callTool({
     name: "inspect_native_exports",
-    arguments: { detail: "complete", path: "relative.so" },
+    arguments: { path: "relative.so" },
   });
   expect(parseMcpToolError(relative).error).toMatchObject({
     code: "invalid_request",

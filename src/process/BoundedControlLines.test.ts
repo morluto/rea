@@ -189,3 +189,18 @@ describe("bounded control line stream ownership", () => {
     },
   );
 });
+
+it("buffers actual fragmented bytes independently of the configured ceiling", async () => {
+  const parts = [
+    Buffer.from("a"),
+    Buffer.from("bc"),
+    Buffer.from("def\r"),
+    Buffer.from("\nx"),
+    Buffer.from("yz\n"),
+  ];
+  expect(await collect(parts, Number.MAX_SAFE_INTEGER)).toEqual([
+    ok("abcdef"),
+    ok("xyz"),
+  ]);
+  expect(await collect(parts, 6)).toEqual([ok("abcdef"), ok("xyz")]);
+});

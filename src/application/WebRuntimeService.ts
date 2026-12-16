@@ -3,43 +3,44 @@ import { z } from "zod";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { WebRuntimePort } from "../ports/WebRuntimePort.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisOutputError,
+  cancelledBy,
+} from "../domain/analysisErrorCore.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { err, type Result } from "../domain/result.js";
 import {
-  observeWebExecutionInputSchema,
   webExecutionSchema,
   webExecutionObservationSchema,
+  type ObserveWebExecutionInput,
 } from "../domain/webExecution.js";
 import {
-  inspectWebEventListenersInputSchema,
   webEventListenersSchema,
   webEventListenersObservationSchema,
+  type InspectWebEventListenersInput,
 } from "../domain/webEventListeners.js";
 import {
   completeProviderEvidence,
   keepIncompleteObservation,
 } from "./ProviderOperationExecution.js";
-import { parseAnalysisInput } from "./AnalysisInput.js";
 
 /** Shared public workflows keep instrumentation and listener inspection independently selectable. */
 export class WebRuntimeService {
   constructor(readonly provider: WebRuntimePort) {}
 
-  /** Observe externally triggered execution; selection authorizes the declared instrumentation. */
+  /**
+   * Observe externally triggered execution; selection authorizes the
+   * declared instrumentation. Each adapter admits the input with the
+   * contract schema, which resolves the endpoint transport once.
+   */
   async observe(
-    rawInput: unknown,
+    input: ObserveWebExecutionInput,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const operation = "observe_web_execution";
-    const parsed = parseAnalysisInput(
-      operation,
-      rawInput,
-      observeWebExecutionInputSchema,
-      options?.signal,
-    );
-    if (!parsed.ok) return parsed;
-    const result = await this.provider.observeExecution(parsed.value, options);
+    if (options?.signal?.aborted)
+      return err(cancelledBy(operation, options.signal));
+    const result = await this.provider.observeExecution(input, options);
     if (!result.ok)
       return this.retainRuntimePartial(
         result.error,
@@ -50,32 +51,24 @@ export class WebRuntimeService {
             return undefined;
           const verified = webExecutionObservationSchema.safeParse(partial);
           if (!verified.success) return undefined;
-          return this.evidence(operation, parsed.value, verified.data);
+          return this.evidence(operation, input, verified.data);
         },
       );
     const verified = webExecutionSchema.safeParse(result.value);
     if (!verified.success)
       return err(new AnalysisOutputError(operation, verified.error.message));
-    return this.evidence(operation, parsed.value, verified.data, options);
+    return this.evidence(operation, input, verified.data, options);
   }
 
   /** Inspect one selected node's listener declarations without dispatching an event. */
   async inspect(
-    rawInput: unknown,
+    input: InspectWebEventListenersInput,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const operation = "inspect_web_event_listeners";
-    const parsed = parseAnalysisInput(
-      operation,
-      rawInput,
-      inspectWebEventListenersInputSchema,
-      options?.signal,
-    );
-    if (!parsed.ok) return parsed;
-    const result = await this.provider.inspectEventListeners(
-      parsed.value,
-      options,
-    );
+    if (options?.signal?.aborted)
+      return err(cancelledBy(operation, options.signal));
+    const result = await this.provider.inspectEventListeners(input, options);
     if (!result.ok)
       return this.retainRuntimePartial(
         result.error,
@@ -87,13 +80,13 @@ export class WebRuntimeService {
           const verified =
             webEventListenersObservationSchema.safeParse(partial);
           if (!verified.success) return undefined;
-          return this.evidence(operation, parsed.value, verified.data);
+          return this.evidence(operation, input, verified.data);
         },
       );
     const verified = webEventListenersSchema.safeParse(result.value);
     if (!verified.success)
       return err(new AnalysisOutputError(operation, verified.error.message));
-    return this.evidence(operation, parsed.value, verified.data, options);
+    return this.evidence(operation, input, verified.data, options);
   }
 
   /** Promote a schema-valid partial, or keep a JSON snapshot of an incomplete one. */
@@ -120,9 +113,7 @@ export class WebRuntimeService {
 
   private evidence(
     operation: string,
-    input:
-      | z.infer<typeof observeWebExecutionInputSchema>
-      | z.infer<typeof inspectWebEventListenersInputSchema>,
+    input: ObserveWebExecutionInput | InspectWebEventListenersInput,
     result:
       | z.infer<typeof webExecutionObservationSchema>
       | z.infer<typeof webEventListenersObservationSchema>,
@@ -162,7 +153,9 @@ export class WebRuntimeService {
         {
           predicateType: `rea.${operation.replaceAll("_", "-")}`,
           operation,
-          parameters: input,
+          // A browser socket's identifier gates access, so Evidence keeps
+          // the redacted endpoint.
+          parameters: { ...input, cdp_endpoint: input.cdp_endpoint.recorded },
           result,
           confidence: "observed",
           authority: "external-service",

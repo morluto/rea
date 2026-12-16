@@ -1,3 +1,4 @@
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { withCanonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -14,7 +15,8 @@ import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
 } from "../dist/process/ProviderProcess.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { ghidraFixtureHome } from "./lib/ghidra-fixture-home.mjs";
+import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import {
   requireMcpLifecycleResult,
   requireMcpOutput,
@@ -32,6 +34,7 @@ import {
   closeVerifierResources,
 } from "./lib/verifier-cleanup.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
@@ -47,13 +50,7 @@ if (process.env.GHIDRA_INSTALL_DIR === undefined)
   throw new Error(
     "Set GHIDRA_INSTALL_DIR to a bring-your-own Ghidra installation.",
   );
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
-  installDir: process.env.GHIDRA_INSTALL_DIR,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
+const installation = await inspectVerifierGhidraFromEnvironment(process.env);
 assert.equal(installation.status, "available", JSON.stringify(installation));
 
 const run = createVerifierRun();
@@ -668,34 +665,14 @@ await withVerifierFixture(workspaceFixture, async () => {
     if (stderr.trim()) process.stderr.write(stderr);
     primaryFailure = error;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await workspaceFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw workspaceFixture.retainedError(
-      `Raw-binary verification failed; retained workspace: ${workspace}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "Raw-binary verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw workspaceFixture.retainedError(
-      `Raw-binary verification interrupted; retained diagnostic workspace: ${workspace}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "Raw-binary",
+    failureWorkspace: "workspace",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;
@@ -780,7 +757,10 @@ async function verifyCrossBlockProject(target, targetSha256) {
       "-postScript",
       "ReaCrossBlockFixture.java",
     ],
-    env,
+    env: {
+      ...env,
+      ...(await ghidraFixtureHome(join(workspace, "fixture-home"))),
+    },
     runId: run.run_id,
     expectedCommand: null,
     signal: commandInterruption.signal,
@@ -926,12 +906,7 @@ async function fingerprintFiles(directory) {
       const name = join(relative, entry.name);
       if (entry.isDirectory()) await visit(name);
       else if (entry.isFile())
-        result.push([
-          name,
-          createHash("sha256")
-            .update(await readFile(join(directory, name)))
-            .digest("hex"),
-        ]);
+        result.push([name, await sha256File(join(directory, name))]);
       else throw new Error(`Unexpected project entry: ${name}`);
     }
   };

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import {
   AnalysisCleanupLease,
@@ -21,6 +22,7 @@ import {
 import { CdpConnection } from "./CdpConnection.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 /** Typed ownership facts shared by transport errors and their adapter projections. */
 class CdpTransportCleanupFailure extends ProviderCleanupError {
@@ -118,7 +120,7 @@ export class CdpTargetSessionOwner {
   readonly #pendingBrowserSockets = new Map<string, PendingBrowserSocket>();
   #closing = false;
   #admissions = 0;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   readonly #admissionWaiters = new Set<() => void>();
 
   /** Reuse an admitted healthy browser socket for `url`, or coalesce a cold connect. */
@@ -244,9 +246,8 @@ export class CdpTargetSessionOwner {
         }, reject);
       };
       if (options.signal !== undefined) {
-        options.signal.addEventListener("abort", onAbort, { once: true });
-        waiter.detachAbort = () =>
-          options.signal?.removeEventListener("abort", onAbort);
+        const subscription = addAbortListener(options.signal, onAbort);
+        waiter.detachAbort = () => subscription[Symbol.dispose]();
       }
       activePending.waiters.add(waiter);
       if (options.signal?.aborted === true) {
@@ -554,11 +555,7 @@ export class CdpTargetSessionOwner {
     this.#closing = true;
     this.#browserSockets.clear();
     this.#candidateBrowserSockets.clear();
-    this.#closePromise ??= this.#closeAll().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    return this.#closeAttempt.run(() => this.#closeAll());
   }
 
   /** Retry retained failures, including failed shared-socket closes with active peers. */

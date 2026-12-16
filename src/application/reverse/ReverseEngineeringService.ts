@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { capturedProviderOutput } from "../../process/capturedProviderOutput.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
@@ -40,7 +41,6 @@ import {
 } from "../../domain/analysisErrorCore.js";
 import {
   AnalysisError,
-  type AnalysisCapturedOutput,
   type AnalysisCleanupObservation,
   type AnalysisErrorOptions,
 } from "../../domain/analysisErrorBase.js";
@@ -110,6 +110,7 @@ import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
 import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { RetryableClose } from "../../kernel/RetryableClose.js";
 
 export type ReverseEngineeringOperation =
   | "inspect_with_objdump"
@@ -284,7 +285,7 @@ export class ReverseEngineeringService {
   /** Output capture admitted across active operations. */
   readonly #reservedOutput = new Budget(MAX_ACTIVE_CAPTURE_BYTES);
   #closing = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   #dispatched = 0;
   readonly #outcomes = new Map<
     ReverseEngineeringOperation,
@@ -329,40 +330,64 @@ export class ReverseEngineeringService {
       );
       bindArtifactFileCleanup(cause, failure);
     }
-    for (const [owner, retained] of this.#pendingCleanup) {
-      let stopped: Awaited<ReturnType<ProviderProcessSupervisor["stop"]>>;
-      try {
-        stopped = await owner.stop();
-      } catch (cause) {
-        stopped = {
-          status: "incomplete",
-          reason: errorMessage(cause),
-        };
+    // A stop await yields. Commands that already passed admission can register
+    // another owner during that yield, and a concurrent retry can confirm one
+    // this attempt is still stopping. Keep visiting owners that appear, but
+    // visit each identity once per attempt: an incomplete stop must not replace
+    // an owner another retry has already confirmed. Success requires the map
+    // to be empty, because admission stays blocked only while this attempt
+    // reports cleanup unresolved.
+    const visited = new Set<RetainedCleanupOwner>();
+    for (;;) {
+      const owners = [...this.#pendingCleanup.keys()].filter(
+        (owner) => !visited.has(owner),
+      );
+      if (owners.length === 0) {
+        if (failure !== undefined || this.#pendingCleanup.size === 0) break;
+        // Confirmed, then registered again under the same owner identity.
+        visited.clear();
+        continue;
       }
-      if (stopped.status === "incomplete") {
-        const observation = {
-          reason: stopped.reason,
-          resources: retained.observation.resources,
-        };
-        let retryFailure = retained.retryFailure;
-        if (retryFailure === undefined) {
-          retryFailure = retained.release.bind(
-            new AnalysisOutputError(
-              operation,
-              "A previous provider process still requires cleanup.",
-              { cleanup: observation },
-            ),
-          );
+      for (const owner of owners) {
+        visited.add(owner);
+        let stopped: Awaited<ReturnType<ProviderProcessSupervisor["stop"]>>;
+        try {
+          stopped = await owner.stop();
+        } catch (cause) {
+          stopped = {
+            status: "incomplete",
+            reason: errorMessage(cause),
+          };
         }
-        this.#pendingCleanup.set(owner, {
-          observation,
-          release: retained.release,
-          retryFailure,
-        });
-        if (failure === undefined) failure = retryFailure;
-      } else {
-        retained.release.confirm();
-        this.#pendingCleanup.delete(owner);
+        // A concurrent retry may have confirmed this owner meanwhile. A verified
+        // stop is authoritative; an incomplete one never resurrects a confirmed
+        // owner from this retry's stale snapshot.
+        const current = this.#pendingCleanup.get(owner);
+        if (stopped.status === "incomplete") {
+          if (current === undefined) continue;
+          const observation = {
+            reason: stopped.reason,
+            resources: current.observation.resources,
+          };
+          const retryFailure =
+            current.retryFailure ??
+            current.release.bind(
+              new AnalysisOutputError(
+                operation,
+                "A previous provider process still requires cleanup.",
+                { cleanup: observation },
+              ),
+            );
+          this.#pendingCleanup.set(owner, {
+            observation,
+            release: current.release,
+            retryFailure,
+          });
+          if (failure === undefined) failure = retryFailure;
+        } else {
+          current?.release.confirm();
+          this.#pendingCleanup.delete(owner);
+        }
       }
     }
     return failure === undefined ? ok(null) : err(failure);
@@ -425,13 +450,9 @@ export class ReverseEngineeringService {
 
   close(): Promise<void> {
     this.#closing = true;
-    this.#closePromise ??= this.#closeActiveOperationsAndCleanup().catch(
-      (cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      },
+    return this.#closeAttempt.run(() =>
+      this.#closeActiveOperationsAndCleanup(),
     );
-    return this.#closePromise;
   }
 
   async #closeActiveOperationsAndCleanup(): Promise<void> {
@@ -583,16 +604,19 @@ export class ReverseEngineeringService {
             },
             {
               retryable: true,
+              // Live concurrency and reserved-output admission free as active commands finish.
+              measuredExhaustion: true,
               remediationAction: `Wait for active objdump or rizin work to finish, then retry, or lower max_output_bytes to fit the ${String(MAX_ACTIVE_CAPTURE_BYTES)}-byte aggregate capture admission. This live capacity has no runtime override; command_timeout_ms does not raise it. No restart is required.`,
             },
           ),
         ),
       );
     const controller = new AbortController();
+    let subscription: Disposable | undefined;
     const relayAbort = (): void => controller.abort(signal?.reason);
     if (signal instanceof AbortSignal) {
       if (signal.aborted) relayAbort();
-      else signal.addEventListener("abort", relayAbort, { once: true });
+      else subscription = addAbortListener(signal, relayAbort);
     }
     const operationSignal =
       signal === undefined || signal instanceof AbortSignal
@@ -615,7 +639,7 @@ export class ReverseEngineeringService {
           : result,
       )
       .finally(() => {
-        signal?.removeEventListener("abort", relayAbort);
+        subscription?.[Symbol.dispose]();
         this.#activeOperations.delete(controller);
         this.#reservedOutput.refund(outputBudgetBytes);
       });
@@ -814,7 +838,7 @@ export class ReverseEngineeringService {
             ...(cause.capabilityError.userMessage === undefined
               ? {}
               : { userMessage: cause.capabilityError.userMessage }),
-            retryable: cause.capabilityError.retryable,
+            retry: cause.capabilityError.retry,
             ...ownedCleanupOptions(cause),
           },
         );
@@ -935,7 +959,9 @@ export class ReverseEngineeringService {
           controlFailure.message,
           {
             cause,
-            retryable: controlFailure.retryable,
+            ...(controlFailure.retryable
+              ? { retry: "same_call" as const }
+              : {}),
             userMessage: controlFailure.message,
             remediationAction: remediation,
             diagnostics: {

@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-import { createGhidraVerifierMcpOperations } from "./lib/ghidra-verifier-mcp.mjs";
+import {
+  assertReplay,
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { assertGhidraMappedBytes } from "./lib/real-ghidra-file-offsets.mjs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import {
   inspectPowerPcReadelf,
@@ -17,7 +20,7 @@ import {
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { buildPowerPcFixture } from "../tests/conformance/ghidra/ppc-fixture.mjs";
 import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
 import {
@@ -27,12 +30,9 @@ import {
 } from "./lib/verifier-run.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
-import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
 // Optional cross-target lane. No tool acquisition and no target execution.
 if (process.argv.length !== 2)
@@ -41,44 +41,16 @@ if (!["linux", "darwin"].includes(process.platform))
   throw new Error(
     "PowerPC verification requires a supported Linux/macOS Ghidra host",
   );
-if (process.env.GHIDRA_INSTALL_DIR === undefined)
-  throw new Error("Missing prerequisite: caller-supplied GHIDRA_INSTALL_DIR");
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
-  installDir: process.env.GHIDRA_INSTALL_DIR,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
-if (installation.status !== "available")
-  throw new Error(
-    `Ghidra prerequisite unavailable: ${JSON.stringify(installation)}`,
-  );
+const installation = await requireVerifierGhidraInstallation(process.env);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
 // Refuse a host without the fixture toolchain before allocating anything.
 await requireLaneToolchain("ppc");
-const workspaceFixture = await VerifierFixture.open({
-  prefix: "rea-ppc-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
-  private: false,
-});
-const workspace = workspaceFixture.path;
-const runtime = join(workspace, "runtime");
-await mkdir(runtime);
-const env = {
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  TMPDIR: runtime,
-  REA_LOG_LEVEL: "silent",
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_PROCESS_RUN_ID: run.run_id,
-  GHIDRA_INSTALL_DIR: installation.installDir,
-  JAVA_HOME: installation.javaHome,
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-};
-for (const setting of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"]) {
-  if (process.env[setting] !== undefined) env[setting] = process.env[setting];
-}
+const { workspaceFixture, workspace, env } = await openGhidraVerifierWorkspace(
+  "rea-ppc-proof-",
+  installation,
+  run.run_id,
+);
 const commands = await createVerifierCommands();
 const reports = [];
 let primaryFailure;
@@ -95,19 +67,11 @@ try {
     );
     assert.equal(resolved.value.sha256, fixture.sha256);
     const snapshotPath = join(workspace, "ppc.snapshot.json");
-    const transport = new StdioClientTransport({
-      command: process.execPath,
-      args: [entrypoint, "mcp"],
+    const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+      entrypoint,
       env,
-      stderr: "pipe",
-    });
-    const client = completeEvidenceClient(
-      new Client({ name: "rea-real-ppc-proof", version: "1" }),
+      "rea-real-ppc-proof",
     );
-    let stderr = "";
-    transport.stderr?.on("data", (chunk) => {
-      stderr = (stderr + chunk.toString()).slice(-65536);
-    });
     const call = createGhidraVerifierMcpOperations(client, {
       timeout: 180000,
     }).decodedCall(requireMcpOperationResult);
@@ -215,21 +179,7 @@ try {
         }),
       );
       assert.ok(dossier.pseudocode.trim().length > 0);
-      const mapping = await call("address_to_file_offset", {
-        address: entry.address,
-      });
-      const memory = await call("read_bytes", {
-        address: entry.address,
-        length: 16,
-      });
-      const sourceBytes = await readFile(fixture.path);
-      assert.equal(memory.returned_bytes, 16);
-      assert.equal(
-        memory.bytes_hex,
-        sourceBytes
-          .subarray(mapping.file_offset, mapping.file_offset + 16)
-          .toString("hex"),
-      );
+      await assertGhidraMappedBytes(call, fixture.path, entry.address);
       const saved = await call("close_binary", {
         snapshot_path: snapshotPath,
       });
@@ -248,13 +198,7 @@ try {
           parseEvidence(evidence).subject?.identity.architecture,
           "powerpc",
         );
-      await call("open_binary", {
-        path: fixture.path,
-        provider_id: "ghidra",
-        snapshot_path: snapshotPath,
-      });
-      assert.deepEqual(await call("list_procedures"), procedures);
-      await call("close_binary");
+      await assertReplay(call, fixture.path, snapshotPath, procedures);
 
       // Same public operation through CLI, not a private injected provider.
       const cli = await commands.exec(
@@ -281,9 +225,7 @@ try {
       assert.equal(cliDossier.procedure.address, dossier.procedure.address);
       assert.ok(cliDossier.pseudocode.trim().length > 0);
       assert.equal(
-        createHash("sha256")
-          .update(await readFile(fixture.path))
-          .digest("hex"),
+        await sha256File(fixture.path),
         fixture.sha256,
         "Analysis modified the source executable",
       );
@@ -305,9 +247,12 @@ try {
         status: "passed",
       });
     } catch (cause) {
-      throw new Error(`PowerPC verification failed; MCP stderr: ${stderr}`, {
-        cause,
-      });
+      throw new Error(
+        `PowerPC verification failed; MCP stderr: ${readStderr()}`,
+        {
+          cause,
+        },
+      );
     } finally {
       try {
         await client.close();

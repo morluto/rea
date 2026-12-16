@@ -16,7 +16,7 @@ import {
   ArtifactResourceScope,
   AnalysisCleanupLease,
   ArtifactReaderFailure,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   SafeOutputTree,
   SafeOutputTreeCreationFailure,
 } from "../../resources/index.js";
@@ -26,11 +26,11 @@ import {
   AnalysisCapabilityUnavailableError,
   AnalysisOutputError,
   cancelledBy,
-  carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import {
   javascriptRecoveryResultSchema,
   type JavaScriptRecoveryInput,
+  type JavaScriptRecoveryPartialObservation,
 } from "../../domain/javascript/javascriptRecovery.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
@@ -63,7 +63,6 @@ interface PendingRecoveryCleanup {
 /** Serialized recovery adapter retaining failed process, workspace and publication cleanup. */
 export class WakaruProvider implements JavaScriptRecoveryPort {
   readonly #resources = new ArtifactResourceScope();
-  #tail: Promise<void> = Promise.resolve();
   readonly #closeState = new QueuedProviderClose();
   #pendingCleanup:
     | {
@@ -86,18 +85,10 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
     input: JavaScriptRecoveryInput,
     options?: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
-    if (this.#closeState.requested)
-      return Promise.resolve(err(this.#closedError()));
-    const operation = this.#tail.then(() =>
-      this.#closeState.requested
-        ? err(this.#closedError())
-        : this.#recover(input, options),
+    return this.#closeState.run(
+      () => this.#recover(input, options),
+      () => err(this.#closedError()),
     );
-    this.#tail = operation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return operation;
   }
 
   #closedError(): AnalysisCapabilityUnavailableError {
@@ -183,18 +174,14 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
         primary instanceof ArtifactReaderFailure &&
         primary.reason === "cancelled" &&
         primary.cleanup === undefined
-          ? cancelledBy(
-              OPERATION,
-              carriedReason(artifactFileCancellationCause(primary)),
-              {
-                ...(primary.partialObservation === undefined
-                  ? {}
-                  : { partialObservation: primary.partialObservation }),
-                ...(reportFailure === undefined
-                  ? {}
-                  : { capturedOutput: reportFailure.capturedOutput }),
-              },
-            )
+          ? artifactFileCancellationError(OPERATION, primary, {
+              ...(primary.partialObservation === undefined
+                ? {}
+                : { partialObservation: primary.partialObservation }),
+              ...(reportFailure === undefined
+                ? {}
+                : { capturedOutput: reportFailure.capturedOutput }),
+            })
           : primary;
       const residuals: string[] = [];
       const cleanupFailures: { resource: string; reason: string }[] = [];
@@ -324,7 +311,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
                     result: javascriptRecoveryResultSchema.parse(
                       execution.result,
                     ),
-                  },
+                  } satisfies JavaScriptRecoveryPartialObservation,
                 }
               : (failure instanceof AnalysisError ||
                     failure instanceof ArtifactReaderFailure) &&
@@ -364,7 +351,7 @@ export class WakaruProvider implements JavaScriptRecoveryPort {
   }
 
   async close(): Promise<void> {
-    return this.#closeState.closeAfter(this.#tail, () => this.#retire());
+    return this.#closeState.close(() => this.#retire());
   }
 
   async #retire(): Promise<ProviderCleanupError | undefined> {

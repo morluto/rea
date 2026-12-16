@@ -3,6 +3,7 @@ import { expect, it as test } from "vitest";
 import { executeFunctionAnalysisEvidence } from "../../../../src/application/FunctionAnalysisEvidence.js";
 import { EnhancedTools } from "../../../../src/application/EnhancedTools.js";
 import { fakeKunaCalls, setFakeKunaBehavior } from "./fakeKuna.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 import { FUNCTIONS, run, session } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
@@ -430,8 +431,17 @@ it("stops an abandoned graph and allows retry on the same session", async () => 
         ),
       )
       .toBe(true);
+    const graph = (await fakeKunaCalls(kuna)).find(
+      ({ argv }) => argv[0] === "decompile-graph",
+    );
+    if (graph === undefined) throw new Error("decompile-graph was not called");
     controller.abort();
-    expect(await first).toMatchObject({ ok: false });
+    expect(await first).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError" },
+    });
+    // Cancellation stopped the hung graph child, not only its waiter.
+    await expect.poll(() => processHasStopped(graph.pid)).toBe(true);
     await setFakeKunaBehavior(kuna, { functions: FUNCTIONS });
     expect(
       (await run(client, "procedure_callees", { procedure: "main" })).result,

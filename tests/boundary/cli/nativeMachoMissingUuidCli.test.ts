@@ -144,7 +144,7 @@ describe.skipIf(process.platform !== "darwin")(
           const expectedRefusal = {
             code: "unsupported_target",
             category: "unsupported_target",
-            retry: "none",
+            retry_class: "never",
             details: {
               path,
               failure_kind: "unsupported",
@@ -160,7 +160,8 @@ describe.skipIf(process.platform !== "darwin")(
               ),
               captured_output: {
                 stdout: expect.stringMatching(diagnosticPattern),
-                exit_code: 1,
+                // Xcode 26 dyld_info exits 1 after the refusal; Xcode 16 exits 0.
+                exit_code: expect.toBeOneOf([0, 1]),
                 signal: null,
                 truncated: false,
               },

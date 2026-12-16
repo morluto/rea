@@ -46,6 +46,7 @@ import {
   nativeMachoTarget,
   nativeResolvedToolFixture,
 } from "../../../fixtures/nativeCommands.js";
+import { expectRemoved } from "../../../support/expectRemoved.js";
 
 const EVENT = {
   sequence: 0,
@@ -173,7 +174,8 @@ const fixtureTracer = (
       if (configPath === undefined)
         throw new Error("fake LLDB launcher was not called");
       const root = dirname(configPath);
-      if (outcome === "cancelled") await expect(access(root)).rejects.toThrow();
+      if (outcome === "cancelled")
+        await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
       else {
         // The simulated launcher reported incomplete cleanup without returning
         // its process owner. That absence cannot establish completion.
@@ -1185,7 +1187,7 @@ describe("LLDB target proof read by cleanup retry", () => {
           if (published === "no target created") {
             expect(close.ok).toBe(true);
             expect(result.error.cleanupIncomplete).toBe(false);
-            await expect(access(retainedRoot ?? "")).rejects.toThrow();
+            await expectRemoved(retainedRoot);
             return;
           }
           expect(close.ok).toBe(false);
@@ -1649,7 +1651,9 @@ describe("LLDB pre-target phase proof", () => {
       "evidence_integrity_mismatch",
     );
     if (firstRuntime === undefined) throw new Error("LLDB was not launched");
-    await expect(access(firstRuntime)).rejects.toThrow();
+    await expect(access(firstRuntime)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     const retried = await tracer.trace(request);
     expect(launches).toBe(2);
@@ -1698,7 +1702,9 @@ describe("LLDB retains ambiguous target ownership", () => {
     expect(result.error.cleanup).toBeUndefined();
     expect(configPath).toBeDefined();
     if (configPath !== undefined)
-      await expect(access(dirname(configPath))).rejects.toThrow();
+      await expect(access(dirname(configPath))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
   });
 
   it("keeps a post-target integrity rejection unresolved when its PID is missing", async () => {

@@ -310,7 +310,7 @@ const symbolicImage = (
     ...(layout.symbolTags ?? [
       [6n, 0x200n],
       [11n, 24n],
-      ...(layout.definition === undefined || layout.hash === "none"
+      ...(layout.hash === "none"
         ? []
         : [
             [layout.hash === "gnu" ? 0x6ffffef5n : 4n, 0x280n] as [
@@ -338,6 +338,8 @@ const symbolicImage = (
     bytes[0x200 + 24 + 4] = 0x10 | (layout.definition.type ?? 1);
     bytes.writeUInt16LE(layout.definition.section ?? 1, 0x200 + 24 + 6);
     bytes.writeBigUInt64LE(layout.definition.value, 0x200 + 24 + 8);
+  }
+  if (layout.hash !== "none") {
     const words =
       layout.hash === "gnu" ? [1, 1, 1, 0, 0, 0, 1, 1] : [1, 2, 1, 0, 0];
     words.forEach((value, index) =>
@@ -356,6 +358,7 @@ const symbolicImage32 = (kind: number, symbolSize: number): Buffer => {
     [19, 8],
     [6, 0x200],
     [11, 16],
+    [4, 0x280],
     [0, 0],
   ] as const;
   dynamic.forEach(([tag, value], index) => {
@@ -365,6 +368,9 @@ const symbolicImage32 = (kind: number, symbolSize: number): Buffer => {
   bytes.writeUInt32LE(0x300, 0x100);
   bytes.writeUInt32LE((1 << 8) | kind, 0x104);
   bytes.writeUInt32LE(symbolSize, 0x200 + 16 + 8);
+  [1, 2, 1, 0, 0].forEach((value, index) =>
+    bytes.writeUInt32LE(value, 0x280 + index * 4),
+  );
   return bytes;
 };
 
@@ -409,8 +415,10 @@ const walkPointers = walker(false);
 it.each([
   ["AArch64 ABS64", 183, 257, 0x4020n],
   ["AArch64 GLOB_DAT", 183, 1025, 0x4020n],
+  ["AArch64 JUMP_SLOT", 183, 1026, 0x4020n],
   ["x86-64 absolute", 62, 1, 0x4020n],
   ["x86-64 GLOB_DAT", 62, 6, 0x4000n],
+  ["x86-64 JUMP_SLOT", 62, 7, 0x4000n],
   ["RISC-V RV64 absolute", 243, 2, 0x4020n],
 ] as const)(
   "derives %s from image definitions only when requested",
@@ -485,6 +493,79 @@ it.each([
     definition: { value: 0x4000n, section, type },
   });
   expect(walk(bytes, undefined, 183, 64, true).writes[0]?.value).toBeNull();
+});
+
+it.each([
+  ["AArch64 ABS64", 183, 257, false],
+  ["AArch64 GLOB_DAT", 183, 1025, false],
+  ["AArch64 JUMP_SLOT", 183, 1026, false],
+  ["x86-64 absolute", 62, 1, false],
+  ["x86-64 GLOB_DAT", 62, 6, true],
+  ["x86-64 JUMP_SLOT", 62, 7, true],
+] as const)(
+  "marks %s binding a valueless undefined symbol as imported",
+  (_name, machine, kind, ignoresAddend) => {
+    const imported = (value: bigint, addend: bigint, imageDefinitions = true) =>
+      walk(
+        symbolicImage(BigInt(kind), 0n, {
+          definition: { value, section: 0 },
+          addend,
+        }),
+        undefined,
+        machine,
+        64,
+        imageDefinitions,
+      ).writes[0];
+    expect(imported(0n, 0n)).toMatchObject({ value: null, imported: true });
+    // A loader can accept an executable's canonical PLT address for non-PLT
+    // lookups, and an addend can reach any address from the binding.
+    expect(imported(0x4000n, 0n)).toMatchObject({
+      value: null,
+      imported: false,
+    });
+    expect(imported(0n, 0x20n)).toMatchObject({
+      value: null,
+      imported: ignoresAddend,
+    });
+    expect(imported(0n, 0n, false)).toMatchObject({
+      value: null,
+      imported: false,
+    });
+  },
+);
+
+it("reports an imported word only while no other write shares it", () => {
+  const values = (bytes: Buffer) => {
+    const steps = readElfPointerValuesSteps(
+      bytes,
+      {
+        bits: 64,
+        little: true,
+        machine: 183,
+        dynamicSegments: [{ offset: 0n, size: 0x100n }],
+        mappings: [{ address: 0n, offset: 0, size: bytes.length }],
+        zeroFills: [],
+      },
+      1 << 20,
+      { symbolResolution: "image-definitions" },
+    );
+    let next = steps.next();
+    while (!next.done) next = steps.next();
+    return next.value;
+  };
+  const layout = { definition: { value: 0n, section: 0 }, records: 2 };
+  const imported = values(symbolicImage(1026n, 0n, layout));
+  expect(imported.importedAt(0x300n)).toBe(true);
+  expect(imported.unsignedAt(0x300n, 8)).toBeUndefined();
+  expect(imported.importedAt(0x308n)).toBe(false);
+  // A second record at the same word, here RELATIVE, can bind this image.
+  const shared = symbolicImage(1026n, 0n, layout);
+  shared.writeBigUInt64LE(1027n, 0x120);
+  shared.writeBigInt64LE(0x1234n, 0x128);
+  expect(values(shared).importedAt(0x300n)).toBe(false);
+  const overlapped = symbolicImage(1026n, 0n, layout);
+  overlapped.writeBigUInt64LE(0x304n, 0x118);
+  expect(values(overlapped).importedAt(0x300n)).toBe(false);
 });
 
 it("keeps an unbounded symbol table unknown without losing RELATIVE facts", () => {
@@ -619,13 +700,22 @@ it("writes nothing for a COPY of a zero-size symbol", () => {
 });
 
 it.each([
-  ["no DT_SYMTAB", symbolicImage(5n, 8n, { symbolTags: [[11n, 24n]] })],
+  [
+    "no DT_SYMTAB",
+    symbolicImage(5n, 8n, {
+      symbolTags: [
+        [11n, 24n],
+        [4n, 0x280n],
+      ],
+    }),
+  ],
   [
     "a nonstandard DT_SYMENT",
     symbolicImage(5n, 8n, {
       symbolTags: [
         [6n, 0x200n],
         [11n, 16n],
+        [4n, 0x280n],
       ],
     }),
   ],
@@ -636,6 +726,7 @@ it.each([
         [6n, 0x200n],
         [6n, 0x200n],
         [11n, 24n],
+        [4n, 0x280n],
       ],
     }),
   ],
@@ -645,8 +736,30 @@ it.each([
       symbolTags: [
         [6n, 0x10000n],
         [11n, 24n],
+        [4n, 0x280n],
       ],
     }),
+  ],
+  ["no hash table", symbolicImage(5n, 8n, { hash: "none" })],
+  [
+    "a symbol index past DT_HASH nchain (nonzero mapped bytes)",
+    (() => {
+      const bytes = symbolicImage(5n, 8n, { symbolIndex: 2 });
+      bytes.writeBigUInt64LE(0x99n, 0x200 + 48 + 16);
+      return bytes;
+    })(),
+  ],
+  [
+    "a symbol index past DT_HASH nchain (zero mapped bytes)",
+    symbolicImage(5n, 8n, { symbolIndex: 2 }),
+  ],
+  [
+    "a symbol index past DT_GNU_HASH",
+    (() => {
+      const bytes = symbolicImage(5n, 8n, { hash: "gnu", symbolIndex: 2 });
+      bytes.writeBigUInt64LE(0x40n, 0x200 + 48 + 16);
+      return bytes;
+    })(),
   ],
   ["symbol index 0", symbolicImage(5n, 8n, { symbolIndex: 0 })],
   [
@@ -661,6 +774,14 @@ it.each([
     pointer_coverage_known: false,
   });
   expect(() => walk(bytes)).toThrow(ElfPointerRelocationFailure);
+});
+
+it("sizes a COPY write when bounded by DT_GNU_HASH", () => {
+  const { writes, result } = walk(symbolicImage(5n, 0x18n, { hash: "gnu" }));
+  expect(writes).toMatchObject([
+    { address: 0x300n, width: 0x18, value: null, symbol_index: 1 },
+  ]);
+  expect(result).toMatchObject({ issues: [], pointer_coverage_known: true });
 });
 
 it("stops sizing COPY writes once they cover more than the file byte count", () => {
@@ -801,11 +922,6 @@ const riscvSymbolicImage32 = (kind: number, symbol = 1): Buffer => {
   bytes.writeUInt32LE(0x4000, 0x214);
   bytes[0x21c] = 0x11;
   bytes.writeUInt16LE(1, 0x21e);
-  bytes.writeInt32LE(4, 40);
-  bytes.writeUInt32LE(0x280, 44);
-  [1, 2, 1, 0, 0].forEach((value, index) =>
-    bytes.writeUInt32LE(value, 0x280 + index * 4),
-  );
   return bytes;
 };
 
@@ -830,8 +946,10 @@ it.each([32, 64] as const)(
     expect(
       walk(make(absolute), undefined, 243, bits, true).writes[0]?.value,
     ).toBe(0x3ff0n);
-    // Type 6 must never inherit x86 GLOB_DAT semantics, even for a defined symbol.
+    // Type 6 must never inherit x86 GLOB_DAT semantics, even for a defined
+    // symbol, and JUMP_SLOT (5) is not derived from image definitions.
     for (const [kind, width] of [
+      [5, bits / 8],
       [6, 4],
       [12, bits / 4],
       [58, bits / 8],

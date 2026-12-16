@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { closeVerifierResources } from "./lib/verifier-cleanup.mjs";
 import assert from "node:assert/strict";
+import { assertGhidraLoadImagesEqual } from "./lib/ghidra-load-image-parity.mjs";
 import {
   requireMcpOperationResult,
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "./lib/conformance-fixtures.mjs";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +16,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
 import { functionBodySchema } from "../dist/domain/native/functionBody.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { inspectVerifierGhidraFromEnvironment } from "./lib/ghidra-installation-inspection.mjs";
 import { buildDosMzFixture } from "../tests/conformance/ghidra/dos-mz-fixture.mjs";
 import {
   assertVerifierCleanupComplete,
@@ -41,13 +42,7 @@ if (process.env.GHIDRA_INSTALL_DIR === undefined)
   throw new Error(
     "verify:ghidra:dos prerequisite missing: GHIDRA_INSTALL_DIR (bring your own Ghidra).",
   );
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
-  installDir: process.env.GHIDRA_INSTALL_DIR,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
+const installation = await inspectVerifierGhidraFromEnvironment(process.env);
 if (installation.status !== "available")
   throw new Error(
     `verify:ghidra:dos prerequisite unavailable: ${JSON.stringify(installation)}`,
@@ -166,20 +161,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       "Each real Ghidra relocation must record its symbol observation",
     );
     const cliImage = await cliEvidence("inspect-native-load-image");
-    // Snapshot filenames are session-specific. Every measured byte/range/check is stable.
-    const stableImage = (value) => ({
-      ...value,
-      observations: {
-        ...value.observations,
-        source_files: value.observations.source_files.map(
-          ({ name: _name, ...file }) => file,
-        ),
-      },
-    });
-    assert.deepEqual(
-      stableImage(cliImage.normalized_result),
-      stableImage(image),
-    );
+    assertGhidraLoadImagesEqual(cliImage.normalized_result, image);
     const mapped = await call("address_to_file_offset", {
       address: expected.entry,
     });
@@ -579,10 +561,6 @@ verifierRun = await completeVerifierRun(run);
 process.stdout.write(
   `${JSON.stringify({ verifier_run: verifierRun, ...report, cleanup: "complete" })}\n`,
 );
-
-function digest(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 function hexBytes(bytes) {
   assert.equal(typeof bytes, "string");
   return bytes.replace(/\s/gu, "").toLowerCase();

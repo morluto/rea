@@ -28,26 +28,39 @@ import type { ByteSource } from "../byteSource.js";
 export const readBinaryContainer = (
   bytes: Buffer,
   operation: string,
+  structureBytes?: number,
 ): BinaryContainer =>
   hasElfMagic(bytes)
-    ? readElfImage(bytes, operation)
-    : readNonElfContainer(bytes);
+    ? readElfImage(
+        bytes,
+        operation,
+        structureBytes === undefined ? undefined : { structureBytes },
+      )
+    : readNonElfContainer(bytes, structureBytes);
 
 /** Read the same facts, allowing the operation to pause during ELF name decoding. */
 export const readBinaryContainerCooperative = async (
   bytes: Buffer,
   operation: string,
   pause: ZstandardFramePause,
+  structureBytes?: number,
 ): Promise<BinaryContainer> =>
   hasElfMagic(bytes)
-    ? readElfImageCooperative(bytes, operation, pause)
-    : readNonElfContainer(bytes);
+    ? readElfImageCooperative(
+        bytes,
+        operation,
+        pause,
+        structureBytes === undefined ? undefined : { structureBytes },
+      )
+    : readNonElfContainer(bytes, structureBytes);
 
 /** Stream ELF, PE, or thin Mach-O headers and sections over a range reader. */
 export const readBinaryContainerFromReader = async (
   source: ByteSource,
   operation: string,
   pause: ZstandardFramePause,
+  /** `max_structure_bytes` for native headers and tables. */
+  structureBytes?: number,
 ): Promise<BinaryContainer> => {
   const probeLength = Math.min(source.size, 64);
   const prefix =
@@ -57,13 +70,17 @@ export const readBinaryContainerFromReader = async (
         ? Buffer.alloc(0)
         : await source.readRange(0, probeLength);
   if (hasElfMagic(prefix))
-    return readElfImageFromReader(source, operation, pause);
+    return readElfImageFromReader(source, operation, pause, { structureBytes });
   if (prefix.subarray(0, 2).equals(Buffer.from("MZ")))
-    return readPeImageFromReader({
-      size: source.size,
-      prefix: source.prefix ?? prefix,
-      readRange: source.readRange,
-    });
+    return readPeImageFromReader(
+      {
+        size: source.size,
+        prefix: source.prefix ?? prefix,
+        readRange: source.readRange,
+      },
+      "mapped",
+      structureBytes,
+    );
   if (prefix.length >= 4) {
     const fatPrefix = readFatHeaderPrefix(prefix);
     if (fatPrefix.state === "incomplete" || fatPrefix.state === "parsed") {
@@ -90,16 +107,28 @@ export const readBinaryContainerFromReader = async (
         );
     }
     if (readMachoHeaderPrefixFacts(prefix).format !== null)
-      return readMachoImageFromReader(source);
+      return readMachoImageFromReader(source, structureBytes);
   }
-  throw new BinaryFormatFailure(
-    "unsupported",
-    "Only ELF, PE, and thin Mach-O native images are supported",
-  );
+  throw unrecognizedNativeImage();
 };
 
-const readNonElfContainer = (bytes: Buffer): BinaryContainer => {
-  if (bytes.subarray(0, 2).equals(Buffer.from("MZ"))) return readPeImage(bytes);
+/**
+ * No ELF, PE or Mach-O magic: these readers do not recognize the bytes, so
+ * another reader may own them. A recognized format in a form these readers do
+ * not decode, such as a universal container, stays `unsupported`.
+ */
+const unrecognizedNativeImage = (): BinaryFormatFailure =>
+  new BinaryFormatFailure(
+    "unrecognized",
+    "Only ELF, PE, and thin Mach-O native images are supported",
+  );
+
+const readNonElfContainer = (
+  bytes: Buffer,
+  structureBytes?: number,
+): BinaryContainer => {
+  if (bytes.subarray(0, 2).equals(Buffer.from("MZ")))
+    return readPeImage(bytes, "mapped", structureBytes);
   if (bytes.length >= 4) {
     const fatPrefix = readFatHeaderPrefix(bytes);
     if (fatPrefix.state === "incomplete" || fatPrefix.state === "parsed") {
@@ -127,10 +156,7 @@ const readNonElfContainer = (bytes: Buffer): BinaryContainer => {
         );
     }
     if (readMachoHeaderPrefixFacts(bytes).format !== null)
-      return readMachoImage(bytes);
+      return readMachoImage(bytes, structureBytes);
   }
-  throw new BinaryFormatFailure(
-    "unsupported",
-    "Only ELF, PE, and thin Mach-O native images are supported",
-  );
+  throw unrecognizedNativeImage();
 };

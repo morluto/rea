@@ -42,5 +42,9 @@ it("annotates a copy as a complete observation, leaving the source canonical", (
   expect(schemaAnnotations(source)).toBeUndefined();
   expect(z.toJSONSchema(operand)).toEqual(z.toJSONSchema(source));
   expect(operand.parse({ id: "x" })).toEqual({ id: "x" });
-  expect(() => operand.parse({})).toThrow();
+  expect(() => operand.parse({})).toThrow(
+    expect.objectContaining({
+      issues: [expect.objectContaining({ path: ["id"], code: "invalid_type" })],
+    }),
+  );
 });

@@ -1,3 +1,4 @@
+import { zstdByteFrame } from "../../../tests/fixtures/zstandardByteFrame.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { scheduler } from "node:timers/promises";
@@ -58,9 +59,6 @@ const inspect = async (
     await service.close();
   }
 };
-
-const zstdByteFrame = (byte: number): Buffer =>
-  Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x01, 0x09, 0x00, 0x00, byte]);
 
 it("projects a Zstandard frame-cap on section names as an adjustable limit", async () => {
   const root = await createTestTempDirectory("rea-elf-note-zstd-frames-");
