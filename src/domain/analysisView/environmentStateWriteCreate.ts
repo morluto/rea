@@ -290,7 +290,6 @@ const refineCreate = (
   return true;
 };
 
-// User fields and collection paths may themselves contain spaces and slashes.
 const sequenceKey = (field: string, collection?: string): string =>
   JSON.stringify(["sequence", field, collection]);
 
