@@ -11,7 +11,6 @@ export type FrameParentRelation =
   | "unknown"
   | "not_applicable";
 
-/** Normalized frame identity facts shared by all selected-frame consumers. */
 export interface CdpFrameIdentity {
   readonly applicability: "applicable" | "not_applicable";
   readonly selection: FrameSelection;
@@ -80,7 +79,6 @@ const frameParentFacts = (
   );
 };
 
-/** Select navigation authority from already parsed source facts. */
 export const selectCdpFrameIdentity = (
   facts: CdpFrameFacts,
   mainFrameId: string,
@@ -130,7 +128,6 @@ export const selectCdpFrameIdentity = (
   };
 };
 
-/** Source observations independent of selected-frame authority or URL policy. */
 export interface CdpFrameFacts extends Pick<
   CdpFrameIdentity,
   "frameId" | "identityIssue" | "parentRelation" | "parentId" | "parentIssue"
@@ -155,7 +152,6 @@ const loaderFacts = (source: UnknownRecord | undefined) => ({
       : null,
 });
 
-/** Parse a frame-tree or committed-document record using its declared keys. */
 export const cdpFrameRecordFacts = (
   source: UnknownRecord | undefined,
 ): CdpFrameFacts => {
@@ -169,7 +165,6 @@ export const cdpFrameRecordFacts = (
   };
 };
 
-/** The frame lifecycle events whose payload carries frame identity. */
 export type CdpFrameEventKind =
   | "navigated"
   | "attached"
@@ -177,11 +172,6 @@ export type CdpFrameEventKind =
   | "within_document"
   | "requested";
 
-/**
- * Parse one frame lifecycle event payload by its declared protocol shape. The
- * CDP event registry (`protocol/CdpEvents.ts`) is the only caller, so every
- * subscriber reads these facts rather than the raw payload.
- */
 export const cdpFrameEventPayloadFacts = (
   kind: CdpFrameEventKind,
   rawParams: unknown,

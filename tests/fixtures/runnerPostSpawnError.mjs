@@ -7,8 +7,6 @@ const supervisor = new URL(
   import.meta.url,
 ).href;
 
-// Replace only the supervisor's dependency, leaving its actual source and the
-// public wrapper intact. Other imports still use the real implementation.
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "cross-spawn" && context.parentURL === supervisor)

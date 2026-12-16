@@ -395,7 +395,6 @@ const nativePreview = (
     }[];
   } = {},
 ) => {
-  // The bridge records a numeric sidecar for every native number.
   const literals =
     sidecars ??
     Object.entries({ request, response }).flatMap(([side, fields]) =>
@@ -947,9 +946,6 @@ it.each([
 ])(
   "indexes %s million-character facet pointer by its headline prefix only",
   (_label, pointer, request) => {
-    // Count set additions, not elapsed time or heap, so every Node version
-    // catches a regression. Only the pointer and strings cut from it are this
-    // long here; indexing every ancestor added one per "/" it held.
     let longAdditions = 0;
     const add = Set.prototype.add;
     const addSpy = vi.spyOn(Set.prototype, "add").mockImplementation(function (
@@ -981,8 +977,6 @@ it.each([
   },
 );
 
-// Indexing only headline coordinates must not change what the preview
-// withholds or keeps beside many facets the headline checks never consult.
 it("keeps headline omissions and controls beside many unrelated facets", () => {
   const unrelated = Array.from({ length: 20_000 }, (_, index) => ({
     pointer: `/extension/values/${index}`,
@@ -1008,7 +1002,6 @@ it("keeps headline omissions and controls beside many unrelated facets", () => {
           producer_type: "integer",
           literal: "200",
         },
-        // A facet beneath the path says the producer held a container there.
         { pointer: "/request/path/0", producer_type: "integer", literal: "1" },
       ],
       redactions: [

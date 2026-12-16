@@ -45,8 +45,6 @@ const edge = (
     evidence: artifactEvidence(SHA, source.observations[0]?.label ?? "x"),
   });
 
-// One artifact holds two unrelated assets. Each module persists to its own
-// storage key; the second module also calls an endpoint.
 const root = node("artifact", "root");
 const firstAsset = node("javascript-asset", "first.js");
 const secondAsset = node("javascript-asset", "second.js");
@@ -127,10 +125,6 @@ describe("traverseApplicationFeature", () => {
   });
 
   it("follows a feature across relationships that point at it from both sides", () => {
-    // An IPC feature: the preload asset invokes the channel that the handler
-    // handles, and the main module loads the preload and requires a helper.
-    // Reaching the modules needs both edge directions; the shared root must
-    // not lead into the unrelated asset.
     const preloadAsset = node("javascript-asset", "preload.js");
     const preloadModule = node("javascript-module", "preload.js#module");
     const mainAsset = node("javascript-asset", "main.js");
@@ -193,7 +187,6 @@ describe("traverseApplicationFeature", () => {
   });
 
   it("returns complete one-direction paths to terminals on both sides", () => {
-    // caller -> seed -> outgoing storage; incoming storage -> caller.
     const seed = node("javascript-module", "seed.js#module");
     const caller = node("javascript-module", "caller.js#module");
     const outgoingKey = node("storage", "outgoing-key");

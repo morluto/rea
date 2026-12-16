@@ -7,7 +7,8 @@ import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { createWebScreenshotArtifact } from "../dist/domain/webScreenshot.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
@@ -33,17 +34,21 @@ const html = await readFile(
   "utf8",
 );
 const client = new Client({ name: "screenshot-regions-real", version: "1" });
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [entrypoint, "mcp"],
-  stderr: "pipe",
-});
+let transport;
 let browser;
 let browserFixture;
 let completed;
 const failures = [];
 const cases = [];
 try {
+  transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [entrypoint, "mcp"],
+    hostEnvironment: getDefaultEnvironment(),
+    cwd: process.cwd(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
   await client.connect(transport);
   browserFixture = await startRuntimeFixtureBrowser(executable, "about:blank");
   browser = await chromium.connectOverCDP(
@@ -124,7 +129,6 @@ try {
           cli_mcp_parity: true,
         });
       }
-      // A repaired component must compare equal even while another region differs.
       await page.setContent(html);
       await page.locator("header").evaluate((element) => {
         element.style.background = "#223344";
@@ -181,7 +185,7 @@ try {
     fixture,
     [
       () => client.close(),
-      () => transport.close(),
+      () => transport?.close(),
       () => browser?.close(),
       () => browserFixture?.close(),
       () => commands.close(),

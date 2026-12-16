@@ -23,12 +23,10 @@ import {
   type WebArtifactReadContext,
 } from "./WebArtifactReads.js";
 
-/** Read one digest-verified captured source under the manifest's current location. */
 export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
   constructor(
     readonly operation: WebArtifactReadContext["operation"],
     readonly resources = new ArtifactResourceScope(),
-    // The host whose filesystem holds the selected manifest.
     readonly platform: NodeJS.Platform = HOST_PLATFORM.platform,
   ) {}
 
@@ -36,7 +34,6 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
     return this.resources.close();
   }
 
-  /** Read the selected source; relocated exports retain their reported original root. */
   async load(input: SelectedWebScriptInput, options?: ExecutionOptions) {
     try {
       return await this.resources.run(() => this.#load(input, options));
@@ -79,7 +76,6 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
       acquisition.record("manifest", manifestFile, "manifest-validated");
       field = ["script_index"];
       const selected = manifest.scripts[input.script_index];
-      // A valid manifest without this index is a caller selection fault.
       if (selected === undefined)
         return err(
           acquisition.retain(
@@ -113,8 +109,6 @@ export class LocalWebScriptArtifacts implements WebScriptArtifactPort {
             ),
           ),
         );
-      // The index has selected a script. Its source metadata belongs to the
-      // manifest, rather than to the caller's index or file selection.
       callerSelected = false;
       const portable = normalizeArtifactPath(selected.content.relative_path);
       if (portable !== selected.content.relative_path)

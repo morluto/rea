@@ -8,7 +8,6 @@ import {
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
 
-/** Prove cold metadata stays unmaterialized and overload identities survive code generation. */
 export const verifyAndroidMetadata = async ({
   java,
   jar,
@@ -38,8 +37,6 @@ export const verifyAndroidMetadata = async ({
   }
   const classesFixture = await VerifierFixture.open({
     prefix: "rea-android-metadata-",
-    // A plain directory, as before: tools create directories beneath it,
-    // which a private root blocks on Windows.
     private: false,
   });
   const classes = classesFixture.path;

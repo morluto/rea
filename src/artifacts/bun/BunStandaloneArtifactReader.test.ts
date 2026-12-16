@@ -54,7 +54,6 @@ it.each(["close", "cancel"] as const)(
 it.each([9, 12, 13])(
   "does not use a %i-module budget to resolve an ambiguous Bun layout",
   async (moduleCount) => {
-    // 468 bytes admit thirteen 36-byte records and nine 52-byte records.
     const path = await writeAppendedBunGraph("rea-bun-layout-budget-", {
       modules: [{ loader: 0, moduleFormat: 0 }],
       tableLength: 468,
@@ -103,11 +102,6 @@ it("admits a unique nine-module layout at its exact budget", async () => {
 
 const LINKED_BYTECODE_PAYLOAD = 1 << 13;
 
-/**
- * Bun's linked bytecode payload: every module's bytecode runs from its cache
- * entry to the end of one payload, which `payload.bin` stores. `data.json` has
- * no bytecode. `separateLast` gives `c.js` bytecode outside the payload.
- */
 const linkedBytecodeGraph = (
   flags: number,
   separateLast = false,
@@ -145,7 +139,6 @@ it("charges and extracts a linked Bun bytecode payload once", async () => {
     "rea-bun-linked-bytecode-",
     linkedBytecodeGraph(LINKED_BYTECODE_PAYLOAD),
   );
-  // Five contents bytes plus one copy of the 16-byte payload.
   const reader = new BunStandaloneArtifactReader(
     path,
     undefined,

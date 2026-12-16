@@ -1,6 +1,5 @@
 import { splitsSurrogatePair } from "../kernel/hasUnpairedSurrogate.js";
 
-/** JSON escapes a control code unit using two or six ASCII characters. */
 export const jsonControlEscapeLength = (unit: number): number =>
   unit === 0x08 ||
   unit === 0x09 ||
@@ -10,10 +9,6 @@ export const jsonControlEscapeLength = (unit: number): number =>
     ? 2
     : 6;
 
-/**
- * JSON string-body bytes for the character at an in-range UTF-16 index.
- * A four-byte result identifies a valid pair and consumes two code units.
- */
 export const jsonStringCharacterByteLength = (
   value: string,
   index: number,
@@ -28,13 +23,10 @@ export const jsonStringCharacterByteLength = (
   return 3;
 };
 
-/** UTF-8 JSON string bytes without serialization; above budget only establishes overflow. */
 export const jsonStringByteLength = (
   value: string,
   budget = Number.POSITIVE_INFINITY,
 ): number => {
-  // Unescaped text has its native UTF-8 length. Stop before surrogate code
-  // units so the bounded loop continues to distinguish pairs from lone units.
   let index = 0;
   let bytes = 2;
   if (value.length >= 1024 && value.length + 2 <= budget) {

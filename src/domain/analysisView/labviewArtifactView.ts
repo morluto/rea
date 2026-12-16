@@ -72,11 +72,6 @@ export const labviewArtifactPageContextSchema = z.strictObject(context);
 
 type LabviewReport = z.output<typeof labviewArtifactSchema>;
 
-/**
- * Where each section sits, built once per immutable report: section `i`
- * (in block order) is `blocks[blockOf[i]].sections[sectionOf[i]]`, and
- * `byBlock` lists the section positions each block identifier owns.
- */
 interface SectionIndex {
   readonly blockOf: Uint32Array;
   readonly sectionOf: Uint32Array;
@@ -108,11 +103,6 @@ const buildSectionIndex = (report: LabviewReport): SectionIndex => {
 
 const cachedSectionIndex = cachedImmutableJsonIndex(buildSectionIndex);
 
-/**
- * Bounded projections of one retained LabVIEW inspection: a summary of the
- * container and heap facts, and paged block and section inventories. The
- * complete block inventory stays in the parent Evidence.
- */
 export const projectLabviewArtifactView = createReportProjector(
   labviewArtifactSchema,
   ["summary", "labview-artifact"],

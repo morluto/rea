@@ -85,7 +85,7 @@ it("parses metadata, tables, remote regions, and embedded configuration", async 
     caDataByteLength: 3,
     vfsCaseSensitivity: "insensitive",
   });
-  expect(parsed.npmSnapshotByteLength).toBe(3);
+  expect(parsed.npmSnapshot.length).toBe(3);
   expect(parsed.specifiers).toMatchObject({ count: 1_026, listing: "listed" });
   expect(parsed.redirects).toEqual({
     count: 1_025,
@@ -205,8 +205,6 @@ it.each([
       reason: "malformed",
       message: expect.stringContaining(`${field} length overruns`),
     });
-    // The same body could fit at this logical section size. The selected
-    // allowance must stop the parser before it tries to read the body.
     await expect(
       parseDenoSection(body + claimed + 64, read),
     ).rejects.toMatchObject({
@@ -275,7 +273,6 @@ it("keeps decoded specifiers when another remote id is missing", async () => {
   expect(parsed.specifierText.has(2)).toBe(false);
 });
 
-// Empty snapshots and specifier tables leave only their length words before redirect rows.
 const REDIRECT_METADATA = Buffer.from('{"entrypoint_key":"main.ts"}');
 const REDIRECT_ROWS =
   DENO_FIXTURE_SECTION_MAGIC.length + 8 + REDIRECT_METADATA.length + 8 + 4 + 4;

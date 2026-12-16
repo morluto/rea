@@ -4,18 +4,8 @@ import { MAX_KUBERNETES_AUDIT_LINE_BYTES } from "../artifactReaderLimits.js";
 import { isHostLimitFailure } from "../parseFailure.js";
 import { detachText } from "../../kernel/detachText.js";
 
-/**
- * Containers kept for the summary are at most three deep (the record, `user`,
- * and `groups`). Anything deeper belongs to an ignored body. The tokenizer
- * stops there so a nested body cannot grow a value tree or the parser stack.
- */
 export const KUBERNETES_AUDIT_JSON_DEPTH = 64;
-/** Longer than every owned key. A longer key cannot match and is not stored. */
 const MAX_OWNED_KEY_CHARS = 64;
-/**
- * Digits retained from a status-code significand. A longer exact integer is
- * outside the safe integer range, so the extra digits are not stored.
- */
 const MAX_NUMBER_CHARS = 24;
 
 const ROOT_STRINGS = new Set([
@@ -34,7 +24,6 @@ type AuditJsonTokenizer = (
   value: string | typeof none,
 ) => Many<Token> | typeof none;
 
-/** Retained list text. A longer list is not stored; the field stays null. */
 const LIST_TEXT_BUDGET = 128 * 1024;
 
 type StringList = {
@@ -56,15 +45,10 @@ type Frame =
 export type KubernetesAuditLineParse =
   | {
       readonly kind: "event";
-      /** Retained strings and list entries own their storage independently of the source line. */
       readonly value: Record<string, unknown>;
-      /** True when the tokenizer stopped before the record's closing brace. */
       readonly depthLimited: boolean;
-      /** A request string or list exceeded the tokenizer's text budget. */
       readonly budgetOmitted: boolean;
-      /** A timestamp string on this stage exceeded the tokenizer's text budget. */
       readonly timestampOmitted: boolean;
-      /** The verb text was dropped by that budget. */
       readonly verbOmitted: boolean;
     }
   | { readonly kind: "syntax" }
@@ -75,12 +59,6 @@ export const isTokenizerDepth = (cause: unknown): boolean =>
   cause.name === "RangeError" &&
   cause.message.includes("maxDepth");
 
-/**
- * Read one audit line without building object bodies the inventory does not
- * keep. `requestObject`, `responseObject`, annotations and any other container
- * are skipped. A body deeper than {@link KUBERNETES_AUDIT_JSON_DEPTH} stops
- * the scan; identity already read is kept and fields after that body are absent.
- */
 export const parseKubernetesAuditLine = (
   line: string,
   step = 4096,
@@ -111,7 +89,6 @@ export const parseKubernetesAuditLine = (
   let numberInexact = false;
   let numberDigits = "";
   let stringOverflow = false;
-  /** Final fields whose last value was dropped for the text budget. */
   const budgetOmittedFields = new Set<string>();
   const REQUEST_OMISSION_KEYS = new Set([
     "root:requestURI",
@@ -326,8 +303,6 @@ export const parseKubernetesAuditLine = (
       return null;
     if (numberDigits.length === 0) return 0;
     const shift = numberExpSign * numberExp - numberScale + numberDroppedZeros;
-    // A larger positive shift cannot be a safe integer. A larger negative
-    // shift leaves a fraction.
     if (shift > 20 || shift < -numberDigits.length) return null;
     const magnitude = BigInt(numberDigits);
     const divisor = 10n ** BigInt(Math.abs(shift));
@@ -442,8 +417,6 @@ export const parseKubernetesAuditLine = (
             }
             numberExpDigits += 1;
             numberExp = numberExp * 10 + (char.charCodeAt(0) - 48);
-            // The fractional scale cannot exceed the line, so a larger
-            // exponent cannot cancel down to a safe integer.
             if (numberExp > MAX_KUBERNETES_AUDIT_LINE_BYTES) {
               numberInexact = true;
               break;
@@ -548,8 +521,6 @@ export const parseKubernetesAuditLine = (
         } catch (cause: unknown) {
           if (isHostLimitFailure(cause)) throw cause;
           if (!isTokenizerDepth(cause) || step === 1) throw cause;
-          // Replay the successful prefix in slices and only the overflowed
-          // slice one code unit at a time.
           return parseKubernetesAuditLine(line, 1, offset);
         }
         offset = end;

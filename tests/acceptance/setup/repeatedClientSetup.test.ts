@@ -95,8 +95,6 @@ cliTest(
       Promise.all(configurations.map((path) => readFile(path, "utf8")));
     const configured = await readConfigurations();
     const [cursor, codex] = configured;
-    // Discovered provider paths depend on the host, so only the launcher,
-    // the server key and the Codex deadlines are compared.
     const launcher = { command: launcherCommand, args: launcherArgs };
     const cursorServers = JSON.parse(cursor ?? "").mcpServers;
     expect(Object.keys(cursorServers)).toEqual(["rea"]);

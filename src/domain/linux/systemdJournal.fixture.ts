@@ -1,4 +1,3 @@
-/** Test-only systemd journal builder shared by reader and boundary tests. */
 export const HEADER_BYTES = 272;
 const JOURNAL_HEADER_MIN_BYTES = 208;
 
@@ -8,7 +7,6 @@ export interface ObjectSpec {
   readonly size: number;
 }
 
-/** A minimal, structurally valid journal: fixed header plus aligned objects. */
 export const journalBytes = (
   options: {
     readonly objects?: readonly ObjectSpec[];
@@ -22,12 +20,10 @@ export const journalBytes = (
   } = {},
 ): Buffer => {
   const objects = options.objects ?? [];
-  /** Each object starts at the previous extent aligned up to eight bytes. */
   const bodySize = objects.reduce(
     (total, object) => total + Math.ceil(Math.min(object.size, 64) / 8) * 8,
     0,
   );
-  /** The object area begins after the declared header, which may differ from 272. */
   const objectStart = Math.max(
     JOURNAL_HEADER_MIN_BYTES,
     options.headerSize ?? HEADER_BYTES,
@@ -45,7 +41,6 @@ export const journalBytes = (
   const tailObjectOffset = options.tailObjectOffset;
   if (tailObjectOffset !== undefined)
     file.writeBigUInt64LE(BigInt(tailObjectOffset), 136);
-  /** An oversized object is written only as far as the file's stub for it. */
   let offset = objectStart;
   for (const object of objects) {
     file.writeUInt8(object.type, offset);

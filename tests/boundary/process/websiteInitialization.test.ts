@@ -24,7 +24,6 @@ processTest(
         "throw globalThis.translationFailure;\n",
       ),
     ]);
-    // Execute the public startup code; this does not exercise browser DOM behavior.
     const source = `
 import assert from "node:assert/strict";
 globalThis.translationFailure = new Error("selected translation import failed");

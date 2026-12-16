@@ -10,7 +10,6 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { HopperStartError } from "../hopper/HopperErrors.js";
-// Unix socket paths have a short platform limit; the canonical system temp path can exceed it.
 const createTestTempDirectory = async (prefix: string): Promise<string> => {
   const directory = await mkdtemp(join("/tmp", prefix));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -81,7 +80,6 @@ const { acquireOwnedLease } = await import("./OwnedLease.js");
 const { HopperApplicationLauncher } =
   await import("../hopper/BridgeLauncher.js");
 
-/** Leave the production lease's real socket path bound by an exited process. */
 const leaveStaleHopperSocket = async (directory: string): Promise<string> => {
   const reservation = await acquireLinuxHopperApplicationLease({
     directory,
@@ -569,7 +567,7 @@ describe.skipIf(process.platform === "win32")(
 describe.skipIf(process.platform === "win32")(
   "an owner that accepts and does not answer",
   () => {
-    const silentOwner = async () => {
+    const silentOwner = async (connected?: () => void) => {
       const directory = await createTestTempDirectory("rea-silent-owner-");
       const identity = { test: "silent-owner" };
       const socketPath = join(
@@ -578,6 +576,7 @@ describe.skipIf(process.platform === "win32")(
       );
       const server = createServer((socket) => {
         socket.resume();
+        connected?.();
       });
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
@@ -610,6 +609,26 @@ describe.skipIf(process.platform === "win32")(
       ).rejects.toThrow("owner_unverified");
       expect(performance.now() - started).toBeLessThan(220);
       expect(reasons).toEqual(["owner response timed out"]);
+    });
+
+    it("keeps the caller reason when another listener stops abort", async () => {
+      const controller = new AbortController();
+      const reason = new Error("probe stopped");
+      controller.signal.addEventListener("abort", (event) =>
+        event.stopImmediatePropagation(),
+      );
+      const { directory, identity } = await silentOwner(() =>
+        controller.abort(reason),
+      );
+      await expect(
+        acquireOwnedLease({
+          identity,
+          directory,
+          runId: "contender",
+          probe: { signal: controller.signal },
+          failure: (failure, cause) => new Error(failure.kind, { cause }),
+        }),
+      ).rejects.toMatchObject({ message: "owner_unverified", cause: reason });
     });
 
     it("stops when the caller aborts the probe", async () => {
