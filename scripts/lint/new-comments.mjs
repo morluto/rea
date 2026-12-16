@@ -1,9 +1,11 @@
 import { lstatSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { parse } from "@babel/parser";
-import ts from "typescript6";
 import { gitRepository } from "../ci/git-repository.mjs";
 import { COMPLETENESS_ENUM_MARKERS } from "../verify/completeness-enum-guard.mjs";
 import { isReasonMarker } from "../verify/reason-marker.mjs";
+
+const require = createRequire(import.meta.url);
 
 const reasonMarkers = [
   ...COMPLETENESS_ENUM_MARKERS,
@@ -23,6 +25,7 @@ const isSource = (path) =>
 
 function requiredJSDoc(path, text) {
   if (!text.startsWith("/**") || !text.includes("@")) return false;
+  const ts = require("typescript6");
   const [owner] = ts.createSourceFile(
     "annotation.js",
     text + "\nfunction subject() {}",
@@ -41,19 +44,17 @@ function requiredJSDoc(path, text) {
       if (!javascript) return true;
       if (ts.isJSDocTemplateTag(node)) return !node.typeParameters.length;
       if (ts.isJSDocImportTag(node)) return !node.moduleSpecifier;
-      if (ts.isJSDocImplementsTag(node)) return !node.class;
+      if (ts.isJSDocImplementsTag(node) || ts.isJSDocAugmentsTag(node))
+        return !node.class;
       if (
-        ![
-          "type",
-          "typedef",
-          "param",
-          "property",
-          "returns",
-          "satisfies",
-        ].includes(tag) ||
-        !node.typeExpression
+        ts.isJSDocPrivateTag(node) ||
+        ts.isJSDocProtectedTag(node) ||
+        ts.isJSDocReadonlyTag(node) ||
+        ts.isJSDocOverrideTag(node) ||
+        ts.isJSDocClassTag(node)
       )
-        return true;
+        return false;
+      if (!node.typeExpression) return true;
     }
     return ts.forEachChild(node, hasProse);
   };

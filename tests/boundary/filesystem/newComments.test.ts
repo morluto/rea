@@ -151,6 +151,12 @@ it("keeps typed JSDoc without exempting descriptions beside required tags", asyn
       " *   item: T",
       " * }} Box",
       " */",
+      "/** @callback Predicate",
+      " * @param {string} value",
+      " * @returns {boolean} */",
+      "/** @overload",
+      " * @param {string} value",
+      " * @return {string} */",
       "/** @param {number} value",
       " * @returns {number} */",
       "export const identity = (value) => value;",
@@ -170,6 +176,8 @@ it("keeps typed JSDoc without exempting descriptions beside required tags", asyn
       " * @property {string} label details */",
       "/** @type {number} @description prose */",
       "/** @public details */",
+      "/** @callback Callback",
+      " * @param {number} n hidden note */",
       "export const value = 1;",
     ].join("\n"),
   );
@@ -177,7 +185,7 @@ it("keeps typed JSDoc without exempting descriptions beside required tags", asyn
   await expect(lint(root, "--staged")).rejects.toMatchObject({
     code: 1,
     stderr: expect.stringMatching(
-      /annotations\.mjs:1:1: new standalone.*:4:1: new standalone.*:5:1: new standalone.*:7:1: new standalone.*:8:1: new standalone/su,
+      /annotations\.mjs:1:1: new standalone.*:4:1: new standalone.*:5:1: new standalone.*:7:1: new standalone.*:8:1: new standalone.*:9:1: new standalone/su,
     ),
   });
 });
