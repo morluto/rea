@@ -337,10 +337,12 @@ const updatedObservation = (
   const later = laterObservation(searchFrom(context, step), {
     ...itemReads(context, entity),
     covers: (view) => {
-      if (required.length < 2)
-        return required.every((field) => view.fields.includes(field));
-      const fields = new Set(view.fields);
-      return required.every((field) => fields.has(field));
+      let fields: Set<string> | undefined;
+      return required.every((field, index) =>
+        index < 3
+          ? view.fields.includes(field)
+          : (fields ??= new Set(view.fields)).has(field),
+      );
     },
   });
   if (later === undefined) return own;
