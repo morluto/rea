@@ -92,7 +92,6 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-delphi-cli-budget-");
     const path = join(root, "large.exe");
-    // Enough required packages to fill the summary on their own.
     const requires = Array.from(
       { length: 400 },
       (_, index) => `RuntimePackage${String(index).padStart(4, "0")}`,

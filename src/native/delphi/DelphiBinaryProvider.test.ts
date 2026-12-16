@@ -16,12 +16,6 @@ import {
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { DelphiBinaryProvider } from "./DelphiBinaryProvider.js";
 
-/**
- * Runs `run` while counting Map and Set lookups and insertions, the steps a
- * repeated walk multiplies. Unlike elapsed time, the count does not depend on
- * how loaded the host is; past `allowed` each further step throws, so a
- * quadratic walk stops at the bound instead of running on.
- */
 const lookupsDuring = async <T>(allowed: number, run: () => Promise<T>) => {
   let lookups = 0;
   const counted = (original: (...args: never[]) => unknown) =>
@@ -191,8 +185,6 @@ describe("Delphi binary provider", () => {
   it("fails rather than reporting no forms when the RT_RCDATA branch is unreadable", async () => {
     const image = application();
     const bytes = Buffer.from(image.bytes);
-    // Point the RT_RCDATA type entry (the only one, after the 16-byte root
-    // header of the first section) outside the tree.
     const resourceRoot = bytes.readUInt32LE(
       bytes.readUInt32LE(60) + 24 + 224 + 20,
     );
@@ -225,7 +217,6 @@ describe("Delphi binary provider", () => {
         { name: "TFORM2", payload: large },
       ],
     });
-    // Everything but the large form fits the read allowance.
     const result = await inspect(image.bytes, {
       max_file_bytes: image.bytes.length - 32 * 1024,
     });
@@ -248,7 +239,6 @@ describe("Delphi binary provider", () => {
       ["decoded", null],
       ["not_decoded", "inspection_failed"],
     ]);
-    // Handlers bind when the report is assembled, so the failure keeps them.
     expect(partial.forms.items[0]?.event_handlers).toEqual([
       expect.objectContaining({ property: "OnCreate", method: "FormCreate" }),
     ]);
@@ -295,7 +285,6 @@ describe("Delphi binary provider", () => {
         }),
       );
       if (result.ok) throw new Error("Expected the form read to be refused");
-      // The close failure is reported, with the refusal as its primary error.
       expect(result.error).toMatchObject({
         cleanupIncomplete: true,
         diagnostics: {
@@ -339,9 +328,6 @@ describe("Delphi binary provider", () => {
       { length: 5_000 },
       (_, index) => `M${index.toString(36)}`,
     );
-    // Forms sharing a root class bind against one lookup, not one per form:
-    // rebuilding it per form makes about 15 million lookups (3,000 forms x
-    // 5,000 methods); sharing it makes about 270,000 for the whole inspection.
     const handler = "M0";
     const forms = Array.from({ length: 3_000 }, (_, index) => ({
       name: `TFORM${index.toString()}`,
@@ -371,9 +357,6 @@ describe("Delphi binary provider", () => {
   });
 
   it("resolves inherited handlers without copying the ancestor per form class", async () => {
-    // Each form names its own subclass of one large ancestor. Copying the
-    // ancestor's methods into a map per subclass makes 7 million insertions;
-    // per-class maps hold each method once (about 200,000 lookups in all).
     const methods = Array.from(
       { length: 5_000 },
       (_, index) => `M${index.toString(36)}`,
@@ -411,10 +394,6 @@ describe("Delphi binary provider", () => {
   });
 
   it("looks up handler names no class declares without walking the parent chain", async () => {
-    // One form whose root sits at the bottom of a long class chain names many
-    // handlers no class declares. Walking the chain for each name makes 48
-    // million lookups (2,400 classes x 20,000 names); the name index answers
-    // each in one (about 270,000 for the whole inspection).
     const depth = 2_400;
     const chain = Array.from({ length: depth }, (_, index) => ({
       name: `TC${index.toString()}`,
@@ -455,9 +434,6 @@ describe("Delphi binary provider", () => {
   });
 
   it("stores a form resource's name once however many languages it has", async () => {
-    // Each language of an RT_RCDATA entry is its own form; repeating the
-    // entry's name in every form row let one long name multiply by the
-    // language count in the report.
     const name = `TFORM_${"X".repeat(4_000)}`;
     const languages = 64;
     const image = delphiPeFixture({
@@ -516,7 +492,6 @@ describe("Delphi binary provider", () => {
 
   it("reports no class from a code section that a zero-filled section overlaps", async () => {
     const { bytes, codeRva } = application();
-    // A third section with no raw data claims the code section's addresses.
     const sections = bytes.readUInt32LE(60);
     const header = sections + 24 + bytes.readUInt16LE(sections + 20) + 80;
     expect(bytes.subarray(header, header + 40).equals(Buffer.alloc(40))).toBe(

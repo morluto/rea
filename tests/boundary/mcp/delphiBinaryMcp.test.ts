@@ -10,8 +10,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
 
-// distinct-adapter: MCP checks tool annotations and file-offset Evidence for PE32+.
-// CLI checks relative-path resolution and budgeted stdout.
+// distinct-adapter: MCP checks tool annotations and file-offset Evidence for PE32+. CLI checks relative-path resolution and budgeted stdout.
 const completeEvidence = toolContract(
   "inspect_delphi_binary",
 ).outputSchema.safeExtend({ normalized_result: delphiBinarySchema });

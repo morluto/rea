@@ -11,15 +11,6 @@ import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 
 const le = (bytes: Buffer) => new BinaryReader(bytes, true, "pe");
 
-/**
- * Negative VMT slot offsets, relative to the class reference (the address of
- * the first virtual method), named by the slots between the self-pointer and
- * the class reference. Delphi 3-2007 Win32 has 19; Delphi 2009 added the
- * Equals, GetHashCode and ToString virtual slots (22). Win64 doubles the
- * pointer size: System.pas of XE2 declares 22 slots, and current Win64
- * compilers emit three more virtual slots (25). Only these fields are read;
- * a candidate is reported under a layout only when they validate.
- */
 export const DELPHI_VMT_LAYOUTS = [
   {
     id: "win32-22-slot",
@@ -91,13 +82,10 @@ export const DELPHI_VMT_LAYOUT_IDS = [
 type VmtLayout = (typeof DELPHI_VMT_LAYOUTS)[number];
 type VmtLayoutId = VmtLayout["id"];
 
-/** `tkClass` in TTypeKind. */
 const TK_CLASS = 7;
-/** Larger instance sizes are not plausible for a validated class. */
 const MAX_INSTANCE_SIZE = 0x40000000;
 const SCAN_YIELD_BYTES = 4 * 1024 * 1024;
 const CLASS_YIELD_INTERVAL = 1024;
-/** Identifier characters, plus those of nested, generic, closure and compiler-generated class names. */
 const NAME_PUNCTUATION: ReadonlySet<number> = new Set(
   [..."_.<>,@$:&`[]"].map((character) => character.charCodeAt(0)),
 );
@@ -106,21 +94,14 @@ const NAME_START_PUNCTUATION: ReadonlySet<number> = new Set(
 );
 
 const uint = z.number().int().min(0).max(0xffffffff);
-/** `stopped`: max_published_members ran out; the entries before it are kept. */
 const tableStatus = z.enum(["absent", "decoded", "malformed", "stopped"]);
 
 export const delphiClassSchema = z.strictObject({
   name: z.string().min(1),
   layout: z.enum(DELPHI_VMT_LAYOUT_IDS),
-  /** RVA and file offset of the class reference (vmtSelfPtr's target). */
   vmt_rva: uint,
   vmt_offset: uint,
   instance_size: uint,
-  /**
-   * `resolved`: the parent cell holds another validated VMT; `unresolved`:
-   * it holds something else, such as an import from a runtime package;
-   * `none`: TObject, which has no parent.
-   */
   parent: z.discriminatedUnion("status", [
     z.strictObject({
       status: z.literal("resolved"),
@@ -130,17 +111,12 @@ export const delphiClassSchema = z.strictObject({
     z.strictObject({ status: z.literal("unresolved"), cell_rva: uint }),
     z.strictObject({ status: z.literal("none") }),
   ]),
-  /** The unit named by the class's TTypeInfo; null without matching RTTI. */
   unit_name: z.string().nullable(),
-  /** Published methods from vmtMethodTable, in table order. */
   published_methods: z.array(z.strictObject({ name: z.string(), rva: uint })),
-  /** Published fields from vmtFieldTable, in table order. */
   published_fields: z.array(
     z.strictObject({
       name: z.string(),
-      /** Byte offset of the field in an instance. */
       offset: uint,
-      /** The field's class when its class table entry is a validated VMT. */
       class_name: z.string().nullable(),
     }),
   ),
@@ -151,7 +127,6 @@ export const delphiClassSchema = z.strictObject({
 });
 export type DelphiClass = z.infer<typeof delphiClassSchema>;
 
-/** File-backed bytes of one section, as the scan reads them. */
 export interface DelphiImageSegment {
   readonly name: string;
   readonly rva: number;
@@ -167,7 +142,6 @@ export interface DelphiVmtScan {
   readonly stopReason: "max_classes" | "max_published_members" | null;
 }
 
-/** The PE image's address facts; `mappings` are its `peDeclaredFileMappings`. */
 export interface DelphiScanImage {
   readonly image_base: bigint;
   readonly bits: 32 | 64;
@@ -175,16 +149,7 @@ export interface DelphiScanImage {
   readonly zero_fills: readonly ZeroFillMapping[];
 }
 
-/**
- * Reads from the scanned sections by RVA through the shared mapping index, so
- * a hostile section count cannot multiply the cost of every table row. The
- * index sees every mapping and zero fill the image declares, including those
- * of sections that are not scanned: sections that map an RVA to the same file
- * bytes agree, and an RVA mapped to different file bytes or also declared to
- * hold zeros is unreadable rather than read from whichever section comes first.
- */
 class ImageView {
-  /** Segments by file offset, each with the longest file range up to it. */
   readonly #byOffset: readonly DelphiImageSegment[];
   readonly #widest: readonly DelphiImageSegment[];
   readonly #index: FileMappingIndex;
@@ -214,11 +179,6 @@ class ImageView {
     this.#widest = widest;
   }
 
-  /**
-   * The buffer and position of a resolved file span. Of the segments that
-   * start at or before it, the one reaching furthest is the only candidate
-   * that can hold the whole span; a span split across two buffers is not read.
-   */
   #buffer(
     offset: number,
     length: number,
@@ -241,7 +201,6 @@ class ImageView {
     return { segment, at: offset - segment.fileOffset };
   }
 
-  /** The segment and position an RVA span resolves to, if exactly one does. */
   #locate(
     rva: number,
     length: number,
@@ -280,14 +239,12 @@ class ImageView {
       : found.segment.fileOffset + found.at;
   }
 
-  /** The VA in a pointer slot; undefined when unreadable or not a safe integer. */
   pointer(rva: number): number | undefined {
     const slot = this.bytes(rva, this.pointerBytes);
     if (slot === undefined) return undefined;
     return readPointer(slot, 0, this.pointerBytes);
   }
 
-  /** The RVA a nonzero pointer targets, when it lands in the scanned bytes. */
   target(va: number, length = 1): number | undefined {
     const rva = va - this.base;
     return rva >= 0 &&
@@ -315,11 +272,9 @@ const readPointer = (
   const reader = le(bytes);
   if (pointerBytes === 4) return reader.u32(at);
   const high = reader.u32(at + 4);
-  // A VA past 2^53 is not a pointer into a scanned image.
   return high >= 0x200000 ? undefined : high * 0x100000000 + reader.u32(at);
 };
 
-/** Class and unit names: identifiers, dotted, generic or closure names. */
 export const isDelphiName = (name: string): boolean => {
   if (name.length === 0) return false;
   for (let index = 0; index < name.length; index += 1) {
@@ -351,12 +306,6 @@ interface ValidatedVmt {
   readonly methodTable: number;
 }
 
-/**
- * The VMT at `rva` under `layout`, when every field it reads validates: the
- * self-pointer, a nonempty class-name ShortString, an instance size of at
- * least one pointer, and table and parent pointers that are nil or land in
- * the image. Only TObject has a nil parent.
- */
 const validateVmt = (
   view: ImageView,
   layout: VmtLayout,
@@ -364,7 +313,6 @@ const validateVmt = (
 ): ValidatedVmt | undefined => {
   const slot = (offset: number) => view.pointer(rva + offset);
   if (slot(layout.selfPtr) !== view.base + rva) return undefined;
-  // The class reference starts the virtual method slots, so it is file-backed.
   const fileOffset = view.fileOffset(rva);
   if (fileOffset === undefined) return undefined;
   const nameVa = slot(layout.className);
@@ -418,12 +366,6 @@ const validateVmt = (
   };
 };
 
-/**
- * Find VMTs by their self-pointer: a pointer slot whose value is its own
- * address plus the layout's distance to the class reference. Each candidate
- * is validated before it is reported; layouts are not guessed from version
- * strings.
- */
 export const scanDelphiVmts = async (
   segments: readonly DelphiImageSegment[],
   image: DelphiScanImage,
@@ -446,15 +388,8 @@ export const scanDelphiVmts = async (
   if (imageBase > BigInt(Number.MAX_SAFE_INTEGER - 0xffffffff)) return empty;
   const view = new ImageView(segments, image, Number(imageBase), pointerBytes);
   const found: ValidatedVmt[] = [];
-  // Sections are scanned in RVA order, and a pointer slot an earlier section
-  // already examined is skipped: overlapping headers would repeat its
-  // self-pointer, and the mapping index refuses it if they disagree. The mark
-  // is the end of the last whole slot examined, kept per pointer alignment,
-  // so a short header cannot hide a slot it could not read. This needs no
-  // per-candidate state.
   const ordered = [...segments].sort((left, right) => left.rva - right.rva);
   const examinedTo = new Map<number, number>();
-  // Yield by slots examined across all sections, not by position in one.
   const yieldSlots = SCAN_YIELD_BYTES / pointerBytes;
   let slots = 0;
   let candidates = 0;
@@ -463,7 +398,6 @@ export const scanDelphiVmts = async (
     const { bytes } = segment;
     const alignment = segment.rva % pointerBytes;
     const done = examinedTo.get(alignment) ?? 0;
-    // On the same alignment, the distance is a whole number of slots.
     const first = done <= segment.rva ? 0 : done - segment.rva;
     const end = segment.rva + bytes.length - (bytes.length % pointerBytes);
     if (end > done) examinedTo.set(alignment, end);
@@ -499,8 +433,6 @@ export const scanDelphiVmts = async (
     const va = view.pointer(cellRva);
     return va === undefined ? undefined : byVa.get(va);
   };
-  // Classes may share one table, so every decoded row is charged to one
-  // allowance before it is allocated.
   const members = { remaining: maxMembers };
   const classes: DelphiClass[] = [];
   for (const [index, vmt] of found
@@ -552,16 +484,10 @@ export const scanDelphiVmts = async (
 };
 
 type TableStatus = DelphiClass["tables"]["methods"];
-/** Published entries the inspection may still decode, shared by every class. */
 interface MemberAllowance {
   remaining: number;
 }
 
-/**
- * vmtMethodTable: `Count: Word`, then entries of `Size: Word`, `Address:
- * Pointer`, `Name: ShortString` and `Size`-bounded extra data. Extended RTTI
- * after the published entries is not read.
- */
 const publishedMethods = (
   view: ImageView,
   table: number,
@@ -584,7 +510,6 @@ const publishedMethods = (
       name === undefined ||
       !isDelphiName(name) ||
       size < 2 + pointer + 1 + Buffer.byteLength(name) ||
-      // The declared size, extra data included, must stay in the section.
       view.bytes(at, size) === undefined
     )
       return { entries, status: "malformed" };
@@ -597,11 +522,6 @@ const publishedMethods = (
   return { entries, status: "decoded" };
 };
 
-/**
- * vmtFieldTable: `Count: Word`, `ClassTab: Pointer` (a `Count: Word` and
- * that many pointers to class references), then entries of `Offset:
- * Cardinal`, `TypeIndex: Word` and `Name: ShortString`.
- */
 const publishedFields = (
   view: ImageView,
   table: number,
@@ -616,8 +536,6 @@ const publishedFields = (
     return { entries: [], status: "malformed" };
   const classTab = classTabVa === 0 ? undefined : view.target(classTabVa, 2);
   const classCount = classTab === undefined ? 0 : (view.u16(classTab) ?? 0);
-  // A class table that is declared but lies outside the section, or whose
-  // declared slots run past it, is damaged rather than empty.
   if (
     classTabVa !== 0 &&
     (classTab === undefined ||
@@ -652,11 +570,6 @@ const publishedFields = (
   return { entries, status: "decoded" };
 };
 
-/**
- * The unit name from the class's packed TTypeInfo: `Kind` (tkClass), `Name`,
- * then TTypeData's `ClassType`, `ParentInfo`, `PropCount: SmallInt` and
- * `UnitName`. RTTI that names another class or type is not used.
- */
 const unitName = (view: ImageView, vmt: ValidatedVmt): string | null => {
   if (vmt.typeInfo === 0) return null;
   if (view.bytes(vmt.typeInfo, 1)?.[0] !== TK_CLASS) return null;

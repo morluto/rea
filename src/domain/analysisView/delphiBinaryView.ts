@@ -22,14 +22,9 @@ import {
 } from "./analysisViewShape.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 
-/**
- * Serialized bytes each summary list may use; the lists together stay within
- * half the default 32 KiB agent result budget.
- */
 const LIST_BYTES = 6 * 1024;
 const REQUIRES_BYTES = 2 * 1024;
 const SECTION_BYTES = 2 * 1024;
-/** Form rows and the resource entries they index share one list's allowance. */
 const FORM_BYTES = 4 * 1024;
 const RESOURCE_BYTES = 2 * 1024;
 
@@ -47,11 +42,6 @@ const boundedList = <Row extends z.ZodType>(
       `${description}, within ${String(bytes)} serialized bytes; omitted counts the rest, which inspect_analysis_view evidence-json pages with the complete Evidence`,
     );
 
-/**
- * Verdict, PACKAGEINFO header, scan coverage and counts; class, unit and
- * form rows stay in the parent, which inspect_analysis_view evidence-json
- * pages.
- */
 export const delphiBinarySummarySchema = delphiBinaryFieldsSchema
   .pick({
     artifact: true,
@@ -76,7 +66,6 @@ export const delphiBinarySummarySchema = delphiBinaryFieldsSchema
           REQUIRES_BYTES,
         ),
         unit_count: count,
-        /** `max_package_entries` when the entries were cut short. */
         stop_reason: z.literal("max_package_entries").nullable(),
         reason: z.string().nullable(),
       })
@@ -170,7 +159,6 @@ const unitCounts = (classes: DelphiBinaryReport["vmt"]["classes"]) => {
     );
 };
 
-/** Summarize retained Delphi facts without reopening the image. */
 export const projectDelphiBinaryView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

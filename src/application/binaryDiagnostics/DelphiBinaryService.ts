@@ -15,7 +15,6 @@ import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 
 const OPERATION = "inspect_delphi_binary";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
 export class DelphiBinaryService {
   constructor(readonly provider: DelphiBinaryPort) {}
 
@@ -54,14 +53,12 @@ export class DelphiBinaryService {
   }
 }
 
-/** The decoded resources: PACKAGEINFO, DVCLAL and each form stream. */
 const resourceRanges = (report: DelphiBinaryReport) => [
   ...(report.package_info === null ? [] : [report.package_info]),
   ...(report.dvclal === null ? [] : [report.dvclal]),
   ...report.forms.items,
 ];
 
-/** Every reported range and VMT lies inside the artifact. */
 const validReport = (report: DelphiBinaryReport): boolean => {
   const inside = insideArtifact(report.artifact.bytes);
   return (

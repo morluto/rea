@@ -35,7 +35,6 @@ const parent = (report: DelphiBinaryReport): AnalysisViewParent => {
 };
 
 it("bounds the scanned section names in the summary and counts the rest", () => {
-  // A PE's 16-bit section count of small file-backed sections.
   const sections = Array.from(
     { length: 65_535 },
     (_, index) => `.s${index.toString().padStart(5, "0")}`,

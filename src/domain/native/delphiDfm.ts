@@ -4,16 +4,9 @@ import { BinaryReader } from "../binaryContainer.js";
 
 const le = (bytes: Buffer) => new BinaryReader(bytes, true, "dfm");
 
-/** The signature of a binary form stream (`TFiler` version 0). */
 export const DFM_SIGNATURE = Buffer.from("TPF0", "latin1");
-/**
- * Value nesting a stream may use (lists and collections inside collection
- * items). Decoding recurses per level, so deeper streams stop rather than
- * exhaust the stack; VCL forms nest a few levels.
- */
 export const DFM_MAX_VALUE_DEPTH = 32;
 
-/** `TValueType` from System.Classes, in stream order. */
 const VA = {
   null: 0,
   list: 1,
@@ -39,7 +32,6 @@ const VA = {
   double: 21,
 } as const;
 
-/** `TFilerFlags` in an object prefix byte `0xF0 | flags`. */
 const FF_INHERITED = 1;
 const FF_CHILD_POS = 2;
 const FF_INLINE = 4;
@@ -58,7 +50,6 @@ const scalarValueSchema = z.discriminatedUnion("type", [
     width: z.union([z.literal(8), z.literal(16), z.literal(32)]),
     value: z.int(),
   }),
-  /** vaInt64, as a decimal string to keep every bit. */
   z.strictObject({
     type: z.literal("int64"),
     value: z.string().regex(/^-?[0-9]+$/),
@@ -66,18 +57,13 @@ const scalarValueSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("float"),
     encoding: z.enum(["extended", "double", "single", "currency", "date"]),
-    /** The value as a double; null when it is not finite. Currency is scaled by 1/10000. */
     value: z.number().nullable(),
-    /** The stored little-endian bytes. */
     hex: z.string().regex(/^[0-9a-f]+$/),
   }),
   z.strictObject({
     type: z.literal("string"),
-    /** `ansi` (vaString, vaLString), `utf-8` (vaUTF8String) or `utf-16le` (vaWString). */
     encoding: z.enum(["ansi", "utf-8", "utf-16le"]),
-    /** The text; null for ANSI bytes outside ASCII, whose code page is not recorded, or invalid UTF-8. */
     text: z.string().nullable(),
-    /** The stored bytes when `text` is null. */
     hex: z
       .string()
       .regex(/^[0-9a-f]*$/)
@@ -87,7 +73,6 @@ const scalarValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("boolean"), value: z.boolean() }),
   z.strictObject({ type: z.literal("nil") }),
   z.strictObject({ type: z.literal("set"), values: z.array(z.string()) }),
-  /** vaBinary payload, such as a picture: its file range. */
   z.strictObject({ type: z.literal("binary"), offset: uint, bytes: uint }),
 ]);
 export type DfmScalarValue = z.infer<typeof scalarValueSchema>;
@@ -98,13 +83,11 @@ const propertyValueSchema = z.discriminatedUnion("type", [
     type: z.literal("list"),
     items: z.array(scalarValueSchema),
   }),
-  /** Indices into the form's `collection_items`. */
   z.strictObject({ type: z.literal("collection"), items: z.array(index) }),
 ]);
 export type DfmPropertyValue = z.infer<typeof propertyValueSchema>;
 
 const propertySchema = z.strictObject({
-  /** The streamed name, dotted for nested persistent properties (`Font.Name`). */
   name: z.string(),
   value: propertyValueSchema,
 });
@@ -117,18 +100,12 @@ const ownerSchema = z.strictObject({
 
 const dfmObjectSchema = z.strictObject({
   index,
-  /** The containing object; null for the root. */
   parent: index.nullable(),
   class_name: z.string(),
-  /** The component name; empty when the object is unnamed. */
   name: z.string(),
-  /** ffInherited: the object is declared by an ancestor form. */
   inherited: z.boolean(),
-  /** ffInline: a frame. */
   inline: z.boolean(),
-  /** ffChildPos: the stored creation order. */
   child_pos: z.int().nullable(),
-  /** File offset of the object record. */
   offset: uint,
   properties: z.array(propertySchema),
 });
@@ -136,10 +113,8 @@ export type DfmObject = z.infer<typeof dfmObjectSchema>;
 
 const collectionItemSchema = z.strictObject({
   index,
-  /** The object or collection item whose property holds the collection. */
   owner: ownerSchema,
   property: z.string(),
-  /** The stored item order, when the stream records one. */
   order: z.int().nullable(),
   properties: z.array(propertySchema),
 });
@@ -152,10 +127,8 @@ export const DFM_STOP_REASONS = [
   "unknown_dialect",
 ] as const;
 export type DfmStopReason = (typeof DFM_STOP_REASONS)[number];
-/** Forms left unread when a later read of the inspection failed. */
 export const DFM_INSPECTION_FAILED = "inspection_failed";
 
-/** An RT_RCDATA entry's name or ID, conventionally the form class name in capitals. */
 export const dfmResourceKeySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("name"), name: z.string() }),
   z.strictObject({ kind: z.literal("id"), id: uint }),
@@ -163,11 +136,6 @@ export const dfmResourceKeySchema = z.discriminatedUnion("kind", [
 export type DfmResourceKey = z.infer<typeof dfmResourceKeySchema>;
 
 export const dfmFormSchema = z.strictObject({
-  /**
-   * Index of the form's RT_RCDATA entry in `forms.resources`. Each language
-   * of an entry is its own form, so the entry's name is stored once there
-   * rather than repeated per language.
-   */
   resource_index: uint,
   language: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("name"), name: z.string() }),
@@ -175,14 +143,6 @@ export const dfmFormSchema = z.strictObject({
   ]),
   offset: uint,
   bytes: uint,
-  /**
-   * `decoded`: the whole stream; `malformed`: decoding failed at `error`;
-   * `stopped`: a budget or unresolved dialect in `stop_reason` ended decoding; `not_decoded`: a
-   * budget was spent by earlier forms, or (`inspection_failed`) the
-   * inspection failed before this form was read and the report is the
-   * failure's partial observation. Objects read before a stop or failure are
-   * kept.
-   */
   status: z.enum(["decoded", "malformed", "stopped", "not_decoded"]),
   error: z
     .strictObject({ offset: uint, message: z.string().min(1) })
@@ -190,14 +150,9 @@ export const dfmFormSchema = z.strictObject({
   stop_reason: z.enum([...DFM_STOP_REASONS, DFM_INSPECTION_FAILED]).nullable(),
   root_class: z.string().nullable(),
   root_name: z.string().nullable(),
-  /** The root class's validated VMT; null when none or several share its name. */
   root_class_vmt_rva: uint.nullable(),
   objects: z.array(dfmObjectSchema),
   collection_items: z.array(collectionItemSchema),
-  /**
-   * Ident property values that name a published method of the root class or
-   * one of its resolved ancestors: the form's event handlers.
-   */
   event_handlers: z.array(
     z.strictObject({
       owner: ownerSchema,
@@ -206,7 +161,6 @@ export const dfmFormSchema = z.strictObject({
       method_rva: uint,
     }),
   ),
-  /** Bytes after the root object's end marker. */
   trailing_bytes: z.int().nonnegative(),
 });
 export type DfmForm = z.infer<typeof dfmFormSchema>;
@@ -222,7 +176,6 @@ export type DecodedDfm = Pick<
   | "trailing_bytes"
 >;
 
-/** Remaining decode allowance, shared by every form of one inspection. */
 export interface DfmBudget {
   objects: number;
   properties: number;
@@ -248,7 +201,6 @@ class DfmStop extends Error {
 const finiteOrNull = (value: number): number | null =>
   Number.isFinite(value) ? value : null;
 
-/** An 80-bit x87 extended value as the nearest double. */
 const extendedValue = (bytes: Buffer): number | null => {
   const reader = le(bytes);
   const mantissa = reader.word(0, 64);
@@ -257,8 +209,6 @@ const extendedValue = (bytes: Buffer): number | null => {
   if (exponent === 0x7fff) return null;
   const sign = (top & 0x8000) === 0 ? 1 : -1;
   if (mantissa === 0n) return sign * 0;
-  // Scale the mantissa to [0, 2) first: applying 2^-63 together with a small
-  // exponent would underflow to zero before the mantissa could lift it.
   return finiteOrNull(
     sign *
       (Number(mantissa) / 2 ** 63) *
@@ -269,10 +219,6 @@ const extendedValue = (bytes: Buffer): number | null => {
 const asciiOnly = (bytes: Buffer): boolean =>
   bytes.every((byte) => byte < 0x80);
 
-/**
- * Decode a binary `TPF0` form stream into a flat object tree. A structural
- * failure keeps the objects read so far; a spent budget stops decoding.
- */
 export const decodeDfm = (
   bytes: Buffer,
   fileOffset: number,
@@ -300,7 +246,6 @@ export const decodeDfm = (
     return value;
   };
   const u32 = (what: string): number => le(take(4, what)).u32(0);
-  /** A ShortString name; Unicode Delphi writes UTF-8, older Delphi ASCII. */
   const shortString = (what: string): string => {
     const start = at;
     const text = decodeUtf8PreservingBomOrNull(take(u8(what), what));
@@ -341,10 +286,6 @@ export const decodeDfm = (
     return { type: "float", encoding, value, hex: raw.toString("hex") };
   };
 
-  /**
-   * Charge one property, list or set element, or collection item before it
-   * is allocated, so a stream of one-byte values cannot outgrow the budget.
-   */
   const spendProperty = (): void => {
     if (budget.properties === 0) throw new DfmStop("max_form_properties");
     budget.properties -= 1;
@@ -366,7 +307,6 @@ export const decodeDfm = (
       case VA.extended:
         return float("extended", 10);
       case VA.double:
-        // Lazarus uses this tag for a length-prefixed Unicode string.
         if (dialect === "unknown") throw new DfmStop("unknown_dialect", start);
         return float("double", 8);
       case VA.single:
@@ -556,8 +496,6 @@ export const decodeDfm = (
   try {
     if (!bytes.subarray(0, DFM_SIGNATURE.length).equals(DFM_SIGNATURE))
       throw new DfmMalformed(0, "The stream does not start with TPF0.");
-    // Children follow their parent's property list; an explicit stack keeps
-    // deep component trees off the call stack.
     const open = [object(null)];
     while (open.length > 0) {
       need(1, "Child list");
@@ -589,13 +527,6 @@ export const decodeDfm = (
   }
 };
 
-/**
- * Bind ident values to the published methods of the form class and its
- * ancestors. A Delphi form stores each event as the handler's method name,
- * which the class publishes; other idents (enumerations, component
- * references) name no published method.
- */
-/** Lowercase ident property values of a form: the names its handlers may bind. */
 export const dfmHandlerNames = (
   form: Pick<DfmForm, "objects" | "collection_items">,
 ): Set<string> => {

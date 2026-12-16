@@ -408,7 +408,6 @@ const segmentsOf = (
   },
 ];
 
-/** Scan `segments` as an image that declares exactly those sections. */
 const scanDelphiVmts = (
   segments: readonly DelphiImageSegment[],
   imageBase: bigint,
@@ -491,7 +490,6 @@ describe("Delphi VMT scan", () => {
 
   it("rejects a self-pointer whose other fields do not validate", async () => {
     const image = delphiPeFixture({ classes: [{ name: "TObject" }] });
-    // A root class other than TObject has a parent.
     const renamed = Buffer.from(image.bytes);
     renamed.write("XObject", renamed.indexOf("\u0007TObject") + 1, "latin1");
     const scan = await scanDelphiVmts(
@@ -525,7 +523,6 @@ describe("Delphi VMT scan", () => {
     )!;
     const slot = (name: string) =>
       image.codeOffset + image.vmtRva(name) - image.codeRva + methodTable;
-    // TObject and TComponent point at TForm1's two-entry method table.
     const shared = bytes.readUInt32LE(slot("TForm1"));
     bytes.writeUInt32LE(shared, slot("TObject"));
     bytes.writeUInt32LE(shared, slot("TComponent"));
@@ -559,11 +556,6 @@ describe("Delphi VMT scan", () => {
     const image = delphiPeFixture({
       classes: [{ name: "TObject", methods }],
     });
-    // A PE's 16-bit section count, as tiny sections listed before the code.
-    // Each read of a tiny section's fields is counted: sorting and indexing
-    // them reads each a bounded number of times per level of a binary
-    // search, while searching the sections for every table row reads them
-    // all per row (65,535 x 3,000, about 200 million).
     const count = 65_535;
     const allowed = 64 * count;
     let reads = 0;
@@ -617,7 +609,6 @@ describe("Delphi VMT scan", () => {
       conflicting.indexOf("\u0007TObject") + 1,
       "latin1",
     );
-    // A second header maps the same RVAs to other file bytes.
     const scan = await scanDelphiVmts(
       [
         code!,
@@ -638,7 +629,6 @@ describe("Delphi VMT scan", () => {
 
   it("drops a class whose address the image also declares to hold zeros", async () => {
     const image = delphiPeFixture({ classes });
-    // The zero fill covers TForm1's self-pointer slot.
     const scan = await scanDelphiVmts(
       segmentsOf(image),
       BigInt(FIXTURE_IMAGE_BASE),
@@ -662,7 +652,6 @@ describe("Delphi VMT scan", () => {
   it("reads a class from sections that map its RVA to the same file bytes", async () => {
     const image = delphiPeFixture({ classes });
     const [code] = segmentsOf(image);
-    // A second header maps the section's RVAs to the same file bytes again.
     const overlap = { ...code!, name: "ALIAS" };
     const alone = await scanDelphiVmts(
       [code!],
@@ -685,7 +674,6 @@ describe("Delphi VMT scan", () => {
   it("reads a class whose self-pointer a shorter matching header cuts off", async () => {
     const image = delphiPeFixture({ classes });
     const [code] = segmentsOf(image);
-    // TObject's self-pointer slot, 88 bytes before its class reference.
     const slot = image.vmtRva("TObject") - 88 - code!.rva;
     const short = {
       ...code!,
@@ -710,8 +698,6 @@ describe("Delphi VMT scan", () => {
   });
 
   it("yields to cancellation across overlapping sections", async () => {
-    // Each section overlaps the last by one slot, so none starts at offset 0
-    // after the first, and none is long enough to reach a local yield point.
     const span = 3 * 1024 * 1024;
     const bytes = Buffer.alloc(span + 4);
     const sections = [0, 1].map((index) => ({
@@ -721,7 +707,6 @@ describe("Delphi VMT scan", () => {
       bytes,
     }));
     const controller = new AbortController();
-    // Abort after the scan's first yield has passed its check.
     setImmediate(() => setImmediate(() => controller.abort()));
     await expect(
       scanDelphiVmts(
@@ -761,7 +746,6 @@ describe("Delphi VMT scan", () => {
   ] as const)("reports %s as a malformed field table", async (_, damage) => {
     const image = delphiPeFixture({ classes });
     const bytes = Buffer.from(image.bytes);
-    // The field table is count u16, class-table pointer, then entries.
     const table = bytes.indexOf("\u0007Button1", 0, "latin1") - 6 - 4 - 2;
     const classTabVa = bytes.readUInt32LE(table + 2);
     if (damage === "pointer") bytes.writeUInt32LE(0x7fff0000, table + 2);

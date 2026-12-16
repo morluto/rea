@@ -76,12 +76,10 @@ const LIMITATIONS = [
   "Event handlers are ident values that name a published method of the form class or a resolved ancestor; handlers of a class that was not found are not reported. The executable is not run.",
 ] as const;
 
-/** Finished stages of an inspection, for a failure's partial observation. */
 interface InspectionProgress {
   assemble?: () => DelphiBinaryReport;
 }
 
-/** A verified report, and the failure that ended the inspection early if any. */
 interface StagedReport {
   readonly report: DelphiBinaryReport;
   readonly failure?: unknown;
@@ -93,7 +91,6 @@ type Source = {
   readRange(offset: number, length: number): Promise<Buffer>;
 };
 
-/** Portable reader for Delphi and C++Builder RTTI and forms, without executing the image. */
 export class DelphiBinaryProvider {
   readonly identity = DELPHI_BINARY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -155,9 +152,6 @@ export class DelphiBinaryProvider {
                 !Object.is(cause, options?.signal?.reason)
                   ? cause
                   : artifactParseFailure(cause, options?.signal);
-              // Return the finished stages so the handle verifies the file
-              // identity before they are kept as the failure's partial
-              // observation. Cancellation keeps nothing.
               if (
                 progress.assemble === undefined ||
                 options?.signal?.aborted === true
@@ -174,8 +168,6 @@ export class DelphiBinaryProvider {
       if (staged.failure !== undefined) throw staged.failure;
       return ok(staged.report);
     } catch (cause) {
-      // A failure staged with its verified report stays primary when closing
-      // the file then fails or is cancelled.
       return err(
         delphiBinaryFailure(
           stagedFailure === undefined
@@ -198,7 +190,6 @@ const inspectSource = async (
   signal: AbortSignal | undefined,
 ): Promise<DelphiBinaryReport> => {
   signal?.throwIfAborted();
-  // The VMT scan reads section bytes, so every section must be in the file.
   const image = await readPeImageFromReader(source);
   const read = (offset: number, length: number) =>
     source.readRange(offset, length);
@@ -216,7 +207,6 @@ const inspectSource = async (
     DfmForm,
     "resource_index" | "language" | "offset" | "bytes"
   >[] = [];
-  /** Each entry holding a form, stored once however many languages it has. */
   const formResources: DfmResourceKey[] = [];
 
   let scan: (DelphiVmtScan & { readonly sections: string[] }) | undefined;
@@ -226,14 +216,7 @@ const inspectSource = async (
   };
   const forms: DfmForm[] = [];
   let resourceClassificationComplete = false;
-  /**
-   * The report for the stages finished so far. A scan or form the
-   * inspection has not reached is reported as unfinished with
-   * `inspection_failed`, so a later read failure keeps these facts.
-   */
-  /** Decoded forms with a validated root class whose handlers are not bound yet. */
   const unbound: { readonly at: number; readonly root: DelphiClass }[] = [];
-  /** Binds every form in `unbound` in one pass over the classes. */
   let bindHandlers = () => {};
   const assemble = (): DelphiBinaryReport => {
     bindHandlers();
@@ -286,7 +269,6 @@ const inspectSource = async (
           properties: input.max_form_properties - budget.properties,
         },
       },
-      // Headers may repeat a name; each is reported once, in header order.
       packer_sections: [
         ...new Set(
           image.sections
@@ -348,8 +330,6 @@ const inspectSource = async (
 
   resourceClassificationComplete = true;
 
-  // VMTs live in code and data sections; the resource section is not read
-  // whole, only the resources decoded above.
   const resourceRva = image.pe_data_directories[2]?.address ?? 0;
   const segments: DelphiImageSegment[] = [];
   for (const section of image.sections) {
@@ -500,10 +480,6 @@ const delphiBinaryFailure = (
       },
     }),
   );
-  // A report verified against the file identity survives finalization
-  // failures (close errors, cancellation during close) and later read
-  // failures (its unfinished stages marked inspection_failed) as partial
-  // Evidence.
   if (completed !== undefined) primary.retainPartialObservation(completed);
   return projectStableArtifactFailure(
     cause,

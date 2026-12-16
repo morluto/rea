@@ -2,12 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { DelphiClass } from "../../domain/native/delphiVmt.js";
 import { DelphiClassIndex } from "./delphiClassIndex.js";
 
-/**
- * Runs `run` while counting Map and Set lookups and insertions, the steps a
- * repeated walk multiplies. Unlike elapsed time, the count does not depend on
- * how loaded the host is; past `allowed` each further step throws, so a
- * quadratic walk stops at the bound instead of running on.
- */
 const lookupsDuring = <T>(allowed: number, run: () => T) => {
   let lookups = 0;
   const counted = (original: (...args: never[]) => unknown) =>
@@ -39,7 +33,6 @@ type Spec = readonly [
   methods: Readonly<Record<string, number>>,
 ];
 
-/** Classes at VMT RVA 0x1000 + 0x100 * index; a parent name not listed is unresolved. */
 const classes = (specs: readonly Spec[]): DelphiClass[] => {
   const rva = new Map(
     specs.map(([name], index) => [name, 0x1000 + 0x100 * index]),
@@ -81,7 +74,6 @@ const lookup = (
     .map((answer) => Object.fromEntries(answer));
 };
 
-/** The parent walk the index replaces: nearest declaration, stopping at a repeat. */
 const walk = (list: readonly DelphiClass[], root: DelphiClass, key: string) => {
   const byRva = new Map(list.map((entry) => [entry.vmt_rva, entry]));
   const seen = new Set<DelphiClass>();
@@ -126,7 +118,6 @@ describe("DelphiClassIndex", () => {
   });
 
   it("follows a parent cycle from each class until it returns", () => {
-    // TA -> TB -> TC -> TA, TD -> TB, and TE its own parent.
     expect(
       lookup(
         [
@@ -184,10 +175,6 @@ describe("DelphiClassIndex", () => {
   });
 
   it("binds many forms over many declaring classes in one pass", () => {
-    // 16,000 classes that all publish the same 16 names and 8,000 forms that
-    // use them: scanning each name's declarers per form would take about two
-    // billion checks; one pass over the tree answers every form in about 1.5
-    // million lookups.
     const names = Array.from({ length: 16 }, (_, key) => `H${key.toString()}`);
     const specs: Spec[] = [
       ["TObject", null, {}],
@@ -204,7 +191,6 @@ describe("DelphiClassIndex", () => {
       root: list[1 + form * 2]!,
       names: keys,
     }));
-    // Linear in the published methods and the names the forms look up.
     const allowed = 8 * names.length * (specs.length + queries.length);
     const { result: answers, lookups } = lookupsDuring(allowed, () =>
       index.nearestDeclarations(queries),

@@ -188,13 +188,6 @@ export const mapArtifactFileFailure = (
   );
 };
 
-/**
- * Make a failure that `useFile` returned as part of its value (so the file
- * owner could verify a partial observation) primary again when finalization
- * then fails or is cancelled. The owner recorded the operation as completed,
- * so without this the close error or cancellation would replace the earlier
- * refusal and its recovery. Cleanup facts are kept.
- */
 export const stagedArtifactFileFailure = (
   cause: unknown,
   failure: unknown,

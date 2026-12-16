@@ -1,18 +1,7 @@
 import type { DelphiClass } from "../../domain/native/delphiVmt.js";
 
-/**
- * Validated classes indexed once per inspection. A form binds a handler name
- * to the nearest class in its root's parent chain that publishes a method of
- * that name. All forms are answered together by one depth-first pass over the
- * class tree that keeps, per lowercase name, a stack of the declaring classes
- * on the current path, so the work is linear in the classes, their published
- * methods (bounded by `max_published_members`) and the names the forms look
- * up (bounded by `max_form_properties`), however the forms share classes and
- * names.
- */
 export class DelphiClassIndex {
   readonly #classes: readonly DelphiClass[];
-  /** Classes by name; null marks a name more than one class carries. */
   readonly #byName = new Map<string, DelphiClass | null>();
 
   constructor(classes: readonly DelphiClass[]) {
@@ -21,18 +10,10 @@ export class DelphiClassIndex {
       this.#byName.set(entry.name, this.#byName.has(entry.name) ? null : entry);
   }
 
-  /** The one validated class a form's root object names; ambiguous names bind nothing. */
   formClass(name: string | null): DelphiClass | undefined {
     return name === null ? undefined : (this.#byName.get(name) ?? undefined);
   }
 
-  /**
-   * For each query, the RVA of each lowercase name's nearest declaration in
-   * `root` and its resolved ancestors; a name nothing in the chain declares
-   * is unresolved. The chain ends at an incomplete method table, an unresolved
-   * parent, or where a parent
-   * cycle returns to a class already in it.
-   */
   nearestDeclarations(
     queries: readonly {
       readonly root: DelphiClass;
@@ -54,8 +35,6 @@ export class DelphiClassIndex {
       else list.push(entry);
     }
     const stacks = new Map<string, number[]>();
-    // Iterative so a deep chain cannot overflow the call stack: a node is
-    // entered when pushed with `entered` false and left when popped again.
     const pending: { node: number; entered: boolean }[] = tree.roots.map(
       (node) => ({ node, entered: false }),
     );
@@ -84,14 +63,6 @@ export class DelphiClassIndex {
     return answers;
   }
 
-  /**
-   * The parent forest with each class as a node. A class without a resolved
-   * parent is a root. A parent cycle c0 -> c1 -> ... -> c(k-1) -> c0 is
-   * unrolled into two copies, v0 -> ... -> v(2k-1) with v(2k-1) a root, and
-   * each ci and the classes below it hang from vi: the chain from vi then
-   * holds every cycle class at its distance from ci before any repeats, and a
-   * repeated class is farther than its first copy, so it never wins.
-   */
   #tree(): {
     nodeOf: Map<DelphiClass, number>;
     roots: number[];
@@ -100,8 +71,6 @@ export class DelphiClassIndex {
   } {
     const byRva = new Map(this.#classes.map((entry) => [entry.vmt_rva, entry]));
     const parentOf = (entry: DelphiClass) => {
-      // An unread method may override an ancestor. Keep the validated prefix,
-      // but do not resolve other names across this uncertainty boundary.
       if (
         entry.tables.methods === "stopped" ||
         entry.tables.methods === "malformed"
@@ -133,8 +102,6 @@ export class DelphiClassIndex {
       return methods.length - 1;
     };
     for (const entry of this.#classes) nodeOf.set(entry, add(entry));
-    // Each class has at most one parent, so following parents from every
-    // unvisited class finds each cycle once.
     const state = new Map<DelphiClass, number>();
     for (const [walk, start] of this.#classes.entries()) {
       const path: DelphiClass[] = [];

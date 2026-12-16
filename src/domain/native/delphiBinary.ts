@@ -20,11 +20,8 @@ import { dfmFormSchema, dfmResourceKeySchema } from "./delphiDfm.js";
 import { DELPHI_VMT_LAYOUT_IDS, delphiClassSchema } from "./delphiVmt.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
-/** `PACKAGEINFO`, the RT_RCDATA resource the Delphi linker writes. */
 export const PACKAGEINFO_RESOURCE_NAME = "PACKAGEINFO";
-/** `DVCLAL`, the RT_RCDATA license resource the Delphi linker writes. */
 export const DVCLAL_RESOURCE_NAME = "DVCLAL";
-/** Section names the UPX and MPRESS packers leave in a packed image. */
 export const PACKER_SECTION_NAMES = [
   "UPX0",
   "UPX1",
@@ -33,21 +30,18 @@ export const PACKER_SECTION_NAMES = [
   ".MPRESS2",
 ] as const;
 
-/** `max_classes`: validated VMTs reported before the scan stops. */
 export const DELPHI_CLASS_BUDGET = {
   minimum: 1,
   maximum: 262_144,
   default_value: 16_384,
   unit: "count",
 } as const satisfies ParameterBudget;
-/** `max_form_objects`: DFM objects decoded across all forms. */
 export const DELPHI_FORM_OBJECT_BUDGET = {
   minimum: 1,
   maximum: 1_048_576,
   default_value: 16_384,
   unit: "count",
 } as const satisfies ParameterBudget;
-/** `max_form_properties`: DFM properties decoded across all forms. */
 export const DELPHI_FORM_PROPERTY_BUDGET = {
   minimum: 1,
   maximum: 4_194_304,
@@ -55,10 +49,6 @@ export const DELPHI_FORM_PROPERTY_BUDGET = {
   unit: "count",
 } as const satisfies ParameterBudget;
 
-/**
- * `max_package_entries`: PACKAGEINFO required-package and unit rows decoded.
- * The counts are signed 32-bit, so the resource alone does not bound them.
- */
 export const DELPHI_PACKAGE_ENTRY_BUDGET = {
   minimum: 1,
   maximum: 4_194_304,
@@ -66,11 +56,6 @@ export const DELPHI_PACKAGE_ENTRY_BUDGET = {
   unit: "count",
 } as const satisfies ParameterBudget;
 
-/**
- * `max_published_members`: published method and field entries decoded across
- * all classes. Classes may share one table, so the rows a report holds are
- * bounded here rather than by `max_classes` or the table bytes.
- */
 export const DELPHI_PUBLISHED_MEMBER_BUDGET = {
   minimum: 1,
   maximum: 4_194_304,
@@ -122,28 +107,18 @@ export type InspectDelphiBinaryInput = z.infer<
 
 const uint = z.number().int().min(0).max(0xffffffff);
 
-/** Known module types carried by the public report. */
 export const PACKAGE_MODULE_TYPES = [
   "package",
   "unknown",
   "library",
   "executable",
 ] as const;
-/**
- * SysUtils documents 0 as executable, 1 as package and 2 as library.
- * Compiler-emitted executables such as Inno Setup also use 3.
- */
 const PACKAGE_MODULE_TYPES_BY_FLAG = [
   "executable",
   "package",
   "library",
   "executable",
 ] as const;
-/**
- * Producer from the PACKAGEINFO flags, indexed by `pfProducerMask`
- * ($0C000000) shifted down: pfV3Produced, pfProducerUndefined,
- * pfBCB4Produced and pfDelphi4Produced.
- */
 export const PACKAGE_PRODUCERS = [
   "pre-delphi-4",
   "undefined",
@@ -157,9 +132,7 @@ const packageHeaderFields = {
   flags: uint,
   module_type: z.enum(PACKAGE_MODULE_TYPES),
   producer: z.enum(PACKAGE_PRODUCERS),
-  /** Runtime packages this module requires. */
   requires: z.array(z.string()),
-  /** Units compiled into this module, in PACKAGEINFO order. */
   units: z.array(z.strictObject({ name: z.string(), flags: uint })),
 };
 
@@ -167,13 +140,8 @@ const packageInfoSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("decoded"),
     ...packageHeaderFields,
-    /** The DCP/BPI name a package records; null for other modules. */
     dcp_name: z.string().nullable(),
   }),
-  /**
-   * `max_package_entries` ran out: the flags are complete, and `requires`
-   * and `units` hold the entries read before the stop.
-   */
   z.strictObject({
     status: z.literal("stopped"),
     ...packageHeaderFields,
@@ -203,15 +171,10 @@ export const DELPHI_UNKNOWN_REASONS = [
   "insufficient_markers",
 ] as const;
 
-/**
- * `inspection_failed`: the report is the partial observation of a failed
- * inspection, and the VMT scan had not finished when it failed.
- */
 const coverageStop = z
   .enum(["max_classes", "max_published_members", "inspection_failed"])
   .nullable();
 
-/** Report fields without the cross-field checks, for projections that pick them. */
 export const delphiBinaryFieldsSchema = z.strictObject({
   artifact: z.strictObject({
     path: localPathStringSchema,
@@ -220,11 +183,9 @@ export const delphiBinaryFieldsSchema = z.strictObject({
   }),
   format: z.enum(["pe32", "pe32-plus"]),
   architecture: z.enum(BINARY_ARCHITECTURES).nullable(),
-  /** Optional-header ImageBase as lowercase hex; RVAs are relative to it. */
   image_base: z.string().regex(/^0x[0-9a-f]+$/),
   verdict: z.strictObject({
     status: z.enum(["identified", "unknown"]),
-    /** Producer recorded in PACKAGEINFO; null without a decoded PACKAGEINFO or a Delphi/C++Builder producer. */
     producer: z.enum(["delphi", "c++builder"]).nullable(),
     unknown_reason: z.enum(DELPHI_UNKNOWN_REASONS).nullable(),
     markers: z.array(z.enum(DELPHI_MARKERS)),
@@ -235,36 +196,27 @@ export const delphiBinaryFieldsSchema = z.strictObject({
     .strictObject({ offset: uint, bytes: uint, sha256: digestSchema })
     .nullable(),
   vmt: z.strictObject({
-    /** Layouts at least one class validated with. */
     layouts: z.array(z.enum(DELPHI_VMT_LAYOUT_IDS)),
     classes: z.array(delphiClassSchema),
     coverage: z.strictObject({
-      /** `partial` when `stop_reason` names what stopped the scan. */
       status: knownCoverageStatusSchema,
       stop_reason: coverageStop,
-      /** Sections whose bytes were scanned for self-pointers. */
       sections: z.array(z.string()),
-      /** Self-pointer candidates found. */
       candidates: z.int().nonnegative(),
-      /** Candidates whose layout did not validate. */
       rejected: z.int().nonnegative(),
     }),
   }),
   forms: z.strictObject({
-    /** Each RT_RCDATA entry holding a form, once, in resource order. */
     resources: z.array(dfmResourceKeySchema),
     items: z.array(dfmFormSchema),
     coverage: z.strictObject({
-      /** `partial` when a form budget stopped decoding or a failed inspection left forms unread. */
       status: knownCoverageStatusSchema,
-      /** RT_RCDATA resources that start with `TPF0`. */
       located: z.int().nonnegative(),
       decoded: z.int().nonnegative(),
       objects: z.int().nonnegative(),
       properties: z.int().nonnegative(),
     }),
   }),
-  /** UPX or MPRESS section names; a packed image's code and resources are compressed. */
   packer_sections: z.array(z.string().min(1)),
   limitations: z.array(z.string().min(1)).min(1),
 });
@@ -307,7 +259,6 @@ export const delphiBinarySchema = delphiBinaryFieldsSchema.superRefine(
   },
 );
 
-/** The structural markers a report carries, in DELPHI_MARKERS order. */
 export const delphiMarkers = (
   report: Pick<DelphiBinaryReport, "package_info" | "dvclal" | "vmt" | "forms">,
 ): DelphiMarker[] => {
@@ -326,12 +277,6 @@ export const delphiMarkers = (
   return DELPHI_MARKERS.filter((marker) => present[marker]);
 };
 
-/**
- * The verdict follows from the markers alone. PACKAGEINFO and validated VMTs
- * are Delphi/C++Builder linker and compiler structures; TPF0 forms and
- * DVCLAL support them but Free Pascal/Lazarus also writes TPF0 form streams,
- * so they cannot identify the toolchain alone.
- */
 export const classifyDelphiBinary = (
   report: Pick<
     DelphiBinaryReport,
@@ -387,13 +332,6 @@ const PF_MODULE_TYPE_SHIFT = 30;
 const PF_PRODUCER_SHIFT = 26;
 const PF_MODULE_TYPE_MASK = 0xc0000000;
 
-/**
- * Decode a PACKAGEINFO payload as SysUtils.GetPackageInfo reads it:
- * `Flags: Cardinal; RequiresCount: Integer`, then each required package
- * (`HashCode: Byte`, NUL-terminated name), `ContainsCount: Integer`, each
- * unit (`Flags: Byte`, `HashCode: Byte`, NUL-terminated name), and for a
- * package its DCP name. Names are UTF-8 in Unicode Delphi and ASCII before.
- */
 export const decodePackageInfo = (
   bytes: Buffer,
   range: { readonly offset: number; readonly bytes: number },
@@ -410,7 +348,6 @@ export const decodePackageInfo = (
     if (at + 4 > bytes.length) return `${label} count is truncated.`;
     const value = new BinaryReader(bytes, true, "pe").i32(at);
     at += 4;
-    // Each entry needs at least two bytes.
     if (value < 0 || value > (bytes.length - at) / 2)
       return `${label} count ${String(value)} does not fit the resource.`;
     return value;
@@ -435,7 +372,6 @@ export const decodePackageInfo = (
   } as const;
   const requires: string[] = [];
   const units: { name: string; flags: number }[] = [];
-  // Each row is charged before it is allocated.
   const stopped = (): DelphiPackageInfo => ({
     status: "stopped",
     ...header,
@@ -449,7 +385,7 @@ export const decodePackageInfo = (
   for (let index = 0; index < requiresCount; index += 1) {
     if (remaining === 0) return stopped();
     remaining -= 1;
-    at += 1; // HashCode
+    at += 1;
     const value = name("Required package");
     if (value === undefined)
       return fail(`Required package ${String(index)} name is unreadable.`);
@@ -463,16 +399,15 @@ export const decodePackageInfo = (
     if (at + 2 > bytes.length)
       return fail(`Unit ${String(index)} is truncated.`);
     const unitFlags = bytes[at] ?? 0;
-    at += 2; // Flags, HashCode
+    at += 2;
     const value = name("Unit");
     if (value === undefined)
       return fail(`Unit ${String(index)} name is unreadable.`);
     units.push({ name: value, flags: unitFlags });
   }
   let dcpName: string | null = null;
-  // pfPackageModule is $40000000: its DCP name follows the units.
   if ((flags & PF_MODULE_TYPE_MASK) === 0x40000000 && at < bytes.length) {
-    at += 1; // HashCode
+    at += 1;
     const value = name("DCP");
     if (value === undefined) return fail("DCP name is unreadable.");
     dcpName = value;

@@ -1,9 +1,7 @@
 import { peResourceFixture } from "../pe/peResources.fixture.js";
 
-/** A class the fixture lays out as a VMT with RTTI, independent of the reader. */
 export interface FixtureClass {
   readonly name: string;
-  /** A class of this fixture, or an import cell that holds no VMT. */
   readonly parent?: string | "import";
   readonly instanceSize?: number;
   readonly unit?: string;
@@ -15,12 +13,10 @@ export interface FixtureClass {
   }[];
 }
 
-/** Slots between the self-pointer and the class reference. */
 export type FixtureLayout = 19 | 22 | 25;
 
 export const FIXTURE_IMAGE_BASE = 0x400000;
 
-/** Slot offsets the fixture writes, from System.pas, separate from the reader's table. */
 const slots = (pointer: number, layout: FixtureLayout) => {
   const first = layout;
   const at = (slot: number) => -(first - slot) * pointer;
@@ -36,11 +32,6 @@ const slots = (pointer: number, layout: FixtureLayout) => {
   };
 };
 
-/**
- * Code-section bytes holding one VMT per class, with name, method table,
- * field table, class reference cell and TTypeInfo. Offsets are relative to
- * `sectionRva` in an image based at FIXTURE_IMAGE_BASE.
- */
 export const delphiCodeSection = (
   classes: readonly FixtureClass[],
   sectionRva: number,
@@ -67,7 +58,6 @@ export const delphiCodeSection = (
     raw.copy(bytes, at + 1);
     return 1 + raw.length;
   };
-  // A RET the published methods point to.
   const code = allocate(16);
   bytes[code] = 0xc3;
   const placed = new Map<string, { vmt: number; cell: number }>();
@@ -260,11 +250,9 @@ const dfmObject = (object: FixtureDfmObject): Buffer =>
     Buffer.from([0]),
   ]);
 
-/** A binary `TPF0` form stream as the Delphi IDE writes it. */
 export const dfmStream = (root: FixtureDfmObject): Buffer =>
   Buffer.concat([Buffer.from("TPF0", "latin1"), dfmObject(root)]);
 
-/** FPC tag 21 stores UTF-16 text where Delphi stores a double. */
 export const lazarusUnicodeDfm = (withFollowingProperty = true): Buffer =>
   Buffer.concat([
     Buffer.from("TPF0"),
@@ -280,7 +268,6 @@ export const lazarusUnicodeDfm = (withFollowingProperty = true): Buffer =>
     Buffer.from([0, 0]),
   ]);
 
-/** A PACKAGEINFO payload: flags, required packages and contained units. */
 export const packageInfoPayload = (
   flags: number,
   requires: readonly string[],
@@ -301,13 +288,8 @@ export const packageInfoPayload = (
   ]);
 };
 
-/** Delphi4-produced executable flags using observed module encoding 3. */
 export const PF_DELPHI_EXE = 0xcc000000;
 
-/**
- * A PE image with an RT_RCDATA resource section and, after it, a code
- * section holding `classes` as VMTs.
- */
 export const delphiPeFixture = ({
   plus = false,
   classes = [],
@@ -318,7 +300,6 @@ export const delphiPeFixture = ({
   readonly classes?: readonly FixtureClass[];
   readonly resources?: readonly {
     readonly name: string | number;
-    /** The RT_RCDATA language; entries sharing a name are one resource. */
     readonly language?: number;
     readonly payload: Buffer;
   }[];

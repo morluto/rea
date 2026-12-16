@@ -327,12 +327,10 @@ export const locatePeResourcePayloads = async (
   return found;
 };
 
-/** A resource directory entry's identity: an integer ID or a UTF-16 name. */
 export type PeResourceEntryKey =
   | { readonly kind: "id"; readonly id: number }
   | { readonly kind: "name"; readonly name: string };
 
-/** One `typeId` resource and the payload of each of its languages. */
 export interface PeResourceTypeEntry {
   readonly key: PeResourceEntryKey;
   readonly payloads: readonly (PeResourcePayloadRange & {
@@ -340,13 +338,6 @@ export interface PeResourceTypeEntry {
   })[];
 }
 
-/**
- * Every resource under the `typeId` type directories, for readers that do
- * not know the names in advance. Unlike the name probes this is a claim of
- * completeness: an image without a resource directory has no entries, but a
- * declared tree that cannot be read completely, an exhausted entry allowance
- * or an unmapped payload fails rather than reporting fewer entries.
- */
 export const listPeResourceTypeEntries = async (
   prefix: Buffer,
   fileSize: number,

@@ -9,7 +9,6 @@ import type {
 } from "../../domain/native/delphiBinary.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read of Delphi and C++Builder RTTI, VMTs and forms, without execution. */
 export interface DelphiBinaryPort {
   readonly identity: ProviderIdentity;
   close?(): Promise<void>;
