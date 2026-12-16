@@ -46,7 +46,7 @@ Use names, types, checks and tests to explain behavior. Do not add prose comment
 
 When removing a note, check its claim against the owner and callers. If it describes a required rule the code misses, demonstrate the gap with a failing regression and fix the owner. Drop stale claims. Preserve the evidence and flag unresolved claims for review before deleting them.
 
-Run `npm run lint:comments -- --audit [path]` to locate existing JS/TS prose. `npm run lint:comments` checks local changes against HEAD. Pre-commit checks the index and PR CI compares it with the PR base.
+Run `npm run lint:comments -- --audit [path]` to locate existing JS/TS prose. `npm run lint:comments` checks local changes against HEAD. Pre-commit checks the index and PR CI compares the tested merge with its first parent.
 
 ## Performance
 

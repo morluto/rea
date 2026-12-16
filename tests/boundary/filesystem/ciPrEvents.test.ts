@@ -104,7 +104,7 @@ it("qualifies only ci:full label additions at the caller's merge revision", asyn
   expect(full.concurrency).toBeUndefined();
 });
 
-it("checks new comments against the PR base independently of the static task cache", async () => {
+it("checks new comments against the tested merge parent before restoring the static cache", async () => {
   const steps = (await workflow("ci.yml")).jobs.static!.steps!;
   const checkout = steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
@@ -115,8 +115,10 @@ it("checks new comments against the PR base independently of the static task cac
   const lint = steps.find((step) => step.run?.includes("lint:comments"));
   expect(lint).toMatchObject({
     if: "github.event_name == 'pull_request'",
-    env: { BASE_SHA: "${{ github.event.pull_request.base.sha }}" },
-    run: 'npm run lint:comments -- --staged "${BASE_SHA:?}"',
+    env: { PR_HEAD: "${{ github.event.pull_request.head.sha }}" },
+    run: expect.stringContaining(
+      'test "$(git rev-parse HEAD^2)" = "${PR_HEAD:?}"\nnpm run lint:comments -- --staged HEAD^1',
+    ),
   });
 });
 

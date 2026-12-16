@@ -189,3 +189,35 @@ it("keeps typed JSDoc without exempting descriptions beside required tags", asyn
     ),
   });
 });
+
+it("ignores upstream comments added between the PR event and its tested merge", async () => {
+  const root = await fixture();
+  const eventBase = await workflowGit(root, ["rev-parse", "HEAD"]);
+  await workflowGit(root, ["checkout", "-qb", "candidate"]);
+  const path = join(root, "candidate.ts");
+  await writeFile(path, "export const candidate = 1;\n");
+  await workflowGit(root, ["add", "."]);
+  await workflowGit(root, ["commit", "-qm", "candidate"]);
+  await workflowGit(root, ["checkout", "-qb", "upstream", eventBase]);
+  await writeFile(join(root, "upstream.ts"), "// upstream only\nexport {};\n");
+  await workflowGit(root, ["add", "."]);
+  await workflowGit(root, ["commit", "-qm", "advance base"]);
+  await workflowGit(root, [
+    "merge",
+    "--no-ff",
+    "-qm",
+    "test merge",
+    "candidate",
+  ]);
+  await expect(lint(root, "--staged", eventBase)).rejects.toMatchObject({
+    stderr: expect.stringContaining("upstream.ts:1:1: new standalone"),
+  });
+  await expect(lint(root, "--staged", "HEAD^1")).resolves.toMatchObject({
+    stderr: "",
+  });
+  await writeFile(path, "// candidate only\nexport const candidate = 1;\n");
+  await workflowGit(root, ["add", "."]);
+  await expect(lint(root, "--staged", "HEAD^1")).rejects.toMatchObject({
+    stderr: expect.stringContaining("candidate.ts:1:1: new standalone"),
+  });
+});
