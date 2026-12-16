@@ -46,7 +46,6 @@ type StaticStorage = JavaScriptStaticAnalysis["storage"][number];
 type StaticRolePath = JavaScriptStaticAnalysis["role_paths"][number];
 type StaticSourceMap = JavaScriptStaticAnalysis["source_map_urls"][number];
 
-/** Worker, service-worker, and worklet scripts are URLs, not module specifiers. */
 const isScriptUrlReference = (
   kind: StaticReference["kind"],
 ): kind is "worker" | "service-worker" | "worklet" =>

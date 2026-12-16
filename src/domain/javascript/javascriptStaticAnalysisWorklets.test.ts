@@ -14,6 +14,39 @@ const moduleUrl = 'new URL("./processor.js?v=2", import.meta.url)';
 
 describe("worklet module load identity", () => {
   it.each([
+    [
+      'CSS.paintWorklet.addModule("HTTPS://fixture-user:fixture-value@cdn.example:443/dots.js?v=1@home#paint")',
+      'CSS.paintWorklet.addModule("HTTPS://cdn.example:443/dots.js?v=1@home#paint")',
+    ],
+    [
+      'CSS.paintWorklet.addModule(new URL("https://" + "fixture-user:fixture-value" + "@cdn.example/dots.js", import.meta.url))',
+      'CSS.paintWorklet.addModule(new URL("https://" + "" + "cdn.example/dots.js", import.meta.url))',
+    ],
+    [
+      'new AudioContext().audioWorklet.addModule("./sounds@studio/processor.js?v=1@home")',
+      'new AudioContext().audioWorklet.addModule("./sounds@studio/processor.js?v=1@home")',
+    ],
+  ])(
+    "excludes transport credentials from unresolved expression %s",
+    (source, expression) => {
+      expect(worklets(source)).toEqual([{ specifier: null, expression }]);
+    },
+  );
+
+  it("excludes userinfo from an extracted URL specifier", () => {
+    expect(
+      worklets(
+        'CSS.paintWorklet.addModule(new URL("https://fixture-user:fixture-value@cdn.example/dots.js?v=1@home", import.meta.url));',
+      ),
+    ).toEqual([
+      {
+        specifier: "https://cdn.example/dots.js?v=1@home",
+        expression: null,
+      },
+    ]);
+  });
+
+  it.each([
     ["", "CSS.paintWorklet.addModule"],
     ["", "window.CSS.layoutWorklet.addModule"],
     ["", "globalThis.CSS.animationWorklet.addModule"],
@@ -67,8 +100,6 @@ describe("worklet module load identity", () => {
     expect(worklets(source)).toEqual([]);
   });
 
-  // Every worklet inherits `addModule` from `Worklet.prototype`: one guard owns
-  // that prototype for each receiver family. Each group opens with a control.
   describe.each([
     "CSS.paintWorklet",
     "CSS.layoutWorklet",

@@ -18,26 +18,20 @@ import {
 } from "./javascriptSemanticState.js";
 import { completeSemanticSteps } from "./javascriptSemanticTraversal.js";
 
-/** `CSS` namespace worklets defined by the CSS Painting, Layout and Animation Worklet APIs. */
 const CSS_WORKLETS = ["paintWorklet", "layoutWorklet", "animationWorklet"];
 
-/** Constructors whose instances read `audioWorklet` from `BaseAudioContext`. */
 const AUDIO_CONTEXTS = ["AudioContext", "OfflineAudioContext"];
 
-/** Prototypes that provide `addModule`, nearest first; every worklet inherits it from `Worklet`. */
 const CSS_WORKLET_PROTOTYPES = ["Worklet"];
 
-/** An `AudioWorklet` reaches `Worklet.prototype` through its own prototype. */
 const AUDIO_WORKLET_PROTOTYPES = ["AudioWorklet", "Worklet"];
 
-/** Members of a bound audio context whose change redirects its `addModule`. */
 const AUDIO_CONTEXT_PATHS = [
   ["audioWorklet", "addModule"],
   ["audioWorklet", "__proto__"],
   ["__proto__"],
 ] as const;
 
-/** A visible write to, or an escape of, a prototype member or its link may have replaced it. */
 const prototypeMemberMayHaveChanged = (
   bindings: JavaScriptSemanticAnalysisState,
   owners: readonly string[],
@@ -53,11 +47,6 @@ const prototypeMemberMayHaveChanged = (
     ),
   );
 
-/**
- * The one guard for the inherited `addModule` of every worklet, whatever the
- * receiver: no visible change to the prototypes that provide it and no earlier
- * `eval` or `Function` code.
- */
 const inheritedAddModuleMayHaveChanged = (
   callee: t.Node,
   bindings: JavaScriptSemanticAnalysisState,
@@ -66,14 +55,6 @@ const inheritedAddModuleMayHaveChanged = (
   prototypeMemberMayHaveChanged(bindings, prototypes, "addModule") ||
   opaqueCodeMayChangeGlobalRead(callee, bindings, "Worklet");
 
-/**
- * Prove the called `CSS.<worklet>.addModule` path. Like
- * `navigator.serviceWorker.register`, the complete path must retain its
- * platform identity; a replaced prototype link of the worklet redirects the
- * inherited method as well. Escapes of the worklet are not queried: each
- * method call retains its own receiver as an escape, so a file-wide query
- * would reject every load.
- */
 const isCssWorkletReceiver = (
   callee: t.Node,
   bindings: JavaScriptSemanticAnalysisState,
@@ -101,15 +82,6 @@ const audioContextMayHaveChanged = (
 ): boolean =>
   AUDIO_CONTEXT_PATHS.some((path) => index.mayObserve(site, context, path));
 
-/**
- * Prove the receiver of `<context>.audioWorklet.addModule()`: a context that an
- * unmodified global constructor created, directly or through stable bindings.
- * The `audioWorklet` getter is inherited, so a visible write to it, to an
- * owning prototype, or to a followed reference rejects the call. An earlier
- * call that receives the context or its worklet, including a previous
- * `addModule`, is such a possible change. Undefined requests shared
- * member-mutation facts.
- */
 const isAudioWorkletReceiver = (
   node: t.CallExpression | t.OptionalCallExpression,
   callee: t.MemberExpression | t.OptionalMemberExpression,
@@ -191,7 +163,6 @@ const isWorkletModuleLoad = (
   return receiver;
 };
 
-/** Prove a platform worklet module load; mutation facts are indexed on demand. */
 export const createWorkletModuleLoadQuery =
   (index: JavaScriptBindingIndex): ((node: t.Node) => boolean) =>
   (node) => {
