@@ -54,8 +54,6 @@
 
 ### Fixes
 
-- Report partial coverage for an EVTX file header that is dirty, fails its checksum, or states chunk numbers and a next record identifier that contradict the records present, and name a full header in limitations. Report checksum-disabled chunks as unchecked. [#19759](https://github.com/morluto/rea/issues/19759). Thanks @PCTEJA.
-
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
 - Pin the optional Frida runtime's minimatch dependency to 11.0.10 in the source lockfile and packaged shrinkwrap.
@@ -297,6 +295,8 @@
 - Report external Objective-C protocol-list bindings with their affected slots and preserve independently decoded local entries.
 
 - Report partial coverage when an EVTX chunk contains unread bytes before its free-space offset, while keeping the validated events. [#19385](https://github.com/morluto/rea/issues/19385). Thanks @PCTEJA.
+
+- Report partial coverage for an EVTX file header that is dirty, fails its checksum, or states chunk numbers and a next record identifier that contradict the records present, and name a full header in limitations. Report checksum-disabled chunks as unchecked. [#19759](https://github.com/morluto/rea/issues/19759). Thanks @PCTEJA.
 
 - Bound native function match and inventory pages by serialized size while preserving row identity, source Evidence and oversized-row continuation. [#18633](https://github.com/morluto/rea/pull/18633). Thanks @xu91102.
 
