@@ -688,13 +688,29 @@ const readPytorchArchive = async (
     limitations.push(
       "Archive records with role other were listed but not interpreted.",
     );
-  const constants = files.find(
+  const constantsEntry = files.find(
     (entry) => entry.path === `${prefix}/constants.pkl`,
   );
-  if (constants !== undefined)
-    limitations.push(
-      `${constants.path} is a TorchScript constants pickle. PyTorch rebuilds its tensors from ${prefix}/constants/<key> records; REA does not read them, so they have no tensor rows.`,
+  let constantStorages = 0;
+  if (constantsEntry !== undefined) {
+    const constantsBytes = await readMember(
+      reader,
+      constantsEntry,
+      MODEL_HEADER_BYTES,
+      signal,
     );
+    bytesRead += constantsEntry.compressedSize ?? constantsBytes.length;
+    const constants = new PickleWalker(
+      { fileOffset: null, member: constantsEntry.path },
+      work,
+    );
+    await feedSlices(constants, constantsBytes, true, signal);
+    constantStorages = storageReferences(constants).size;
+    if (constantStorages > 0)
+      limitations.push(
+        `${constantsEntry.path} is a TorchScript constants pickle that references ${String(constantStorages)} storage(s). PyTorch rebuilds its tensors from ${prefix}/constants/<key> records; REA does not read them, so they have no tensor rows.`,
+      );
+  }
   limitations.push(
     "Storage bytes are ZIP records, so tensor file_offset is null; data_offset is relative to the storage record and source_offset is relative to data.pkl.",
   );
@@ -714,7 +730,7 @@ const readPytorchArchive = async (
     tensor_data_offset: null,
     metadata: [],
     tensors: interpreted.rows,
-    tensors_complete: interpreted.complete && constants === undefined,
+    tensors_complete: interpreted.complete && constantStorages === 0,
     limitations: [
       ...facts.limitations,
       ...limitations,

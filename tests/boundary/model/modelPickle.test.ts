@@ -1427,35 +1427,54 @@ it("marks tensor coverage partial when a rebuild call cannot be read", async () 
   });
 });
 
-it("marks tensor coverage partial when a TorchScript archive has constants.pkl", async () => {
-  const members = [
-    ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
-    ["archive/constants.pkl", stateDictPickle(SAMPLE_TENSORS)],
-    ["archive/constants/0", Buffer.alloc(24)],
-    ["archive/constants/1", Buffer.alloc(8)],
-    ["archive/data/0", Buffer.alloc(24)],
-    ["archive/data/1", Buffer.alloc(8)],
-    ["archive/version", Buffer.from("3\n")],
-  ] as const;
-  const control = await inspected(
-    storedZip(members.filter(([name]) => !name.includes("constants"))),
-  );
-  expect(control.coverage).toMatchObject({
-    storage_sizes: "complete",
-    tensor_ranges: "complete",
-  });
-  const report = await inspected(storedZip(members));
-  expect(report.tensors.map((row) => row.name)).toEqual(
-    control.tensors.map((row) => row.name),
-  );
-  expect(report.coverage).toMatchObject({
-    storage_sizes: "partial",
-    tensor_ranges: "partial",
-  });
-  expect(report.limitations).toContainEqual(
-    expect.stringContaining("archive/constants.pkl"),
-  );
-});
+it.each([
+  {
+    case: "references constant storages",
+    constants: [
+      ["archive/constants.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/constants/0", Buffer.alloc(24)],
+      ["archive/constants/1", Buffer.alloc(8)],
+    ],
+    coverage: "partial",
+    limitations: 1,
+  },
+  {
+    case: "is the empty tuple torch.jit.save writes without constant tensors",
+    constants: [
+      ["archive/constants.pkl", pickle(op.proto(2), op.emptyTuple, op.stop)],
+    ],
+    coverage: "complete",
+    limitations: 0,
+  },
+] as const)(
+  "reports $coverage tensor coverage when a TorchScript constants.pkl $case",
+  async ({ constants, coverage, limitations }) => {
+    const members = [
+      ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+      ["archive/data/0", Buffer.alloc(24)],
+      ["archive/data/1", Buffer.alloc(8)],
+      ["archive/version", Buffer.from("3\n")],
+    ] as const;
+    const control = await inspected(storedZip(members));
+    expect(control.coverage).toMatchObject({
+      storage_sizes: "complete",
+      tensor_ranges: "complete",
+    });
+    const report = await inspected(storedZip([...members, ...constants]));
+    expect(report.tensors.map((row) => row.name)).toEqual(
+      control.tensors.map((row) => row.name),
+    );
+    expect(report.coverage).toMatchObject({
+      storage_sizes: coverage,
+      tensor_ranges: coverage,
+    });
+    expect(
+      report.limitations.filter((text) =>
+        text.includes("archive/constants.pkl"),
+      ),
+    ).toHaveLength(limitations);
+  },
+);
 
 it("classifies a model whose first positional read returns fewer bytes", async () => {
   const root = await createTestTempDirectory("rea-model-short-peek-");
