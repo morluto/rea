@@ -1,3 +1,4 @@
+import { isSafeNonNegativeInteger as validLine } from "../domain/safeNonNegativeInteger.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { mediaTypeEssence } from "../domain/analysisView/recordedMediaType.js";
 import { cdpResourceColumnSchema } from "../domain/cdpObservationSchemas.js";
@@ -64,8 +65,6 @@ export const exclusionReasonForUrl = (
  * keeps a negative column Chrome reports.
  */
 export const cdpSourceCoordinates = (frame: UnknownRecord | undefined) => {
-  const validLine = (value: unknown): value is number =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   const line = frame?.lineNumber;
   const column = cdpResourceColumnSchema.safeParse(frame?.columnNumber);
   return {
