@@ -591,7 +591,6 @@ export const ktxLayout = async (
 
 const KTX2_SUPERCOMPRESSION = ["none", "BasisLZ", "Zstandard", "ZLIB"];
 
-/** Mip alignment lcm(texel block size, 4) by highest vkFormat in each run. */
 const KTX2_LEVEL_ALIGNMENTS: readonly (readonly [number, number])[] = [
   [22, 4],
   [36, 12],

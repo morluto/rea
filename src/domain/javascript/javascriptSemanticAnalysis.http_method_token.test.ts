@@ -47,7 +47,6 @@ it.each([
 });
 
 it.each([
-  // A callable in slot 0 is the callback, so slot 1 is never read.
   [`http.request(() => {}, { method: "BAD METHOD" })`],
   [`https.request(null, { method: "BAD METHOD" })`],
   [`http.request({ get x() { this.method = "GET"; }, method: "BAD METHOD" })`],

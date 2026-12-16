@@ -68,18 +68,11 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     expect(svd.ok).toBe(true);
     if (!svd.ok) return;
 
-    // Build mixed 32-bit + 16-bit RVC instruction stream (18 bytes)
     const buf = Buffer.alloc(18, 0);
-    // 0x00: LUI a5 (x15), 0x40014 -> base 0x40014000 (sign-extended -0x800 reaches 0x40013800!)
     buf.writeUInt32LE(encodeRiscvU(0x37, 15, 0x40014), 0);
-    // 0x04: RVC C.NOP (0x0001) - tests 2-byte mixed RVC alignment!
     buf.writeUInt16LE(0x0001, 4);
-    // 0x06: LW a4 (x14), -0x800(a5) -> 0x40013800 (USART1.STATR)
     buf.writeUInt32LE(encodeRiscvI(0x03, 14, 2, 15, -0x800), 6);
-    // 0x0a: SW a4 (x14), -0x7fc(a5) -> 0x40013804 (USART1.DATAR)
     buf.writeUInt32LE(encodeRiscvS(2, 15, 14, -0x7fc), 10);
-    // 0x0e: LUI a0 (x10), 0x40004; C.LW? Let's test ADDI materialization to USART2.DATAR (0x40004404):
-    // Replace 0x0e..0x15 with LUI + ADDI:
     const full = Buffer.alloc(22, 0);
     buf.copy(full, 0, 0, 14);
     full.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40004), 14);
@@ -160,11 +153,8 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     if (!svd.ok) throw svd.error;
 
     const buf = Buffer.alloc(16, 0);
-    // 0x00: LUI $t0 ($8), 0xb802 -> 0x3c08b802 (KSEG1 virtual for physical 0x18020000)
     buf.writeUInt32BE(0x3c08_b802, 0);
-    // 0x04: JR $ra (0x03e00008) - branch whose delay slot at 0x08 STILL executes with $t0 live!
     buf.writeUInt32BE(0x03e0_0008, 4);
-    // 0x08 (delay slot): SW $a0 ($4), 0($t0) -> op=0x2b, rs=$8, rt=$4 -> 0xad040000 (phys 0x18020000 UART0.THR)
     buf.writeUInt32BE(0xad04_0000, 8);
     // 0x0c (after delay slot, $t0 must be cleared!): LW $v0 ($2), 4($t0) -> 0x8d020004 (must NOT synthesize!)
     buf.writeUInt32BE(0x8d02_0004, 12);
@@ -202,7 +192,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
   });
 
   it("disassembles PowerPC Book-E LIS+ORI+STW and ARM64 ADRP+LDR/STR peripheral accesses", () => {
-    // PowerPC big-endian: LIS r3, 0xc3f9 (0x3c60c3f9); ORI r3, r3, 0x4000 (0x60634000); STW r4, 0x10(r3) (0x90830010)
     const ppc = Buffer.alloc(12, 0);
     ppc.writeUInt32BE(0x3c60_c3f9, 0);
     ppc.writeUInt32BE(0x6063_4000, 4);
@@ -239,8 +228,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       address: "0xc3f94010",
     });
 
-    // ARM64 at 0x00000000: ADRP x0, 0x09000000 (imm21 = 0x9000 -> immlo=0, immhi=0x2400 -> 0x90048000)
-    // LDR w1, [x0, #0x18] -> size=10, V=0, opc=01, imm12=6 (6*4=0x18), rn=0, rt=1 -> 0xb9401801
     const a64 = Buffer.alloc(8, 0);
     a64.writeUInt32LE(0x9004_8000, 0);
     a64.writeUInt32LE(0xb940_1801, 4);
@@ -275,8 +262,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
   });
 
   it("does not classify arm64 SRAM globals above 0xf0000000 as MMIO when the image runs from that window", () => {
-    // Image linked at 0xff100000; its .bss global sits past the file end at 0xff110130.
-    // ADRP x8, 0xff110000 (imm21 = 0x10 -> 0x90000088); LDR w9, [x8, #0x130] -> 0xb9413109
     const sram = Buffer.alloc(8, 0);
     sram.writeUInt32LE(0x9000_0088, 0);
     sram.writeUInt32LE(0xb941_3109, 4);
@@ -307,8 +292,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       region_kind: "other",
     });
 
-    // Control: the high window still counts as MMIO for an image based below it.
-    // ADRP x0, 0xfe000000 (imm21 = 0xfe000 -> 0x907f0000); LDR w1, [x0] -> 0xb9400001
     const low = Buffer.alloc(8, 0);
     low.writeUInt32LE(0x907f_0000, 0);
     low.writeUInt32LE(0xb940_0001, 4);
@@ -337,7 +320,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       region_kind: "architectural_mmio",
     });
 
-    // Control: an SVD peripheral in the window still binds for the SRAM image.
     const svd = parseSvdPeripheralMap(`
       <device>
         <peripherals>
@@ -407,7 +389,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     `);
     expect(svd.ok).toBe(true);
     if (!svd.ok) return;
-    // Empty derivedFrom children share the immutable register map reference
     expect(svd.value.peripherals[1]!.registers).toBe(
       svd.value.peripherals[0]!.registers,
     );
@@ -415,9 +396,7 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       svd.value.peripherals[0]!.registers,
     );
 
-    // Access at TIM_LEAF + 0x20 falls inside the [0x00..0x100) gap (not matched, filtered by mmio_only); TIM_LEAF + 0x100 matches CR1
     const buf = Buffer.alloc(12, 0);
-    // LUI a0, 0x30002; LW a1, 0x20(a0); LW a2, 0x100(a0)
     buf.writeUInt32LE(encodeRiscvU(0x37, 10, 0x30002), 0);
     buf.writeUInt32LE(encodeRiscvI(0x03, 11, 2, 10, 0x20), 4);
     buf.writeUInt32LE(encodeRiscvI(0x03, 12, 2, 10, 0x100), 8);
@@ -443,7 +422,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       register_name: "CR1",
     });
 
-    // Cycle and missing derivedFrom fail closed
     const cycleSvd = parseSvdPeripheralMap(`
       <device><peripherals>
         <peripheral derivedFrom="B"><name>A</name><baseAddress>0x40000000</baseAddress></peripheral>
@@ -452,7 +430,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     `);
     expect(cycleSvd.ok).toBe(false);
 
-    // Override merge charges maxExpandedChars before allocating merged map
     const overrideLimit = parseSvdPeripheralMap(
       `
       <device><peripherals>
@@ -479,18 +456,17 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
   });
 
   it("enforces producer age across ADDI chains, preserves zero immediates, tracks PowerPC r0/LWZU, and invalidates overwritten/branching state", () => {
-    // 1. Producer age expires after maxWindowInstructions even with repeated ADDI
     const chain = Buffer.alloc(24, 0);
     chain.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40004), 0); // LUI a0, 0x40004 (age 0)
-    chain.writeUInt32LE(encodeRiscvI(0x13, 10, 0, 10, 4), 4); // age 1
-    chain.writeUInt32LE(encodeRiscvI(0x13, 10, 0, 10, 4), 8); // age 2
+    chain.writeUInt32LE(encodeRiscvI(0x13, 10, 0, 10, 4), 4);
+    chain.writeUInt32LE(encodeRiscvI(0x13, 10, 0, 10, 4), 8);
     chain.writeUInt32LE(encodeRiscvI(0x13, 10, 0, 10, 4), 12); // age 3 -> expires when maxWindow=2!
     // Overwrite test: LUI a1, 0x40004; C.SLLI a1, 1 (0x0586); SW a2, 0(a1) -> must NOT synthesize
     chain.writeUInt32LE(encodeRiscvU(0x37, 11, 0x40004), 16);
     const rvOverwrite = Buffer.alloc(10, 0);
     rvOverwrite.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40004), 0);
-    rvOverwrite.writeUInt16LE(0x0506, 4); // c.slli a0 (x10), 1
-    rvOverwrite.writeUInt32LE(encodeRiscvS(2, 10, 11, 0), 6); // sw a1, 0(a0)
+    rvOverwrite.writeUInt16LE(0x0506, 4);
+    rvOverwrite.writeUInt32LE(encodeRiscvS(2, 10, 11, 0), 6);
 
     const chainRes = parseFirmwareMmioSynthesis({
       artifact: { path: "/tmp/age.bin", sha256: "f".repeat(64), bytes: 16 },
@@ -593,11 +569,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       ]);
     }
 
-    // 4. MIPS32 BEQL delay-slot execution + post-slot state clear
-    // 0x00: LUI $t0 (8), 0xb802 (0x3c08b802)
-    // 0x04: BEQL $t1 (9), $zero (0), +2 (op=0x14 -> 0x51200002)
-    // 0x08: SW $t2 (10), 0($t0) (0xad0a0000) -> delay slot executes before clear!
-    // 0x0c: SW $t2 (10), 4($t0) (0xad0a0004) -> after delay slot, cleared!
     const mips = Buffer.alloc(16, 0);
     mips.writeUInt32LE(0x3c08_b802, 0);
     mips.writeUInt32LE(0x5120_0002, 4);
@@ -623,11 +594,10 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       ]);
     }
 
-    // 5. Preserves untouched source registers across PowerPC ADD, MIPS SPECIAL3 EXT, and ARM64 literal LDR
     const ppcAdd = Buffer.alloc(12, 0);
-    ppcAdd.writeUInt32BE(0x3c60_c3f9, 0); // lis r3, 0xc3f9
-    ppcAdd.writeUInt32BE(0x7c83_2a14, 4); // add r4, r3, r5
-    ppcAdd.writeUInt32BE(0x90c3_0000, 8); // stw r6, 0(r3)
+    ppcAdd.writeUInt32BE(0x3c60_c3f9, 0);
+    ppcAdd.writeUInt32BE(0x7c83_2a14, 4);
+    ppcAdd.writeUInt32BE(0x90c3_0000, 8);
     const ppcAddRes = parseFirmwareMmioSynthesis({
       artifact: { path: "/tmp/ppcadd.bin", sha256: "5".repeat(64), bytes: 12 },
       architecture: "ppc32be",
@@ -646,9 +616,9 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     ).toEqual(["0xc3f90000"]);
 
     const mipsExt = Buffer.alloc(12, 0);
-    mipsExt.writeUInt32LE(0x3c08_b802, 0); // lui $t0(8), 0xb802
-    mipsExt.writeUInt32LE(0x7d49_4000, 4); // ext $t1(9), $t2(10), 0, 9 (msbd=8)
-    mipsExt.writeUInt32LE(0xad0b_0000, 8); // sw $t3(11), 0($t0)
+    mipsExt.writeUInt32LE(0x3c08_b802, 0);
+    mipsExt.writeUInt32LE(0x7d49_4000, 4);
+    mipsExt.writeUInt32LE(0xad0b_0000, 8);
     const mipsExtRes = parseFirmwareMmioSynthesis({
       artifact: { path: "/tmp/mipsext.bin", sha256: "6".repeat(64), bytes: 12 },
       architecture: "mips32le",
@@ -667,10 +637,9 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     ).toEqual(["0xb8020000"]);
 
     const a64Lit = Buffer.alloc(24, 0);
-    a64Lit.writeUInt32LE(0x9004_8000, 0); // adrp x0, 0x09000000
-    a64Lit.writeUInt32LE(0x5800_0002, 4); // ldr x2, .+0 (imm19 bits [15:10]=0)
-    a64Lit.writeUInt32LE(0xb940_0001, 8); // ldr w1, [x0, #0] -> matches 0x9000000!
-    // casa x0, x1, [x2] (size=11, 001000, o2=1, L=1 acquire, o1=1, Rs=0, o0=0, Rt2=31, Rn=2, Rt=1 -> 0xc8e07c41): overwrites Rs=x0!
+    a64Lit.writeUInt32LE(0x9004_8000, 0);
+    a64Lit.writeUInt32LE(0x5800_0002, 4);
+    a64Lit.writeUInt32LE(0xb940_0001, 8);
     a64Lit.writeUInt32LE(0xc8e0_7c41, 12);
     a64Lit.writeUInt32LE(0xb940_0403, 16); // ldr w3, [x0, #4] -> must NOT match!
     const a64LitRes = parseFirmwareMmioSynthesis({
@@ -690,7 +659,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       a64LitRes.ok && a64LitRes.value.accesses.map((s) => s.address),
     ).toEqual(["0x9000000"]);
 
-    // 6. Deep child-first derivedFrom chain resolves iteratively without stack overflow, and inherited multi-block expansion charges budget
     const chainNodes: string[] = [];
     for (let i = 0; i < 1500; i += 1) {
       const attr = i < 1499 ? ` derivedFrom="N${String(i + 1)}"` : "";
@@ -711,7 +679,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     expect(deepCapped.ok).toBe(false);
     if (!deepCapped.ok) expect(deepCapped.error.failure.kind).toBe("limit");
 
-    // 7. Oversized SVD numeric literals (>64-bit) are rejected before arbitrary-precision BigInt allocation or derivedFrom fan-out
     const hugeHex = `0x1${"0".repeat(100_000)}`;
     const hugeChildren = Array.from(
       { length: 200 },
@@ -727,7 +694,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       ).toBe(true);
     }
 
-    // 8. Peripheral whose declared <addressBlock> is rejected keeps empty blocks rather than inventing [0, 0x1000)
     const rejectedBlockSvd = `<device><peripherals><peripheral><name>BAD_SPAN</name><baseAddress>0x30000000</baseAddress><addressBlock><offset>0x100</offset><size>0xffffffffffffffff</size></addressBlock></peripheral></peripherals></device>`;
     const rejParsed = parseSvdPeripheralMap(rejectedBlockSvd);
     expect(rejParsed.ok).toBe(true);
@@ -737,7 +703,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       ).toBeNull();
     }
 
-    // 9. Competing SVD peripherals sharing an address remain unknown (order-independent) rather than guessing the first XML entry
     const svdOrderA = `
       <device><peripherals>
         <peripheral><name>PERIPH_FIRST</name><baseAddress>0x40000000</baseAddress><registers><register><name>DR_A</name><addressOffset>0</addressOffset></register></registers></peripheral>
@@ -753,8 +718,8 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     if (!mapA.ok) throw mapA.error;
     if (!mapB.ok) throw mapB.error;
     const sharedBuf = Buffer.alloc(8, 0);
-    sharedBuf.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40000), 0); // lui a0, 0x40000
-    sharedBuf.writeUInt32LE(encodeRiscvI(0x03, 11, 2, 10, 0), 4); // lw a1, 0(a0)
+    sharedBuf.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40000), 0);
+    sharedBuf.writeUInt32LE(encodeRiscvI(0x03, 11, 2, 10, 0), 4);
     const runOrder = (peripherals: typeof mapA.value.peripherals) =>
       parseFirmwareMmioSynthesis({
         artifact: { path: "/tmp/shared.bin", sha256: "a".repeat(64), bytes: 8 },
@@ -787,7 +752,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       ),
     ).toBe(true);
 
-    // 10. Repeated long SVD register names across 512 LUI/LW pairs hit maxRepresentationBytes before 500 MB allocation
     const hugeRegName = "R".repeat(900_000);
     const hugeNameSvd = parseSvdPeripheralMap(
       `<device><peripherals><peripheral><name>UART0</name><baseAddress>0x40000000</baseAddress><registers><register><name>${hugeRegName}</name><addressOffset>0</addressOffset></register></registers></peripheral></peripherals></device>`,
@@ -825,8 +789,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       }
     }
 
-    // Repeated ambiguous hits on two 400,000-char-prefix overlapping peripherals memoize
-    // by integer rank and address without re-sorting or rebuilding 800,000-char dedup keys.
     const sharedPrefix = "SHARED_".repeat(57_000);
     const overlapLongXml = `<device><peripherals>
       <peripheral><name>${sharedPrefix}Z</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>
@@ -869,10 +831,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       expect(ambFast.value.accesses).toHaveLength(4096);
     }
 
-    // 11. 20,000 overlapping short-named SVD peripherals with 4,096 distinct byte loads
-    // share one span match without multiplying 80M cached candidatePeripherals references;
-    // ESP32-C3 mapped flash (0x42000000) is excluded from mmio_only while 0x60000000 MMIO is retained;
-    // mid-instruction max_scan_bytes reports the scan limit rather than malformed/incomplete EOF bytes.
     const denseShortXml = `<device><peripherals>${Array.from(
       { length: 4_000 },
       (_, idx) =>
@@ -909,7 +867,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       expect(boundedAmb.ok).toBe(true);
       if (boundedAmb.ok) {
         expect(boundedAmb.value.accesses).toHaveLength(1_024);
-        // Each anomaly names 8 of the 4,000 competing peripherals and counts the rest.
         expect(boundedAmb.value.anomalies).toHaveLength(1_024);
         expect(boundedAmb.value.anomalies[0]).toBe(
           "Synthesized address 0x30000000 matches 4000 CMSIS-SVD peripherals (S0, S1, S10, S100, S1000, S1001, S1002, S1003, and 3992 more); peripheral_name and register_name remain null.",
@@ -918,10 +875,8 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     }
 
     const espC3Buf = Buffer.alloc(16, 0);
-    // 0x00..0x07: LUI a0, 0x42000; LW a1, 0(a0) -> ESP32-C3 mapped flash (must NOT be architectural_mmio)
     espC3Buf.writeUInt32LE(encodeRiscvU(0x37, 10, 0x42000), 0);
     espC3Buf.writeUInt32LE(encodeRiscvI(0x03, 11, 2, 10, 0), 4);
-    // 0x08..0x0f: LUI a2, 0x60000; LW a3, 0(a2) -> ESP32-C3 UART0 MMIO (0x60000000)
     espC3Buf.writeUInt32LE(encodeRiscvU(0x37, 12, 0x60000), 8);
     espC3Buf.writeUInt32LE(encodeRiscvI(0x03, 13, 2, 12, 0), 12);
     const espC3Res = parseFirmwareMmioSynthesis({

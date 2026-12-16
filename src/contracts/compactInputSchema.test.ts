@@ -102,9 +102,7 @@ describe("compact advertised input schema", () => {
       structuredClone(annotatedSchema),
     );
     expect(presentation).toBe("inline");
-    // Root guidance and dependency prose move to the tool description.
     expect(schema.description).toBeUndefined();
-    // Root defaults are named; nested field prose and defaults leave.
     expect(guidance).toEqual([
       "Root group guidance stays.",
       "When limits is provided, also provide query.",
@@ -193,8 +191,6 @@ describe("compact advertised input schema", () => {
       },
       1_500,
     );
-    // Depth alone no longer forces a whole-schema reduction; only the
-    // branches past the limit are elided.
     expect(presentation).toBe("inline");
     expect(schemaDepth(schema)).toBeLessThanOrEqual(10);
     expect(schema).not.toHaveProperty("$schema");
@@ -203,8 +199,6 @@ describe("compact advertised input schema", () => {
   });
 
   it("keeps unconstrained JSON values accepting every value", () => {
-    // The portable dialect has no any-value form; the reduced presentation
-    // keeps such properties unconstrained rather than narrow them.
     const { schema, presentation } = compactAtAdvertisedBudget({
       type: "object",
       properties: {
@@ -263,7 +257,6 @@ it("prunes deep branches without breaking closed objects, not, oneOf, or fitting
           required: ["child"],
           additionalProperties: false,
         };
-  // Closed chain: a pruned node must not require a property it now forbids.
   const closed = {
     type: "object",
     properties: { a: nest({ type: "string" }, 6) },
@@ -276,7 +269,6 @@ it("prunes deep branches without breaking closed objects, not, oneOf, or fitting
   expect(
     validateClosed({ a: { child: { child: { child: { child: "x" } } } } }),
   ).toBe(true);
-  // Widening under `not` or `oneOf` can reject valid values: no pruning there.
   expect(
     pruneSchemaBeyondDepth({
       type: "object",
@@ -289,7 +281,6 @@ it("prunes deep branches without breaking closed objects, not, oneOf, or fitting
       properties: { deep: { oneOf: [nest({ type: "string" }, 8)] } },
     }),
   ).toBeUndefined();
-  // A branch that already fits keeps its rules when a sibling is pruned.
   const withEnum = {
     type: "object",
     properties: {
@@ -302,7 +293,6 @@ it("prunes deep branches without breaking closed objects, not, oneOf, or fitting
 });
 
 it("keeps pattern-admitted property names open in deep schemas", () => {
-  // Nesting past the dialect's depth limit prunes only the deep branches.
   let deep: Record<string, unknown> = { type: "string" };
   for (let level = 0; level < 12; level++)
     deep = { type: "object", properties: { next: deep } };
@@ -323,11 +313,6 @@ it("keeps pattern-admitted property names open in deep schemas", () => {
 });
 
 it("inlines the Kimi/Moonshot-rejected reference pattern from #9581", () => {
-  // Minimal trigger from morluto/rea#9581: Moonshot rejects a $ref whose
-  // target is a oneOf whose branches contain another $ref ("detected
-  // infinite recursion without termination condition"), even though none
-  // of these schemas actually recurse. The compact presentation inlines
-  // the whole shape, removing the locally reproduced rejected reference pattern.
   const trigger = {
     type: "object",
     properties: { c: { $ref: "#/$defs/u" } },
@@ -508,7 +493,6 @@ describe("portable dialect unions", () => {
         .map(({ detail }) => detail)
         .filter((detail) => detail === "type-list"),
     ).toEqual([]);
-    // A budget that forces reduction states each union as typed branches.
     const reduced = compactAdvertisedInputSchema(
       {
         ...canonical,
@@ -728,8 +712,6 @@ describe("compact input schema budget and reduction", () => {
   });
 
   it("states the smallest example whose UTF-8 JSON fits the guidance budget", () => {
-    // 1,022 bytes of JSON: within the 1 KiB bound, though escaping the text
-    // again would count 1,026.
     const fits = { query: "a".repeat(1010) };
     const { guidance } = compactAdvertisedInputSchema(
       {
@@ -941,7 +923,6 @@ it.each(["draft-2020-12", "draft-07"] as const)(
     };
     const result = compactAtAdvertisedBudget(source);
     expect(result.presentation).toBe("inline");
-    // Dialect declarations are not part of the portable dialect.
     expect(JSON.stringify(result.schema)).not.toContain('"$schema"');
     const createAjv = () => validatorFor(dialect);
     const canonical = createAjv().compile(source);
@@ -1000,8 +981,6 @@ it("bounds an oversized root description while retaining an object input", () =>
   expect(validate("not an object")).toBe(false);
 });
 
-// An any-value property has no portable form, so these schemas take the
-// reduced projection independently of the budget.
 const reducedPresentation = (
   properties: Record<string, unknown>,
   $defs: Record<string, unknown> = {},

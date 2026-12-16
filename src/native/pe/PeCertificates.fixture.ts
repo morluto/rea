@@ -68,12 +68,10 @@ const name = (commonName: string, organization: string): Buffer =>
 
 const algorithm = (identifier: Buffer): Buffer => seq(identifier, nul());
 
-/** Hand-authored PKCS#7 signedData, independent of the production decoder. */
 export const pkcs7SignedDataFixture = (
   commonName = "REA Fixture",
   organization = "REA Tests",
   signature = octet(Buffer.from("sig")),
-  // An OID gets a placeholder value; a Buffer is a complete encoded attribute.
   unsignedAttributes?: readonly (readonly number[] | Buffer)[],
   fields: Partial<
     Record<
@@ -81,7 +79,6 @@ export const pkcs7SignedDataFixture = (
       Buffer
     >
   > = {},
-  /** Extra certificate sharing the signer serial, for ambiguous-match fixtures. */
   extraCertificateName?: string,
 ): Buffer => {
   const serial = Buffer.from([0x11, 0x22, 0x33, 0x44]);
@@ -190,7 +187,6 @@ export const pkcs7DualSignedTimestampedFixture = (): Buffer => {
   ]);
 };
 
-/** Same CMS fields with a BER indefinite-length outer ContentInfo SEQUENCE. */
 export const pkcs7SignedDataIndefiniteEnvelopeFixture = (): Buffer => {
   const definite = pkcs7SignedDataFixture();
   const firstLength = definite[1];
@@ -206,7 +202,6 @@ export const pkcs7SignedDataIndefiniteEnvelopeFixture = (): Buffer => {
   ]);
 };
 
-/** Minimal PE32/PE32+ image with an overlay IMAGE_DIRECTORY_ENTRY_SECURITY table. */
 export const peCertificateFixture = (
   plus = false,
   payload: Buffer = pkcs7SignedDataFixture(),
@@ -242,7 +237,6 @@ export const peCertificateFixture = (
 
 const align8 = (value: number): number => Math.ceil(value / 8) * 8;
 
-/** PE image whose optional header admits no security data directory. */
 export const peWithoutCertificateTableFixture = (plus = false): Buffer => {
   const bytes = Buffer.alloc(0x200);
   bytes.writeUInt16LE(0x5a4d, 0);

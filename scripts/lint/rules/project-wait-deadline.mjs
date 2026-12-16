@@ -14,11 +14,6 @@ const keyName = (property) => {
   return property.key.type === "Literal" ? property.key.value : undefined;
 };
 
-/**
- * A wait timeout the call may set: a number or other non-literal options, an
- * options `timeout` (including a literal computed key), or a spread whose
- * properties the rule cannot see.
- */
 const explicitTimeout = (options) => {
   if (options === undefined) return undefined;
   if (options.type !== "ObjectExpression") return options;

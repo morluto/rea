@@ -46,7 +46,6 @@ export async function openGhidraRetainedWorkspaceMcp({
   };
 }
 
-/** Close commands, confirm lineage and emit the report. Keep failed workspaces. */
 export async function finishGhidraRetainedWorkspace({
   workspace,
   commands,
