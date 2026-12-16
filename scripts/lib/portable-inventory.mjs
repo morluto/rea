@@ -5,13 +5,12 @@ import { join } from "node:path";
 
 import { importVerifierSource } from "./verifier-source-loader.mjs";
 
+const loadManifestReader = () =>
+  importVerifierSource("./portable-manifest.mts", import.meta.url);
+
 /** Load the shared error and Result types from this checkout before any build. */
 export async function readPortableManifest(path) {
-  const reader = await importVerifierSource(
-    "./portable-manifest.mts",
-    import.meta.url,
-  );
-  return reader.readPortableManifest(path);
+  return (await loadManifestReader()).readPortableManifest(path);
 }
 
 /** Keep arbitrary manifest values, causes and stack traces out of command output. */
@@ -30,7 +29,12 @@ export function formatPortableManifestFailure(error) {
 export async function verifyPortableDirectory(directory) {
   const manifest = await readPortableManifest(join(directory, "portable.json"));
   if (!manifest.ok) return manifest;
-  await verifyPortableContents(directory, manifest.value.files);
+  const { files } = manifest.value;
+  await verifyListedPaths(
+    directory,
+    files.map(({ path }) => path),
+  );
+  await verifyPortableHashes(directory, files);
   return manifest;
 }
 
@@ -68,40 +72,20 @@ export async function hashPortableFile(path, expectedSize) {
 
 /** Require exact files and their parent directories before running the artifact. */
 export async function verifyPortableInventory(directory, files) {
-  const expected = files.map(({ path }) => {
-    if (
-      typeof path !== "string" ||
-      path.length === 0 ||
-      path.startsWith("/") ||
-      path.includes("\\") ||
-      path.includes("//") ||
-      path.endsWith("/") ||
-      path === "." ||
-      path === ".." ||
-      path.startsWith("./") ||
-      path.startsWith("../") ||
-      path.includes("/./") ||
-      path.includes("/../") ||
-      path.endsWith("/.") ||
-      path.endsWith("/..") ||
-      (process.platform === "win32" && path.includes(":"))
-    )
-      throw new Error("Portable inventory contains an invalid relative path.");
-    const fullPath = join(directory, path);
-    const pathLength =
-      process.platform === "win32"
-        ? fullPath.length
-        : Buffer.byteLength(fullPath);
-    const pathLimit = process.platform === "win32" ? 32_767 : 4_096;
-    if (pathLength >= pathLimit)
-      throw new Error(
-        `Portable inventory path exceeds the host path limit: ${path}`,
-      );
-    return path;
-  });
+  const reader = await loadManifestReader();
+  const paths = reader.validatePortableManifestPaths(directory, files);
+  if (!paths.ok)
+    throw new Error(paths.error.userMessage ?? paths.error.reason, {
+      cause: paths.error,
+    });
+  await verifyListedPaths(
+    directory,
+    files.map(({ path }) => path),
+  );
+}
+
+async function verifyListedPaths(directory, expected) {
   const expectedSet = new Set(expected);
-  if (expectedSet.size !== expected.length)
-    throw new Error("Portable inventory contains duplicate file paths.");
   const sortedExpected = [...expectedSet].sort();
   const missing = new Set(expectedSet);
   const hasExpectedDescendant = (prefix) => {
@@ -150,6 +134,10 @@ export async function verifyPortableInventory(directory, files) {
 /** Require the exact file set and every declared size and SHA-256. */
 export async function verifyPortableContents(directory, files) {
   await verifyPortableInventory(directory, files);
+  await verifyPortableHashes(directory, files);
+}
+
+async function verifyPortableHashes(directory, files) {
   for (const file of files) {
     const observed = await hashPortableFile(
       join(directory, file.path),

@@ -1,4 +1,5 @@
 import { open, type FileHandle } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -40,6 +41,59 @@ const invalid = (
       diagnostics: { reason, ...facts },
     }),
   );
+
+/** Validate all manifest paths before any inventory walk uses them. */
+export function validatePortableManifestPaths(
+  directory: string,
+  files: readonly { readonly path: unknown }[],
+): Result<void, AnalysisInputError> {
+  const paths = new Set<string>();
+  for (const [index, { path }] of files.entries()) {
+    const facts = { index, field: "path" };
+    if (
+      typeof path !== "string" ||
+      path.length === 0 ||
+      path.startsWith("/") ||
+      path.includes("\\") ||
+      path.includes("//") ||
+      path.endsWith("/") ||
+      path === "." ||
+      path === ".." ||
+      path.startsWith("./") ||
+      path.startsWith("../") ||
+      path.includes("/./") ||
+      path.includes("/../") ||
+      path.endsWith("/.") ||
+      path.endsWith("/..") ||
+      (process.platform === "win32" && path.includes(":"))
+    )
+      return invalid(
+        "invalid_entry",
+        "Portable inventory contains an invalid relative path.",
+        facts,
+      );
+    const fullPath = join(directory, path);
+    const pathLength =
+      process.platform === "win32"
+        ? fullPath.length
+        : Buffer.byteLength(fullPath);
+    const pathLimit = process.platform === "win32" ? 32_767 : 4_096;
+    if (pathLength >= pathLimit)
+      return invalid(
+        "path_limit",
+        "Portable inventory path exceeds the host path limit.",
+        { ...facts, limit: pathLimit },
+      );
+    if (paths.has(path))
+      return invalid(
+        "duplicate_path",
+        "Portable inventory contains duplicate file paths.",
+        facts,
+      );
+    paths.add(path);
+  }
+  return ok(undefined);
+}
 
 const overLimit = (reason: "byte_limit" | "file_limit", observed: number) => {
   const bytes = reason === "byte_limit";
@@ -162,5 +216,7 @@ export async function readPortableManifest(
       return invalidField("sha256");
     files.push({ path: entry.path, size: entry.size, sha256: entry.sha256 });
   }
+  const paths = validatePortableManifestPaths(dirname(path), files);
+  if (!paths.ok) return paths;
   return ok({ ...manifest, files });
 }

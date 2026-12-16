@@ -59,7 +59,15 @@ test("checks an inert portable directory without starting its runtime", async ({
     field: "size",
   });
 
-  await manifest([{ path, size: content.length, sha256 }]);
+  const entry = { path, size: content.length, sha256 };
+  await manifest([entry, entry]);
+  expectInvalidManifest(await check(), {
+    reason: "duplicate_path",
+    index: 1,
+    field: "path",
+  });
+
+  await manifest([entry]);
   const valid = await check();
   expect(valid.exitCode, valid.stderr).toBe(0);
   expect(JSON.parse(valid.stdout)).toEqual({
