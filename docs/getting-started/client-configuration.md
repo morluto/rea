@@ -22,14 +22,8 @@ directories or `XDG_RUNTIME_DIR`, including through another symlink.
 This preserves durable manager aliases across
 version updates. When no eligible alias exists, setup uses the selected
 installation paths. This also applies when setup
-runs through a package runner: the registration uses the selected cache entry
-and runtime, and clearing either makes startup fail without resolving another
-package from the client's project. Setup refreshes a registration of another
-installed `rea-agents` package. If npm removes the `_npx` cache entry setup
-saved, doctor reports that launcher as owned but stale and
-`npx rea-agents@latest setup` repairs it; other missing or unidentified
-launchers remain untouched. See
-[installation and recovery](installation.md#package-runners-and-global-installation).
+runs through a package runner. If the registered copy stops working, follow the
+[steps to repair a stale registration](installation.md#repair-a-stale-package-runner-registration).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
 the registration can follow the manager's REA installation across upgrades.
