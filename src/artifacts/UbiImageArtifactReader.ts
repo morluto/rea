@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { Readable } from "node:stream";
 import type { FileHandle } from "node:fs/promises";
@@ -220,7 +221,7 @@ function volumeStream(
         try {
           while (true) {
             const result = await chunks.next();
-            if (signal.aborted || result.done) break;
+            if (isAborted(signal) || result.done) break;
             yield result.value;
           }
         } catch (cause) {
@@ -254,7 +255,7 @@ function volumeStream(
   };
   signal.addEventListener("abort", onAbort, { once: true });
   source.once("close", () => signal.removeEventListener("abort", onAbort));
-  if (signal.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   return source;
 }
 

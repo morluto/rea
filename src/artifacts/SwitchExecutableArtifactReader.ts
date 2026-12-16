@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
@@ -128,7 +129,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     let decoded: Buffer | undefined;
     onStateChange("pending");
     try {
-      if (signal.aborted) throw cancellationFailure(signal.reason);
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
       const stored = entry.formatMetadata.file_size;
       const refused = this.#admitStoredInput(
         entry.adapterKey,
@@ -168,13 +169,13 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       );
     }
     try {
-      if (signal.aborted) throw cancellationFailure(signal.reason);
+      if (isAborted(signal)) throw cancellationFailure(signal.reason);
       for (
         let offset = 0;
         offset < decoded.length;
         offset += READ_CHUNK_BYTES
       ) {
-        if (signal.aborted) throw cancellationFailure(signal.reason);
+        if (isAborted(signal)) throw cancellationFailure(signal.reason);
         yield decoded.subarray(offset, offset + READ_CHUNK_BYTES);
       }
     } finally {
