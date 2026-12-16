@@ -1018,6 +1018,7 @@
 * **artifacts:** build comparison example Evidence once per side ([#16676](https://github.com/morluto/rea/issues/16676)) ([4f01844](https://github.com/morluto/rea/commit/4f01844c1f43bf3bd9fb9a76f7700cc60a1a19ee))
 * **artifacts:** build five readers' malformed sentences through the shared builder ([#18314](https://github.com/morluto/rea/issues/18314)) ([7270ca4](https://github.com/morluto/rea/commit/7270ca4bbc6a0777cf076437f8ca6ad38c93e8f1))
 * **artifacts:** compare root digest schemes directly ([#17299](https://github.com/morluto/rea/issues/17299)) ([9391464](https://github.com/morluto/rea/commit/93914646899e3fdd2c96aa7c45b43cf53a9c19bb))
+* **artifacts:** give the truncation sentence the builder its sibling has ([#19677](https://github.com/morluto/rea/issues/19677)) ([051f4f5](https://github.com/morluto/rea/commit/051f4f5f2a6f66ebd53a8729994c55b5d3b1f1a2))
 * **artifact:** share one-sided comparison result construction ([#18900](https://github.com/morluto/rea/issues/18900)) ([c4a6bfa](https://github.com/morluto/rea/commit/c4a6bfa829c5c83f088073358a0e50425f969c8a))
 * **artifact:** simplify comparison exclusion reasons ([#16458](https://github.com/morluto/rea/issues/16458)) ([8ed9546](https://github.com/morluto/rea/commit/8ed9546809e288066cba9a4d65b728d3d1f98b72))
 * **artifacts:** infer format names from the recognizer table ([#18447](https://github.com/morluto/rea/issues/18447)) ([a930384](https://github.com/morluto/rea/commit/a9303847493363756723baa33083850a038a2f69))
