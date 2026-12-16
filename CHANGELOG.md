@@ -74,6 +74,8 @@
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
 
+- Format JSON numbers, booleans and null directly when hashing canonical Evidence.
+
 - Name the type of failed GitHub request in release proposal logs.
 
 - Let automated triage add missing pull request labels after the PR title check and during the scheduled repair pass. [#19965](https://github.com/morluto/rea/issues/19965).

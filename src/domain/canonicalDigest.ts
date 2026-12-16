@@ -6,10 +6,8 @@ export const digestCanonicalValue = (
   value: unknown,
   context = "Comparison",
 ): string => {
-  if (typeof value === "number" && !Number.isFinite(value))
-    throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
   if (value === null || typeof value !== "object") {
-    const encoded = JSON.stringify(value);
+    const encoded = canonicalScalarText(value);
     if (encoded === undefined)
       throw new TypeError(`${context} could not canonicalize data`);
     return sha256Hex(encoded);
@@ -76,16 +74,29 @@ export class CanonicalDigestError extends Error {
   }
 }
 
+export function canonicalScalarText(
+  value: string | number | boolean | null,
+): string;
+export function canonicalScalarText(value: unknown): string | undefined;
+export function canonicalScalarText(value: unknown): string | undefined {
+  if (value === null) return "null";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value))
+      throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
+    return String(value);
+  }
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return JSON.stringify(value);
+}
+
 const emitCanonical = (
   value: unknown,
   emit: Emit,
   ancestors: Set<object>,
   rowKeys?: JsonKeyEncoder,
 ): boolean => {
-  if (typeof value === "number" && !Number.isFinite(value))
-    throw new CanonicalDigestError(Number.isNaN(value) ? "nan" : "infinity");
   if (value === null || typeof value !== "object") {
-    const encoded = JSON.stringify(value);
+    const encoded = canonicalScalarText(value);
     if (encoded === undefined) return false;
     emit(encoded);
     return true;
