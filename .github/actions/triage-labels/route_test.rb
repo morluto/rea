@@ -76,4 +76,59 @@ class TriageLabelsTest < Minitest::Test
                   "-f", "labels[]=provider: hopper", "-f", "labels[]=provider: ghidra",
                   "-f", "labels[]=area: evidence"], calls.last
   end
+
+  def test_workflow_run_resolves_fork_prs_using_current_head_identity
+    run = {
+      "event" => "pull_request",
+      "head_repository" => {"id" => 12, "owner" => {"login" => "contributor"}},
+      "head_branch" => "fix/labels",
+      "head_sha" => "current",
+      "pull_requests" => []
+    }
+    candidates = [
+      [25, "open", 1, 12, "fix/labels", "current"],
+      [26, "open", 1, 12, "fix/labels", "current"],
+      [27, "open", 1, 12, "fix/labels", "previous"],
+      [28, "open", 1, 13, "fix/labels", "current"],
+      [29, "open", 1, 12, "other/branch", "current"],
+      [30, "open", 2, 12, "fix/labels", "current"],
+      [31, "closed", 1, 12, "fix/labels", "current"]
+    ]
+    request = lambda do |*args|
+      assert_equal ["repos/example/rea/pulls", "--method", "GET"], args.first(3)
+      assert_includes args, "head=contributor:fix/labels"
+      assert_includes args, "state=open"
+      assert_includes args, "--paginate"
+      candidates.map { |candidate| JSON.generate(candidate) }.join("\n")
+    end
+
+    assert_equal [25, 26], TriageLabels.pr_numbers("example/rea", 1, run, request)
+  end
+
+  def test_workflow_run_ignores_non_pr_events_and_removed_forks
+    request = ->(*) { flunk("unexpected request") }
+    assert_empty TriageLabels.pr_numbers("example/rea", 1, {"event" => "push"}, request)
+    assert_empty TriageLabels.pr_numbers("example/rea", 1, {"event" => "pull_request", "head_repository" => nil}, request)
+  end
+
+  def test_recent_pull_request_search_is_open_repository_scoped_and_paginated
+    since = Time.iso8601("2026-01-02T04:05:06+01:00")
+    request = lambda do |*args|
+      assert_equal ["search/issues", "--method", "GET"], args.first(3)
+      assert_includes args, "q=repo:example/rea is:pr is:open updated:>=2026-01-02T03:05:06Z"
+      assert_includes args, "--paginate"
+      "[false, [40, 41]]\n[false, [41, 42]]\n"
+    end
+
+    assert_equal [40, 41, 42], TriageLabels.recent_pr_numbers("example/rea", since, request)
+    assert_empty TriageLabels.recent_pr_numbers("example/rea", since, ->(*) { "[false, []]\n" })
+  end
+
+  def test_recent_pull_request_search_reports_incomplete_results
+    request = ->(*) { "[true, [40]]\n" }
+    error = assert_raises(RuntimeError) do
+      TriageLabels.recent_pr_numbers("example/rea", Time.now, request)
+    end
+    assert_match(/incomplete results/, error.message)
+  end
 end

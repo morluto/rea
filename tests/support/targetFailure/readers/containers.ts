@@ -9,7 +9,6 @@ import {
 } from "../../../../src/domain/firmware/uf2.fixture.js";
 import { targetFailureReaders, type TargetFailureCase } from "../registry.js";
 
-/** A ZIP whose central directory places its only member past the end of the file. */
 const zipMemberPastEof = (): Buffer => {
   const bytes = zipArchive([
     { name: "member.bin", data: "valid member bytes" },
@@ -20,7 +19,6 @@ const zipMemberPastEof = (): Buffer => {
   return bytes;
 };
 
-/** Two UF2 blocks that write different bytes to the same RP2040 address. */
 const conflictingUf2 = (): Buffer =>
   Buffer.from(
     uf2File([
@@ -110,11 +108,6 @@ const containerCases: readonly TargetFailureCase[] = [
   },
 ];
 
-/**
- * Container readers that inventory the selected file. Each refusal is the
- * selected target's failure, whichever member the reader was reading.
- * `inspect_artifact` reads the session's open target through MCP.
- */
 export default targetFailureReaders([
   { operation: "inspect_artifact", session: true, cases: containerCases },
 ]);

@@ -29,7 +29,6 @@ const requestSchema = z.object({
 });
 type FixtureRequest = z.infer<typeof requestSchema>;
 
-/** Real socket fixture with request acknowledgements and explicit response gates. */
 export class HopperFixtureLauncher implements BridgeLauncher {
   readonly socketPaths: string[] = [];
   readonly directories: string[] = [];
@@ -97,7 +96,6 @@ export class HopperFixtureLauncher implements BridgeLauncher {
     );
   }
 
-  /** Wait for acknowledgement that the fixture actually received a request. */
   waitForRequest(method: string, gate?: string): Promise<FixtureRequest> {
     return waitFor(() => {
       const request = this.requests.find(
@@ -111,7 +109,6 @@ export class HopperFixtureLauncher implements BridgeLauncher {
     });
   }
 
-  /** Release a response held by the fixture's gate parameter. */
   release(request: FixtureRequest): Promise<void> {
     const child = this.processes.at(-1);
     if (child === undefined) throw new Error("Hopper fixture was not launched");
@@ -124,11 +121,6 @@ export class HopperFixtureLauncher implements BridgeLauncher {
   }
 }
 
-/**
- * Transport tests call the fake bridge's own methods (`echo`, `hang`, ...), so
- * every method's reply contract is any JSON value. Production contracts are
- * covered by the provider and reply-contract suites.
- */
 export type TransportReplyContracts = Readonly<
   Record<string, z.ZodType<JsonValue, JsonValue>>
 >;
@@ -138,7 +130,6 @@ export const transportReplyContracts: TransportReplyContracts = new Proxy(
 );
 export type TransportHopperClient = HopperClient<TransportReplyContracts>;
 
-/** Register owned client cleanup before any startup assertion can fail. */
 export const trackHopperClient = <Contracts extends HopperReplyContracts>(
   client: HopperClient<Contracts>,
 ): HopperClient<Contracts> => {
@@ -148,7 +139,6 @@ export const trackHopperClient = <Contracts extends HopperReplyContracts>(
   return client;
 };
 
-/** Start a real fixture session with test-scoped cleanup. */
 export const startHopperFixtureClient = async (
   launcher = new HopperFixtureLauncher(),
   options: Partial<ConstructorParameters<typeof HopperClient>[0]> = {},

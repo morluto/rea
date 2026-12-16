@@ -112,17 +112,8 @@ export const webBundleViewItemsSchema = z.union([
 
 const readReport = createAnalysisViewResultReader(webBundleAnalysisSchema);
 
-/**
- * Call sites each source unknown repeats on every summary and page. The
- * shared fields are copied into every view before the page budget applies,
- * so per-call detail stays a small prefix; the parent keeps every call site.
- */
 const VIEW_CALL_SITES = 20;
 
-/**
- * A web bundle's unknowns as views repeat them: per-call detail is a prefix,
- * with the count of call sites only the parent Evidence lists.
- */
 export const webBundleViewSourceUnknownsSchema = z.array(
   webBundleAnalysisSchema.shape.unknowns.element.extend({
     call_sites_omitted: z.int().min(1).exactOptional(),
@@ -139,7 +130,6 @@ const viewSourceUnknowns = (
     return { ...unknown, call_sites: [...items], call_sites_omitted: omitted };
   });
 
-/** Historical projection of completed analyze_web_bundle Evidence. */
 export const projectWebBundleView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

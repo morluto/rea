@@ -5,7 +5,6 @@ import { err, ok, type Result } from "../../domain/result.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 
-/** Source facts remain available even when a completed observation is cancelled. */
 export type AnalysisResultWithSources<Value, Failure = AnalysisError> = Result<
   Value,
   Failure
@@ -21,7 +20,6 @@ export const withEvidenceSources = <
 ): Outcome & { readonly sourceEvidence?: readonly Evidence[] } =>
   sources.length === 0 ? result : { ...result, sourceEvidence: sources };
 
-/** Retain producer sources; caller-owned records remain available without a writer. */
 export const retainAnalysisResultSources = <Value>(
   operation: string,
   recordEvidence: EvidenceWriter["recordEvidence"] | undefined,
@@ -51,7 +49,6 @@ export const retainAnalysisResultSources = <Value>(
   return result;
 };
 
-/** Record source evidence in order, stopping at the first session rejection. */
 export const recordEvidenceSources = (
   recordEvidence: EvidenceWriter["recordEvidence"] | undefined,
   sources: readonly Evidence[],

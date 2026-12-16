@@ -23,11 +23,6 @@ type TypeInventory = Pick<
   | "limitations"
 >;
 
-/**
- * Admit recovery before spending capacity on members. The only later value is
- * the capacity owner's byte coordinate: its longest safe-integer encoding is
- * charged now, so recovery never needs a new budget or an unchecked allocation.
- */
 export const prepareManagedMemberRecovery = (
   inventory: TypeInventory,
   issues: readonly ManagedParseIssue[],
@@ -71,12 +66,9 @@ export const prepareManagedMemberRecovery = (
     ],
   };
   admitManagedProjection(report, budget);
-  // A successful full report serializes these same immutable facts once.
-  // Transfer their existing charge, rather than charging the type list twice.
   for (const value of Object.values(retained)) {
     if (value !== null && typeof value === "object") budget.prepay(value);
   }
-  // The complete projection combines these same type rows with method rows.
   for (const row of report.unresolved_definitions?.rows ?? [])
     budget.prepay(row);
   return (offset) =>

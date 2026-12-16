@@ -899,6 +899,7 @@ export class WebBundleAnalysisWorker {
               this.heapMb,
             ),
           });
+          const heapLimit = webBundleHeapLimit(exhaustion);
           return new AnalysisResourceConstraintError(
             OPERATION,
             "memory",
@@ -911,7 +912,12 @@ export class WebBundleAnalysisWorker {
             },
             {
               capturedOutput,
-              limit: webBundleHeapLimit(exhaustion),
+              ...(heapLimit !== undefined
+                ? { limit: heapLimit }
+                : {
+                    remediationAction:
+                      webBundleHeapExhaustedRemediation(exhaustion),
+                  }),
               ...(failure.exhaustion === undefined
                 ? {}
                 : {
@@ -921,7 +927,6 @@ export class WebBundleAnalysisWorker {
                       ),
                     },
                   }),
-              remediationAction: webBundleHeapExhaustedRemediation(exhaustion),
             },
           );
         }

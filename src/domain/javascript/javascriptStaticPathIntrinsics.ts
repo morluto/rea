@@ -15,7 +15,6 @@ import {
 import { unwrapJavaScriptExpression } from "./javascriptAstValues.js";
 import type { JavaScriptStaticPathIntrinsicQuery } from "./javascriptStaticAnalysisHelpers.js";
 
-/** Prove an unchanged Node built-in export through the shared mutation owner. */
 export const createNodeBuiltinExportQuery =
   (index: JavaScriptBindingIndex) =>
   (callee: t.Node, method: string, modules: readonly string[]): boolean => {
@@ -41,13 +40,11 @@ export const createNodeBuiltinExportQuery =
     );
   };
 
-/** Prove path and URL intrinsic identity before applying native semantics. */
 export const createStaticPathIntrinsicQuery = (
   index: JavaScriptBindingIndex,
   nativeMethod = createNodeBuiltinExportQuery(index),
 ): JavaScriptStaticPathIntrinsicQuery => {
   const facts = new WeakMap<t.Node, Map<string, boolean>>();
-  // A read before initialization throws, so only a definite initializer counts.
   const constantInitializer = (read: t.Identifier): t.Node | undefined => {
     const binding = index.bindingForReferenceAt(read);
     const initializer = semanticStableInitializer(binding, index.bindings);
@@ -60,24 +57,17 @@ export const createStaticPathIntrinsicQuery = (
       initializer.projection.length !== 0
     )
       return undefined;
-    // Ordering a read in a function against its activations uses member effects.
     completeSemanticSteps(index.indexMemberMutationFactsSteps());
     return semanticBindingAtRead(binding, read, index.bindings)
       .hasDefiniteInitializer
       ? initializer.node
       : undefined;
   };
-  /**
-   * Whether an expression that has substituted `substituted` constants may
-   * substitute one more. Every alias walk spends the semantic expression-depth
-   * bound, and a refusal keeps the analysis coverage limited.
-   */
   const admitConstantSubstitution = (substituted: number): boolean => {
     if (substituted < index.bindings.precision.expression_depth) return true;
     index.bindings.observations.valueResourceLimits.add("expression-depth");
     return false;
   };
-  /** Follow constant aliases to the syntax whose identity is proven. */
   const constantTarget = (
     input: t.Node,
     readConstant: JavaScriptStaticPathIntrinsicQuery["constantInitializer"],

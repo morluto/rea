@@ -51,7 +51,6 @@ const getClients = (home: string) =>
     ].includes(name),
   );
 
-/** Read registrations under this host's client layout. */
 const hostRegistrationStatuses = (home: string) =>
   readClientRegistrationStatuses(home, undefined, {
     platform: HOST_PLATFORM.platform,
@@ -643,7 +642,6 @@ describe("OpenCode project-scoped registration", () => {
       "remove the project override and run rea setup --client opencode",
     );
 
-    // Disabled project registration
     await writeFile(
       projectConfigPath,
       JSON.stringify({

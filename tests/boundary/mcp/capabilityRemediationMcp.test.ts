@@ -26,7 +26,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-/** Read final capability discovery through the production MCP composition. */
 const discoverTools = async (environment: NodeJS.ProcessEnv) => {
   const { client, close } = await createApplicationMcpHarness({
     serverOptions: { environment },
@@ -126,8 +125,6 @@ it.skipIf(process.platform === "win32").each([
           available: false,
           remediation: expect.stringMatching(repair),
         });
-        // Independent of wording: the repair names the setting and matches
-        // the observed failure, not the other outcome's repair.
         expect(entry?.remediation).toContain(setting);
         expect(/execute permission/u.test(entry?.remediation ?? "")).toBe(
           selection === "non-executable",
@@ -147,7 +144,6 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
   const ida = new IdaProvider(config.value, {}, () => {
     throw new Error("Selection must not connect to IDA");
   });
-  // The readiness owner is the oracle for the repair the caller receives.
   const owner = await ida.inspectAvailability();
   if (owner.status !== "unavailable")
     throw new Error("A missing registration must be unavailable");

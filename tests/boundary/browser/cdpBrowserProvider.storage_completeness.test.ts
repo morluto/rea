@@ -139,7 +139,6 @@ it.each(["unavailable", "malformed"] as const)(
       total_changes: 0,
     });
 
-    // Missing or invalid peer values establish neither removal nor addition.
     for (const partial of [[], [["shared-key", null]]]) {
       entries = partial;
       const incomplete = await capture();

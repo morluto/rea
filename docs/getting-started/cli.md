@@ -940,6 +940,18 @@ The workflow reports the pinned CPython version for the magic, PEP 552 hash or
 mtime/size fields, nested function names, and bytecode SHA-256. Bytecode is
 not decompiled. See [CPython pyc inspection](../python-pyc.md).
 
+Inspect a Python wheel (`.whl`) without installing it, importing it or
+contacting a package index:
+
+```bash
+rea inspect-python-wheel /absolute/path/to/demo_pkg-1.2.3-py3-none-any.whl --json
+```
+
+The workflow reports the file name's tags, `METADATA` and `WHEEL` fields,
+declared entry points, and a ZIP contents inventory in which each member is
+compared with its `RECORD` digest. A member that does not match is reported in
+the result, not as a failure. See [Python wheel inspection](../guides/artifacts/python-wheel.md).
+
 Inspect a local Debian `.deb` without installing it or running maintainer
 scripts:
 
@@ -1013,7 +1025,7 @@ unless `--no-include-env-values` is selected. Directory form only. See
 [OCI image layouts](../guides/artifacts/oci-image-layout.md).
 
 Scan a local file with YARA rule files you supply, using the installed `yara`
-command:
+command or YARA-X's `yr`:
 
 ```bash
 rea inspect-yara-matches /absolute/path/to/sample.bin \
@@ -1021,9 +1033,10 @@ rea inspect-yara-matches /absolute/path/to/sample.bin \
 ```
 
 The workflow reports matching rules with tags, metadata and string match
-offsets, bound to the SHA-256 of the file and of each rule file. Set
-`REA_YARA_COMMAND` when `yara` is not on `PATH`. A rule that does not compile
-is an input error naming its file. See [YARA rule matches](../guides/native/yara-matches.md).
+offsets, bound to the SHA-256 of the file and of each rule file. REA uses
+`REA_YARA_COMMAND` when set, else `yara` on `PATH`, else `yr` on `PATH`
+(`brew install yara-x` on macOS). A rule that does not compile is an input
+error naming its file. See [YARA rule matches](../guides/native/yara-matches.md).
 
 Complete `rea decompile --json` Evidence can be saved and inspected through
 `inspect-analysis-view` with an inline source and
@@ -1372,18 +1385,12 @@ ancestor on that same filesystem and removes the unused stage. Existing output
 protection still applies. A genuine pathname refusal uses `resource_constraint`
 with `details.reason: path-limit` and `boundary: filesystem-path`.
 
-For application traces and version comparisons, see
-[JavaScript application workflows](../guides/javascript/javascript-application-workflows.md).
 MCP [retained Evidence references](../reference/mcp-contracts.md#retained-application-evidence-inputs)
 belong to one connection. Separate CLI calls can consume full saved records or
-resolve exact retained IDs from an explicitly selected local bundle:
+resolve exact retained IDs from an explicitly selected local bundle.
+The [JavaScript module trace example](../guides/javascript/javascript-application-workflows.md#cli-and-verification)
+shows how to pass the complete graph's ID from one command to the next.
 
-```bash
-rea trace-application-feature request.json --evidence-bundle /absolute/path/evidence.json --json
-```
-
-Here `request.json` uses the same logical Evidence input as MCP, for example
-`"application": {"kind":"retained-evidence","evidence_id":"ev_<64 lowercase hex characters>"}`.
 Inline records and references may be mixed in the request's declared source
 fields, including arrays and nested inputs. The bundle is read and authenticated
 once for that command; no target is reopened, no producer is rerun, and no
@@ -1960,9 +1967,10 @@ breaks as `<br>`. Underscores between letters or digits, as in `source_index`,
 cannot form emphasis and stay unescaped. These are presentation changes; retained
 Evidence and JSON output keep the original values. Nested objects and arrays
 use JSON inside their owning Markdown cells, retaining the field names and
-values instead of replacing them with an object label. Table widths are measured
-iteratively, so an admitted row page is not limited by the JavaScript function
-argument count.
+values. A column skips alignment padding when a long value would more than
+quadruple its text length. If more than three quarters of the cells would be
+missing, the table shows one JSON object per row in a single `Record` column.
+Both layouts keep the original row order and values.
 
 Markdown refuses selected NUL characters and unpaired UTF-16 surrogates because
 renderers or UTF-8 output would substitute them. TOON refuses selected unpaired

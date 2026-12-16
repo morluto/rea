@@ -22,9 +22,6 @@ import type { GhidraHeadlessLauncher } from "./GhidraLauncher.js";
 import { GHIDRA_SESSION_CAPABILITIES } from "./GhidraSessionValues.js";
 import { ok } from "../domain/result.js";
 
-// Fake installation inspection tests admission/profile contracts, not Ghidra.
-// The installation directory must exist on the host, so the admission tests
-// point at a real temporary directory.
 let installDir = "";
 let disposeInstallDir: (() => Promise<void>) | undefined;
 beforeAll(async () => {

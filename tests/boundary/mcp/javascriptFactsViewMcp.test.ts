@@ -44,7 +44,6 @@ const facts = async (
   return { evidence, page, wire };
 };
 
-/** Summary counts and both Evidence lookup paths preserve selected/excluded source facts. */
 const expectSelectedSourceCoverage = async (
   harness: Awaited<ReturnType<typeof connectRetainedFacts>>,
   parent: Evidence,

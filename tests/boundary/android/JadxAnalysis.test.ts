@@ -445,7 +445,6 @@ it("stops after the default page and names the next match offset", async () => {
       },
     );
   const first = await search();
-  // One row past the page proves another page follows.
   expect(calls).toEqual([{ query: "", offset: 0, limit: 257 }]);
   expect(first).toMatchObject({
     matches: names.slice(0, 256),
@@ -454,7 +453,6 @@ it("stops after the default page and names the next match offset", async () => {
   });
   calls.length = 0;
   const last = await search(768);
-  // The last page still omits earlier matches.
   expect(last).toMatchObject({
     matches: names.slice(768),
     next_offset: null,
@@ -539,7 +537,6 @@ it.each([
         tools,
         {
           operation: "search_android_classes",
-          // Exactly one 4096-row provider page, as the fake reports.
           input: { path: "/fixture.apk", query, limit: 4095 },
         },
         {
@@ -1243,7 +1240,6 @@ const obfuscatedSummary = {
       def_pos: 0,
     },
     {
-      // JADX renames reserved words even with deobfuscation disabled.
       name: "m0do",
       raw_name: "do",
       signature: "m0do(): void",

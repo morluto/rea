@@ -6,7 +6,6 @@ import {
   type M68kVectorEntry,
 } from "./firmwareVectorTable.js";
 
-/** Maximum architectural slot count of the 1024-byte M68000 exception vector table. */
 export const M68K_MAX_ARCHITECTURAL_VECTORS = 256;
 
 const M68K_FIXED_EXCEPTIONS: Readonly<Record<number, string>> = {

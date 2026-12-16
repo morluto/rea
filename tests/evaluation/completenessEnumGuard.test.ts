@@ -70,8 +70,6 @@ it("still counts an unmarked, unreasoned or other-guard enum", () => {
       '/* domain-vocabulary: block comment. */\nstate: z.enum(["complete", "x"]),',
     ),
   ).toBe(1);
-  // A marker on a summary-level enum leaves the uncounted enum uncounted and
-  // does not reach the next one.
   expect(
     marked(
       '// detail-level: request.\ndetail: z.enum(["complete", "summary"]),\nstatus: z.enum(["complete", "partial"]),',

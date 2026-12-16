@@ -32,7 +32,6 @@ it("lets every bound error read one owner's confirmed release", () => {
     false,
     false,
   ]);
-  // An error bound after the release reads it immediately.
   expect(release.bind(failure()).cleanupIncomplete).toBe(false);
 });
 
@@ -63,7 +62,6 @@ it.each(["owner first", "dependency first"] as const)(
     const error = ownerRelease
       .bind(resource("session"))
       .bindCleanupDependencies([dependency]);
-    // Pending dependencies attribute the live resources.
     expect(error.cleanupResources).toEqual(["descriptor"]);
 
     (order === "owner first" ? ownerRelease : dependencyRelease).confirm();
@@ -92,9 +90,6 @@ it("keeps an owner's pending record when every bound dependency is already compl
   expect(error.cleanupIncomplete).toBe(false);
 });
 
-// JADX's retained cleanup: the admission failure reads its descriptors'
-// release, the retained cleanup error reads the whole cleanup's release, and
-// close composes both with the prerequisite cleanup failure.
 it("completes JADX-style owner records composed through the shared helper", () => {
   const descriptorRelease = new AnalysisCleanupRelease();
   const release = new AnalysisCleanupRelease();
@@ -137,9 +132,6 @@ it("keeps an owner's record bound to a composition of owned parts", () => {
   expect(composed.cleanupIncomplete).toBe(false);
 });
 
-// A primary that still holds resources keeps the composite incomplete after
-// the cleanup that followed it releases: binding only the cleanup would let
-// the composite read as complete while the primary's resources remain owned.
 it("keeps a composed failure incomplete until the primary's own owner releases", () => {
   const primaryRelease = new AnalysisCleanupRelease();
   const cleanupRelease = new AnalysisCleanupRelease();

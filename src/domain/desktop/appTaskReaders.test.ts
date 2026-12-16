@@ -34,7 +34,6 @@ const parse = (change: Record<string, unknown>) =>
     ...change,
   });
 
-/** Task changes the parser refuses for its readers, each with part of its message. */
 const REFUSALS: readonly (readonly [Record<string, unknown>, string])[] = [
   [
     { checks: [{ ...LAYER_CHECK, reader: "objects" }] },
@@ -173,7 +172,6 @@ describe("task readers", () => {
       ["moved", true],
       ["count", true],
     ]);
-    // The file's own view is binary, which the same check without its reader cannot read.
     expect(
       evaluateTaskChecks(
         [{ ...LAYER_CHECK, reader: undefined }] as never,

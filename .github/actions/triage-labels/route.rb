@@ -2,6 +2,7 @@
 
 require "json"
 require "open3"
+require "time"
 require "yaml"
 
 module TriageLabels
@@ -70,6 +71,38 @@ module TriageLabels
     end
   end
 
+  def self.pr_numbers(repo, repository_id, run, request)
+    head_repository = run["head_repository"]
+    return [] unless run["event"] == "pull_request" && head_repository
+
+    owner = head_repository.fetch("owner").fetch("login")
+    branch = run["head_branch"]
+    sha = run["head_sha"]
+    return [] unless branch && sha
+
+    candidates = request.call("repos/#{repo}/pulls", "--method", "GET", "-f", "state=open",
+                              "-f", "head=#{owner}:#{branch}", "-f", "per_page=100", "--paginate", "--jq",
+                              ".[] | [.number, .state, .base.repo.id, .head.repo.id, .head.ref, .head.sha] | @json")
+    # Fork runs can omit pull_requests. Match current API data to the run's head identity.
+    identity = ["open", repository_id, head_repository.fetch("id"), branch, sha]
+    candidates.each_line.filter_map do |line|
+      number, *candidate_identity = JSON.parse(line)
+      Integer(number) if candidate_identity == identity
+    end
+  end
+
+  def self.recent_pr_numbers(repo, since, request)
+    query = "repo:#{repo} is:pr is:open updated:>=#{since.utc.iso8601}"
+    pages = request.call("search/issues", "--method", "GET", "-f", "q=#{query}",
+                         "-f", "per_page=100", "--paginate", "--jq",
+                         "[.incomplete_results, [.items[].number]] | @json")
+    pages.each_line.flat_map do |page|
+      incomplete, numbers = JSON.parse(page)
+      raise "GitHub returned incomplete results for recently updated pull requests" if incomplete
+      numbers.map { |number| Integer(number) }
+    end.uniq
+  end
+
   def self.apply(repo:, number:, is_pr:, request: method(:api))
     config = YAML.safe_load_file(CONFIG)
     issue_path = "repos/#{repo}/issues/#{number}"
@@ -94,8 +127,22 @@ module TriageLabels
 end
 
 if $PROGRAM_NAME == __FILE__
-  event = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH")))
-  is_pr = ENV.fetch("GITHUB_EVENT_NAME") == "pull_request_target"
-  number = Integer(event.fetch(is_pr ? "pull_request" : "issue").fetch("number"))
-  TriageLabels.apply(repo: ENV.fetch("GITHUB_REPOSITORY"), number: number, is_pr: is_pr)
+  repo = ENV.fetch("GITHUB_REPOSITORY")
+  event_name = ENV.fetch("GITHUB_EVENT_NAME")
+  event = JSON.parse(File.read(ENV.fetch("GITHUB_EVENT_PATH"))) unless event_name == "schedule"
+  numbers = case event_name
+            when "issues"
+              [Integer(event.fetch("issue").fetch("number"))]
+            when "workflow_run"
+              repository_id = Integer(ENV.fetch("GITHUB_REPOSITORY_ID"))
+              TriageLabels.pr_numbers(repo, repository_id, event.fetch("workflow_run"), TriageLabels.method(:api))
+            when "schedule"
+              # Overlap runs so a delayed search index or skipped run can recover on the next pass.
+              TriageLabels.recent_pr_numbers(repo, Time.now - 3 * 60 * 60, TriageLabels.method(:api))
+            else
+              []
+            end
+  numbers.each do |number|
+    TriageLabels.apply(repo: repo, number: number, is_pr: event_name != "issues")
+  end
 end
