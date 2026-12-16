@@ -19,7 +19,6 @@ const FILE = "Documents/reading-list.trln";
 
 const expectedValueCheck = expectedFileValueCheck.bind(undefined, FILE);
 
-/** A TreeLine outline: nodes saved sorted by their generated uid1, each with its kind (`format`), data and children's uids. */
 const outline = (
   books: readonly (readonly [string, string])[],
   title = "The Guns of August",
@@ -116,7 +115,6 @@ describe("draftTaskFiles for a root JSON array of records", () => {
 
 describe("draftTaskFiles for records in a JSON array, as TreeLine saves its nodes", () => {
   it("names kept records by name fields of at most 64 kinds, each a pass over the records, and those past them by their uid", () => {
-    /** Seventy records with a generated uid, each with a name field of its own key and `done` as `edited` says. */
     const items = (edited: (index: number) => boolean) =>
       ({
         items: Array.from({ length: 70 }, (_, index) => ({
@@ -149,7 +147,6 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
     expect(file.guards).toEqual([
       { kind: "member_count", file: FILE, pointer: "/nodes", equals: 3 },
     ]);
-    // Another save lists the records in another order.
     const reordered = outline([SPQR, GUNS], "The Guns of August, revised");
     expect(passing(reordered, file.suggested)).toEqual([true]);
   });
@@ -182,7 +179,6 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
     expect(file.notes).toEqual([
       expect.objectContaining({ code: "generated_reference" }),
     ]);
-    // Another run of the edit generates another uid, which sorts the new record elsewhere.
     const rerun = outline([
       GUNS,
       SPQR,
@@ -224,7 +220,6 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
 
   it("checks nothing the seed already holds, nor a removed record's place another record takes, when position alone reaches the records", () => {
     const seed = outline([GUNS, SPQR]);
-    // A uid sorting between the others puts the new book where SPQR was.
     const middle = ["830000aad9f511f19fc4edd4f1920549", "Silk"] as const;
     const added = drafted(seed, outline([GUNS, middle, SPQR]));
     const removed = drafted(outline([GUNS, middle, SPQR]), seed);
@@ -395,7 +390,6 @@ describe("draftTaskFiles for a new JSON record named by a field inside it", () =
       titled,
       { kind: "member_count", file: FILE, pointer: "/nodes", equals: 2 },
     ]);
-    // Another run gives the record another uid; a wrong title fails.
     const rerun = note("0a11808dd9f511f181b7edd4f1920549", "New");
     expect(passing(nodes(rerun), first.suggested)).toEqual([true]);
     expect(passing(nodes(OLD, note(NEW.uid, "Nwe")), joined.suggested)).toEqual(
@@ -439,7 +433,6 @@ type Book = readonly [
   copyright: string,
   plot?: string,
 ];
-/** The seed's categories and books, as the run's `reading-list.trln` held them. */
 const SEED: readonly (readonly [uid: string, name: string, books: Book[]])[] = [
   [
     "0b7bfb76959211e7a8357054d2175f18",
@@ -502,14 +495,12 @@ const SEED: readonly (readonly [uid: string, name: string, books: Book[]])[] = [
     ],
   ],
 ];
-/** The book the agent added under Science, with no plot. */
 const CLOCKWORK: Book = [
   "ae23424ada2511f1bbd43971baf6a808",
   "The Clockwork Ocean",
   "Priya Lindqvist",
   "2020",
 ];
-/** The outline's nodes sorted by uid, as TreeLine saves them, with `added` under Science and `rename` naming categories anew. */
 const outlineOf = (
   added: readonly Book[] = [],
   rename: Readonly<Record<string, string>> = {},
@@ -635,7 +626,6 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
   });
 
   it("reads at most the 16 nearest like books for a guard, so none further out guards the new one", () => {
-    /** Forty books in uid order, each authored as `author` says, and the new one after them. */
     const shelf = (author: (index: number) => string, added: boolean) =>
       ({
         nodes: [
@@ -656,7 +646,6 @@ describe("draftTaskFiles for a book added under a category, as TreeLine saved on
         ],
       }) as unknown as JsonValue;
     const author = (index: number) => `Author ${String(index)}`;
-    // The 15 nearest books were re-authored: the 16th nearest, Volume 24, guards, and Volume 23, past the 16, does not.
     const file = drafted(
       shelf(author, false),
       shelf(

@@ -37,7 +37,6 @@ const gpuParameters = (parameters: GpuCodeObjectsInput) => {
   return selected;
 };
 
-/** Commit an artifact identity only when inspection verified the digest. */
 export const createGpuCodeObjectsEvidence = (
   report: GpuCodeObjects | GpuCodeObjectsPartial,
   provider: EvidenceProvider,

@@ -54,7 +54,6 @@ import { nativeUiCapabilities } from "./NativeUiProviderMetadata.js";
 
 const IDENTITY = NATIVE_UI_PROVIDER_IDENTITY;
 
-/** Cross-platform provider owning native desktop window observation and UI scenarios. */
 export class NativeUiProvider implements AnalysisProvider {
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
   readonly #capabilities: readonly CapabilityDescriptor[];

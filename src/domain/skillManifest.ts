@@ -28,7 +28,6 @@ const emptyMetadata = (): SkillManifestMetadata => ({
 const invalidManifest = (message: string, metadata = emptyMetadata()) =>
   err(new SkillManifestMetadataError(message, metadata));
 
-/** The frontmatter range owns YAML; body examples never supply metadata. */
 const readFrontmatter = (content: string) => {
   const opening = /^---\r?\n/u.exec(content);
   if (opening === null)
@@ -123,13 +122,11 @@ const readAuthoredSkillManifest = (content: string) => {
   });
 };
 
-/** Read the validated fields shared by authored skill publishers. */
 export const parseAuthoredSkillManifest = (content: string) => {
   const manifest = readAuthoredSkillManifest(content);
   return manifest.ok ? ok(manifest.value.fields) : manifest;
 };
 
-/** Update only authored YAML frontmatter, retaining the instruction body. */
 export const addSkillManifestToolCount = (
   content: string,
   toolCount: number,

@@ -1,20 +1,14 @@
 import type { AnalysisErrorOptions } from "./analysisErrorBase.js";
 import { BinaryTargetError } from "./configurationErrors.js";
 
-/**
- * `resolve` covers the caller-selected path before canonicalization; `read`
- * covers a canonical path opened with symbolic links rejected.
- */
 export type TargetFilesystemStage = "resolve" | "read";
 
-/** Classify a filesystem failure while reading a previously selected target. */
 export const classifyBinaryTargetFilesystemFailure = (
   path: string,
   cause: unknown,
 ): BinaryTargetError | undefined =>
   classifyTargetFilesystemFailure(path, cause, "read");
 
-/** A selected read temporarily refused by the host. */
 export const classifyBusyTargetRead = (
   path: string,
   cause: unknown,
@@ -28,7 +22,6 @@ export const classifyBusyTargetRead = (
       })
     : undefined;
 
-/** Project a filesystem failure at `stage` as the target's admission error. */
 export const classifyTargetFilesystemFailure = (
   path: string,
   cause: unknown,
@@ -70,9 +63,6 @@ const targetFailureReason = (
     case "ENOTFILE":
       return "target is not a regular file";
     case "ELOOP":
-      // A canonical path has no symbolic links left, so a link rejected while
-      // reading it appeared after resolution. Before that, ELOOP is a loop or
-      // an over-deep link chain in the selected path itself.
       return stage === "resolve"
         ? `target path could not be resolved: too many symbolic links or a symbolic link loop: ${detail}`
         : `target changed while being opened: ${detail}`;

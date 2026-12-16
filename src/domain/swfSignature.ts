@@ -1,6 +1,5 @@
 import type { SwfSignature } from "./formatMetadata/swfMetadata.js";
 
-/** A signature identifies a candidate; only the reader validates its framing. */
 export const swfSignature = (bytes: Uint8Array): SwfSignature | undefined => {
   if (bytes[1] !== 0x57 || bytes[2] !== 0x53) return undefined;
   switch (bytes[0]) {

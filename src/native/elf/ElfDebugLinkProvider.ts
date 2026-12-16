@@ -45,7 +45,6 @@ const OPERATION = "inspect_elf_debug_link";
 
 type SelectedField = "path" | "candidate_path";
 
-/** Portable parser over one bounded ELF and an optional caller-selected candidate. */
 export class ElfDebugLinkProvider implements ElfDebugLinkPort {
   readonly identity = ELF_DEBUG_LINK_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -84,9 +83,6 @@ export class ElfDebugLinkProvider implements ElfDebugLinkPort {
         field = "candidate_path";
         candidatePhase = { report: image, path: input.candidate_path };
         try {
-          // Stream the whole candidate for the debuglink CRC32 and SHA-256.
-          // Only a file within max_file_bytes is retained for ELF decoding;
-          // a larger one keeps just its ELF header.
           candidate = await streamStableArtifact(
             input.candidate_path,
             input.max_candidate_bytes ?? DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
@@ -204,7 +200,6 @@ const unverifiedCandidateObservation = (
   ],
 });
 
-/** Retain the completed stream without restarting an interrupted comparison. */
 const candidatePhaseObservation = (
   phase: CandidatePhase,
   cause: unknown,
@@ -223,7 +218,6 @@ const candidatePhaseObservation = (
   const file = candidateFile(phase, completed, crc32);
   if (artifactFileCompletion(cause)?.cancellation !== undefined)
     return unverifiedCandidateObservation(phase.report, file);
-  // A close failure alone can retain a complete comparison.
   try {
     return verifyElfDebugCandidate(phase.report, file, input);
   } catch {
@@ -231,19 +225,9 @@ const candidatePhaseObservation = (
   }
 };
 
-/** Enough retained bytes for an ELF32 or ELF64 fixed header. */
 const ELF_HEADER_PREFIX_BYTES = 64;
 
-/**
- * A candidate that is missing, unreadable, fails a data read, or changed while
- * streamed cannot be compared. Exceeding `max_candidate_bytes`, path-shape
- * refusals, cancellation, and descriptor close failures, including a close that
- * failed after an integrity or limit refusal, still fail the call while
- * retaining the decoded image linkage.
- */
 const candidateUnreadable = (cause: unknown): boolean => {
-  // A failed close keeps the original reason beside the cleanup observation;
-  // it must stay a failure so the pending handle remains visible.
   if (cause instanceof ArtifactReaderFailure)
     return cause.cleanup === undefined && cause.reason === "integrity";
   if (!(cause instanceof Error) || !("code" in cause)) return false;
@@ -272,9 +256,7 @@ const elfDebugLinkFailure = (
     retained,
     imageSnapshot,
   }: {
-    // The completed report before image finalization or a candidate failure.
     readonly retained: AnalysisPartialObservation | undefined;
-    // A fully read image whose ELF decoding then failed keeps its identity.
     readonly imageSnapshot?:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;

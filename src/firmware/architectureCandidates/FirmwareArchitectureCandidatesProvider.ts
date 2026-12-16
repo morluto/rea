@@ -23,7 +23,6 @@ import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFa
 
 const OPERATION = "inspect_firmware_architecture_candidates";
 
-/** Portable CPU/endianness/base candidate scanner over one bounded, identity-checked regular file. */
 export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitectureCandidatesPort {
   readonly identity = FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();

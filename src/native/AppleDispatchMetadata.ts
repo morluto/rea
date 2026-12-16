@@ -77,30 +77,17 @@ import { invariantViolation } from "../domain/internalInvariant.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/**
- * The earlier reader refused metadata strings of this many bytes or more, so
- * every result it returned held only shorter ones. Shorter strings are read
- * without an allowance.
- */
 const LONG_METADATA_STRING_BYTES = 4096;
 
-/** Characters of long metadata strings a decode may hold or repeat per requested record. */
 const LONG_STRING_CHARACTERS_PER_RECORD = 4096;
 
 const longStringAllowance = (maxRecords: number) =>
   maxRecords * LONG_STRING_CHARACTERS_PER_RECORD;
 
-/** Whether `text` takes at least `LONG_METADATA_STRING_BYTES` bytes of UTF-8. */
 const isLongText = (text: string) =>
-  // A UTF-16 code unit takes at most three UTF-8 bytes.
   text.length * 3 >= LONG_METADATA_STRING_BYTES &&
   Buffer.byteLength(text, "utf8") >= LONG_METADATA_STRING_BYTES;
 
-/**
- * Characters of the long strings in `value`, counted until they pass
- * `maximum`. Rows that copy one name or encoding share it in memory, but
- * serialization writes each copy.
- */
 const representedLongCharacters = (value: unknown, maximum: number): number => {
   let total = 0;
   const pending: unknown[] = [value];
@@ -115,7 +102,6 @@ const representedLongCharacters = (value: unknown, maximum: number): number => {
   return total;
 };
 
-/** The failure of a record that needs a long string the allowance cannot take. */
 const longStringRefused = (
   address: bigint,
   maxRecords: number,
@@ -137,7 +123,6 @@ const longStringRefused = (
   );
 };
 
-/** Decode validated little-endian 64-bit Apple Objective-C metadata without loading target code. */
 export function* decodeAppleDispatchMetadataSteps(
   bytes: Buffer,
   maxRecords: number,
@@ -155,8 +140,6 @@ export function* decodeAppleDispatchMetadataSteps(
   if (!selected.ok) {
     if (selected.error.kind === "target")
       throw readFailureError(selected.error.failure);
-    // Admission bound this architecture and slice to these exact bytes, so a
-    // refusal is an inconsistency inside REA, not the caller's selection.
     throw new ProviderAdapterError(IDENTITY.id, OPERATION, {
       diagnostics: {
         target_path: provenance.path,
@@ -186,16 +169,11 @@ export function* decodeAppleDispatchMetadataSteps(
   const u64 = (address: bigint) => metadata.word(offset(address, 8), 64);
   const decodePointer = (address: bigint) =>
     fixups.decode(address, u64(address));
-  /** In-image target of a raw or rebased pointer; a bind is not an address. */
   const pointer = (address: bigint) => {
     const decodedPointer = decodePointer(address);
     if (decodedPointer.kind === "rebase" || decodedPointer.kind === "raw")
       return decodedPointer.target;
     if (decodedPointer.kind === "bind") return 0n;
-    // Preserve the on-disk observation for structural Objective-C metadata.
-    // `raw` is not promoted to an authoritative fixup result: the shared
-    // pointer-fixup coverage remains partial, and consumers that need to
-    // distinguish null from an unresolved bind use resolvePointer directly.
     if (decodedPointer.kind === "unknown") return decodedPointer.raw;
     throw malformedInput("macho", decodedPointer.reason);
   };
@@ -227,22 +205,13 @@ export function* decodeAppleDispatchMetadataSteps(
     },
   ];
   const textAllowance = longStringAllowance(maxRecords);
-  /**
-   * Decode every metadata facet. Strings shorter than
-   * `LONG_METADATA_STRING_BYTES` are read as the earlier reader read them.
-   * Longer ones are charged against the allowance, or with
-   * `withholdLongStrings` fail their record as the earlier reader's did.
-   */
   const decodeFacets = (withholdLongStrings: boolean): ObjcSwiftMetadata => {
-    // Records that reference one string share its decoded value.
     const strings = new Map<bigint, string>();
     let longCharacters = 0;
     const string = (address: bigint) => {
       const cached = strings.get(address);
       if (cached !== undefined) return cached;
       const remaining = textAllowance - longCharacters;
-      // A UTF-16 code unit takes at most three UTF-8 bytes. Always allow the
-      // full legacy short-string range, including when the allowance is spent.
       const maximumBytes = withholdLongStrings
         ? LONG_METADATA_STRING_BYTES - 1
         : Math.max(LONG_METADATA_STRING_BYTES - 1, remaining * 3);
@@ -257,7 +226,6 @@ export function* decodeAppleDispatchMetadataSteps(
           withholdLongStrings ? "repeated" : "decoded",
         );
       }
-      // A metadata C string owns every code point, including an initial U+FEFF.
       const value = decodeStrictUtf8(raw, "preserve");
       if (raw.length >= LONG_METADATA_STRING_BYTES) {
         if (value.length > remaining)
@@ -422,9 +390,6 @@ export function* decodeAppleDispatchMetadataSteps(
     return result;
   };
   const result = decodeFacets(false);
-  // Rows and coverage reasons that copy a long string repeat it in the
-  // serialized result. Past the allowance, decode again without long strings,
-  // so each record that needs one fails while the others remain.
   return representedLongCharacters(result, textAllowance) > textAllowance
     ? decodeFacets(true)
     : result;
@@ -439,7 +404,6 @@ const bytesWithUnits = (bytes: number): string =>
       ? `${String(bytes)} bytes (${String(bytes / MEBIBYTE)} MiB)`
       : `${String(bytes)} bytes`;
 
-/** Refuse a file larger than the effective budget, naming how to raise it if possible. */
 const inputBudgetExceeded = (
   admission: Omit<DispatchMetadataInputAdmission, "retained_bytes">,
   observedBytes: number | null,
@@ -467,7 +431,6 @@ const inputBudgetExceeded = (
     },
     {
       retryable: false,
-      // Only a larger selectable budget admits the file.
       ...(observedBytes !== null &&
       observedBytes <= MAXIMUM_DISPATCH_METADATA_INPUT_BYTES
         ? {
@@ -488,21 +451,13 @@ const inputBudgetExceeded = (
   );
 };
 
-/** Optional per-read selections beyond the record budget. */
 export interface AppleDispatchMetadataOptions {
   readonly signal?: AbortSignal | undefined;
   readonly objcClassImportAddresses?: readonly string[] | undefined;
-  /** Whether the addresses cover every class-label row; omitted is unknown. */
   readonly objcClassImportAddressesComplete?: boolean | undefined;
-  /** Caller-selected input budget; the default applies when omitted. */
   readonly maxInputBytes?: number | undefined;
 }
 
-/**
- * Read digest-verified target bytes under the effective input budget and
- * decode their static metadata. The caller's scope retains the target
- * descriptor when its final close fails.
- */
 export const inspectAppleDispatchMetadata = async (
   target: BinaryTarget,
   maxRecords: number,
@@ -522,7 +477,6 @@ export const inspectAppleDispatchMetadata = async (
         }
       : { maximum_bytes: options.maxInputBytes, source: "caller" as const };
   const maximumBytes = admission.maximum_bytes;
-  // Called only after the caller's signal aborted.
   const cancelled = () => cancelledBy(OPERATION, carriedReason(signal?.reason));
   const { bytes, digest } = await withArtifactRegularFile(
     target.path,
@@ -575,7 +529,6 @@ export const inspectAppleDispatchMetadata = async (
 const nativeDispatchMetadataEnvelopeSchema =
   nativeDispatchMetadataResultSchema.omit({ result: true });
 
-/** Translate the owned target read, keeping a failed close beside its physical outcome. */
 export const appleDispatchMetadataFailure = (
   cause: unknown,
   path: string,
@@ -594,8 +547,6 @@ const appleDispatchMetadataPrimaryFailure = (
 ): AnalysisError => {
   if (origin === "owned-or-classified") {
     if (cause instanceof AnalysisError) return cause;
-    // A recognized Mach-O class this reader cannot decode still holds metadata
-    // another reader may recover.
     if (cause instanceof BinaryFormatFailure && cause.undecodedContent)
       return new AnalysisCapabilityUnavailableError(
         IDENTITY.id,
@@ -640,8 +591,6 @@ const appleDispatchMetadataPrimaryFailure = (
     return new AnalysisAccessDeniedError(OPERATION, path, readCause.code, {
       cause,
     });
-  // This path already belongs to the bound target; loss of readability is a
-  // change to that artifact, rather than a new caller input-selection error.
   if (isSelectedRegularFileError(readCause))
     return new AnalysisArtifactChangedError(
       OPERATION,
