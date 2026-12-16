@@ -268,7 +268,6 @@ export class EvidenceLedger {
       [...unknownChanges.values()],
     );
     if (!admitted.ok) return admitted;
-    // With no retained records, the authenticated import is the full candidate.
     const checked =
       this.#records.size === 0 && this.#unknownRevisions.size === 0
         ? ok(bundle)
