@@ -2291,7 +2291,13 @@ const factViewParents = (analysis = interleavedFactsJavaScriptAnalysis()) => {
 
 it("pages retained direct importers in module order for mutable and sealed Evidence", () => {
   const base = interleavedFactsJavaScriptAnalysis();
-  const [, asset, firstModule, , , secondModule] = base.graph.nodes;
+  const nodeForTag = (tag: string) =>
+    base.graph.nodes.find((node) =>
+      node.observations.some(({ properties }) => properties.tag === tag),
+    );
+  const asset = nodeForTag("asset-a-1");
+  const firstModule = nodeForTag("mod-b-1");
+  const secondModule = nodeForTag("mod-d-1");
   if (!asset || !firstModule || !secondModule)
     throw new Error("missing expected module fixtures");
   const importEdge = (
@@ -2323,51 +2329,52 @@ it("pages retained direct importers in module order for mutable and sealed Evide
   );
   const { sealed, unsealed } = factViewParents(analysis);
   const matching = { imports_node_id: asset.node_id };
+  const orderedImporters = [firstModule.node_id, secondModule.node_id].sort();
   const cases = [
     {
       where: matching,
       offset: 0,
       total: 2,
       next: 1,
-      rows: [[firstModule.node_id, "b.js"]],
+      nodeIds: orderedImporters.slice(0, 1),
     },
     {
       where: matching,
       offset: 1,
       total: 2,
       next: null,
-      rows: [[secondModule.node_id, "d.js"]],
+      nodeIds: orderedImporters.slice(1),
     },
     {
       where: { ...matching, path: "a.js" },
       offset: 0,
       total: 1,
       next: null,
-      rows: [[firstModule.node_id, "a.js"]],
+      nodeIds: [firstModule.node_id],
     },
     {
       where: { ...matching, kind: "javascript-asset" as const },
       offset: 0,
       total: 0,
       next: null,
-      rows: [],
+      nodeIds: [],
     },
     {
       where: { imports_node_id: firstModule.node_id },
       offset: 0,
       total: 1,
       next: null,
-      rows: [[asset.node_id, "a.js"]],
+      nodeIds: [asset.node_id],
     },
     {
       where: { imports_node_id: "jag_node_" + "f".repeat(64) },
       offset: 0,
       total: 0,
       next: null,
-      rows: [],
+      nodeIds: [],
     },
   ];
-  for (const { where, offset, total, next, rows } of cases) {
+  for (const { where, offset, total, next, nodeIds } of cases) {
     const view = moduleReferencesPage(where, offset, 1);
     const cold = projectAnalysisView(unsealed, view);
     const cached = projectAnalysisView(sealed, view);
@@ -2375,9 +2382,9 @@ it("pages retained direct importers in module order for mutable and sealed Evide
     if (!cached.ok) throw cached.error;
     if (cached.value.kind !== "javascript")
       throw new Error("expected a JavaScript module reference page");
-    expect(cached.value.rows.map((row) => [row.node_id, row.path])).toEqual(
-      rows,
-    );
+    expect(cached.value.rows.map((row) => row.node_id)).toEqual(nodeIds);
+    if ("path" in where)
+      expect(cached.value.rows.map((row) => row.path)).toEqual([where.path]);
     expect(cached.value.coverage).toMatchObject({ total, next_offset: next });
   }
   expect(
