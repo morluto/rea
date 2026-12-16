@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
@@ -232,6 +232,57 @@ it.each([
   },
 );
 
+it("reuses complete collector pages for the requested attempt and falls back to GitHub otherwise", async () => {
+  const directory = await createTestTempDirectory("rea-ci-collected-jobs-");
+  const runDirectory = join(directory, "10-2");
+  await mkdir(runDirectory);
+  const job = {
+    id: 7,
+    run_id: 10,
+    run_attempt: 2,
+    name: "Static checks",
+    status: "completed",
+    conclusion: "failure",
+  };
+  const remote = { ...job, id: 8 };
+  const requests: string[] = [];
+  const api = createGitHubApi({
+    token: "fixture-token",
+    collectedJobsDirectory: directory,
+    apiRequest: async (_method, endpoint) => {
+      requests.push(endpoint);
+      return { total_count: 1, jobs: [remote] };
+    },
+  });
+  const path = join(runDirectory, "jobs.json");
+  await writeFile(path, JSON.stringify([{ total_count: 1, jobs: [job] }]));
+  await expect(api.getJobs("owner/rea", 10, 2)).resolves.toEqual([job]);
+  expect(requests).toEqual([]);
+
+  for (const page of [
+    { jobs: [job] },
+    { total_count: 2, jobs: [job] },
+    { total_count: 1, jobs: [{ ...job, run_attempt: 1 }] },
+    { total_count: 1, jobs: [{ ...job, run_id: 11 }] },
+    { total_count: 1, jobs: [{ ...job, status: "in_progress" }] },
+    { total_count: 2, jobs: [job, job] },
+    {
+      total_count: 100,
+      jobs: Array.from({ length: 100 }, (_, id) => ({ ...job, id: id + 1 })),
+    },
+  ]) {
+    await writeFile(path, JSON.stringify([page]));
+    await expect(api.getJobs("owner/rea", 10, 2)).resolves.toEqual([remote]);
+    expect(requests.pop()).toBe(
+      "repos/owner/rea/actions/runs/10/attempts/2/jobs?per_page=100&page=1",
+    );
+  }
+  await expect(api.getJobs("owner/rea", 10, 3)).rejects.toThrow(/attempt/u);
+  expect(requests).toEqual([
+    "repos/owner/rea/actions/runs/10/attempts/3/jobs?per_page=100&page=1",
+  ]);
+});
+
 it("writes informational JSON and Markdown from the supplied manifest using only read API calls", async () => {
   const directory = await createTestTempDirectory("rea-ci-failure-test-");
   const calls: string[] = [];
@@ -289,7 +340,7 @@ it("writes informational JSON and Markdown from the supplied manifest using only
     api,
     outputDirectory: directory,
   });
-  expect(calls).toEqual(["run:10", "jobs:10", "artifact"]);
+  expect(calls).toEqual(["run:10", "jobs:10"]);
   expect(report).toMatchObject({
     informationalOnly: true,
     gateEffect: "none; this report never changes CI conclusions",
@@ -466,66 +517,50 @@ it("uses static artifacts only when listing is complete, unique, and tied to thi
     expired: false,
     workflow_run: { id: 10, head_sha: sha("a") },
   };
+  const listing = (totalCount: number, ...artifacts: (typeof artifact)[]) => ({
+    total_count: totalCount,
+    artifacts,
+  });
   const runRecord = { id: 10, head_sha: sha("a") };
+  expect(selectStaticCheckArtifact(listing(1, artifact), runRecord, 1)).toBe(
+    artifact,
+  );
   expect(
-    selectStaticCheckArtifact(
-      { total_count: 1, artifacts: [artifact] },
-      runRecord,
-      1,
-    ),
-  ).toBe(artifact);
+    selectStaticCheckArtifact(listing(2, artifact), runRecord, 1),
+  ).toBeNull();
   expect(
-    selectStaticCheckArtifact(
-      { total_count: 2, artifacts: [artifact] },
-      runRecord,
-      1,
-    ),
+    selectStaticCheckArtifact(listing(2, artifact, artifact), runRecord, 1),
   ).toBeNull();
   expect(
     selectStaticCheckArtifact(
-      { total_count: 2, artifacts: [artifact, artifact] },
+      listing(1, { ...artifact, workflow_run: { id: 11, head_sha: sha("a") } }),
       runRecord,
       1,
     ),
   ).toBeNull();
   expect(
-    selectStaticCheckArtifact(
-      {
-        total_count: 1,
-        artifacts: [
-          { ...artifact, workflow_run: { id: 11, head_sha: sha("a") } },
-        ],
-      },
-      runRecord,
-      1,
-    ),
+    selectStaticCheckArtifact(listing(1, artifact), runRecord, 2),
   ).toBeNull();
-  expect(
-    selectStaticCheckArtifact(
-      { total_count: 1, artifacts: [artifact] },
-      runRecord,
-      2,
-    ),
-  ).toBeNull();
+  const retry = { ...artifact, id: 14, name: "static-check-reports-attempt-2" };
+  const history = listing(2, artifact, retry);
+  expect(selectStaticCheckArtifact(history, runRecord, 1)).toBe(artifact);
+  expect(selectStaticCheckArtifact(history, runRecord, 2)).toBe(retry);
+  expect(selectStaticCheckArtifact(history, runRecord, 3)).toBeNull();
   const deep = { ...artifact, id: 13, name: "static-deep-check-reports" };
   expect(
     selectStaticCheckArtifact(
-      { total_count: 2, artifacts: [artifact, deep] },
+      listing(2, artifact, deep),
       runRecord,
       1,
       "static-deep-check-reports",
     ),
   ).toBe(deep);
   expect(
-    selectStaticCheckArtifact(
-      { total_count: 2, artifacts: [artifact, deep] },
-      runRecord,
-      1,
-    ),
+    selectStaticCheckArtifact(listing(2, artifact, deep), runRecord, 1),
   ).toBe(artifact);
   expect(
     selectStaticCheckArtifact(
-      { total_count: 2, artifacts: [deep, deep] },
+      listing(2, deep, deep),
       runRecord,
       1,
       "static-deep-check-reports",
@@ -533,51 +568,77 @@ it("uses static artifacts only when listing is complete, unique, and tied to thi
   ).toBeNull();
 });
 
-it("loads each static gate from its own artifact", async () => {
-  const downloads: string[] = [];
-  const api = createGitHubApi({
-    token: "fixture-token",
-    fetchImpl: async (url) => {
-      downloads.push(String(url));
-      throw new Error("stop-before-download");
-    },
-    apiRequest: async () => ({
-      total_count: 2,
-      artifacts: [
+it.each([
+  [1, ""],
+  [2, "-attempt-2"],
+])(
+  "loads each static gate from its own artifact on attempt %i",
+  async (attempt, suffix) => {
+    const downloads: string[] = [];
+    const queries: string[] = [];
+    const api = createGitHubApi({
+      token: "fixture-token",
+      fetchImpl: async (url) => {
+        downloads.push(String(url));
+        throw new Error("stop-before-download");
+      },
+      apiRequest: async (_method, endpoint) => {
+        const url = new URL(endpoint, "https://api.github.com");
+        expect(url.pathname).toBe("/repos/owner/rea/actions/runs/10/artifacts");
+        expect(url.searchParams.get("per_page")).toBe("1");
+        const name = url.searchParams.get("name");
+        queries.push(name ?? "");
+        const artifacts = [
+          {
+            id: 1,
+            name: `static-check-reports${suffix}`,
+            expired: false,
+            workflow_run: { id: 10, head_sha: sha("a") },
+          },
+          {
+            id: 2,
+            name: `static-deep-check-reports${suffix}`,
+            expired: false,
+            workflow_run: { id: 10, head_sha: sha("a") },
+          },
+        ].filter((artifact) => artifact.name === name);
+        return { total_count: artifacts.length, artifacts };
+      },
+    });
+    const runRecord = { id: 10, run_attempt: attempt, head_sha: sha("a") };
+    await expect(
+      api.getStaticEvidence("owner/rea", runRecord, {
+        name: "Deep static checks",
+      }),
+    ).rejects.toThrow("stop-before-download");
+    await expect(
+      api.getStaticEvidence("owner/rea", runRecord, { name: "Static checks" }),
+    ).rejects.toThrow("stop-before-download");
+    expect(
+      await api.getStaticEvidence("owner/rea", runRecord, {
+        name: "Test shard (1)",
+      }),
+    ).toBeNull();
+    await expect(
+      api.getStaticEvidence(
+        "owner/rea",
+        { ...runRecord, run_attempt: 3 },
         {
-          id: 1,
-          name: "static-check-reports",
-          expired: false,
-          workflow_run: { id: 10, head_sha: sha("a") },
+          name: "Static checks",
         },
-        {
-          id: 2,
-          name: "static-deep-check-reports",
-          expired: false,
-          workflow_run: { id: 10, head_sha: sha("a") },
-        },
-      ],
-    }),
-  });
-  const runRecord = { id: 10, run_attempt: 1, head_sha: sha("a") };
-  await expect(
-    api.getStaticEvidence("owner/rea", runRecord, {
-      name: "Deep static checks",
-    }),
-  ).rejects.toThrow("stop-before-download");
-  await expect(
-    api.getStaticEvidence("owner/rea", runRecord, { name: "Static checks" }),
-  ).rejects.toThrow("stop-before-download");
-  expect(
-    await api.getStaticEvidence("owner/rea", runRecord, {
-      name: "Test shard (1)",
-    }),
-  ).toBeNull();
-  expect(downloads).toEqual([
-    "https://api.github.com/repos/owner/rea/actions/artifacts/2/zip",
-    "https://api.github.com/repos/owner/rea/actions/artifacts/1/zip",
-  ]);
-});
+      ),
+    ).resolves.toBeNull();
+    expect(queries).toEqual([
+      `static-deep-check-reports${suffix}`,
+      `static-check-reports${suffix}`,
+      "static-check-reports-attempt-3",
+    ]);
+    expect(downloads).toEqual([
+      "https://api.github.com/repos/owner/rea/actions/artifacts/2/zip",
+      "https://api.github.com/repos/owner/rea/actions/artifacts/1/zip",
+    ]);
+  },
+);
 
 it("rejects artifact redirects that could send the bearer token to a non-HTTPS host", async () => {
   const calls: string[] = [];
@@ -599,3 +660,134 @@ it("rejects artifact redirects that could send the bearer token to a non-HTTPS h
     "https://api.github.com/repos/owner/rea/actions/artifacts/12/zip",
   ]);
 });
+
+it("keeps verified static failure attribution across repository casing", () => {
+  const input = comparison();
+  const owner = { full_name: "Owner/REA" };
+  const result = classifyFailure({
+    ...input,
+    run: run({
+      repository: owner,
+      pull_requests: [{ base: { sha: sha("b"), repo: owner } }],
+    }),
+    mainRun: { ...input.mainRun, repository: owner },
+  });
+  expect(result.classification).toBe("matching-main-diagnostics");
+});
+
+it("rejects incomplete live job evidence after a collector miss", async () => {
+  const item = {
+    id: 7,
+    run_id: 10,
+    run_attempt: 2,
+    name: "Static checks",
+    status: "completed",
+    conclusion: "failure",
+  };
+  for (const { page, problem } of [
+    { page: null, problem: /job_list_incomplete_or_malformed/u },
+    { page: { jobs: [item] }, problem: /total_count/u },
+    { page: { total_count: 2, jobs: [item] }, problem: /total_count/u },
+    {
+      page: { total_count: 2, jobs: [item, item] },
+      problem: /duplicate job IDs/u,
+    },
+    {
+      page: { total_count: 1, jobs: [{ ...item, run_attempt: 1 }] },
+      problem: /different workflow run or attempt/u,
+    },
+  ]) {
+    const api = createGitHubApi({
+      token: "fixture-token",
+      apiRequest: async () => page,
+    });
+    await expect(api.getJobs("owner/rea", 10, 2)).rejects.toThrow(problem);
+  }
+});
+
+it("does not fetch a different run or attempt by coercing malformed IDs", async () => {
+  const calls: string[] = [];
+  const api = createGitHubApi({
+    token: "fixture-token",
+    apiRequest: async (_method, endpoint) => {
+      calls.push(endpoint);
+      return {};
+    },
+  });
+  for (const invalid of ["1e2", "0x10", " 1", "1.0", "01"]) {
+    await expect(api.getRun("owner/rea", invalid)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+    await expect(api.getJobs("owner/rea", invalid, 1)).rejects.toThrow(
+      /positive safe integers/u,
+    );
+    await expect(
+      api.getJobs("owner/rea", 10, invalid as unknown as number),
+    ).rejects.toThrow(/positive safe integers/u);
+  }
+  expect(calls).toEqual([]);
+});
+
+it.each(["run", "job"] as const)(
+  "rejects a noncanonical attempt in %s response evidence",
+  async (response) => {
+    const outputDirectory = await createTestTempDirectory(
+      "rea-ci-failure-report-identity-",
+    );
+    const calls: string[] = [];
+    // The remote response is untrusted even when the adapter advertises a number.
+    const malformedAttempt = "01" as unknown as number;
+    const unexpected = async () => {
+      calls.push("unexpected");
+      throw new Error("Malformed evidence reached attribution");
+    };
+    const api: FailureReportApi = {
+      async getRun() {
+        calls.push("run");
+        return run({ run_attempt: response === "run" ? malformedAttempt : 1 });
+      },
+      async getJobs() {
+        calls.push("jobs");
+        return [
+          {
+            ...job(),
+            run_id: 10,
+            run_attempt: response === "job" ? malformedAttempt : 1,
+          },
+        ];
+      },
+      getStaticEvidence: unexpected,
+      getAncestry: unexpected,
+      verifyExecutionSource: unexpected,
+      getBlobIdentity: unexpected,
+    };
+    const result = await reportCiFailures({
+      repository: "owner/rea",
+      defaultBranch: "main",
+      batchManifest: {
+        repository: "owner/rea",
+        runs: [
+          {
+            id: 10,
+            runAttempt: 1,
+            workflow: "CI",
+            event: "pull_request",
+            conclusion: "failure",
+            status: "collected",
+          },
+        ],
+      },
+      outputDirectory,
+      api,
+    });
+    expect(result.failures).toEqual([
+      {
+        runId: 10,
+        runAttempt: 1,
+        classification: "unknown",
+        reason: `workflow_${response}_identity_mismatch`,
+      },
+    ]);
+    expect(calls).toEqual(response === "run" ? ["run"] : ["run", "jobs"]);
+  },
+);

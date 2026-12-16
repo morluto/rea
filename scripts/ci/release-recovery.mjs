@@ -28,6 +28,7 @@ const repositorySchema = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 
 /** Require the original release's successful qualification and npm write. */
 export function selectRecoveryRelease({
+  runId,
   repository,
   version,
   run,
@@ -39,7 +40,7 @@ export function selectRecoveryRelease({
   versionSchema.parse(version);
   const original = z
     .object({
-      id: positive,
+      id: z.literal(z.number().int().positive().parse(runId)),
       run_attempt: positive,
       referenced_workflows: z
         .array(z.object({ path: z.string(), sha }))
@@ -65,6 +66,7 @@ export function selectRecoveryRelease({
     .array(
       z.object({
         name: z.string(),
+        run_id: z.literal(original.id),
         status: z.string(),
         run_attempt: positive.optional(),
         conclusion: z.string().nullable(),
@@ -143,12 +145,10 @@ export function selectRecoveryRelease({
   const verified = [publish, ...verificationJobs]
     .flatMap((job) => job.steps)
     .filter((step) => step.name === "Verify published npm bytes and dist-tag");
-  if (
-    !(
-      (writes.length === 1 && writes[0].conclusion === "success") ||
-      (verified.length === 1 && verified[0].conclusion === "success")
-    )
-  )
+  if (!(
+    (writes.length === 1 && writes[0].conclusion === "success") ||
+    (verified.length === 1 && verified[0].conclusion === "success")
+  ))
     throw new Error(
       "Original npm publication did not succeed or verify existing bytes",
     );
@@ -235,6 +235,7 @@ async function main() {
       ? await releaseResponse.json()
       : undefined;
     const selection = selectRecoveryRelease({
+      runId,
       repository,
       version,
       run,

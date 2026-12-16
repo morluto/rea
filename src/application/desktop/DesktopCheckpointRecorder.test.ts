@@ -88,3 +88,40 @@ describe.skipIf(!unprivileged)("CheckpointRecorder", () => {
     ]);
   });
 });
+
+it("keeps the last committed digest when a changed file fails to retain", async () => {
+  const root = await createTestTempDirectory("desktop-retry-");
+  const file = join(root, "document");
+  await writeFile(file, "old");
+  const store = new DesktopContentStore(root, 1024, 4096);
+  await store.prepare();
+  const recorder = new CheckpointRecorder(
+    {
+      roots: [file],
+      contentRoots: [file],
+      stateDirectories: [],
+      excluded: [],
+      maxEntries: 10,
+    },
+    store,
+    walkHomeState,
+  );
+  try {
+    const baseline = await recorder.record("baseline", "baseline", 0);
+    const digest = baseline.retained[0]!.sha256;
+    await writeFile(file, "changed");
+    const retain = store.retain.bind(store);
+    const failure = new Error("write interrupted");
+    store.retain = async () => {
+      throw failure;
+    };
+    await expect(recorder.record("failed", "request", 1)).rejects.toBe(failure);
+    store.retain = retain;
+    const retry = await recorder.record("retry", "request", 2);
+    expect(retry.changes[0]?.before?.sha256).toBe(digest);
+    expect(recorder.checkpoints).toHaveLength(2);
+  } finally {
+    await store.close();
+    await store.discard();
+  }
+});

@@ -1,3 +1,5 @@
+import { addToMapSet } from "../addToMapSet.js";
+import { appendToMapList } from "../appendToMapList.js";
 import { createJavaScriptApplicationEdge } from "./javascriptApplicationGraph.js";
 import type { ApplicationEdge } from "./javascriptApplicationGraphSchemas.js";
 import type { ApplicationGraphEvidence } from "./javascriptApplicationEvidenceSchemas.js";
@@ -285,13 +287,13 @@ const indexCandidates = (
   >();
   for (const candidate of candidates) {
     for (const { sha256 } of candidate.digests)
-      appendIndex(
+      appendToMapList(
         byCategoryDigest,
         categoryDigestKey(candidate.category, sha256),
         candidate,
       );
     for (const path of candidate.paths)
-      appendIndex(
+      appendToMapList(
         byLayerCategoryPath,
         layerCategoryPathKey(candidate.layer.layerId, candidate.category, path),
         candidate,
@@ -300,7 +302,7 @@ const indexCandidates = (
       for (const { path, sourcePath } of candidate.nativeDeclarationPaths[
         style
       ])
-        appendIndex(
+        appendToMapList(
           byNativeDeclarationPath,
           `${style}\0${layerCategoryPathKey(candidate.layer.layerId, candidate.category, path)}`,
           { candidate, sourcePath },
@@ -331,14 +333,10 @@ const indexContainingAssets = (
       const target = nodes.get(edge.target_node_id);
       if (source?.kind !== "javascript-asset" || target === undefined) continue;
       if (target.kind === "javascript-chunk") {
-        const assets = chunks.get(target.node_id) ?? new Set<string>();
-        assets.add(source.node_id);
-        chunks.set(target.node_id, assets);
+        addToMapSet(chunks, target.node_id, source.node_id);
       } else if (target.kind === "javascript-module") {
         const key = `${layer.layerId}:${target.node_id}`;
-        const assets = result.get(key) ?? new Set<string>();
-        assets.add(source.node_id);
-        result.set(key, assets);
+        addToMapSet(result, key, source.node_id);
       }
     }
     for (const edge of layer.graph.edges) {
@@ -354,16 +352,6 @@ const indexContainingAssets = (
     }
   }
   return result;
-};
-
-const appendIndex = <Value>(
-  index: Map<string, Value[]>,
-  key: string,
-  candidate: Value,
-): void => {
-  const values = index.get(key);
-  if (values === undefined) index.set(key, [candidate]);
-  else values.push(candidate);
 };
 
 const categoryDigestKey = (category: string, digest: string): string =>
@@ -477,8 +465,8 @@ const createItem = (
     basis: input.basis,
     confidence: input.confidence,
     reason: input.reason,
-    candidate_static_count: candidateReferences.count,
-    candidate_static_nodes: candidateReferences.items,
+    candidate_static_count: candidateReferences.length,
+    candidate_static_nodes: candidateReferences,
   } satisfies Omit<JavaScriptRuntimeReconciliationItem, "reconciliation_id">;
   return {
     reconciliation_id: `jrr_item_${digestCanonicalValue(semantic, "Runtime reconciliation")}`,
@@ -557,23 +545,18 @@ const candidateKey = (candidate: StaticRuntimeCandidate): string =>
 
 const uniqueCandidateReferences = (
   candidates: readonly StaticRuntimeCandidate[],
-): {
-  readonly count: number;
-  readonly items: JavaScriptRuntimeReconciliationItem["candidate_static_nodes"];
-} => {
+): JavaScriptRuntimeReconciliationItem["candidate_static_nodes"] => {
   const seen = new Set<string>();
-  let count = 0;
   const items: JavaScriptRuntimeReconciliationItem["candidate_static_nodes"] =
     [];
   for (const { layer, node } of candidates) {
     const key = `${layer.layerId}:${node.node_id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    count += 1;
     items.push({
       static_layer_id: layer.layerId,
       static_node_id: node.node_id,
     });
   }
-  return { count, items };
+  return items;
 };

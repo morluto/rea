@@ -1,33 +1,106 @@
 import type { JsonValue } from "./jsonValue.js";
+import type { SelectorRecovery } from "./selectorRecovery.js";
+import type { AnalysisParameterLimit } from "./analysisSettings.js";
 import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
-import type { AmbiguousSelector } from "./analysisRefusal.js";
+import type {
+  AmbiguousSelector,
+  HostCapacityAdmission,
+} from "./analysisRefusal.js";
 import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
+import {
+  TARGET_FAILURE_PROJECTIONS,
+  type TargetFailure,
+  type TargetFailureFacts,
+  type TargetFailureKind,
+  type TargetFailureOf,
+} from "./targetFailure.js";
 import {
   AnalysisError,
   type AnalysisErrorOptions,
+  type ExclusiveLimitOrRemediation,
 } from "./analysisErrorBase.js";
 
-/** A readable supplied artifact lies outside this operation's supported target formats. */
-export class AnalysisUnsupportedTargetError extends AnalysisError {
-  readonly _tag = "AnalysisUnsupportedTargetError";
-  /** Refusal-specific recovery, when the producer knows an available workflow. */
-  readonly remediationAction: string | undefined;
-  /** The target holds the content, so unsupported does not make it inapplicable. */
-  readonly undecodedContent: boolean;
+/**
+ * The selected target at `path` could not be read, for the reason its owner
+ * established. The failure's `kind` alone selects the public code, category,
+ * retryability and recovery; see {@link TARGET_FAILURE_PROJECTIONS}.
+ */
+export class AnalysisTargetFailureError extends AnalysisError {
+  readonly _tag = "AnalysisTargetFailureError";
+  readonly failure: TargetFailure;
   constructor(
     readonly operation: string,
     readonly path: string,
-    readonly reason: string,
-    options?: AnalysisErrorOptions & {
-      readonly remediationAction?: string;
-      readonly undecodedContent?: boolean;
-    },
+    failure: TargetFailure,
+    options?: AnalysisErrorOptions,
   ) {
-    super(`Unsupported target for ${operation} at ${path}: ${reason}`, options);
-    this.remediationAction = options?.remediationAction;
-    this.undecodedContent = options?.undecodedContent ?? false;
+    super(
+      `${TARGET_FAILURE_PROJECTIONS[failure.kind].title} ${failure.format} target for ${operation} at ${path}: ${failure.detail}`,
+      options,
+    );
+    this.failure = Object.freeze({ ...failure });
   }
 }
+
+/** Where an unsupported or unrecognized target's owner located the failure. */
+type TargetFormSite = Pick<TargetFailureFacts, "offset" | "field">;
+
+/**
+ * The target at `path` holds `format` in a form outside what `operation`
+ * reads. `undecodedContent` says the target holds the content in that form.
+ * Name the operations or providers that read it in `options.related`.
+ */
+export const unsupportedTarget = (
+  operation: string,
+  path: string,
+  format: string,
+  detail: string,
+  {
+    undecodedContent = false,
+    offset,
+    field,
+    ...options
+  }: AnalysisErrorOptions &
+    TargetFormSite & { readonly undecodedContent?: boolean } = {},
+): AnalysisTargetFailureError =>
+  new AnalysisTargetFailureError(
+    operation,
+    path,
+    {
+      kind: "unsupported",
+      format,
+      detail,
+      undecodedContent,
+      ...(offset === undefined ? {} : { offset }),
+      ...(field === undefined ? {} : { field }),
+    },
+    options,
+  );
+
+/** No reader of `format` claims the target at `path` for `operation`. */
+export const unrecognizedTarget = (
+  operation: string,
+  path: string,
+  format: string,
+  detail: string,
+  options: AnalysisErrorOptions = {},
+): AnalysisTargetFailureError =>
+  new AnalysisTargetFailureError(
+    operation,
+    path,
+    { kind: "unrecognized", format, detail },
+    options,
+  );
+
+/** The failure of `error` when it is a target failure of one of `kinds`. */
+export const targetFailureOfKind = <Kind extends TargetFailureKind>(
+  error: unknown,
+  ...kinds: readonly Kind[]
+): TargetFailureOf<Kind> | undefined =>
+  error instanceof AnalysisTargetFailureError &&
+  (kinds as readonly TargetFailureKind[]).includes(error.failure.kind)
+    ? (error.failure as TargetFailureOf<Kind>)
+    : undefined;
 
 /** An analysis or transport resource failure, distinct from malformed input or unsupported coverage. */
 export const ANALYSIS_RESOURCE_KINDS = [
@@ -59,7 +132,7 @@ export class AnalysisResourceConstraintError extends AnalysisError {
     readonly resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
     readonly reason: string,
     readonly reportedLimits: Readonly<Record<string, JsonValue>> | null,
-    options?: AnalysisErrorOptions &
+    options?: ExclusiveLimitOrRemediation &
       ResourceConstraintRecovery & { readonly requestSent?: boolean },
   ) {
     super(`Resource constraint during ${operation}: ${reason}`, options);
@@ -81,6 +154,11 @@ export class AnalysisResourceConstraintError extends AnalysisError {
     return this.recovery.fixedAllowance;
   }
 
+  /** Launch-derived host admission facts, preserved through reattribution. */
+  get hostCapacity(): HostCapacityAdmission | undefined {
+    return this.recovery.hostCapacity;
+  }
+
   /**
    * Projection of `recovery`. Whether retrying the same request can succeed.
    * A caller-selected bound is deterministic for the same input, so it is not
@@ -92,9 +170,35 @@ export class AnalysisResourceConstraintError extends AnalysisError {
   }
 }
 
+/** Refuse a measured heap shortfall while retaining the producer's byte counts and recovery. */
+export const measuredHeapConstraint = (
+  operation: string,
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  remediationAction: string,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "memory",
+    reason,
+    reportedLimits,
+    {
+      measuredExhaustion: true,
+      remediationAction,
+    },
+  );
+
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
 ): ResourceConstraintRecovery => {
+  if (options?.hostCapacity !== undefined)
+    return {
+      hostCapacity: {
+        ...options.hostCapacity,
+        derivation: { ...options.hostCapacity.derivation },
+      },
+      retryable: false,
+    };
   if (options?.fixedAllowance !== undefined)
     return {
       fixedAllowance: options.fixedAllowance,
@@ -123,7 +227,7 @@ const resourceConstraintRecoveryFrom = (
 export const reattributedResourceConstraint = (
   operation: string,
   error: AnalysisResourceConstraintError,
-  options?: AnalysisErrorOptions,
+  options?: Omit<AnalysisErrorOptions, "limit">,
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -133,8 +237,6 @@ export const reattributedResourceConstraint = (
     {
       ...options,
       ...resourceConstraintRecovery(error),
-      ...(error.limit === undefined ? {} : { limit: error.limit }),
-
       ...(error.related === undefined ? {} : { related: error.related }),
       ...(error.requestSent === undefined
         ? {}
@@ -160,40 +262,163 @@ export const fixedCeilingConstraint = (
     fixedAllowance: ceiling,
   });
 
+/**
+ * Project an observed file size against the per-call parameter that refused
+ * it. The typed `limit` carries the measured need, so the shared adjustable
+ * budget formatter derives recovery in the delivering adapter's spelling (the
+ * CLI names `--max-file-bytes` and the command). A hand-written sentence here
+ * would bypass that and drop the adapter's spelling.
+ */
+export const parameterFileSizeConstraint = (
+  operation: string,
+  reason: string,
+  limit: AnalysisParameterLimit,
+  observedBytes: bigint | undefined,
+  options?: AnalysisErrorOptions,
+): AnalysisResourceConstraintError => {
+  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+    return fixedCeilingConstraint(
+      operation,
+      "file-size",
+      reason,
+      {
+        name: `${limit.parameter} maximum`,
+        kind: "input",
+        limit: limit.maximum,
+        unit: limit.unit,
+      },
+      options,
+    );
+  const { parameter, effective_value: effective } = limit;
+  const required =
+    observedBytes === undefined ||
+    observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
+      ? undefined
+      : Number(observedBytes);
+  return new AnalysisResourceConstraintError(
+    operation,
+    "file-size",
+    reason,
+    {
+      [parameter]: effective,
+      ...(required === undefined ? {} : { observed_file_bytes: required }),
+    },
+    {
+      ...options,
+      retryable: false,
+      limit: {
+        ...limit,
+        ...(required === undefined ? {} : { required_value: required }),
+      },
+    },
+  );
+};
+
+/**
+ * Refuse while shared host capacity, such as open file descriptors, is
+ * occupied. It clears when other work releases it, so the unchanged request
+ * is retryable; the producer names how to free it.
+ */
+export const occupiedHostCapacityConstraint = (
+  operation: string,
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit?: undefined;
+    readonly remediationAction: string;
+  },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    reportedLimits,
+    { ...options, retryable: true, measuredExhaustion: true },
+  );
+
+/**
+ * Refuse at a session setting the caller can change. The structured limit is
+ * that setting. A parser limit still goes through `parseLimitConstraint`.
+ */
+export const sessionSettingConstraint = (
+  operation: string,
+  resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>> | null,
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
+    readonly remediationAction?: never;
+    readonly requestSent?: boolean;
+  },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    resource,
+    reason,
+    reportedLimits,
+    { ...options, retryable: false },
+  );
+
 /** Carry one refusal's recovery to an error re-attributed or redacted elsewhere. */
 export const resourceConstraintRecovery = (
   error: AnalysisResourceConstraintError,
   text: (value: string) => string = (value) => value,
-): ResourceConstraintRecovery => {
+): ExclusiveLimitOrRemediation & ResourceConstraintRecovery => {
   const recovery = error.recovery;
-  return recovery.fixedAllowance !== undefined
-    ? {
-        fixedAllowance: {
-          ...recovery.fixedAllowance,
-          name: text(recovery.fixedAllowance.name),
-          ...(recovery.fixedAllowance.narrowing === undefined
-            ? {}
-            : { narrowing: text(recovery.fixedAllowance.narrowing) }),
+  if (recovery.hostCapacity !== undefined)
+    return {
+      hostCapacity: {
+        ...recovery.hostCapacity,
+        derivation: {
+          ...recovery.hostCapacity.derivation,
+          source: text(recovery.hostCapacity.derivation.source),
         },
-        ...(recovery.retryable === undefined
-          ? {}
-          : { retryable: recovery.retryable }),
-      }
-    : {
-        ...(recovery.remediationAction === undefined
-          ? {}
-          : { remediationAction: text(recovery.remediationAction) }),
-        ...(recovery.measuredExhaustion === undefined
-          ? {}
-          : { measuredExhaustion: recovery.measuredExhaustion }),
-        ...(recovery.retryable === undefined
-          ? {}
-          : { retryable: recovery.retryable }),
-      };
+      },
+      retryable: false,
+    };
+  const mapped =
+    recovery.fixedAllowance !== undefined
+      ? {
+          fixedAllowance: {
+            ...recovery.fixedAllowance,
+            name: text(recovery.fixedAllowance.name),
+            ...(recovery.fixedAllowance.narrowing === undefined
+              ? {}
+              : { narrowing: text(recovery.fixedAllowance.narrowing) }),
+          },
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        }
+      : {
+          ...(recovery.remediationAction === undefined
+            ? {}
+            : { remediationAction: text(recovery.remediationAction) }),
+          ...(recovery.measuredExhaustion === undefined
+            ? {}
+            : { measuredExhaustion: recovery.measuredExhaustion }),
+          ...(recovery.retryable === undefined
+            ? {}
+            : { retryable: recovery.retryable }),
+        };
+  const limit = error.limit;
+  if (limit === undefined) return mapped;
+  if ("control_kind" in limit && limit.control_kind === "environment")
+    return { ...mapped, limit };
+  return {
+    limit,
+    ...("measuredExhaustion" in recovery &&
+    recovery.measuredExhaustion !== undefined
+      ? { measuredExhaustion: recovery.measuredExhaustion }
+      : {}),
+    ...(recovery.retryable === undefined
+      ? {}
+      : { retryable: recovery.retryable }),
+  };
 };
 
 /**
- * Producer-specific recovery, or a fixed allowance whose recovery is derived.
+ * Producer-specific recovery, a fixed allowance, or a launch-derived host admission.
  * `measuredExhaustion` declares an observed runtime exhaustion or occupied
  * admission rather than a refusal, so recovery follows the resource kind.
  */
@@ -201,19 +426,68 @@ export type ResourceConstraintRecovery =
   | {
       readonly remediationAction?: string;
       readonly fixedAllowance?: never;
+      readonly hostCapacity?: never;
       readonly measuredExhaustion?: true;
       readonly retryable?: boolean;
     }
   | {
       readonly fixedAllowance: FixedAllowance;
+      readonly hostCapacity?: never;
       readonly remediationAction?: never;
       readonly retryable?: boolean;
+    }
+  | {
+      readonly hostCapacity: HostCapacityAdmission;
+      readonly limit?: undefined;
+      readonly fixedAllowance?: never;
+      readonly remediationAction?: never;
+      readonly measuredExhaustion?: never;
+      readonly retryable?: false;
     };
 
 /** Provider-neutral invalid analysis input or output at an application boundary. */
 export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
 }
+
+/**
+ * How an input refusal relates to the advertised input contract.
+ *
+ * A contract violation (missing, unknown, mistyped or malformed arguments)
+ * may leave recovery to the shared schema guidance. A refusal whose arguments
+ * conform cannot be corrected by re-reading the schema, so its producer must
+ * name the outcome and the next step; an ambiguous selection's refusal names
+ * its own recovery.
+ */
+export type AnalysisInputErrorOptions = AnalysisErrorOptions &
+  (
+    | {
+        readonly conformsToInputContract?: false;
+        readonly userMessage?: string;
+        /** Refusal-specific correction beside the input-contract advice. */
+        readonly remediationAction?: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly remediationAction: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly selectorRecovery: SelectorRecovery;
+        readonly remediationAction?: never;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract?: true;
+        readonly userMessage?: string;
+        readonly remediationAction?: string;
+        readonly ambiguousSelector: AmbiguousSelector;
+      }
+  );
 
 /** Caller input failed provider-neutral application parsing. */
 export class AnalysisInputError extends AnalysisError {
@@ -232,12 +506,7 @@ export class AnalysisInputError extends AnalysisError {
 
   constructor(
     readonly operation: string,
-    options?: AnalysisErrorOptions & {
-      readonly userMessage?: string;
-      readonly remediationAction?: string;
-      readonly conformsToInputContract?: boolean;
-      readonly ambiguousSelector?: AmbiguousSelector;
-    },
+    options?: AnalysisInputErrorOptions,
     readonly issues: readonly AnalysisInputIssue[] = [],
   ) {
     super(`Invalid analysis input for ${operation}`, options);
@@ -306,8 +575,18 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
   readonly fallbackRemediationAction: string | undefined;
   readonly siblingOperations: readonly string[] | undefined;
   readonly siblingReasons: Readonly<Record<string, string>> | undefined;
-  /** Incomplete cleanup must settle before the operation can be retried. */
-  readonly retryable: boolean;
+  /**
+   * Whether the capability can become available: `same_call` when the
+   * condition may clear by itself, `change_first` when the caller must act
+   * first (such as settling a debugger inferior), `never` when the provider
+   * does not support the operation. Incomplete cleanup is applied once, by
+   * the projection.
+   */
+  readonly retry: "same_call" | "change_first" | "never";
+  /** The unchanged request may succeed once the condition clears. */
+  get retryable(): boolean {
+    return this.retry === "same_call" && !this.cleanupIncomplete;
+  }
   /**
    * Operations the caller can run now that observe part of what this one
    * would answer; the remediation states what they do not establish.
@@ -324,7 +603,7 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
       readonly fallbackRemediationAction?: string;
       readonly siblingOperations?: readonly string[];
       readonly siblingReasons?: Readonly<Record<string, string>>;
-      readonly retryable?: boolean;
+      readonly retry?: "same_call" | "change_first" | "never";
       readonly alternatives?: readonly string[];
     },
   ) {
@@ -337,7 +616,7 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
     this.fallbackRemediationAction = options?.fallbackRemediationAction;
     this.siblingOperations = options?.siblingOperations;
     this.siblingReasons = options?.siblingReasons;
-    this.retryable = options?.retryable === true && !this.cleanupIncomplete;
+    this.retry = options?.retry ?? "never";
     this.alternatives = Object.freeze([...(options?.alternatives ?? [])]);
   }
 }

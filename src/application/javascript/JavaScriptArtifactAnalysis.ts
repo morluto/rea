@@ -40,11 +40,14 @@ import {
 import { assertJavaScriptAnalysisActive } from "./JavaScriptAnalysisControl.js";
 import { htmlArtifactReferences } from "../../domain/javascript/htmlArtifactReferences.js";
 import type { JavaScriptSourceAnalysisPort } from "../../domain/javascript/javascriptSourceAnalysis.js";
-import type { JavaScriptSemanticGraphProjection } from "./JavaScriptSemanticGraphBuilder.js";
+import type {
+  JavaScriptSemanticGraphProjection,
+  PreparedJavaScriptSemanticFileProjection,
+} from "./JavaScriptSemanticGraphBuilder.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   ArtifactReaderFailure,
-  translateArtifactFailure,
+  translateArtifactOperationFailure,
 } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import {
@@ -72,7 +75,10 @@ interface MutableArtifactAnalysis {
 /** Analyze sources behind a hard heap boundary, retaining collected facts on interruption. */
 export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   fileSet: JavaScriptArtifactFileSet,
-  worker: Pick<JavaScriptSourceAnalysisPort, "analyze">,
+  worker: Pick<
+    JavaScriptSourceAnalysisPort,
+    "analyze" | "settleGraphRetention"
+  >,
   projection: JavaScriptSemanticGraphProjection,
   beforeFile: (
     file: JavaScriptArtifactFile,
@@ -84,6 +90,8 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   preloadPaths: ReadonlySet<string> = new Set(),
   /** Discovery gaps that may leave a declared preload in its package scope. */
   preloadLimitations: readonly string[] = [],
+  /** Return static and application facts without semantic analysis. */
+  structureOnly: boolean = false,
 ): Promise<{
   readonly analysis: JavaScriptArtifactAnalysis;
   readonly interruption: AnalysisError | null;
@@ -121,15 +129,34 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
         assertJavaScriptAnalysisActive(signal);
         continue;
       }
+      const admittedProjection: {
+        value?: PreparedJavaScriptSemanticFileProjection;
+      } = {};
       const result = await worker.analyze(
         file,
-        projection.remainingFileCapacity(),
+        projection.perFileCapacity(),
         signal,
         onPhase === undefined ? undefined : (phase) => onPhase(file, phase),
         preloadPaths.has(`${file.container_sha256}:${file.path}`) &&
           posix.extname(file.path) === ".js"
           ? "commonjs"
           : packageTypeFor(file),
+        structureOnly ? "structure-only" : "analysis",
+        {
+          capacity: projection.remainingFileCapacity(),
+          prepare: (fileProjection, sourceLimits) => {
+            const plan = projection.prepareFileProjection(
+              fileProjection,
+              sourceLimits,
+            );
+            return {
+              projection: plan.retainedProjection,
+              admitted: () => {
+                admittedProjection.value = plan;
+              },
+            };
+          },
+        },
       );
       const facts = result.ok ? result.value : result.error;
       for (const revoked of facts.revokedStaticProjections ?? []) {
@@ -149,8 +176,13 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
         };
       }
       const applicationProjectionFailure = facts.applicationProjectionFailure;
-      if (facts.projection !== null)
-        projection.adoptFileProjection(facts.projection);
+      if (admittedProjection.value !== undefined)
+        admittedProjection.value.adopt();
+      else if (facts.projection !== null) {
+        const fitted = projection.fitAndAdoptFileProjection(facts.projection);
+        if (fitted.trimmed)
+          worker.settleGraphRetention?.(fitted.retainedProjection);
+      }
       const error = result.ok ? null : result.error.error;
       const limits =
         error instanceof AnalysisResourceConstraintError
@@ -186,10 +218,12 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
       });
       const semanticUnavailableReason =
         failure?.reason ??
-        javaScriptSemanticSourceExclusion(
-          file,
-          facts.javascript?.parse_status ?? null,
-        );
+        (structureOnly && file.kind === "javascript" && file.text.included
+          ? "Semantic analysis was not requested (structure-only)"
+          : javaScriptSemanticSourceExclusion(
+              file,
+              facts.javascript?.parse_status ?? null,
+            ));
       if (facts.projection === null && semanticUnavailableReason !== null)
         projection.recordUnavailableFile(
           file,
@@ -226,7 +260,7 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
         cause instanceof ArtifactReaderFailure &&
         cause.reason === "cancelled"
       )
-        interruption = translateArtifactFailure(
+        interruption = translateArtifactOperationFailure(
           "analyze_javascript_application",
           cause,
         );
@@ -308,7 +342,11 @@ export const analyzeAndAdoptJavaScriptArtifactFiles = async (
   }
   restoreInventoryOrder(fileSet.files, state.files);
   return {
-    analysis: finalizeArtifactAnalysis(state, preloadLimitations),
+    analysis: finalizeArtifactAnalysis(
+      state,
+      preloadLimitations,
+      structureOnly,
+    ),
     interruption,
   };
 };
@@ -352,6 +390,7 @@ const restoreInventoryOrder = (
 const finalizeArtifactAnalysis = (
   state: MutableArtifactAnalysis,
   preloadLimitations: readonly string[],
+  structureOnly: boolean = false,
 ): JavaScriptArtifactAnalysis => {
   return {
     jsonDocuments: state.jsonDocuments,
@@ -371,9 +410,15 @@ const finalizeArtifactAnalysis = (
       ),
     modules: state.modules,
     parse_failures: state.parseFailures,
+    ...(structureOnly ? { semantic_analysis: "structure-only" as const } : {}),
     limitations: [
       "JavaScript and HTML were parsed as inert text; bundle bootstrap code was never executed.",
       "Static paths and relationships may remain unresolved when expressions are dynamic or obfuscated.",
+      ...(structureOnly
+        ? [
+            "Semantic analysis was not requested (semantic_analysis: structure-only): no semantic IR, semantic graph or semantic traces were produced. Request semantic_analysis: complete for selected sources to obtain them.",
+          ]
+        : []),
       ...state.htmlInlineScripts.map(htmlInlineScriptLimitation),
       ...state.files.flatMap(
         ({ analysis_failure, application_projection_failure }) =>
@@ -574,10 +619,10 @@ const parseHtmlScripts = (
   readonly scripts: JavaScriptHtmlScriptObservation[];
   readonly inlineScripts: JavaScriptHtmlInlineScriptsObservation | null;
 } => {
-  const { scripts, inlineScripts, inlineScriptCount, baseHref } =
+  const { scripts, inlineScripts, inlineScriptCount } =
     htmlArtifactReferences(text);
   return {
-    scripts: scripts.map(({ scriptPath, scriptType, location }) => ({
+    scripts: scripts.map(({ scriptPath, scriptType, location, baseHref }) => ({
       html_path: path,
       script_path: scriptPath,
       script_type: scriptType,
@@ -602,7 +647,11 @@ const parseSourceMap = (
   file: JavaScriptArtifactFile,
   signal: AbortSignal | undefined,
 ): JavaScriptSourceMapObservation => {
-  if (!file.text.included) return unavailableSourceMap(file);
+  if (!file.text.included)
+    return invalidSourceMap(
+      file,
+      "Source-map text could not be decoded as UTF-8.",
+    );
   const observed = inspectLocalSourceMapDeclarations(file.text.value, {
     check: () => assertJavaScriptAnalysisActive(signal),
   });
@@ -675,20 +724,6 @@ export const htmlInlineScriptLimitation = ({
 
 // Keep the agent-facing limitation short; the unknown scope keeps the ranges.
 const HTML_INLINE_SCRIPT_LIMITATION_LINES = 10;
-
-const unavailableSourceMap = (
-  file: JavaScriptArtifactFile,
-): JavaScriptSourceMapObservation => {
-  if (file.text.included)
-    throw new TypeError("Expected unavailable source-map text");
-  return {
-    path: file.path,
-    sha256: file.sha256,
-    status: "invalid",
-    sources: [],
-    limitation: "Source-map text could not be decoded as UTF-8.",
-  };
-};
 
 const invalidSourceMap = (
   file: JavaScriptArtifactFile,

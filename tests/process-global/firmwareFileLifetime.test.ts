@@ -947,6 +947,7 @@ it("waits through selected-range snapshot finalization when shutdown starts duri
       length: 4,
       sha256: createHash("sha256").update("irmw").digest("hex"),
     });
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   } finally {
     sourceClose.release();
@@ -1022,6 +1023,7 @@ it.each(["source-first", "tree-first"])(
     await fixture.context.files.close();
     await Promise.all(fixture.retained.map((lease) => lease.release()));
     expect(error.cleanupIncomplete).toBe(false);
+    expect(fault.handles.length).toBeGreaterThan(0);
     expect(fault.handles.every((handle) => handle.fd === -1)).toBe(true);
   },
 );

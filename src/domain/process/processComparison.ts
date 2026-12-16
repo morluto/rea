@@ -1,4 +1,5 @@
-import canonicalize from "canonicalize";
+import { serializeCanonicalValue } from "../canonicalDigest.js";
+import { sameJsonValue } from "../comparisonSemantics.js";
 import { z } from "zod";
 import { processSourceTruncated } from "./processCaptureCoverage.js";
 import type {
@@ -145,11 +146,6 @@ const terminalObservations = (capture: ProcessCapture): readonly unknown[] => [
   ...rawTerminalObservations(capture),
   ...renderedTerminalObservations(capture),
 ];
-
-const sameJsonValue = (left: unknown, right: unknown): boolean => {
-  const encodedLeft = canonicalize(left);
-  return encodedLeft !== undefined && encodedLeft === canonicalize(right);
-};
 
 const containerEntries = (value: unknown): readonly string[] | null =>
   Array.isArray(value)
@@ -403,14 +399,14 @@ const hasKnownFilesystemDifference = (
     return false;
   });
 
-type DivergenceDimension = Exclude<
+type FoundDivergence = Extract<
   ProcessCaptureComparison["first_divergence"],
-  { readonly status: "none" | "unknown" }
->["dimension"];
+  { readonly status: "found" }
+>;
 
 // Interactions record when their outcome was observed as the dispatch time;
 // every other timed observation uses at_ms.
-const EVENT_TIME_FIELD: Readonly<Record<DivergenceDimension, string>> = {
+const EVENT_TIME_FIELD: Readonly<Record<ProcessComparisonDimension, string>> = {
   terminal: "at_ms",
   interaction: "dispatched_at_ms",
   exit: "at_ms",
@@ -419,7 +415,7 @@ const EVENT_TIME_FIELD: Readonly<Record<DivergenceDimension, string>> = {
 };
 
 const eventTime = (
-  dimension: DivergenceDimension,
+  dimension: ProcessComparisonDimension,
   value: unknown,
 ): number | null => {
   if (typeof value !== "object" || value === null) return null;
@@ -430,15 +426,12 @@ const eventTime = (
 };
 
 const firstCollectionDivergence = (
-  dimension: DivergenceDimension,
+  dimension: ProcessComparisonDimension,
   leftComparable: readonly unknown[],
   rightComparable: readonly unknown[],
   leftObserved: readonly unknown[],
   rightObserved: readonly unknown[],
-): Extract<
-  ProcessCaptureComparison["first_divergence"],
-  { readonly status: "found" }
-> | null => {
+): FoundDivergence | null => {
   const length = Math.max(leftComparable.length, rightComparable.length);
   for (let index = 0; index < length; index += 1) {
     const leftComparisonValue = leftComparable[index] ?? null;
@@ -466,10 +459,7 @@ const firstTerminalDivergence = (
   left: ProcessCapture,
   right: ProcessCapture,
   timedSources: TimedSources | null,
-): Extract<
-  ProcessCaptureComparison["first_divergence"],
-  { readonly status: "found" }
-> | null => {
+): FoundDivergence | null => {
   const leftRaw = rawTerminalObservations(left);
   const rightRaw = rawTerminalObservations(right);
   const leftRendered = renderedTerminalObservations(left);
@@ -511,10 +501,7 @@ const firstTerminalDivergence = (
 };
 
 const chooseFirstDivergence = (
-  candidates: ReadonlyArray<Extract<
-    ProcessCaptureComparison["first_divergence"],
-    { readonly status: "found" }
-  > | null>,
+  candidates: ReadonlyArray<FoundDivergence | null>,
 ): ProcessCaptureComparison["first_divergence"] => {
   const found = candidates.filter(
     (candidate): candidate is NonNullable<typeof candidate> =>
@@ -649,7 +636,8 @@ const differingContractFields = (
       (field) =>
         !Object.hasOwn(left, field) ||
         !Object.hasOwn(right, field) ||
-        canonicalize(left[field]) !== canonicalize(right[field]),
+        serializeCanonicalValue(left[field]) !==
+          serializeCanonicalValue(right[field]),
     )
     .sort();
 
@@ -672,6 +660,7 @@ const applyTraceVerdict = (
   captures: readonly [left: ProcessCapture, right: ProcessCapture],
 ): ComparisonDimensions => {
   const { result: trace, diagnostics } = evaluation;
+  if (trace.verdict === "nonconforming") return dimensions;
   const traceShowsDifference = processTraceOutcomesDiffer(trace);
   const traceStatus =
     trace.verdict === "unknown"
@@ -684,26 +673,26 @@ const applyTraceVerdict = (
   // A different verdict names the failing events and observations; attribute
   // it only to their dimensions; unrelated comparisons keep their own status,
   // including unknown coverage and independently observed additions/removals.
-  const diagnosticSources = new Set<ProcessObservationSource>(
-    diagnostics.flatMap((diagnostic) => [
-      ...specification.events
-        .filter(({ id }) => diagnostic.event_ids.includes(id))
-        .map(({ source }) => source),
-      ...diagnostic.locations.map(
-        ({ collection }) => LOCATION_SOURCES[collection],
-      ),
-    ]),
-  );
-  const attributed =
-    diagnosticSources.size > 0
-      ? dimensionsForTraceSources(diagnosticSources)
-      : covered;
+  let attributed = covered;
+  if (trace.verdict === "different" && traceShowsDifference) {
+    const diagnosticSources = new Set<ProcessObservationSource>();
+    const eventIds = new Set<string>();
+    for (const diagnostic of diagnostics) {
+      for (const id of diagnostic.event_ids) eventIds.add(id);
+      for (const { collection } of diagnostic.locations)
+        diagnosticSources.add(LOCATION_SOURCES[collection]);
+    }
+    if (eventIds.size > 0)
+      for (const { id, source } of specification.events)
+        if (eventIds.has(id)) diagnosticSources.add(source);
+    if (diagnosticSources.size > 0)
+      attributed = dimensionsForTraceSources(diagnosticSources);
+  }
   const statusFor = (
     dimension: (typeof PROCESS_COMPARISON_DIMENSIONS)[number],
   ): ComparisonStatus => {
     const exact = dimensions[dimension];
     if (!covered.has(dimension)) return exact;
-    if (trace.verdict === "nonconforming") return exact;
     if (trace.verdict === "different")
       return traceShowsDifference && attributed.has(dimension)
         ? "changed"

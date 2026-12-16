@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import {
   cliCommand,
   registerCliCommand,
@@ -10,6 +11,7 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { createCli } from "../../../src/cli.js";
+import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
 import { createCliInventory } from "../../../scripts/lib/catalog-cli.mjs";
 import { registerAdbCommands } from "../../../src/cli/adbCommands.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
@@ -37,24 +39,6 @@ const advertisedInputSchema = z.object({
   args: advertisedGroupSchema.optional(),
   options: advertisedGroupSchema.optional(),
 });
-
-const serve = async (
-  cli: CliInstance,
-  argv: readonly string[],
-): Promise<{ readonly stdout: string; readonly exitCode: number }> => {
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve([...argv], {
-    env: {},
-    exit: (code) => {
-      exitCode = code;
-    },
-    stdout: (text) => {
-      stdout += text;
-    },
-  });
-  return { stdout, exitCode };
-};
 
 const advertisedSchema = async (cli: CliInstance, command: string) => {
   const result = await serve(cli, [command, "--schema", "--json"]);
@@ -230,11 +214,10 @@ describe("CLI advertised input schemas", () => {
     expect(args({})).toBe(false);
     expect(options({})).toBe(true);
     expect(options({ limit: 0 })).toBe(false);
-    expect(advertised.args?.properties?.["archive"]).toMatchObject({
-      default: ".",
-    });
+    expect(advertised.args?.properties?.["archive"]).not.toHaveProperty(
+      "default",
+    );
     expect(advertised.options?.properties?.["limit"]).toMatchObject({
-      default: 20_000,
       anyOf: expect.arrayContaining([
         expect.objectContaining({ type: "integer", minimum: 1 }),
       ]),
@@ -254,7 +237,7 @@ describe("CLI advertised input schemas", () => {
       "Usage: rea inspect-keyed-archive <path> [archive] [options]",
     );
     expect(help.stdout).toContain(
-      "archive  Relative archive path when the target is a bundle (default: .)",
+      "archive  Relative archive path (required for bundles; omit for a standalone archive)",
     );
   });
 
@@ -262,7 +245,7 @@ describe("CLI advertised input schemas", () => {
     const cli = createCommandCli();
     registerCliCommand(cli, "fixture", {
       args: z.object({ scope: z.enum(["all", "selected"]).default("all") }),
-      run: () => ({ ok: true }),
+      run: () => new CliOutcome({ ok: true }),
     });
 
     presentOmittableDefaults(cli as unknown as CliInstance);
@@ -295,7 +278,7 @@ describe("omittable defaults omission rules", () => {
           .optional()
           .transform((value) => value ?? "x"),
       }),
-      run: () => ({ ok: true }),
+      run: () => new CliOutcome({ ok: true }),
     });
 
     presentOmittableDefaults(cli as unknown as CliInstance);
@@ -427,7 +410,10 @@ describe("ADB selector input schemas", () => {
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     const values = [
       ["", false],
-      ["bad serial", false],
+      ["adb-A1 (2)._adb-tls-connect._tcp", true],
+      [" leading-space", false],
+      ["trailing-space ", false],
+      ["bad\tserial", false],
       ['bad"serial', false],
       ["S", true],
       ["S".repeat(256), true],
@@ -600,7 +586,7 @@ describe("ADB selector input schemas: dispatch", () => {
     };
     registerAdbCommands(cli, silentLogger, {}, provider);
     const requests = [
-      ["inspect-adb-device", "bad serial"],
+      ["inspect-adb-device", "bad'serial"],
       ["inspect-adb-device", "S".repeat(257)],
       ["pull-adb-package", "S", "bad pkg!", "--output-directory", "."],
       ["pull-adb-package", "S", "a".repeat(257), "--output-directory", "."],
@@ -927,85 +913,53 @@ interface SelectorDiscovery {
   }[];
 }
 
+const addressProcedureDiscovery = (
+  command: string,
+  procedureHelp: string,
+  rejectedValue: string | number,
+): SelectorDiscovery => ({
+  command,
+  guidance: ADDRESS_OR_PROCEDURE,
+  choice: "at least one",
+  fields: [
+    { group: "args", name: "address" },
+    {
+      group: "options",
+      name: "procedure",
+      preserved: [procedureHelp],
+    },
+  ],
+  representable: [
+    { args: { path: TARGET, address: "main" }, options: {} },
+    { args: { path: TARGET }, options: { procedure: "--help" } },
+    {
+      args: { path: TARGET, address: "main" },
+      options: { procedure: "main" },
+    },
+  ],
+  omitted: { args: { path: TARGET }, options: {} },
+  rejected: [
+    { args: { path: TARGET, address: rejectedValue } },
+    { options: { procedure: rejectedValue } },
+  ],
+});
+
 const selectorDiscovery: readonly SelectorDiscovery[] = [
-  {
-    command: "inspect-native-api",
-    guidance: ADDRESS_OR_PROCEDURE,
-    choice: "at least one",
-    fields: [
-      { group: "args", name: "address" },
-      {
-        group: "options",
-        name: "procedure",
-        preserved: ["symbols beginning with a dash"],
-      },
-    ],
-    representable: [
-      { args: { path: TARGET, address: "main" }, options: {} },
-      { args: { path: TARGET }, options: { procedure: "--help" } },
-      {
-        args: { path: TARGET, address: "main" },
-        options: { procedure: "main" },
-      },
-    ],
-    omitted: { args: { path: TARGET }, options: {} },
-    rejected: [
-      { args: { path: TARGET, address: 1 } },
-      { options: { procedure: 1 } },
-    ],
-  },
-  {
-    command: "function",
-    guidance: ADDRESS_OR_PROCEDURE,
-    choice: "at least one",
-    fields: [
-      { group: "args", name: "address" },
-      {
-        group: "options",
-        name: "procedure",
-        preserved: ["use --procedure=<value> for leading dashes"],
-      },
-    ],
-    representable: [
-      { args: { path: TARGET, address: "main" }, options: {} },
-      { args: { path: TARGET }, options: { procedure: "--help" } },
-      {
-        args: { path: TARGET, address: "main" },
-        options: { procedure: "main" },
-      },
-    ],
-    omitted: { args: { path: TARGET }, options: {} },
-    rejected: [
-      { args: { path: TARGET, address: "" } },
-      { options: { procedure: "" } },
-    ],
-  },
-  {
-    command: "instructions",
-    guidance: ADDRESS_OR_PROCEDURE,
-    choice: "at least one",
-    fields: [
-      { group: "args", name: "address" },
-      {
-        group: "options",
-        name: "procedure",
-        preserved: ["use --procedure=<value> for leading dashes"],
-      },
-    ],
-    representable: [
-      { args: { path: TARGET, address: "main" }, options: {} },
-      { args: { path: TARGET }, options: { procedure: "--help" } },
-      {
-        args: { path: TARGET, address: "main" },
-        options: { procedure: "main" },
-      },
-    ],
-    omitted: { args: { path: TARGET }, options: {} },
-    rejected: [
-      { args: { path: TARGET, address: "" } },
-      { options: { procedure: "" } },
-    ],
-  },
+  addressProcedureDiscovery(
+    "inspect-native-api",
+    "symbols beginning with a dash",
+    1,
+  ),
+  addressProcedureDiscovery(
+    "function",
+    "use --procedure=<value> for leading dashes",
+    "",
+  ),
+  addressProcedureDiscovery(
+    "instructions",
+    "use --procedure=<value> for leading dashes",
+    "",
+  ),
   {
     command: "decompile",
     guidance: DECOMPILE_SELECTORS,

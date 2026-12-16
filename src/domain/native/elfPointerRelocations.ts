@@ -24,12 +24,20 @@ import {
   BinaryReader,
   createFileMappingIndex,
   isZeroFilledSpan,
+  nativeStructureFailure,
   type ElfDynamicSegment,
 } from "../binaryContainer.js";
 import { ParseFailureError } from "../parseFailure.js";
 
 /** The ParseFailure format of ELF loader pointer interpretation. */
 export const ELF_POINTER_RELOCATION_FORMAT = "elf-pointer-relocations";
+
+/**
+ * Limit name of the caller-selected virtual pointer index allowance, so a
+ * consumer can name its own control for it. The loader's fixed allowances keep
+ * `native-index-capacity` as their limit name.
+ */
+export const ELF_VIRTUAL_POINTER_INDEX_LIMIT = "virtual-pointer-index-bytes";
 
 /**
  * Shared loader interpretation; language adapters choose their public errors.
@@ -53,6 +61,7 @@ export class ElfPointerRelocationFailure extends ParseFailureError<
     message: string,
     maximum: number,
     unit: "entries" | "bytes",
+    limitName?: string,
   );
   constructor(
     readonly reason:
@@ -63,11 +72,12 @@ export class ElfPointerRelocationFailure extends ParseFailureError<
     message: string,
     maximum?: number,
     unit?: "entries" | "bytes",
+    limitName: string = reason,
   ) {
     const facts = { format: ELF_POINTER_RELOCATION_FORMAT, detail: message };
     super(
       maximum !== undefined
-        ? { ...facts, kind: "limit", limit: { name: reason, maximum } }
+        ? { ...facts, kind: "limit", limit: { name: limitName, maximum } }
         : reason === "malformed-container"
           ? { ...facts, kind: "malformed" }
           : {
@@ -103,6 +113,14 @@ export interface ElfPointerWrite {
   readonly symbol_index: number | null;
   /** Decoded RELA `r_addend`; null for REL (implicit in place) and RELR. */
   readonly addend: bigint | null;
+  /**
+   * True only under image-definitions resolution, for a null `value` whose
+   * relocation binds, with no addend, an undefined symbol that has no value.
+   * Neither glibc nor bionic accepts such an entry as a definition, so the
+   * bound value is another loaded object's definition, or zero for an unbound
+   * weak reference: never an address of this image.
+   */
+  readonly imported: boolean;
 }
 export interface ElfOverlayPointer {
   readonly value: bigint;
@@ -129,12 +147,20 @@ export interface ElfPointerRelocationInput {
   >[];
   readonly mappings: readonly FileMapping[];
   readonly zeroFills: readonly ZeroFillMapping[];
+  /**
+   * The caller's `max_structure_bytes` for the dynamic directory and Android
+   * packed relocation tables. Callers that own that control pass it and
+   * receive its failure; the JNI loader omits it and keeps its
+   * native-index-capacity failure.
+   */
+  readonly structureBytes?: number | undefined;
 }
 
 // JNI sparse consumers retain per-write provenance; streaming materializers do not.
 const MAX_RELOCATION_RECORDS = 65_536;
-/** Conservative logical reservation for three Map entries, boxed coordinates and
- * values, and finish-time tuples/ranges/reach/sort storage including growth slack.
+/** Conservative logical reservation for three Map entries and one imported-set
+ * entry, boxed coordinates and values, and finish-time tuples/ranges/reach/sort
+ * storage including growth slack.
  * This is allocation accounting, not a measurement of a JavaScript VM's RSS. */
 const ELF_POINTER_INDEX_ENTRY_BYTES = 2 * 1024;
 const DT_RELA = 7n,
@@ -199,8 +225,16 @@ function* androidPackedRelocations(
   fileOffset: number,
   bits: 32 | 64,
   encoding: "rel" | "rela",
+  structureBytes?: number,
 ): Generator<PackedRelocation | undefined> {
-  const exhausted = (): never => {
+  const maximumBytes = structureBytes ?? ANDROID_PACKED_TABLE_BYTES;
+  const exhausted = (requiredBytes: bigint | number): never => {
+    if (structureBytes !== undefined)
+      throw nativeStructureFailure(
+        "The Android packed relocation table",
+        requiredBytes,
+        structureBytes,
+      );
     throw new ElfPointerRelocationFailure(
       "native-index-capacity",
       "Android packed relocation input or expanded table exceeds the 16 MiB decode-work allowance",
@@ -208,9 +242,9 @@ function* androidPackedRelocations(
       "bytes",
     );
   };
-  if (bytes.length > ANDROID_PACKED_TABLE_BYTES) exhausted();
   if (bytes.length < 4 || bytes.toString("latin1", 0, 4) !== "APS2")
     return malformed("Android packed relocation table lacks an APS2 header");
+  if (bytes.length > maximumBytes) exhausted(bytes.length);
   let cursor = 4;
   const signed = (): bigint => {
     const parsed = readLeb128(bytes, cursor, bytes.length, SLEB64);
@@ -225,8 +259,13 @@ function* androidPackedRelocations(
   if (rawCount < 0n)
     return malformed("Android APS2 relocation count is negative");
   const expandedWidth = (bits / 8) * (encoding === "rela" ? 3 : 2);
-  if (rawCount * BigInt(expandedWidth) > BigInt(ANDROID_PACKED_TABLE_BYTES))
-    exhausted();
+  const expandedBytes = rawCount * BigInt(expandedWidth);
+  if (expandedBytes > BigInt(maximumBytes))
+    exhausted(
+      expandedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? Number(expandedBytes)
+        : expandedBytes,
+    );
   const count = Number(rawCount);
   let offset = BigInt.asUintN(bits, signed()),
     addend = 0n,
@@ -293,6 +332,7 @@ const RELOCATION_KINDS = [
   {
     machine: 183,
     globalData: 1025,
+    jumpSlot: 1026,
     absolute: 257,
     bits: 64,
     relative: 1027,
@@ -339,6 +379,7 @@ const RELOCATION_KINDS = [
   {
     machine: 62,
     globalData: 6,
+    jumpSlot: 7,
     absolute: 1,
     bits: 64,
     relative: 8,
@@ -374,6 +415,7 @@ const RELOCATION_KINDS = [
   {
     machine: 40,
     globalData: 21,
+    jumpSlot: 22,
     absolute: 2,
     bits: 32,
     relative: 23,
@@ -393,6 +435,7 @@ const RELOCATION_KINDS = [
   {
     machine: 3,
     globalData: 6,
+    jumpSlot: 7,
     absolute: 1,
     bits: 32,
     relative: 8,
@@ -434,6 +477,9 @@ const RELOCATION_KINDS = [
     copy: 4,
     // RISC-V has no GLOB_DAT. In particular, type 6 is TLS_DTPMOD32.
     globalData: null,
+    // JUMP_SLOT (5) binds S without an addend; its image-definition value is
+    // not established here, so it stays an unknown write.
+    jumpSlot: null,
     widths: new Map([
       [1, 4], // R_RISCV_32
       [2, 8], // R_RISCV_64
@@ -518,9 +564,20 @@ function* dynamicTags(
   const declaration = input.dynamicSegments[0];
   if (declaration === undefined)
     return { values: new Map(), ambiguous: new Set() };
-  const table = admitElfDynamicDirectory(bytes.length, declaration, input.bits);
+  const table = admitElfDynamicDirectory(
+    bytes.length,
+    declaration,
+    input.bits,
+    input.structureBytes,
+  );
   if (!table.ok) {
     if (table.error.kind === "malformed") return malformed(table.error.message);
+    if (input.structureBytes !== undefined)
+      throw nativeStructureFailure(
+        "The ELF dynamic directory",
+        table.error.size,
+        table.error.maximum,
+      );
     throw new ElfPointerRelocationFailure(
       "native-index-capacity",
       table.error.message,
@@ -605,6 +662,7 @@ export function* readElfRelocationWritesSteps(
   const relative = kinds.relative;
   const absolute = kinds.absolute;
   const globalData = kinds.globalData;
+  const jumpSlot = kinds.jumpSlot;
   const wholeExtents = options.wholeExtents === true;
   const copy = wholeExtents ? kinds.copy : undefined;
   const unknownWidths = kinds.widths;
@@ -661,6 +719,7 @@ export function* readElfRelocationWritesSteps(
     width: number,
     value: bigint | null,
     record: Pick<ElfPointerWrite, "source" | "symbol_index" | "addend">,
+    imported = false,
   ): ElfPointerWrite => ({
     address,
     width,
@@ -668,6 +727,7 @@ export function* readElfRelocationWritesSteps(
     file_offset:
       value === null ? fileOffset(address, width) : target(address, width),
     ...record,
+    imported,
   });
   const symbolBytes = elfSymbolSize(input.bits);
   const symbolTable =
@@ -713,14 +773,10 @@ export function* readElfRelocationWritesSteps(
     }
     const gnu = tags.get(DT_GNU_HASH);
     if (gnu !== undefined) {
-      const steps = readElfGnuHashSymbolCount(hashWords(gnu), word, maximum);
-      let next = steps.next();
-      while (!next.done) {
-        yield;
-        next = steps.next();
-      }
-      if (!next.value.ok) return undefined;
-      const value = next.value.value;
+      const readWord = hashWords(gnu);
+      const parsed = yield* readElfGnuHashSymbolCount(readWord, word, maximum);
+      if (!parsed.ok) return undefined;
+      const value = parsed.value;
       if (value !== null) {
         if (count !== undefined && count !== value) return undefined;
         count = value;
@@ -739,44 +795,52 @@ export function* readElfRelocationWritesSteps(
   }
   let symbolCountRead = false;
   let symbolCount: number | undefined;
-  function* symbolLinkValue(
+  function* boundedDynamicSymbol(
     symbolIndex: number,
-  ): Generator<undefined, bigint | undefined> {
-    if (symbolIndex === 0) return 0n;
+  ): Generator<undefined, ReturnType<typeof dynamicSymbol>> {
     if (!symbolCountRead) {
       symbolCountRead = true;
       symbolCount = yield* countSymbols();
     }
     if (symbolCount === undefined || symbolIndex >= symbolCount)
       return undefined;
-    const symbol = dynamicSymbol(symbolIndex);
+    return dynamicSymbol(symbolIndex);
+  }
+  /** A defined symbol's link-image value, "imported" for an undefined entry
+   * no loader lookup can accept, or undefined when not established. */
+  function* symbolLinkValue(
+    symbolIndex: number,
+  ): Generator<undefined, bigint | "imported" | undefined> {
+    if (symbolIndex === 0) return 0n;
+    const symbol = yield* boundedDynamicSymbol(symbolIndex);
     if (symbol === undefined) return undefined;
     const { section_index, type, value } = symbol;
-    // Undefined/reserved sections, TLS offsets and IFUNC resolvers do not
-    // supply an ordinary link-image address for this file.
-    return section_index !== 0 &&
-      section_index < 0xff00 &&
-      (type === 0 || type === 1 || type === 2)
-      ? value
-      : undefined;
+    // Reserved sections, TLS offsets and IFUNC resolvers do not supply an
+    // ordinary link-image address for this file.
+    if (!(type === 0 || type === 1 || type === 2)) return undefined;
+    // glibc and bionic skip an undefined entry without a value. One with a
+    // value is an executable's canonical PLT address, which non-PLT lookups
+    // can bind inside this image, so it stays unknown.
+    if (section_index === 0) return value === 0n ? "imported" : undefined;
+    return section_index < 0xff00 ? value : undefined;
   }
   /**
    * Bytes a COPY relocation can write: the loader copies at most the size this
    * image's own dynamic symbol records. Undefined when that size is unreadable
    * or the span leaves the address space.
    */
-  const copyWidth = (
+  function* copyWidth(
     destination: bigint,
     symbolIndex: number,
-  ): number | undefined => {
-    const symbol = dynamicSymbol(symbolIndex);
+  ): Generator<undefined, number | undefined> {
+    const symbol = yield* boundedDynamicSymbol(symbolIndex);
     if (symbol === undefined) return undefined;
     const { size } = symbol;
     return size <= BigInt(Number.MAX_SAFE_INTEGER) &&
       destination + size <= 1n << BigInt(input.bits)
       ? Number(size)
       : undefined;
-  };
+  }
   // Consumers do work across each COPY span, which repeated or overlapping
   // records would multiply, so the spans together are limited to the file size.
   let copyAllowance = bytes.length;
@@ -802,7 +866,7 @@ export function* readElfRelocationWritesSteps(
       addend: explicitAddend ?? null,
     };
     if (kind === copy) {
-      const width = copyWidth(destination, symbolIndex);
+      const width = yield* copyWidth(destination, symbolIndex);
       if (width === undefined)
         unsupported("ELF COPY relocation write size is not established");
       else if (width > copyAllowance)
@@ -819,25 +883,32 @@ export function* readElfRelocationWritesSteps(
       if (
         options.symbolResolution === "image-definitions" &&
         (input.bits === 64 || input.machine === 243) &&
-        (kind === absolute || kind === globalData)
+        (kind === absolute || kind === globalData || kind === jumpSlot)
       ) {
         const value = yield* symbolLinkValue(symbolIndex);
         if (value !== undefined) {
-          // AArch64 ABS64/GLOB_DAT and x86-64 R_X86_64_64 use S + A.
-          // R_X86_64_GLOB_DAT uses S, ignoring even a nonzero addend.
+          // AArch64 ABS64/GLOB_DAT/JUMP_SLOT and x86-64 R_X86_64_64 use
+          // S + A. x86-64 GLOB_DAT and JUMP_SLOT ignore the addend.
+          // JUMP_SLOT describes the bound value, not a lazy-binding trampoline.
           const slot =
             explicitAddend === undefined ? target(destination, word) : null;
           const addend =
-            input.machine === 62 && kind === globalData
+            input.machine === 62 && (kind === globalData || kind === jumpSlot)
               ? 0n
               : (explicitAddend ?? (slot === null ? 0n : rawWord(slot)));
-          yield write(
-            destination,
-            word,
-            BigInt.asUintN(input.bits, value + addend),
-            record,
-          );
-          return;
+          if (value !== "imported") {
+            yield write(
+              destination,
+              word,
+              BigInt.asUintN(input.bits, value + addend),
+              record,
+            );
+            return;
+          }
+          if (addend === 0n) {
+            yield write(destination, word, null, record, true);
+            return;
+          }
         }
       }
       const width = unknownWidths.get(kind);
@@ -938,6 +1009,7 @@ export function* readElfRelocationWritesSteps(
       start,
       input.bits,
       encoding,
+      input.structureBytes,
     )) {
       if (entry === undefined) yield;
       else yield* applyRelocation(entry, entry.source);
@@ -1047,6 +1119,8 @@ export interface ElfVirtualPointerWrites {
   ) => readonly { readonly start: number; readonly end: number }[];
   /** Undefined when a write leaves the selected field unresolved or partly overwritten. */
   readonly unsignedAt: (address: bigint, width: 4 | 8) => bigint | undefined;
+  /** True when only imported whole-word writes cover the word at `address`. */
+  readonly importedAt: (address: bigint) => boolean;
 }
 
 /** Both sparse consumers use virtual coordinates; physical aliases never merge writes. */
@@ -1054,18 +1128,24 @@ class ElfVirtualWriteIndex {
   readonly #values = new Map<bigint, bigint>();
   readonly #widths = new Map<bigint, number>();
   readonly #unresolved = new Map<bigint, number>();
+  /** Addresses whose every write is an imported whole-word binding. */
+  readonly #imported = new Set<bigint>();
   #reservedBytes = 0;
   constructor(
     readonly word: 4 | 8,
     readonly little: boolean,
     readonly maximumBytes: number,
+    /** Set when the caller selected `maximumBytes` and names its own control. */
+    readonly selectedLimit?: typeof ELF_VIRTUAL_POINTER_INDEX_LIMIT,
   ) {}
   add({
     address,
     width,
     value,
-  }: Pick<ElfPointerWrite, "address" | "width" | "value">): void {
-    if (!this.#widths.has(address)) {
+    imported,
+  }: Pick<ElfPointerWrite, "address" | "width" | "value" | "imported">): void {
+    const first = !this.#widths.has(address);
+    if (first) {
       // Reserve retained containers and finish-time lookup expansion before
       // the first insertion. Repeated declarations of one VA share its charge.
       if (
@@ -1077,9 +1157,13 @@ class ElfVirtualWriteIndex {
           `ELF virtual pointer index exceeds ${this.maximumBytes} estimated representation bytes (${ELF_POINTER_INDEX_ENTRY_BYTES} reserved per virtual address, including lookup workspace)`,
           this.maximumBytes,
           "bytes",
+          this.selectedLimit,
         );
       this.#reservedBytes += ELF_POINTER_INDEX_ENTRY_BYTES;
     }
+    // Any other write at this address can bind a value of this image.
+    if (!imported || width !== this.word) this.#imported.delete(address);
+    else if (first) this.#imported.add(address);
     this.#widths.set(address, Math.max(this.#widths.get(address) ?? 0, width));
     if (
       value === null ||
@@ -1193,8 +1277,22 @@ class ElfVirtualWriteIndex {
       }
       return owner !== undefined && covered === complete ? result : undefined;
     };
+    const importedAt = (address: bigint): boolean => {
+      if (!this.#imported.has(address)) return false;
+      const end = address + BigInt(this.word);
+      for (
+        let at = before(end) - 1;
+        at >= 0 && (reach[at] ?? 0n) > address;
+        at--
+      ) {
+        const range = ranges[at]!;
+        if (range.end > address && range.address !== address) return false;
+      }
+      return true;
+    };
     return {
       unsignedAt,
+      importedAt,
       unresolved: this.#unresolved,
       hasWrites: (address: bigint, size: number): boolean => {
         const low = before(address + BigInt(size));
@@ -1299,22 +1397,32 @@ export function* readElfPointerRelocationsSteps(
 
 /** Value-only consumers keep input-bounded file-backed writes without per-record
  * provenance, with a separate allowance for unresolved and zero-fill state.
+ * `maximumIndexBytes` is the caller's selected allowance: its refusal carries
+ * `ELF_VIRTUAL_POINTER_INDEX_LIMIT` so the caller can name its control.
  */
 export function* readElfPointerValuesSteps(
   bytes: Buffer,
   input: ElfPointerRelocationInput,
   maximumIndexBytes: number,
-  options: Pick<RelocationOptions, "symbolResolution"> = {},
+  options: Pick<RelocationOptions, "symbolResolution"> & {
+    readonly maxUnresolvedOverlayEntries?: number | undefined;
+    readonly unresolvedOverlayLimitName?: string | undefined;
+  } = {},
 ): Generator<void, ElfVirtualPointerWrites> {
+  const maxOverlayEntries =
+    options.maxUnresolvedOverlayEntries ?? MAX_RELOCATION_RECORDS;
   const index = new ElfVirtualWriteIndex(
     input.bits === 64 ? 8 : 4,
     input.little,
     maximumIndexBytes,
+    ELF_VIRTUAL_POINTER_INDEX_LIMIT,
   );
   const zeroFill = new Set<bigint>();
   const steps = readElfRelocationWritesSteps(bytes, input, {
     requireDynamic: true,
-    ...options,
+    ...(options.symbolResolution === undefined
+      ? {}
+      : { symbolResolution: options.symbolResolution }),
   });
   let next = steps.next();
   while (!next.done) {
@@ -1324,12 +1432,13 @@ export function* readElfPointerValuesSteps(
       index.add(write);
       if (write.value !== null && write.file_offset === null)
         zeroFill.add(write.address);
-      if (index.unresolvedSize + zeroFill.size > MAX_RELOCATION_RECORDS)
+      if (index.unresolvedSize + zeroFill.size > maxOverlayEntries)
         throw new ElfPointerRelocationFailure(
           "native-index-capacity",
-          `ELF unresolved and zero-fill overlay exceeds ${MAX_RELOCATION_RECORDS} entries`,
-          MAX_RELOCATION_RECORDS,
+          `ELF unresolved and zero-fill overlay exceeds ${String(maxOverlayEntries)} entries`,
+          maxOverlayEntries,
           "entries",
+          options.unresolvedOverlayLimitName,
         );
     }
     next = steps.next();
@@ -1338,6 +1447,7 @@ export function* readElfPointerValuesSteps(
   const { originalValueAt } = next.value;
   return {
     hasWrites: facts.hasWrites,
+    importedAt: facts.importedAt,
     writeIntervalsIn: facts.writeIntervalsIn,
     unsignedAt: (address, width) => {
       if (!facts.hasWrites(address, width)) return undefined;

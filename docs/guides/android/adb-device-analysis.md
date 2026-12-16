@@ -126,6 +126,12 @@ Screen capture validates the PNG signature, IHDR framing and checksum, dimension
 and encoding fields before publishing. Evidence records that pixel data remains
 undecoded.
 
+`start_adb_app` starts only a complete `package/activity` component belonging to
+the selected package. A malformed, empty, or different-package resolution is
+reported as unreadable output with the original streams, before `am start` is
+called. Only the device's explicit `No activity found` verdict establishes that
+no launcher was resolved.
+
 When `push_adb_file` receives an existing directory, adb places the local file
 inside it under the local basename; Evidence reports that effective file path
 while retaining the caller's directory path in the input parameters. The
@@ -162,10 +168,11 @@ and during shutdown.
 Package, process, directory, feature, and service listings accept an optional
 positive integer `limit` and a zero-based `offset` among parsed rows. Use
 `--limit` and `--offset` on the CLI. Omitting both returns the full parsed
-listing. Paging trims the returned rows after ADB captures the listing. When
-paging omits rows, `coverage` is `partial` and the limitation reports the
-returned count, total parsed count, and selected page. Unparsed output can
-also make coverage partial. Repeat the operation with the next offset to
+listing. Paging trims the returned rows after ADB captures the listing. Every
+listing reports `page`: `offset`, `limit` (null when omitted), `returned`,
+`total` parsed rows and `next_offset` (null when no rows remain). A selected
+page is not lost coverage; `coverage` is `partial` only when output could not
+be parsed. Repeat the operation with `offset` set to `next_offset` to
 continue. Each call captures a new listing, so rows may shift if device state
 changes between calls.
 
@@ -212,6 +219,11 @@ changes between calls.
   while POSIX hosts retain valid POSIX filenames such as names with spaces or
   colons. A package pull checks reported names against the destination
   filesystem before pulling, and refuses names that would share a local path.
+  Both pulls check each device path with `test -d` first, because `adb pull`
+  copies a directory tree without a byte limit: `pull_adb_file` refuses a
+  directory `device_path` as `invalid_request` (list it with
+  `list_adb_directory` and pull one file), and `pull_adb_package` refuses a
+  `pm path` directory before creating output.
 - **Package path refusals are diagnosable.** Refusals from `pull_adb_package`
   return `unreadable_output` with `retryable: false`, keep the `pm path` output
   in `details.captured_output`, and name the refusal in `details.reason`.
@@ -219,7 +231,8 @@ changes between calls.
   `details.diagnostics.rejected_paths` as `{device_path, reason}`;
   `duplicate_local_destination` reports the shared `file_name` and both
   `device_paths`; `local_destination_unavailable` reports the `device_path`,
-  `file_name`, and filesystem `error_code`. Diagnostics retain raw device
+  `file_name`, and filesystem `error_code`; `directory_device_path` reports
+  the `device_path` that `pm path` reported as a directory. Diagnostics retain raw device
   strings, while the caller-facing message escapes invisible and bidirectional
   characters so they cannot hide text or reorder the path.
 - **Splits are part of the answer.** `pm path` enumerates the base APK and
@@ -301,18 +314,11 @@ beyond already-connected devices (`adb connect`) are not exposed yet.
 
 ## Real verification
 
-`npm run verify:adb` exercises observation and transfer operations against a live device. It
-requires `adb` (or `REA_ADB_PATH`) and any attached emulator or phone;
-`--serial` selects one when several are attached, `--pull PACKAGE` pulls a
-real package and verifies the returned digests against the files on disk.
-The optional `--install-apk` lifecycle is unavailable until the selected APK
-identity and device cleanup ownership can be established safely.
-
-Record: verified against adb 34.0.5 on Linux against an Android 14
-(API 34) x86_64 emulator — all operations above, a 224-package inventory,
-287 services, 92 features, a real two-APK split set pulled with byte-exact
-digests, a verified push/pull roundtrip, a 1.3 MB screen capture, and the
-complete package lifecycle; see `docs/development/testing.md` for the lane summary.
+`npm run verify:adb` exercises observation and transfer operations against a
+live device or emulator through `adb` (or `REA_ADB_PATH`). The
+[ADB device acquisition lane](../../testing-lanes.md#adb-device-acquisition)
+owns its options and the verified adb 34.0.5 / Android 14 (API 34) x86_64
+emulator record.
 
 Intent integer extras use signed decimal text. The ADB argument encoder removes
 redundant leading zeros for Android's radix-sensitive `--ei` parser while retained

@@ -3,14 +3,17 @@
 `match_native_functions` pairs two existing `list_procedures` Evidence inventories. Select `list_procedures` `detail: "summary"` to retain
 complete source rows without transferring the entire inventory. Its
 `parent_evidence_id` is the reference matching consumes.
-Targets may be opened sequentially; matching never opens a target, rereads its
-file, executes it or starts a provider. Preserve each inventory before closing its
-target, or import its Evidence bundle later. `close_binary` clears session
-records. Export each bundle before closing; after collecting both sides and
-closing the last target, import both bundles, then use their references. Keeping
-only an Evidence ID across close is insufficient. Complete inline Evidence and
-CLI `source_bundle` inputs are portable alternatives. Pass Evidence or exact
-session references as `left` and `right`:
+
+Open the two targets in sequence on one MCP connection. Keep the first
+inventory's parent ID when you call `close_binary`. It remains usable after
+you open the second target. Matching uses the inventories without opening,
+reading or executing either target or starting a provider.
+
+To [reuse the records](reference/mcp-contracts.md#retained-application-evidence-inputs)
+after a successful `reset_investigation` or on a new connection, save a bundle
+containing both inventories beforehand and import it there.
+Complete inline Evidence and CLI `source_bundle` inputs are portable alternatives.
+For retained records, replace the placeholders below with the two parent IDs.
 
 ```json
 {
@@ -105,7 +108,10 @@ counts. Large member lists are omitted by default; select `left`/`right` columns
 explicitly or page individual `functions`. Batch `match_ids`/`function_ids`, exact function `names`, state
 and side filters intersect. Mandatory identities and provenance survive column
 selection. Default function rows include member limitations; an explicit `fields`
-selection can omit them. Page coverage covers selected retained facts. Function identity binds
+selection can omit them. `matches` and `functions` pages fit the
+analysis-view page byte budget: a page may end before `limit` and continue via
+`coverage.next_offset`, while a single row larger than the budget returns on its
+own for transport delivery. Page coverage covers selected retained facts. Function identity binds
 inventory Evidence and the owning inventory’s `source_index`, preserving same-address alternatives.
 One validation, lazy member index and bounded recent filter are retained per
 immutable parent; no live target state is cached.
@@ -117,18 +123,33 @@ respective targets, then compare those dossiers. Matching never claims behaviora
 equivalence. Optional informative CFG/call/string fingerprints from supplied
 dossiers connect unresolved candidate groups only. They require observed CFG,
 callees and strings, complete observed call coverage, no unresolved calls, and
-the same analysis-profile identity. Empty leaf-function buckets are excluded.
+the same analysis-profile identity. The CFG fingerprint retains the entry block
+after address normalization; a function entry outside the observed block starts
+cannot produce a structural candidate. Empty leaf-function buckets are excluded.
 `structural_candidate_sha256` identifies that derived candidate signature; its
 dossier link preserves the full supporting facts. Group membership does not
 assert that every member pair is a candidate or equivalent.
 
-CLI uses the same service and JSON input:
+CLI uses the same service and JSON input. `rea list-procedures` produces each
+`list_procedures` inventory. `search --kind procedures` returns a pattern-filtered
+`search_procedures` result, which matching refuses as an inventory.
 
 ```bash
+rea list-procedures left.exe --provider ghidra \
+  --detail summary --evidence_output left-bundle.json --json
+rea list-procedures right.exe --provider ghidra \
+  --detail summary --evidence_output right-bundle.json --json
+# request.json: {"left": {"kind": "retained-evidence", "evidence_id": "<left parent_evidence_id>"},
+#                "right": {"kind": "retained-evidence", "evidence_id": "<right parent_evidence_id>"}}
 rea match-native-functions request.json \
-  --source_bundle left-bundle.json --source_bundle right-bundle.json \
+  --source-bundle left-bundle.json --source-bundle right-bundle.json \
   --evidence_output matching-bundle.json --json
 ```
+
+Each summary's `normalized_result.parent_evidence_id` names the complete
+inventory in its bundle. Without `--detail summary`, `list-procedures --json`
+prints the complete Evidence, which the request can carry inline as `left` or
+`right`.
 
 `source_bundle` resolves exact references from authenticated local bundles.
 Default summary requires `evidence_output`, retaining full matching Evidence and

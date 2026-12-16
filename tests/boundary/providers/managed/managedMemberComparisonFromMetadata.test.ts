@@ -9,6 +9,7 @@ import {
   managedPeFixtureTarget,
 } from "../../../../src/dotnet/ManagedPe.fixture.js";
 import { createHash } from "node:crypto";
+import { sha256 as hash } from "../../../support/sha256.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -19,7 +20,10 @@ import {
 import { managedMemberInspectionSchema } from "../../../../src/domain/managed/managedArtifact.js";
 import { inspectManagedMembersBytes } from "../../../../src/dotnet/ManagedMemberInspector.js";
 
-import { buildManagedPeFixture as buildMultiMethodFixture } from "../../../../scripts/fixtures/managed/pe.mjs";
+import {
+  buildManagedPeFixture as buildMultiMethodFixture,
+  fatMethodBody,
+} from "../../../../scripts/fixtures/managed/pe.mjs";
 import {
   distinctSelectedNestedOwners,
   namespaceBearingNestedTypes,
@@ -386,23 +390,36 @@ describe("managed comparison selected scope agreement", () => {
 
   it("reports a whole-assembly comparison unknown when one side examined no metadata", () => {
     const source = inspect(buildManagedPeFixture(), "/fixture/whole.dll");
-    const unavailable = structuredClone(source.result);
-    unavailable.metadata.status = "malformed";
-    unavailable.coverage.state = "unavailable";
-    unavailable.types = [];
-    unavailable.methods = [];
-    unavailable.fields = [];
-    unavailable.method_rows = null;
-    const sides = [source, { ...source, result: unavailable }] as const;
+    const unavailable = inspect(
+      buildManagedPeFixture({ corruptMetadataSignature: true }),
+      "/fixture/unavailable.dll",
+    );
+    expect(unavailable.result.coverage).toMatchObject({
+      state: "unavailable",
+      issues: [expect.objectContaining({ code: "invalid-metadata-root" })],
+    });
+    const [issue] = unavailable.result.coverage.issues;
+    if (issue === undefined)
+      throw new Error("Expected the metadata diagnostic");
+    const sides = [source, unavailable] as const;
     // Both selections are whole-assembly, so only the unavailable side, not
     // scope agreement, makes the result unknown; it wins beside the partial
     // method-row inventory, and in either order.
-    for (const [left, right] of [sides, [sides[1], sides[0]]] as const)
-      expect(compareManagedMembers(left, right).coverage).toEqual({
+    for (const [left, right] of [sides, [sides[1], sides[0]]] as const) {
+      const comparison = compareManagedMembers(left, right);
+      expect(comparison.coverage).toEqual({
         status: "unknown",
         left_status: left === source ? "complete" : "unavailable",
         right_status: right === source ? "complete" : "unavailable",
       });
+      const side = left === source ? "right" : "left";
+      expect(comparison.limitations).toContain(
+        `The ${side} managed member observation is unavailable. ${issue.detail}`,
+      );
+      expect(comparison.limitations).not.toContain(
+        "At least one managed member observation is partial.",
+      );
+    }
   });
 
   it("recognizes complete empty selected scopes despite different unmatched requests", () => {
@@ -1214,12 +1231,10 @@ describe("managed member structural matching", () => {
 
 describe("managed LocalVarSig comparison", () => {
   const observe = (signature: Buffer, path: string, maxStack = 8) => {
-    const body = Buffer.alloc(13);
-    body.writeUInt16LE(0x3003, 0);
-    body.writeUInt16LE(maxStack, 2);
-    body.writeUInt32LE(1, 4);
-    body.writeUInt32LE(0x11000001, 8);
-    body[12] = 0x2a;
+    const body = fatMethodBody(Buffer.of(0x2a), {
+      maxStack,
+      localVarSigToken: 0x11000001,
+    });
     return inspect(
       buildManagedPeFixture({
         ilBody: body,
@@ -1342,11 +1357,10 @@ describe("managed member comparison", () => {
     { label: "maximum stack", flags: 0x3003, maxStack: 16 },
   ])("retains a changed $label with identical CIL", ({ flags, maxStack }) => {
     const observe = (headerFlags: number, stack: number, path: string) => {
-      const body = Buffer.alloc(13);
-      body.writeUInt16LE(headerFlags, 0);
-      body.writeUInt16LE(stack, 2);
-      body.writeUInt32LE(1, 4);
-      body[12] = 0x2a; // ret
+      const body = fatMethodBody(Buffer.of(0x2a), {
+        headerFlags,
+        maxStack: stack,
+      });
       return inspect(buildManagedPeFixture({ ilBody: body }), path);
     };
     const left = observe(0x3003, 8, "/tmp/header-left.dll");
@@ -3764,6 +3778,3 @@ const inspect = (bytes: Buffer, path: string, typeNames?: string[]) => {
     evidenceId: `ev_${hash(Buffer.from(path))}`,
   };
 };
-
-const hash = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");

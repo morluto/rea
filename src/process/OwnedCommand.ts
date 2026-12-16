@@ -641,6 +641,7 @@ const finishCommandInput = (
 export class OwnedCommandStdoutBytes extends Writable {
   readonly #chunks: Buffer[] = [];
   #length = 0;
+  #free = 0;
 
   /** The bytes received so far. */
   get bytes(): Buffer {
@@ -652,7 +653,26 @@ export class OwnedCommandStdoutBytes extends Writable {
     _encoding: BufferEncoding,
     callback: (error?: Error | null) => void,
   ): void {
-    this.#chunks.push(chunk);
+    // The producer can reuse its buffer as soon as the write callback runs.
+    // Only the last block can have spare capacity. The snapshot's explicit
+    // length excludes that unused suffix, including between writes.
+    const copied = Math.min(this.#free, chunk.byteLength);
+    if (copied > 0) {
+      const last = this.#chunks[this.#chunks.length - 1]!;
+      chunk.copy(last, last.length - this.#free, 0, copied);
+      this.#free -= copied;
+    }
+    if (copied < chunk.byteLength) {
+      const remaining = chunk.byteLength - copied;
+      const capacity = Math.max(
+        remaining,
+        Math.min(this.#length, Buffer.poolSize),
+      );
+      const block = Buffer.allocUnsafe(capacity);
+      chunk.copy(block, 0, copied);
+      this.#chunks.push(block);
+      this.#free = capacity - remaining;
+    }
     this.#length += chunk.byteLength;
     callback();
   }

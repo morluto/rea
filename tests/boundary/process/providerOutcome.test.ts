@@ -6,12 +6,13 @@ import {
   AnalysisCancelledError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
-  AnalysisUnsupportedTargetError,
+  AnalysisTargetFailureError,
 } from "../../../src/domain/analysisErrorCore.js";
 import { runPcapCommand } from "../../../src/pcap/PcapCommand.js";
 import { runOwnedCommand } from "../../../src/process/OwnedCommand.js";
 import { prepareProcessOwnershipInspection } from "../../../src/process/ProcessOwnershipObservation.js";
 import { providerOutcomeOf } from "../../../src/process/ProviderOutcome.js";
+import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 
 const node = (script: string) => ({
   command: process.execPath,
@@ -139,10 +140,15 @@ it("does not read a file errno as a launch failure", async () => {
 it.skipIf(process.platform === "win32")(
   "reads an inherited resource-limit signal separately from an ordinary exit",
   async () => {
-    const outcome = await outcomeOf(
-      node('process.kill(process.pid, "SIGXCPU")'),
-      { timeoutMs: 10_000, diagnosticBytes: 1024 },
-    );
+    const spawn = node('process.kill(process.pid, "SIGXCPU")');
+    const launch =
+      process.platform === "linux"
+        ? { ...spawn, ...linuxResourceFailureFixture("SIGXCPU") }
+        : spawn;
+    const outcome = await outcomeOf(launch, {
+      timeoutMs: 10_000,
+      diagnosticBytes: 1024,
+    });
     expect(outcome).toMatchObject({
       kind: "resource-signal",
       signal: "SIGXCPU",
@@ -191,7 +197,7 @@ it("leaves an exit's meaning to the provider dialect", async () => {
   const failure = await readCapture(
     'process.stderr.write("The file is not a capture file"); process.exitCode = 2',
   );
-  expect(failure).toBeInstanceOf(AnalysisUnsupportedTargetError);
+  expect(failure).toBeInstanceOf(AnalysisTargetFailureError);
   expect(failure).toMatchObject({
     capturedOutput: { stderr: expect.stringContaining("not a capture file") },
   });

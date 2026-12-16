@@ -2,10 +2,8 @@ import { basename } from "node:path";
 import { producerLimitControl } from "../domain/producerResourceLimits.js";
 import { RUST_BINARY_PROVIDER_IDENTITY } from "./RustBinaryProviderIdentity.js";
 import {
-  projectStableArtifactFailure,
-  projectArtifactCloseFailure,
+  closeArtifactScope,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
@@ -18,17 +16,20 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import {
   RUST_AUDITABLE_FORMAT_VERSIONS,
   rustBinarySchema,
   rustcPartialCoverage,
+  RUST_WASM_SECTION_BUDGET,
+  rustWasmSectionLimit,
   type InspectRustBinaryInput,
   type RustBinary,
 } from "../domain/rust/rustBinary.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import {
+  resolveRustDependencyBudgets,
+  rustDependencyParameterLimit,
+} from "../domain/rust/rustDependencyBudget.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   readRustBinaryImageFromHandle,
@@ -39,11 +40,8 @@ import {
   RUST_AUDITABLE_FORMAT,
   RUST_AUDITABLE_GRAPH_LIMIT,
 } from "./RustAuditableReader.js";
-import {
-  BinaryResourceFailure,
-  binaryResourceCeiling,
-} from "../domain/binaryContainer.js";
-import { MAX_WASM_SECTIONS, WASM_FORMAT } from "./RustWasmImage.js";
+import { nativeStructureConstraint } from "../domain/native/nativeStructureBudget.js";
+import { WASM_FORMAT } from "./RustWasmImage.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -56,7 +54,6 @@ import {
   type RustProducerLimits,
 } from "../domain/rust/rustResourceLimits.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_rust_binary";
 const HEADER_PREFIX_BYTES = 4096;
@@ -66,16 +63,12 @@ export class RustBinaryProvider implements RustBinaryPort {
   readonly identity = RUST_BINARY_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
-  async close(): Promise<void> {
-    try {
-      await this.#resources.close();
-    } catch (cause: unknown) {
-      throw projectArtifactCloseFailure(
-        cause,
-        RUST_BINARY_PROVIDER_IDENTITY.id,
-        OPERATION,
-      );
-    }
+  close(): Promise<void> {
+    return closeArtifactScope(
+      this.#resources,
+      RUST_BINARY_PROVIDER_IDENTITY,
+      OPERATION,
+    );
   }
 
   /** Read one dependency section and any inferred rustc commit from the selected file. */
@@ -123,19 +116,19 @@ export class RustBinaryProvider implements RustBinaryPort {
             const selected = await requireSelectedNativeImageFromReader(
               OPERATION,
               input.path,
-              {
-                size: handle.size,
-                prefix: handle.prefix,
-                readRange: (offset, length) => handle.readRange(offset, length),
-              },
+              handle,
               input.architecture,
             );
+            const dependencyBudgets = resolveRustDependencyBudgets(input);
             const image = inFile(
               await readRustBinaryImageFromHandle(
                 selected.source,
                 input.max_rustc_hashes,
                 limits.output_bytes,
                 () => yieldArtifactRead(options?.signal),
+                dependencyBudgets,
+                input.max_structure_bytes,
+                input.max_wasm_sections,
               ),
               selected.fileOffset,
             );
@@ -156,8 +149,13 @@ export class RustBinaryProvider implements RustBinaryPort {
                 ? {}
                 : { selected_slice: selected.selection }),
               limitations: [
-                ...limitationsFor(image),
-                `Selected producer_limits.input_bytes=${String(limits.input_bytes)} and output_bytes=${String(limits.output_bytes)} bytes; compressed/inflated dependency parser limits remain independent.`,
+                ...limitationsFor(
+                  image,
+                  dependencyBudgets,
+                  input.max_wasm_sections ??
+                    RUST_WASM_SECTION_BUDGET.default_value,
+                ),
+                `Selected producer_limits.input_bytes=${String(limits.input_bytes)} and output_bytes=${String(limits.output_bytes)} bytes; max_compressed_dependency_bytes, max_inflated_dependency_bytes and max_dependency_inflate_ratio remain independent.`,
                 ...selected.limitations,
               ],
             };
@@ -221,7 +219,6 @@ const outputLimit = (path: string, maxOutputBytes: number) =>
     { maximum_output_bytes: maxOutputBytes },
     {
       retryable: false,
-      remediationAction: `Increase producer_limits.output_bytes above ${String(maxOutputBytes)} bytes on the next inspect_rust_binary call; no restart is required. Input, dependency parser and transport limits remain independent. Repeating the unchanged request does not raise admission.`,
       limit: producerLimitControl(
         "output_bytes",
         maxOutputBytes,
@@ -231,31 +228,32 @@ const outputLimit = (path: string, maxOutputBytes: number) =>
   );
 
 /** Resource-guard guidance delivered with every Rust inspection report. */
-const RUST_RESOURCE_GUARD_LIMITATION =
-  "Default input and complete-report admission are 256 MiB and 8 MiB; producer_limits.input_bytes/output_bytes select larger or smaller values for the next call without restart. Independent parser guards bound the compressed dependency stream to 1 MiB and inflated JSON to the smaller of 8 MiB and 64 times the consumed compressed-stream length. Report admission applies before package schema cloning, graph objects, or reverse-edge allocation.";
+const resourceGuardLimitation = (
+  budgets: ReturnType<typeof resolveRustDependencyBudgets>,
+): string =>
+  `Default input and complete-report admission are ${String(RUST_PRODUCER_DEFAULTS.input_bytes)} and ${String(RUST_PRODUCER_DEFAULTS.output_bytes)} bytes; producer_limits.input_bytes/output_bytes select larger or smaller values for the next call without restart. max_compressed_dependency_bytes=${String(budgets.compressedBytes)} bounds the compressed dependency stream. Inflated JSON is bounded by the smaller of max_inflated_dependency_bytes=${String(budgets.inflatedBytes)} and max_dependency_inflate_ratio=${String(budgets.inflateRatio)} times the consumed compressed-stream length. Report admission applies before package schema cloning, graph objects, or reverse-edge allocation.`;
 
-const limitationsFor = (image: RustBinaryImage): string[] => [
+const limitationsFor = (
+  image: RustBinaryImage,
+  budgets: ReturnType<typeof resolveRustDependencyBudgets>,
+  maxWasmSections: number,
+): string[] => [
   "Embedded dependency metadata is file content. It does not authenticate package names, versions, sources, or the compiler that produced the binary.",
   `Only the .dep-v0 dependency section and compiler path strings in ${compilerPathSource(image.format)} are inspected. Functions, types, and runtime behavior are not recovered.`,
   ...(image.format === "wasm"
     ? [
-        `WebAssembly declares no container word size, so bits is null. Memory address types were not inspected. At most ${MAX_WASM_SECTIONS} section payloads are examined.`,
+        `WebAssembly declares no container word size, so bits is null. Memory address types were not inspected. At most ${String(maxWasmSections)} section payloads (max_wasm_sections) are examined.`,
       ]
     : []),
-  RUST_RESOURCE_GUARD_LIMITATION,
+  resourceGuardLimitation(budgets),
   ...(image.section_names_limitation === undefined
     ? []
     : [image.section_names_limitation]),
-  ...(image.auditable_metadata === null &&
-  image.section_names_limitation === undefined
+  ...(image.auditable_metadata === null
     ? [
-        "No .dep-v0 section was found. Absence of .dep-v0 does not mean the binary has no dependencies.",
-      ]
-    : []),
-  ...(image.auditable_metadata === null &&
-  image.section_names_limitation !== undefined
-    ? [
-        "The presence of .dep-v0 could not be determined because ELF section names are unavailable.",
+        image.section_names_limitation === undefined
+          ? "No .dep-v0 section was found. Absence of .dep-v0 does not mean the binary has no dependencies."
+          : "The presence of .dep-v0 could not be determined because ELF section names are unavailable.",
       ]
     : []),
   ...unknownFormatLimitation(image.auditable_metadata?.format_version),
@@ -385,25 +383,16 @@ const failureFor = (
   snapshot: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: RustBinary | undefined,
 ): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: RUST_BINARY_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path,
       description: "artifact",
       recognise: (failure, origin) => {
-        if (failure instanceof BinaryResourceFailure)
-          return parseLimitConstraint(OPERATION, "memory", failure, {
-            path,
-            legacyMaximumKey: "maximum_bytes",
-            ...fixedAllowanceOptions(
-              "This native container parser allowance",
-              "parser",
-              binaryResourceCeiling(failure),
-            ),
-          });
+        const structure = nativeStructureConstraint(OPERATION, failure, path);
+        if (structure !== undefined) return structure;
         if (isParseLimit(failure, RUST_AUDITABLE_FORMAT)) {
           const { name, maximum } = failure.failure.limit;
           if (name === RUST_AUDITABLE_GRAPH_LIMIT)
@@ -411,34 +400,29 @@ const failureFor = (
               path,
               legacyMaximumKey: "maximum_output_bytes",
               retryable: false,
-              remediationAction: `Increase producer_limits.output_bytes above ${String(maximum)} bytes on the next call; no restart is required. Compressed/inflated dependency parser and transport limits remain independent.`,
               limit: producerLimitControl(
                 "output_bytes",
                 maximum,
                 RUST_PRODUCER_DEFAULTS.output_bytes,
               ),
             });
-          return parseLimitConstraint(OPERATION, "memory", failure, {
-            path,
-            legacyMaximumKey: "maximum_bytes",
-            ...fixedAllowanceOptions(
-              "This Rust dependency parser allowance",
-              "parser",
-              {
-                limit: maximum,
-                unit: "bytes",
-              },
-            ),
-          });
+          const dependencyLimit = rustDependencyParameterLimit(
+            name,
+            maximum,
+            failure.failure.limit.required,
+          );
+          if (dependencyLimit !== undefined)
+            return parseLimitConstraint(OPERATION, "memory", failure, {
+              path,
+              retryable: false,
+              limit: dependencyLimit,
+            });
         }
         if (isParseLimit(failure, WASM_FORMAT))
           return parseLimitConstraint(OPERATION, "cpu", failure, {
             path,
-            ...fixedAllowanceOptions(
-              "The WebAssembly section-walk allowance",
-              "work",
-              { limit: failure.failure.limit.maximum, unit: "sections" },
-            ),
+            retryable: false,
+            limit: rustWasmSectionLimit(failure.failure.limit.maximum),
           });
         if (
           origin === "owned-or-classified" &&
@@ -453,7 +437,6 @@ const failureFor = (
             {
               cause: failure,
               retryable: false,
-              remediationAction: `Increase producer_limits.input_bytes above ${String(limits.input_bytes)} bytes on the next inspect_rust_binary call; no restart is required. Select the same complete artifact, without truncating its bytes. Report, dependency parser and host memory limits remain independent.`,
               limit: producerLimitControl(
                 "input_bytes",
                 limits.input_bytes,
@@ -463,23 +446,8 @@ const failureFor = (
           );
         return undefined;
       },
-      unclassified: (failure) =>
-        new ProviderAdapterError(RUST_BINARY_PROVIDER_IDENTITY.id, OPERATION, {
-          cause: failure,
-          diagnostics: {
-            path,
-            reason: errorMessage(failure),
-          },
-        }),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    path,
-    RUST_BINARY_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     snapshot,
+    completed,
   );
 };

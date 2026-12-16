@@ -12,13 +12,12 @@ import {
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   copyYamlAliasSource,
-  preserveYamlAliasValues,
   resolveYamlEditPath,
 } from "./YamlConfigurationAliases.js";
 import {
-  materializeUnresolvedYamlAliases,
-  retainYamlConfigurationSource,
-  yamlAliasValues,
+  editYamlConfigurationMember,
+  initializeEmptyYamlMapping,
+  yamlConfigurationValue,
   retainYamlScalarSource,
 } from "./YamlConfigurationSource.js";
 
@@ -162,14 +161,6 @@ class GooseDuplicateMemberError extends GooseConfigurationYamlError {
   }
 }
 
-const emptyRoot = (root: Document["contents"]): boolean =>
-  root === null ||
-  (isScalar(root) &&
-    root.value === null &&
-    root.source === "" &&
-    root.tag === undefined &&
-    root.anchor === undefined);
-
 /** Recover a diagnostic key path from the parser-owned duplicate position. */
 const duplicatePath = (
   node: unknown,
@@ -209,16 +200,8 @@ const parseGooseDocument = (text: string): Document => {
 };
 
 const gooseDocumentValue = (document: Document): unknown => {
-  if (emptyRoot(document.contents)) return {};
   try {
-    return document.toJS({
-      reviver: (_key, value) =>
-        typeof value === "bigint" &&
-        value >= BigInt(Number.MIN_SAFE_INTEGER) &&
-        value <= BigInt(Number.MAX_SAFE_INTEGER)
-          ? Number(value)
-          : value,
-    });
+    return yamlConfigurationValue(document);
   } catch (cause: unknown) {
     throw new GooseConfigurationYamlError(
       "Goose YAML values could not be resolved",
@@ -248,15 +231,7 @@ export const editGooseConfigurationYaml = (
   // Resolve against the original graph before editing, including the YAML
   // library's native alias-expansion admission.
   gooseDocumentValue(document);
-  const root = document.contents;
-  if (emptyRoot(root)) {
-    const map = document.createNode({});
-    if (isScalar(root))
-      map.commentBefore = [root.commentBefore, root.comment]
-        .filter((comment) => comment !== undefined)
-        .join("\n");
-    document.contents = map;
-  }
+  initializeEmptyYamlMapping(document);
   if (!isMap(document.contents))
     throw new GooseConfigurationYamlError(
       "Goose configuration root must be a mapping",
@@ -277,29 +252,6 @@ export const editGooseConfigurationYaml = (
       );
   }
   const sourcePath = resolveYamlEditPath(document, path);
-  const previous = document.getIn(sourcePath, true);
-  const parent = document.getIn(sourcePath.slice(0, -1), true);
-  const removedKey =
-    value === undefined && isMap(parent)
-      ? parent.items.find((pair) => pair.key === sourcePath.at(-1))?.key
-      : undefined;
-  const aliasValues = yamlAliasValues(previous, document);
-  const retained = preserveYamlAliasValues(document, [previous, removedKey]);
-  if (value === undefined) {
-    if (!document.deleteIn(sourcePath)) return text;
-  } else {
-    document.setIn(
-      sourcePath,
-      isMap(previous) || isSeq(previous)
-        ? retainYamlConfigurationSource(
-            previous,
-            document.createNode(value),
-            retained,
-            document,
-          )
-        : value,
-    );
-    materializeUnresolvedYamlAliases(document, aliasValues);
-  }
+  if (!editYamlConfigurationMember(document, sourcePath, value)) return text;
   return document.toString({ lineWidth: 0 });
 };

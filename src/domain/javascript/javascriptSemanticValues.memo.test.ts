@@ -17,9 +17,17 @@ import {
   clearSemanticValueCaches,
   evaluateSemanticBinding,
   evaluateSemanticExpression,
+  evaluateSemanticExpressionBeforeInvocation,
+  semanticValueDefinitelyNullish,
   evaluateSemanticProvenance,
 } from "./javascriptSemanticValues.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
+
+const indexFixtureBindings = (source: string, filename: string) => {
+  const parsed = parseJavaScriptSource(source, filename);
+  if (parsed === null) throw new Error("Expected parsed source");
+  return completeSemanticSteps(indexJavaScriptBindingsSteps(parsed.program));
+};
 
 const property = (
   value: JavaScriptSemanticValue,
@@ -40,12 +48,7 @@ it("reuses dependency-aware read snapshots across a reconvergent value chain", (
     ).join(
       "",
     )}const saved=a${depth};${Array.from({ length: depth + 1 }, (_, index) => `a${index}=0;`).join("")}`;
-    const parsed = parseJavaScriptSource(source, "saved-chain.js");
-    if (parsed === null) throw new Error("Expected parsed source");
-    const steps = indexJavaScriptBindingsSteps(parsed.program);
-    let step = steps.next();
-    while (step.done !== true) step = steps.next();
-    const state = step.value;
+    const state = indexFixtureBindings(source, "saved-chain.js");
     const saved = [...state.bindingsById.values()].find(
       ({ name }) => name === "saved",
     );
@@ -74,12 +77,7 @@ it("preserves the remaining depth budget when reusing a read snapshot", () => {
   const source = `let a0=1;${Array.from({ length: depth }, (_, index) => `let a${index + 1}=a${index}+a${index};`).join("")}
 const root={shallow:a${depth},deep:${"[".repeat(nesting)}a${depth}${"]".repeat(nesting)},after:a${depth}};
 ${Array.from({ length: depth + 1 }, (_, index) => `a${index}=0;`).join("")}`;
-  const parsed = parseJavaScriptSource(source, "snapshot-depth.js");
-  if (parsed === null) throw new Error("Expected parsed source");
-  const steps = indexJavaScriptBindingsSteps(parsed.program);
-  let step = steps.next();
-  while (step.done !== true) step = steps.next();
-  const state = step.value;
+  const state = indexFixtureBindings(source, "snapshot-depth.js");
   const root = [...state.bindingsById.values()].find(
     ({ name }) => name === "root",
   );
@@ -106,12 +104,7 @@ it("bounds reconvergent read work when the expression depth budget is exhausted"
   const depth = JAVASCRIPT_SEMANTIC_PRECISION_DEFAULTS.expression_depth;
   const source = `let a0=1;${Array.from({ length: depth }, (_, index) => `let a${index + 1}=a${index}+a${index};`).join("")}
 const saved=a${depth};${Array.from({ length: depth + 1 }, (_, index) => `a${index}=0;`).join("")}`;
-  const parsed = parseJavaScriptSource(source, "snapshot-limit.js");
-  if (parsed === null) throw new Error("Expected parsed source");
-  const steps = indexJavaScriptBindingsSteps(parsed.program);
-  let step = steps.next();
-  while (step.done !== true) step = steps.next();
-  const state = step.value;
+  const state = indexFixtureBindings(source, "snapshot-limit.js");
   const saved = [...state.bindingsById.values()].find(
     ({ name }) => name === "saved",
   );
@@ -138,7 +131,7 @@ const saved=a${depth};${Array.from({ length: depth + 1 }, (_, index) => `a${inde
 it.each([false, true])(
   "isolates captured parameter values from the assigned binding cache (prewarmed: %s)",
   (prewarmed) => {
-    const parsed = parseJavaScriptSource(
+    const state = indexFixtureBindings(
       `export function read(x) {
         const earlier = x;
         x = 2;
@@ -147,11 +140,6 @@ it.each([false, true])(
       }`,
       "captured-parameter.js",
     );
-    if (parsed === null) throw new Error("Expected parsed source");
-    const steps = indexJavaScriptBindingsSteps(parsed.program);
-    let step = steps.next();
-    while (step.done !== true) step = steps.next();
-    const state = step.value;
     const bindings = new Map(
       [...state.bindingsById.values()].map((binding) => [
         binding.name,
@@ -188,7 +176,7 @@ it.each([
 ])(
   "keeps forward object references unknown across read snapshots (prewarmed: %s, rebound: %s)",
   (prewarmed, rebound) => {
-    const parsed = parseJavaScriptSource(
+    const state = indexFixtureBindings(
       `
 ${rebound ? "let" : "const"} a = { shared: common, own: "a" };
 ${rebound ? "let" : "const"} b = { shared: common, own: "b" };
@@ -198,11 +186,6 @@ ${rebound ? "a=0; b=0;" : ""}
 `,
       "cycles.js",
     );
-    if (parsed === null) throw new Error("Expected parsed source");
-    const steps = indexJavaScriptBindingsSteps(parsed.program);
-    let step = steps.next();
-    while (step.done !== true) step = steps.next();
-    const state = step.value;
     const binding = [...state.bindingsById.values()].find(
       (entry) => entry.name === "result",
     );
@@ -237,15 +220,10 @@ it.each([
 ])(
   "invalidates retained %s alias values at the producing mutation boundary",
   (kind, later) => {
-    const parsed = parseJavaScriptSource(
+    const state = indexFixtureBindings(
       `${kind} target = { value: 1 }; const alias = target; const root = { alias }; ${later}`,
       "mutation.js",
     );
-    if (parsed === null) throw new Error("Expected parsed source");
-    const steps = indexJavaScriptBindingsSteps(parsed.program);
-    let step = steps.next();
-    while (step.done !== true) step = steps.next();
-    const state = step.value;
     const target = [...state.bindingsById.values()].find(
       ({ name }) => name === "target",
     );
@@ -285,12 +263,7 @@ function consumer() {
 ${aliases.map((name) => `const ${name} = shared;`).join("\n")}
 const root = ${balancedOr(aliases)};
 }`;
-    const parsed = parseJavaScriptSource(source, "wide.js");
-    if (parsed === null) throw new Error("Expected parsed source");
-    const steps = indexJavaScriptBindingsSteps(parsed.program);
-    let step = steps.next();
-    while (step.done !== true) step = steps.next();
-    const state = step.value;
+    const state = indexFixtureBindings(source, "wide.js");
     const rootBinding = [...state.bindingsById.values()].find(
       ({ name }) => name === "root",
     );
@@ -460,15 +433,10 @@ it("shares identity layout without retaining unions across query lifetimes", () 
 });
 
 it("releases query union ownership when state-owned values are invalidated", () => {
-  const parsed = parseJavaScriptSource(
+  const state = indexFixtureBindings(
     "const a=1; const result=a+a;",
     "queries.js",
   );
-  if (parsed === null) throw new Error("Expected parsed source");
-  const steps = indexJavaScriptBindingsSteps(parsed.program);
-  let step = steps.next();
-  while (step.done !== true) step = steps.next();
-  const state = step.value;
   const result = [...state.bindingsById.values()].find(
     ({ name }) => name === "result",
   );
@@ -599,3 +567,80 @@ it.each([false, true])(
     }
   },
 );
+
+it.each([false, true])(
+  "keeps pre-invocation value queries separate from ordinary caches (prewarm: %s)",
+  (prewarm) => {
+    const parsed = parseJavaScriptSource(
+      "export {}; const opts={get:undefined}; consume(opts);",
+      "options.mjs",
+    );
+    if (parsed === null) throw new Error("Expected source");
+    const index = completeSemanticSteps(
+      indexJavaScriptBindingsWithReceiversSteps(parsed.program),
+    );
+    completeSemanticSteps(index.indexMemberMutationFactsSteps());
+    let checked = false;
+    traverseJavaScriptAst(parsed.program, {
+      enter(node) {
+        if (
+          node.type !== "CallExpression" ||
+          node.callee.type !== "Identifier" ||
+          node.callee.name !== "consume"
+        )
+          return;
+        const argument = node.arguments[0];
+        if (argument?.type !== "Identifier")
+          throw new Error("Expected argument");
+        const ordinary = () =>
+          evaluateSemanticExpression(argument, index.bindings, node, "query");
+        if (prewarm) expect(ordinary().status).toBe("unknown");
+        const value = evaluateSemanticExpressionBeforeInvocation(
+          argument,
+          index.bindings,
+          node,
+        );
+        expect(value.status).toBe("object");
+        expect(semanticValueDefinitelyNullish(property(value, "get"))).toBe(
+          true,
+        );
+        expect(ordinary().status).toBe("unknown");
+        checked = true;
+      },
+    });
+    expect(checked).toBe(true);
+  },
+);
+
+it("preserves an earlier call escape before a later invocation", () => {
+  const parsed = parseJavaScriptSource(
+    "export {}; const opts={get:false}; consume(opts); consume(opts);",
+    "repeated-options.mjs",
+  );
+  if (parsed === null) throw new Error("Expected source");
+  const index = completeSemanticSteps(
+    indexJavaScriptBindingsWithReceiversSteps(parsed.program),
+  );
+  completeSemanticSteps(index.indexMemberMutationFactsSteps());
+  const statuses: string[] = [];
+  traverseJavaScriptAst(parsed.program, {
+    enter(node) {
+      if (
+        node.type !== "CallExpression" ||
+        node.callee.type !== "Identifier" ||
+        node.callee.name !== "consume"
+      )
+        return;
+      const argument = node.arguments[0];
+      if (argument?.type !== "Identifier") throw new Error("Expected argument");
+      statuses.push(
+        evaluateSemanticExpressionBeforeInvocation(
+          argument,
+          index.bindings,
+          node,
+        ).status,
+      );
+    },
+  });
+  expect(statuses).toEqual(["object", "unknown"]);
+});

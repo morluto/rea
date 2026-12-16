@@ -19,8 +19,10 @@ reserved `REA_PROCESS_RUN_ID` name also remains unavailable to scenario override
 
 ## Host support
 
-Capturing a new scenario currently requires Linux or macOS and a working
-native PTY backend. Native Windows capture is unavailable because the PTY
+Capturing a new scenario requires a working native PTY backend on macOS or
+Linux with a glibc-linked Node.js runtime. On musl distributions such as Alpine,
+run REA on a glibc-based Linux distribution or on macOS. Native Windows
+capture is unavailable because the PTY
 adapter does not yet verify descendant cleanup. The native Job Object controls
 used by other REA providers do not establish PTY capture support. Reinstalling
 the Windows PTY binary does not enable this workflow.
@@ -36,7 +38,8 @@ Node.js version with optional dependencies enabled. Capability diagnostics
 distinguish this from the Windows capture-adapter limitation.
 
 macOS also requires REA's process-inspection helper for ownership inspection.
-REA reuses a verified cached helper or compiles one with the selected Swift
+REA uses a helper shipped by the package when available. Otherwise, it reuses
+a verified cached helper or compiles one with the selected Swift
 toolchain before a capture or owned provider process starts; the same
 prerequisite applies to owned provider-process supervision on macOS.
 Per-process temporary helper directories are removed on exit; the verified
@@ -271,6 +274,14 @@ child output. Child output remains in the capture Evidence on stdout.
   "settle_ms": 100
 }
 ```
+
+`executable` is resolved through the scenario's `PATH` with the lookup that
+`execute_rizin_command` uses (see
+[reverse-engineering-tools.md](../../reverse-engineering-tools.md)). Capture
+verifies the file it launches, so it needs the resolved path. Where the lookup
+stops because a native search can stop there, as at a stale network file
+handle or a symbolic link loop in an earlier `PATH` entry, the scenario is
+rejected with the candidates checked instead of launched by name.
 
 `executable` is required. `arguments`, `working_directory`, `environment`,
 `filesystem_observation_paths`, terminal settings, timed `events`, timeouts,
@@ -694,10 +705,9 @@ observations and explicit unavailable fields. Older records may omit this option
 array. No intervention entry is added without an observed signaling fact; absence
 does not prove that cleanup sent no signals.
 
-Readers that previously accepted only `not_required` for a quiesced settlement
-must refresh the advertised MCP schema or update their saved-capture reader to
-accept `cleaned` as well. Existing saved captures remain valid and keep their
-recorded outcome; missing historical signal facts are not reconstructed.
+A quiesced settlement can report `cleaned` as well as `not_required`. Saved
+captures keep their recorded outcome; missing historical signal facts are not
+reconstructed.
 
 When the host withholds an unrelated process's ownership token, REA leaves that
 process untouched and records its PID and reason in `cleanup.unverified_processes`
@@ -721,6 +731,10 @@ File-handle retry uses the exact retained owner. After a directory close rejects
 Node does not expose enough handle validity to authorize another native close;
 REA retains that unresolved owner and blocks further captures in the session.
 
+On Linux, Chromium-based apps can leave a readable process environment without
+`REA_PROCESS_RUN_ID`. Cleanup reports an absent token separately from a token
+belonging to another run. In both cases the token check fails closed.
+
 On macOS, changing a Node process's `process.title` can make its run token
 unreadable. Node documents that [setting the title overwrites argv memory](https://nodejs.org/download/release/v24.18.0/docs/api/process.html#processtitle).
 With the pinned toolchain, a live child retained a readable start identity
@@ -729,8 +743,16 @@ as well. A newly started unreadable process can prevent verified cleanup even
 after the selected command exits. REA preserves this uncertainty and leaves
 that process untouched.
 
-Reading those tokens requires compiling a small Swift helper with `xcrun swiftc`.
-By default that compilation reuses Swift's shared module cache, while the
+Reading those tokens uses a small Swift helper. Downstream packages can build it
+from the matching release sources and install it as
+`bridge/process/rea-process-token-reader` under the installed REA package. The
+packaged executable is outside REA's writable caches and temporary workspace.
+A package can also supply `bridge/native/rea-native-ui` from the matching release
+for native UI observation, which keeps the existing host permissions.
+
+Without a packaged ownership helper or with an explicit compiler or module
+cache selection, REA prepares the helper using the Swift toolchain. The default
+compiler is `xcrun swiftc`. By default compilation reuses Swift's shared module cache, while the
 compiler's intermediate objects stay inside the per-run temporary root that REA
 removes afterwards. Set `REA_DARWIN_MODULE_CACHE_PATH` to a writable directory
 when a shared cache is unavailable, for example under an enforced write

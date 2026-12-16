@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
+import { addAbortListener } from "node:events";
 import type { Readable, Writable } from "node:stream";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -144,10 +145,11 @@ class ActiveWorkerStdin {
     }
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      let abortListener: ReturnType<typeof addAbortListener> | undefined;
       const finish = (outcome: () => void): void => {
         if (settled) return;
         settled = true;
-        signal.removeEventListener("abort", onAbort);
+        abortListener?.[Symbol.dispose]();
         this.stdin.off("error", onStreamError);
         this.stdin.off("close", onStreamClose);
         outcome();
@@ -174,7 +176,7 @@ class ActiveWorkerStdin {
           ),
         );
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      abortListener = addAbortListener(signal, onAbort);
       this.stdin.once("error", onStreamError);
       this.stdin.once("close", onStreamClose);
       this.stdin.write(frame, (err) => {

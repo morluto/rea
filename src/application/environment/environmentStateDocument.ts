@@ -215,8 +215,9 @@ interface EntityCheck {
   readonly seen: Set<string>;
 }
 
-const entityKey = (entity: Pick<StateEntity, "type" | "collection" | "id">) =>
-  environmentEntityKey(entity.type, entity.collection, entity.id);
+export const entityKey = (
+  entity: Pick<StateEntity, "type" | "collection" | "id">,
+) => environmentEntityKey(entity.type, entity.collection, entity.id);
 
 /** The first problem with an entity's view values: each names an item or list view of its type once and keeps its identity. */
 const viewFieldsProblem = (

@@ -1,3 +1,4 @@
+import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import assert from "node:assert/strict";
 import { constants } from "node:buffer";
 import { createHash } from "node:crypto";
@@ -11,6 +12,7 @@ import { join } from "node:path";
 import { finished } from "node:stream/promises";
 
 import { createCliShell } from "#dist/cli/cliShell.js";
+import { CliOutcome } from "#dist/cliLogging.js";
 import { registerCliCommand } from "#dist/cli/commandRegistry.js";
 import { estimateTokenCount } from "tokenx";
 
@@ -139,6 +141,7 @@ await withVerifierFixture(fixture, async () => {
   registerCliCommand(cli, metadata.command, {
     run: async () => {
       assert.equal(await output.write(evidence, metadata), true);
+      return new CliOutcome(undefined);
     },
   });
   await cli.serve(argv, {
@@ -157,9 +160,7 @@ await withVerifierFixture(fixture, async () => {
   assert.equal(output.error, undefined);
   assert.equal(unexpectedOutputBytes, 0);
 
-  const actualHash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) actualHash.update(chunk);
-  const digest = actualHash.digest("hex");
+  const digest = await sha256File(path);
   assert.equal(digest, expectedHash.digest("hex"));
   assert.equal((await stat(path)).size, expectedBytes);
   let verifiedTokenCount;

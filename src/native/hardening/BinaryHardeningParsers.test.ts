@@ -208,6 +208,9 @@ it("rejects truncated, duplicate and over-budget ELF tables", () => {
   expect(() => readElfHardening(wide)).toThrow(
     expect.objectContaining({ maximum_bytes: 65_536, unit: "entries" }),
   );
+  const wideRaised = readElfHardening(wide, undefined, undefined, 65_537);
+  expect(wideRaised.status).toBe("parsed");
+  expect(findRow(wideRaised.rows, "nx").state).toBe("enabled");
   const overBudget = readElfHardening(
     elfHardeningFixture({ symbolBudget: true }),
   );
@@ -215,9 +218,19 @@ it("rejects truncated, duplicate and over-budget ELF tables", () => {
   expect(findRow(overBudget.rows, "nx").state).toBe("enabled");
   expect(findRow(overBudget.rows, "stack_protector")).toMatchObject({
     state: "unknown",
-    note: expect.stringContaining("structural budget"),
+    note: expect.stringContaining("table allowance"),
   });
   expect(findRow(overBudget.rows, "fortify").state).toBe("unknown");
+  const withStackChk = elfHardeningFixture({ stackChk: true });
+  expect(() => readElfHardening(withStackChk, undefined, undefined, 1)).toThrow(
+    expect.objectContaining({ maximum_bytes: 1, unit: "entries" }),
+  );
+  expect(
+    findRow(
+      readElfHardening(withStackChk, undefined, undefined, 16).rows,
+      "stack_protector",
+    ).state,
+  ).toBe("enabled");
   const longPath = "A".repeat(70000);
   const longRpath = readElfHardening(elfHardeningFixture({ rpath: longPath }));
   expect(findRow(longRpath.rows, "rpath")).toMatchObject({
@@ -306,9 +319,10 @@ it("reports PE DllCharacteristics, GuardFlags and directory presence", async () 
   expect(findRow(unmappedImage.rows, "cfg_instrumented").state).toBe("unknown");
   expect(findRow(unmappedImage.rows, "dynamic_base").state).toBe("enabled");
   expect(findRow(unmappedImage.rows, "guard_cf").state).toBe("enabled");
+  // A zero TLS RVA declares no TLS directory, so GuardFlags stays readable.
   const halfTls = peHardeningImage({ malformed: "tls-half" });
   const halfTlsImage = await readPeHardening(halfTls, peArtifact(halfTls));
-  expect(findRow(halfTlsImage.rows, "cfg_instrumented").state).toBe("unknown");
+  expect(findRow(halfTlsImage.rows, "cfg_instrumented").state).toBe("enabled");
   expect(findRow(halfTlsImage.rows, "nx_compat").state).toBe("enabled");
   const narrow = peHardeningImage({ bits: 32, characteristics: 0x4160 });
   const narrowImage = await readPeHardening(narrow, peArtifact(narrow));
@@ -467,8 +481,12 @@ it("keeps Mach-O siblings when one slice is big-endian, mismatched or malformed"
   expect(findRow(hugeSymbols?.rows ?? [], "pie").state).toBe("enabled");
   expect(findRow(hugeSymbols?.rows ?? [], "stack_protector")).toMatchObject({
     state: "unknown",
-    note: expect.stringContaining("structural budget"),
+    note: expect.stringContaining("max_table_entries"),
   });
+  const hugeRaised = (await readMachoHardening(hugeSlice, undefined, 65537))[0];
+  expect(findRow(hugeRaised?.rows ?? [], "stack_protector").note).not.toContain(
+    "max_table_entries",
+  );
   // The fixture ends with one string-table NUL after its symbol array.
   const truncatedSymbols = hugeSlice.subarray(0, -2);
   const truncatedStrings = hugeSlice.subarray(0, -1);
@@ -2038,4 +2056,74 @@ it("locates the __restrict section that makes dyld restrict an image", async () 
       bytes.subarray(section.offset, section.offset + section.bytes).toString(),
     ).toBe("__restrict\0\0\0\0\0\0");
   }
+});
+
+it("bounds the ELF dynamic table by max_structure_bytes", () => {
+  const fixture = elfHardeningFixture({ sections: false });
+  // Pad the image so PT_DYNAMIC can declare zero entries after its DT_NULL.
+  const bytes = Buffer.concat([fixture, Buffer.alloc(1024)]);
+  const phoff = Number(bytes.readBigUInt64LE(32));
+  const phnum = bytes.readUInt16LE(56);
+  let dynamicSize = 0;
+  for (let index = 0; index < phnum; index++) {
+    const at = phoff + index * 56;
+    if (bytes.readUInt32LE(at) !== 2) continue;
+    const offset = Number(bytes.readBigUInt64LE(at + 8));
+    dynamicSize = Math.floor((bytes.length - offset) / 16) * 16;
+    bytes.writeBigUInt64LE(BigInt(dynamicSize), at + 32);
+    bytes.writeBigUInt64LE(BigInt(dynamicSize), at + 40);
+  }
+  const tableBytes = Math.max(64, phnum * 56);
+  expect(dynamicSize).toBeGreaterThan(tableBytes);
+  expect(() => readElfHardening(bytes, undefined, tableBytes)).toThrow(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        limit: {
+          name: "max_structure_bytes",
+          maximum: tableBytes,
+          required: dynamicSize,
+        },
+      }),
+    }),
+  );
+  expect(readElfHardening(bytes, undefined, dynamicSize).format).toBe("elf");
+  // A partial row stays a malformed target, not a budget refusal.
+  const partial = Buffer.from(bytes);
+  for (let index = 0; index < phnum; index++) {
+    const at = phoff + index * 56;
+    if (partial.readUInt32LE(at) !== 2) continue;
+    partial.writeBigUInt64LE(BigInt(dynamicSize - 8), at + 32);
+    partial.writeBigUInt64LE(BigInt(dynamicSize - 8), at + 40);
+  }
+  expect(() => readElfHardening(partial, undefined, tableBytes)).toThrow(
+    "not a whole number of entries",
+  );
+});
+
+it("enforces maxTableEntries on ELF symbol tables and rejects non-finite budgets fail-closed", async () => {
+  const manySymbols = elfHardeningFixture({
+    stackChk: true,
+    extraSymbols: 20,
+  });
+  const degraded = readElfHardening(manySymbols, undefined, undefined, 16);
+  expect(degraded.status).toBe("parsed");
+  expect(findRow(degraded.rows, "stack_protector")).toMatchObject({
+    state: "unknown",
+    note: expect.stringContaining("max_table_entries"),
+  });
+  const raised = readElfHardening(manySymbols, undefined, undefined, 64);
+  expect(findRow(raised.rows, "stack_protector")).toMatchObject({
+    state: "enabled",
+    note: null,
+  });
+  expect(() =>
+    readElfHardening(manySymbols, undefined, undefined, Number.NaN),
+  ).toThrow(expect.objectContaining({ unit: "entries" }));
+
+  const macho = machoHardeningFixture({ stackChk: true });
+  const machoNan = (await readMachoHardening(macho, undefined, Number.NaN))[0];
+  expect(findRow(machoNan?.rows ?? [], "stack_protector")).toMatchObject({
+    state: "unknown",
+    note: expect.stringContaining("max_table_entries"),
+  });
 });

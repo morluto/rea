@@ -4,6 +4,7 @@ import {
   declaredOptionType,
   isCountOption,
   optionFlagName,
+  optionKeysByFlag,
 } from "./optionFields.js";
 
 /**
@@ -198,20 +199,14 @@ const enumValues = (field: z.ZodType): readonly string[] | undefined => {
     : undefined;
 };
 
-/** Resolve `--foo-bar`, `--fooBar` or a short alias to its option key. */
+/** Resolve `--foo-bar` or a short alias to its option key. */
 const optionKey = (
   token: string,
   options: z.ZodObject,
   alias: Readonly<Record<string, string>> | undefined,
 ): string | undefined => {
-  const keys = Object.keys(options.shape);
-  if (token.startsWith("--")) {
-    const raw = token.slice(2);
-    return (
-      keys.find((key) => optionFlagName(key) === raw) ??
-      (keys.includes(raw) ? raw : undefined)
-    );
-  }
+  if (token.startsWith("--"))
+    return optionKeysByFlag(Object.keys(options.shape)).get(token.slice(2));
   if (token.length === 2 && alias !== undefined)
     return Object.entries(alias).find(([, short]) => short === token[1])?.[0];
   return undefined;
@@ -362,18 +357,15 @@ export const formatCompletions = (
         .map(({ value, noSpace }) => (noSpace ? `${value}\x01` : value))
         .join("\v");
     case "zsh":
+    case "fish": {
+      const separator = shell === "zsh" ? ":" : "\t";
       return candidates
         .map(({ value, description }) => {
-          const escaped = value.replaceAll(":", "\\:");
-          return description ? `${escaped}:${description}` : escaped;
+          const text = shell === "zsh" ? value.replaceAll(":", "\\:") : value;
+          return description ? `${text}${separator}${description}` : text;
         })
         .join("\n");
-    case "fish":
-      return candidates
-        .map(({ value, description }) =>
-          description ? `${value}\t${description}` : value,
-        )
-        .join("\n");
+    }
     case "nushell":
       return JSON.stringify(
         candidates.map(({ value, description }) =>

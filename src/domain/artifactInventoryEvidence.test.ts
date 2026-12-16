@@ -13,14 +13,21 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
-import { createArtifactInspection } from "./artifactInspection.js";
+import {
+  artifactInspectionSources,
+  createArtifactInspection,
+} from "./artifactInspection.js";
 import {
   ArtifactInventoryValidationError,
   ArtifactInventoryCarrierError,
   parseArtifactInventoryEvidence,
   parseArtifactInspectionInventoryResult,
 } from "./artifactInventoryEvidence.js";
-import { createEvidence } from "./evidence.js";
+import {
+  createEvidence,
+  immutableEvidence,
+  isImmutableEvidence,
+} from "./evidence.js";
 
 const inventoryEvidence = ARTIFACT_COMPARISON_EXAMPLE.left;
 const target = inventoryEvidence.subject;
@@ -65,12 +72,39 @@ it.each([
   expect(() => parseArtifactInventoryEvidence(carrier)).toThrow(
     EvidenceIntegrityError,
   );
+  // The same authenticated page must fail graph validation inside a sealed inspection.
+  const nested = freezeJsonSnapshot({
+    ...inspection,
+    substeps: [
+      {
+        ...inspection.substeps[0]!,
+        evidence_id: carrier.evidence_id,
+        evidence: carrier,
+      },
+    ],
+  });
+  expect(() => parseArtifactInspectionInventoryResult(nested, target)).toThrow(
+    ArtifactInventoryValidationError,
+  );
 });
 
 it("accepts an inspection whose carrier, declaration, and substep identities agree", () => {
   expect(
     parseArtifactInventoryEvidence(inspectionEvidence(inspection)).inventory,
   ).toMatchObject({ complete: true, coverage: { status: "complete" } });
+});
+
+it("reuses an admitted snapshot instead of authenticating it twice", () => {
+  // Adapters seal their admitted record once; every later parse of that same
+  // object is a snapshot hit, so the nested inventory is never re-hashed a
+  // second time on the way into a workflow.
+  const sealed = immutableEvidence(inspectionEvidence(inspection));
+  const parsed = parseArtifactInventoryEvidence(sealed);
+  expect(parsed.evidence[0]).toBe(sealed);
+  expect(parsed.inventory).toMatchObject({
+    complete: true,
+    coverage: { status: "complete" },
+  });
 });
 
 it("rejects an inspection carrier whose Evidence subject disagrees with its nested inventory", () => {
@@ -121,6 +155,23 @@ it("rejects a substep evidence ID that disagrees with its authenticated nested E
   );
 });
 
+it("keeps the supplied sealed inventory Evidence as the inspection's substep and source", () => {
+  const sealed = immutableEvidence(structuredClone(inventoryEvidence));
+  expect(isImmutableEvidence(sealed)).toBe(true);
+  const inspection = createArtifactInspection(sealed);
+  expect(inspection.substeps[0]!.evidence).toBe(sealed);
+  expect(artifactInspectionSources(freezeJsonSnapshot(inspection))).toEqual([
+    sealed,
+  ]);
+  expect(artifactInspectionSources(inspection)[0]).toBe(sealed);
+
+  // An unsealed copy is authenticated and sealed before it is kept.
+  const copy = structuredClone(inventoryEvidence);
+  const kept = createArtifactInspection(copy).substeps[0]!.evidence;
+  expect(isImmutableEvidence(kept)).toBe(true);
+  expect(kept).toEqual(sealed);
+});
+
 it("retains the authenticated parent's nested facts without a second inventory copy", () => {
   const owned = freezeJsonSnapshot(createArtifactInspection(inventoryEvidence));
   const parsed = parseArtifactInspectionInventoryResult(owned, target);
@@ -128,6 +179,19 @@ it("retains the authenticated parent's nested facts without a second inventory c
   expect(parsed.inventory.nodes[0]).toBe(
     owned.substeps[0]!.evidence.normalized_result.nodes[0],
   );
+});
+
+it("keeps mutable inspection pages detached and reuses a sealed file snapshot", () => {
+  const input = structuredClone(inspection);
+  const mutable = parseArtifactInspectionInventoryResult(input, target);
+  const page = mutable.inspection.substeps[0]!.evidence.normalized_result;
+  expect(mutable.inventory.nodes[0]).not.toBe(page.nodes[0]);
+  const sealed = freezeJsonSnapshot(input);
+  const nested = sealed.substeps[0]!.evidence;
+  expect(isImmutableEvidence(nested)).toBe(false);
+  const parsed = parseArtifactInspectionInventoryResult(sealed, target);
+  expect(parsed.inventory.nodes[0]).toBe(nested.normalized_result.nodes[0]);
+  expect(parsed.inventory).toEqual(mutable.inventory);
 });
 
 it.each([0, 1])(
@@ -138,6 +202,10 @@ it.each([0, 1])(
     input.coverage.substeps_completed = input.substeps.length;
     expect(
       parseArtifactInspectionInventoryResult(input, target).inventory.complete,
+    ).toBe(true);
+    expect(
+      parseArtifactInventoryEvidence(inspectionEvidence(input)).inventory
+        .complete,
     ).toBe(true);
     input.substeps[index]!.evidence.evidence_id = `ev_${"f".repeat(64)}`;
     expect(() =>

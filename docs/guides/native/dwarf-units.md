@@ -19,9 +19,14 @@ requires an absolute filesystem path:
 }
 ```
 
-A universal Mach-O needs `architecture` (`x86`, `x86_64`, `arm`, or `arm64`).
-The same value is rejected for every other image. A `.dSYM` bundle is not
-opened. Pass the DWARF file inside the bundle.
+A universal Mach-O needs `architecture` (`x86`, `x86_64`, `arm`, `arm64`,
+`arm64e`, or `arm64e.x1`). A CPU family with one slice is selected by its family
+name; `arm64e` and `arm64e.x1` each read only a slice of that subtype, as
+`lipo -thin` does. When several slices share the family, `arm64` reads the
+`arm64` (or `arm64v8`) slice and `x86_64` the canonical `x86_64` slice, and a
+value that matches no slice or several is refused. The same value is rejected
+for every other image. A `.dSYM` bundle is not opened. Pass the DWARF file
+inside the bundle.
 
 ## Observations
 
@@ -31,13 +36,18 @@ Each call returns the artifact path, SHA-256, and byte length, the container
 file-backed. Section rows keep the stored name, file offset, stored size, and
 `compression` (`none`, `zlib`, or `zstd`). ELF `SHF_COMPRESSED` zlib and zstd
 payloads, and legacy GNU `.zdebug_*` and Mach-O `__zdebug_*` zlib payloads, are
-decompressed within a fixed allowance. A declared size above that allowance
-fails the call. Mach-O sections are read only from the `__DWARF` segment.
+decompressed within `max_decompressed_bytes` (default 256 MiB, at most 1 GiB, CLI
+`--max-decompressed-bytes`), which budgets decompression across every compressed
+section of the image, charging the larger of each section's declared
+uncompressed size and compressed payload length (including failed attempts). A
+declared size or cumulative charge above it fails the call with `details.limit`; because
+sections decompress in turn, the refusal reports no `required_value`. Mach-O sections are read only from the `__DWARF` segment.
 `omissions` gives one row per section name and reason, with a count when
 several sections share it.
 
-`units` lists the requested page. `offset` and `limit` select that page.
-`total_units` counts framed units in this file, up to the walk cap. Each unit
+`units` lists the requested page. `offset` and `limit` select that page, and
+`page.next_offset` names the next page's `offset`, or is null when the page
+reaches `total_units`. `total_units` counts every framed unit in this file. Each unit
 row gives its offset inside decompressed `.debug_info`, DWARF version, unit
 type when the header has one, address size, name, `comp_dir`, producer,
 language code and DWARF 5 language name, `dwo_name`, `stmt_list`, and whether
@@ -49,8 +59,7 @@ unit length still frames the next unit.
 
 `coverage.status` is `complete` when every framed unit was visited. Gaps inside
 a visited unit stay in that unit's `issues`, so `complete` does not mean every
-fact resolved. `partial` means a later length could not frame the next unit, the
-walk cap was reached, a declared `.debug_info` could not be decoded, a further
+fact resolved. `partial` means a later length could not frame the next unit, a declared `.debug_info` could not be decoded, a further
 `.debug_info` section was not read, or attribute decoding used up its shared
 work allowance. Each form read and each `DW_FORM_indirect` hop costs one step
 of that allowance; units read after it runs out report `decode_budget`. A `.dwo` object is `partial` because its

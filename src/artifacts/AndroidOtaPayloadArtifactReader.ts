@@ -6,13 +6,18 @@ import type {
   AndroidOtaPartitionMetadata,
   AndroidOtaPayloadMetadata,
 } from "../domain/formatMetadata/androidAndSystemMetadata.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import {
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactEntryContentUnavailable,
   ArtifactReaderFailure,
   copyArtifactEntry,
+  malformedArtifactFor,
+  truncatedArtifact,
   assertProducedEntry,
   type ArtifactEntry,
   type ArtifactReader,
@@ -53,8 +58,13 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
   readonly #entries = new Map<string, AndroidOtaEntry>();
   readonly #streams = new Set<Readable>();
   readonly #source: ArtifactFileSource;
-  readonly #preparation = new ArtifactPreparation();
+  readonly #preparation = new ArtifactPreparation(
+    (signal) => this.#prepare(signal),
+    (signal) => this.#assertOpen(signal),
+  );
   #payload: AndroidOtaPayload | undefined;
+  #coverageStatus: "complete" | "unknown" = "complete";
+  #limitations: string[] = [];
   #closing = false;
 
   constructor(path: string, admitted?: StableRegularFileDescriptor) {
@@ -81,17 +91,13 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     await this.#scope.run(async () => {
       this.#assertOpen(signal);
-      await this.#preparation.run(
-        signal,
-        () => this.#prepare(signal),
-        () => this.#assertOpen(signal),
-      );
+      await this.#preparation.run(signal);
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
     options?.onCoverage?.({
-      status: "complete",
-      limitations: this.#payload?.limitations ?? [],
+      status: this.#coverageStatus,
+      limitations: [...this.#limitations],
     });
     let index = 0;
     for (const entry of this.#entries.values()) {
@@ -135,6 +141,7 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
         blob.set(
           key,
           await readArtifactFileBytes(
+            "android-ota-payload",
             handle,
             payload.header.blobOffset + operation.dataOffset,
             operation.dataLength,
@@ -187,6 +194,8 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
     await this.#source.close();
     this.#entries.clear();
     this.#payload = undefined;
+    this.#coverageStatus = "complete";
+    this.#limitations = [];
   }
 
   provenance(): readonly [] {
@@ -201,22 +210,22 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const { handle, initial } = await this.#source.read(signal);
-    const headerBytes = await readArtifactFileBytes(
+    const readBytes = createExactArtifactRead(
+      "android-ota-payload",
       handle,
-      0,
-      Math.min(initial.size, ANDROID_OTA_HEADER_V2_BYTES),
       initial.size,
       signal,
+    );
+    const headerBytes = await readBytes(
+      0,
+      Math.min(initial.size, ANDROID_OTA_HEADER_V2_BYTES),
     );
     const header = parseAndroidOtaHeader(headerBytes, initial.size);
     if (!header.ok) throw parseFailure(header.error);
     const { manifestOffset, metadataPrefixEnd } = header.value;
-    const metadata = await readArtifactFileBytes(
-      handle,
+    const metadata = await readBytes(
       manifestOffset,
       metadataPrefixEnd - manifestOffset,
-      initial.size,
-      signal,
     );
     const payload = parseAndroidOtaPayload(
       header.value,
@@ -228,23 +237,31 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
     const payloadSignature =
       signatureRange === null
         ? undefined
-        : await readArtifactFileBytes(
-            handle,
-            signatureRange.offset,
-            signatureRange.bytes,
-            initial.size,
-            signal,
-          );
+        : await readBytes(signatureRange.offset, signatureRange.bytes);
     await this.#source.read(signal);
     this.#assertOpen(signal);
     const parsed =
       payloadSignature === undefined
         ? payload
         : withAndroidOtaPayloadSignature(payload.value, payloadSignature);
-    if (!parsed.ok) throw parseFailure(parsed.error);
-    this.#payload = parsed.value;
+    if (parsed.ok) {
+      this.#payload = parsed.value;
+      this.#coverageStatus =
+        parsed.value.blobTruncated || parsed.value.unclaimedSuffixBytes > 0
+          ? "unknown"
+          : "complete";
+      this.#limitations = [...parsed.value.limitations];
+    } else {
+      if (parsed.error.kind === "limit") throw parseFailure(parsed.error);
+      this.#payload = payload.value;
+      this.#coverageStatus = "unknown";
+      this.#limitations = [
+        ...payload.value.limitations,
+        `Optional trailing payload signature could not be parsed: ${parsed.error.message}`,
+      ];
+    }
     this.#entries.clear();
-    for (const partition of parsed.value.partitions) {
+    for (const partition of this.#payload.partitions) {
       const entry = entryFor(partition);
       this.#entries.set(entry.adapterKey, entry);
     }
@@ -281,15 +298,9 @@ export class AndroidOtaPayloadArtifactReader implements ArtifactReader {
   }
 }
 
-const formatFailure = (
-  detail: string,
-  options?: ErrorOptions,
-): ArtifactReaderFailure =>
-  new ArtifactReaderFailure(
-    "format",
-    `${LABEL} is malformed: ${detail}`,
-    options,
-  );
+const FORMAT = "android-ota-payload";
+
+const formatFailure = malformedArtifactFor(FORMAT, LABEL);
 
 const parseFailure = (
   failure: AndroidOtaPayloadParseError,
@@ -305,18 +316,15 @@ const parseFailure = (
         cause: failure,
       });
     case "truncated":
-      return new ArtifactReaderFailure("format", failure.message, {
-        cause: failure,
-      });
+      return truncatedArtifact(FORMAT, failure.message, { cause: failure });
     case "malformed":
       return formatFailure(failure.message, { cause: failure });
   }
 };
 
 /**
- * The inventory already recorded why it will not rebuild this partition, so
- * every refusal stays per-member content that is unavailable. Inventory keeps
- * the partition table and the reason instead of failing the whole scan.
+ * Inventory and reconstruction can both establish why a partition's content
+ * is unavailable. Keep the refusal on the member so the partition table stays available.
  */
 const refusedContent = (
   refusal: NonNullable<AndroidOtaPartition["extractRefusal"]>,
@@ -335,17 +343,13 @@ const reconstructFailure = (
   if (
     failure._tag === "AndroidOtaPayloadUnsupportedOperation" ||
     failure._tag === "AndroidOtaPayloadBlobTruncated"
-  ) {
-    const limitation = androidOtaExtractRefusalLimitation(
+  )
+    return refusedContent(
       failure._tag === "AndroidOtaPayloadBlobTruncated"
         ? "blob_truncated"
         : "unsupported_operations",
+      failure,
     );
-    return new ArtifactEntryContentUnavailable(failure.message, limitation, {
-      traversal: { status: "unknown", limitations: [limitation] },
-      cause: failure,
-    });
-  }
   if (failure._tag === "AndroidOtaPayloadIntegrityFailure")
     return new ArtifactReaderFailure("integrity", failure.message, {
       cause: failure,
@@ -363,6 +367,22 @@ const reconstructFailure = (
 const partitionInfo = (info: AndroidOtaPartition["newPartitionInfo"]) => ({
   size: info.size,
   hash_hex: info.hashHex,
+});
+
+const partitionMetadata = (partition: AndroidOtaPartition) => ({
+  new_partition_info: partitionInfo(partition.newPartitionInfo),
+  old_partition_info:
+    partition.oldPartitionInfo === null
+      ? null
+      : partitionInfo(partition.oldPartitionInfo),
+  version: partition.version,
+  run_postinstall: partition.runPostinstall,
+  postinstall_path: partition.postinstallPath,
+  filesystem_type: partition.filesystemType,
+  operation_counts: [...partition.operationCounts],
+  total_data_length: partition.totalDataLength,
+  merge_operation_count: partition.mergeOperationCount,
+  estimate_cow_size: partition.estimateCowSize,
 });
 
 const entryFor = (partition: AndroidOtaPartition): AndroidOtaEntry => {
@@ -391,19 +411,7 @@ const entryFor = (partition: AndroidOtaPartition): AndroidOtaEntry => {
       index: partition.index,
       name: partition.name,
       extractable: partition.extractable,
-      new_partition_info: partitionInfo(partition.newPartitionInfo),
-      old_partition_info:
-        partition.oldPartitionInfo === null
-          ? null
-          : partitionInfo(partition.oldPartitionInfo),
-      version: partition.version,
-      run_postinstall: partition.runPostinstall,
-      postinstall_path: partition.postinstallPath,
-      filesystem_type: partition.filesystemType,
-      operation_counts: [...partition.operationCounts],
-      total_data_length: partition.totalDataLength,
-      merge_operation_count: partition.mergeOperationCount,
-      estimate_cow_size: partition.estimateCowSize,
+      ...partitionMetadata(partition),
     },
     sourcePath: partition.path,
     partition,
@@ -439,19 +447,7 @@ const toMetadata = (payload: AndroidOtaPayload): AndroidOtaPayloadMetadata => ({
     index: partition.index,
     name: partition.name,
     path: partition.path,
-    new_partition_info: partitionInfo(partition.newPartitionInfo),
-    old_partition_info:
-      partition.oldPartitionInfo === null
-        ? null
-        : partitionInfo(partition.oldPartitionInfo),
-    version: partition.version,
-    run_postinstall: partition.runPostinstall,
-    postinstall_path: partition.postinstallPath,
-    filesystem_type: partition.filesystemType,
-    operation_counts: [...partition.operationCounts],
-    total_data_length: partition.totalDataLength,
-    merge_operation_count: partition.mergeOperationCount,
-    estimate_cow_size: partition.estimateCowSize,
+    ...partitionMetadata(partition),
     extractable: partition.extractable,
   })),
   dynamic_partition_groups: payload.dynamicPartitionGroups.map((group) => ({
