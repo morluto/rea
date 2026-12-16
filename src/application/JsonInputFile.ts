@@ -11,13 +11,14 @@ import { getHeapStatistics } from "node:v8";
 import {
   asStream,
   flushable,
+  getManyValues,
   getFunctionList,
   isFlushable,
   isFunctionList,
   none,
 } from "stream-chain";
 import fun from "stream-chain/fun.js";
-import parser from "stream-json/parser.js";
+import parser, { jsonParser } from "stream-json/parser.js";
 import streamValues from "stream-json/streamers/stream-values.js";
 import streamArray from "stream-json/streamers/stream-array.js";
 
@@ -291,6 +292,7 @@ export const readJsonObjectFile = (
         let consume:
           | ((token: parser.Token) => typeof none | Promise<typeof none>)
           | undefined;
+        const pack = packJsonScalars(operation, stats.size, path);
         await withJsonInputPipeline(signal, (pipelineSignal) =>
           pipeline(
             decodedChunks(
@@ -304,56 +306,58 @@ export const readJsonObjectFile = (
               },
               physicalRead,
             ),
-            asStream(
-              fun(
-                jsonTokenizers(operation, stats.size, path),
-                packJsonScalars(operation, stats.size, path),
-                (token: parser.Token): typeof none | Promise<typeof none> => {
-                  const opens =
-                    token.name === "startObject" || token.name === "startArray";
-                  const closes =
-                    token.name === "endObject" || token.name === "endArray";
-                  if (depth === 0) {
-                    rootObject = token.name === "startObject";
-                  } else if (
-                    rootObject &&
-                    depth === 1 &&
-                    token.name === "keyValue"
-                  ) {
-                    key = token.value;
-                  } else if (rootObject && depth === 1 && !closes) {
-                    const member =
-                      key === undefined ? undefined : members.get(key);
-                    consume = undefined;
-                    if (member !== undefined) {
-                      member.begin();
-                      if (
-                        member.mode === "array" &&
-                        token.name !== "startArray"
-                      ) {
-                        member.reject(
-                          new TypeError(`JSON member ${key} must be an array`),
-                        );
-                      } else {
-                        consume = memberConsumer(
-                          member,
-                          operation,
-                          stats.size,
-                          path,
-                        );
-                      }
+            selectedJsonTokenStream(
+              operation,
+              stats.size,
+              path,
+              signal,
+              (fragment): typeof none | Promise<typeof none> => {
+                const token = pack(fragment);
+                if (token === none) return none;
+                const opens =
+                  token.name === "startObject" || token.name === "startArray";
+                const closes =
+                  token.name === "endObject" || token.name === "endArray";
+                if (depth === 0) {
+                  rootObject = token.name === "startObject";
+                } else if (
+                  rootObject &&
+                  depth === 1 &&
+                  token.name === "keyValue"
+                ) {
+                  key = token.value;
+                } else if (rootObject && depth === 1 && !closes) {
+                  const member =
+                    key === undefined ? undefined : members.get(key);
+                  consume = undefined;
+                  if (member !== undefined) {
+                    member.begin();
+                    if (
+                      member.mode === "array" &&
+                      token.name !== "startArray"
+                    ) {
+                      member.reject(
+                        new TypeError(`JSON member ${key} must be an array`),
+                      );
+                    } else {
+                      consume = memberConsumer(
+                        member,
+                        operation,
+                        stats.size,
+                        path,
+                      );
                     }
-                    key = undefined;
                   }
-                  const selected = consume;
-                  if (opens) depth += 1;
-                  if (closes) depth -= 1;
-                  if (rootObject && depth === 1 && token.name !== "keyValue")
-                    consume = undefined;
-                  if (selected === undefined) return none;
-                  return selected(token);
-                },
-              ),
+                  key = undefined;
+                }
+                const selected = consume;
+                if (opens) depth += 1;
+                if (closes) depth -= 1;
+                if (rootObject && depth === 1 && token.name !== "keyValue")
+                  consume = undefined;
+                if (selected === undefined) return none;
+                return selected(token);
+              },
             ),
             pipelineSignal === undefined ? {} : { signal: pipelineSignal },
           ),
@@ -507,36 +511,79 @@ export const readJsonInputFile = (
   );
 };
 
+const JSON_TOKENIZER_OPTIONS = {
+  jsonStreaming: false,
+  streamValues: false,
+  packKeys: false,
+  packStrings: false,
+  packNumbers: false,
+};
+
+const classifyJsonTokens = <Value>(
+  run: () => Value,
+  operation: string,
+  size: number,
+  path: string,
+): Value => {
+  try {
+    return run();
+  } catch (cause: unknown) {
+    const failure = jsonReadFailure(cause, operation, size, path);
+    if (failure !== undefined) throw failure;
+    // The pinned tokenizer reports grammar violations with plain Error;
+    // native runtime failures keep their distinct types and identities.
+    if (cause instanceof Error && cause.constructor === Error)
+      throw invalidJson(operation, cause.message, { cause });
+    throw cause;
+  }
+};
+
+/** Dispatch a strictly decoded chunk with one async boundary per chunk or accepted row. */
+const selectedJsonTokenStream = (
+  operation: string,
+  size: number,
+  path: string,
+  signal: AbortSignal | undefined,
+  consume: (token: parser.Token) => typeof none | Promise<typeof none>,
+) => {
+  // The tokenizer consumes stream-chain's sentinel when a stream finishes.
+  const tokenize = jsonParser(JSON_TOKENIZER_OPTIONS) as (
+    chunk: string | typeof none,
+  ) => ReturnType<parser.TokenSource>;
+  return asStream(
+    flushable(async (chunk: string | typeof none) => {
+      const tokens = classifyJsonTokens(
+        () => tokenize(chunk),
+        operation,
+        size,
+        path,
+      );
+      if (tokens === none) return none;
+      for (const token of getManyValues(tokens)) {
+        const accepted = consume(token);
+        if (accepted !== none) {
+          await accepted;
+          assertRegularFileActive(signal);
+        }
+      }
+      return none;
+    }),
+  );
+};
+
 /** Keep parser failures inside the tokenizer while retaining synchronous stage fusion. */
 const jsonTokenizers = (
   operation: string,
   size: number,
   path: string,
 ): parser.TokenSource => {
-  const tokenizer = parser({
-    jsonStreaming: false,
-    streamValues: false,
-    packKeys: false,
-    packStrings: false,
-    packNumbers: false,
-  });
+  const tokenizer = parser(JSON_TOKENIZER_OPTIONS);
   if (!isFunctionList(tokenizer))
     throw new Error("JSON tokenizer does not expose its processor stages");
   return fun(
     ...getFunctionList(tokenizer).map((processor) => {
-      const tokenize = (value: unknown): unknown => {
-        try {
-          return processor(value);
-        } catch (cause: unknown) {
-          const failure = jsonReadFailure(cause, operation, size, path);
-          if (failure !== undefined) throw failure;
-          // The pinned tokenizer reports grammar violations with plain Error;
-          // native runtime failures keep their distinct types and identities.
-          if (cause instanceof Error && cause.constructor === Error)
-            throw invalidJson(operation, cause.message, { cause });
-          throw cause;
-        }
-      };
+      const tokenize = (value: unknown): unknown =>
+        classifyJsonTokens(() => processor(value), operation, size, path);
       return isFlushable(processor) ? flushable(tokenize) : tokenize;
     }),
   ) as parser.TokenSource;
