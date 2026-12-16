@@ -32,7 +32,6 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 
-/** Cancels real type-reference work after one real function finishes. */
 public class ReaTypeReferenceCancellationProbe extends GhidraScript {
     private final JsonArray checks = new JsonArray();
 

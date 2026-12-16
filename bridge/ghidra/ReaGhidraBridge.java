@@ -2085,29 +2085,16 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
-    /** Largest find_native_type_references page and decompilation budget; the TypeScript schema owns the same bounds. */
     private static final int MAX_TYPE_REFERENCE_PAGE = 1_000;
     private static final int MAX_TYPE_REFERENCE_FUNCTIONS = 1_024;
-    /** Largest find_native_type_references retained-row budget; the TypeScript schema owns the same bound. */
     private static final int MAX_TYPE_REFERENCE_ROWS = 100_000;
-    /** Failed candidate functions named in coverage; the TypeScript schema owns the same bound. */
     private static final int MAX_TYPE_REFERENCE_FAILURES = 16;
-    /** Longest failure reason kept per failed function, in UTF-16 code units. */
     private static final int MAX_TYPE_REFERENCE_FAILURE_REASON = 1_024;
 
-    /** One observed use of the selected type or field. */
     private record TypeReferenceRow(Address address, Function function, String access, String matched, String source) {}
 
-    /** One candidate function the decompiler did not complete, with Ghidra's reason. */
     private record TypeReferenceFailure(Function function, String code, String reason) {}
 
-    /**
-     * Find listing data, applied signatures and decompiled code that use one
-     * database type or one of its fields. Functions whose applied signature or
-     * variables use the type are decompiled in entry order; type discovery
-     * adds their callers and functions holding typed data of the type. The
-     * decompilation budget is shared and coverage reports what it skipped.
-     */
     private JsonObject findNativeTypeReferences(JsonObject params, SessionDescriptor descriptor) throws Exception {
         requireKeys(params, Set.of("document", "type", "field", "procedure", "discover_types", "max_functions", "max_references", "limit", "cursor"));
         requireDocument(params);
@@ -2123,10 +2110,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         DataType selected = currentProgram.getDataTypeManager().getDataType(typePath);
         if (selected == null)
             throw new RequestFailure("data_type_not_found", "type " + typePath + " is not a category path the analysis database holds");
-        // Members belong to the type a typedef names, so field and enum member
-        // matching unwraps typedefs. A whole-type query keeps the selected
-        // type's identity: a typedef matches its own uses, not every use of
-        // its base type. A field query matches uses of the member owner.
         DataType target = withoutTypedefs(selected);
         DataType declared = fieldName == null ? selected : target;
         if (fieldName != null && !typeHasMember(target, fieldName))
@@ -2144,10 +2127,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         TypeReferenceProgress progress = new TypeReferenceProgress(maxReferences);
         try {
 
-            // Defined data whose type, or a component of it, is the selected type.
             if (fieldName == null) {
-                // Record each match as it is found instead of retaining Ghidra's
-                // LocationReference list, so the row budget bounds listing memory.
                 Accumulator<LocationReference> listing = new Accumulator<>() {
                     private int added;
                     @Override public void add(LocationReference reference) {
@@ -2169,7 +2149,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
             progress.listingComplete = true;
             progress.stage = "signatures";
 
-            // Functions whose applied signature or variables use the type.
             Iterable<Function> functions = scope == null ? currentProgram.getFunctionManager().getFunctions(true) : List.of(scope);
             for (Function function : functions) {
                 monitor.checkCancelled();
@@ -2190,7 +2169,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 }
             }
 
-            // Decompilation candidates: signature users first, then discovered ones.
             progress.signaturesComplete = true;
             progress.stage = "discovery";
             progress.candidates.addAll(progress.signatureFunctions);
@@ -2226,7 +2204,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
                             function.getBody().isEmpty() ? "Ghidra has no function body to decompile."
                                 : "Ghidra completed decompilation without returning C markup.");
                 } catch (RequestFailure decompileFailure) {
-                    // Cancellation and other request failures still end the query.
                     if (!decompileFailure.code.equals("decompile_failed") && !decompileFailure.code.equals("decompile_timed_out"))
                         throw decompileFailure;
                     results = null;
@@ -2324,7 +2301,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
             DataType selected, Function scope) throws Exception {
         JsonArray identity = new JsonArray();
         identity.add("tr1");
-        // One-shot CLI calls open new sessions; bind stable analysis facts instead.
         identity.add(descriptor.targetSha256());
         identity.add(descriptor.profileDigest());
         identity.add(descriptor.providerVersion());
@@ -2345,7 +2321,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return bytesHex(digest.digest());
     }
 
-    /** Cursor digests bind observations; they are not authentication tokens. */
     private static JsonWriter digestWriter(MessageDigest digest) {
         return new JsonWriter(new java.io.OutputStreamWriter(
             new java.security.DigestOutputStream(java.io.OutputStream.nullOutputStream(), digest),
@@ -2366,12 +2341,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return bytesHex(digest.digest());
     }
 
-    /**
-     * Distinct observed rows, retained up to the caller's max_references.
-     * A new row past the budget is not stored and marks the result partial,
-     * so a common type in a large program cannot grow the bridge heap without
-     * bound before paging.
-     */
     private static final class TypeReferenceRows {
         private final Map<String, TypeReferenceRow> rows = new LinkedHashMap<>();
         private final int capacity;
@@ -2405,7 +2374,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         String stage = "listing";
     }
 
-    /** Resolve stored fields after removing typedef wrappers, without changing whole-type identity. */
     private void findListingFieldReferences(
             TypeReferenceRows rows, DataType declared, String fieldName, Function scope)
             throws CancelledException {
@@ -2422,7 +2390,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
             throws CancelledException {
         monitor.checkCancelled();
         Data representative = data;
-        // Like Ghidra's listing search, arrays report the first element only.
         while (representative != null &&
                 representative.getBaseDataType() instanceof ghidra.program.model.data.Array) {
             monitor.checkCancelled();
@@ -2430,12 +2397,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
         if (representative != null) {
             DataType storedType = representative.getBaseDataType();
-            // Pointer storage does not contain the pointed-to member.
             if (!(storedType instanceof ghidra.program.model.data.Pointer) &&
                     usesType(storedType, declared)) {
                 Data field = null;
                 if (storedType instanceof ghidra.program.model.data.Enum enumeration) {
-                    // Preserve Ghidra's named-value and named-flag interpretation.
                     String rendered = representative.getDefaultValueRepresentation();
                     if (enumeration.contains(fieldName) &&
                             (fieldName.equals(rendered) ||
@@ -2575,7 +2540,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
-    /** Defined data is a declaration; incoming references retain their observed access flags. */
     private static String listingTypeReferenceAccess(Reference reference) {
         if (reference == null) return "declaration";
         RefType type = reference.getReferenceType();
@@ -2594,13 +2558,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return current;
     }
 
-    /**
-     * The type itself, or the type reached through pointers, arrays and
-     * typedefs. The walk follows the whole chain rather than stopping at a
-     * depth: Ghidra may hold chains deeper than MAX_C_TYPE_DEPTH, the bound
-     * REA applies only to the types it defines. Past that depth it tracks the
-     * types it visited, so a cyclic chain ends instead of looping.
-     */
     private static boolean usesType(DataType candidate, DataType selected) {
         DataType current = candidate;
         Set<DataType> seen = null;
@@ -2618,13 +2575,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return false;
     }
 
-    /**
-     * Identity of a database type: the same object, or the same category path
-     * and name. Structural equivalence is not identity for a named type: a
-     * typedef and its base, or two same-shaped structures in different
-     * categories, are different types. Pointers and arrays are unnamed derived
-     * types, so they compare by what they derive from.
-     */
     private static boolean sameDataType(DataType candidate, DataType selected) {
         if (candidate == selected) return true;
         if (candidate instanceof ghidra.program.model.data.Pointer || candidate instanceof ghidra.program.model.data.Array)
@@ -2706,7 +2656,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         }
     }
 
-    /** Bit-field tokens name the extraction or insertion, not a field-address computation. */
     private static String bitFieldAccessKind(PcodeOp op) {
         if (op == null) return "unknown";
         return switch (op.getOpcode()) {
@@ -2716,13 +2665,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
         };
     }
 
-    /** How the decompiler's p-code uses the address a field token computes. */
     private static String fieldAccessKind(PcodeOp op) {
         if (op == null) return "unknown";
         if (op.getOpcode() == PcodeOp.LOAD) return "read";
         if (op.getOpcode() == PcodeOp.STORE) return "write";
         if (op.getOutput() == null) return "unknown";
-        boolean[] uses = new boolean[3]; // read, write, escape
+        boolean[] uses = new boolean[3];
         classifyFieldAddress(op.getOutput(), uses);
         if (uses[0] && uses[1]) return "read-write";
         if (uses[1]) return "write";
@@ -2730,13 +2678,6 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return uses[2] ? "address-of" : "unknown";
     }
 
-    /**
-     * Follow the field address through PTRSUB, PTRADD, CAST, COPY and
-     * INT_ADD to the LOAD or STORE that uses it. The walk visits each varnode
-     * of this decompiled function at most once, so it is bounded by the
-     * function's p-code, which the decompiler payload limit already bounds,
-     * and it ends on cycles without a depth cutoff that would hide an access.
-     */
     private static void classifyFieldAddress(Varnode start, boolean[] uses) {
         Set<Varnode> visited = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
         java.util.ArrayDeque<Varnode> pending = new java.util.ArrayDeque<>();
