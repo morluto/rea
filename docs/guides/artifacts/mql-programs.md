@@ -56,7 +56,9 @@ the samples. For EX4 it was 2421 while the MetaTrader 4 terminal reported build
 `version` is a 64-byte slot at 0x2A8. A slot's `state` is `declared`, `empty`
 when the program did not declare it, or `malformed` when the slot is not
 well-formed UTF-16LE; `text` is null unless the state is `declared`. The header
-blocks at 0x20 to 0x2F and 0x78 to 0xA7 are opaque and are not reported.
+block from 0x20 to 0x2F is opaque and unreported in both formats. The same
+applies to 0x78 to 0xA7 in EX5. In EX4, the only field reported in that range
+is the four-byte value at 0xA0 to 0xA3, and only when it is nonzero.
 
 `#property description`, inputs, function names and other source facts are not
 in the readable header. Recovering them would require decrypting the body,
