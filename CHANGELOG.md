@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Finish empty stored archive members directly, preserving carrier identity verification and cancellation ordering.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -170,6 +168,8 @@
 - Reject malformed PE signer attributes, including missing required signed attributes and a content type that disagrees with the enclosing data. [#9006](https://github.com/morluto/rea/pull/9006). Thanks @Plastic-time.
 
 - Report partial managed Protobuf descriptor coverage when the same file name has different decoded bytes, preserving the first definition and identical repeats. [#20070](https://github.com/morluto/rea/pull/20070) Thanks @Plastic-time.
+
+- Finish empty stored archive members directly, preserving carrier identity verification and cancellation ordering.
 
 - Allocate fragmented control-line storage based on bytes received. [#19437](https://github.com/morluto/rea/pull/19437). Thanks @ShuaixinHuang01.
 
