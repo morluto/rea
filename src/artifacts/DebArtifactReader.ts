@@ -62,7 +62,13 @@ const hasArMagic = (bytes: Uint8Array): boolean =>
 class BufferTarStream implements TarByteStream {
   #position = 0;
 
-  constructor(private readonly buffer: Uint8Array) {}
+  constructor(
+    private readonly buffer: Uint8Array,
+    private readonly gzipTail?: {
+      readonly offset: number;
+      readonly bytes: Uint8Array;
+    },
+  ) {}
 
   get position(): number {
     return this.#position;
@@ -81,8 +87,24 @@ class BufferTarStream implements TarByteStream {
     return Promise.resolve(skipped);
   }
 
-  trailingCarrierNonZero(): Promise<TrailingCarrierBytes> {
-    return Promise.resolve({ offset: this.#position, nonZeroBytes: 0 });
+  async trailingCarrierNonZero(
+    signal?: AbortSignal,
+  ): Promise<TrailingCarrierBytes> {
+    const tail = this.gzipTail;
+    if (tail === undefined) return { offset: this.#position, nonZeroBytes: 0 };
+    let nonZeroBytes = 0;
+    for (
+      let position = 0;
+      position < tail.bytes.length;
+      position += CHUNK_BYTES
+    ) {
+      if (position > 0 && position % (64 * CHUNK_BYTES) === 0)
+        await setImmediate();
+      assertArtifactReadActive(signal);
+      for (const byte of tail.bytes.subarray(position, position + CHUNK_BYTES))
+        if (byte !== 0) nonZeroBytes += 1;
+    }
+    return { offset: tail.offset, nonZeroBytes };
   }
 
   close(): void {
@@ -264,6 +286,7 @@ export class DebArtifactReader implements ArtifactReader {
 
   async #findDataMember(signal?: AbortSignal): Promise<{
     readonly name: string;
+    readonly start: number;
     readonly bytes: Uint8Array;
     readonly limitations: readonly string[];
   }> {
@@ -383,6 +406,7 @@ export class DebArtifactReader implements ArtifactReader {
       );
     return {
       name: selected.name,
+      start: selected.start,
       bytes: await readExact(selected.start, selected.size),
       limitations,
     };
@@ -454,13 +478,22 @@ export class DebArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const dataMember = await this.#findDataMember(signal);
-    const tarBytes = await expandDebDataArchive(
+    const expanded = await expandDebDataArchive(
       dataMember.name,
       dataMember.bytes,
       this.#expandedBytesLimit,
       signal,
     );
-    const stream = new BufferTarStream(tarBytes);
+    const consumed = expanded.gzipBytesConsumed;
+    const stream = new BufferTarStream(
+      expanded.bytes,
+      consumed === undefined
+        ? undefined
+        : {
+            offset: dataMember.start + consumed,
+            bytes: dataMember.bytes.subarray(consumed),
+          },
+    );
     let walk;
     try {
       walk = await walkTar(stream, signal, this.#tarLimits);
@@ -482,7 +515,7 @@ export class DebArtifactReader implements ArtifactReader {
       walk.endState === "end-marker" &&
       walk.trailingNonZeroBytes === 0 &&
       walk.omissions.length === 0;
-    this.#tarBytes = tarBytes;
+    this.#tarBytes = expanded.bytes;
     this.#entries = entries;
     this.#omissions = [...walk.omissions];
     this.#coverage = {

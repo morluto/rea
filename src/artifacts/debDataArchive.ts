@@ -4,7 +4,10 @@ import { decodeXz, type XzDecodeFailure } from "../compression/xzDecoder.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { ZSTANDARD_WINDOW_LOG_MAX } from "../domain/compression/zstandardExactFrame.js";
 import { debArchiveCompressionFromName } from "../domain/deb/debPackage.js";
-import { gunzip, isGzip } from "../domain/desktop/gzipDocument.js";
+import {
+  gunzipWithConsumedBytes,
+  isGzip,
+} from "../domain/desktop/gzipDocument.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
   ArtifactReaderFailure,
@@ -127,12 +130,17 @@ const expandXzData = async (
   return out.value;
 };
 
-export const expandDebDataArchive = (
+interface ExpandedDebDataArchive {
+  readonly bytes: Uint8Array;
+  readonly gzipBytesConsumed?: number;
+}
+
+export const expandDebDataArchive = async (
   name: string,
   bytes: Uint8Array,
   maxBytes: number,
   signal: AbortSignal | undefined,
-): Promise<Uint8Array> | Uint8Array => {
+): Promise<ExpandedDebDataArchive> => {
   const fromName = debArchiveCompressionFromName(name);
   const compression =
     fromName !== "unknown" && fromName !== "none"
@@ -148,19 +156,24 @@ export const expandDebDataArchive = (
   if (compression === "none") {
     if (bytes.length > maxBytes)
       throw debExpandedBytesLimitFailure(maxBytes, bytes.length);
-    return bytes;
+    return { bytes };
   }
   if (compression === "gzip") {
-    const out = gunzip(bytes, maxBytes);
+    const out = gunzipWithConsumedBytes(bytes, maxBytes);
     if (!out.ok) {
       if (out.error === "too_large")
         throw debExpandedBytesLimitFailure(maxBytes);
       throw malformedArtifact("deb", `${name} is not a readable gzip stream.`);
     }
-    return out.value;
+    return {
+      bytes: out.value.bytes,
+      gzipBytesConsumed: out.value.consumedBytes,
+    };
   }
-  if (compression === "zstd") return expandZstdData(name, bytes, maxBytes);
-  if (compression === "xz") return expandXzData(name, bytes, maxBytes, signal);
+  if (compression === "zstd")
+    return { bytes: expandZstdData(name, bytes, maxBytes) };
+  if (compression === "xz")
+    return { bytes: await expandXzData(name, bytes, maxBytes, signal) };
   throw unsupportedArtifact(
     "deb",
     `Unsupported .deb data archive compression (${compression}) for ${name}.`,

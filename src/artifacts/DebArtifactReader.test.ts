@@ -320,6 +320,63 @@ it("preserves duplicate tar members with distinct keys and marks trailing non-ze
   expect(coverage?.status).toBe("unknown");
 });
 
+it.each([
+  { name: "no tail", tail: Buffer.alloc(0), nonZeroBytes: 0 },
+  { name: "zero padding", tail: Buffer.alloc(4), nonZeroBytes: 0 },
+  {
+    name: "trailing bytes",
+    tail: Buffer.from([0, 0x20, 0, 0x20]),
+    nonZeroBytes: 2,
+  },
+])(
+  "reports gzip carrier coverage for $name",
+  async ({ tail, nonZeroBytes }) => {
+    const tar = Buffer.concat([
+      tarHeader("usr/share/doc/example.txt", 0),
+      Buffer.alloc(1024),
+    ]);
+    const gzip = gzipSync(tar);
+    const packageBytes = buildDebArchive(
+      "data.tar.gz",
+      Buffer.concat([gzip, tail]),
+    );
+    const start = packageBytes.indexOf(gzip);
+    expect(start).toBeGreaterThan(0);
+    const path = await createTestTempFile(
+      "rea-deb-gzip-tail-",
+      "example.deb",
+      packageBytes,
+    );
+    const reader = new DebArtifactReader(path);
+    let coverage:
+      | { status: string; limitations: readonly string[] }
+      | undefined;
+    const paths: string[] = [];
+    try {
+      for await (const entry of reader.entries(undefined, {
+        onCoverage: (result) => {
+          coverage = result;
+        },
+      }))
+        paths.push(entry.path);
+    } finally {
+      await reader.close();
+    }
+    expect(paths).toEqual(["usr/share/doc/example.txt"]);
+    expect(coverage?.status).toBe(nonZeroBytes === 0 ? "complete" : "unknown");
+    const tailNotes = coverage?.limitations.filter((message) =>
+      message.includes("follow the gzip stream"),
+    );
+    expect(tailNotes).toEqual(
+      nonZeroBytes === 0
+        ? []
+        : [
+            `${String(nonZeroBytes)} non-zero byte(s) follow the gzip stream at file offset ${String(start + gzip.length)}; they were not inventoried.`,
+          ],
+    );
+  },
+);
+
 it("extracts Debian packages using BSD #1/N inline member names", async () => {
   const payload = Buffer.from("bsd inline payload", "utf8");
   const block = Buffer.alloc(512, 0);
