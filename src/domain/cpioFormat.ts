@@ -12,7 +12,6 @@ import { err, ok, type Result } from "./result.js";
  * named `TRAILER!!!` ends an archive. The kernel accepts several archives in
  * one buffer, separated by zero bytes.
  */
-export const CPIO_FORMAT = "cpio";
 export const CPIO_NEWC_HEADER_BYTES = 110;
 export const CPIO_TRAILER_NAME = "TRAILER!!!";
 const MAGIC_BYTES = 6;
