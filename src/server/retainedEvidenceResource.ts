@@ -13,7 +13,7 @@ import { nodeStringCeilingRecovery } from "../config/mcpResponseBudget.js";
 import type { Evidence } from "../domain/evidence.js";
 import { jsonParts, jsonStringCodeUnits } from "../domain/jsonSerialization.js";
 import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
-import { RETAINED_SUMMARY_VIEW_TOOL } from "./retainedSummaryDelivery.js";
+import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -30,7 +30,7 @@ export const retainedEvidenceUri = (evidenceId: string): string =>
 const READ_ENVELOPE_BYTES = 1_024;
 
 const pagingCall = (evidenceId: string) => ({
-  operation: RETAINED_SUMMARY_VIEW_TOOL,
+  operation: INSPECT_ANALYSIS_VIEW_OPERATION,
   arguments: {
     source: { kind: "retained-evidence", evidence_id: evidenceId },
     view: { kind: "evidence-json", offset: 0 },
