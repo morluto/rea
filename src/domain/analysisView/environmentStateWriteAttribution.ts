@@ -254,6 +254,7 @@ export class WriteEffects {
   ): void {
     const [entity, collection] = effect.targets as [string, string?];
     const changed = effect.changed?.fields ?? effect.fields ?? [];
+    const accumulated = new Set(effect.changed?.accumulated);
     const whole = effect.fields === undefined;
     this.#overwrite(
       touched,
@@ -262,7 +263,7 @@ export class WriteEffects {
         whole,
         fields: new Set(
           (effect.overwrites ?? changed).filter(
-            (field) => !effect.changed?.accumulated.includes(field),
+            (field) => !accumulated.has(field),
           ),
         ),
         pointers: effect.pointers === true,
