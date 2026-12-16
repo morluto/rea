@@ -1689,6 +1689,29 @@ it.each([9, 10])(
     ).toBe(conflict);
   },
 );
+it.each([
+  ["declares no argument records", "", 0],
+  ["declares only a parameter constant bank", "040a08000100000010020800", null],
+  ["declares only constant-bank parameter offsets", "040c040000000000", null],
+] as const)(
+  "reads a CUBIN kernel whose nv.info %s",
+  async (_case, argumentRecords, expected) => {
+    const nvccZeroParameterKernelInfo =
+      "043704007e00000003500000031bff00041c0400100000000436040008000000";
+    const result = await inspectSuccessfully(
+      cubinFixture({
+        kernelInfo: `${nvccZeroParameterKernelInfo}${argumentRecords}`,
+      }),
+    );
+    expect(result.value.kernels[0]).toMatchObject({
+      name: "add_one",
+      parameter_count: expected,
+      parameter_bytes: expected,
+      parameters: [],
+    });
+    expect(result.value.objects[0]!.inspection).toBe("complete");
+  },
+);
 it("iterates flat concatenated fatbins beyond the genuine container nesting limit", async () => {
   const result = await inspectSuccessfully(
     Buffer.concat(Array.from({ length: 20 }, () => cudaFixture())),

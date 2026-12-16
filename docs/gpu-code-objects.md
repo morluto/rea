@@ -152,7 +152,10 @@ Kernel representations have different meanings:
     unknown shared-memory declarations keep their known facts with an unknown
     value, explicit limitations and partial coverage.
 - **CUBIN** identifies CUDA entry symbols and reads numeric `nv.info` records,
-  including V2 kernel-parameter sizes, and native section declarations. Global
+  including V2 kernel-parameter sizes, and native section declarations. A
+  kernel whose `nv.info` section has no parameter-area record (parameter info,
+  bank, offsets or size), as nvcc emits for a kernel without parameters,
+  reports zero parameters and zero parameter bytes. Global
   register declarations also cover compilers that leave the older text-section
   register field empty. Conflicting register declarations keep the physical
   count unknown, preserve the kernel's other facts, and mark object, report and

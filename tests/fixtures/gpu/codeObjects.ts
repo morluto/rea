@@ -119,6 +119,7 @@ export const cubinFixture = (
     flags?: number;
     extendedSectionIndex?: boolean;
     v2ParameterSize?: number;
+    kernelInfo?: string;
   } = {},
 ): Buffer => {
   const name = options.name ?? "add_one";
@@ -195,7 +196,10 @@ export const cubinFixture = (
         type: 0x70000000,
         link: 3,
         info: textSectionIndex,
-        bytes: info,
+        bytes:
+          options.kernelInfo === undefined
+            ? info
+            : Buffer.from(options.kernelInfo, "hex"),
       },
       ...[
         { suffix: "", size: options.shared ?? 1056 },
