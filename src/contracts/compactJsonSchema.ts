@@ -1,3 +1,4 @@
+import { appendAll } from "../domain/appendAll.js";
 import { Budget } from "../domain/budget.js";
 import { isRecord } from "../kernel/isRecord.js";
 import {
@@ -551,7 +552,7 @@ const reducedItemSchema = (
   for (const { schema, scope } of alternatives) {
     const detected = detectedTypes(schema, references, scope);
     if (detected === undefined || detected.length === 0) return {};
-    types.push(...detected);
+    appendAll(types, detected);
   }
   const unique = [...new Set(types)];
   if (!unique.includes("array")) return typedAlternatives(unique);
@@ -560,7 +561,7 @@ const reducedItemSchema = (
   for (const { schema, scope } of alternatives) {
     const items = arrayItemAlternatives(schema, references, scope);
     if (items === undefined) return { type: "array", items: {} };
-    nested.push(...items);
+    appendAll(nested, items);
   }
   return {
     type: "array",
@@ -659,7 +660,7 @@ const literalUnionValues = (
     if (!isSchemaObject(resolved)) return undefined;
     types.add(resolved.type);
     if (Object.hasOwn(resolved, "const")) values.push(resolved.const);
-    else if (Array.isArray(resolved.enum)) values.push(...resolved.enum);
+    else if (Array.isArray(resolved.enum)) appendAll(values, resolved.enum);
     else return undefined;
   }
   const [type] = types;
