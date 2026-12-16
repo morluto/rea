@@ -384,8 +384,6 @@ describe("Ghidra MCP native API evidence", () => {
         boundary: { available: true },
       });
       expect(recovered.evidence_id).not.toBe(degraded.evidence_id);
-      // A successful observation remains live too. A later refusal must not
-      // be hidden by replaying the recovered dossier or its composed answer.
       failed = true;
       expect(await inspect()).toEqual(degraded);
       expect(harness.session.evidenceById(recovered.evidence_id)).toEqual(

@@ -50,5 +50,3 @@ export function planChanges(
   request: ChangePlanRequest,
   repository: ChangePlanRepository,
 ): ChangePlan;
-
-export function gitRepository(cwd?: string): ChangePlanRepository;

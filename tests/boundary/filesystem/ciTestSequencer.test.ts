@@ -46,7 +46,6 @@ describe("CI test history", () => {
     expect(
       parseTestDurations('{"version": 1, "success": false, "files": []}', root),
     ).toBeUndefined();
-    // Legacy test-body spans must not be mixed with complete module costs.
     expect(
       parseTestDurations(
         JSON.stringify({

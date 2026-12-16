@@ -30,14 +30,11 @@ import { resolvePointer } from "./viewPointer.js";
 import { selectorOf } from "./viewSelector.js";
 import { isRecord, ownField as own } from "../../kernel/isRecord.js";
 
-/** A value a selector can carry and that stays the same between saves. */
 const selectable = (value: string) =>
   !value.includes("][") && !isTimestamp(value) && !isPlaceholder(value);
 
-/** An attribute name a selector can carry. */
 const attributeName = (key: string) => key !== "" && !/[=[\]]/u.test(key);
 
-/** Two-attribute selectors from the attributes `paired`, the best ranked pairs first. */
 const pairsOf = (paired: readonly (Attribute & { tier: number })[]) =>
   paired
     .flatMap((first, index) =>
@@ -49,29 +46,6 @@ const pairsOf = (paired: readonly (Attribute & { tier: number })[]) =>
     .toSorted((left, right) => left.tier - right.tier)
     .map(({ suffix }) => suffix);
 
-/**
- * The selectors that could name a member, most general first: `[name=N]`;
- * then its identifiers, a `name` attribute first; then each other attribute
- * by itself, a name-like key, a worded value or a small integer first; then
- * two of the best `MAX_PAIRED` of those together; then a coordinate, a long
- * number or a token by itself, and an id an ODF app numbers anew on each save
- * (`isSaveNumberedId`); then what its children hold, for an element no
- * identifier names (`childCandidates`): a child element's text, as Osmo's
- * record by `[>first_name=Delphine]`, an identifier a child carries, as
- * Glade's `<child>` by `[>object@id=submit_button]`, then text a child joins
- * from its own elements; last, an id the app generates (`isGeneratedId`), as
- * Freeplane's `ID_329023692`, or a GUID in any attribute, as VYM's `uuid`,
- * after an identifier numbering the members by save position
- * (`memberPositionKeys`), as Parley's `<entry id="6">`, where a child's text
- * names the member.
- * All are counted over every sibling, so a selector several siblings match
- * is never taken for one naming a member alone; but an element with
- * identifying attributes is keyed by those alone,
- * so one whose identifiers are new is another element, whatever else it
- * shares. An identifier the app numbers by position (`positional`) names no
- * member. The ids number the name among those seen, so a name is spelled
- * into a selector only once one is chosen, not per attribute.
- */
 const candidatesOf = (
   member: JsonValue,
   names: Map<string, number>,
@@ -91,9 +65,7 @@ const candidatesOf = (
       ? [{ key, value }]
       : [],
   );
-  // An id the app generates names a kept member, but no new one another save would key alike, so it ranks last.
   const children = json ? [] : childCandidates(member);
-  // An id numbering the members by save position names one after a child's text does.
   const placed =
     children.length === 0
       ? []
@@ -101,7 +73,6 @@ const candidatesOf = (
           ({ key }) =>
             isIdentifyingAttribute(key) && isPositionalKey(saved, name, key),
         );
-  // An id the app numbers anew on each save names no member past it: it ranks with the tokens.
   const numbered = usable.filter(({ key, value }) =>
     isSaveNumberedId(key, value),
   );
@@ -141,7 +112,6 @@ const candidatesOf = (
     ...pairsOf(pairable.slice(0, MAX_PAIRED)),
     ...ranked.filter(({ tier }) => tier === 3).map(condition),
   ];
-  // Counted on every member, one its identifiers key included, since the evaluator matches any member holding the child.
   suffixes.push(
     ...children,
     ...placed.map(condition),
@@ -149,7 +119,6 @@ const candidatesOf = (
   );
   const number = names.get(name) ?? names.size;
   names.set(name, number);
-  // A suffix is empty or opens with `[`, so the number before it cannot run into it.
   const ids = suffixes.map((suffix) => `${String(number)}${suffix}`);
   const choosable =
     identities.length > 0 ? identities.length + 1 : suffixes.length;
@@ -166,12 +135,6 @@ const candidatesOf = (
   };
 };
 
-/**
- * The candidates a member present in both versions pairs by, in order: its
- * tag and stable identifiers, then an id the app generated, which a kept
- * member keeps, as a record's UUID however its title changes, then the rest
- * it may be keyed by. A new member is keyed with that id last (`unmatched`).
- */
 const pairingOrder = ({
   ids,
   choosable,
@@ -187,7 +150,6 @@ const pairingOrder = ({
   ];
 };
 
-/** The selector a member's candidate at `index` spells: its name, then its id past the name's number. */
 const selectorAt = ({ name, number, ids }: Candidates, index: number) =>
   `[name=${name}]${(ids[index] ?? "").slice(String(number).length)}`;
 
@@ -199,7 +161,6 @@ const countIds = (members: readonly (Candidates | undefined)[]) => {
   return counts;
 };
 
-/** Each member's place among the members of its tag, as the tag and how many come before it; none for a member with no tag. */
 const placesOf = (members: readonly JsonValue[]) => {
   const seen = new Map<string, number>();
   return members.map((member) => {
@@ -211,11 +172,6 @@ const placesOf = (members: readonly JsonValue[]) => {
   });
 };
 
-/**
- * Whether two members are one element renamed: the same tag and attribute
- * keys, one identifier's value changed and every other attribute and the
- * children alike, as MyPaint renames a layer.
- */
 const renamedAttribute = (newer: JsonValue, older: JsonValue) => {
   if (!isRecord(newer) || !isRecord(older)) return undefined;
   const [after, before] = [own(newer, "attributes"), own(older, "attributes")];
@@ -239,7 +195,6 @@ const renamedAttribute = (newer: JsonValue, older: JsonValue) => {
     : undefined;
 };
 
-/** One version's members as a pairing reads and fills them. */
 interface Pairing {
   readonly members: readonly JsonValue[];
   readonly candidates: readonly (Candidates | undefined)[];
@@ -248,13 +203,6 @@ interface Pairing {
   readonly partners: (number | undefined)[];
 }
 
-/**
- * The keys of a member validated by `renamedAttribute` where the attribute it pairs by numbers the
- * members in order, as MyPaint's `src`, which a move renumbers: each
- * version's own value of the renamed identifier, as `[@name=Crescent Moon]`
- * and `[@name=Sketch]`, where each names its member alone; undefined
- * otherwise, and the pairing keeps the attribute.
- */
 const renameKeys = (
   sides: { readonly newer: Pairing; readonly older: Pairing },
   candidates: Candidates,
@@ -283,14 +231,6 @@ const renameKeys = (
     : { newer: mine, older: theirs };
 };
 
-/**
- * Pair, as one element renamed, a member of each version left unpaired at
- * the same place among the members of its tag, by its first selector past
- * its identifiers that names it alone in both versions with the same value,
- * as a layer by its `src`; left unpaired when none does. Where that selector
- * numbers the members in order, each version keys it by its own name
- * (`renameKeys`).
- */
 const pairRenamed = (newer: Pairing, older: Pairing) => {
   const unpaired = new Map<string, number>();
   placesOf(older.members).forEach((place, index) => {
@@ -313,12 +253,13 @@ const pairRenamed = (newer: Pairing, older: Pairing) => {
       older.members[match] ?? null,
     );
     if (attribute === undefined) return;
+    const shared = new Set(theirs.ids);
     const at = candidates.ids.findIndex(
       (id, position) =>
         position >= candidates.choosable &&
         newer.counts.get(id) === 1 &&
         older.counts.get(id) === 1 &&
-        theirs.ids.includes(id),
+        shared.has(id),
     );
     if (at < 0) return;
     const keys = renameKeys(
@@ -334,14 +275,11 @@ const pairRenamed = (newer: Pairing, older: Pairing) => {
   });
 };
 
-/** Whether pairing a list holds its members' tag-only keys: the children of a document's root element, where an app may add a container of the tag, as Dia a layer. */
-/** Where a list sits, for its members' `holdingCondition`: whether it is the document root's children, and the tag the step to its element names, when one does. */
 export interface ListPlace {
   readonly root: boolean;
   readonly owner?: string;
 }
 
-/** A list's place, read from its pointer, as `/root/children/[name=gnm:Sheets]/children` sits in `gnm:Sheets`. */
 export const holdsTagOnly = (list: string): ListPlace => {
   const owner = selectorOf(
     unescapeJsonPointerToken(list.split("/").at(-2) ?? ""),
@@ -352,7 +290,6 @@ export const holdsTagOnly = (list: string): ListPlace => {
   };
 };
 
-/** Whether a tag is the singular of a list's, as `gnm:Sheet` of `gnm:Sheets`, so the list holds or could hold several. */
 const pluralOf = (owner: string | undefined, tag: string) => {
   const [list, one] = [owner?.toLowerCase() ?? "", tag.toLowerCase()];
   return (
@@ -362,11 +299,6 @@ const pluralOf = (owner: string | undefined, tag: string) => {
   );
 };
 
-/**
- * Give each member of a pair its tag alone names a `holdingCondition`, so it
- * stays named if a sibling of its tag appears: in the root's children, and
- * in a list named for its tag, as `gnm:Sheets` holds a `gnm:Sheet`.
- */
 const holdTagOnly = (newer: Pairing, older: Pairing, place: ListPlace) => {
   newer.partners.forEach((match, index) => {
     const candidates = newer.candidates[index];
@@ -390,23 +322,11 @@ const holdTagOnly = (newer: Pairing, older: Pairing, place: ListPlace) => {
   });
 };
 
-/** One version's side of a pairing: each member's key, and the other version's member it pairs with. */
 interface PairedSide {
   readonly keys: readonly string[];
   readonly partners: readonly (number | undefined)[];
 }
 
-/**
- * Pair the members of two versions of an array one to one. A member pairs by
- * its first candidate selector naming it alone in its version and one unpaired
- * member of the other, whichever before it name nothing there; then one
- * element renamed by another selector (`pairRenamed`). One with no partner
- * keeps its first selector naming it alone and nothing in the other version.
- * Members left without a selector are keyed and paired by position; so is an
- * identifier the app numbers by position, as `memberPositionKeys` finds. Given
- * the list's `place`, a pair its tag alone names also gets a
- * `holdingCondition` (`holdTagOnly`).
- */
 const pairElements = (
   newer: readonly JsonValue[],
   older: readonly JsonValue[],
@@ -451,11 +371,6 @@ const pairElements = (
   });
   pairRenamed(current, prior);
   if (place !== undefined) holdTagOnly(current, prior, place);
-  /**
-   * The first selector naming a member alone in its version and nothing in
-   * the other; by a child's text only where the list's length changed, since
-   * otherwise a member whose naming child an edit changed is that member.
-   */
   const unmatched = (
     candidates: Candidates | undefined,
     here: ReadonlyMap<string, number>,
@@ -491,7 +406,6 @@ const pairElements = (
   };
 };
 
-/** Pair the members of two versions of an array one to one: JSON records by an id field each holds (`pairRecordsById`), others by selector (`pairElements`). */
 export const pairMembers = (
   newer: readonly JsonValue[],
   older: readonly JsonValue[],
@@ -501,12 +415,6 @@ export const pairMembers = (
   (format === "xml" ? undefined : pairRecordsById(newer, older)) ??
   pairElements(newer, older, place, format !== "xml");
 
-/**
- * The member a pointer names at the end, as its seed version: the other
- * version's member it pairs with in the same list, as a layer `renameKeys`
- * keys by its new name pairs with the layer of its old one; undefined when
- * the pointer names no member of a list.
- */
 export const pairedAtSeed = (
   ends: {
     readonly baseline: JsonValue | null;

@@ -14,7 +14,6 @@ const directDependencies = (rootPackage) => ({
 
 const installedPackageKey = (name) => `node_modules/${name}`;
 
-/** Check required direct packages against npm's lockfiles and the installed tree. */
 const dependencyInstallProblems = (root, rootLock, installedLock) => {
   const rootPackage = rootLock.packages?.[""];
   if (rootPackage === undefined)
