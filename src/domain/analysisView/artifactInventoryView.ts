@@ -28,6 +28,7 @@ import { z } from "zod";
 import { artifactReaderLimitsSchema } from "../artifactReaderLimits.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
+import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { err, ok, type Result } from "../result.js";
 import {
   validateArtifactInventorySubject,
@@ -253,9 +254,7 @@ interface InventorySource {
   readonly evidenceIds: readonly string[];
   readonly inspection: ArtifactInspectionResult | null;
   readonly rootMetadata: ArtifactFormatMetadata | null;
-  nodeIndex?: ReadonlyMap<string, number>;
   byId?: ReadonlyMap<string, number>;
-  byPath?: ReadonlyMap<string, readonly number[]>;
   byKind?: ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]>;
   counts?: InventoryCounts;
 }
@@ -646,14 +645,39 @@ const identityIndex = <Row>(
   return lookup;
 };
 
-const occurrenceGroups = <Key extends "logical_path" | "entry_kind">(
+const occurrenceKindGroups = (
   rows: readonly ArtifactOccurrence[],
-  key: Key,
-): ReadonlyMap<ArtifactOccurrence[Key], readonly number[]> => {
-  const lookup = new Map<ArtifactOccurrence[Key], number[]>();
+): ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]> => {
+  const lookup = new Map<ArtifactOccurrence["entry_kind"], number[]>();
   for (let index = 0; index < rows.length; index++)
-    appendToMapList(lookup, rows[index]![key], index);
+    appendToMapList(lookup, rows[index]!.entry_kind, index);
   return lookup;
+};
+
+const indicesForOrderedValues = <Key extends string>(
+  rows: readonly Readonly<Record<Key, string>>[],
+  key: Key,
+  values: readonly string[],
+): number[] => {
+  const targets = new Set(values);
+  const indices: number[] = [];
+  if (targets.size * Math.ceil(Math.log2(rows.length + 1)) >= rows.length) {
+    for (let index = 0; index < rows.length; index++)
+      if (targets.has(rows[index]![key])) indices.push(index);
+    return indices;
+  }
+  for (const value of targets) {
+    let start = 0;
+    let end = rows.length;
+    while (start < end) {
+      const mid = start + Math.floor((end - start) / 2);
+      if (compareUnicodeCodePoints(rows[mid]![key], value) < 0) start = mid + 1;
+      else end = mid;
+    }
+    for (let index = start; rows[index]?.[key] === value; index++)
+      indices.push(index);
+  }
+  return indices;
 };
 
 const exactCandidates = (
@@ -665,12 +689,10 @@ const exactCandidates = (
     source.byId ??= identityIndex(rows, (row) => row.occurrence_id);
     return indicesForValues(view.occurrence_ids, source.byId);
   }
-  if (view.logical_paths !== undefined) {
-    source.byPath ??= occurrenceGroups(rows, "logical_path");
-    return indicesForValues(view.logical_paths, source.byPath);
-  }
+  if (view.logical_paths !== undefined)
+    return indicesForOrderedValues(rows, "logical_path", view.logical_paths);
   if (view.entry_kinds !== undefined) {
-    source.byKind ??= occurrenceGroups(rows, "entry_kind");
+    source.byKind ??= occurrenceKindGroups(rows);
     return indicesForValues(view.entry_kinds, source.byKind);
   }
   return rows.map((_, index) => index);
@@ -682,11 +704,11 @@ const nodeIndices = (
 ): number[] | undefined => {
   if (ids === undefined) return undefined;
   if (ids.length === 0) return [];
-  const byId = (source.nodeIndex ??= identityIndex(
+  return indicesForOrderedValues(
     source.inventory.nodes,
-    (row) => row.artifact_id,
-  ));
-  return indicesForValues(ids, byId).sort((left, right) => left - right);
+    "artifact_id",
+    ids,
+  ).sort((left, right) => left - right);
 };
 
 const selectFields = <Row extends object>(
