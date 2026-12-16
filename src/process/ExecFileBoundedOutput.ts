@@ -855,9 +855,9 @@ export const execFileBoundedOutput = (
      */
     readonly session?: "inherit";
     /**
-     * Read the caller's terminal and copy this command's output back to it
-     * as the bytes arrive. The command itself is a pseudo-terminal session,
-     * so a password prompt is visible without joining the foreground group.
+     * Copy this command's output to the caller's terminal as the bytes
+     * arrive. The command's own wrapper reads that terminal. Stdin stays
+     * closed here so this process does not put the terminal into raw mode.
      */
     readonly relayTerminal?: boolean;
   },
@@ -874,11 +874,7 @@ export const execFileBoundedOutput = (
           child = spawn(executable, [...args], {
             env: options.env,
             windowsHide: true,
-            stdio: [
-              options.relayTerminal === true ? "inherit" : "ignore",
-              "pipe",
-              "pipe",
-            ],
+            stdio: ["ignore", "pipe", "pipe"],
             detached: boundedCommandDetached(
               HOST_PLATFORM.platform,
               options.session,

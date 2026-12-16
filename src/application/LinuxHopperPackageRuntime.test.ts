@@ -7,10 +7,12 @@ import { describe, expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { processHasStopped } from "../../tests/support/process/observePosixProcess.js";
 import * as boundedCommands from "../process/ExecFileBoundedOutput.js";
+import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { err, ok } from "../domain/result.js";
 import * as pythonRuntime from "./LinuxHopperPython.js";
 import {
   linuxHopperInstallDisclosure,
+  linuxPackageTerminalShell,
   systemLinuxHopperInstallHost,
 } from "./LinuxHopper.js";
 import { setupInstallFailure } from "./SetupInstallFailure.js";
@@ -33,6 +35,14 @@ const readyPython = {
     path: "/usr/lib/x86_64-linux-gnu/libpython3.14.so.1.0",
   },
 } satisfies pythonRuntime.LinuxHopperPythonRuntime;
+const terminalClose = (fd: number, reason: string) => ({
+  handle: new OwnedFileHandle({
+    fd,
+    close: async () => undefined,
+  }),
+  cause: new Error(reason),
+});
+
 const commandSuccess = {
   exitCode: 0,
   stdout: "",
@@ -68,10 +78,7 @@ const packageInvocation = (
   ]
     .map(posixShellQuote)
     .join(" ");
-  return [
-    "/bin/sh",
-    ["-c", 'trap "" INT; exec script -q -e -c "$1" /dev/null', "sh", inner],
-  ];
+  return ["/bin/sh", ["-c", linuxPackageTerminalShell, "sh", inner]];
 };
 
 describe("Linux Hopper package runtime", () => {
@@ -98,6 +105,66 @@ describe("Linux Hopper package runtime", () => {
         unfinishedDescendants: [{ pid: 4242, startTime: "100" }],
         censusIncomplete: true,
       });
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
+  it("keeps a failed terminal close when the package command succeeds", async () => {
+    const directory = await createTestTempDirectory("rea-hopper-command-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const close = terminalClose(4, "tty busy");
+    const command = vi
+      .spyOn(boundedCommands, "execFileBoundedOutput")
+      .mockResolvedValue({ ...commandSuccess, terminalClose: close });
+    try {
+      const result = await host.installPackage(
+        "rpm",
+        "/tmp/rea test/hopper.rpm",
+      );
+      expect(result).toMatchObject({ status: "installed" });
+      if (result.status !== "installed") return;
+      expect(result.terminalCloses).toEqual([close]);
+    } finally {
+      command.mockRestore();
+      await host.close?.();
+    }
+  });
+
+  it("keeps every failed terminal close when a later package command fails", async () => {
+    const directory = await createTestTempDirectory("rea-hopper-command-");
+    const host = systemLinuxHopperInstallHost(
+      { XDG_CACHE_HOME: directory },
+      async () => undefined,
+    );
+    const first = terminalClose(4, "first tty");
+    const second = terminalClose(5, "second tty");
+    const command = vi.spyOn(boundedCommands, "execFileBoundedOutput");
+    command.mockResolvedValueOnce({
+      ...commandSuccess,
+      terminalClose: first,
+    });
+    command.mockResolvedValueOnce({
+      exitCode: 1,
+      stdout: "",
+      stderr: "locked",
+      outputTruncated: false,
+      terminalClose: second,
+    });
+    try {
+      const result = await host.installPackage(
+        "deb",
+        "/tmp/rea test/hopper.deb",
+      );
+      expect(result.status).toBe("failed");
+      if (result.status !== "failed") return;
+      expect(result.terminalCloses).toEqual([first, second]);
+      expect(result.failure).not.toHaveProperty("terminalCloses");
+      expect(result.failure).not.toHaveProperty("terminalClose");
     } finally {
       command.mockRestore();
       await host.close?.();
@@ -533,6 +600,10 @@ describe("Linux Hopper package cancellation and disclosure", () => {
     const disclosure = linuxHopperInstallDisclosure("deb", false);
     expect(disclosure.commands).toHaveLength(debCommands + 1);
     expect(disclosure.commands[debCommands]).toContain("script -q -e -c");
+    expect(disclosure.commands[debCommands]).toContain(
+      "stty -echo isig icanon",
+    );
+    expect(disclosure.commands[debCommands]).toContain("mkfifo");
     expect(disclosure.commands[debCommands]).toContain("pkexec");
     expect(disclosure.commands[debCommands]).toContain("'apt-get'");
     expect(disclosure.commands[debCommands]).toContain("'install'");
@@ -572,9 +643,11 @@ if child == 0:
     if follower > 2:
         os.close(follower)
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-    os.execv("/bin/sh", ["sh", "-c", 'trap "" INT; exec script -q -e -c "$1" /dev/null', "sh", inner])
+    os.execv("/bin/sh", ["sh", "-c", sys.argv[3], "sh", inner])
 os.close(follower)
-time.sleep(0.8)
+time.sleep(1.2)
+os.write(leader, b"\x03")
+time.sleep(0.2)
 os.kill(child, signal.SIGINT)
 time.sleep(0.4)
 pid = int(open(pid_file).read().strip())
@@ -593,7 +666,15 @@ os.kill(child, signal.SIGTERM)
       }>((resolve, reject) => {
         const child = spawn(
           "python3",
-          ["-I", "-S", "-c", driver, marker, pidFile],
+          [
+            "-I",
+            "-S",
+            "-c",
+            driver,
+            marker,
+            pidFile,
+            linuxPackageTerminalShell,
+          ],
           {
             stdio: ["ignore", "pipe", "pipe"],
           },

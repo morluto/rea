@@ -13,6 +13,7 @@ import {
   supportsReaHost,
   unsupportedLinuxHopperSetupRemediation,
   LinuxHopperTemporaryCleanupOwner,
+  LinuxHopperTerminalCloseOwner,
   systemLinuxHopperInstallHost,
   type LinuxDistribution,
   type LinuxHopperInstallHost,
@@ -997,6 +998,26 @@ describe("Linux Hopper temporary cleanup ownership", () => {
     ).toMatchObject({ resources: ["/tmp/rea-hopper"] });
     expect(attempts).toBe(0);
   });
+
+  it("retries a caller terminal close and keeps the handle when it fails again", async () => {
+    const cause = new Error("tty busy");
+    let attempts = 0;
+    const handle = new OwnedFileHandle({
+      fd: 4,
+      close: async () => {
+        attempts += 1;
+        if (attempts === 1) throw cause;
+      },
+    });
+    const owner = new LinuxHopperTerminalCloseOwner();
+    owner.retain([{ handle, cause }]);
+    expect(await owner.retry()).toEqual({
+      reason: "The caller terminal stayed open: tty busy",
+      resources: ["/dev/tty"],
+    });
+    expect(await owner.retry()).toBeUndefined();
+    expect(attempts).toBe(2);
+  });
 });
 
 function releasesFor(
@@ -1056,6 +1077,23 @@ it("keeps an installed launcher inspection failure distinct from confirmed absen
     operationFailure: { operation: "hash", systemCode: "EACCES" },
   });
   host.launcherStatusValue = "missing";
+  const close = {
+    handle: new OwnedFileHandle({
+      fd: 4,
+      close: async () => undefined,
+    }),
+    cause: new Error("tty busy"),
+  };
+  host.installPackage = async () => ({
+    status: "installed",
+    terminalCloses: [close],
+  });
+  expect(await installLinuxHopper(host)).toMatchObject({
+    status: "failed",
+    reason: "launcher_missing",
+    terminalCloses: [close],
+  });
+  host.installPackage = async () => ({ status: "installed" });
   expect(await installLinuxHopper(host)).toMatchObject({
     status: "failed",
     reason: "launcher_missing",

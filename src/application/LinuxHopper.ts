@@ -262,7 +262,8 @@ interface PackageArchiveHold {
   readonly unfinishedTransaction?: BoundedStopTransaction;
   readonly unfinishedDescendants?: readonly BoundedStopTransaction[];
   readonly censusIncomplete?: true;
-  readonly terminalClose?: BoundedTerminalClose;
+  /** Caller terminals whose close failed. Each handle stays owned. */
+  readonly terminalCloses?: readonly BoundedTerminalClose[];
 }
 
 /** Whether the package-manager step installed the verified package. */
@@ -353,7 +354,7 @@ const operationFailure = (
 export type LinuxHopperInstallResult =
   | ({ readonly status: "installed"; readonly launcherPath: string } & {
       readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure;
-      readonly terminalClose?: BoundedTerminalClose;
+      readonly terminalCloses?: readonly BoundedTerminalClose[];
     })
   | ({
       readonly status: "failed";
@@ -396,7 +397,7 @@ export type LinuxHopperInstallResult =
       readonly distribution?: LinuxDistribution;
     } & {
       readonly cleanupFailure?: LinuxHopperTemporaryCleanupFailure;
-      readonly terminalClose?: BoundedTerminalClose;
+      readonly terminalCloses?: readonly BoundedTerminalClose[];
     });
 
 /** Failed removal of an owned temporary install directory. */
@@ -471,6 +472,47 @@ export class LinuxHopperTemporaryCleanupOwner {
         };
   }
 }
+
+/** Own caller terminals whose close failed until a later close succeeds. */
+export class LinuxHopperTerminalCloseOwner {
+  readonly #pending: BoundedTerminalClose[] = [];
+
+  retain(closes: readonly BoundedTerminalClose[]): void {
+    this.#pending.push(...closes);
+  }
+
+  async retry(): Promise<AnalysisCleanupObservation | undefined> {
+    const retained: BoundedTerminalClose[] = [];
+    const reasons: string[] = [];
+    for (const close of this.#pending) {
+      try {
+        await close.handle.close();
+      } catch (cause: unknown) {
+        retained.push({ handle: close.handle, cause });
+        reasons.push(errorMessage(cause));
+      }
+    }
+    this.#pending.length = 0;
+    this.#pending.push(...retained);
+    return retained.length === 0
+      ? undefined
+      : {
+          reason: `The caller terminal stayed open: ${reasons.join("; ")}`,
+          resources: retained.map(() => "/dev/tty"),
+        };
+  }
+}
+
+/** Keep failed terminal closes on the setup cleanup owner. */
+export const retainLinuxHopperTerminalCloses = (
+  owner: LinuxHopperTerminalCloseOwner,
+  result: { readonly terminalCloses?: readonly BoundedTerminalClose[] },
+): boolean => {
+  const closes = result.terminalCloses;
+  if (closes === undefined || closes.length === 0) return false;
+  owner.retain(closes);
+  return true;
+};
 
 export type LinuxHopperLauncherStatus =
   | "ready"
@@ -574,6 +616,16 @@ const archiveHoldCleanup = (
   };
 };
 
+const attachTerminalCloses = (
+  result: LinuxHopperInstallResult,
+  hold: PackageArchiveHold | undefined,
+): LinuxHopperInstallResult => {
+  const terminalCloses = hold?.terminalCloses;
+  if (terminalCloses === undefined || terminalCloses.length === 0)
+    return result;
+  return { ...result, terminalCloses };
+};
+
 const holdSpread = (hold: PackageArchiveHold): PackageArchiveHold => ({
   ...(hold.unfinishedTransaction === undefined
     ? {}
@@ -585,9 +637,9 @@ const holdSpread = (hold: PackageArchiveHold): PackageArchiveHold => ({
   ...(hold.censusIncomplete === true
     ? { censusIncomplete: true as const }
     : {}),
-  ...(hold.terminalClose === undefined
+  ...(hold.terminalCloses === undefined || hold.terminalCloses.length === 0
     ? {}
-    : { terminalClose: hold.terminalClose }),
+    : { terminalCloses: hold.terminalCloses }),
 });
 
 /**
@@ -701,28 +753,19 @@ export const installLinuxHopper = async (
         options,
       );
       installedHold = holdSpread(install);
-      const terminalClose =
-        install.terminalClose === undefined
-          ? {}
-          : { terminalClose: install.terminalClose };
       if (install.status === "cancelled")
-        return {
-          ...cancelledInstall(install.cause, install.failure),
-          ...terminalClose,
-        };
+        return cancelledInstall(install.cause, install.failure);
       if (install.status === "failed")
         return {
           status: "failed",
           reason: "authorization_or_package_manager",
           packageFailure: install.failure,
-          ...terminalClose,
         };
       if (install.status === "runtime_unavailable")
         return {
           status: "failed",
           reason: "runtime_dependencies",
           pythonRuntimeFailure: install.failure,
-          ...terminalClose,
         };
       stage = "launcher_inspection";
       const launcherPath = "/opt/hopper/bin/Hopper";
@@ -746,9 +789,6 @@ export const installLinuxHopper = async (
       return {
         status: "installed",
         launcherPath,
-        ...(installedHold.terminalClose === undefined
-          ? {}
-          : { terminalClose: installedHold.terminalClose }),
       };
     })();
   } catch (cause: unknown) {
@@ -760,6 +800,7 @@ export const installLinuxHopper = async (
       ...(cancelled ? { cancellationReason: options.signal?.reason } : {}),
     };
   }
+  result = attachTerminalCloses(result, installedHold);
   if (temporary === undefined) return result;
   const retained = retainedStagingCleanup(result, temporary, installedHold);
   if (retained !== undefined) return { ...result, cleanupFailure: retained };
@@ -927,7 +968,15 @@ const mergeArchiveHold = (
     ...(left.censusIncomplete === true || right.censusIncomplete === true
       ? { censusIncomplete: true as const }
       : {}),
+    ...terminalClosesSpread(left, right),
   };
+};
+
+const terminalClosesSpread = (
+  ...holds: readonly PackageArchiveHold[]
+): { readonly terminalCloses?: readonly BoundedTerminalClose[] } => {
+  const terminalCloses = holds.flatMap((hold) => hold.terminalCloses ?? []);
+  return terminalCloses.length === 0 ? {} : { terminalCloses };
 };
 
 const installedPackage = (
@@ -943,6 +992,7 @@ const withPriorHold = (
 ): LinuxPackageInstallOutcome => ({
   ...outcome,
   ...holdSpread(prior),
+  ...terminalClosesSpread(prior, outcome),
 });
 
 const installSystemPackage = async (
@@ -1105,30 +1155,63 @@ const posixShellQuote = (value: string): string =>
   `'${value.replaceAll("'", `'\\''`)}'`;
 
 /**
+ * script sets a terminal stdin to raw mode and copies a typed Ctrl+C into
+ * the package session. This shell keeps the caller terminal cooked, so
+ * Ctrl+C signals the caller, and it feeds script from a pipe. The package
+ * command still has its own terminal for the password prompt. Arguments
+ * passed as $1 are single-quoted and are not evaluated as shell syntax.
+ */
+export const linuxPackageTerminalShell = [
+  'trap "" INT QUIT',
+  "tty=/dev/tty",
+  'saved=$(stty -g < "$tty") || exit 125',
+  'stty -echo isig icanon < "$tty" || exit 125',
+  "cleanup() {",
+  "  trap - EXIT TERM HUP",
+  '  if [ -n "${reader-}" ]; then',
+  '    kill "$reader" 2>/dev/null',
+  '    wait "$reader" 2>/dev/null',
+  "  fi",
+  '  if [ -n "${dir-}" ]; then rm -rf "$dir"; fi',
+  '  stty "$saved" < "$tty"',
+  "}",
+  "finish() { cleanup; exit 143; }",
+  "trap cleanup EXIT",
+  "trap finish TERM HUP",
+  "status=0",
+  "dir=$(mktemp -d) || status=125",
+  'if [ "$status" -eq 0 ]; then',
+  "  fifo=$dir/in",
+  '  mkfifo "$fifo" || status=125',
+  "fi",
+  'if [ "$status" -eq 0 ]; then',
+  '  cat "$tty" > "$fifo" &',
+  "  reader=$!",
+  '  script -q -e -c "$1" /dev/null < "$fifo"',
+  "  status=$?",
+  "fi",
+  "cleanup",
+  'exit "$status"',
+].join("\n");
+
+/**
  * Run the bounded package command on a pseudo-terminal. The outer shell
- * ignores SIGINT and is the process `script` replaces, so a terminal
- * interrupt does not tear that session down. Arguments are single-quoted
- * and are not evaluated as shell syntax.
+ * ignores SIGINT and does not give `script` the caller terminal as stdin.
  */
 const terminalAuthorizedCommand = (
   executable: string,
   args: readonly string[],
 ): PackageCommand => {
   // --foreground keeps pkexec in the pseudo-terminal's foreground group so
-  // the password prompt can read that terminal. The user's Ctrl+C stays in
-  // the caller's group, which this helper ignores.
+  // the password prompt can read that terminal. Typed Ctrl+C never reaches
+  // that terminal. It signals the caller's group instead.
   const bounded = timeoutCommand("pkexec", [executable, ...args], true);
   const inner = [bounded.executable, ...bounded.args]
     .map(posixShellQuote)
     .join(" ");
   return {
     executable: "/bin/sh",
-    args: [
-      "-c",
-      'trap "" INT; exec script -q -e -c "$1" /dev/null',
-      "sh",
-      inner,
-    ],
+    args: ["-c", linuxPackageTerminalShell, "sh", inner],
     completionBounded: true,
     privilegedStop: false,
     relayTerminal: true,
@@ -1143,7 +1226,8 @@ const withPackagePrivilege = (
   if (isRoot) return timeoutCommand(executable, args);
   // pkexec authorizes the package manager, not timeout. Its text agent opens
   // the controlling terminal of its own session. That session is a
-  // pseudo-terminal, so the caller's Ctrl+C is not delivered to the install.
+  // pseudo-terminal fed from a pipe, so a typed Ctrl+C is not delivered to
+  // the install.
   return terminalAuthorizedCommand(executable, args);
 };
 
@@ -1166,9 +1250,9 @@ const runPackageManagerCommand = async (
     env: environment,
     limit: PACKAGE_MANAGER_OUTPUT_BYTES,
     timeoutMs: PACKAGE_MANAGER_COMPLETION_MS,
-    // The pseudo-terminal helper has to read the caller's terminal. A new
-    // session would leave it unable to take the password, and it would also
-    // put the helper where Ctrl+C does not arrive for REA to ignore.
+    // The helper reads the caller's terminal itself. A new session would
+    // leave it unable to take the password, and Ctrl+C would no longer
+    // reach the caller's foreground group.
     ...(command.relayTerminal === true
       ? { session: "inherit" as const, relayTerminal: true }
       : {}),
@@ -1185,10 +1269,16 @@ const runPackageManagerCommand = async (
     (output.exitCode === 124 ||
       output.exitCode === "SIGKILL" ||
       output.exitCode === 137);
-  const archiveHold: PackageArchiveHold = {
-    ...holdSpread(output),
-    ...(unconfirmedWrappedStop ? { censusIncomplete: true as const } : {}),
-  };
+  const archiveHold: PackageArchiveHold = holdSpread({
+    unfinishedTransaction: output.unfinishedTransaction,
+    unfinishedDescendants: output.unfinishedDescendants,
+    ...(output.censusIncomplete === true || unconfirmedWrappedStop
+      ? { censusIncomplete: true as const }
+      : {}),
+    ...(output.terminalClose === undefined
+      ? {}
+      : { terminalCloses: [output.terminalClose] }),
+  });
   if (output.exitCode === 0) return { status: "installed", ...archiveHold };
   const windowElapsed =
     output.stopped === "timeout" ||
@@ -1221,12 +1311,24 @@ const runPackageManagerCommand = async (
           },
         }
       : {}),
-    ...archiveHold,
+    ...processHold(archiveHold),
   };
   if (windowElapsed && isAborted(signal) && !ownStatus && !stopUndelivered)
-    return { status: "cancelled", cause: signal.reason, failure };
-  return { status: "failed", failure };
+    return {
+      status: "cancelled",
+      cause: signal.reason,
+      failure,
+      ...archiveHold,
+    };
+  return { status: "failed", failure, ...archiveHold };
 };
+
+const processHold = (hold: PackageArchiveHold): PackageArchiveHold =>
+  holdSpread({
+    unfinishedTransaction: hold.unfinishedTransaction,
+    unfinishedDescendants: hold.unfinishedDescendants,
+    censusIncomplete: hold.censusIncomplete,
+  });
 
 /** Preserve argument boundaries in a command shown to the user. */
 const formatCommandForDisplay = (command: PackageCommand): string =>
