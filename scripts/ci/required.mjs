@@ -115,9 +115,12 @@ if (pendingWindowsTests) {
   if (
     report.version !== 1 ||
     report.success !== true ||
+    (report.reason !== undefined && report.reason !== "passed") ||
+    (report.unhandledErrors !== undefined && report.unhandledErrors !== 0) ||
     typeof report.root !== "string" ||
     !win32.isAbsolute(report.root) ||
-    !Array.isArray(report.files)
+    !Array.isArray(report.files) ||
+    report.files.some((file) => !["passed", "skipped"].includes(file?.state))
   )
     throw new Error("Invalid Windows test coverage report");
   const passed = new Set(
