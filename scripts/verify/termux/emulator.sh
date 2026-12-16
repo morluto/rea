@@ -11,6 +11,9 @@ collect_diagnostics() {
   adb logcat -d > "$staging/diagnostics/logcat.txt" 2>&1 || true
   adb exec-out cat "$app_home/rea-ci/run.log" > "$staging/diagnostics/termux.log" 2>&1 || true
   adb exec-out cat "$app_home/rea-ci/status" > "$staging/diagnostics/status.txt" 2>&1 || true
+  if adb shell test -f "$app_home/rea-ci/android-report.json"; then
+    adb exec-out cat "$app_home/rea-ci/android-report.json" > "$staging/diagnostics/android-report.json" 2>&1 || true
+  fi
 }
 trap collect_diagnostics EXIT
 

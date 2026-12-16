@@ -16,8 +16,7 @@ if [[ "${1:-}" != --verify ]]; then
   pkg_options=(-y -o Dpkg::Options::=--force-confnew)
   pkg update -y
   pkg upgrade "${pkg_options[@]}"
-  pkg install "${pkg_options[@]}" nodejs-lts npm git x11-repo termux-exec
-  pkg install "${pkg_options[@]}" chromium
+  pkg install "${pkg_options[@]}" nodejs-lts npm git openjdk-21 termux-exec
   # RUN_COMMAND does not start through Termux's login launcher. Re-enter through
   # it after installation so it loads interpreter translation for npm scripts.
   "$PREFIX/bin/login" "$0" --verify
@@ -42,8 +41,25 @@ npm install --prefix "$report/toolchain" --no-package-lock --ignore-scripts \
 export PATH="$report/toolchain/node_modules/.bin:$PATH"
 node --version
 npm --version
-dpkg-query -W nodejs-lts chromium termux-exec
+dpkg-query -W nodejs-lts openjdk-21 termux-exec
 npm ci
 npm run build:termux
-unset PLAYWRIGHT_BROWSERS_PATH npm_config_playwright_browsers_path npm_package_config_playwright_browsers_path
-node scripts/verify/termux/browser.mjs
+fixture_root="$report/android"
+node scripts/fixtures/android/fetch.mjs "$fixture_root"
+apk_name=$(node --input-type=module -e '
+  import fixture from "./scripts/fixtures/android/apidemos.json" with { type: "json" };
+  console.log(fixture.filename);
+')
+jar_name=$(node --input-type=module -e '
+  import { JADX_RELEASE } from "./src/android/JadxRelease.ts";
+  console.log("jadx-headless-mcp-" + JADX_RELEASE.version + "-all.jar");
+')
+java_binary=$(readlink -f "$(command -v java)")
+test -x "$java_binary"
+export JAVA_HOME="$(dirname "$(dirname "$java_binary")")"
+export REA_ANDROID_TEST_APK="$fixture_root/$apk_name"
+export REA_JADX_MCP_JAR="$fixture_root/$jar_name"
+export REA_ANDROID_REPORT="$report/android-report.json"
+test -s "$REA_ANDROID_TEST_APK"
+test -s "$REA_JADX_MCP_JAR"
+node scripts/verify/android/analysis.mjs
