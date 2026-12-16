@@ -58,7 +58,6 @@ export type FunctionRelationshipComparison = {
     }
 );
 
-/** Names observed at different procedure entries do not uniquely identify an overload. */
 const ambiguousProcedureNames = (
   snapshots: readonly FunctionSnapshot[],
 ): Set<string> => {
@@ -196,7 +195,6 @@ const project = (
   return facts;
 };
 
-/** Ambiguity blocks equality, but a known label can still contradict another label. */
 const endpointKey = (value: Endpoint | null): string | null => {
   if (value === null || value.kind === "unknown") return null;
   return canonicalJson(
@@ -216,7 +214,6 @@ const constraints = (
     kind: fact.kind === null ? null : canonicalJson(fact.kind),
   }));
 
-/** Compare parsed endpoint and kind facts without replacing partial knowledge with absence. */
 export const compareFunctionRelationships = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,

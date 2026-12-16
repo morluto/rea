@@ -15,14 +15,10 @@ const uint = z.number().int().min(0).max(0xffffffff);
 const range = z.strictObject({ offset: uint, bytes: uint });
 const md5Schema = z.string().regex(/^[a-f0-9]{32}$/u);
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_PE_IMPORT_FILE_BYTES = 536870912;
-/** Hard ceiling on import and delay-load descriptors examined together. */
 export const MAX_INSPECT_PE_IMPORT_DLLS = 4096;
-/** Hard ceiling on named and ordinal functions across every table. */
 export const MAX_INSPECT_PE_IMPORT_FUNCTIONS = 262144;
 
-/** The per-call budgets of `inspect_pe_imports`. */
 export const PE_IMPORT_BUDGETS = {
   max_dlls: {
     minimum: 1,
@@ -36,7 +32,6 @@ export const PE_IMPORT_BUDGETS = {
     default_value: 8192,
     unit: "count",
   },
-  /** Decoded DLL and function name text retained in one report. */
   max_text_bytes: {
     minimum: 1,
     maximum: 256 * 1024 * 1024,
@@ -46,10 +41,8 @@ export const PE_IMPORT_BUDGETS = {
 } as const satisfies Record<string, ParameterBudget>;
 export type PeImportBudget = keyof typeof PE_IMPORT_BUDGETS;
 
-/** The per-call budget that stopped an import inventory. */
 export const peImportBudgetLimit = parameterBudgetLimitFor(PE_IMPORT_BUDGETS);
 
-/** Complete bounded inspection of PE import and delay-load tables. */
 export const inspectPeImportsInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a PE image",
@@ -85,11 +78,6 @@ const peImportFunctionSchema = z.strictObject({
   ordinal: z.number().int().min(0).max(0xffff).nullable(),
   ilt_rva: uint.nullable(),
   iat_rva: uint,
-  /**
-   * Import address table slot VA (`image_base` plus `iat_rva`), the address
-   * `xrefs` and other provider tools accept. Evidence saved before this field
-   * existed omits it.
-   */
   iat_va: peVaSchema.optional(),
   thunk_hex: z.string().regex(/^[0-9a-f]+$/u),
 });
@@ -121,13 +109,6 @@ const peDelayImportDllSchema = z.strictObject({
   functions: z.array(peImportFunctionSchema),
 });
 
-/**
- * `locations` are the file spans the parser actually consumed for the
- * descriptor array and its terminator, in RVA order. Consecutive descriptors
- * that map to discontiguous file bytes produce separate spans.
- * No bytes are consumed when the first slot cannot be examined; the declared
- * directory remains present and coverage is partial.
- */
 const directorySchema = z
   .strictObject({
     rva: uint,
@@ -162,7 +143,6 @@ const imphashSchema = z.strictObject({
   reason: z.string().min(1).nullable(),
 });
 
-/** Static import inventory of one PE32/PE32+ image, read without execution. */
 export const peImportsSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
@@ -177,7 +157,6 @@ export const peImportsSchema = z.strictObject({
   imphash: imphashSchema,
   coverage: coverageSchema,
   issues: z.array(peImportIssueSchema),
-  /** Evidence saved before this field existed omits it. */
   header_anomalies: peHeaderAnomaliesSchema.optional(),
   limitations: z.array(z.string().min(1)),
 });

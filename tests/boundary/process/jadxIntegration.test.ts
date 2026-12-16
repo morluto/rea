@@ -2,6 +2,8 @@ import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { SdkErrorCode } from "@modelcontextprotocol/client";
+import { getEventListeners } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { packagedJadxBridgeIdentity } from "../../support/packagedJadxBridge.js";
 import { processGroupHasStopped } from "../../support/process/observePosixProcess.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
@@ -41,6 +43,7 @@ import { createJadxProtocolFixture as setup } from "../../fixtures/android/jadx.
 import { writeJadxJarInventory } from "../../fixtures/android/jadxJar.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseArrival } from "../../support/lifecycleHarness.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -1143,6 +1146,86 @@ it("bounds each upstream call by the selected deadline instead of a fixed limit"
   }
   expect(pids).toHaveLength(1);
   for (const pid of pids) expect(await processGroupHasStopped(pid)).toBe(true);
+});
+
+it("interrupts a stalled JADX session call when another abort listener stops propagation", async () => {
+  const { apk } = await setup();
+  const target = await parseBinaryTarget(apk);
+  if (!target.ok) throw target.error;
+  const workspace = await createTestTempDirectory("rea-jadx-stop-prop-");
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => {
+      event.stopImmediatePropagation();
+    },
+    { once: true },
+  );
+  const session = new JadxSession(
+    {
+      command: process.execPath,
+      arguments: [],
+      cwd: workspace,
+      hostEnvironment: process.env,
+      signal: new AbortController().signal,
+    },
+    async (options) =>
+      spawnOwnedProviderProcess({
+        ...options,
+        command: process.execPath,
+        arguments: [
+          fileURLToPath(
+            new URL("../../fixtures/android/jadx-mcp.mjs", import.meta.url),
+          ),
+        ],
+        expectedCommand: process.execPath,
+        env: { ...options.env, REA_FAKE_JADX_MODE: "stall" },
+      }),
+  );
+  const loadStarted = phaseArrival();
+  const send = session.transport.send.bind(session.transport);
+  const sendSpy = vi
+    .spyOn(session.transport, "send")
+    .mockImplementation((message) => {
+      if (JSON.stringify(message).includes('"load_apk"'))
+        setImmediate(() => loadStarted.arrive());
+      return send(message);
+    });
+  const interruptSpy = vi.spyOn(session.transport, "interrupt");
+  const reason = { stage: "jadx-load-apk" };
+  const waitController = new AbortController();
+  const execution = session.execute({
+    request: { operation: "inspect_android_package", input: { path: apk } },
+    target: target.value,
+    snapshot: apk,
+    jarHash: "0".repeat(64),
+    bridgeHash: "0".repeat(64),
+    bridgeIdentity: packagedJadxBridgeIdentity(),
+    signal: controller.signal,
+    timeoutMs: 30_000,
+    resources: new ArtifactResourceScope(),
+    deadline: new AbortController().signal,
+  });
+  void execution.catch(() => undefined);
+
+  try {
+    await loadStarted.reached(execution, "stalled load_apk call");
+    controller.abort(reason);
+    const outcome = await Promise.race([
+      execution.catch((cause: unknown) => cause),
+      delay(1500, "timed-out", { signal: waitController.signal }),
+    ]);
+    expect(outcome).not.toBe("timed-out");
+    expect(interruptSpy).toHaveBeenCalledWith(reason);
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+  } finally {
+    waitController.abort();
+    controller.abort(reason);
+    sendSpy.mockRestore();
+    interruptSpy.mockRestore();
+    await session.close();
+    await execution.catch(() => undefined);
+  }
 });
 
 it("reports missing explicit tools without trying to install or launch them", async () => {

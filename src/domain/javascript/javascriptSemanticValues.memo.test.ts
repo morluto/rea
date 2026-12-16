@@ -195,8 +195,6 @@ ${rebound ? "a=0; b=0;" : ""}
         if (entry.name === "a" || entry.name === "b")
           evaluateSemanticBinding(entry, state);
     const value = evaluateSemanticBinding(binding, state);
-    // These object initializers read common before its lexical declaration.
-    // Expanding them into an abstract cycle would invent a runtime value.
     for (const [side, own] of [
       ["first", "a"],
       ["second", "b"],
@@ -493,7 +491,6 @@ it.each([false, true])(
     );
     if (binding === undefined) throw new Error("Missing source binding");
 
-    // Track aggregate values only in snapshots owned by the analysis state.
     const stateCaptures = new WeakSet<object>();
     const stateSnapshots = new WeakSet<object>();
     let aggregateAccesses = 0;
