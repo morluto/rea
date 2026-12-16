@@ -1179,6 +1179,7 @@
 * **cli:** forward the parsed evidence delivery choice ([#18630](https://github.com/morluto/rea/issues/18630)) ([7705c31](https://github.com/morluto/rea/commit/7705c31c6f5078614c88a302e9e307c166dd256b))
 * **cli:** let Markdown children render their own sections ([#16475](https://github.com/morluto/rea/issues/16475)) ([224e76b](https://github.com/morluto/rea/commit/224e76b6ab9417000bc4d5016f842d19c510ceab))
 * **cli:** parse output flag values once ([#18576](https://github.com/morluto/rea/issues/18576)) ([eb3c6ee](https://github.com/morluto/rea/commit/eb3c6eea822ca994d02b54d84223c904a739972b))
+* **cli:** preserve typed outcomes for standalone Evidence bundle commands ([#19766](https://github.com/morluto/rea/issues/19766)) ([5726947](https://github.com/morluto/rea/commit/5726947b94d0376ba6ab1b3c9ee3254845565877))
 * **cli:** reuse canonical application command names ([#16598](https://github.com/morluto/rea/issues/16598)) ([095ffd7](https://github.com/morluto/rea/commit/095ffd7530b5e72a84b0e14556c740a2f1501149))
 * **cli:** reuse delimited output input errors ([#16860](https://github.com/morluto/rea/issues/16860)) ([2459b0e](https://github.com/morluto/rea/commit/2459b0ee30fab3b596c8cf3933fd8f1d3d28519e))
 * **cli:** reuse filter path grouping ([#16552](https://github.com/morluto/rea/issues/16552)) ([874fb46](https://github.com/morluto/rea/commit/874fb46f58b1fb15264d4f65150cdf75afcf63f2))
