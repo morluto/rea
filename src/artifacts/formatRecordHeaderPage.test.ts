@@ -10,8 +10,10 @@ import {
   HEADER_BYTES,
   journalBytes,
 } from "../domain/linux/systemdJournal.fixture.js";
+import * as fileRange from "../filesystem/readFileHandleRange.js";
 import { ArtifactFileSource } from "../resources/ArtifactFileSource.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { mftAttributedHeaderPageFixture } from "../../tests/fixtures/ntfsMftHeaderPage.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
 const journal = async (objects = 40) => {
@@ -53,13 +55,49 @@ it("reads the requested window and verifies the digest in one descriptor pass", 
       start: 4094,
       limit: 2,
     });
-    expect(items.map(({ offset }) => offset)).toEqual([
-      HEADER_BYTES + 4094 * 32,
-      HEADER_BYTES + 4095 * 32,
+    expect(items).toMatchObject([
+      { offset: HEADER_BYTES + 4094 * 32 },
+      { offset: HEADER_BYTES + 4095 * 32 },
     ]);
     expect(await descriptorResults?.()).toBe(bytes);
   } finally {
     source.mockRestore();
+  }
+});
+
+it("reads an MFT extension only when its base record is selected for the page", async () => {
+  const bytes = mftAttributedHeaderPageFixture();
+  const directory = await createTestTempDirectory("rea-mft-record-page-");
+  const path = join(directory, "$MFT");
+  await writeFile(path, bytes);
+  const request = {
+    path,
+    format: "ntfs-mft",
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    start: 31,
+  };
+  const readRange = vi.spyOn(fileRange, "readFileHandleRange");
+  try {
+    const single = await readFormatRecordHeaderPage({ ...request, limit: 1 });
+    expect(single).toHaveLength(1);
+    expect(single[0]).toMatchObject({ index: 32 });
+    expect(readRange).not.toHaveBeenCalled();
+
+    const both = await readFormatRecordHeaderPage({ ...request, limit: 2 });
+    expect(both).toHaveLength(2);
+    expect(both[0]).toEqual(single[0]);
+    expect(both[1]).toMatchObject({
+      index: 34,
+      attributeListResolution: {
+        coverage: "complete",
+        linkedFileNames: [{ name: "linked" }],
+      },
+    });
+    expect(
+      readRange.mock.calls.map(([, offset, length]) => [offset, length]),
+    ).toEqual([[1024, 1024]]);
+  } finally {
+    readRange.mockRestore();
   }
 });
 
