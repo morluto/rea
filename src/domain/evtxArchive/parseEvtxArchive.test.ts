@@ -637,6 +637,9 @@ describe("parseEvtxArchive file header", () => {
     const wrappedArchive = parsed(sealFileHeader(wrapped));
     expect(wrappedArchive.diagnostics).toEqual([]);
     expect(wrappedArchive.source_coverage.status).toBe("complete-within-scope");
+    const emptyZero = evtx([]);
+    emptyZero.writeBigUInt64LE(0n, 0x10);
+    expect(parsed(sealFileHeader(emptyZero)).diagnostics).toEqual([]);
     expect(parsed(evtx([])).diagnostics).toEqual([]);
     expect(parsed(evtx([])).source_coverage.status).toBe(
       "complete-within-scope",

@@ -422,7 +422,9 @@ export const parseEvtxArchive = (
   const lastChunkNumber = header.word(0x10, 64);
   const spanMatches =
     declaredChunkCount === 0
-      ? firstChunkNumber === 0n && lastChunkNumber === 0xffffffffffffffffn
+      ? firstChunkNumber === 0n &&
+        (lastChunkNumber === 0xffffffffffffffffn ||
+          (lastChunkNumber === 0n && bytes.length <= headerBlockBytes))
       : lastChunkNumber - firstChunkNumber + 1n === BigInt(declaredChunkCount);
   if (!spanMatches)
     diagnose(
