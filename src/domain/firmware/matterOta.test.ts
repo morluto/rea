@@ -133,7 +133,6 @@ describe("Matter OTA domain parser", () => {
     const header = encodeMatterOtaHeaderTlv([
       { tag: 0, uint: 0xfff1, width: 8 },
       ...required.slice(1),
-      // Context tag 12: a structure holding one integer.
       { tag: 12, raw: Buffer.from([0x35, 12, 0x24, 1, 7, 0x18]) },
     ]);
     expect(parseMatterOtaHeader(header)).toMatchObject({
@@ -243,8 +242,6 @@ describe("Matter OTA domain parser", () => {
         ...(tag === 3 ? [] : [{ tag: 3, utf8: "1.0" }]),
         { tag, raw: Buffer.from([0x2c, tag, invalid.length, ...invalid]) },
       ]);
-      // The string's bytes start after the structure byte, the preceding
-      // fields, and this element's control, tag and length bytes.
       const offset =
         MATTER_OTA_PREFIX_BYTES + header.indexOf(Buffer.from([0x2c, tag])) + 3;
       expect(parseMatterOtaHeader(header)).toMatchObject({
@@ -266,7 +263,6 @@ describe("Matter OTA domain parser", () => {
       parseMatterOtaHeader(
         encodeMatterOtaHeaderTlv([
           ...required,
-          // Context tag 13: a signed 8-byte integer, -2.
           {
             tag: 13,
             raw: Buffer.from([
@@ -280,7 +276,6 @@ describe("Matter OTA domain parser", () => {
       parseMatterOtaHeader(
         encodeMatterOtaHeaderTlv([
           ...required,
-          // Context tag 14: an octet string with an 8-byte length of 2^64 - 1.
           { tag: 14, raw: Buffer.from([0x33, 14, ...Buffer.alloc(8, 0xff)]) },
         ]),
       ),

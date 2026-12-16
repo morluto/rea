@@ -7,21 +7,9 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 
-/**
- * Zigbee OTA Upgrade file (Zigbee Cluster Library, OTA Upgrade cluster file
- * format; all fields little-endian). Only the OTA header and the sub-element
- * framing are interpreted. The upgrade image itself is vendor-defined and is
- * neither decoded, decrypted nor executed, and signatures are not verified.
- */
 export const ZIGBEE_OTA_FILE_IDENTIFIER = 0x0beef11e;
 export const ZIGBEE_OTA_HEADER_MIN_BYTES = 56;
 export const ZIGBEE_OTA_SUB_ELEMENT_HEADER_BYTES = 6;
-/**
- * Sub-elements listed inline in the root metadata row. Every sub-element is
- * still an entry and the rest are counted in `omitted_sub_elements`, so this
- * fixed cap bounds one metadata row, not what is read or extracted; it
- * matches MCUboot's inline TLV list.
- */
 export const ZIGBEE_OTA_INLINE_SUB_ELEMENT_LIMIT = 128;
 
 export const ZIGBEE_OTA_INVENTORY_SCOPE =
@@ -70,7 +58,6 @@ export type ZigbeeOtaParseError =
   | ParseFailureError<"malformed">
   | ParseFailureError<"truncated">;
 
-/** The named allowance a sub-element walk stops at. */
 export const ZIGBEE_OTA_SUB_ELEMENT_COUNT_LIMIT =
   "The Zigbee OTA sub-element allowance";
 
@@ -85,27 +72,21 @@ export interface ZigbeeOtaHeader {
   readonly fileVersion: number;
   readonly stackVersion: number;
   readonly stackVersionName: string | null;
-  /** The 32-byte header string up to its first NUL, decoded as Latin-1. */
   readonly headerString: string;
   readonly totalImageSize: number;
   readonly securityCredentialVersion: number | null;
   readonly securityCredentialVersionName: string | null;
-  /** IEEE address of the only device this file is for, as 16 hex digits. */
   readonly upgradeFileDestination: string | null;
   readonly minimumHardwareVersion: number | null;
   readonly maximumHardwareVersion: number | null;
-  /** Header bytes after the fields the field control declares. */
   readonly unparsedHeaderBytes: number;
 }
 
 export interface ZigbeeOtaSubElement {
   readonly index: number;
   readonly tag: number;
-  /** Named tags from the specification; `manufacturer-specific` for 0xF000-0xFFFF. */
   readonly tagName: string | null;
-  /** Offset of the 6-byte tag/length header in the file. */
   readonly offset: number;
-  /** Offset of the value in the file. */
   readonly valueOffset: number;
   readonly length: number;
 }
@@ -113,17 +94,14 @@ export interface ZigbeeOtaSubElement {
 const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;
 
-/** Recognize the Zigbee OTA file identifier at the start of a file. */
 export const hasZigbeeOtaIdentifier = (prefix: Uint8Array): boolean =>
   prefix.length >= 4 &&
   BinaryReader.fromView(prefix, true, "zigbee-ota").u32(0) ===
     ZIGBEE_OTA_FILE_IDENTIFIER;
 
-/** Name a sub-element tag; unnamed reserved tags return null. */
 export const zigbeeOtaSubElementName = (tag: number): string | null =>
   SUB_ELEMENT_NAMES[tag] ?? (tag >= 0xf000 ? "manufacturer-specific" : null);
 
-/** Parse the OTA header from the first `header_length` bytes of the file. */
 export const parseZigbeeOtaHeader = (
   bytes: Uint8Array,
 ): Result<ZigbeeOtaHeader, ZigbeeOtaParseError> => {
@@ -202,7 +180,6 @@ export const parseZigbeeOtaHeader = (
   }
   let upgradeFileDestination: string | null = null;
   if ((fieldControl & FIELD_CONTROL_DEVICE_SPECIFIC) !== 0) {
-    // The IEEE address is a little-endian 64-bit value.
     upgradeFileDestination = Buffer.from(
       reader.bytes.subarray(cursor, cursor + 8),
     )
@@ -244,13 +221,6 @@ export const parseZigbeeOtaHeader = (
   });
 };
 
-/**
- * Walk the tag/length sub-element headers between the OTA header and the
- * declared total image size. `readHeader` returns the 6 header bytes at a file
- * offset, so values are never read. The format bounds no sub-element count,
- * so the walk stops with a limit failure before retaining more than
- * `maximumCount` records.
- */
 export const parseZigbeeOtaSubElements = async (
   header: Pick<ZigbeeOtaHeader, "headerLength" | "totalImageSize">,
   readHeader: (offset: number) => Promise<Uint8Array>,

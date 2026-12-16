@@ -6,7 +6,6 @@ import { ZIGBEE_OTA_FILE_IDENTIFIER } from "./zigbeeOta.js";
 export interface ZigbeeOtaSubElementItem {
   readonly tag: number;
   readonly value: Uint8Array;
-  /** Override the declared length. */
   readonly length?: number;
 }
 
@@ -17,19 +16,16 @@ export interface ZigbeeOtaFixture {
   readonly stackVersion?: number;
   readonly headerString?: string;
   readonly securityCredentialVersion?: number;
-  /** IEEE address as 16 hex digits, most significant first. */
   readonly upgradeFileDestination?: string;
   readonly hardwareVersions?: readonly [number, number];
   readonly fieldControl?: number;
   readonly extraHeaderBytes?: number;
   readonly headerLength?: number;
   readonly subElements?: readonly ZigbeeOtaSubElementItem[];
-  /** Override the declared total image size. */
   readonly totalImageSize?: number;
   readonly trailing?: Uint8Array;
 }
 
-/** Build a Zigbee OTA Upgrade file from its header fields and sub-elements. */
 export const buildZigbeeOtaFile = (options: ZigbeeOtaFixture = {}): Buffer => {
   const optional: Buffer[] = [];
   let fieldControl = 0;
@@ -104,7 +100,6 @@ const encodeUint = (value: number, width: 1 | 2 | 4 | 8): Buffer => {
 const minimalWidth = (value: number): 1 | 2 | 4 | 8 =>
   value <= 0xff ? 1 : value <= 0xffff ? 2 : value <= 0xffff_ffff ? 4 : 8;
 
-/** Encode context-tagged fields inside one anonymous Matter TLV structure. */
 export const encodeMatterOtaHeaderTlv = (
   fields: readonly TlvField[],
 ): Buffer => {
@@ -144,14 +139,12 @@ export interface MatterOtaFixture {
   readonly digestType?: number;
   readonly digest?: Uint8Array;
   readonly extraFields?: readonly TlvField[];
-  /** Replace the whole header TLV. */
   readonly headerTlv?: Uint8Array;
   readonly totalSize?: number;
   readonly declaredPayloadSize?: number;
   readonly trailing?: Uint8Array;
 }
 
-/** Build a Matter OTA image whose SHA-256 digest matches its payload. */
 export const buildMatterOtaImage = (options: MatterOtaFixture = {}): Buffer => {
   const payload = Buffer.from(
     options.payload ?? Buffer.from("matter vendor payload"),

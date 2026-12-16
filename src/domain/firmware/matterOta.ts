@@ -9,24 +9,12 @@ import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { redactRecordedTransportUrl } from "../recordedTransportUrl.js";
 
-/**
- * Matter OTA image file (Matter Core Specification, OTA Software Update file
- * format). A 16-byte little-endian prefix (file identifier, total size, header
- * size) is followed by a Matter TLV header structure and the payload. Only the
- * prefix and header are interpreted; the payload is vendor-defined and is not
- * decoded, decrypted or executed.
- */
 export const MATTER_OTA_FILE_IDENTIFIER = 0x1beef11e;
 export const MATTER_OTA_PREFIX_BYTES = 16;
 
 export const MATTER_OTA_INVENTORY_SCOPE =
   "Matter OTA inventory parses the 0x1BEEF11E file prefix and the TLV header (vendor and product IDs, software version, applicable versions, release-notes URL and image digest), checks the declared image digest against the payload, and exposes payload.bin. The payload is vendor-defined and is not decoded, decrypted or executed.";
 
-/**
- * Hash algorithms from the IANA Named Information Hash Algorithm Registry that
- * the Matter header's ImageDigestType names. Truncated SHA-256 variants keep the
- * leading bytes of the full digest.
- */
 export const MATTER_OTA_DIGEST_ALGORITHMS: Readonly<
   Record<
     number,
@@ -72,20 +60,17 @@ export interface MatterOtaHeader {
   readonly releaseNotesUrlCredentialsRedacted: boolean;
   readonly imageDigestType: number;
   readonly imageDigest: Buffer;
-  /** Context tags the header carries beyond the ones defined for it. */
   readonly unknownTags: readonly number[];
 }
 
 const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;
 
-/** Recognize the Matter OTA file identifier at the start of a file. */
 export const hasMatterOtaIdentifier = (prefix: Uint8Array): boolean =>
   prefix.length >= 4 &&
   BinaryReader.fromView(prefix, true, "matter-ota").u32(0) ===
     MATTER_OTA_FILE_IDENTIFIER;
 
-/** Parse the 16-byte file prefix. */
 export const parseMatterOtaPrefix = (
   bytes: Uint8Array,
 ): Result<MatterOtaPrefix, MatterOtaParseError> => {
@@ -142,12 +127,10 @@ type TlvValue =
   | { readonly kind: "bytes"; readonly value: Buffer }
   | { readonly kind: "other" };
 
-/** Bytes a tag occupies for each tag-control value (control byte bits 5-7). */
 const TAG_BYTES = [0, 1, 2, 4, 2, 4, 6, 8] as const;
 const CONTEXT_TAG_CONTROL = 1;
 const END_OF_CONTAINER = 0x18;
 
-/** Read a little-endian TLV integer of 1, 2, 4 or 8 bytes. */
 const tlvUnsigned = (
   view: BinaryReader,
   offset: number,
@@ -174,10 +157,6 @@ const tlvSigned = (view: BinaryReader, offset: number, width: number): bigint =>
             : view.i32(offset),
       );
 
-/**
- * Read one Matter TLV header structure. Nested containers under unknown tags
- * are skipped by depth; only top-level context-tagged scalars are retained.
- */
 const readTlvStructure = (
   header: Buffer,
   base: number,
@@ -235,7 +214,6 @@ const readTlvStructure = (
           : { kind: "int", value: tlvSigned(view, cursor, width) };
       cursor += width;
     } else if (type === 0x08 || type === 0x09 || type === 0x14) {
-      // Booleans and null carry no value bytes.
     } else if (type === 0x0a || type === 0x0b) {
       cursor += type === 0x0a ? 4 : 8;
     } else if (type >= 0x0c && type <= 0x13) {
@@ -252,7 +230,6 @@ const readTlvStructure = (
       const length = Number(declared);
       const bytes = view.range(cursor, length, "TLV string");
       if (type <= 0x0f) {
-        // Validate even strings in unknown fields before their values are discarded.
         const text = decodeUtf8PreservingBomOrNull(bytes);
         if (text === null) {
           const field =
@@ -299,7 +276,6 @@ const readTlvStructure = (
   return ok(fields);
 };
 
-/** Parse the TLV header that follows the 16-byte prefix. */
 export const parseMatterOtaHeader = (
   header: Buffer,
   base: number = MATTER_OTA_PREFIX_BYTES,

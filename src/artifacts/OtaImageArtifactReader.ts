@@ -57,11 +57,6 @@ type ZigbeeOtaEntry = PositionalArtifactEntry & {
   readonly formatMetadata: ZigbeeOtaEntryMetadata;
 };
 
-/**
- * Inventory and extract a Zigbee OTA Upgrade file offline. Each sub-element
- * value becomes one stored entry; the upgrade image is vendor-defined and is
- * neither decoded nor verified.
- */
 export class ZigbeeOtaArtifactReader extends PositionalArtifactReader<ZigbeeOtaMetadata> {
   override readonly format = "zigbee-ota" as const;
 
@@ -86,7 +81,6 @@ export class ZigbeeOtaArtifactReader extends PositionalArtifactReader<ZigbeeOtaM
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<ZigbeeOtaMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    // The header length field sits at offset 6; read the fixed part first.
     const fixed = await readArtifactFileBytes(
       "zigbee-ota",
       handle,
@@ -124,8 +118,6 @@ export class ZigbeeOtaArtifactReader extends PositionalArtifactReader<ZigbeeOtaM
         },
       );
 
-    // Sub-element headers are read through one cached chunk, so a file of
-    // many small sub-elements does not cost one read per element.
     let chunkStart = 0;
     let chunk: Buffer = Buffer.alloc(0);
     const readHeader = async (offset: number): Promise<Uint8Array> => {
@@ -266,10 +258,6 @@ type MatterOtaEntry = PositionalArtifactEntry & {
   readonly formatMetadata: MatterOtaEntryMetadata;
 };
 
-/**
- * Inventory and extract a Matter OTA image offline. The header's image digest
- * is checked against the payload; the payload itself is vendor-defined.
- */
 export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaMetadata> {
   override readonly format = "matter-ota" as const;
 
@@ -312,8 +300,6 @@ export class MatterOtaArtifactReader extends PositionalArtifactReader<MatterOtaM
         `Matter OTA image is truncated: its prefix declares a total size of ${String(prefix.totalSize)} bytes, found ${String(initial.size)}`,
         { availableBytes: initial.size, requiredBytes: prefix.totalSize },
       );
-    // The whole header is read before parsing, so admit its declared size
-    // before allocating it.
     if (prefix.headerSize > this.limits.header_bytes)
       throw artifactReaderLimitFailure(
         "artifact_limits.matter_ota.header_bytes",

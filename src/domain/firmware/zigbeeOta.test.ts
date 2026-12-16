@@ -192,8 +192,6 @@ describe("Zigbee OTA domain parser", () => {
   });
 
   it("stops the walk at its sub-element allowance before retaining more records", async () => {
-    // Zero-length sub-elements cost six file bytes each, so the file size
-    // alone does not bound how many records the walk would retain.
     const file = buildZigbeeOtaFile({
       subElements: Array.from({ length: 5 }, () => ({
         tag: 0xf000,

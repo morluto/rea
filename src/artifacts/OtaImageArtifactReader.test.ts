@@ -393,8 +393,6 @@ it("refuses a Zigbee walk past artifact_limits.zigbee_ota.sub_element_count", as
 });
 
 it("refuses a declared Matter header past artifact_limits.matter_ota.header_bytes before reading it", async () => {
-  // A 2 MiB unknown octet string makes the declared header exceed the 1 MiB
-  // default; the reader must refuse it by its declared size.
   const padding = Buffer.alloc(2 * 1024 * 1024);
   const lengthBytes = Buffer.alloc(4);
   lengthBytes.writeUInt32LE(padding.length, 0);

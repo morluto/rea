@@ -57,7 +57,6 @@ export type ArtifactContainerIntegrityPair =
   | z.infer<typeof artifactCrc32PairSchema>
   | z.infer<typeof artifactNamedDigestPairSchema>;
 
-/** Whether a container's bytes carry the checksum it declares. */
 export const containerIntegrityMatches = (
   pair: ArtifactContainerIntegrityPair,
 ): boolean =>
