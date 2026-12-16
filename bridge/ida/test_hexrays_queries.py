@@ -39,14 +39,12 @@ class Xref:
 
 
 FUNCS = [Func(0x1000, 0x1018, "main"), Func(0x2000, 0x2008, "helper")]
-# address -> (text, is_call, code targets, data targets)
 INSNS = {
     0x1000: ("push rbp", False, [], []),
     0x1004: ("call helper+4", True, [0x2004], []),
     0x1008: ("call cs:puts_ptr", True, [], [0x5000]),
     0x100C: ("call loc_3000", True, [0x3000], []),
     0x1010: ("call helper", True, [0x2000], []),
-    # Inline data whose bytes decode as a call and that refers to an import.
     0x1014: ("dq offset exit", True, [], [0x5008]),
     0x2000: ("mov eax, 1", False, [], []),
     0x2004: ("retn", False, [], []),
@@ -152,7 +150,6 @@ def stand_ins():
 
     m["idautils"].XrefsTo = xrefs_to
     m["idautils"].Strings = lambda: [StringItem(ea, text) for ea, text in STRINGS]
-    # Flags stand in for their address, so is_code can consult DATA_HEADS.
     m["idc"].get_full_flags = lambda ea: ea
     m["idc"].is_code = lambda flags: flags not in DATA_HEADS
     return m
@@ -170,8 +167,6 @@ class BridgeTest(unittest.TestCase):
         exec(self.code, self.namespace)
 
     def query(self, tool, arguments):
-        # REA embeds JSON text in a Python string literal; json.dumps of a str
-        # produces the same escapes JSON.stringify does for these inputs.
         line = f"_rea_query({json.dumps(tool)}, {json.dumps(json.dumps(arguments))})"
         return eval(line, self.namespace)
 
@@ -271,7 +266,6 @@ class BridgeTest(unittest.TestCase):
 
     def test_callgraph_reports_function_entries_only(self):
         [row] = self.query("callgraph", {"roots": ["0x1000"], "max_depth": 0})
-        # Interior, non-function and import targets are not graph edges.
         self.assertEqual(row["edges"], [{"from": "0x1000", "to": "0x2000", "type": "call"}])
         FUNCS.extend([Func(0x4000, 0x4008, "referenced_data"), Func(0x4100, 0x4108, "jump_target")])
         self.addCleanup(lambda: FUNCS.__delitem__(slice(-2, None)))
@@ -320,7 +314,6 @@ class BridgeTest(unittest.TestCase):
                 "module": "input",
             },
         )
-        # A database that recorded no input hash reports none, not an empty digest.
         sys.modules["ida_nalt"].retrieve_input_file_sha256 = lambda: None
         self.assertIsNone(self.query("server_health", {})["input_sha256"])
         survey = self.query("survey_binary", {"detail_level": "minimal"})

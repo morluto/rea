@@ -77,7 +77,6 @@ const IDA_ARCHITECTURES = {
   "supported" | "unsupported" | "ghidra"
 >;
 
-/** Bring-your-own IDA MCP candidate; discovery performs no provider startup. */
 export class IdaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
   readonly #inspectionOwner = this.#ownedResources.forCloseOwners();
@@ -206,7 +205,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
       registration_path: this.config.idaMcpConfigPath ?? null,
       live_connection_probed: false,
     };
-    // Readiness-gated operations carry the same owner observation and repair.
     const unavailable = (
       availability: Extract<ProviderAvailability, { status: "unavailable" }>,
     ): AnalysisProviderReadinessSnapshot => ({
@@ -316,7 +314,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
       return {
         status: "unsupported",
         code: "architecture_unsupported",
-        // Header-declared families that Ghidra admits keep the pointer there.
         reason:
           lane === "ghidra"
             ? `REA's IDA adapter has no verified ${target.architecture} lane. Select a supported Ghidra profile instead.`
@@ -338,7 +335,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
     options: AnalysisProviderInspectionOptions,
   ): Promise<ProviderTargetSupport> {
     const base = this.inspectTargetSupport(target);
-    // Only IDA databases and universal Mach-O depend on the registration.
     if (base.status !== "unknown") return base;
     const config = await this.#configuration(options);
     if (!config.ok)
@@ -348,8 +344,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
         reason: "IDA registration could not be resolved.",
         diagnostics: base.diagnostics,
       };
-    // Only a Hex-Rays lease opens a private database copy; attached GUIs and
-    // database supervisors have no verified route for an existing database.
     if (target.kind === "database") {
       if (config.value.protocol !== "hexrays")
         return {
@@ -374,9 +368,6 @@ export class IdaProvider implements AnalysisProviderCandidate {
         diagnostics: base.diagnostics,
       };
     }
-    // Attached identity is the recorded whole-input digest, which every slice
-    // of a universal file shares, so it cannot prove the GUI loaded the slice
-    // admission selected. Headless mode thins that slice into its own input.
     if (config.value.mode === "attached")
       return {
         status: "unsupported",
@@ -502,7 +493,6 @@ const readIdaConfigurationNotConfigured = () =>
     }),
   );
 
-/** Project IDA's admission refusal into provider availability. */
 const idaRefusalAvailability = (
   admission: Extract<IdaAdmission, { readonly admitted: false }>,
   registrationDiagnostics: Readonly<Record<string, unknown>>,

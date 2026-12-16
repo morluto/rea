@@ -32,9 +32,6 @@ import idc
 _BADADDR = ida_idaapi.BADADDR
 _HEX_ADDRESS = re.compile(r"^0x[0-9a-f]+$", re.IGNORECASE)
 
-# Paged reads rebuild their snapshot at offset 0, so one enumeration observes
-# one consistent list. REA finishes each enumeration before starting another,
-# so the lease retains only the most recent snapshot.
 _rea_pages = globals().setdefault("_rea_pages", {})
 _rea_imports_cache = globals().setdefault("_rea_imports_cache", {})
 
@@ -237,7 +234,6 @@ def _imports():
 def _call_instructions(f):
     insn = ida_ua.insn_t()
     for ea in idautils.FuncItems(f.start_ea):
-        # Inline data, such as a jump table, can decode as a call and refer to a function.
         if not idc.is_code(idc.get_full_flags(ea)):
             continue
         if not ida_ua.decode_insn(insn, ea) or not ida_idp.is_call_insn(insn):
@@ -256,7 +252,6 @@ def _function_entry_targets(f):
     targets = set()
     for ea in _call_instructions(f):
         for xref in idautils.XrefsFrom(ea, ida_xref.XREF_FAR):
-            # Data and jump references at a call site do not establish call edges.
             if not xref.iscode or (xref.type & ida_xref.XREF_MASK) not in (
                 ida_xref.fl_CN, ida_xref.fl_CF
             ):
@@ -281,11 +276,8 @@ def callees(addrs, limit):
                 continue
             callee = ida_funcs.get_func(to)
             if callee is not None:
-                # REA resolves an interior target to its containing function.
                 found[to] = {"addr": _hex(to), "name": _function(callee)["name"], "type": "internal"}
             else:
-                # Imports, pointer slots and code outside every function stay
-                # visible by address instead of being dropped.
                 if imports is None:
                     imports = _imports()
                 name = imports.get(to) or ida_name.get_name(to) or _hex(to)
@@ -328,7 +320,6 @@ def xrefs_to(addrs, limit):
             continue
         seen = set()
         items = []
-        # Ordinary flow from the previous instruction is not a reference.
         for xref in idautils.XrefsTo(ea, ida_xref.XREF_FAR):
             kind = "code" if xref.iscode else "data"
             if (xref.frm, kind) in seen:

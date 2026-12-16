@@ -735,7 +735,6 @@ it.each(["run", "job"] as const)(
       "rea-ci-failure-report-identity-",
     );
     const calls: string[] = [];
-    // The remote response is untrusted even when the adapter advertises a number.
     const malformedAttempt = "01" as unknown as number;
     const unexpected = async () => {
       calls.push("unexpected");
@@ -791,3 +790,15 @@ it.each(["run", "job"] as const)(
     expect(calls).toEqual(response === "run" ? ["run"] : ["run", "jobs"]);
   },
 );
+
+it("requires a distinct main occurrence for every repeated diagnostic", () => {
+  const repeated = { ...comparison(), diagnostics: [diagnostic, diagnostic] };
+  expect(classifyFailure(repeated)).toEqual({
+    classification: "unknown",
+    reason: "main_run_does_not_contain_the_same_structured_diagnostic",
+  });
+  expect(
+    classifyFailure({ ...repeated, mainDiagnostics: [diagnostic, diagnostic] })
+      .classification,
+  ).toBe("matching-main-diagnostics");
+});

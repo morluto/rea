@@ -20,7 +20,10 @@ const attempt = { run_id: 42, run_attempt: 2 };
 
 const completedJobFixture = (name: string, details: Record<string, unknown>) =>
   createFixture([
-    { jobs: [{ ...attempt, name, status: "completed", ...details }] },
+    {
+      total_count: 1,
+      jobs: [{ ...attempt, id: 1, name, status: "completed", ...details }],
+    },
   ]);
 
 it("merges paginated jobs, reports elapsed metrics, and preserves raw responses", async () => {
@@ -30,6 +33,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
       jobs: [
         {
           ...attempt,
+          id: 1,
           name: "Build package",
           workflow_name: "CI",
           status: "completed",
@@ -57,6 +61,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
       jobs: [
         {
           ...attempt,
+          id: 2,
           name: "Queued lane",
           status: "queued",
           created_at: "2026-10-13T00:00:00Z",
@@ -67,6 +72,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
         {
           ...attempt,
           name: "Running lane",
+          id: 3,
           status: "in_progress",
           created_at: "2026-10-13T00:00:00Z",
           started_at: "2026-10-13T00:00:15Z",
@@ -81,6 +87,7 @@ it("merges paginated jobs, reports elapsed metrics, and preserves raw responses"
         },
         {
           ...attempt,
+          id: 4,
           name: "Skipped lane",
           status: "completed",
           conclusion: "skipped",
@@ -311,6 +318,24 @@ it("fails on malformed pages or a failed GitHub API request", async () => {
 });
 
 it.each([
+  [
+    "missing page totals",
+    "total_count does not match",
+    [{ jobs: [{ ...attempt, id: 1, name: "Build", status: "completed" }] }],
+  ],
+  [
+    "jobs with no usable identity",
+    "invalid job ID",
+    [
+      {
+        total_count: 2,
+        jobs: [
+          { ...attempt, id: 1, name: "Build", status: "completed" },
+          { ...attempt, id: null, name: "Build", status: "completed" },
+        ],
+      },
+    ],
+  ],
   [
     "jobs from a different run",
     "belongs to a different workflow run or attempt",

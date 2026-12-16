@@ -61,8 +61,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
   };
 });
-// Only host/tool admission and producer execution are simulated. File IO,
-// normalization, provider finalization and cleanup ownership remain production code.
 vi.mock("../../src/firmware/FirmwareCommand.js", async (importOriginal) => {
   const original =
     await importOriginal<
@@ -136,7 +134,6 @@ import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.j
 import { firmwareRequestSchema } from "../../src/domain/firmware/firmwareAnalysis.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
-/** Classify a raw firmware failure the way the firmware producers do. */
 const firmwareFailure = (
   cause: unknown,
   context: Parameters<typeof firmwareFailureDialect>[0],
@@ -472,7 +469,6 @@ it.each(["descriptor-first", "workspace-first"])(
     const root = await createTestTempDirectory("rea-firmware-mixed-owner-");
     const path = join(root, "input.bin");
     await writeFile(path, "firmware bytes");
-    // Keep the retained descriptor outside the workspace so either owner can release first.
     fault.selected = path;
     let workspaceBlocked = true;
     let workspacePath = "";
@@ -793,7 +789,6 @@ it("preserves primitive cancellation before publication commit and rolls back th
   await fixture.context.files.close();
 });
 
-// This fixture cancels from the directory fsync that Windows intentionally skips.
 it.skipIf(process.platform === "win32").each(["caller", "deadline"])(
   "preserves %s cancellation during directory sync plus failed close and rollback",
   async (kind) => {

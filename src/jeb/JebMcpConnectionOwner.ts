@@ -16,7 +16,6 @@ import {
 } from "../providers/Utf8McpResponse.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Physical SDK failure captured before any subsequent resource cleanup. */
 export class JebMcpPhysicalFailure extends Error {
   constructor(
     readonly phase: "catalog" | "tool",
@@ -27,7 +26,6 @@ export class JebMcpPhysicalFailure extends Error {
   }
 }
 
-/** An operation failed while its exact connection still has pending cleanup. */
 export class JebMcpCleanupFailure extends ProviderCleanupError {
   constructor(
     readonly primaryFailure: unknown,
@@ -53,7 +51,6 @@ export class JebMcpCleanupFailure extends ProviderCleanupError {
   }
 }
 
-/** One SDK client owns its attached transport; failed cleanup retains both identities. */
 export class JebMcpConnectionOwner {
   readonly client = new StructuredContentMcpClient({
     name: "rea-jeb",
@@ -103,7 +100,6 @@ export class JebMcpConnectionOwner {
     return this.#disposal !== undefined;
   }
 
-  /** Attribute only the actual transport close caused by a refused response body. */
   responseFailure(cause: unknown): unknown {
     return this.#httpResponseFailure !== undefined &&
       cause instanceof SdkError &&
@@ -142,7 +138,6 @@ export class JebMcpConnectionOwner {
       try {
         await this.client.close();
         this.#clientClosed = true;
-        // SDK 2.3.1 awaits its attached transport's close before resolving.
         if (attached) this.#transportClosed = true;
       } catch (cause: unknown) {
         failures.push(cause);

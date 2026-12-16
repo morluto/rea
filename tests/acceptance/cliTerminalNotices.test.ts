@@ -45,7 +45,6 @@ workspaceCliTest.skipIf(process.platform === "win32")(
       expect(output).toContain("offset");
       expect(output).not.toContain(notice);
     }
-    // Suppressed agent-only output leaves the terminal notice visible.
     expect(
       await run(
         ["setup", "--dry-run", "--client", "codex", "--token-limit", "1"],

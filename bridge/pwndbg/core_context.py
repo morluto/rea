@@ -34,14 +34,8 @@ def inspect(request):
     if version != "2026.09.15" and not version.startswith("2026.09.15 build: "):
         raise ContextFailure("unsupported", "Expected unchanged pwndbg2026.09.15; selected plugin reports " + version + ".")
     gdb.execute('set context-sections ""', to_string=True)
-    # core-file takes a raw filename and retains quote characters. Use a fixed
-    # relative filename in the owned cwd so no selected path becomes GDB syntax.
     if Path(request["snapshot_path"]) != root.parent / "object.snapshot":
         raise ContextFailure("decoder", "Core context request did not select the shared owned snapshot.")
-    # GDB 16 searches AT_EXECFN/NT_FILE outside sysroot when no executable BFD
-    # is selected. Occupy that slot with the already running, owned debugger;
-    # exec-file loads no symbols and never runs it. Clear it before any query.
-    # /proc/self/exe identifies this process, not the core's historical PID.
     architecture = {"x86_64-little-endian": "i386:x86-64", "aarch64-little-endian": "aarch64"}.get(request["architecture"])
     if architecture is None:
         raise ContextFailure("unsupported", "Unsupported recorded core architecture.")

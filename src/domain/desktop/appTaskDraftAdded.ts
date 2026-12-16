@@ -32,17 +32,12 @@ import { isRecord } from "../../kernel/isRecord.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
-/** Attributes of an added element checked one by one, and new fields of an added record. */
 const MAX_ATTRIBUTE_CHECKS = 6;
 const MAX_FIELD_CHECKS = 5;
-/** A field that repeats its record's identifier, as Tellico's `<id>`, which the app numbers. */
 const ID_FIELD = /^(?:[^:]*:)?x?id$/iu;
-/** The fewest attributes a sibling must share for an added element to count as its copy: one alone may match by chance. */
 const MIN_COPIED = 2;
-/** The shortest field text checked: shorter text is too likely to be found elsewhere. */
 const MIN_FIELD_CHARS = 3;
 
-/** What checks of an element added whole read: the file, its two ends, whether a check is decided by name there, and the longest text a check compares. */
 export interface AddedContext {
   readonly file: string;
   readonly ends: {
@@ -51,15 +46,11 @@ export interface AddedContext {
   };
   readonly named: (view: JsonValue | null, pointer: string) => boolean;
   readonly chars: number;
-  /** XML views owning identifiers the seed may reference. */
   readonly referenceRoots: () => readonly JsonValue[];
-  /** Whether a change at a pointer is noise, which no field check takes. */
   readonly noisy?: (pointer: string) => boolean;
-  /** Fields left unchecked because their text is past `chars`. */
   readonly long?: string[];
 }
 
-/** Record a field omitted because its whole value exceeds the check limit. */
 export const checkFits = (
   context: Pick<AddedContext, "chars" | "long">,
   pointer: string,
@@ -87,7 +78,6 @@ const memberList = (view: JsonValue | null, pointer: string): JsonValue[] => {
 const sameTag = (item: JsonValue, tag: string): item is XmlMember =>
   isXmlElement(item) && item.name === tag;
 
-/** Find same-tag members in document order, optionally excluding the current element. */
 export const likeMembers = (
   view: JsonValue | null,
   pointer: string,
@@ -98,7 +88,6 @@ export const likeMembers = (
     (item): item is XmlMember => item !== omit && sameTag(item, tag),
   );
 
-/** Whether a like sibling at either end holds every one of the attributes as they are, so they are the app's defaults for a new member rather than what the user entered. */
 const copiesSibling = (
   { ends }: AddedContext,
   pointer: string,
@@ -115,7 +104,6 @@ const copiesSibling = (
     ),
   );
 
-/** The values of the `id`, `xmi:id` and `key` attributes of the elements in a view, outside a view the app keeps of it: what another element's attribute may refer to. */
 const idsIn = (roots: readonly JsonValue[]): ReadonlySet<string> => {
   const ids = new Set<string>();
   const pending: JsonValue[] = [];
@@ -136,7 +124,6 @@ const idsIn = (roots: readonly JsonValue[]): ReadonlySet<string> => {
   return ids;
 };
 
-/** The attribute keys the last segment of a pointer selects by. */
 const selectorKeys = (pointer: string): ReadonlySet<string> =>
   new Set(
     lastSelectorOf(pointer)
@@ -144,17 +131,6 @@ const selectorKeys = (pointer: string): ReadonlySet<string> =>
       .map(({ key }) => key),
   );
 
-/**
- * A `value_equals` per attribute of an element added whole to a list, as
- * HomeBank adds an `<ope>`, ranked by `attributeTier`, at most six: what the
- * user entered. Its selector's own attributes, identifiers, times, volatile
- * values and view state are left out. Empty for an element with no like
- * sibling at either end, or whose other attributes a like sibling holds
- * every one of, as a new Planner task copies its neighbour's defaults; such
- * an element keeps the check that it is there. An attribute naming an
- * element the seed holds by an id other than a plain number, as an Umbrello
- * attribute's `type` its data type, is a choice, never a default copied.
- */
 export const attributeChecks = (
   context: AddedContext,
   pointer: string,
@@ -176,7 +152,6 @@ export const attributeChecks = (
       ? [{ key, value }]
       : [],
   );
-  // Copied from a sibling, only a reference to an element the seed holds by an id, not a plain number, is the user's.
   let fields = own;
   if (copiesSibling(context, pointer, element, own)) {
     const ids = idsIn(context.referenceRoots());
@@ -185,12 +160,10 @@ export const attributeChecks = (
     );
     if (fields.length === 0) return [];
   }
-  // A record's data is in its fields; an attribute every like record holds alike, as GnuCash's `version`, is its format's.
   const nested = element.children.some(isXmlElement);
   const likes = likeMembers(ends.final, pointer, element.name, element);
   const everywhere = (key: string, value: string) =>
     likes.every((item) => item.attributes[key] === value);
-  // A value two or more like siblings all hold, as Grisbi's `Cu="1"`, is a default: it comes after what varies.
   const usual = (key: string, value: string) =>
     likes.length > 1 && everywhere(key, value) ? 1 : 0;
   const eligible = fields.filter(
@@ -220,11 +193,6 @@ export const attributeChecks = (
   );
 };
 
-/**
- * A field's text with save-time leaves removed, split where a timestamp sat
- * between them. `Delphine` and `Moreau` around a save time stay two checks;
- * joining them would look for text the file never contains.
- */
 const keptFieldPieces = (node: JsonValue, bookkeeping = false): string[] => {
   const pieces: string[] = [];
   let run = "";
@@ -252,7 +220,6 @@ const keptFieldPieces = (node: JsonValue, bookkeeping = false): string[] => {
   return pieces;
 };
 
-/** The nearest ancestor both ends hold that a check names without a step by position. */
 const keptNamedAncestor = (context: AddedContext, pointer: string) => {
   const { ends } = context;
   for (
@@ -269,18 +236,6 @@ const keptNamedAncestor = (context: AddedContext, pointer: string) => {
   return undefined;
 };
 
-/**
- * A `text_contains` per new field of a record added whole that only position
- * names, as Osmo adds a `<record>` of `<first_name>` and `<email_1>` among
- * others, at the nearest ancestor both ends hold that a check can name: up to
- * five fields of three or more characters, each absent from that ancestor's
- * text at the seed, so each fails there. A record a selector names is checked
- * itself, so the words have to be in that record. The field's own path is
- * kept, so an identifier, a date stamped in parts and text past the limit are
- * left out, as `recordChecks` leaves them out; a field past the limit is
- * named in `context.long`. Empty for an element that `holdsFields` says is
- * no record, as a paragraph of runs, or that has no like sibling.
- */
 export const fieldChecks = (
   context: AddedContext,
   pointer: string,
@@ -295,7 +250,6 @@ export const fieldChecks = (
   const ancestor = keptNamedAncestor(context, pointer);
   if (ancestor === undefined) return [];
   const { at, before, holder } = ancestor;
-  // The record's own selector. Words already in another record still have to be here.
   const onRecord = context.named(ends.final, pointer);
   const seen = onRecord ? "" : elementText(before);
   const { keys } = pairMembers(element.children, [], undefined, "xml").newer;
@@ -337,7 +291,6 @@ export const fieldChecks = (
       value,
     }));
   if (onRecord) return [];
-  // Every new field repeats text the seed already has. The list's text shows the record was added, when it fits and holds no save time. A save time stays out of the check: the new record's own text has to be there, and the seed's text has to remain.
   const now = elementText(holder);
   const plain = keptFieldPieces(holder).join("");
   const seedPlain = keptFieldPieces(before).join("");
@@ -352,7 +305,6 @@ export const fieldChecks = (
     return [{ kind: "text_equals", file, pointer: at, value: now }];
   const addedPlain = keptFieldPieces(element).join("");
   const seed = elementText(before);
-  // The seed's own text already passes, so it is not a check. Only text the new record adds, which the seed does not hold, shows that the record is there.
   return addedPlain.length >= MIN_FIELD_CHARS &&
     now.includes(addedPlain) &&
     !seed.includes(addedPlain)
@@ -360,7 +312,6 @@ export const fieldChecks = (
     : [];
 };
 
-/** Each field's text that every like sibling at the end holds in a field of its tag, as Osmo's `<group>None</group>` on every record: a default, not what the user entered. */
 const sharedFields = (
   { ends }: AddedContext,
   pointer: string,
@@ -383,17 +334,6 @@ const sharedFields = (
   );
 };
 
-/**
- * A check per field of a record added whole to a list that a selector names,
- * as Tellico adds an `<entry id="4">` of `<title>`, `<authors>`, `<publisher>`
- * and `<pub_year>`: each child element a selector names among the record's
- * children, by its whole text as `wholeTextCheck` checks one, at most five;
- * leaving out a field repeating the record's identifier, the field its
- * selector names it by, unless no other is left, a default a like sibling
- * holds too, a date the app stamps in parts, and text that is blank, a time,
- * a volatile value or past the limit. Empty for an element that
- * `holdsFields` says is no record, or that has no like sibling.
- */
 export const recordChecks = (
   context: AddedContext,
   pointer: string,
@@ -407,7 +347,6 @@ export const recordChecks = (
   )
     return [];
   const fields = fieldsOf(context, pointer, element, { nested: true });
-  // A record whose one field is the one its selector names it by, as a VYM branch its heading, is checked by that field.
   return (
     (
       fields.length > 0
@@ -419,14 +358,12 @@ export const recordChecks = (
   );
 };
 
-/** Whether an element holds an identifier of its own among its descendants, as GnuCash's `<trn:splits>` holds each split's `<split:id>`, so its whole text holds ids a later save makes anew. */
 const holdsIds = (element: Element): boolean =>
   element.children.some(
     (child) =>
       isXmlElement(child) && (ID_FIELD.test(child.name) || holdsIds(child)),
   );
 
-/** The checks of a record's fields, as `recordChecks` says; a field that lists records, with `nested`, gives its records' own instead, and with `selector` the field its selector names it by is checked too. */
 const fieldsOf = (
   context: AddedContext,
   pointer: string,
@@ -477,7 +414,6 @@ const fieldsOf = (
       );
     });
     if (pieces.length === 0 || holdsIds(field)) return [];
-    // The evaluator reads the field's text as saved, including the line breaks around it.
     const whole = elementText(field);
     if (pieces.length === 1 && pieces[0]?.trim() === whole.trim())
       return checkFits(context, at, whole)

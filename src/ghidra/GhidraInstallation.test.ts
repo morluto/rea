@@ -136,8 +136,6 @@ it.skipIf(process.platform === "win32")(
     const discover = (path = pathDirectory) =>
       discoverGhidraInstallationOnPath({ PATH: path }, process.platform);
     expect(discover()).toBe(installation);
-    // A removed working directory holds nothing under `.` or an empty entry;
-    // a later absolute entry still finds the installation.
     const cwd = vi.spyOn(process, "cwd").mockImplementation(() => {
       throw new Error("ENOENT: uv_cwd");
     });
@@ -574,8 +572,6 @@ describe("Ghidra Windows installation commitment", () => {
           })),
         },
       );
-      // The owned-process launcher admits only an absolute executable path, so a
-      // JDK on PATH must not reach it as a bare command name.
       expect(probed).toEqual([javaExe]);
       expect(inspection).toMatchObject({
         status: "available",
@@ -590,8 +586,6 @@ describe("Ghidra Windows installation commitment", () => {
     const relativeBin = join(root, "jdk-25", "bin");
     await mkdir(relativeBin, { recursive: true });
     await writeFile(join(relativeBin, "java.exe"), "");
-    // The search resolves relative entries against the working directory, so
-    // this path is exactly what a working-directory lookup would offer.
     const launcherUnderCwd = win32.resolve(root, "jdk-25", "bin", "java.exe");
     const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
     const probed: string[] = [];
@@ -608,8 +602,6 @@ describe("Ghidra Windows installation commitment", () => {
           platform: "win32",
           architecture: "x64",
           readText: readPropertiesAt(WINDOWS_PROPERTIES),
-          // Accepting the resolved candidate keeps this a control: only a search
-          // that skips relative entries can stay on the bare command.
           executable: (candidate) =>
             candidate === launcherUnderCwd ||
             candidate === "java.exe" ||
@@ -1304,7 +1296,6 @@ describe("Ghidra configuration paths", () => {
       expect(result.checks).toContainEqual(
         expect.objectContaining({ name: "configuration", detail }),
       );
-      // Setup registers only an available inspection's environment.
       expect(projectGhidraDoctorInspection(result)).toMatchObject({
         available: false,
         registrationEnvironment: {},
@@ -2173,8 +2164,6 @@ it.each([
         },
         probeJava: (command) => {
           probed.push(command);
-          // A running JVM remains selected even when outside Ghidra's bounds.
-          // An absent PATH runtime instead permits macOS fallback discovery.
           return javaProbeOk({
             ...JAVA,
             home: "/selected-jdk",

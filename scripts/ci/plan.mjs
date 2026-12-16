@@ -1,6 +1,7 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 
-import { gitRepository, planChanges } from "./change-plan.mjs";
+import { planChanges } from "./change-plan.mjs";
+import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
 
 const plan = planChanges(

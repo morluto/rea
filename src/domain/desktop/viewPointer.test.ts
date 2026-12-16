@@ -338,7 +338,6 @@ describe("pairMembers by ranked attributes", () => {
   it("keys a member by two attributes together where no single one names it, spelled in canonical order whatever order the app wrote them in", () => {
     const cell = (row: string, col: string) =>
       element("Cell", { Row: row, Col: col, ValueType: "40" });
-    // The app writes Col before Row in the later save.
     const later = (row: string, col: string) =>
       element("Cell", { Col: col, Row: row, ValueType: "40" });
 
@@ -375,20 +374,17 @@ describe("pairMembers by ranked attributes", () => {
 
     expect(pairXmlMembers(cells, cells).newer.keys).toEqual([
       "[name=Cell][@id=x]",
-      // Its pair is the identified cell's too, so position keys it.
       "1",
       "[name=Cell][@Col=2][@Row=1]",
       "[name=Cell][@Col=1][@Row=2]",
       "[name=Cell][@Col=2][@Row=2]",
     ]);
-    // The cell at row 2, column 2 moved to column 3: no longer the same pair.
     const moved = pairXmlMembers([...cells.slice(0, 4), cell("2", "3")], cells);
     expect(moved.newer.partners[4]).toBeUndefined();
     expect(moved.newer.keys[4]).toBe("[name=Cell][@Col=3]");
   });
 
   it("counts a pair over every sibling holding both values, though one ranks six other attributes before them", () => {
-    // Six worded attributes rank before Row and Col, so this cell never takes their pair itself.
     const styled = element("Cell", {
       Row: "1",
       Col: "1",
@@ -412,7 +408,6 @@ describe("pairMembers by ranked attributes", () => {
         kind: "value",
         value: cells[index],
       });
-    // Nor does the pair key a member as new when a member of the other version holds both values.
     const others = [
       element("Cell", { Row: "1", Col: "2" }),
       element("Cell", { Row: "2", Col: "1" }),

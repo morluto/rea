@@ -598,6 +598,7 @@ export const admitDesktopTasks = async (
   signal: AbortSignal | undefined,
 ): Promise<AdmittedTasks | undefined> => {
   const tasks: DesktopTask[] = [];
+  const names = new Set<string>();
   for (const path of given.paths) {
     const parsed = parseDesktopTask(await readTaskFile(path, signal));
     if (!parsed.ok)
@@ -606,15 +607,17 @@ export const admitDesktopTasks = async (
         "task",
         REWRITE,
       );
-    if (tasks.some((task) => task.name === parsed.value.name))
+    const { name } = parsed.value;
+    if (names.has(name))
       throw refuse(
-        `Two tasks are named ${JSON.stringify(parsed.value.name)}; the bundle names each task's files after it.`,
+        `Two tasks are named ${JSON.stringify(name)}; the bundle names each task's files after it.`,
         "task",
         "Give each task its own name.",
       );
+    names.add(name);
     tasks.push(parsed.value);
   }
-  const ends = taskEndsOf(given.ends, new Set(tasks.map((task) => task.name)));
+  const ends = taskEndsOf(given.ends, names);
   if (tasks.length === 0) return undefined;
   const positions = tasks.map((task) => {
     const named = ends.get(task.name);

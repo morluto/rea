@@ -17,19 +17,16 @@ import {
 } from "./stateIntake.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** A data-plane outcome, with the exact UTF-8 size when the method already knows its result's encoded size. */
 export type RpcOutcome =
   | { readonly result: unknown; readonly resultBytes?: number }
   | { readonly error: RpcError; readonly resultBytes?: never };
 
-/** The data-plane methods one environment serves, by JSON-RPC method name; a call is queued when made, and `signal` cancels it. */
 export type RpcMethods = (
   method: string,
   params: unknown,
   signal?: AbortSignal,
 ) => Promise<RpcOutcome | undefined>;
 
-/** The first document problem as `-32602`, located by a JSON pointer into the document. */
 const documentError = (error: AnalysisInputError): RpcError => {
   const issue = error.issues[0];
   const pointer = (issue?.path ?? [])
@@ -41,7 +38,6 @@ const documentError = (error: AnalysisInputError): RpcError => {
   );
 };
 
-/** What one queued call runs with: the live state, how documents arrive, what cancels it and who owns file descriptors whose close failed. */
 interface CallContext {
   readonly store: EnvironmentStateStore;
   readonly intake: StateIntake;
@@ -50,7 +46,6 @@ interface CallContext {
   readonly responses: ResponseBodyCleanup;
 }
 
-/** `data/add`: exactly one part, whose document replaces the whole state only when it is valid and the call was not cancelled. */
 const addState = async (
   { store, intake, cancel, files, responses }: CallContext,
   params: unknown,
@@ -66,7 +61,6 @@ const addState = async (
     responses,
   );
   if (!document.ok) return { error: document.error };
-  // A file read is not interruptible, so a cancellation during it is honoured here, before the state changes.
   if (cancel.aborted) return { error: CANCELLED };
   const replaced = store.replaceOwnedDocument(document.value);
   return replaced.ok
@@ -104,14 +98,6 @@ const METHODS: ReadonlyMap<string, Method> = new Map<string, Method>([
   ],
 ]);
 
-/**
- * `data/reset`, `data/add` and `data/get` over one live state. Calls run one
- * at a time in the order they are made, across requests, so a slow load never
- * overwrites a later reset and at most one loaded document is parsed at once.
- * Once `stopped` or a call's own signal aborts, its download ends and a call
- * not yet run is answered as cancelled. `files` keeps a state file whose close
- * failed and retries it before the next file read; its owner closes it at shutdown.
- */
 export const stateDataPlane = (
   store: EnvironmentStateStore,
   intake: StateIntake = DEFAULT_STATE_INTAKE,

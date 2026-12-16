@@ -36,7 +36,6 @@ describe("a checkpoint being saved by another session", () => {
     expect(projected.remediationAction).not.toContain(
       "Correct REA_GHIDRA_CHECKPOINT_DIR",
     );
-    // The exhausted wait is a launch control: name it, its value and range.
     expect(projected.limit).toEqual({
       control_kind: "environment",
       environment: "REA_GHIDRA_CHECKPOINT_SAVE_WAIT_MS",
@@ -86,7 +85,6 @@ describe("a checkpoint being saved by another session", () => {
     );
     if (!(projected instanceof AnalysisCapabilityUnavailableError))
       throw new Error(`unexpected projection: ${projected.name}`);
-    // The session's profile commits to the superseded generation.
     expect(projected.retryable).toBe(false);
     expect(projected.message).toContain("reopen the target");
     expect(projected.remediationAction).toContain("open_binary");

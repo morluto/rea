@@ -12,16 +12,6 @@ import {
 } from "./GhidraFileArtifacts.js";
 import { ghidraSnapshotFileName } from "./GhidraTargetSnapshot.js";
 
-/**
- * Ghidra 12.2 ComLoader acceptance, used to commit the import selection. The
- * prepare script still requires the program Ghidra actually created.
- *
- * ComLoader (`ghidra.app.util.opinion.ComLoader` in 12.2) returns no load spec
- * unless the provider name ends in `.com`, the bytes are not an MZ image, and
- * its recognition score reaches 12. The score counts DOS `INT` opcodes and
- * `$`-terminated strings the same way that class does, including the extra
- * points it adds after an `INT 21h` or `INT 20h` that already matched.
- */
 const COM_SCORE_THRESHOLD = 12;
 
 export const GHIDRA_COM_EXECUTABLE_FORMAT = "Old-style DOS Executable (COM)";
@@ -42,11 +32,9 @@ export const GHIDRA_COM_LOADER_REJECTIONS = [
   "recognition_score",
 ] as const;
 
-/** Why Ghidra 12.2 ComLoader returns no load spec for an admitted COM image. */
 export type GhidraComLoaderRejection =
   (typeof GHIDRA_COM_LOADER_REJECTIONS)[number];
 
-/** The import REA asks Ghidra to perform for one explicit DOS COM target. */
 export interface GhidraComImportSelection {
   readonly loader: typeof GHIDRA_COM_LOADER | typeof GHIDRA_COM_BINARY_LOADER;
   readonly loadAddress:
@@ -89,15 +77,6 @@ const comLoaderSelection = (): GhidraComImportSelection => ({
   executableFormat: GHIDRA_COM_EXECUTABLE_FORMAT,
 });
 
-/**
- * Count `$`-terminated printable runs the way ComLoader.countDollarStrings does.
- *
- * That loop restarts inside a printable run that has no `$`, so a 64 KiB image
- * of printable bytes is quadratic and blocks profile resolution. Inside one
- * printable run an earlier start sees every `$` a later start could use, so a
- * miss skips the rest of the run. A hit resumes at the byte after that `$`,
- * the same index ComLoader's `for` increment reaches after `i += len`.
- */
 const countDollarStrings = (data: Uint8Array): number => {
   let count = 0;
   const minLength = 4;
@@ -123,7 +102,6 @@ const countDollarStrings = (data: Uint8Array): number => {
   return count;
 };
 
-/** ComLoader.calculateScore for one image that already passed the length gate. */
 export const ghidraComRecognitionScore = (data: Uint8Array): number => {
   let score = 0;
   for (
@@ -153,10 +131,6 @@ export const ghidraComRecognitionScore = (data: Uint8Array): number => {
   return score;
 };
 
-/**
- * Choose ComLoader, or the explicit BinaryLoader fallback, for one admitted
- * DOS COM image. `filename` is the provider name Ghidra will see.
- */
 export const selectGhidraComImport = (
   filename: string,
   bytes: Uint8Array,
@@ -169,7 +143,6 @@ export const selectGhidraComImport = (
   return comLoaderSelection();
 };
 
-/** Read the admitted COM image once and select its Ghidra loader. */
 export const resolveGhidraComImport = async (
   target: { readonly path: string; readonly sha256: string },
   resources: ArtifactResourceScope,
@@ -200,7 +173,6 @@ export const resolveGhidraComImport = async (
         "DOS COM bytes changed before import selection",
       ),
     );
-  // ComLoader's name gate reads the imported snapshot, not the caller's path.
   return ok(
     selectGhidraComImport(
       ghidraSnapshotFileName(target.path, target.sha256),
@@ -209,7 +181,6 @@ export const resolveGhidraComImport = async (
   );
 };
 
-/** Read the selected import once for launch and independent attestation. */
 export const ghidraProfileComImport = (
   parameters: Readonly<Record<string, unknown>>,
 ): Result<GhidraComImportSelection, string> => {

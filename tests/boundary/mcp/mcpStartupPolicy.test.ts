@@ -66,6 +66,8 @@ describe("MCP startup policy", () => {
     expect(
       parseLinuxVmRssBytes("Name:\tnode\nVmRSS:\t  12345 kB\nThreads:\t7\n"),
     ).toBe(12_641_280);
+    expect(parseLinuxVmRssBytes("VmRSS:\n123 kB\n")).toBeNull();
+    expect(parseLinuxVmRssBytes("VmRSS: 9999999999999999 kB\n")).toBeNull();
     expect(parseLinuxVmRssBytes("VmSize:\t12345 kB\n")).toBeNull();
   });
 
@@ -262,9 +264,6 @@ describe("packaged MCP startup probe failures", () => {
   });
 });
 
-// The pending phase's own budget is the largest Node can schedule, longer
-// than any test deadline, so only the first-catalog budget can end the wait
-// before the test's deadline does.
 describe("packaged MCP first-catalog budget while a phase is pending", () => {
   it.each([
     [

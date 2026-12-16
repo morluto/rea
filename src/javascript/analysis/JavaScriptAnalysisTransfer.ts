@@ -31,7 +31,6 @@ import {
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { withOwnedFileHandle } from "../../filesystem/OwnedRegularFile.js";
 
-// Budgets bound transfer representation, independently of source length.
 const FRAME_BYTES = JAVASCRIPT_ANALYSIS_TRANSFER_RECORD_BYTES;
 const TRANSFER_BYTES = 512 * 1024 * 1024;
 const MAX_TRANSFER_BYTES = 2 * 1024 * 1024 * 1024;
@@ -49,7 +48,6 @@ const recordSchema = z.discriminatedUnion("kind", [
   ...javaScriptWorkerModuleRecordSchema.options,
 ]);
 
-/** Complete-file coordinates authenticated before adopting any worker facts. */
 export const javaScriptAnalysisTransferDescriptorSchema = z.strictObject({
   bytes: z.int().nonnegative().max(MAX_TRANSFER_BYTES),
   sha256: digestSchema,
@@ -61,13 +59,11 @@ export const javaScriptAnalysisTransferDescriptorSchema = z.strictObject({
 });
 type Descriptor = z.output<typeof javaScriptAnalysisTransferDescriptorSchema>;
 
-/** Conservative retained-object and sealing expansion for validated transfer rows. */
 export const javaScriptTransferRetentionBytes = (
   bytes: number,
   records: number,
 ): number => bytes * 8 + records * 64;
 
-/** Larger streamed files require corresponding parent admission capacity. */
 export const javaScriptTransferByteBudget = (
   resultBudgetBytes: number,
 ): number =>
@@ -76,7 +72,6 @@ export const javaScriptTransferByteBudget = (
     Math.max(TRANSFER_BYTES, Math.floor(resultBudgetBytes / 8)),
   );
 
-/** Recovery for an effective file ceiling below the fixed maximum. */
 const effectiveTransferCeilingRemediation = (
   transferFileBytes: number | undefined,
 ): string => {
@@ -91,12 +86,6 @@ const effectiveTransferCeilingRemediation = (
   return `${fixed} ${effective} ${adjustable}`;
 };
 
-/**
- * Recovery for the ceiling that refused a transfer. The record ceiling and the
- * 2 GiB file maximum are fixed. Below that maximum the file ceiling follows the
- * parent's offered result budget, which retained results and the parent heap
- * determine, so it is measured exhaustion.
- */
 const javaScriptTransferRecovery = (
   recordBytes: number | undefined,
   transferFileBytes: number | undefined,
@@ -132,7 +121,6 @@ const javaScriptTransferRecovery = (
   };
 };
 
-/** Reattach transfer recovery after a worker protocol frame drops it. */
 export const javaScriptForwardedTransferRecovery = (
   limits: Readonly<Record<string, JsonValue>> | null,
 ): ResourceConstraintRecovery | undefined => {
@@ -245,7 +233,6 @@ const isModuleTransferKind = (kind: string): boolean =>
   kind === "callable" ||
   kind === "module-link";
 
-/** Measure validated module and graph transfer rows using exact NDJSON framing without writing a file. */
 export const measureJavaScriptAnalysisTransfer = (
   module: JavaScriptModuleSemanticIr | null,
   projection: JavaScriptSemanticFileProjection | null,
@@ -288,7 +275,6 @@ export const measureJavaScriptAnalysisTransfer = (
   return { moduleBytes, moduleRecords, graphBytes, graphRecords };
 };
 
-/** Measure actual validated module rows before allocating an unadmittable graph. */
 export const measureJavaScriptModuleTransfer = (
   module: JavaScriptModuleSemanticIr,
   transferBytes = TRANSFER_BYTES,
@@ -307,7 +293,6 @@ export const measureJavaScriptModuleTransfer = (
   };
 };
 
-/** Encode validated facts in bounded records, without serializing a whole graph or IR. */
 export const writeJavaScriptAnalysisTransfer = async (
   path: string,
   module: JavaScriptModuleSemanticIr,
@@ -329,7 +314,6 @@ export const writeJavaScriptAnalysisTransfer = async (
   const flush = async (): Promise<void> => {
     if (batch.length === 0) return;
     const buffer = Buffer.from(batch.join(""));
-    // FileHandle.write can be short; writeFile completes the buffer.
     await output.writeFile(buffer);
     digest.update(buffer);
     batch = [];
@@ -378,14 +362,12 @@ type TransferRead<Projection> = {
   readonly projection: Projection;
 };
 
-/** Decode producer records into realm-local, source-bound facts; sealing follows in the consumer. */
 export function readJavaScriptAnalysisTransfer(
   path: string,
   descriptor: Descriptor,
   source: Pick<JavaScriptArtifactFile, "path" | "sha256">,
   signal?: AbortSignal,
 ): Promise<TransferRead<JavaScriptSemanticFileProjection>>;
-/** Validate the transfer while retaining only module facts when graph admission fails. */
 export function readJavaScriptAnalysisTransfer(
   path: string,
   descriptor: Descriptor,
@@ -495,8 +477,6 @@ export async function readJavaScriptAnalysisTransfer(
           throw new RangeError(
             "JavaScript transfer record exceeds its byte budget",
           );
-        // Authenticate physical bytes and frame before decoding. Borrow read
-        // windows until one bounded record is complete, then copy it once.
         const line =
           pending.length === 0
             ? fragment

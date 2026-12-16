@@ -74,7 +74,6 @@ const TARGETS: TargetFixtures = {
   },
   "dos-mz": singleArchitectureTarget("dos-mz", "x86"),
   "dos-com": singleArchitectureTarget("dos-com", "x86"),
-  // A raw-only family: detected formats must not admit it.
   "raw-binary": {
     ...singleArchitectureTarget("raw-binary", "m68k"),
     rawLoad: rawLoadAtEntry("0x1000"),

@@ -2,14 +2,13 @@ import {
   createDfuSeDecoder,
   type DfuSeImage,
 } from "../domain/firmware/dfuse.js";
+import { hex32Digits } from "../domain/hex32Literal.js";
 import {
   DecodedRegionArtifactReader,
   regionFileName,
   type RegionDecoding,
 } from "./DecodedRegionArtifactReader.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
-
-const crcText = (value: number): string => value.toString(16).padStart(8, "0");
 
 const dfuSeRegions: RegionDecoding<DfuSeImage> = {
   label: "DfuSe",
@@ -38,8 +37,8 @@ const dfuSeRegions: RegionDecoding<DfuSeImage> = {
     coverage: { status: "complete", limitations: image.limitations },
     containerIntegrity: {
       algorithm: "dfu-crc32",
-      declared_crc32: crcText(image.metadata.suffix_crc),
-      observed_crc32: crcText(image.metadata.computed_crc),
+      declared_crc32: hex32Digits(image.metadata.suffix_crc),
+      observed_crc32: hex32Digits(image.metadata.computed_crc),
     },
   }),
 };

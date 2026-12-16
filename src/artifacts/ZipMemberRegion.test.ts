@@ -383,8 +383,6 @@ describe("ZIP deferred member extents", () => {
       expect(zipListingCoverage(account).status).toBe(
         present ? "complete" : "unknown",
       );
-      // Proof reads may follow each row, but must not reload a 64 KiB window
-      // for every alias of a distant descriptor.
       expect(readBytes).toBeLessThanOrEqual(bytes.length + records.length * 64);
     },
   );
