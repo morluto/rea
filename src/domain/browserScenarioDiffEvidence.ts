@@ -1,12 +1,14 @@
+import { appendToMapList } from "./appendToMapList.js";
 import type {
   BrowserScenarioCompleteness,
   BrowserScenarioCompletenessSection,
   BrowserScenarioStep,
   BrowserStepArtifacts,
 } from "./browserScenarioCaptureValues.js";
-import type { BrowserScenarioCapture } from "./browserScenarioCapture.js";
+import type { RetainedBrowserScenarioCapture } from "./browserScenarioCapture.js";
 import {
   fingerprintScenarioNetworkTransactions,
+  ScenarioNetworkFingerprintError,
   scenarioNetworkTransactions,
   scenarioNetworkCoverageReason,
 } from "./browserScenarioNetworkComparison.js";
@@ -16,7 +18,6 @@ import type {
   BrowserScenarioNormalizationRule,
 } from "./browserScenarioDiffValues.js";
 
-/** Capture-state input consumed by browser scenario artifact comparison. */
 export type CaptureState<Value> =
   | { readonly state: "captured"; readonly value: Value }
   | { readonly state: "not_requested" }
@@ -38,7 +39,6 @@ const includesCompletenessSection = (
   return sections.includes(section);
 };
 
-/** Project one captured artifact through its step-level completeness ledger. */
 export const artifactEvidenceState = <Value>(
   artifact: BrowserScenarioArtifactKind,
   state: CaptureState<Value>,
@@ -71,9 +71,8 @@ const EVENT_SECTIONS = [
   "websockets",
 ] as const;
 
-/** Project event evidence through capture- and step-level completeness. */
 export const eventEvidenceState = (
-  capture: BrowserScenarioCapture,
+  capture: RetainedBrowserScenarioCapture,
   step: BrowserScenarioStep,
 ): BrowserScenarioEvidenceState => {
   const listed = (collection: "missing_sections" | "truncated_sections") =>
@@ -91,7 +90,6 @@ export const eventEvidenceState = (
   return listed("missing_sections") ? "missing" : "captured";
 };
 
-/** Select stable action fields for normalized comparison. */
 export const actionState = (step: BrowserScenarioStep) => ({
   action: step.action,
   status: step.status,
@@ -100,15 +98,46 @@ export const actionState = (step: BrowserScenarioStep) => ({
   error: step.error,
 });
 
-/** One step's ordered events and a single indexed network graph. */
+type StorageSnapshot = Extract<
+  BrowserStepArtifacts["storage"],
+  { state: "captured" }
+>["value"];
+
+export const storageProjection = ({
+  cookies,
+  local_storage,
+  session_storage,
+}: StorageSnapshot) => ({
+  cookies,
+  local_storage,
+  session_storage,
+});
+
+export const storageFingerprintCoverageReason = (
+  ...states: readonly BrowserStepArtifacts["storage"][]
+): string | undefined =>
+  states.some(
+    (state) =>
+      state.state === "captured" &&
+      state.value.fingerprint_version === undefined &&
+      [
+        state.value.cookies,
+        state.value.local_storage,
+        state.value.session_storage,
+      ].some((entries) =>
+        entries.some(({ value_state }) => value_state === "hashed"),
+      ),
+  )
+    ? "Legacy storage fingerprints used lossy UTF-8; recapture both sides with code-unit-preserving storage fingerprints before comparing values."
+    : undefined;
+
 export interface ScenarioStepEvents {
   readonly events: readonly unknown[];
   readonly network_transactions: readonly string[];
 }
 
-/** Build one graph and fingerprint index per capture, then select in linear total work. */
 export const prepareScenarioEvents = (
-  capture: BrowserScenarioCapture,
+  capture: RetainedBrowserScenarioCapture,
   rules: readonly BrowserScenarioNormalizationRule[],
 ): {
   readonly coverageReason: string | undefined;
@@ -118,20 +147,15 @@ export const prepareScenarioEvents = (
   for (const { sequence: _sequence, step_index, ...event } of capture.events
     .items) {
     if ("transaction_id" in event) continue;
-    const events = eventsByStep.get(step_index) ?? [];
-    events.push(event);
-    eventsByStep.set(step_index, events);
+    appendToMapList(eventsByStep, step_index, event);
   }
   const nodes = scenarioNetworkTransactions(capture);
   const fingerprints = fingerprintScenarioNetworkTransactions(nodes, rules);
   const networkByStep = new Map<number, string[]>();
   for (const [index, node] of nodes.entries()) {
-    const step = networkByStep.get(node.step_index) ?? [];
     const fingerprint = fingerprints[index];
-    if (fingerprint === undefined)
-      throw new Error("Network comparison node has no fingerprint");
-    step.push(fingerprint);
-    networkByStep.set(node.step_index, step);
+    if (fingerprint === undefined) throw new ScenarioNetworkFingerprintError();
+    appendToMapList(networkByStep, node.step_index, fingerprint);
   }
   for (const fingerprintsForStep of networkByStep.values())
     fingerprintsForStep.sort();
@@ -144,10 +168,9 @@ export const prepareScenarioEvents = (
   };
 };
 
-/** Different content selection is missing comparability, not an observed website change. */
 export const networkContentCoverageReason = (
-  before: BrowserScenarioCapture,
-  after: BrowserScenarioCapture,
+  before: RetainedBrowserScenarioCapture,
+  after: RetainedBrowserScenarioCapture,
 ): string | undefined => {
   const left = before.scenario.network_content;
   const right = after.scenario.network_content;
@@ -158,13 +181,14 @@ export const networkContentCoverageReason = (
     : undefined;
 };
 
-/** Different event-family selection is missing comparability, not an observed website change. */
 export const eventFamilyCoverageReason = (
-  before: BrowserScenarioCapture,
-  after: BrowserScenarioCapture,
+  before: RetainedBrowserScenarioCapture,
+  after: RetainedBrowserScenarioCapture,
 ): string | undefined => {
   const left = before.scenario.event_families;
   const right = after.scenario.event_families;
+  if (left === undefined || right === undefined)
+    return "Event family selection was not recorded in at least one retained capture; event evidence remains unknown. Recapture both sides with explicit matching selections.";
   const leftFamilies = new Set(left);
   const rightFamilies = new Set(right);
   return leftFamilies.size === rightFamilies.size &&
@@ -176,13 +200,11 @@ export const eventFamilyCoverageReason = (
 const familyList = (families: ReadonlySet<string>): string =>
   families.size === 0 ? "none" : [...families].sort().join(", ");
 
-/** Wrap one value as captured comparison evidence. */
 export const captured = <Value>(value: Value): CaptureState<Value> => ({
   state: "captured",
   value,
 });
 
-/** Retain stable screenshot identity without embedding image bytes. */
 export const screenshotProjection = (
   screenshot: Extract<
     BrowserStepArtifacts["screenshot"],

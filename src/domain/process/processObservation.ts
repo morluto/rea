@@ -6,14 +6,12 @@ import type {
   UnverifiedProcessCapture,
 } from "./processCapture.js";
 
-/** Project normalized PTY facts without source text used only for audit. */
 export const comparableTerminalFrame = (frame: TerminalFrame) => ({
   sequence: frame.sequence,
   at_ms: frame.at_ms,
   data: frame.data,
 });
 
-/** Process-capture observation families shared by live drivers and trace assertions. */
 export const processObservationSourceSchema = z.enum([
   "terminal_raw",
   "terminal_rendered",
@@ -26,7 +24,6 @@ export type ProcessObservationSource = z.infer<
   typeof processObservationSourceSchema
 >;
 
-/** Stable raw-record location within one Process Capture observation journal. */
 export const processObservationLocationSchema = z.strictObject({
   collection: z.enum([
     "frames",
@@ -36,14 +33,13 @@ export const processObservationLocationSchema = z.strictObject({
     "process_samples",
     "filesystem_checkpoints",
   ]),
-  index: z.number().int().nonnegative(),
-  capture_order: z.number().int().nonnegative(),
+  index: z.int().nonnegative(),
+  capture_order: z.int().nonnegative(),
 });
 export type ProcessObservationLocation = z.infer<
   typeof processObservationLocationSchema
 >;
 
-/** Provider-neutral event projected into an offline trace assertion. */
 export interface ProcessObservation {
   readonly event_id: string;
   readonly source: ProcessObservationSource;
@@ -55,17 +51,6 @@ export interface ProcessObservation {
   readonly payload: JsonValue;
 }
 
-/** Input used by live producers to construct the same observation shape. */
-export interface ProcessObservationInput {
-  readonly source: ProcessObservationSource;
-  readonly source_sequence: number;
-  readonly captured_at_ms: number | null;
-  readonly subject_id: string | null;
-  readonly location: ProcessObservationLocation;
-  readonly payload: unknown;
-}
-
-/** Remove only explicitly declared top-level volatile fields before matching. */
 export const comparableProcessObservationPayload = (
   value: unknown,
   ignoredFields: readonly string[] = [],
@@ -81,20 +66,6 @@ export const comparableProcessObservationPayload = (
     Object.entries(value).filter(([name]) => !ignoredFields.includes(name)),
   );
 };
-
-/** Construct a validated observation from one live producer record. */
-export const createProcessObservation = (
-  input: ProcessObservationInput,
-): ProcessObservation => ({
-  event_id: `obs.${input.location.collection}.${String(input.location.index)}`,
-  source: input.source,
-  source_sequence: input.source_sequence,
-  capture_order: input.location.capture_order,
-  captured_at_ms: input.captured_at_ms,
-  subject_id: input.subject_id,
-  location: input.location,
-  payload: jsonValueSchema.parse(input.payload),
-});
 
 type ProjectedRecord = Omit<
   ProcessObservation,
@@ -112,7 +83,6 @@ const atMilliseconds = (value: unknown): number | null => {
 const isSafeMillisecond = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
 
-/** Derive the stable capture-local identity for one normalized observation. */
 export const processObservationSubject = (
   source: ProcessObservationSource,
   value: unknown,
@@ -188,19 +158,20 @@ const projectedRecord = (
   };
 };
 
-/** Project one validated capture-journal reference into the shared observation shape. */
 export const projectProcessObservation = (
   capture: UnverifiedProcessCapture,
   location: ProcessObservationLocation,
 ): ProcessObservation | null => {
   const projected = projectedRecord(capture, location);
   if (projected === null) return null;
-  return createProcessObservation({
+  return {
+    event_id: `obs.${location.collection}.${String(location.index)}`,
     source: projected.source,
     source_sequence: location.index,
+    capture_order: location.capture_order,
     captured_at_ms: projected.captured_at_ms,
     subject_id: projected.subject_id,
     location,
     payload: projected.payload,
-  });
+  };
 };

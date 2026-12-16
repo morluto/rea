@@ -195,8 +195,6 @@ test("separate overlapping attempts finishing in reverse order retain the newer 
   } catch (error) {
     primaryError = error;
   } finally {
-    // Release both barriers even after an assertion/setup failure. Each command
-    // retains native supervision through termination before the root is removed.
     const failures = await attemptAll(
       ["older", "newer"].map((name) => [
         name,
@@ -245,8 +243,6 @@ test("publication waits for the lock before reading the current owner", async ()
     await waitForFile(join(older.directory, "verification.json"));
     const marker = join(root, "verification-latest.json");
     assert.equal(JSON.parse(await readFile(marker)).status, "running");
-    // This connection represents another marker writer. Its replacement must
-    // be observed only after the blocked publisher acquires the same lock.
     const newer = { run_id: "newer", status: "failed" };
     await writeFile(marker, JSON.stringify(newer));
     database.close();
@@ -375,11 +371,15 @@ test("dispatch reverses origin completion; client and capture may arrive in othe
 test("cleanup verifies and retires a separately owned producer group", async () => {
   const root = await mkdtemp(join(tmpdir(), "rea-http3-group-"));
   const runId = randomUUID();
-  const child = spawn("/usr/bin/sleep", ["60"], {
-    detached: true,
-    env: { ...process.env, REA_PROCESS_RUN_ID: runId },
-    stdio: "ignore",
-  });
+  const child = spawn(
+    process.execPath,
+    ["--eval", "setInterval(() => {}, 1000)"],
+    {
+      detached: true,
+      env: { ...process.env, REA_PROCESS_RUN_ID: runId },
+      stdio: "ignore",
+    },
+  );
   let primaryError;
   let cleaned = false;
   try {

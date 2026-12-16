@@ -1,0 +1,119 @@
+import { expect } from "vitest";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "../../../src/contracts/java/mavenGradleMetadataToolContracts.js";
+import { mavenGradleMetadataSchema } from "../../../src/domain/java/mavenGradleMetadata.js";
+import {
+  gradleModuleFixture,
+  mavenPomFixture,
+} from "../../../src/java/MavenGradleMetadata.fixture.js";
+import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createTestTempFile as tempFile } from "../../fixtures/temporaryDirectory.js";
+import {
+  expectInspectionHints,
+  fileInspectionTest,
+} from "../../support/mcp/fileInspection.js";
+
+const completeEvidenceSchema = contractNamed(
+  MAVEN_GRADLE_METADATA_TOOL_CONTRACTS,
+  "inspect_maven_gradle_metadata",
+).outputSchema.safeExtend({ normalized_result: mavenGradleMetadataSchema });
+
+fileInspectionTest(
+  "advertises inspect_maven_gradle_metadata and reports a real POM",
+  async ({ client }) => {
+    await expectInspectionHints(client, "inspect_maven_gradle_metadata");
+    const path = await tempFile("rea-maven-mcp-", "pom.xml", mavenPomFixture);
+    const response = await client.callTool({
+      name: "inspect_maven_gradle_metadata",
+      arguments: { path },
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = completeEvidenceSchema.parse(response.structuredContent);
+    const report = evidence.normalized_result;
+    expect(report.format).toBe("maven-pom");
+    expect(evidence.confidence).toBe("observed");
+    expect(report.coverage).toEqual({
+      status: "complete",
+      examined_bytes: Buffer.byteLength(mavenPomFixture),
+    });
+    expect(report.coordinates).toMatchObject({
+      artifact_id: "demo",
+      version: "${revision}",
+    });
+    expect(report.unresolved).toContainEqual(
+      expect.objectContaining({
+        kind: "property",
+        reference: "${revision}",
+        owner: "project",
+        field: "version",
+      }),
+    );
+    expect(report.dependency_management[0]?.bom_import).toBe(true);
+    expect(report.limitations.join(" ")).toContain(
+      "without running Maven or Gradle",
+    );
+  },
+);
+
+fileInspectionTest(
+  "reports Gradle module variants from inspect_maven_gradle_metadata",
+  async ({ client }) => {
+    const path = await tempFile(
+      "rea-gradle-mcp-",
+      "demo-1.2.3.module",
+      gradleModuleFixture,
+    );
+    const response = await client.callTool({
+      name: "inspect_maven_gradle_metadata",
+      arguments: { path },
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = completeEvidenceSchema.parse(response.structuredContent);
+    const report = evidence.normalized_result;
+    expect(report.format).toBe("gradle-module");
+    const validation = createMcpSchemaValidation();
+    const schema = canonicalOutputSchema("inspect_maven_gradle_metadata");
+    const validate = validation.getValidator(schema);
+    expect(validate(response.structuredContent).valid).toBe(true);
+    expect(
+      validate({
+        ...evidence,
+        normalized_result: { ...report, gradle: null },
+      }).valid,
+    ).toBe(false);
+    expect(
+      validate({
+        ...evidence,
+        normalized_result: {
+          ...report,
+          dependency_management: report.dependency_management.map((row) => ({
+            ...row,
+            origin: "variant-dependencies",
+          })),
+        },
+      }).valid,
+    ).toBe(false);
+    validation.clear();
+    expect(report.coordinates.group_id).toBe("com.example");
+    expect(report.gradle?.format_version).toBe("1.1");
+  },
+);
+
+fileInspectionTest(
+  "reports a foreign file as an unsupported target rather than a parse",
+  async ({ client }) => {
+    const foreign = Buffer.from("hello world\n", "utf8");
+    const path = await tempFile("rea-maven-unsupported-", "notes.txt", foreign);
+    const response = await client.callTool({
+      name: "inspect_maven_gradle_metadata",
+      arguments: { path },
+    });
+    expect(response.isError).toBe(true);
+    expect(parseMcpToolError(response).error).toMatchObject({
+      code: "unsupported_target",
+      details: { operation: "inspect_maven_gradle_metadata" },
+    });
+  },
+);

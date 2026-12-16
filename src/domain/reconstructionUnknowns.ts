@@ -10,7 +10,6 @@ import type {
 } from "./reconstructionVerificationSchemas.js";
 import type { ResidualUnknown } from "./residualUnknown.js";
 
-/** Select the latest revision of each residual unknown. */
 export const reconstructionUnknownHeads = (
   revisions: readonly ResidualUnknown[],
 ): ReadonlyMap<string, ResidualUnknown> => {
@@ -23,22 +22,20 @@ export const reconstructionUnknownHeads = (
   return heads;
 };
 
-/** Find active unknowns that affect a comparison or one of its sources. */
 export const reconstructionClaimUnknowns = (
   heads: ReadonlyMap<string, ResidualUnknown>,
   comparisonId: string,
   sourceIds: readonly string[],
-  dimension?: string,
+  dimensions?: readonly string[],
 ): ResidualUnknown[] => {
   const appliesToClaim = (item: ResidualUnknown): boolean => {
     const scope = item.comparison_conclusion_scope;
     return (
       scope === undefined ||
       (scope.comparison_evidence_id === comparisonId &&
-        (dimension === undefined ||
-          scope.dimensions.some(
-            (scopedDimension) => scopedDimension === dimension,
-          )))
+        (dimensions === undefined ||
+          dimensions.includes("overall") ||
+          scope.dimensions.some((dimension) => dimensions.includes(dimension))))
     );
   };
   const evidenceIds = new Set([comparisonId, ...sourceIds]);
@@ -84,7 +81,6 @@ export const reconstructionClaimUnknowns = (
     );
 };
 
-/** Aggregate deterministic probes for unresolved claims. */
 export const reconstructionProbes = (
   results: readonly ReconstructionClaimResult[],
   heads: ReadonlyMap<string, ResidualUnknown>,
@@ -142,8 +138,14 @@ const defaultProbe = (
           operation: "analyze_function",
           rationale: "Capture complete function dossiers under equal limits.",
         }
-      : {
-          operation: "inspect_artifact",
-          rationale:
-            "Capture complete artifact inventories under equal limits.",
-        };
+      : kind === "visual"
+        ? {
+            operation: "capture_web_screenshot",
+            rationale:
+              "Capture both visible viewports under the same browser scope.",
+          }
+        : {
+            operation: "inspect_artifact",
+            rationale:
+              "Capture complete artifact inventories under equal limits.",
+          };

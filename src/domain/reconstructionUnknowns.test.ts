@@ -15,21 +15,28 @@ const base = {
   recommended_probes: [],
 };
 
-it("keeps explicit dependencies while excluding unrelated scoped unknowns", () => {
-  const comparisonId = ev("a");
-  const other = createResidualUnknown(
+const pseudocodeUnknown = (
+  question: string,
+  comparisonId: string,
+  mutationId: string,
+) =>
+  createResidualUnknown(
     {
       ...base,
-      question: "Other dimension",
+      question,
       comparison_conclusion_scope: {
         comparison_evidence_id: comparisonId,
         dimensions: ["pseudocode"],
       },
       relationships: [],
     },
-    ev("c"),
+    mutationId,
     null,
   );
+
+it("keeps explicit dependencies while excluding unrelated scoped unknowns", () => {
+  const comparisonId = ev("a");
+  const other = pseudocodeUnknown("Other dimension", comparisonId, ev("c"));
   const calls = createResidualUnknown(
     {
       ...base,
@@ -43,18 +50,10 @@ it("keeps explicit dependencies while excluding unrelated scoped unknowns", () =
     ev("d"),
     null,
   );
-  const unrelated = createResidualUnknown(
-    {
-      ...base,
-      question: "Unrelated dimension",
-      comparison_conclusion_scope: {
-        comparison_evidence_id: comparisonId,
-        dimensions: ["pseudocode"],
-      },
-      relationships: [],
-    },
+  const unrelated = pseudocodeUnknown(
+    "Unrelated dimension",
+    comparisonId,
     ev("e"),
-    null,
   );
   const selected = reconstructionClaimUnknowns(
     new Map([
@@ -64,10 +63,25 @@ it("keeps explicit dependencies while excluding unrelated scoped unknowns", () =
     ]),
     comparisonId,
     [ev("b")],
-    "calls",
+    ["calls"],
   );
   expect(selected.map(({ unknown_id }) => unknown_id)).toEqual([
     calls.unknown_id,
     other.unknown_id,
   ]);
+});
+
+it("aggregates constituent unknowns without importing another comparison's scope", () => {
+  const own = pseudocodeUnknown("Unresolved pseudocode", ev("a"), ev("c"));
+  const foreign = pseudocodeUnknown("Unresolved pseudocode", ev("b"), ev("c"));
+  const heads = new Map([
+    [own.unknown_id, own],
+    [foreign.unknown_id, foreign],
+  ]);
+  expect(
+    reconstructionClaimUnknowns(heads, ev("a"), [ev("b")], ["overall"]),
+  ).toEqual([own]);
+  expect(
+    reconstructionClaimUnknowns(heads, ev("a"), [ev("b")], ["assembly"]),
+  ).toEqual([]);
 });

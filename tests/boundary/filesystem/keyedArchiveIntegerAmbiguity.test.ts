@@ -38,20 +38,19 @@ const fixture = async (scenario: (typeof scenarios)[number]) => {
     bytes = Buffer.from(
       buildBinary({
         ...source,
+        $top: { root: { UID: 1 } },
         $objects: ["$null", { real: 9007199254740992 }],
       }),
-    );
-    const trailer = bytes.length - 32;
-    // Add one unreachable offset entry backed by the first trailer byte. The
-    // locked primary decoder accepts it; supplemental pre-trailer capacity does not.
-    bytes.writeBigUInt64BE(
-      bytes.readBigUInt64BE(trailer + 8) + 1n,
-      trailer + 8,
     );
     const original = parseBinary(bytes);
     expect(original).toMatchObject({
       $objects: ["$null", { real: 9007199254740992 }],
     });
+    const trailer = bytes.length - 32;
+    bytes.writeBigUInt64BE(
+      bytes.readBigUInt64BE(trailer + 8) + 1n,
+      trailer + 8,
+    );
   } else {
     let xml = build(source)
       .replace(
@@ -103,7 +102,6 @@ const verify = (
       /precision|exact range|rounded/iu.test(note),
   );
   if (scenario === "integer-collision") {
-    // Neither colliding decoded slot may be assigned one arbitrary exact literal.
     expect(fields.first).toBe(9007199254740992);
     expect(fields.second).toBe(9007199254740992);
     expect(precisionNote).toBe(true);
@@ -114,14 +112,10 @@ const verify = (
   } else if (scenario === "opaque-xml") {
     expect(fields.text).toBe("<integer>9007199254740993</integer>");
     expect(fields.real).toBe(9007199254740996);
-    expect(fields.first).toBeDefined();
-    const exact =
-      typeof fields.first === "object" &&
-      fields.first !== null &&
-      JSON.stringify(fields.first) ===
-        JSON.stringify({ $plist_type: "integer", decimal: "9007199254740993" });
-    expect(exact || precisionNote).toBe(true);
-    // If a literal count is reported, opaque content must not inflate it.
+    expect(fields.first).toEqual({
+      $plist_type: "integer",
+      decimal: "9007199254740993",
+    });
     const countNote = result.limitations.find((note) =>
       /integer literal\(s\)/u.test(note),
     );

@@ -1,151 +1,530 @@
-import { matchesGlob } from "node:path";
+import { matchesGlob, posix } from "node:path";
 
-// Candidate ownership only: these leaf adapters and their producer tests can be
-// compared with full-suite outcomes. This table never changes test execution.
-// Shared application/domain code and dynamic CLI/MCP consumers are not leaf owners.
-const OWNERS = {
-  adb: ["src/adb/**", "tests/boundary/providers/adb/**"],
-  apktool: ["src/apktool/**"],
-  dotnet: ["src/dotnet/**"],
-  evm: ["src/evm/**", "tests/boundary/evm/**"],
-  firmware: ["src/firmware/**", "tests/boundary/firmware/**"],
-  flutter: ["src/flutter/**"],
-  ghidra: ["src/ghidra/**", "tests/boundary/providers/ghidra/**"],
-  hopper: ["src/hopper/**", "tests/boundary/providers/hopper/**"],
-  ida: ["src/ida/**", "tests/boundary/providers/ida/**"],
-  jeb: ["src/jeb/**"],
-  pcap: ["src/pcap/**", "tests/boundary/pcap/**"],
-  sqlite: ["src/sqlite/**", "tests/boundary/sqlite/**"],
-  wasm: ["src/wasm/**"],
-};
-const ownersOf = (path) =>
-  Object.entries(OWNERS)
-    .filter(([, patterns]) => patterns.some((glob) => matchesGlob(path, glob)))
-    .map(([owner]) => owner);
-const validPath = (path) =>
-  typeof path === "string" &&
-  /^(src|tests)\//.test(path) &&
-  !/[\\\0\r\n]/.test(path) &&
-  !path.split("/").some((part) => ["", ".", ".."].includes(part));
-const full = (reason, changedPaths = []) => ({
-  version: 1,
-  mode: "full",
-  owners: [],
-  changedTests: [],
-  changedPaths,
-  reason,
-});
+import { projectForTest } from "../lib/test-projects.mjs";
+import { SHARED_BOUNDARY } from "./scopes.mjs";
 
-/** Plan an observational PR subset from the classifier's existing Git diff. */
-export function planTestSelection(files, event, tier) {
-  if (event !== "pull_request" || tier !== "fast")
-    return full("Only ordinary PRs are candidates", files);
-  if (!files.length) return full("No changed paths available");
-  const owners = new Set();
-  const changedTests = [];
-  for (const path of files) {
-    if (!validPath(path))
-      return full(`Shared or unknown input: ${path}`, files);
-    const matches = ownersOf(path);
-    if (!matches.length) return full(`Shared or unknown input: ${path}`, files);
-    for (const owner of matches) owners.add(owner);
-    if (path.endsWith(".test.ts")) changedTests.push(path);
-  }
-  return {
-    version: 1,
-    mode: "candidate",
-    owners: [...owners].sort(),
-    changedTests: [...new Set(changedTests)].sort(),
-    changedPaths: files,
-    reason:
-      "Observe affected leaf owners; retain integration and unowned tests",
+const SELECTION_CAP = 400;
+const SHADOW_CAP = 600;
+const FILES_PER_SHARD = 50;
+const MAX_SHARDS = 8;
+
+const OWNERS = [
+  "adb",
+  "apktool",
+  "dotnet",
+  "evm",
+  "firmware",
+  "flutter",
+  "ghidra",
+  "hopper",
+  "ida",
+  "jeb",
+  "pcap",
+  "sqlite",
+  "wasm",
+];
+const namedAdapterTestGlobs = (owner) => [
+  `tests/**/${owner}/**/*.test.ts`,
+  `tests/**/${owner}*.test.ts`,
+];
+const adapterTestGlobs = (owner) => [
+  `src/${owner}/**/*.test.ts`,
+  ...namedAdapterTestGlobs(owner),
+];
+const PACKAGED_BRIDGE_TESTS = [
+  "tests/boundary/process/packedBridgeVerification.test.ts",
+  "tests/boundary/process/packageTarListing.test.ts",
+  "tests/conformance/package/packedTarListing.test.ts",
+];
+const BRIDGE_OWNERS = [
+  {
+    patterns: ["bridge/ghidra/*.java"],
+    explicitTests: PACKAGED_BRIDGE_TESTS,
+    ownerGlobs: adapterTestGlobs("ghidra"),
+  },
+  {
+    patterns: ["bridge/hopper_bridge.py"],
+    explicitTests: [
+      ...PACKAGED_BRIDGE_TESTS,
+      "tests/boundary/providers/hopper/hopperBridgeFacade.test.ts",
+    ],
+    ownerGlobs: adapterTestGlobs("hopper"),
+  },
+  {
+    patterns: ["bridge/test_hopper_bridge.py"],
+    explicitTests: [
+      "tests/boundary/providers/hopper/hopperBridgeFacade.test.ts",
+    ],
+    ownerGlobs: adapterTestGlobs("hopper"),
+  },
+  {
+    patterns: ["bridge/ida/*.py"],
+    explicitTests: [
+      ...PACKAGED_BRIDGE_TESTS,
+      "src/ida/IdaHexRaysProtocol.test.ts",
+    ],
+    ownerGlobs: adapterTestGlobs("ida"),
+  },
+  {
+    patterns: ["bridge/cutter/*.py"],
+    explicitTests: [
+      ...PACKAGED_BRIDGE_TESTS,
+      "tests/boundary/providers/CutterBridgeClient.test.ts",
+    ],
+    ownerGlobs: [...adapterTestGlobs("cutter"), "tests/**/*Cutter*.test.ts"],
+  },
+  {
+    patterns: ["bridge/android/*.java"],
+    explicitTests: PACKAGED_BRIDGE_TESTS,
+    ownerGlobs: [
+      "src/android/**/*.test.ts",
+      "tests/**/android/**/*.test.ts",
+      "tests/**/jadx*.test.ts",
+    ],
+  },
+  {
+    patterns: ["bridge/agentenv/*.py"],
+    explicitTests: [
+      ...PACKAGED_BRIDGE_TESTS,
+      "tests/boundary/providers/agentEnvCapture.test.ts",
+      "src/desktop/BuildComputerController.test.ts",
+    ],
+    ownerGlobs: [
+      "src/desktop/**/*.test.ts",
+      "tests/**/agentEnv*.test.ts",
+      "tests/**/agentenv/**/*.test.ts",
+      "tests/**/desktop*.test.ts",
+    ],
+  },
+  {
+    patterns: ["bridge/mitmproxy/*.py"],
+    explicitTests: PACKAGED_BRIDGE_TESTS,
+    ownerGlobs: [
+      "tests/**/mitmproxy*.test.ts",
+      "tests/**/webNetwork*.test.ts",
+      "tests/**/networkCapture*.test.ts",
+    ],
+  },
+  {
+    patterns: ["bridge/native/*.swift", "bridge/native/*.py"],
+    explicitTests: PACKAGED_BRIDGE_TESTS,
+    ownerGlobs: [...adapterTestGlobs("native"), "tests/**/lldb*.test.ts"],
+  },
+  {
+    patterns: ["bridge/process/*.swift"],
+    explicitTests: [
+      ...PACKAGED_BRIDGE_TESTS,
+      "tests/boundary/process/darwinProcessRunTokenReader.test.ts",
+    ],
+    ownerGlobs: [],
+  },
+  {
+    patterns: ["bridge/pwndbg/*.py"],
+    explicitTests: [
+      ...PACKAGED_BRIDGE_TESTS,
+      "tests/boundary/native/PwndbgCoreContext.test.ts",
+    ],
+    ownerGlobs: ["tests/**/pwndbg*.test.ts", "tests/**/recordedCrash*.test.ts"],
+  },
+  {
+    patterns: ["bridge/pwntools/*.py"],
+    explicitTests: [
+      ...PACKAGED_BRIDGE_TESTS,
+      "tests/boundary/binaryDiagnostics/pwntoolsDecoderOwnership.test.ts",
+    ],
+    ownerGlobs: [
+      "tests/**/pwntools*.test.ts",
+      "tests/**/binaryLayout*.test.ts",
+      "tests/**/recordedCrash*.test.ts",
+    ],
+  },
+  {
+    patterns: ["bridge/nativeaot/*.java"],
+    explicitTests: ["tests/boundary/filesystem/ghidraBridgeSources.test.ts"],
+    ownerGlobs: [
+      "tests/**/nativeAot*.test.ts",
+      "tests/**/ghidra/**/*.test.ts",
+      "tests/**/ghidra*.test.ts",
+    ],
+  },
+];
+const bridgeOwnersFor = (path) =>
+  BRIDGE_OWNERS.filter(({ patterns }) =>
+    patterns.some((pattern) => matchesGlob(path, pattern)),
+  );
+const ownedTests = (path) => [
+  ...OWNERS.filter((owner) => path.startsWith(`src/${owner}/`)).flatMap(
+    namedAdapterTestGlobs,
+  ),
+  ...bridgeOwnersFor(path).flatMap(({ ownerGlobs }) => ownerGlobs),
+];
+
+const isTest = (path) => path.endsWith(".test.ts");
+const isPresentationOwner = (path) =>
+  !isTest(path) &&
+  /^src\/(?:server|contracts|main|cli)\/|^src\/(?:main|cli)\.ts$/u.test(path);
+const LAUNCHES_BUILT_RUNTIME =
+  /scripts\/rea\.mjs|["'`]scripts["'`]\s*,\s*["'`]rea\.mjs["'`]|\bdist\/(?:main|cli)\.js|["'`]dist["'`]\s*,\s*["'`](?:main|cli)\.js/u;
+const isCheckerInput = (path) =>
+  /\.d\.m?ts$/u.test(path) ||
+  path === "scripts/lib/module-layers.baseline.json" ||
+  path === "scripts/check-doc-facts.mjs" ||
+  path === ".git-blame-ignore-revs" ||
+  path === "scripts/run-python-tests.py" ||
+  /^tests\/support\/analysis-efficiency\/.+\.py$/u.test(path) ||
+  /^scripts\/verify\/baselines\/[^/]+\.json$/u.test(path) ||
+  path === "scripts/verify/fixed-ceiling-registry.json" ||
+  path === "scripts/verify/untyped-budget-refusal-baseline.json" ||
+  /^scripts\/verify\/advertised-schemas\/tools\/[^/]+\.json$/u.test(path);
+const EXPLICIT_TEST_OWNERS = [
+  [
+    "tests/fixtures/cli-parity/*.txt",
+    "tests/boundary/cli/cliParityGoldens.test.ts",
+  ],
+  [
+    "tests/boundary/cli/cliContractSchemaParity.uncomparable.json",
+    "tests/boundary/cli/cliContractSchemaParity.test.ts",
+  ],
+  [
+    "tests/support/targetFailure/readers/*.ts",
+    "tests/acceptance/targetFailureConformance.test.ts",
+  ],
+  [
+    "src/domain/managed/managedMemberPointers.ts",
+    "src/dotnet/ManagedMemberPointers.test.ts",
+  ],
+];
+const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
+const explicitTestOwners = (path) => [
+  ...new Set([
+    ...EXPLICIT_TEST_OWNERS.filter(([pattern]) =>
+      matchesGlob(path, pattern),
+    ).map(([, owner]) => owner),
+    ...bridgeOwnersFor(path).flatMap(({ explicitTests }) => explicitTests),
+  ]),
+];
+const isVerifier = (path) =>
+  /^scripts\/(verify-[^/]+|verify\/.+)\.mjs$/u.test(path);
+const isScriptLibrary = (path) =>
+  !isCheckerInput(path) &&
+  /^scripts\/(?:lib|fixtures)\/.+\.m?[jt]s$/u.test(path);
+const isModule = (path) =>
+  !isCheckerInput(path) &&
+  (/^(src|tests)\/.+\.m?ts$/u.test(path) ||
+    isVerifier(path) ||
+    isScriptLibrary(path));
+const isHelper = (path) =>
+  !isTest(path) &&
+  !isCheckerInput(path) &&
+  (/^tests\/.+\.(?:[cm]?[jt]s|d\.m?ts)$/u.test(path) ||
+    /^src\/.+\.fixture[^/]*\.ts$/u.test(path) ||
+    isVerifier(path) ||
+    isScriptLibrary(path));
+const STATIC_CHECKER_CONFIG =
+  /^(?:tsconfig(?:\..+)?\.json|\.oxlintrc\.json|\.oxfmtrc\.json|\.jscpd\.json|knip\.json|stryker(?:\..+)?\.config\.mjs)$/u;
+const isScriptConsumer = (path) =>
+  !isHelper(path) &&
+  !isCheckerInput(path) &&
+  !STATIC_CHECKER_CONFIG.test(path) &&
+  !path.startsWith(".github/ISSUE_TEMPLATE/") &&
+  (/^scripts\/.+\.(?:m?[jt]s|cjs)$/u.test(path) ||
+    (/^[^/]+\.(?:m?[jt]s|cjs|json)$/u.test(path) &&
+      path !== "package-lock.json") ||
+    /^\.github\/.+\.ya?ml$/u.test(path) ||
+    /^\.husky\/[^/]+$/u.test(path));
+const DOCS_CODE = /\.(?:[cm]?[jt]s|[jt]sx)$/u;
+// Prose and documentation/license metadata that tests may read by path. Other
+// non-module inputs (unmapped fixtures, data, scripts, workflows, package
+// metadata) are not traced, so they run everything.
+const isProse = (path) =>
+  path === "LICENSE" ||
+  path.startsWith(".github/ISSUE_TEMPLATE/") ||
+  (path.endsWith(".md") && !/^(src|tests)\//u.test(path)) ||
+  (path.startsWith("docs/") &&
+    !DOCS_CODE.test(path) &&
+    !path.endsWith("/package.json")) ||
+  path.startsWith("licenses/");
+const isTraceableFixture = (path) =>
+  path.startsWith("tests/fixtures/") &&
+  !isTest(path) &&
+  !isProse(path) &&
+  !isCheckerInput(path) &&
+  explicitTestOwners(path).length === 0;
+const isNonModuleFixture = (path) =>
+  isTraceableFixture(path) && !isModule(path);
+const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
+const untracedInput = (path) =>
+  !isTest(path) && SHARED_BOUNDARY.test(path)
+    ? `Shared boundary: ${path}`
+    : !isTest(path) && ERROR_CLASSIFICATION.test(path)
+      ? `Error classification: ${path}`
+      : !isModule(path) &&
+          !isProse(path) &&
+          !isCheckerInput(path) &&
+          !isNonModuleFixture(path) &&
+          explicitTestOwners(path).length === 0
+        ? `Input is not traced to tests: ${path}`
+        : undefined;
+
+const SPECIFIER =
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bvi\.mock\(\s*|\bnew\s+URL\(\s*)["'](\.{1,2}\/[^"']+)["']/gu;
+const STATIC_IMPORT_TEMPLATE =
+  /\bimport\s*\(\s*\x60(\.{1,2}\/[^\x60\\]*)\x60\s*(?=[,)])/gu;
+const importsOf = (path, source) =>
+  [
+    ...source.matchAll(SPECIFIER),
+    ...[...source.matchAll(STATIC_IMPORT_TEMPLATE)].filter(
+      ([, specifier]) => !specifier.includes("${"),
+    ),
+  ].flatMap(([, specifier]) => {
+    const target = posix.normalize(posix.join(posix.dirname(path), specifier));
+    return [target, target.replace(/\.(m?)js$/u, ".$1ts")];
+  });
+
+export function traceAffectedTests({ files, snapshot }) {
+  const untraced = files.flatMap((path) => untracedInput(path) ?? []);
+
+  const tracked = snapshot.list();
+  const trackedSet = new Set(tracked);
+  const tests = tracked.filter(isTest);
+  const helpers = tracked.filter(isHelper);
+  const sources = snapshot.read([...tests, ...helpers]);
+  const imports = new Map(
+    [...tests, ...helpers].map((path) => [
+      path,
+      importsOf(path, sources.get(path) ?? ""),
+    ]),
+  );
+
+  const selected = new Map();
+  const select = (path, reason) => {
+    if (trackedSet.has(path) && !selected.has(path)) selected.set(path, reason);
   };
-}
+  const changedModules = files.filter(
+    (path) => isModule(path) && !isTest(path),
+  );
+  const changedNonModuleFixtures = files.filter(isNonModuleFixture);
+  const changedTests = files.filter(isTest);
+  for (const path of changedTests) select(path, "changed");
 
-/** Compare a proposal with the full run; missing observations never prove parity. */
-export function compareTestSelection(plan, inventory, results) {
-  if (
-    plan?.version !== 1 ||
-    !["full", "candidate"].includes(plan.mode) ||
-    !Array.isArray(plan.owners) ||
-    plan.owners.some((owner) => !Object.hasOwn(OWNERS, owner)) ||
-    !Array.isArray(plan.changedTests) ||
-    !Array.isArray(plan.changedPaths) ||
-    plan.changedPaths.some((path) => typeof path !== "string") ||
-    plan.changedTests.some(
-      (path) => !validPath(path) || !path.endsWith(".test.ts"),
-    ) ||
-    typeof plan.reason !== "string" ||
-    (plan.mode === "candidate" && !plan.owners.length) ||
-    (plan.mode === "full" && (plan.owners.length || plan.changedTests.length))
-  )
-    throw new Error("Invalid observational test selection plan");
-  const expected = new Set(inventory);
-  if (!expected.size || expected.size !== inventory.length)
-    throw new Error("Test selection requires a nonempty unique inventory");
-  const ownersByFile = new Map(
-    plan.mode === "candidate"
-      ? inventory.map((path) => [path, ownersOf(path)])
-      : [],
-  );
-  // Removed/renamed tests have no current executable identity. Keep all tests.
-  const removed = plan.changedTests.filter((path) => !expected.has(path));
-  const missingOwners = plan.owners.filter(
-    (owner) =>
-      ![...ownersByFile.values()].some((owners) => owners.includes(owner)),
-  );
-  const effective = removed.length
-    ? full(
-        `Changed tests absent from current inventory: ${removed.join(", ")}`,
-        plan.changedPaths,
+  const removedTests = changedTests.filter((path) => !trackedSet.has(path));
+  if (removedTests.length) {
+    if (!trackedSet.has(TEST_INVENTORY_OWNER))
+      untraced.push(
+        `Missing test owner ${TEST_INVENTORY_OWNER} for ${removedTests[0]}`,
+      );
+    else select(TEST_INVENTORY_OWNER, "inventory");
+    const directories = new Set(
+      removedTests.map((path) => posix.dirname(path)),
+    );
+    for (const test of tests)
+      if (
+        directories.has(posix.dirname(test)) &&
+        /\breaddir(?:Sync)?\s*\(/u.test(sources.get(test) ?? "")
       )
-    : missingOwners.length
-      ? full(
-          `Owners without executable tests: ${missingOwners.join(", ")}`,
-          plan.changedPaths,
-        )
-      : plan;
-  const selected = [];
-  const omitted = [];
-  for (const path of inventory.toSorted()) {
-    const owners = ownersByFile.get(path) ?? [];
-    const keep =
-      effective.mode === "full" ||
-      !owners.length ||
-      effective.changedTests.includes(path) ||
-      owners.some((owner) => effective.owners.includes(owner));
-    (keep ? selected : omitted).push(path);
+        select(test, "beside");
   }
-  const actual = new Set(results.map((file) => file.name));
-  const missing = inventory.filter((path) => !actual.has(path));
-  const unexpected = [...actual].filter((path) => !expected.has(path));
-  const duplicateFiles = results.length - actual.size;
-  const unobserved = results
-    .filter((file) => !["passed", "failed"].includes(file.state))
-    .map((file) => file.name);
-  const omittedSet = new Set(omitted);
-  const missedFailures = results
-    .filter((file) => omittedSet.has(file.name) && file.state === "failed")
-    .map((file) => file.name);
+
+  const isNamedTarget = (path) =>
+    isTest(path) ||
+    path.startsWith("scripts/") ||
+    path.startsWith("tests/fixtures/");
+  const mentionsPath = (source, path) => source.includes(path);
+  const quotesPath = (source, path) =>
+    ["'", '"', "`"].some((quote) => source.includes(quote + path + quote));
+  const names = (file, paths, matches = mentionsPath) =>
+    paths.some((path) => matches(sources.get(file) ?? "", path));
+
+  const throughHelpers = (seed, matches = mentionsPath) => {
+    const reached = new Set(seed);
+    for (let grew = true; grew;) {
+      grew = false;
+      const namedReached = [...reached].filter(isNamedTarget);
+      for (const helper of helpers) {
+        if (reached.has(helper)) continue;
+        if (
+          imports.get(helper).some((target) => reached.has(target)) ||
+          names(helper, namedReached, matches)
+        ) {
+          reached.add(helper);
+          grew = true;
+        }
+      }
+    }
+    return reached;
+  };
+  const affected = throughHelpers([
+    ...changedModules,
+    ...changedNonModuleFixtures,
+    ...changedTests,
+  ]);
+  for (const path of new Set([...files, ...affected])) {
+    for (const owner of explicitTestOwners(path)) {
+      if (!trackedSet.has(owner))
+        untraced.push(`Missing test owner ${owner} for ${path}`);
+      else select(owner, "owner");
+    }
+  }
+  for (const test of tests)
+    if (imports.get(test).some((target) => affected.has(target)))
+      select(test, "imports");
+  const named = (reached) => [
+    ...new Set([...files, ...[...reached].filter(isNamedTarget)]),
+  ];
+
+  const hasTestConsumer = (path) => {
+    const reached = throughHelpers([path], quotesPath);
+    const paths = [...reached].filter(isNamedTarget);
+    return tests.some(
+      (test) =>
+        imports.get(test).some((target) => reached.has(target)) ||
+        names(test, paths, quotesPath),
+    );
+  };
+
+  for (const fixture of files.filter(isTraceableFixture))
+    if (!hasTestConsumer(fixture))
+      untraced.push(`Input is not traced to tests: ${fixture}`);
+  for (const library of changedModules.filter(isScriptLibrary))
+    if (!hasTestConsumer(library))
+      untraced.push(`No test reaches shared script module: ${library}`);
+
+  const namesScriptBasename = (source, libraryPath) => {
+    const code = source.replace(/^\s*(?:\/\/|#).*$/gmu, "");
+    const escaped = posix
+      .basename(libraryPath)
+      .replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    return new RegExp(`(?<![\\w-])${escaped}(?![\\w.-])`, "u").test(code);
+  };
+  const libraries = [...affected].filter(isScriptLibrary);
+  if (libraries.length) {
+    const consumers = tracked.filter(isScriptConsumer);
+    const consumerSources = snapshot.read(consumers);
+    for (const consumer of consumers) {
+      const source = consumerSources.get(consumer) ?? "";
+      const targets = new Set(importsOf(consumer, source));
+      const library = libraries.find(
+        (path) =>
+          targets.has(path) ||
+          (consumer !== "scripts/ci/scopes.mjs" &&
+            namesScriptBasename(source, path)),
+      );
+      if (library !== undefined)
+        untraced.push(
+          `Script consumer is not traced: ${consumer} uses ${library}`,
+        );
+    }
+  }
+
+  const changedOwners = new Set(
+    changedModules
+      .filter(isPresentationOwner)
+      .map((path) => posix.dirname(path)),
+  );
+  if (changedOwners.size) {
+    const launchers = throughHelpers(
+      helpers.filter((path) =>
+        LAUNCHES_BUILT_RUNTIME.test(sources.get(path) ?? ""),
+      ),
+    );
+    for (const test of tests) {
+      const targets = imports.get(test);
+      if (
+        (LAUNCHES_BUILT_RUNTIME.test(sources.get(test) ?? "") ||
+          targets.some((target) => launchers.has(target))) &&
+        targets.some((target) => changedOwners.has(posix.dirname(target)))
+      )
+        select(test, "built");
+    }
+  }
+
+  for (const path of changedModules) {
+    const stem = path.replace(/\.m?[jt]s$/u, "");
+    for (const test of tests)
+      if (
+        posix.dirname(test) === posix.dirname(path) &&
+        (test.startsWith(`${stem}.`) ||
+          /\breaddir(?:Sync)?\s*\(/u.test(sources.get(test) ?? ""))
+      )
+        select(test, "beside");
+  }
+  for (const path of files) {
+    const patterns = ownedTests(path);
+    for (const test of tests)
+      if (patterns.some((glob) => matchesGlob(test, glob)))
+        select(test, "owner");
+  }
+  const reachedPaths = named(affected);
+  for (const test of tests)
+    if (names(test, reachedPaths)) select(test, "names");
+  return { selected, untraced };
+}
+
+const full = (reason) => ({ version: 3, mode: "full", reason });
+
+export function planTestSelection({ files, event, tier, code, snapshot }) {
+  if (event !== "pull_request" || tier !== "fast")
+    return full("Main, ci:full and qualification runs execute every test");
+  if (!code) return full("No portable tests run for this change");
+  if (!files.length) return full("No changed paths available");
+  const untracedPath = files.map(untracedInput).find(Boolean);
+  if (untracedPath !== undefined) return full(untracedPath);
+  const { selected, untraced } = traceAffectedTests({ files, snapshot });
+  if (untraced.length) return full(untraced[0]);
+  const paths = [...selected.keys()].sort();
+  if (!paths.length)
+    return full("No test imports, names or sits beside a changed path");
+  const overCap = paths.length > SELECTION_CAP;
+  const capReason = `${paths.length} affected test files exceed the ${SELECTION_CAP}-file selection cap`;
+  if (paths.length > SHADOW_CAP) return full(capReason);
+  for (const path of paths)
+    try {
+      projectForTest(path);
+    } catch {
+      return full(overCap ? capReason : `No single test project runs ${path}`);
+    }
+  if (overCap) return { ...full(capReason), shadowFiles: paths };
+  const reasons = Object.groupBy([...selected.values()], (reason) => reason);
   return {
-    version: 1,
-    observational: true,
-    plan: effective,
-    selected,
-    omitted,
-    missing,
-    unexpected,
-    duplicateFiles,
-    unobserved,
-    missedFailures,
-    complete:
-      !missing.length &&
-      !unexpected.length &&
-      !duplicateFiles &&
-      !unobserved.length,
-    // Phase totals are scheduling weights, not an estimate of wall-time savings.
-    omittedDurationMs: results
-      .filter((file) => omittedSet.has(file.name))
-      .reduce((sum, file) => sum + file.durationMs, 0),
+    version: 3,
+    mode: "selected",
+    reason: `Affected tests: ${Object.entries(reasons)
+      .map(([reason, entries]) => `${entries.length} ${reason}`)
+      .join(", ")}`,
+    files: paths,
+    shards: Math.min(MAX_SHARDS, Math.ceil(paths.length / FILES_PER_SHARD)),
   };
 }
+
+export function parseTestSelection(value) {
+  const plan = typeof value === "string" ? JSON.parse(value) : value;
+  const files = plan?.files;
+  const valid =
+    plan?.version === 3 &&
+    typeof plan.reason === "string" &&
+    (plan.mode === "full"
+      ? files === undefined && plan.shards === undefined
+      : plan.mode === "selected" &&
+        Array.isArray(files) &&
+        files.length > 0 &&
+        files.length <= SELECTION_CAP &&
+        new Set(files).size === files.length &&
+        files.every(
+          (path) =>
+            typeof path === "string" &&
+            isTest(path) &&
+            /^(src|tests)\//u.test(path) &&
+            !path.split("/").some((part) => ["", ".", ".."].includes(part)),
+        ) &&
+        Number.isInteger(plan.shards) &&
+        plan.shards >= 1 &&
+        plan.shards <= Math.min(MAX_SHARDS, files.length));
+  if (!valid) throw new Error("Invalid portable test selection plan");
+  return plan;
+}
+
+const shardsOf = (count) =>
+  Array.from({ length: count }, (_, index) => `${index + 1}/${count}`);
+
+export const testShards = (_tier, plan) =>
+  shardsOf(plan.mode === "selected" ? plan.shards : 12);

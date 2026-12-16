@@ -1,8 +1,14 @@
+import { addAbortListener } from "node:events";
 import { win32 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { z } from "zod";
-import { PrivateRuntimeRootUnavailableError } from "../process/PrivateRuntimeRootUnavailableError.js";
+import {
+  ArtifactReaderFailure,
+  AnalysisCleanupLease,
+} from "../resources/index.js";
+import { PrivateRuntimeRootUnavailableError } from "../domain/privateRuntimeRootUnavailableError.js";
+import { RuntimeControlUnavailableError } from "../domain/runtimeControlUnavailableError.js";
 
 import {
   requireWindowsNativeAuthority,
@@ -10,6 +16,8 @@ import {
   windowsHandleSchema,
   type WindowsNativeAuthority,
 } from "./WindowsNativeLoader.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 
 const runtimeSchema = windowsFileIdentitySchema.extend({
   path: z.string(),
@@ -25,8 +33,6 @@ const fileSchema = windowsFileIdentitySchema.extend({
   handle: windowsHandleSchema,
 });
 const runtimes = new Map<string, WindowsPrivateRuntime>();
-// Retry only a proven pre-allocation sharing/lock conflict, never opaque text
-// or an operation that may already own an unpublished runtime directory.
 const transientRuntimeAdmissionSchema = z.object({
   code: z.literal("ERR_REA_WINDOWS_NATIVE"),
   win32Code: z.union([z.literal(32), z.literal(33)]),
@@ -41,7 +47,6 @@ const snapshotCancellationSchema = z.object({
   win32Code: z.literal(995),
 });
 
-/** A native snapshot acknowledged cancellation, with the caller reason retained. */
 export class WindowsSnapshotCancelledError extends Error {
   constructor(
     readonly reason: unknown,
@@ -52,23 +57,44 @@ export class WindowsSnapshotCancelledError extends Error {
   }
 }
 
+/** A staged file must not fall back to an immutable lease or path-based write. */
+export class WindowsRuntimeWriteTransientUnavailableError extends RuntimeControlUnavailableError {
+  readonly code = "windows-native-control-unavailable";
+  readonly control = "runtime-write-transient";
+
+  constructor() {
+    super(
+      "The Windows native artifact does not support transient private-runtime writes required by this source checkout.",
+      {
+        remediationAction:
+          "Matching package version alone is insufficient for a source checkout. Build the Windows native artifact from this exact source checkout using native/windows/README.md, or use the matching published release's source and artifact together. Repeating this request with the unchanged artifact will not succeed.",
+      },
+    );
+    this.name = "WindowsRuntimeWriteTransientUnavailableError";
+  }
+}
+
+export const windowsRuntimeWriteTransientFailure = (
+  authority: WindowsNativeAuthority,
+): WindowsRuntimeWriteTransientUnavailableError | undefined =>
+  authority.inspection.runtimeWriteTransient === true
+    ? undefined
+    : new WindowsRuntimeWriteTransientUnavailableError();
+
 const RUNTIME_CLEANUP_ATTEMPTS = 10;
 const RUNTIME_CLEANUP_RETRY_DELAY_MS = 100;
 
-/** Retain private DACL and path handles until native recursive cleanup settles. */
 export class WindowsPrivateRuntime {
-  // One native snapshot can own cancellation for this runtime at a time. A
-  // second request throws ERROR_BUSY before #pending or its abort listener is
-  // replaced, so aborting a rejected request cannot cancel the accepted copy.
   #pending: Promise<unknown> | undefined;
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  #closing = false;
+  readonly #closeAttempt = new RetryableClose();
+  #unreleasedFiles: AnalysisCleanupLease[] = [];
   private constructor(
     readonly observation: z.infer<typeof runtimeSchema>,
     private readonly authority: WindowsNativeAuthority,
   ) {}
 
-  /** Create a new directory with its private DACL installed at creation. */
   static create(parent: string, prefix: string): WindowsPrivateRuntime {
     const authority = requireWindowsNativeAuthority();
     let observed: unknown;
@@ -91,16 +117,16 @@ export class WindowsPrivateRuntime {
     return runtime;
   }
 
-  /** Open a private child directory through retained, verified parent handles. */
   mkdir(relativePath: string): void {
+    this.#assertOpen();
     this.authority.call("runtime_mkdir", [
       this.observation.handle,
       relativePath,
     ]);
   }
 
-  /** Write a new private file once and retain its immutable handle. */
   writeFile(relativePath: string, content: string): void {
+    this.#assertOpen();
     this.authority.call("runtime_write", [
       this.observation.handle,
       relativePath,
@@ -108,13 +134,23 @@ export class WindowsPrivateRuntime {
     ]);
   }
 
-  /** Copy admitted source bytes and digest the bytes actually written. */
+  writeTransientFile(relativePath: string, content: string): void {
+    this.#assertOpen();
+    const failure = windowsRuntimeWriteTransientFailure(this.authority);
+    if (failure !== undefined) throw failure;
+    this.authority.call("runtime_write_transient", [
+      this.observation.handle,
+      relativePath,
+      Buffer.from(content),
+    ]);
+  }
+
   async snapshot(
     sourcePath: string,
     relativePath: string,
     signal?: AbortSignal,
   ): Promise<z.infer<typeof snapshotSchema>> {
-    // Admission is synchronous; record ownership only after native acceptance.
+    this.#assertOpen();
     const pending = Promise.resolve(
       this.authority.call("runtime_snapshot", [
         this.observation.handle,
@@ -126,8 +162,10 @@ export class WindowsPrivateRuntime {
     const cancel = (): void => {
       this.authority.call("runtime_snapshot_cancel", [this.observation.handle]);
     };
-    signal?.addEventListener("abort", cancel, { once: true });
+    let subscription: Disposable | undefined;
     if (signal?.aborted === true) cancel();
+    else if (signal !== undefined)
+      subscription = addAbortListener(signal, cancel);
     try {
       return snapshotSchema.parse(await pending);
     } catch (cause: unknown) {
@@ -138,20 +176,30 @@ export class WindowsPrivateRuntime {
         throw new WindowsSnapshotCancelledError(signal.reason, cause);
       throw cause;
     } finally {
-      signal?.removeEventListener("abort", cancel);
+      subscription?.[Symbol.dispose]();
       if (this.#pending === pending) this.#pending = undefined;
     }
   }
 
-  /** Read a private endpoint from an opened file, without re-opening its path. */
-  readFile(relativePath: string): string {
+  readFile(relativePath: string, maximumBytes: number): string {
+    this.#assertOpen();
     const file = fileSchema.parse(
       this.authority.call("runtime_open", [
         this.observation.handle,
         relativePath,
       ]),
     );
+    let text: string | undefined;
+    let primary: { readonly cause: unknown } | undefined;
+    let closeFailure:
+      | { readonly cause: unknown; readonly lease: AnalysisCleanupLease }
+      | undefined;
     try {
+      if (file.size > maximumBytes)
+        throw new ArtifactReaderFailure(
+          "limit",
+          `Private runtime file exceeds its ${String(maximumBytes)}-byte bound`,
+        );
       const chunks: Buffer[] = [];
       for (let offset = 0; offset < file.size;) {
         const value = z
@@ -170,19 +218,46 @@ export class WindowsPrivateRuntime {
         offset += value.length;
         chunks.push(value);
       }
-      return Buffer.concat(chunks).toString("utf8");
+      text = Buffer.concat(chunks).toString("utf8");
+    } catch (cause: unknown) {
+      primary = { cause };
     } finally {
-      this.authority.call("close", [file.handle]);
+      try {
+        this.authority.call("close", [file.handle]);
+      } catch (cause: unknown) {
+        const lease = new AnalysisCleanupLease(async () => {
+          this.authority.call("close", [file.handle]);
+        }, [file.requestedPath]);
+        this.#unreleasedFiles.push(lease);
+        closeFailure = { cause, lease };
+      }
     }
+    if (closeFailure !== undefined)
+      throw ArtifactReaderFailure.withCleanup(
+        primary === undefined ? closeFailure.cause : primary.cause,
+        {
+          reason: errorMessage(closeFailure.cause),
+          resources: [file.requestedPath],
+        },
+        undefined,
+        [closeFailure.lease],
+      );
+    if (primary !== undefined) throw primary.cause;
+    if (text === undefined)
+      throw new Error("Private runtime read completed without text");
+    return text;
   }
 
-  /** Remove owned objects by handle, unlinking reparse entries without traversal. */
   close(): Promise<void> {
-    this.#closePromise ??= this.#remove().catch((cause: unknown) => {
-      this.#closePromise = undefined;
-      throw cause;
-    });
-    return this.#closePromise;
+    this.#closing = true;
+    return this.#closeAttempt.run(() => this.#remove());
+  }
+
+  #assertOpen(): void {
+    if (this.#closing)
+      throw new Error(
+        "Windows private runtime cleanup is in progress or complete",
+      );
   }
 
   async #remove(): Promise<void> {
@@ -195,9 +270,24 @@ export class WindowsPrivateRuntime {
     runtimes.delete(windowsRuntimeIdentityKey(this.observation));
   }
 
+  async #releaseAdmittedFiles(): Promise<void> {
+    const pending = this.#unreleasedFiles.splice(0);
+    let failure: unknown;
+    for (const lease of pending) {
+      try {
+        await lease.release();
+      } catch (cause: unknown) {
+        this.#unreleasedFiles.push(lease);
+        failure ??= cause;
+      }
+    }
+    if (failure !== undefined) throw failure;
+  }
+
   async #closeRuntime(): Promise<void> {
     for (let attempt = 1; ; attempt++) {
       try {
+        await this.#releaseAdmittedFiles();
         this.authority.call("runtime_close", [this.observation.handle]);
         return;
       } catch (cause: unknown) {
@@ -206,25 +296,17 @@ export class WindowsPrivateRuntime {
           !transientRuntimeCleanupSchema.safeParse(cause).success
         )
           throw cause;
-        // Native cleanup retains the same owned root and permits only another
-        // close after a failed walk. Retry that owner operation briefly when
-        // Windows reports a sharing/lock conflict; other errors remain final.
         await delay(RUNTIME_CLEANUP_RETRY_DELAY_MS);
       }
     }
   }
 }
 
-/** File id returned by the OS. Path spelling is not part of the lease key. */
 const windowsRuntimeIdentityKey = (identity: {
   readonly volumeSerial: string;
   readonly fileId: string;
 }): string => `${identity.volumeSerial}:${identity.fileId}`;
 
-/**
- * Select an already-owned runtime. Only the observed `path` or `finalPath`
- * matches, character for character. A case variant fails closed.
- */
 export const windowsPrivateRuntime = (
   rootPath: string,
 ): WindowsPrivateRuntime => {
@@ -239,8 +321,13 @@ export const windowsPrivateRuntime = (
   return runtime;
 };
 
-/** Read a runtime endpoint using the lease that owns its parent directory. */
-export const readWindowsPrivateRuntimeFile = (path: string): string => {
+export const readWindowsPrivateRuntimeFile = (
+  path: string,
+  maximumBytes: number,
+): string => {
   const parent = win32.dirname(path);
-  return windowsPrivateRuntime(parent).readFile(win32.basename(path));
+  return windowsPrivateRuntime(parent).readFile(
+    win32.basename(path),
+    maximumBytes,
+  );
 };

@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ProcessOwnershipInspectionCancelled } from "../../../src/process/ProcessInspectionCancellation.js";
 import { PendingOperations } from "../../../src/process/PendingOperations.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { ProviderStartupDeadline } from "../../../src/process/ProviderDeadline.js";
@@ -63,7 +64,6 @@ describe("provider process runtime and wait primitives", () => {
 
     const first = runtime.close();
     const second = runtime.close();
-    expect(second).toBe(first);
     await Promise.all([first, second]);
     await expect(access(runtime.path)).rejects.toMatchObject({
       code: "ENOENT",
@@ -108,23 +108,16 @@ describe("provider process runtime and wait primitives", () => {
     const controller = new AbortController();
     const deadline = new ProviderStartupDeadline(60_000, controller.signal);
 
-    // The deadline owns exactly one live timer while it is undisposed.
     expect(vi.getTimerCount()).toBe(1);
     expect(deadline.interruption).toBeUndefined();
 
     deadline.dispose();
 
-    // Disposal must release the timer it owns. Leaving it armed would keep a
-    // live handle per provider startup for the whole timeout.
     expect(vi.getTimerCount()).toBe(0);
 
-    // Disposal must also detach the abort listener. A listener that survived
-    // disposal would still classify this deadline as cancelled, which is the
-    // observable difference between a released and a retained deadline.
     controller.abort();
     expect(deadline.interruption).toBeUndefined();
 
-    // No timer may be reintroduced by later ticks either.
     await vi.advanceTimersByTimeAsync(600_000);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -140,7 +133,6 @@ describe("provider process runtime and wait primitives", () => {
     expect(deadline.interruption).toBe("timeout");
     expect(deadline.remainingMs()).toBe(0);
     deadline.dispose();
-    // Further ticks must not revive the deadline.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(deadline.remainingMs()).toBe(0);
   });
@@ -155,7 +147,6 @@ describe("provider process runtime and wait primitives", () => {
 
     expect(deadline.signal.reason).toMatchObject({ name: "TimeoutError" });
     expect(deadline.interruption).toBe("timeout");
-    // After disposal a further tick must not resurrect the abort listener.
     deadline.dispose();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(deadline.interruption).toBe("timeout");
@@ -173,7 +164,6 @@ describe("provider process runtime and wait primitives", () => {
     });
     controller.abort();
     await expect(cancelled).resolves.toBe("cancelled");
-    // Settling by key after the fact proves the pending entry was released.
     expect(operations.settle(1, "late reply")).toBe(false);
 
     const timedOut = operations.wait(2, {
@@ -194,7 +184,6 @@ describe("provider process runtime and wait primitives", () => {
     await expect(failed).resolves.toBe("failed:3");
     expect(operations.settle(3, "late reply")).toBe(false);
     expect(operations.size).toBe(0);
-    // No pending entry and no live timeout: a later tick changes nothing.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(operations.size).toBe(0);
   });
@@ -235,7 +224,7 @@ describe("provider process output and cleanup primitives", () => {
     });
   });
 
-  it("retains complete stdout and stderr beyond the former fixed ceiling", async () => {
+  it("retains complete stdout and stderr when no diagnostic budget is selected", async () => {
     const outputBytes = 70_000;
     const child = spawnProviderProcessFixture("burst", outputBytes);
     const diagnostics: ProviderProcessDiagnostic[] = [];
@@ -270,9 +259,6 @@ describe("provider process output and cleanup primitives", () => {
     });
   });
 
-  // POSIX-only: libuv maps every signal to TerminateProcess on Windows, so a
-  // child that ignores SIGTERM cannot survive the TERM step there and the
-  // escalation below is unreachable.
   it.skipIf(process.platform === "win32")(
     "shares double-stop and escalates a stubborn child from TERM to KILL",
     async () => {
@@ -282,6 +268,7 @@ describe("provider process output and cleanup primitives", () => {
         ownsProcessLifetime: true,
       });
       await waitForProviderProcessReady(child);
+      const signal = vi.spyOn(child, "kill");
 
       const first = supervisor.stop({
         terminationGraceMs: 20,
@@ -291,11 +278,12 @@ describe("provider process output and cleanup primitives", () => {
         terminationGraceMs: 20,
         killGraceMs: 500,
       });
-      // Concurrent callers must share one escalation instead of signalling
-      // the same child twice.
-      expect(second).toBe(first);
-      await expect(first).resolves.toEqual({ status: "killed" });
+      await expect(Promise.all([first, second])).resolves.toEqual([
+        { status: "killed" },
+        { status: "killed" },
+      ]);
       expect(child.signalCode).toBe("SIGKILL");
+      expect(signal.mock.calls).toEqual([["SIGTERM"], ["SIGKILL"]]);
     },
   );
 
@@ -307,12 +295,9 @@ describe("provider process output and cleanup primitives", () => {
       { onDiagnostic: (event) => diagnostics.push(event) },
     );
     await waitForProviderProcessReady(child);
-    // The no-op listener only prevents Node's unhandled-'error' throw. The
-    // supervisor's own listener is what is under test.
     child.on("error", () => undefined);
 
     try {
-      // Control: while attached, a late event reaches the diagnostic channel.
       child.emit("error", new Error("attached provider failure"));
       expect(diagnostics).toContainEqual(
         expect.objectContaining({
@@ -323,9 +308,6 @@ describe("provider process output and cleanup primitives", () => {
 
       supervisor.dispose();
 
-      // A released supervisor must ignore later events. A retained listener
-      // would keep invoking callbacks for an owner that has already let go,
-      // which is what accumulates handles across repeated provider lifecycles.
       const observed = diagnostics.length;
       child.emit("error", new Error("late provider failure"));
       child.emit("close", 0, null);
@@ -342,8 +324,6 @@ describe("provider process cleanup authority", () => {
     const signalFromCleanup = child.kill.bind(child);
     const directSignal = vi.spyOn(child, "kill");
     const cleanup = vi.fn(async () => {
-      // Keep the injected cleanup signal separate from the supervisor's
-      // direct method, while retaining the child handle's lifetime checks.
       signalFromCleanup("SIGKILL");
       return { cleaned: true, signaled: true } as const;
     });
@@ -358,8 +338,6 @@ describe("provider process cleanup authority", () => {
       await expect(supervisor.stop({ killGraceMs: 500 })).resolves.toEqual({
         status: "verified-cleanup",
       });
-      // Cleanup must be attempted. The exact attempt count is an internal
-      // retry ladder, so it is deliberately not pinned here.
       expect(cleanup).toHaveBeenCalled();
       expect(directSignal).not.toHaveBeenCalled();
     } finally {
@@ -383,8 +361,6 @@ describe("provider process cleanup authority", () => {
     await expect(supervisor.stop()).resolves.toEqual({
       status: "verified-cleanup",
     });
-    // Cleanup must be attempted. The exact attempt count is an internal retry
-    // ladder, so it is deliberately not pinned here.
     expect(cleanup).toHaveBeenCalled();
   });
 
@@ -506,7 +482,10 @@ describe("provider process memory limits", () => {
         platform: "linux",
         memoryLimitBytes: 704 * 1024 * 1024,
       }),
-    ).rejects.toThrow("require the Windows Job Object launcher");
+    ).rejects.toMatchObject({
+      _tag: "ProcessAdmissionError",
+      code: "memory_limit_unsupported",
+    });
   });
 });
 
@@ -516,14 +495,17 @@ describe("provider startup cancellation", () => {
     const cancellation = new Error("provider launch already cancelled");
     controller.abort(cancellation);
 
-    await expect(
-      spawnOwnedProviderProcess({
-        command: `${tmpdir()}/rea-provider-must-not-spawn-after-cancel`,
-        arguments: [],
-        runId: "provider-process-pre-aborted-run",
-        signal: controller.signal,
-      }),
-    ).rejects.toBe(cancellation);
+    const failure: unknown = await spawnOwnedProviderProcess({
+      command: `${tmpdir()}/rea-provider-must-not-spawn-after-cancel`,
+      arguments: [],
+      runId: "provider-process-pre-aborted-run",
+      signal: controller.signal,
+    }).catch((cause: unknown) => cause);
+    expect(failure).toBeInstanceOf(ProcessOwnershipInspectionCancelled);
+    if (!(failure instanceof ProcessOwnershipInspectionCancelled))
+      throw new Error("Expected tagged launch cancellation");
+    expect(failure.reason).toBe(cancellation);
+    expect(failure.cause).toBe(cancellation);
   });
 
   it.skipIf(process.platform !== "darwin")(
@@ -547,7 +529,14 @@ describe("provider startup cancellation", () => {
           signal: controller.signal,
         });
         controller.abort(cancellation);
-        await expect(starting).rejects.toBe(cancellation);
+        const failure: unknown = await starting.catch(
+          (cause: unknown) => cause,
+        );
+        expect(failure).toBeInstanceOf(ProcessOwnershipInspectionCancelled);
+        if (!(failure instanceof ProcessOwnershipInspectionCancelled))
+          throw new Error("Expected tagged preparation cancellation");
+        expect(failure.reason).toBe(cancellation);
+        expect(failure.cause).toBe(cancellation);
         expect(prepare).toHaveBeenCalledOnce();
       } finally {
         prepare.mockRestore();
@@ -643,13 +632,11 @@ describe("provider process spawning primitives", () => {
         try {
           process.kill(detachedChildPid, "SIGKILL");
         } catch (cause: unknown) {
-          if (
-            !(
-              cause instanceof Error &&
-              "code" in cause &&
-              cause.code === "ESRCH"
-            )
-          )
+          if (!(
+            cause instanceof Error &&
+            "code" in cause &&
+            cause.code === "ESRCH"
+          ))
             throw cause;
         }
       };

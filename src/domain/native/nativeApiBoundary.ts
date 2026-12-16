@@ -17,10 +17,10 @@ const inferenceEvidenceSchema = z
   .strict();
 
 const inferredBoundaryTypeFacts = {
-  ordinal: z.number().int().min(0).nullable(),
+  ordinal: z.int().min(0).nullable(),
   name: z.string().min(1).nullable(),
   data_type: z.string().min(1),
-  size_bytes: z.number().int().min(0).nullable(),
+  size_bytes: z.int().min(0).nullable(),
   storage: z.string().min(1).nullable(),
   confidence: inferenceConfidenceSchema,
   evidence: z.array(inferenceEvidenceSchema).min(1),
@@ -43,7 +43,20 @@ const inferredReturnTypeSchema = z.strictObject({
 const inferredParameterTypeSchema = z.strictObject({
   ...inferredBoundaryTypeFacts,
   role: z.literal("parameter"),
-  ordinal: z.number().int().min(0),
+  ordinal: z.int().min(0),
+});
+
+export const nativeParameterListSchema = z.strictObject({
+  basis: z
+    .enum(["signature", "recovered"])
+    .describe(
+      "signature: the provider fixed these parameters from the function's stored, non-default signature (see signature_source); that signature has no other fixed parameters. recovered: the decompiler inferred them from observed uses and may omit parameters.",
+    ),
+  variadic: z
+    .boolean()
+    .describe(
+      "Whether the provider's prototype is variadic. With signature basis, variable arguments follow the listed fixed parameters. With recovered basis, the fixed prefix may be incomplete. No storage is reported for variable arguments. false reports the selected prototype, not proof that the original source function is fixed-arity.",
+    ),
 });
 
 const jumpTableDataSourceSchema = z
@@ -55,8 +68,8 @@ const jumpTableDataSourceSchema = z
       "ghidra-aarch64-byte-table",
       "ghidra-aarch64-halfword-table",
     ]),
-    entry_size_bytes: z.number().int().min(1).nullable(),
-    entry_count: z.number().int().min(0).nullable(),
+    entry_size_bytes: z.int().min(1).nullable(),
+    entry_count: z.int().min(0).nullable(),
     confidence: inferenceConfidenceSchema,
     evidence: z.array(inferenceEvidenceSchema).min(1),
   })
@@ -64,7 +77,7 @@ const jumpTableDataSourceSchema = z
 
 const jumpTableMappingSchema = z
   .object({
-    case_value: z.number().int().nullable(),
+    case_value: z.int().nullable(),
     target_address: z.string().min(1),
     confidence: inferenceConfidenceSchema,
     evidence: z.array(inferenceEvidenceSchema).min(1),
@@ -87,7 +100,31 @@ const inferredJumpTableSchema = z
   })
   .strict();
 
-const availableNativeApiBoundarySchema = z
+const prototypeConflictFacts = {
+  inferred_signature: z.string().min(1),
+  signature_source: z.string().min(1),
+  inferred_parameter_count: z.int().nonnegative(),
+  instruction_address: z.string().min(1),
+  instruction: z.string().min(1),
+  unresolved_assumptions: z.array(z.string().min(1)).min(1),
+} as const;
+const prototypeConflictSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...prototypeConflictFacts,
+    kind: z.literal("stack-argument-read"),
+    frame_offset_bytes: z.int().positive(),
+  }),
+  z.strictObject({
+    ...prototypeConflictFacts,
+    kind: z.literal("return-stack-cleanup"),
+    cleanup_bytes: z.int().nonnegative(),
+    inferred_stack_bytes: z.int().nonnegative(),
+  }),
+]);
+
+export type NativePrototypeConflict = z.infer<typeof prototypeConflictSchema>;
+
+export const availableNativeApiBoundarySchema = z
   .object({
     available: z.literal(true),
     provenance: z.string().min(1),
@@ -95,6 +132,12 @@ const availableNativeApiBoundarySchema = z
     calling_convention: z.string().min(1),
     return_type: inferredReturnTypeSchema,
     parameters: z.array(inferredParameterTypeSchema),
+    parameter_list: nativeParameterListSchema
+      .exactOptional()
+      .describe(
+        "Absent when the provider did not report it, as in older Evidence; parameter completeness and variable arguments then remain unknown.",
+      ),
+    prototype_conflicts: z.array(prototypeConflictSchema).exactOptional(),
     jump_tables: z.array(inferredJumpTableSchema),
     pseudocode: z
       .object({
@@ -115,7 +158,7 @@ const availableNativeApiBoundarySchema = z
   })
   .strict();
 
-const unavailableNativeApiBoundarySchema = z
+export const unavailableNativeApiBoundarySchema = z
   .object({
     available: z.literal(false),
     reason: z.string().min(1),
@@ -123,13 +166,11 @@ const unavailableNativeApiBoundarySchema = z
   })
   .strict();
 
-/** Provider-neutral native API boundary observations attached to a function dossier. */
 export const nativeApiBoundarySchema = z.discriminatedUnion("available", [
   unavailableNativeApiBoundarySchema,
   availableNativeApiBoundarySchema,
 ]);
 
-/** One validated provider-neutral native API boundary observation. */
 export type NativeApiBoundary = z.infer<typeof nativeApiBoundarySchema>;
 
 const nativeApiInspectionSubstepSchema = z
@@ -144,7 +185,6 @@ const nativeApiInspectionSubstepSchema = z
   })
   .strict();
 
-/** Agent-facing projection of structured native API reconstruction substeps. */
 export const nativeApiInspectionResultSchema = z
   .object({
     procedure: z
@@ -160,7 +200,6 @@ export const nativeApiInspectionResultSchema = z
   })
   .strict();
 
-/** One validated agent-facing native API inspection result. */
 export type NativeApiInspectionResult = z.infer<
   typeof nativeApiInspectionResultSchema
 >;

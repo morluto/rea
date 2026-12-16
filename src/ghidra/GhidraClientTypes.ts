@@ -1,21 +1,38 @@
 import type { Logger } from "pino";
+import type { GhidraCheckpointSelection } from "./GhidraCheckpoint.js";
+import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
+import type { GhidraCancelGrace } from "../config/ghidraCancelGrace.js";
+import type { GhidraCheckpointSaveWait } from "../config/ghidraCheckpointSaveWait.js";
+import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
+import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
 import type { Result } from "../domain/result.js";
+import type { LinuxCgroupMemoryState } from "../process/LinuxCgroupMemory.js";
+import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import type { GhidraLauncher } from "./GhidraLauncher.js";
 import type { GhidraSessionError } from "./GhidraSessionError.js";
 import type { GhidraSessionInfo } from "./GhidraSessionValues.js";
 import type { GhidraTransportKind } from "./GhidraTransport.js";
+import type { NativeValueFlowLimits } from "../domain/native/nativeValueFlow.js";
 
-/** Result of opening and authenticating one headless Ghidra session. */
 export type GhidraStartResult = Result<GhidraSessionInfo, GhidraSessionError>;
 
-/** Cancellation and deadline controls shared by authenticated requests. */
 export interface GhidraRequestOptions {
+  readonly decompileTimeoutSeconds?: number | null;
+  readonly decompileMaxPayloadMiB?: number | null;
+  readonly decompileReadAhead?: readonly string[];
+  readonly valueFlowLimits?: NativeValueFlowLimits;
   readonly signal?: AbortSignal;
-  /** Internal startup/shutdown deadline; analysis calls have no fixed deadline. */
+  readonly interrupt?: AbortSignal;
   readonly timeoutMs?: number;
+  readonly limits?: GhidraAdmittedLimits;
+  readonly onAdmitted?: () => void;
 }
 
-/** Safe lifecycle telemetry for one isolated Ghidra headless process. */
+export interface GhidraAdmittedLimits {
+  readonly requestLimit: BridgeMaxRequestBytes;
+  readonly replyLimit: BridgeMaxReplyBytes;
+}
+
 export type GhidraDiagnostic =
   | {
       readonly type: "launcher-output";
@@ -30,20 +47,32 @@ export type GhidraDiagnostic =
     }
   | { readonly type: "cleanup-incomplete"; readonly reason: string };
 
-/** Dependencies and exact profile commitment for one headless import. */
 export interface GhidraClientOptions {
   readonly launcher: GhidraLauncher;
   readonly runId?: string;
   readonly targetPath: string;
   readonly targetSha256: string;
-  /** Installation host shared by runtime allocation and snapshot admission. */
+  readonly companionDsymSha256?: string | null;
+  readonly existingProject?: boolean;
+  readonly checkpoint?: GhidraCheckpointSelection;
+  readonly universalSlice?: UniversalMachOSlice;
+  readonly universalContainerImport?: boolean;
+  readonly checkpointSaveWait?: GhidraCheckpointSaveWait;
   readonly platform?: NodeJS.Platform;
   readonly transport?: GhidraTransportKind;
   readonly providerVersion: string;
   readonly profileDigest: string;
   readonly expectedLanguageId?: string;
   readonly expectedCompilerSpecId?: string;
+  readonly expectedImageBase?: string;
   readonly startupTimeoutMs?: number;
+  readonly readStartupTimeoutMs?: () => number;
+  readonly cancelGrace?: GhidraCancelGrace;
   readonly onDiagnostic?: (event: GhidraDiagnostic) => void;
   readonly logger?: Logger;
+  readonly readMemoryCgroup?: (options: {
+    readonly retainFailedClose: (path: string, owner: OwnedFileHandle) => void;
+  }) => Promise<LinuxCgroupMemoryState | undefined>;
+  readonly bridgeMaxRequestBytes?: BridgeMaxRequestBytes;
+  readonly bridgeMaxReplyBytes?: BridgeMaxReplyBytes;
 }

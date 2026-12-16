@@ -1,24 +1,56 @@
+import {
+  BinaryFormatFailure,
+  hasElfMagic,
+  BinaryReader,
+} from "./binaryContainer.js";
+import type {
+  BinaryArchitecture,
+  RawOnlyArchitecture,
+} from "./binaryTargetTypes.js";
 import { err, ok, type Result } from "./result.js";
 
-export interface ElfFixedHeader {
+type ElfArchitecture = Exclude<
+  BinaryArchitecture,
+  RawOnlyArchitecture | "arm64_32"
+>;
+
+export interface ElfHeaderFacts {
   readonly elfClass: 32 | 64;
   readonly byteOrder: "little" | "big";
   readonly headerSize: number;
+  readonly machine: number;
+  readonly type: number;
+  readonly flags: number;
+  readonly osAbi: number;
+  readonly version: number;
+  readonly abiVersion: number;
 }
 
-/**
- * Validate the common, fixed ELF header commitments.
- *
- * `bytes` may be a bounded prefix. `totalBytes` is the containing file size,
- * so the declared header extent is checked against the file without requiring
- * the whole declared extent to be present in this prefix.
- */
-export const readElfFixedHeader = (
+export interface ElfFixedHeader extends Omit<ElfHeaderFacts, "version"> {
+  readonly architecture: ElfArchitecture | null;
+}
+
+export const elfFixedHeaderWidth = (bits: 32 | 64): 52 | 64 =>
+  bits === 32 ? 52 : 64;
+
+const elfMagicMismatch = (bytes: Buffer): string | undefined =>
+  bytes.length >= 4 && !hasElfMagic(bytes) ? "not an ELF image" : undefined;
+
+export const requireElfMagic = (
+  bytes: Buffer,
+  format = "native-binary",
+): void => {
+  const mismatch = elfMagicMismatch(bytes);
+  if (mismatch !== undefined)
+    throw new BinaryFormatFailure("unrecognized", mismatch, { format });
+};
+
+export const readElfHeaderFacts = (
   bytes: Buffer,
   totalBytes = bytes.length,
-): Result<ElfFixedHeader, string> => {
-  if (bytes.length >= 4 && bytes.toString("hex", 0, 4) !== "7f454c46")
-    return err("not an ELF image");
+): Result<ElfHeaderFacts, string> => {
+  const mismatch = elfMagicMismatch(bytes);
+  if (mismatch !== undefined) return err(mismatch);
   if (bytes.length < 16) return err("ELF identification is truncated");
   const classByte = bytes[4];
   if (classByte !== 1 && classByte !== 2) return err("unsupported ELF class");
@@ -28,7 +60,7 @@ export const readElfFixedHeader = (
   if (bytes[6] !== 1) return err("unsupported ELF identification version");
 
   const elfClass = classByte === 1 ? 32 : 64;
-  const minimumSize = elfClass === 32 ? 52 : 64;
+  const minimumSize = elfFixedHeaderWidth(elfClass);
   if (
     !Number.isSafeInteger(totalBytes) ||
     totalBytes < bytes.length ||
@@ -39,17 +71,79 @@ export const readElfFixedHeader = (
       `truncated ELF header: an ELF${elfClass} header needs ${minimumSize} bytes; the file has ${totalBytes}`,
     );
   const littleEndian = dataByte === 1;
-  const readU16 = (offset: number): number =>
-    littleEndian ? bytes.readUInt16LE(offset) : bytes.readUInt16BE(offset);
-  const readU32 = (offset: number): number =>
-    littleEndian ? bytes.readUInt32LE(offset) : bytes.readUInt32BE(offset);
-  if (readU32(20) !== 1) return err("unsupported ELF header version");
-  const headerSize = readU16(elfClass === 32 ? 40 : 52);
-  if (headerSize < minimumSize || headerSize > totalBytes)
-    return err("invalid ELF header size");
+  const reader = new BinaryReader(bytes, littleEndian, "elf");
+  const machine = reader.u16(18);
+  const headerSize = reader.u16(elfClass === 32 ? 40 : 52);
   return ok({
     elfClass,
     byteOrder: littleEndian ? "little" : "big",
     headerSize,
+    machine,
+    type: reader.u16(16),
+    flags: reader.u32(elfClass === 32 ? 36 : 48),
+    osAbi: bytes[7]!,
+    version: reader.u32(20),
+    abiVersion: bytes[8]!,
   });
+};
+
+export const readElfFixedHeader = (
+  bytes: Buffer,
+  totalBytes = bytes.length,
+): Result<ElfFixedHeader, string> => {
+  const parsed = readElfHeaderFacts(bytes, totalBytes);
+  return parsed.ok
+    ? admitElfFixedHeaderFacts(parsed.value, totalBytes)
+    : parsed;
+};
+
+export const admitElfFixedHeaderFacts = (
+  facts: ElfHeaderFacts,
+  totalBytes: number,
+): Result<ElfFixedHeader, string> => {
+  if (facts.version !== 1 && !(facts.machine === 190 && facts.osAbi === 0x33))
+    return err("unsupported ELF header version");
+  const minimumSize = elfFixedHeaderWidth(facts.elfClass);
+  if (facts.headerSize < minimumSize || facts.headerSize > totalBytes)
+    return err("invalid ELF header size");
+  return ok({
+    elfClass: facts.elfClass,
+    byteOrder: facts.byteOrder,
+    headerSize: facts.headerSize,
+    machine: facts.machine,
+    type: facts.type,
+    flags: facts.flags,
+    osAbi: facts.osAbi,
+    abiVersion: facts.abiVersion,
+    architecture: elfArchitecture(facts.machine, facts.elfClass) ?? null,
+  });
+};
+
+export const elfArchitecture = (
+  machine: number,
+  elfClass?: 32 | 64,
+): ElfArchitecture | undefined => {
+  switch (machine) {
+    case 3:
+      return "x86";
+    case 62:
+      return "x86_64";
+    case 8:
+      return "mips";
+    case 20: // EM_PPC is the 32-bit machine. Preserve machine-only inventory labels.
+      return elfClass === 64 ? undefined : "powerpc";
+    case 21:
+      return elfClass === 64 ? "powerpc" : undefined;
+    case 40:
+      return "arm";
+    case 164:
+      return "hexagon";
+    case 94:
+      return "xtensa";
+    case 183:
+      return "arm64";
+    case 243:
+      return "riscv";
+  }
+  return undefined;
 };

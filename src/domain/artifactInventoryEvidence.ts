@@ -1,5 +1,14 @@
+import { isRecord } from "../kernel/isRecord.js";
+import { sortByStringKey, uniqueSorted } from "./canonicalOrdering.js";
+import {
+  canBorrowParsedJsonSnapshot,
+  isImmutableJsonSnapshot,
+  freezeJsonSnapshot,
+  immutableJsonSnapshotMember,
+} from "./immutableJson.js";
 import {
   artifactInventoryResultSchema,
+  artifactRootOccurrence,
   type ArtifactInventoryCoverage,
   type ArtifactInventoryResult,
   type ArtifactNode,
@@ -13,40 +22,75 @@ import {
   artifactEdgeId,
   artifactGraphDigest,
   artifactIdForContent,
+  artifactIdForNode,
   artifactManifestId,
   occurrenceIdForLocation,
 } from "./artifactIdentity.js";
-import { parseEvidence, type Evidence } from "./evidence.js";
+import {
+  createEvidence,
+  evidenceFileTarget,
+  evidenceTargetIdentity,
+  type Evidence,
+  type EvidenceSubjectTarget,
+} from "./evidence.js";
+import { ARTIFACT_GRAPH_PROVIDER } from "./investigationProviders.js";
+import type { JsonValue } from "./jsonValue.js";
+import { unknownTarget, type UnknownTargetIdentity } from "./targetIdentity.js";
+import { z } from "zod";
+import { EvidenceIntegrityError } from "./evidenceErrors.js";
+import { readEvidence, safeParseEvidence } from "./evidenceValidation.js";
+import { isUnsupportedEvidenceFormat } from "./evidenceFormat.js";
 import {
   artifactInspectionResultSchema,
   type ArtifactInspectionResult,
 } from "./artifactInspection.js";
 
-/** Complete or partially assembled inventory used by comparison workflows. */
 export interface InventorySet {
+  readonly effectiveLimits?: ArtifactInventoryResult["effective_limits"];
   readonly manifest: ArtifactInventoryResult["manifest"];
+  readonly rootDigest?: ArtifactInventoryResult["root_digest"];
   readonly nodes: readonly ArtifactNode[];
   readonly occurrences: readonly ArtifactOccurrence[];
   readonly edges: readonly ArtifactInventoryResult["edges"][number][];
   readonly integrityContradictions: readonly IntegrityContradiction[];
   readonly limitations: readonly string[];
-  /** True when merged node, occurrence, and edge counts match the manifest. */
   readonly complete: boolean;
   readonly coverage: ArtifactInventoryCoverage;
 }
 
-/** Whether all graph members are present and the producer reports full coverage. */
+export const declaresCompleteInventory = (inventory: InventorySet): boolean =>
+  inventory.complete && inventory.coverage.status === "complete";
+
 export const hasCompleteInventoryCoverage = (
   inventory: InventorySet,
   requiredScope: ArtifactInventoryCoverage["scope"],
 ): boolean =>
-  inventory.complete &&
-  inventory.coverage.scope === requiredScope &&
-  inventory.coverage.status === "complete";
+  declaresCompleteInventory(inventory) &&
+  inventory.coverage.scope === requiredScope;
 
 export interface ParsedInventorySet {
   readonly evidence: readonly Evidence[];
   readonly inventory: InventorySet;
+}
+
+export class ArtifactInventoryValidationError extends TypeError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ArtifactInventoryValidationError";
+  }
+}
+
+class ArtifactInventoryCompositionError extends ArtifactInventoryValidationError {}
+
+export class ArtifactInventoryCarrierError extends Error {
+  constructor(
+    message: string,
+    readonly index: number | undefined = undefined,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "ArtifactInventoryCarrierError";
+  }
 }
 
 interface ParsedArtifactInspectionInventory {
@@ -55,33 +99,134 @@ interface ParsedArtifactInspectionInventory {
   readonly evidenceIds: readonly string[];
 }
 
-/** Parse, merge, and verify inventory Evidence pages. */
-export const parseArtifactInventoryEvidence = (
-  input: unknown,
-): ParsedInventorySet => {
-  const evidence = (Array.isArray(input) ? input : [input]).map(parseEvidence);
-  const pages = evidence.flatMap((carrier) => {
-    if (carrier.operation === "inventory_artifact")
-      return [parseInventoryEvidencePage(carrier)];
-    if (carrier.operation !== "inspect_artifact")
-      throw new TypeError(
-        "Artifact comparison requires inspect_artifact Evidence",
-      );
-    return parseInspectionInventoryPayload(
-      carrier.normalized_result,
-      carrier.subject,
-    ).pages;
-  });
-  return {
-    evidence,
-    inventory: assembleInventoryResults(pages),
+export interface ArtifactInventoryAllocation {
+  readonly nodeEntries: bigint;
+  readonly records: bigint;
+}
+
+const physicalInventoryAllocation = (
+  carriers: readonly unknown[],
+): ArtifactInventoryAllocation => {
+  let nodeEntries = 0n;
+  let records = BigInt(carriers.length);
+  const page = (value: unknown) => {
+    if (!isRecord(value)) return;
+    records += 1n;
+    for (const key of [
+      "nodes",
+      "occurrences",
+      "edges",
+      "provenance",
+      "integrity_contradictions",
+      "limitations",
+    ]) {
+      const rows = value[key];
+      if (!Array.isArray(rows)) continue;
+      records += BigInt(rows.length);
+      if (key === "nodes") nodeEntries += BigInt(rows.length);
+    }
   };
+  for (const carrier of carriers) {
+    if (!isRecord(carrier)) continue;
+    if (carrier.operation === "inventory_artifact")
+      page(carrier.normalized_result);
+    else if (
+      carrier.operation === "inspect_artifact" &&
+      isRecord(carrier.normalized_result)
+    ) {
+      const steps = carrier.normalized_result.substeps;
+      if (!Array.isArray(steps)) continue;
+      records += BigInt(steps.length);
+      for (const key of [
+        "observations",
+        "hypotheses",
+        "contradictions",
+        "unexplored_branches",
+        "next_probes",
+        "limitations",
+      ]) {
+        const rows = carrier.normalized_result[key];
+        if (Array.isArray(rows)) records += BigInt(rows.length);
+      }
+      for (const step of steps) {
+        if (isRecord(step) && isRecord(step.evidence))
+          page(step.evidence.normalized_result);
+      }
+    }
+  }
+  return { nodeEntries, records };
 };
 
-/** Parse and authenticate an already-owned inspection payload and its pages. */
+export const parseArtifactInventoryEvidence = (
+  input: unknown,
+  options: {
+    readonly admitPhysicalInventory?: (
+      allocation: ArtifactInventoryAllocation,
+    ) => void;
+  } = {},
+): ParsedInventorySet => {
+  const carriers = Array.isArray(input) ? input : [input];
+  if (carriers.length === 0)
+    throw new ArtifactInventoryCarrierError(
+      "Artifact inventory requires at least one Evidence carrier",
+    );
+  options.admitPhysicalInventory?.(physicalInventoryAllocation(carriers));
+  const evidence = carriers.map((carrier) => {
+    const parsed = readEvidence(carrier);
+    if (!parsed.ok) throw parsed.error;
+    return parsed.value;
+  });
+  try {
+    const pageGroups = evidence.map((carrier, index) => {
+      if (carrier.operation === "inventory_artifact")
+        return [parseInventoryEvidencePage(carrier)];
+      if (carrier.operation !== "inspect_artifact")
+        throw new ArtifactInventoryCarrierError(
+          "Artifact inventory requires inventory_artifact or inspect_artifact Evidence",
+          index,
+        );
+      const { normalized_result, subject } = carrier;
+      return withInventoryValidation(
+        () => parseInspectionInventoryPayload(normalized_result, subject).pages,
+      );
+    });
+    if (pageGroups.length === 1)
+      return { evidence, inventory: assembleInventoryResults(pageGroups[0]!) };
+    for (const pages of pageGroups)
+      if (pages.length > 1) assembleInventoryResults(pages);
+    try {
+      return {
+        evidence,
+        inventory: assembleInventoryResults(pageGroups.flat()),
+      };
+    } catch (cause: unknown) {
+      if (!(cause instanceof ArtifactInventoryCompositionError)) throw cause;
+      throw new ArtifactInventoryCarrierError(cause.message, undefined, {
+        cause,
+      });
+    }
+  } catch (cause: unknown) {
+    if (cause instanceof ArtifactInventoryCarrierError) throw cause;
+    if (!(cause instanceof ArtifactInventoryValidationError)) throw cause;
+    throw new EvidenceIntegrityError(cause.message, {
+      cause,
+      userMessage: cause.message,
+    });
+  }
+};
+
+const withInventoryValidation = <Value>(parse: () => Value): Value => {
+  try {
+    return parse();
+  } catch (cause: unknown) {
+    if (!(cause instanceof z.ZodError)) throw cause;
+    throw new ArtifactInventoryValidationError(cause.message, { cause });
+  }
+};
+
 export const parseArtifactInspectionInventoryResult = (
   input: unknown,
-  subject: Evidence["subject"],
+  subject: Evidence["subject"] | undefined,
 ): ParsedArtifactInspectionInventory => {
   const parsed = parseInspectionInventoryPayload(input, subject);
   return {
@@ -91,112 +236,250 @@ export const parseArtifactInspectionInventoryResult = (
   };
 };
 
-/** Shared owner boundary for full Evidence and already-authenticated parents. */
 const parseInspectionInventoryPayload = (
   input: unknown,
-  subject: Evidence["subject"],
+  subject: Evidence["subject"] | undefined,
 ): {
   readonly inspection: ArtifactInspectionResult;
   readonly pages: readonly ArtifactInventoryResult[];
   readonly evidenceIds: readonly string[];
 } => {
-  const inspection = artifactInspectionResultSchema.parse(input);
+  const parsedInspection = artifactInspectionResultSchema.parse(input);
+  const inspection = canBorrowParsedJsonSnapshot(input, parsedInspection)
+    ? input
+    : isImmutableJsonSnapshot(input)
+      ? freezeJsonSnapshot(parsedInspection)
+      : parsedInspection;
+  const sealedSubsteps = immutableJsonSnapshotMember(inspection, "substeps");
   if (inspection.coverage.substeps_completed !== inspection.substeps.length)
-    throw new TypeError(
+    throw new ArtifactInventoryValidationError(
       "Artifact inspection substep count does not match its coverage declaration",
     );
-  const substeps = inspection.substeps.map((step) => {
-    const evidence = parseEvidence(step.evidence);
+  const pages: ArtifactInventoryResult[] = [];
+  const evidenceIds: string[] = [];
+  for (const [index, step] of inspection.substeps.entries()) {
+    const sealedStep = immutableJsonSnapshotMember(
+      sealedSubsteps,
+      String(index),
+    );
+    const sourceEvidence =
+      immutableJsonSnapshotMember(sealedStep, "evidence") ?? step.evidence;
+    immutableJsonSnapshotMember(sourceEvidence, "normalized_result");
+    const parsedEvidence = safeParseEvidence(sourceEvidence);
+    if (!parsedEvidence.ok) {
+      if (isUnsupportedEvidenceFormat(parsedEvidence.error))
+        throw parsedEvidence.error;
+      throw Object.assign(
+        new z.ZodError(
+          parsedEvidence.error.issues.map((issue) => ({
+            ...issue,
+            path: ["substeps", index, "evidence", ...issue.path],
+          })),
+        ),
+        { cause: parsedEvidence.error },
+      );
+    }
+    const evidence = parsedEvidence.value;
     if (step.evidence_id !== evidence.evidence_id)
-      throw new TypeError(
+      throw new ArtifactInventoryValidationError(
         "Artifact inspection substep evidence ID does not match nested Evidence",
       );
-    return {
-      evidenceId: evidence.evidence_id,
-      page: parseInventoryEvidencePage(evidence),
-    };
-  });
-  const firstPage = substeps[0]?.page;
+    pages.push(
+      parseInventoryEvidencePage(evidence, step.evidence.normalized_result),
+    );
+    evidenceIds.push(evidence.evidence_id);
+  }
+  const firstPage = pages[0];
   if (firstPage === undefined)
-    throw new TypeError("Artifact inspection requires inventory substeps");
-  validateInspectionSubject(subject, inspection, firstPage.manifest);
-  return {
-    inspection,
-    pages: substeps.map(({ page }) => page),
-    evidenceIds: substeps.map(({ evidenceId }) => evidenceId),
-  };
+    throw new ArtifactInventoryValidationError(
+      "Artifact inspection requires inventory substeps",
+    );
+  validateInspectionSubject(subject, inspection, firstPage);
+  return { inspection, pages, evidenceIds };
 };
 
-/** Ensure the inspection declaration and carrier identify its inventory. */
 const validateInspectionSubject = (
-  subject: Evidence["subject"],
+  subject: Evidence["subject"] | undefined,
   inspection: ArtifactInspectionResult,
-  manifest: ArtifactInventoryResult["manifest"],
+  inventory: InventoryRoot,
 ): void => {
+  const { manifest } = inventory;
   if (
     inspection.subject.manifest_id !== manifest.manifest_id ||
     inspection.subject.root_artifact_id !== manifest.root_artifact_id ||
     inspection.subject.root_sha256 !== manifest.root_sha256 ||
     inspection.subject.root_format !== manifest.root_format
   )
-    throw new TypeError(
+    throw new ArtifactInventoryValidationError(
       "Artifact inspection subject does not match its inventory manifest",
     );
-  if (
-    subject === null ||
-    subject.digest.sha256 !== manifest.root_sha256 ||
-    subject.format !== manifest.root_format
-  )
-    throw new TypeError(
+  if (!subjectMatchesInventoryRoot(subject, inventory))
+    throw new ArtifactInventoryValidationError(
       "Artifact inspection Evidence subject does not match its root manifest",
     );
 };
 
-/** Validate one already authenticated parent payload with the same graph proofs. */
 export const parseArtifactInventoryResult = (
   input: unknown,
-  subject: Evidence["subject"],
+  subject: Evidence["subject"] | undefined,
 ): InventorySet =>
   assembleInventoryResults([parseInventoryPage(input, subject)]);
 
-/** Parse one already authenticated inventory result into its validated facts. */
 const parseInventoryPage = (
   input: unknown,
-  subject: Evidence["subject"],
+  subject: Evidence["subject"] | undefined,
 ): ArtifactInventoryResult => {
-  const inventory = artifactInventoryResultSchema.parse(input);
-  validateArtifactInventorySubject(subject, inventory.manifest);
-  validateInventoryPage(inventory);
-  return inventory;
+  const parsed = artifactInventoryResultSchema.parse(input);
+  const inventory = canBorrowParsedJsonSnapshot(input, parsed)
+    ? input
+    : isImmutableJsonSnapshot(input)
+      ? freezeJsonSnapshot(parsed)
+      : parsed;
+  return validateInventoryPage(inventory, subject);
 };
 
-/** Parse one authenticated inventory carrier into its validated owner facts. */
 const parseInventoryEvidencePage = (
   evidence: Evidence,
+  inspectionPage?: ArtifactInventoryResult,
 ): ArtifactInventoryResult => {
   if (evidence.operation !== "inventory_artifact")
-    throw new TypeError(
+    throw new ArtifactInventoryValidationError(
       "Artifact inventory page must be inventory_artifact Evidence",
     );
-  return parseInventoryPage(evidence.normalized_result, evidence.subject);
+  return withInventoryValidation(() =>
+    inspectionPage !== undefined &&
+    evidence.normalized_result === inspectionPage
+      ? validateInventoryPage(inspectionPage, evidence.subject)
+      : parseInventoryPage(evidence.normalized_result, evidence.subject),
+  );
 };
 
-/** Both inventory carriers require the same authenticated root identity. */
+export type ArtifactInventorySubject =
+  | EvidenceSubjectTarget
+  | UnknownTargetIdentity;
+
+export const artifactInventorySubject = (
+  path: string,
+  inventory: InventoryRoot,
+): ArtifactInventorySubject => {
+  const { manifest, root_digest: tree } = inventory;
+  if (tree === undefined)
+    return {
+      path,
+      sha256: manifest.root_sha256,
+      format: manifest.root_format,
+    };
+  return tree.status === "complete"
+    ? {
+        path,
+        sha256: tree.sha256,
+        format: "directory",
+        tree: { algorithm: tree.algorithm, version: tree.version },
+      }
+    : unknownTarget("not-observed");
+};
+
+export const createArtifactInventoryEvidence = (
+  subject: ArtifactInventorySubject,
+  parameters: Readonly<Record<string, JsonValue>>,
+  inventory: ArtifactInventoryResult,
+): Evidence =>
+  createEvidence(
+    subject,
+    ARTIFACT_GRAPH_PROVIDER,
+    {
+      operation: "inventory_artifact",
+      parameters,
+      result: freezeJsonSnapshot(inventory),
+      rawResult: null,
+      limitations: inventory.limitations,
+      locations: [],
+    },
+    { immutable: true },
+  );
+
+const subjectMatchesInventoryRoot = (
+  subject: Evidence["subject"] | undefined,
+  inventory: InventoryRoot,
+): boolean => {
+  const { manifest, root_digest: tree } = inventory;
+  if (tree !== undefined) {
+    const identity = evidenceTargetIdentity({ subject });
+    if (manifest.root_format !== "directory") return false;
+    if (tree.status === "partial")
+      return identity?.kind === "unknown" && identity.reason === "not-observed";
+    return (
+      identity?.kind === "directory" &&
+      identity.algorithm === tree.algorithm &&
+      identity.version === tree.version &&
+      identity.sha256 === tree.sha256 &&
+      tree.sha256 === manifest.root_sha256
+    );
+  }
+  const target = evidenceFileTarget({ subject });
+  return (
+    target !== undefined &&
+    target.sha256 === manifest.root_sha256 &&
+    target.format === manifest.root_format
+  );
+};
+
+export interface InventoryRoot {
+  readonly manifest: ArtifactInventoryResult["manifest"];
+  readonly root_digest?: ArtifactInventoryResult["root_digest"] | undefined;
+}
+
 export const validateArtifactInventorySubject = (
-  subject: Evidence["subject"],
-  manifest: ArtifactInventoryResult["manifest"],
+  subject: Evidence["subject"] | undefined,
+  inventory: InventoryRoot,
 ): void => {
-  if (
-    subject === null ||
-    subject.digest.sha256 !== manifest.root_sha256 ||
-    subject.format !== manifest.root_format
-  )
-    throw new TypeError(
+  if (!subjectMatchesInventoryRoot(subject, inventory))
+    throw new ArtifactInventoryValidationError(
       "Artifact inventory Evidence subject does not match its root digest",
     );
 };
 
-const validateInventoryPage = (inventory: ArtifactInventoryResult): void => {
+const validateInventoryPage = (
+  inventory: ArtifactInventoryResult,
+  subject: Evidence["subject"] | undefined,
+): ArtifactInventoryResult => {
+  validateArtifactInventorySubject(subject, inventory);
+  const manifest = inventory.manifest;
+  if (manifest.root_artifact_id !== artifactIdForContent(manifest.root_sha256))
+    throw new ArtifactInventoryValidationError(
+      "Artifact root identity does not match its manifest digest",
+    );
+  if (
+    manifest.manifest_id !==
+    artifactManifestId(manifest.root_artifact_id, manifest.graph_sha256)
+  )
+    throw new ArtifactInventoryValidationError(
+      "Artifact manifest ID does not match its commitment",
+    );
+  for (const occurrence of inventory.occurrences) {
+    if (occurrence.logical_path !== ".") continue;
+    if (
+      occurrence.artifact_id !== manifest.root_artifact_id ||
+      occurrence.artifact_format !== manifest.root_format ||
+      occurrence.parent_occurrence_id !== null ||
+      occurrence.entry_kind !==
+        (manifest.root_format === "directory" ? "directory" : "file")
+    )
+      throw new ArtifactInventoryValidationError(
+        "Artifact root occurrence does not match its manifest representation",
+      );
+    if (
+      occurrence.occurrence_id !==
+      occurrenceIdForLocation({
+        rootArtifactId: manifest.root_artifact_id,
+        logicalPath: ".",
+        entryKind: occurrence.entry_kind,
+      })
+    )
+      throw new ArtifactInventoryValidationError(
+        "Artifact occurrence ID does not match its identity",
+      );
+  }
   assertUnique(
     inventory.nodes.map(({ artifact_id: id }) => id),
     "node ID",
@@ -210,8 +493,17 @@ const validateInventoryPage = (inventory: ArtifactInventoryResult): void => {
     "edge ID",
   );
   for (const node of inventory.nodes)
-    if (node.artifact_id !== artifactIdForContent(node.sha256))
-      throw new TypeError("Artifact node ID is not content-addressed");
+    if (
+      node.artifact_id !== artifactIdForNode(node) &&
+      !(
+        node.content_state === "virtual" &&
+        node.artifact_id === artifactIdForContent(node.sha256)
+      )
+    )
+      throw new ArtifactInventoryValidationError(
+        "Artifact node ID is not content-addressed",
+      );
+  return inventory;
 };
 
 const assembleInventoryResults = (
@@ -219,7 +511,9 @@ const assembleInventoryResults = (
 ): InventorySet => {
   const first = pages[0];
   if (first === undefined)
-    throw new TypeError("Artifact inventory requires Evidence pages");
+    throw new ArtifactInventoryValidationError(
+      "Artifact inventory requires Evidence pages",
+    );
   const manifestJson = canonicalJson(first.manifest, "Artifact inventory");
   const coverageJson = canonicalJson(
     first.coverage,
@@ -229,20 +523,33 @@ const assembleInventoryResults = (
   const occurrences = new Map<string, ArtifactOccurrence>();
   const edges = new Map<string, ArtifactInventoryResult["edges"][number]>();
   for (const page of pages) {
-    if (canonicalJson(page.manifest, "Artifact inventory") !== manifestJson)
-      throw new TypeError("Artifact inventory pages do not share one manifest");
+    if (
+      canonicalJson(page.effective_limits ?? null, "Artifact reader policy") !==
+      canonicalJson(first.effective_limits ?? null, "Artifact reader policy")
+    )
+      throw new ArtifactInventoryCompositionError(
+        "Artifact inventory pages do not share one accepted reader policy",
+      );
+    if (
+      canonicalJson(page.manifest, "Artifact inventory") !== manifestJson ||
+      canonicalJson(page.root_digest ?? null, "Artifact root digest") !==
+        canonicalJson(first.root_digest ?? null, "Artifact root digest")
+    )
+      throw new ArtifactInventoryCompositionError(
+        "Artifact inventory pages do not share one manifest",
+      );
     if (
       canonicalJson(page.coverage, "Artifact inventory coverage") !==
       coverageJson
     )
-      throw new TypeError(
+      throw new ArtifactInventoryCompositionError(
         "Artifact inventory pages do not share one coverage declaration",
       );
     if (
       canonicalJson(page.integrity_contradictions, "Artifact inventory") !==
       canonicalJson(first.integrity_contradictions, "Artifact inventory")
     )
-      throw new TypeError(
+      throw new ArtifactInventoryCompositionError(
         "Artifact inventory pages do not share integrity contradictions",
       );
     for (const node of page.nodes)
@@ -263,7 +570,28 @@ const assembleInventoryResults = (
     occurrences,
     edges,
   });
-  if (inventory.complete) validateCompleteInventory(inventory);
+  if (
+    inventory.nodes.length > inventory.manifest.node_count ||
+    inventory.occurrences.length > inventory.manifest.occurrence_count ||
+    inventory.edges.length > inventory.manifest.edge_count
+  )
+    throw new ArtifactInventoryValidationError(
+      "Artifact inventory members exceed their manifest counts",
+    );
+  for (const edge of inventory.edges) {
+    const occurrence = occurrences.get(edge.occurrence_id);
+    if (occurrence === undefined) continue;
+    if (occurrence.artifact_id === null)
+      throw new ArtifactInventoryValidationError(
+        "Artifact edge references a missing graph member",
+      );
+    if (edge.edge_id !== artifactEdgeId(edge, occurrence))
+      throw new ArtifactInventoryValidationError(
+        "Artifact edge ID does not match its identity",
+      );
+  }
+  if (inventory.complete)
+    validateCompleteInventory(inventory, nodes, occurrences);
   return inventory;
 };
 
@@ -279,20 +607,20 @@ const orderedInventory = (
     >;
   },
 ): InventorySet => {
-  const nodes = [...values.nodes.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
-  );
+  const nodes = sortByStringKey([...values.nodes.values()], "artifact_id");
   const occurrences = orderOccurrences(first.manifest.root_artifact_id, [
     ...values.occurrences.values(),
   ]);
-  const edges = [...values.edges.values()].sort((left, right) =>
-    compareUnicodeCodePoints(left.edge_id, right.edge_id),
-  );
-  const limitations = [
-    ...new Set(pages.flatMap((inventory) => inventory.limitations)),
-  ].sort(compareUnicodeCodePoints);
+  const edges = sortByStringKey([...values.edges.values()], "edge_id");
+  const limitations = uniqueSorted(pages.flatMap((page) => page.limitations));
   return {
     manifest: first.manifest,
+    ...(first.root_digest === undefined
+      ? {}
+      : { rootDigest: first.root_digest }),
+    ...(first.effective_limits === undefined
+      ? {}
+      : { effectiveLimits: first.effective_limits }),
     nodes,
     occurrences,
     edges,
@@ -308,94 +636,88 @@ const orderedInventory = (
 
 const orderOccurrences = (
   rootArtifactId: string,
-  occurrences: readonly ArtifactOccurrence[],
+  occurrences: ArtifactOccurrence[],
 ): ArtifactOccurrence[] => {
-  const groups = new Map<string, ArtifactOccurrence[]>();
-  for (const occurrence of occurrences) {
-    const group = groups.get(occurrence.logical_path);
-    if (group === undefined) groups.set(occurrence.logical_path, [occurrence]);
-    else group.push(occurrence);
+  sortByStringKey(occurrences, "logical_path");
+  for (let start = 0; start < occurrences.length;) {
+    const path = occurrences[start]!.logical_path;
+    let end = start + 1;
+    while (occurrences[end]?.logical_path === path) end++;
+    if (end - start > 1) {
+      const group = occurrences.slice(start, end);
+      orderDuplicateOccurrences(rootArtifactId, path, group);
+      for (let index = start; index < end; index++)
+        occurrences[index] = group[index - start]!;
+    }
+    start = end;
   }
-  return [...groups]
-    .sort(([left], [right]) => compareUnicodeCodePoints(left, right))
-    .flatMap(([path, group]) => {
-      if (group.length < 2) return group;
-      const ordinalById = new Map<string, number>();
-      const first = group[0];
-      if (first === undefined)
-        throw new TypeError("Duplicate occurrence group is empty");
-      for (let ordinal = 0; ordinal < group.length; ordinal++) {
-        ordinalById.set(
-          occurrenceIdForLocation({
-            rootArtifactId,
-            logicalPath: path,
-            entryKind: first.entry_kind,
-            ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
-          }),
-          ordinal,
-        );
-      }
-      return group.sort(
-        (left, right) =>
-          (ordinalById.get(left.occurrence_id) ?? Number.MAX_SAFE_INTEGER) -
-            (ordinalById.get(right.occurrence_id) ?? Number.MAX_SAFE_INTEGER) ||
-          compareUnicodeCodePoints(left.occurrence_id, right.occurrence_id),
-      );
-    });
+  return occurrences;
 };
 
-const validateCompleteInventory = (inventory: InventorySet): void => {
-  const nodeIds = new Set(inventory.nodes.map(({ artifact_id: id }) => id));
-  const occurrenceIds = new Set(
-    inventory.occurrences.map(({ occurrence_id: id }) => id),
+const orderDuplicateOccurrences = (
+  rootArtifactId: string,
+  path: string,
+  group: ArtifactOccurrence[],
+): void => {
+  const ordinalById = new Map<string, number>();
+  const kinds = new Set(group.map(({ entry_kind }) => entry_kind));
+  for (let ordinal = 0; ordinal < group.length; ordinal++) {
+    for (const entryKind of kinds)
+      ordinalById.set(
+        occurrenceIdForLocation({
+          rootArtifactId,
+          logicalPath: path,
+          entryKind,
+          ...(ordinal === 0 ? {} : { duplicateOrdinal: ordinal }),
+        }),
+        ordinal,
+      );
+  }
+  group.sort(
+    (left, right) =>
+      (ordinalById.get(left.occurrence_id) ?? Number.MAX_SAFE_INTEGER) -
+        (ordinalById.get(right.occurrence_id) ?? Number.MAX_SAFE_INTEGER) ||
+      compareUnicodeCodePoints(left.occurrence_id, right.occurrence_id),
   );
-  const rootNode = inventory.nodes.find(
-    ({ artifact_id: id }) => id === inventory.manifest.root_artifact_id,
-  );
+};
+
+const validateCompleteInventory = (
+  inventory: InventorySet,
+  nodes: ReadonlyMap<string, ArtifactNode>,
+  occurrences: ReadonlyMap<string, ArtifactOccurrence>,
+): void => {
+  const rootNode = nodes.get(inventory.manifest.root_artifact_id);
   if (rootNode?.sha256 !== inventory.manifest.root_sha256)
-    throw new TypeError(
+    throw new ArtifactInventoryValidationError(
       "Artifact root node does not match its manifest digest",
     );
-  const rootOccurrence = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === ".",
-  );
-  if (
-    rootOccurrence?.artifact_id !== inventory.manifest.root_artifact_id ||
-    rootOccurrence.artifact_format !== inventory.manifest.root_format
-  )
-    throw new TypeError(
+  if (artifactRootOccurrence(inventory) === undefined)
+    throw new ArtifactInventoryValidationError(
       "Artifact root occurrence does not match its manifest representation",
     );
-  const duplicateOrdinalByPath = new Map<string, number>();
+  let previousPath: string | undefined;
+  let ordinal = 0;
   for (const occurrence of inventory.occurrences) {
-    const ordinal = duplicateOrdinalByPath.get(occurrence.logical_path) ?? 0;
-    duplicateOrdinalByPath.set(occurrence.logical_path, ordinal + 1);
-    validateOccurrence(occurrence, inventory, nodeIds, occurrenceIds, ordinal);
+    ordinal = occurrence.logical_path === previousPath ? ordinal + 1 : 0;
+    previousPath = occurrence.logical_path;
+    validateOccurrence(occurrence, inventory, nodes, occurrences, ordinal);
   }
-  const occurrencesById = new Map(
-    inventory.occurrences.map((occurrence) => [
-      occurrence.occurrence_id,
-      occurrence,
-    ]),
-  );
-  for (const edge of inventory.edges)
-    validateEdge(edge, nodeIds, occurrencesById);
+  for (const edge of inventory.edges) validateEdge(edge, nodes, occurrences);
   for (const contradiction of inventory.integrityContradictions) {
     if (
-      !nodeIds.has(contradiction.parent_artifact_id) ||
-      !occurrenceIds.has(contradiction.occurrence_id)
+      !nodes.has(contradiction.parent_artifact_id) ||
+      !occurrences.has(contradiction.occurrence_id)
     )
-      throw new TypeError(
+      throw new ArtifactInventoryValidationError(
         "Integrity contradiction references a missing graph member",
       );
     const expectedId = artifactContradictionId({
       rootArtifactId: inventory.manifest.root_artifact_id,
       logicalPath: contradiction.logical_path,
-      declaredSha256: contradiction.declared_sha256,
-      observedSha256: contradiction.observed_sha256,
+      integrity: contradiction,
     });
     if (contradiction.contradiction_id !== expectedId)
-      throw new TypeError(
+      throw new ArtifactInventoryValidationError(
         "Integrity contradiction ID does not match its identity",
       );
   }
@@ -406,29 +728,29 @@ const validateCompleteInventory = (inventory: InventorySet): void => {
     contradictions: inventory.integrityContradictions,
   });
   if (graphSha256 !== inventory.manifest.graph_sha256)
-    throw new TypeError("Artifact graph commitment does not match its members");
-  const manifestId = artifactManifestId(
-    inventory.manifest.root_artifact_id,
-    graphSha256,
-  );
-  if (manifestId !== inventory.manifest.manifest_id)
-    throw new TypeError("Artifact manifest ID does not match its commitment");
+    throw new ArtifactInventoryValidationError(
+      "Artifact graph commitment does not match its members",
+    );
 };
 
 const validateOccurrence = (
   occurrence: ArtifactOccurrence,
   inventory: InventorySet,
-  nodeIds: ReadonlySet<string>,
-  occurrenceIds: ReadonlySet<string>,
+  nodes: ReadonlyMap<string, ArtifactNode>,
+  occurrences: ReadonlyMap<string, ArtifactOccurrence>,
   duplicateOrdinal: number,
 ): void => {
-  if (occurrence.artifact_id !== null && !nodeIds.has(occurrence.artifact_id))
-    throw new TypeError("Artifact occurrence references a missing node");
+  if (occurrence.artifact_id !== null && !nodes.has(occurrence.artifact_id))
+    throw new ArtifactInventoryValidationError(
+      "Artifact occurrence references a missing node",
+    );
   if (
     occurrence.parent_occurrence_id !== null &&
-    !occurrenceIds.has(occurrence.parent_occurrence_id)
+    !occurrences.has(occurrence.parent_occurrence_id)
   )
-    throw new TypeError("Artifact occurrence references a missing parent");
+    throw new ArtifactInventoryValidationError(
+      "Artifact occurrence references a missing parent",
+    );
   const expectedId = occurrenceIdForLocation({
     rootArtifactId: inventory.manifest.root_artifact_id,
     logicalPath: occurrence.logical_path,
@@ -436,24 +758,26 @@ const validateOccurrence = (
     ...(duplicateOrdinal === 0 ? {} : { duplicateOrdinal }),
   });
   if (occurrence.occurrence_id !== expectedId)
-    throw new TypeError("Artifact occurrence ID does not match its identity");
+    throw new ArtifactInventoryValidationError(
+      "Artifact occurrence ID does not match its identity",
+    );
 };
 
 const validateEdge = (
   edge: ArtifactInventoryResult["edges"][number],
-  nodeIds: ReadonlySet<string>,
+  nodes: ReadonlyMap<string, ArtifactNode>,
   occurrences: ReadonlyMap<string, ArtifactOccurrence>,
 ): void => {
   const occurrence = occurrences.get(edge.occurrence_id);
   if (
-    !nodeIds.has(edge.parent_artifact_id) ||
+    !nodes.has(edge.parent_artifact_id) ||
     occurrence?.artifact_id === null ||
     occurrence === undefined ||
-    !nodeIds.has(occurrence.artifact_id)
+    !nodes.has(occurrence.artifact_id)
   )
-    throw new TypeError("Artifact edge references a missing graph member");
-  if (edge.edge_id !== artifactEdgeId(edge, occurrence))
-    throw new TypeError("Artifact edge ID does not match its identity");
+    throw new ArtifactInventoryValidationError(
+      "Artifact edge references a missing graph member",
+    );
 };
 
 const mergeExact = <Value>(
@@ -468,11 +792,15 @@ const mergeExact = <Value>(
     canonicalJson(previous, "Artifact inventory") !==
       canonicalJson(value, "Artifact inventory")
   )
-    throw new TypeError(`Artifact inventory has conflicting ${label} pages`);
+    throw new ArtifactInventoryCompositionError(
+      `Artifact inventory has conflicting ${label} pages`,
+    );
   output.set(key, value);
 };
 
 const assertUnique = (values: readonly string[], label: string): void => {
   if (new Set(values).size !== values.length)
-    throw new TypeError(`Artifact inventory contains a duplicate ${label}`);
+    throw new ArtifactInventoryValidationError(
+      `Artifact inventory contains a duplicate ${label}`,
+    );
 };

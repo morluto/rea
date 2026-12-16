@@ -1,4 +1,5 @@
 import { silentLogger } from "../../dist/logger.js";
+import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 
 import { BROWSER_TOOL_CONTRACTS } from "../../dist/contracts/browserToolContracts.js";
@@ -9,7 +10,6 @@ import { TOOL_CONTRACTS } from "../../dist/contracts/toolContracts.js";
 import { parseConfig } from "../../dist/config/parseConfig.js";
 import { createBinarySession } from "../../dist/composition/binary.js";
 
-// Mutate only this child's presentation arrays, before importing registration.
 if (process.argv[2] === "reversed") {
   for (const contracts of [
     BROWSER_TOOL_CONTRACTS,
@@ -24,10 +24,10 @@ const { createServer } = await import("../../dist/server/createServer.js");
 const config = parseConfig({});
 if (!config.ok) throw config.error;
 const session = createBinarySession(config.value, silentLogger, {});
-const server = createServer({ kind: "session", session });
+const server = createServer({ kind: "session", session }, { environment: {} });
 const client = new Client({ name: "contract-presentation", version: "1" });
 const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-try {
+await withVerifierCleanup(async () => {
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   const catalog = await client.listTools();
@@ -51,9 +51,15 @@ try {
       }),
     });
   }
-  process.stdout.write(JSON.stringify({ catalog: catalog.tools, responses }));
-} finally {
-  await client.close();
-  await server.close();
-  await session.close();
-}
+  const presentationOrder = TOOL_CONTRACTS.map(({ name }) => name);
+  process.stdout.write(
+    JSON.stringify({ presentationOrder, catalog: catalog.tools, responses }),
+  );
+}, [
+  () => client.close(),
+  () => server.close(),
+  async () => {
+    const closed = await session.close();
+    if (!closed.ok) throw closed.error;
+  },
+]);

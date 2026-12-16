@@ -1,0 +1,105 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { expect } from "vitest";
+
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { cliTest } from "../../support/cli/cliFixture.js";
+import { importReferenceSourceGraph } from "../../support/cli/referenceSource.js";
+
+const expectedRequire = (
+  fromPath: string,
+  to: string,
+  resolution: "internal" | "unknown",
+  parseState: "parsed" | "partial",
+) => ({
+  from_path: fromPath,
+  to,
+  kind: "requires",
+  resolution,
+  parse_state: parseState,
+});
+
+cliTest(
+  "resolves a proven createRequire URL base and preserves unsupported alternatives",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-reference-require-base-");
+    const config = await createTestTempDirectory(
+      "rea-reference-require-base-config-",
+    );
+    await mkdir(join(root, "sub"), { recursive: true });
+    await Promise.all([
+      writeFile(
+        join(root, "main.mjs"),
+        [
+          'import { createRequire } from "node:module";',
+          'const custom = createRequire(new URL("./sub/entry.cjs", import.meta.url));',
+          'custom("./dep.cjs");',
+          "const local = createRequire(import.meta.url);",
+          'local("./dep.cjs");',
+          'local.resolve("./alias-options.cjs", { paths: [] });',
+        ].join("\n"),
+      ),
+      writeFile(join(root, "dep.cjs"), "module.exports = 'root';\n"),
+      writeFile(join(root, "sub", "dep.cjs"), "module.exports = 'sub';\n"),
+      writeFile(join(root, "sub", "entry.cjs"), "module.exports = {};\n"),
+    ]);
+
+    const graph = await importReferenceSourceGraph(cli, root, config);
+    expect(graph.relationships).toEqual(
+      expect.arrayContaining([
+        expectedRequire("main.mjs", "sub/dep.cjs", "internal", "parsed"),
+        expectedRequire("main.mjs", "dep.cjs", "internal", "parsed"),
+        expectedRequire(
+          "main.mjs",
+          "./alias-options.cjs",
+          "unknown",
+          "partial",
+        ),
+      ]),
+    );
+  },
+);
+
+cliTest(
+  "honors supported require.resolve search options and leaves alternate paths unknown",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-reference-require-resolve-paths-",
+    );
+    const config = await createTestTempDirectory(
+      "rea-reference-require-resolve-paths-config-",
+    );
+    await mkdir(join(root, "sub"), { recursive: true });
+    await Promise.all([
+      writeFile(
+        join(root, "main.cjs"),
+        [
+          'require.resolve("./dep.cjs");',
+          'require.resolve("./same-path.cjs", { paths: [__dirname] });',
+          'require.resolve("./dep.cjs", { paths: [__dirname + "/sub"] });',
+          'require.resolve("./dep.cjs", { paths: [] });',
+          'function shadow(__dirname) { require.resolve("./shadow.cjs", { paths: [__dirname] }); }',
+        ].join("\n"),
+      ),
+      writeFile(join(root, "dep.cjs"), "module.exports = 'root';\n"),
+      writeFile(join(root, "same-path.cjs"), "module.exports = 'same path';\n"),
+      writeFile(join(root, "sub", "dep.cjs"), "module.exports = 'sub';\n"),
+      writeFile(join(root, "shadow.cjs"), "module.exports = 'shadow';\n"),
+    ]);
+
+    const graph = await importReferenceSourceGraph(cli, root, config);
+    const relationships = graph.relationships.filter(
+      ({ from_path, kind }) => from_path === "main.cjs" && kind === "requires",
+    );
+    expect(relationships).toEqual(
+      expect.arrayContaining([
+        expectedRequire("main.cjs", "dep.cjs", "internal", "parsed"),
+        expectedRequire("main.cjs", "./dep.cjs", "unknown", "partial"),
+        expectedRequire("main.cjs", "same-path.cjs", "internal", "parsed"),
+        expectedRequire("main.cjs", "./shadow.cjs", "unknown", "partial"),
+      ]),
+    );
+    expect(relationships).toHaveLength(4);
+  },
+);

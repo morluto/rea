@@ -6,7 +6,7 @@ import {
 } from "./javascriptApplicationGraph.js";
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
 import type { ApplicationGraphEvidence } from "./javascriptApplicationEvidenceSchemas.js";
-import { resolveJavaScriptSourceMapReferences } from "./javascriptSourceMapPaths.js";
+import { resolveJavaScriptSourceMapReference } from "./javascriptSourceMapPaths.js";
 
 export const APPLICATION_GRAPH_DIGESTS = {
   package: "1".repeat(64),
@@ -15,7 +15,6 @@ export const APPLICATION_GRAPH_DIGESTS = {
   capture: "4".repeat(64),
 } as const;
 
-/** Coverage block asserting nothing was truncated or omitted. */
 export const completeCoverage = {
   status: "complete",
   truncated: false,
@@ -28,11 +27,11 @@ export const sourceMapReference = (
   sourceRoot: string | null,
   mapPath: string,
 ) => {
-  const reference = resolveJavaScriptSourceMapReferences(
-    [sourceName],
+  const reference = resolveJavaScriptSourceMapReference(
+    sourceName,
     sourceRoot,
     mapPath,
-  )[0];
+  );
   if (reference == null) throw new TypeError("Expected a source-map reference");
   return reference;
 };
@@ -50,6 +49,7 @@ export const artifactEvidence = (
   authority:
     | "artifact-bytes"
     | "ast-static-analysis"
+    | "managed-static-analysis"
     | "native-analysis-provider" = "artifact-bytes",
 ): ApplicationGraphEvidence => ({
   authority,
@@ -110,7 +110,7 @@ export const runtimeEvidence = (
   extractor: extractor("observe-passive-cdp"),
   coverage: completeCoverage,
   limitations: ["Only passive CDP metadata was observed."],
-  evidence_ids: [],
+  evidence_ids: [`ev_${"c".repeat(64)}`],
 });
 
 type FixtureNode = ReturnType<typeof createJavaScriptApplicationNode>;
@@ -132,6 +132,57 @@ export const fixtureNode = (
     identity,
     observations: [{ label, properties, evidence }],
   });
+
+export const canonicalModuleNode = (
+  artifactSha: string,
+  path: string,
+  properties: NodeProperties,
+  label = path,
+): FixtureNode =>
+  fixtureNode(
+    "javascript-module",
+    {
+      strategy: "canonical-path",
+      stability: "artifact-version",
+      artifact_sha256: artifactSha,
+      path,
+    },
+    label,
+    properties,
+    artifactEvidence(artifactSha, path),
+  );
+
+export const canonicalModuleGraphFixture = <Name extends string>(
+  artifactSha: string,
+  names: readonly [Name, ...Name[]],
+  edges: readonly (readonly [Name, Name, "imports" | "contains"])[],
+  propertiesFor: (name: Name, index: number) => NodeProperties,
+): JavaScriptApplicationGraph => {
+  const nodes = names.map((name, index) =>
+    canonicalModuleNode(artifactSha, `${name}.js`, propertiesFor(name, index)),
+  );
+  const idOf = (name: Name): string => {
+    const node = nodes[names.indexOf(name)];
+    if (node === undefined) throw new Error(`Missing fixture module ${name}`);
+    return node.node_id;
+  };
+  return createJavaScriptApplicationGraph({
+    schema: "JavaScriptApplicationGraph",
+    root_node_ids: [idOf(names[0])],
+    nodes,
+    edges: edges.map(([source, target, relation]) =>
+      createJavaScriptApplicationEdge({
+        source_node_id: idOf(source),
+        target_node_id: idOf(target),
+        relation,
+        properties: {},
+        evidence: artifactEvidence(artifactSha, `${source}.js`),
+      }),
+    ),
+    coverage: completeCoverage,
+    limitations: [],
+  });
+};
 
 const buildArtifactNodes = (): FixtureNode[] => [
   fixtureNode(
@@ -254,7 +305,11 @@ const buildNativeRuntimeNodes = (): FixtureNode[] => [
       key: "openProject",
     },
     "openProject",
-    { calling_convention: "napi" },
+    {
+      calling_convention: "napi",
+      specifier: "native/synthetic.node",
+      members: ["openProject"],
+    },
     artifactEvidence(
       APPLICATION_GRAPH_DIGESTS.nativeAddon,
       "native/synthetic.node",
@@ -266,6 +321,7 @@ const buildNativeRuntimeNodes = (): FixtureNode[] => [
     {
       strategy: "runtime-instance",
       stability: "capture-only",
+      capture_evidence_id: `ev_${"c".repeat(64)}`,
       capture_sha256: APPLICATION_GRAPH_DIGESTS.capture,
       runtime_key: "script-preload",
     },
@@ -392,7 +448,6 @@ const buildEdges = (nodes: FixtureNode[]) => {
   ];
 };
 
-/** Build a synthetic cross-layer Electron graph without proprietary artifacts. */
 export const buildSyntheticJavaScriptApplicationGraph =
   (): JavaScriptApplicationGraph => {
     const nodes = [
@@ -417,7 +472,6 @@ export const buildSyntheticJavaScriptApplicationGraph =
     });
   };
 
-/** Find the fixture node carrying an observation with the given label. */
 export const nodeByLabel = (
   graph: JavaScriptApplicationGraph,
   label: string,
@@ -429,7 +483,6 @@ export const nodeByLabel = (
   return node;
 };
 
-/** Return the first value, failing loudly when a fixture is empty. */
 export const firstOf = <Value>(
   values: readonly Value[],
   label: string,
@@ -439,7 +492,6 @@ export const firstOf = <Value>(
   return value;
 };
 
-/** Shared fixture helper. */
 export const graphForNode = (
   node: ApplicationNode,
 ): JavaScriptApplicationGraph =>
@@ -452,7 +504,6 @@ export const graphForNode = (
     limitations: [],
   });
 
-/** Shared fixture helper. */
 export const unknownEvidence = (
   limitations: string[] = ["The extractor could not classify this fact."],
 ): ApplicationGraphEvidence => ({
@@ -485,7 +536,6 @@ export const unknownEvidence = (
   evidence_ids: [],
 });
 
-/** Shared fixture helper. */
 export const contentNode = (
   evidence: ApplicationGraphEvidence,
   properties: Record<string, unknown> = {},
@@ -499,3 +549,21 @@ export const contentNode = (
     },
     observations: [{ label: "module", properties, evidence }],
   });
+
+export const graphComparisonInput = (
+  left: JavaScriptApplicationGraph,
+  right: JavaScriptApplicationGraph,
+) => ({
+  left: {
+    evidenceId: "ev_" + "1".repeat(64),
+    rootArtifactSha256: "a".repeat(64),
+    graph: left,
+  },
+  right: {
+    evidenceId: "ev_" + "2".repeat(64),
+    rootArtifactSha256: "b".repeat(64),
+    graph: right,
+  },
+  leftNativeEvidence: [],
+  rightNativeEvidence: [],
+});

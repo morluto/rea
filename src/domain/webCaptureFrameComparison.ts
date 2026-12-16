@@ -1,7 +1,16 @@
+import { appendToMapList } from "./appendToMapList.js";
 import type { WebPageInspection } from "./browserObservationSchemas.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 
-/** Compare complete frame forests without treating capture-local IDs as identity. */
+class WebCaptureFrameError extends Error {
+  readonly _tag = "WebCaptureFrameError";
+
+  constructor(readonly code: "missing_ready_frame" | "missing_parent_frame") {
+    super(code);
+    this.name = "WebCaptureFrameError";
+  }
+}
+
 export const fingerprintWebCaptureFrames = (
   frames: WebPageInspection["frames"],
 ): string | null => {
@@ -20,7 +29,8 @@ export const fingerprintWebCaptureFrames = (
   let examined = 0;
   for (let index = 0; index < ready.length; index += 1) {
     const frame = ready[index];
-    if (frame === undefined) throw new Error("Missing ready frame");
+    if (frame === undefined)
+      throw new WebCaptureFrameError("missing_ready_frame");
     const fingerprint = digestCanonicalValue({
       url: frame.url,
       origin: frame.origin,
@@ -32,18 +42,15 @@ export const fingerprintWebCaptureFrames = (
       roots.push(fingerprint);
       continue;
     }
-    const siblings = children.get(parentId) ?? [];
-    siblings.push(fingerprint);
-    children.set(parentId, siblings);
+    appendToMapList(children, parentId, fingerprint);
     const count = (remaining.get(parentId) ?? 0) - 1;
     remaining.set(parentId, count);
     if (count === 0) {
       const parent = byId.get(parentId);
       if (parent === undefined)
-        throw new Error("Missing admitted parent frame");
+        throw new WebCaptureFrameError("missing_parent_frame");
       ready.push(parent);
     }
   }
-  // Cyclic ancestry never reaches the leaf queue and cannot prove equality.
   return examined === frames.length ? digestCanonicalValue(roots.sort()) : null;
 };

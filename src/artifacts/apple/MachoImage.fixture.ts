@@ -1,21 +1,6 @@
-/** Little-endian Mach-O images and FAT containers built field by field for tests. */
+import { LC } from "../../domain/apple/machoLoadCommandCodes.js";
 
-export const LC = {
-  LOAD_DYLIB: 0xc,
-  ID_DYLIB: 0xd,
-  LOAD_WEAK_DYLIB: 0x80000018,
-  REEXPORT_DYLIB: 0x8000001f,
-  LAZY_LOAD_DYLIB: 0x20,
-  LOAD_UPWARD_DYLIB: 0x80000023,
-  RPATH: 0x8000001c,
-  DYLD_ENVIRONMENT: 0x27,
-  CODE_SIGNATURE: 0x1d,
-  BUILD_VERSION: 0x32,
-  VERSION_MIN_MACOSX: 0x24,
-  VERSION_MIN_IPHONEOS: 0x25,
-  VERSION_MIN_TVOS: 0x2f,
-  VERSION_MIN_WATCHOS: 0x30,
-} as const;
+export { LC };
 
 export const CPU = {
   i386: { type: 7, subtype: 3 },
@@ -29,7 +14,6 @@ export const FILE_TYPE = { execute: 2, dylib: 6, bundle: 8 } as const;
 
 const encoder = new TextEncoder();
 
-/** One load command with a NUL-terminated string at `nameOffset`, padded to 8 bytes. */
 const commandWithString = (
   command: number,
   fields: readonly number[],
@@ -48,7 +32,6 @@ const commandWithString = (
   return bytes;
 };
 
-/** Classic `dylib_command`: timestamp, current and compatibility versions. */
 export const dylibCommand = (
   command: number,
   name: string,
@@ -60,7 +43,6 @@ export const dylibCommand = (
     name,
   );
 
-/** `dylib_use_command`: marker, versions and `DYLIB_USE_*` flags. */
 export const dylibUseCommand = (
   command: number,
   name: string,
@@ -82,7 +64,6 @@ export const codeSignatureCommand = (): Uint8Array => {
   return bytes;
 };
 
-/** `build_version_command` carrying the producer's raw platform number. */
 export const buildVersionCommand = (platform: number): Uint8Array => {
   const bytes = new Uint8Array(24);
   const view = new DataView(bytes.buffer);
@@ -92,7 +73,6 @@ export const buildVersionCommand = (platform: number): Uint8Array => {
   return bytes;
 };
 
-/** `version_min_command` carrying `LC_VERSION_MIN_*` semantics. */
 export const versionMinCommand = (command: number): Uint8Array => {
   const bytes = new Uint8Array(16);
   const view = new DataView(bytes.buffer);
@@ -102,7 +82,6 @@ export const versionMinCommand = (command: number): Uint8Array => {
   return bytes;
 };
 
-/** A 64-bit (or 32-bit) little-endian Mach-O image made of the given commands. */
 export const machoImage = (options: {
   readonly cpu?: { readonly type: number; readonly subtype: number };
   readonly fileType?: number;
@@ -130,10 +109,131 @@ export const machoImage = (options: {
   return bytes;
 };
 
-/**
- * A FAT container whose slices start on 4 KiB boundaries. Headers are
- * big-endian unless `littleEndian` selects the swapped FAT_CIGAM magics.
- */
+export const lazyLoadDylibInfoPayload = (options: {
+  readonly path: string;
+  readonly symbols?: readonly string[];
+  readonly flags?: number;
+  readonly flagImageOffset?: number;
+  readonly chainStartImageOffset?: number;
+}): Uint8Array => {
+  const symbols = options.symbols ?? [];
+  const headerSize = 24;
+  const pathBytes = encoder.encode(options.path);
+  const symbolBytes = symbols.map((symbol) => encoder.encode(symbol));
+  const symbolArrayOffset = headerSize;
+  const pathOffset = symbolArrayOffset + symbols.length * 4;
+  let cursor = pathOffset + pathBytes.length + 1;
+  const symbolOffsets = symbolBytes.map((bytes) => {
+    const offset = cursor;
+    cursor += bytes.length + 1;
+    return offset;
+  });
+  const payload = new Uint8Array(Math.ceil(cursor / 8) * 8);
+  const view = new DataView(payload.buffer);
+  view.setUint32(0, pathOffset, true);
+  view.setUint32(4, options.flagImageOffset ?? 0, true);
+  view.setUint16(8, options.flags ?? 0, true);
+  view.setUint32(12, options.chainStartImageOffset ?? 0, true);
+  view.setUint32(16, symbols.length, true);
+  view.setUint32(20, symbolArrayOffset, true);
+  symbolOffsets.forEach((offset, index) =>
+    view.setUint32(symbolArrayOffset + index * 4, offset, true),
+  );
+  payload.set(pathBytes, pathOffset);
+  symbolBytes.forEach((bytes, index) => {
+    const offset = symbolOffsets[index];
+    if (offset !== undefined) payload.set(bytes, offset);
+  });
+  return payload;
+};
+
+export const segmentCommand = (options: {
+  readonly name: string;
+  readonly vmaddr: bigint;
+  readonly vmsize: bigint;
+  readonly wide?: boolean;
+}): Uint8Array => {
+  const wide = options.wide ?? true;
+  const bytes = new Uint8Array(wide ? 72 : 56);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, wide ? 0x19 : 0x1, true);
+  view.setUint32(4, bytes.length, true);
+  bytes.set(encoder.encode(options.name).subarray(0, 16), 8);
+  if (wide) {
+    view.setBigUint64(24, options.vmaddr, true);
+    view.setBigUint64(32, options.vmsize, true);
+  } else {
+    view.setUint32(24, Number(options.vmaddr), true);
+    view.setUint32(28, Number(options.vmsize), true);
+  }
+  return bytes;
+};
+
+export const lazyLoadDylibInfoCommand = (
+  dataOffset: number,
+  dataSize: number,
+): Uint8Array => {
+  const bytes = new Uint8Array(16);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x3a, true);
+  view.setUint32(4, bytes.length, true);
+  view.setUint32(8, dataOffset, true);
+  view.setUint32(12, dataSize, true);
+  return bytes;
+};
+
+export const machoImageWithLazyLoadDylibInfo = (options: {
+  readonly path: string;
+  readonly symbols?: readonly string[];
+  readonly flags?: number;
+  readonly flagImageOffset?: number;
+  readonly chainStartImageOffset?: number;
+  readonly cpu?: { readonly type: number; readonly subtype: number };
+  readonly fileType?: number;
+  readonly wide?: boolean;
+  readonly commandsBefore?: readonly Uint8Array[];
+  readonly commandsAfter?: readonly Uint8Array[];
+}): Uint8Array => {
+  const payload = lazyLoadDylibInfoPayload(options);
+  const command = new Uint8Array(16);
+  const commandView = new DataView(command.buffer);
+  commandView.setUint32(0, 0x3a, true);
+  commandView.setUint32(4, command.length, true);
+  const wide = options.wide ?? true;
+  const commandsBefore = options.commandsBefore ?? [];
+  const image = machoImage({
+    ...(options.cpu === undefined ? {} : { cpu: options.cpu }),
+    ...(options.fileType === undefined ? {} : { fileType: options.fileType }),
+    wide,
+    commands: [...commandsBefore, command, ...(options.commandsAfter ?? [])],
+  });
+  const out = new Uint8Array(image.length + payload.length);
+  out.set(image);
+  out.set(payload, image.length);
+  const headerSize = wide ? 32 : 28;
+  const commandAt =
+    headerSize + commandsBefore.reduce((total, item) => total + item.length, 0);
+  const view = new DataView(out.buffer);
+  view.setUint32(commandAt + 8, image.length, true);
+  view.setUint32(commandAt + 12, payload.length, true);
+  return out;
+};
+
+export const machoImageWithUnknownCommand = (
+  wide: boolean,
+  commandSize: number,
+): Uint8Array => {
+  const command = new Uint8Array(commandSize);
+  const view = new DataView(command.buffer);
+  view.setUint32(0, 0x7f000001, true);
+  view.setUint32(4, commandSize, true);
+  return machoImage({
+    cpu: wide ? CPU.arm64 : CPU.i386,
+    wide,
+    commands: [command],
+  });
+};
+
 export const fatImage = (
   slices: readonly {
     readonly cpu: { readonly type: number; readonly subtype: number };
@@ -144,10 +244,12 @@ export const fatImage = (
 ): Uint8Array => {
   const entrySize = wide ? 32 : 20;
   const offsets: number[] = [];
-  let end = 4096;
+  let next = 4096;
+  let end = next;
   for (const slice of slices) {
-    offsets.push(end);
-    end += Math.ceil(slice.bytes.length / 4096) * 4096;
+    offsets.push(next);
+    end = next + slice.bytes.length;
+    next += Math.ceil(slice.bytes.length / 4096) * 4096;
   }
   const bytes = new Uint8Array(end);
   const view = new DataView(bytes.buffer);
@@ -172,7 +274,44 @@ export const fatImage = (
   return bytes;
 };
 
-/** In-memory `ReadAt` over one buffer. */
+export const fatSliceRange = (
+  fat: Uint8Array,
+  index: number,
+): { readonly offset: number; readonly size: number } => {
+  const view = new DataView(fat.buffer, fat.byteOffset, fat.byteLength);
+  const magic = view.getUint32(0, false);
+  const littleEndian = magic === 0xbebafeca || magic === 0xbfbafeca;
+  const wide = magic === 0xcafebabf || magic === 0xbfbafeca;
+  const base = 8 + index * (wide ? 32 : 20);
+  return wide
+    ? {
+        offset: Number(view.getBigUint64(base + 8, littleEndian)),
+        size: Number(view.getBigUint64(base + 16, littleEndian)),
+      }
+    : {
+        offset: view.getUint32(base + 8, littleEndian),
+        size: view.getUint32(base + 12, littleEndian),
+      };
+};
+
+export const arArchive = (memberName = "fixture.o"): Uint8Array => {
+  const name = `${memberName}/`.slice(0, 16).padEnd(16, " ");
+  const header = [
+    name,
+    "0           ",
+    "0     ",
+    "0     ",
+    "100644  ",
+    "1         ",
+    "`\n",
+  ].join("");
+  const bytes = new Uint8Array(8 + 60 + 2);
+  bytes.set(encoder.encode("!<arch>\n"), 0);
+  bytes.set(encoder.encode(header), 8);
+  bytes[68] = 0x78;
+  return bytes;
+};
+
 export const readerOf =
   (bytes: Uint8Array) =>
   (offset: number, length: number): Promise<Uint8Array> =>

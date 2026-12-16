@@ -1,44 +1,48 @@
+import { isSafeNonNegativeInteger as validLine } from "../domain/safeNonNegativeInteger.js";
+import { err, ok, type Result } from "../domain/result.js";
+import { mediaTypeEssence } from "../domain/analysisView/recordedMediaType.js";
+import { cdpResourceColumnSchema } from "../domain/cdpObservationSchemas.js";
 import {
+  admitRecords,
   isHttpUrl,
-  numberValue,
   recordValue,
-  recordsValue,
   cdpStringValue,
   type UnknownRecord,
 } from "./CdpCaptureValues.js";
-import type { CdpEvent } from "./CdpConnection.js";
 
-/** Identify a top-level navigation event from its untrusted CDP envelope. */
-export const isMainFrameNavigation = (
-  event: CdpEvent,
-  mainFrameId: string,
-): boolean => {
-  const params = recordValue(event.params);
-  if (params === undefined) return false;
-  const frameId =
-    event.method === "Page.frameNavigated"
-      ? cdpStringValue(recordValue(params.frame)?.id)
-      : event.method === "Page.frameRequestedNavigation" ||
-          event.method === "Page.navigatedWithinDocument"
-        ? cdpStringValue(params.frameId)
-        : undefined;
-  return frameId === mainFrameId;
+export interface MalformedCdpCallFrame {
+  readonly _tag: "MalformedCdpCallFrame";
+}
+
+const malformedCallFrame: MalformedCdpCallFrame = {
+  _tag: "MalformedCdpCallFrame",
 };
 
-export const firstCallFrame = (
-  value: UnknownRecord | undefined,
-): UnknownRecord | undefined => recordsValue(value?.callFrames)[0];
+export const topCallFrame = (
+  value: unknown,
+): Result<UnknownRecord | undefined, MalformedCdpCallFrame> => {
+  if (value === undefined) return ok(undefined);
+  const stack = recordValue(value);
+  if (stack === undefined) return err(malformedCallFrame);
+  const frames = admitRecords(stack.callFrames);
+  if (frames === undefined) return err(malformedCallFrame);
+  if (frames.length === 0) return ok(undefined);
+  const frame = recordValue(frames[0]);
+  return frame === undefined ? err(malformedCallFrame) : ok(frame);
+};
 
 export const initiatorLocation = (
   initiator: UnknownRecord | undefined,
-): UnknownRecord | undefined => {
-  let stack = recordValue(initiator?.stack);
+): Result<UnknownRecord | undefined, MalformedCdpCallFrame> => {
+  let stack = initiator?.stack;
   for (let depth = 0; depth < 32 && stack !== undefined; depth += 1) {
-    const frame = firstCallFrame(stack);
-    if (frame !== undefined) return frame;
-    stack = recordValue(stack.parent);
+    const frame = topCallFrame(stack);
+    if (!frame.ok || frame.value !== undefined) return frame;
+    stack = recordValue(stack)?.parent;
   }
-  return cdpStringValue(initiator?.url) === undefined ? undefined : initiator;
+  return ok(
+    cdpStringValue(initiator?.url) === undefined ? undefined : initiator,
+  );
 };
 
 export const exclusionReasonForUrl = (
@@ -50,16 +54,16 @@ export const exclusionReasonForUrl = (
       ? "disallowed_origin"
       : "unsupported_url";
 
-export const integerOrNull = (value: unknown): number | null => {
-  const number = numberValue(value);
-  return number === undefined ? null : Math.max(0, Math.trunc(number));
-};
-
-export const executionContextKey = (value: unknown): string | null => {
-  const identifier = numberValue(value);
-  return identifier !== undefined && Number.isSafeInteger(identifier)
-    ? String(identifier)
-    : null;
+export const cdpSourceCoordinates = (frame: UnknownRecord | undefined) => {
+  const line = frame?.lineNumber;
+  const column = cdpResourceColumnSchema.safeParse(frame?.columnNumber);
+  return {
+    line: validLine(line) ? line : null,
+    column: column.success ? column.data : null,
+    invalid:
+      (line !== undefined && !validLine(line)) ||
+      (frame?.columnNumber !== undefined && !column.success),
+  };
 };
 
 export const isJsonContentType = (
@@ -76,7 +80,8 @@ export const isJsonContentType = (
 };
 
 export const isJsonMediaType = (value: string | null | undefined): boolean => {
-  const mediaType = value?.split(";", 1)[0]?.trim().toLowerCase();
+  const mediaType =
+    value === null || value === undefined ? null : mediaTypeEssence(value);
   return (
     mediaType === "application/json" || mediaType?.endsWith("+json") === true
   );
@@ -107,14 +112,11 @@ export const consolePrimitive = (
         : undefined;
     case "undefined":
       return { type, text: "undefined" };
+    case "object":
+      return cdpStringValue(value.subtype) === "null"
+        ? { type, text: "null" }
+        : undefined;
     default:
       return undefined;
   }
 };
-
-const BASE64 = /^(?:[A-Za-z\d+/]{4})*(?:[A-Za-z\d+/]{2}==|[A-Za-z\d+/]{3}=)?$/u;
-
-export const decodeBase64 = (value: string): Buffer | undefined =>
-  value.length % 4 === 0 && BASE64.test(value)
-    ? Buffer.from(value, "base64")
-    : undefined;

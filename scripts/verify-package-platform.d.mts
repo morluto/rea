@@ -1,17 +1,13 @@
-/** Validate the expected fail-closed Linux fixture outcome. */
+import type { PackageVerifierCommands } from "./lib/package-command-owner.mjs";
+
 export function assertLinuxPackageProviderFailure(execution: {
   readonly status: number | null;
   readonly stdout: string;
 }): void;
 
-/** Run platform-specific packaged analysis checks. */
 export function verifyPackagePlatform(input: {
+  readonly commands: Pick<PackageVerifierCommands, "run" | "runWithStatus">;
   readonly cli: string;
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly platform?: string;
-  readonly runCommand?: (
-    command: string,
-    arguments_: readonly string[],
-    environment: Readonly<Record<string, string | undefined>>,
-  ) => Promise<string>;
 }): Promise<void>;

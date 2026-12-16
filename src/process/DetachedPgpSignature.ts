@@ -1,6 +1,7 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-export class DetachedPgpSignatureError extends Error {
+class DetachedPgpSignatureError extends Error {
   readonly _tag = "DetachedPgpSignatureError";
   constructor(
     readonly reason: "invalid_signature" | "wrong_publisher" | "cancelled",
@@ -12,7 +13,6 @@ export class DetachedPgpSignatureError extends Error {
   }
 }
 
-/** Verify the complete binary payload and its signing subkey's primary identity. */
 export const verifyDetachedPgpSignature = async (
   bytes: Uint8Array,
   detachedSignature: Uint8Array,
@@ -33,15 +33,14 @@ export const verifyDetachedPgpSignature = async (
       new DetachedPgpSignatureError(
         "cancelled",
         "Package verification was cancelled.",
+        { cause: signal?.reason },
       ),
     );
-  const isAborted = () => signal?.aborted === true;
-  if (isAborted()) return cancelled();
+  if (isAborted(signal)) return cancelled();
   try {
-    // Keep the cryptographic implementation out of unrelated CLI cold starts.
     const pgp = await import("openpgp");
     const key = await pgp.readKey({ armoredKey: armoredPublicKey });
-    if (isAborted()) return cancelled();
+    if (isAborted(signal)) return cancelled();
     const fingerprint = key.getFingerprint().toUpperCase();
     if (fingerprint !== primaryFingerprint)
       return err(
@@ -53,7 +52,7 @@ export const verifyDetachedPgpSignature = async (
     const signature = await pgp.readSignature({
       binarySignature: detachedSignature,
     });
-    if (isAborted()) return cancelled();
+    if (isAborted(signal)) return cancelled();
     if (
       signature.packets.length !== 1 ||
       signature.packets[0]?.signatureType !== pgp.enums.signature.binary
@@ -83,13 +82,13 @@ export const verifyDetachedPgpSignature = async (
       signed.keyID,
       signature.packets[0].created,
     );
-    if (isAborted()) return cancelled();
+    if (isAborted(signal)) return cancelled();
     return ok({
       primaryFingerprint: fingerprint,
       signingFingerprint: signingKey.getFingerprint().toUpperCase(),
     });
   } catch (cause: unknown) {
-    if (isAborted()) return cancelled();
+    if (isAborted(signal)) return cancelled();
     return err(
       new DetachedPgpSignatureError(
         "invalid_signature",

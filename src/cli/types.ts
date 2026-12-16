@@ -1,3 +1,13 @@
-import { Cli } from "incur";
+export interface CliServeOptions {
+  readonly stdout?: ((text: string) => void) | undefined;
+  readonly exit?: ((code: number) => void) | undefined;
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+}
 
-export type CliInstance = ReturnType<typeof Cli.create>;
+export interface CliInstance {
+  readonly name: string;
+  serve(
+    arguments_?: readonly string[],
+    options?: CliServeOptions,
+  ): Promise<void>;
+}

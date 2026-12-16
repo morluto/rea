@@ -1,42 +1,57 @@
 import { z } from "zod";
 import {
   browserAllowedOriginsSchema,
-  browserEndpointSchema,
+  browserObservationEndpointSchema,
 } from "./browserObservation.js";
+import {
+  CDP_CLEANUP_GRACE_MS,
+  DEFAULT_CDP_COMMAND_TIMEOUT_MS,
+  webRuntimeCommandTimeoutSchema,
+} from "./browserDeadline.js";
+import { SHA256_PATTERN } from "./digests.js";
 import { jsonObjectSchema } from "./jsonValue.js";
+import { cdpResourceColumnSchema } from "./cdpObservationSchemas.js";
+import { webTextFacts } from "./webContentArtifact.js";
 
-// CDP positions are zero-based and relative to the resource named by url.
-// With a script ID that is the script's enclosing resource: the script file,
-// or the HTML document for an inline script. An empty script ID marks a
-// position a request initiator reported, such as parser markup or a module
-// import in a script file; it still locates url, but has no session-script
-// association to join captured source or resource_start.
-// trace_web_source_location takes one-based, script-relative lines, so the
-// advertised units keep callers from passing a position off by one or by an
-// inline script's offset.
 const SCRIPT_ID =
   "CDP session script ID; empty for a position a request initiator reported, which has no session-script association for joining captured source or resource_start.";
 const RESOURCE_LINE =
   "Zero-based line in the resource named by url, as reported by CDP: the script file for an external script (including a module-import initiator), or the HTML document for an inline script or parser markup.";
 const RESOURCE_COLUMN =
-  "Zero-based UTF-16 column on that line of the resource named by url, as reported by CDP.";
+  "Zero-based UTF-16 column on that line of the resource named by url, as reported by CDP. Chrome can report a negative column, for example on the first line of a script whose resource_start column is negative; it then does not locate a column in url.";
 const START_LINE =
   "Zero-based line where the script text starts in its enclosing resource (the HTML document for an inline script).";
 const START_COLUMN =
-  "Zero-based UTF-16 column where the script text starts on that line of its enclosing resource.";
+  "Zero-based UTF-16 column where the script text starts on that line of its enclosing resource. Chrome reports a negative column for some inline scripts; it is kept as reported and does not locate a column in that resource.";
 
-/** Scope for one externally owned page; omitted origins select its current origin. */
 export const webRuntimeScopeSchema = z.strictObject({
-  cdp_endpoint: browserEndpointSchema,
+  cdp_endpoint: browserObservationEndpointSchema,
   allowed_origins: browserAllowedOriginsSchema,
   target_id: z.string().min(1),
+  command_timeout_ms: webRuntimeCommandTimeoutSchema,
 });
 
-/** Source evidence is bound by the selected CDP session's script ID, never URL equality. */
+const capturedSource = z.object({
+  state: z.literal("captured"),
+  text: z.string(),
+  sha256: z.string().regex(SHA256_PATTERN),
+  utf8_bytes: z.int().min(0),
+  utf16_units: z.int().min(0),
+});
+const absentSource = z.object({
+  state: z.enum(["unavailable", "excluded"]),
+  reason: z.string().min(1),
+});
+
+export const webRuntimeSourceMetadataSchema = z.discriminatedUnion("state", [
+  z.strictObject(capturedSource.omit({ text: true }).shape),
+  z.strictObject(absentSource.shape),
+]);
+
 export const webRuntimeSourceSchema = z.object({
   script_id: z.string().min(1),
   url: z.string(),
-  execution_context_id: z.number().int().nullable(),
+  execution_context_id: z.int().nullable(),
   reported_execution_context: jsonObjectSchema.nullable(),
   reported_script_context_aux_data: jsonObjectSchema.nullable(),
   frame_id: z.string().nullable(),
@@ -46,37 +61,39 @@ export const webRuntimeSourceSchema = z.object({
   language: z.string().nullable(),
   resource_start: z
     .object({
-      line_number: z.number().int().min(0).describe(START_LINE),
-      column_number: z.number().int().min(0).describe(START_COLUMN),
+      line_number: z.int().min(0).describe(START_LINE),
+      column_number: cdpResourceColumnSchema.describe(START_COLUMN),
     })
     .nullable(),
   source: z.discriminatedUnion("state", [
-    z.object({
-      state: z.literal("captured"),
-      text: z.string(),
-      sha256: z.string().regex(/^[a-f0-9]{64}$/u),
-      utf8_bytes: z.number().int().min(0),
-      utf16_units: z.number().int().min(0),
+    capturedSource.superRefine((source, context) => {
+      const facts = webTextFacts(source.text);
+      for (const [field, expected] of [
+        ["sha256", facts.sha256],
+        ["utf8_bytes", facts.utf8Bytes],
+        ["utf16_units", facts.utf16Units],
+      ] as const)
+        if (source[field] !== expected)
+          context.addIssue({
+            code: "custom",
+            path: [field],
+            message: `${field} does not match captured source text.`,
+          });
     }),
-    z.object({
-      state: z.enum(["unavailable", "excluded"]),
-      reason: z.string().min(1),
-    }),
+    absentSource,
   ]),
 });
 export type WebRuntimeSource = z.infer<typeof webRuntimeSourceSchema>;
 
-/** Producer callsite coordinates are zero-based resource lines and UTF-16 columns. */
 export const webRuntimeLocationSchema = z.object({
   script_id: z.string().describe(SCRIPT_ID),
   url: z.string().nullable(),
-  line_number: z.number().int().min(0).describe(RESOURCE_LINE),
-  column_number: z.number().int().min(0).nullable().describe(RESOURCE_COLUMN),
+  line_number: z.int().min(0).describe(RESOURCE_LINE),
+  column_number: cdpResourceColumnSchema.nullable().describe(RESOURCE_COLUMN),
   function_name: z.string().nullable(),
   source_association: z.enum(["script_id", "unknown"]),
 });
 
-/** Common identity for a selected live page document. */
 export const webRuntimeTargetSchema = z.object({
   target_id: z.string().min(1),
   origin: z.string().min(1),
@@ -85,11 +102,10 @@ export const webRuntimeTargetSchema = z.object({
   loader_id: z.string().nullable(),
 });
 
-/** Complete runtime evidence has explicit byte budgets rather than silent item truncation. */
 export const WEB_RUNTIME_LIMITS = {
   protocolBytes: 64 * 1024 * 1024,
   retainedEventBytes: 8 * 1024 * 1024,
   sourceBytes: 32 * 1024 * 1024,
-  commandTimeoutMs: 20_000,
-  cleanupTimeoutMs: 5_000,
+  commandTimeoutMs: DEFAULT_CDP_COMMAND_TIMEOUT_MS,
+  cleanupTimeoutMs: CDP_CLEANUP_GRACE_MS,
 } as const;

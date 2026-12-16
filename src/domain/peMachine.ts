@@ -1,8 +1,12 @@
 import type { HeaderArchitecture } from "./binaryTargetTypes.js";
+import {
+  readPeOptionalHeaderStructure,
+  type PeOptionalHeaderStructure,
+} from "./peOptionalHeader.js";
+import { err, ok, type Result } from "./result.js";
 
-export type PeArchitecture = HeaderArchitecture;
+export type PeArchitecture = Exclude<HeaderArchitecture, "hexagon">;
 
-/** A decoded COFF machine and whether it carried a ReadyToRun OS override. */
 export interface PeMachine {
   readonly architecture: PeArchitecture;
   readonly nativeOsOverride: boolean;
@@ -26,17 +30,13 @@ const architectureForMachine = (
   return undefined;
 };
 
-/**
- * ReadyToRun images compiled for a non-Windows OS store the COFF machine XORed
- * with IMAGE_FILE_MACHINE_NATIVE_OS_OVERRIDE (dotnet/runtime
- * src/coreclr/inc/pedecoder.h): Apple, FreeBSD, OpenBSD, Linux, NetBSD, SunOS.
- */
+export const peOptionalHeaderMagic = (
+  architecture: PeArchitecture,
+): 0x10b | 0x20b =>
+  architecture === "x86_64" || architecture === "arm64" ? 0x20b : 0x10b;
+
 const NATIVE_OS_OVERRIDES = [0x4644, 0xadc4, 0xadc5, 0x7b79, 0x1993, 0x1992];
 
-/**
- * Decode a COFF machine. Only managed images carry an OS override, so callers
- * must reject `nativeOsOverride` when the image has no CLI header.
- */
 export const decodePeMachine = (machine: number): PeMachine | undefined => {
   const direct = architectureForMachine(machine);
   if (direct !== undefined)
@@ -47,4 +47,52 @@ export const decodePeMachine = (machine: number): PeMachine | undefined => {
       return { architecture, nativeOsOverride: true };
   }
   return undefined;
+};
+
+export const peSubjectArchitecture = (
+  machineType: number,
+  format: "pe32" | "pe32-plus",
+): PeArchitecture | undefined => {
+  const machine = decodePeMachine(machineType);
+  if (machine === undefined || machine.nativeOsOverride) return undefined;
+  const magic = format === "pe32-plus" ? 0x20b : 0x10b;
+  return magic === peOptionalHeaderMagic(machine.architecture)
+    ? machine.architecture
+    : undefined;
+};
+
+export interface PeOptionalHeaderFacts extends PeOptionalHeaderStructure {
+  readonly machine: PeMachine | null;
+  readonly managed: boolean;
+}
+
+export interface PeHeaderFailure {
+  readonly kind: "malformed" | "unsupported";
+  readonly message: string;
+}
+
+export const readPeOptionalHeader = (
+  optionalHeader: Buffer | PeOptionalHeaderStructure,
+  machineType: number,
+): Result<PeOptionalHeaderFacts, PeHeaderFailure> => {
+  const parsed = Buffer.isBuffer(optionalHeader)
+    ? readPeOptionalHeaderStructure(optionalHeader)
+    : ok(optionalHeader);
+  if (!parsed.ok)
+    return err({ kind: parsed.error.kind, message: parsed.error.message });
+  const facts = parsed.value;
+  const cli = facts.dataDirectories[14];
+  const managed = cli !== undefined && (cli.address !== 0 || cli.size !== 0);
+  const decoded = decodePeMachine(machineType);
+  const machine =
+    decoded?.nativeOsOverride && !managed ? null : (decoded ?? null);
+  if (
+    machine !== null &&
+    facts.magic !== peOptionalHeaderMagic(machine.architecture)
+  )
+    return err({
+      kind: "malformed",
+      message: "PE optional-header magic does not match its architecture",
+    });
+  return ok({ ...facts, machine, managed });
 };

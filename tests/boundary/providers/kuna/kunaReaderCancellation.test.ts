@@ -38,14 +38,11 @@ const ready = async () => {
   const { cacheRoot, open } = await session("rea-kuna-reader-cancel-");
   const client = open();
   try {
-    // Export warm-up is independent of the cancellation deadline below and
-    // may take longer when the complete test process family has a CPU quota.
     await expect
       .poll(
         async () =>
           (await run(client, "procedure_pseudo_code", { procedure: "main" }))
             .rawResult,
-        { timeout: 5000 },
       )
       .toMatchObject({ source: { kind: "project-export" } });
     const [key] = await readdir(join(cacheRoot, "projects"));
@@ -84,12 +81,17 @@ it.each([
     const other = run(client, "procedure_assembly", { procedure: "parse" });
     try {
       await expect.poll(() => held.streams.length).toBe(1);
-      controller.abort();
-      await expect.poll(() => finished, { timeout: 1000 }).toBe(true);
-      expect(await cancelled).toMatchObject({
+      const reason = Object.freeze({ requested: "reader-stop", operation });
+      controller.abort(reason);
+      await expect.poll(() => finished).toBe(true);
+      const cancelledResult = await cancelled;
+      expect(cancelledResult).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisCancelledError" },
       });
+      expect(cancelledResult.ok ? undefined : cancelledResult.error.cause).toBe(
+        reason,
+      );
       expect(held.streams[0]?.destroyed).toBe(false);
       expect((await run(client, "health")).result).toBeDefined();
       held.streams[0]?.end(bytes);
@@ -121,18 +123,14 @@ it("close aborts and drains the shared scan after its only caller cancels", asyn
   try {
     await expect.poll(() => held.streams.length).toBe(1);
     controller.abort();
-    await expect
-      .poll(() => result, { timeout: 1000 })
-      .toMatchObject({ ok: false });
+    await expect.poll(() => result).toMatchObject({ ok: false });
     expect(held.streams[0]?.destroyed).toBe(false);
     let closed: unknown;
     closing = client.close().then((value) => {
       closed = value;
       return value;
     });
-    await expect
-      .poll(() => closed, { timeout: 1000 })
-      .toEqual({ ok: true, value: null });
+    await expect.poll(() => closed).toEqual({ ok: true, value: null });
     expect(held.streams[0]?.destroyed).toBe(true);
     expect(held.streams[0]?.closed).toBe(true);
   } finally {

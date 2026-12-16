@@ -12,13 +12,12 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
-import { SafeOutputTree } from "../../../src/artifacts/SafeOutputTree.js";
+import { SafeOutputTree } from "../../../src/resources/SafeOutputTree.js";
 import { absoluteCallerPath } from "../../../src/filesystem/callerPath.js";
 import { FirmwareFileAccess } from "../../../src/firmware/FirmwareFiles.js";
 import { associateWasmGlue } from "../../../src/wasm/WasmGlueAdapter.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// POSIX follows `link` before `..`, so `link/../x` names target/x, not ./x.
 const layout = async (prefix: string) => {
   const root = await realpath(await createTestTempDirectory(prefix));
   await mkdir(join(root, "target/child"), { recursive: true });
@@ -27,7 +26,7 @@ const layout = async (prefix: string) => {
 };
 
 describe.skipIf(process.platform === "win32")(
-  "file owners given a directory symlink followed by ..",
+  "file owners preserve POSIX path traversal",
   () => {
     it("snapshots the firmware image the filesystem selects", async () => {
       const root = await layout("rea-symlink-parent-firmware-");
@@ -35,7 +34,6 @@ describe.skipIf(process.platform === "win32")(
       await writeFile(join(root, "target/image.bin"), selected);
       await writeFile(join(root, "image.bin"), "sibling firmware");
       const work = await createTestTempDirectory("rea-firmware-snapshot-");
-      // Concatenate: path.join would collapse `link/..` itself.
       const path = `${root}/link/../image.bin`;
       const snapshot = await new FirmwareFileAccess().snapshot(
         { operation: "inspect_firmware_regions", input: { path } },
@@ -50,12 +48,14 @@ describe.skipIf(process.platform === "win32")(
 
     it("rejects a trailing separator after a regular file", async () => {
       const root = await layout("rea-trailing-separator-");
-      // A real executable, so only the trailing separator can reject it.
       await copyFile(process.execPath, join(root, "sample"));
       expect((await parseBinaryTarget(`${root}/sample`)).ok).toBe(true);
       for (const path of [`${root}/sample/`, `${root}/sample/.`]) {
         const target = await parseBinaryTarget(path);
-        expect(target.ok, path).toBe(false);
+        expect(target, path).toMatchObject({
+          ok: false,
+          error: { cause: { code: "ENOTDIR" } },
+        });
       }
     });
 
@@ -88,5 +88,26 @@ describe.skipIf(process.platform === "win32")(
         await tree.rollback();
       }
     });
+
+    it.each(["file/out", "file/../out"])(
+      "refuses an output parent traversing a regular file: %s",
+      async (relative) => {
+        const root = await layout("rea-nondirectory-parent-output-");
+        await writeFile(join(root, "file"), "original");
+        const output = `${root}/${relative}`;
+        for (const admit of [
+          () => SafeOutputTree.checkDestination(output),
+          () => SafeOutputTree.create(output),
+        ]) {
+          await expect(admit()).rejects.toMatchObject({
+            name: "SafeOutputTreeDestinationRefusal",
+            reason: "path",
+          });
+          await expect(stat(join(root, "out"))).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+        }
+      },
+    );
   },
 );

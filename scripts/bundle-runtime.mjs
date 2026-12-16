@@ -3,16 +3,15 @@ import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-/**
- * Reduce filesystem resolution during CLI and MCP startup. Keep dependencies
- * external, dynamic imports lazy, and original compiled worker entrypoints.
- */
 export const bundleRuntime = async (root) => {
   const compiledRoot = resolve(root, "dist");
-  // CLI, MCP, workers and updater fixtures share one release-identity owner.
-  const metadataModule = join(compiledRoot, "generatedPackageMetadata.js");
+  const recordedModules = new Set(
+    ["generatedPackageMetadata.js", "recordedCliCommandRegistrations.js"].map(
+      (name) => join(compiledRoot, name),
+    ),
+  );
   const isMetadataModule = (id) =>
-    isAbsolute(id) && resolve(id) === metadataModule;
+    isAbsolute(id) && recordedModules.has(resolve(id));
   const { rolldown, RUNTIME_MODULE_ID } = await import("rolldown");
   const { imports = {} } = JSON.parse(
     await readFile(join(root, "package.json"), "utf8"),
@@ -23,7 +22,8 @@ export const bundleRuntime = async (root) => {
       "cli-runtime",
       {
         cli: "cli.js",
-        cliOutput: "cliOutput.js",
+        cliOneShot: "cliOneShot.js",
+        cliBuiltinArguments: "cliBuiltinArguments.js",
         cliResultOutput: "cli/cliResultOutput.js",
         mcpDoctor: "mcpDoctor.js",
       },
@@ -54,8 +54,6 @@ export const bundleRuntime = async (root) => {
               sourcePath.startsWith(`..${sep}`)
             )
               throw new Error(`Runtime bundle input is outside dist: ${id}`);
-            // Each output directory is directly under dist. Preserve the original
-            // module URL, including URL escaping, for bridges and createRequire.
             const moduleUrl = `new URL(${JSON.stringify(`../${sourcePath.split(sep).map(encodeURIComponent).join("/")}`)}, import.meta.url).href`;
             const edits = [];
             const visit = (node) => {
@@ -74,7 +72,6 @@ export const bundleRuntime = async (root) => {
                 node.arguments[0].type === "StringLiteral" &&
                 Object.hasOwn(imports, node.arguments[0].value)
               )
-                // Package imports resolve in the same package scope after bundling.
                 return;
               if (
                 node.type === "MemberExpression" &&
@@ -113,14 +110,13 @@ export const bundleRuntime = async (root) => {
           directory === "mcp"
             ? "[name]-[hash].js"
             : (chunk) => {
-                // Keep lazy facades distinguishable when source basenames repeat.
                 if (typeof chunk.facadeModuleId !== "string")
                   return "[name]-[hash].js";
                 const path = relative(compiledRoot, chunk.facadeModuleId);
                 return `${path.replace(/\.js$/u, "").split(sep).join("__")}-[hash].js`;
               },
         paths: (id) =>
-          isMetadataModule(id) ? "../generatedPackageMetadata.js" : id,
+          isMetadataModule(id) ? `../${relative(compiledRoot, id)}` : id,
         minifyInternalExports: directory === "mcp",
         codeSplitting: true,
         strictExecutionOrder: true,

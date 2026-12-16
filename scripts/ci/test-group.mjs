@@ -5,38 +5,94 @@ import {
   BUILT_TEST_PROJECTS,
   SOURCE_TEST_PROJECTS,
 } from "../lib/test-projects.mjs";
+import { parseTestSelection, testShards } from "./test-selection.mjs";
 
 const [group, ...arguments_] = process.argv.slice(2);
-const projects = { source: SOURCE_TEST_PROJECTS, built: BUILT_TEST_PROJECTS }[
-  group
-];
-if (!projects) throw new Error("Expected source or built test group");
-// The group owns project selection; callers can request reporters or shards.
 if (
   arguments_.some((argument) => /^--(?:project|exclude)(?:=|$)/u.test(argument))
 )
   throw new Error("Test groups cannot override their project inventory");
-const child = spawn(
-  process.execPath,
-  [
+let runner;
+let environment = process.env;
+if (group === "selected") {
+  const [shard, ...rest] = arguments_;
+  const plan = parseTestSelection(process.env.CI_TEST_SELECTION ?? "");
+  if (plan.mode !== "selected" || !testShards("fast", plan).includes(shard))
+    throw new Error(`No selected test group ${shard ?? ""} in this plan`);
+  if (rest.some((argument) => /^--shard(?:=|$)/u.test(argument)))
+    throw new Error("Selected test groups are already sharded");
+  runner = [
+    resolve("scripts/run-exact-tests.mjs"),
+    "ci-selected",
+    `--shard=${shard}`,
+    ...rest,
+    ...plan.files,
+  ];
+  environment = {
+    ...process.env,
+    VITEST_BLOB_LABEL: `selected-${shard.split("/")[0]}`,
+  };
+} else {
+  const projects = {
+    source: SOURCE_TEST_PROJECTS,
+    built: BUILT_TEST_PROJECTS,
+  }[group];
+  if (!projects) throw new Error("Expected source, built or selected tests");
+  runner = [
     resolve("node_modules/vitest/vitest.mjs"),
     "run",
     ...projects.flatMap(({ name }) => ["--project", name]),
     ...arguments_,
+  ];
+}
+// Only the outer built runner owns the job deadline. A test can itself
+// launch another group, which must not install a competing deadline.
+const deadline =
+  group === "built" ? process.env.REA_SHARD_DEADLINE_SECONDS : undefined;
+delete process.env.REA_SHARD_DEADLINE_SECONDS;
+const remaining =
+  deadline === undefined ? undefined : Number(deadline) * 1000 - Date.now();
+if (
+  remaining !== undefined &&
+  (!Number.isSafeInteger(remaining) ||
+    remaining <= 0 ||
+    remaining > 2 ** 31 - 1)
+)
+  throw new Error(
+    "Built shard deadline expired or outside the Node timer range",
+  );
+const child = spawn(
+  process.execPath,
+  [
+    ...(process.platform === "win32"
+      ? []
+      : [resolve("scripts/run-exclusive.mjs"), "--unlocked", process.execPath]),
+    ...runner,
   ],
-  { stdio: "inherit" },
+  { stdio: "inherit", env: environment },
 );
 let shutdownSignal;
+const stop = (signal) => {
+  shutdownSignal ??= signal;
+  child.kill(signal);
+};
+const timer =
+  remaining === undefined
+    ? undefined
+    : setTimeout(() => {
+        console.error(
+          "[test-shard] Deadline reached, stopping built tests for cleanup",
+        );
+        stop("SIGTERM");
+      }, remaining);
 for (const signal of ["SIGINT", "SIGTERM"])
-  process.on(signal, () => {
-    shutdownSignal ??= signal;
-    child.kill(signal);
-  });
+  process.on(signal, () => stop(signal));
 child.once("error", (error) => {
   console.error(error.message);
   process.exitCode = 1;
 });
 child.once("close", (code) => {
+  clearTimeout(timer);
   process.exitCode =
     shutdownSignal === "SIGINT"
       ? 130

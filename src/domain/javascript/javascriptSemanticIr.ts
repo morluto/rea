@@ -9,17 +9,13 @@ import type {
 } from "./javascriptSemanticCoverage.js";
 import type { JavaScriptModuleResolutionMode } from "./javascriptModuleResolutionMode.js";
 
-/** One exact module origin followed through imports, requires, or aliases. */
 export interface JavaScriptModuleOrigin {
+  readonly loaderAuthority?: "candidate";
   readonly resolutionMode?: JavaScriptModuleResolutionMode;
   readonly specifier: string;
   readonly importedPath: readonly string[];
 }
 
-/**
- * Fail-closed module-alias provenance for one binding, not transitive data flow.
- * Locally constructed values may contain or derive from imported values.
- */
 export type JavaScriptBindingProvenance =
   | {
       readonly status: "module";
@@ -42,15 +38,16 @@ export type JavaScriptBindingProvenance =
       readonly reason: string;
     };
 
-/** One lexical scope recovered without executing source. */
 export interface JavaScriptSemanticScope {
   readonly scopeId: string;
   readonly parentScopeId: string | null;
+  readonly namespaceExportScopeId?: string;
   readonly kind:
     | "program"
     | "function"
     | "block"
     | "static-block"
+    | "namespace"
     | "class"
     | "catch";
   readonly location: JavaScriptSourceRange;
@@ -58,7 +55,6 @@ export interface JavaScriptSemanticScope {
   readonly bindingIds: readonly string[];
 }
 
-/** One declaration or assignment contributing to a binding. */
 export interface JavaScriptSemanticDefinition {
   readonly kind:
     | "import"
@@ -71,7 +67,6 @@ export interface JavaScriptSemanticDefinition {
   readonly location: JavaScriptSourceRange;
 }
 
-/** One resolved lexical binding plus static value and provenance. */
 export interface JavaScriptSemanticBinding {
   readonly bindingId: string;
   readonly scopeId: string;
@@ -80,10 +75,10 @@ export interface JavaScriptSemanticBinding {
   readonly mutable: boolean;
   readonly definitions: readonly JavaScriptSemanticDefinition[];
   readonly value: JavaScriptSemanticValue;
+  readonly initializerValue?: JavaScriptSemanticValue;
   readonly provenance: JavaScriptBindingProvenance;
 }
 
-/** One identifier use and its fail-closed lexical resolution. */
 export interface JavaScriptSemanticReference {
   readonly name: string;
   readonly role: "read" | "write" | "export";
@@ -92,7 +87,6 @@ export interface JavaScriptSemanticReference {
   readonly resolution: "resolved" | "unbound" | "ambiguous" | "unknown";
 }
 
-/** Function, class, or method identity without pretending it is a binding. */
 export interface JavaScriptSemanticCallable {
   readonly callableId: string;
   readonly kind: "function" | "class" | "method";
@@ -100,38 +94,40 @@ export interface JavaScriptSemanticCallable {
   readonly containerScopeId: string;
   readonly bodyScopeId: string | null;
   readonly location: JavaScriptSourceRange;
+  readonly computedKeyLocation: JavaScriptSourceRange | null;
   readonly returnSites: readonly JavaScriptSemanticReturnSite[];
   readonly returnCoverage: JavaScriptSemanticReturnCoverage;
 }
 
-/** One direct return expression belonging to exactly one callable. */
 export interface JavaScriptSemanticReturnSite {
   readonly returnSiteId: string;
   readonly location: JavaScriptSourceRange;
   readonly identityReferenceLocation: JavaScriptSourceRange | null;
+  readonly valueExpressionLocation: JavaScriptSourceRange | null;
   readonly value: JavaScriptSemanticValue;
 }
 
-/** One statically visible call or construction expression. */
 export interface JavaScriptSemanticCallSite {
   readonly callSiteId: string;
   readonly kind: "call" | "construct";
   readonly callerCallableId: string | null;
   readonly location: JavaScriptSourceRange;
   readonly calleeLocation: JavaScriptSourceRange;
+  readonly resultUsed: boolean;
   readonly resolution: "exact" | "ambiguous" | "unresolved";
   readonly calleeCallableIds: readonly string[];
   readonly arguments: readonly JavaScriptSemanticCallArgument[];
 }
 
-/** One argument occurrence retained without evaluating application code. */
 export interface JavaScriptSemanticCallArgument {
   readonly index: number;
   readonly location: JavaScriptSourceRange;
+  readonly valueExpressionLocation: JavaScriptSourceRange | null;
   readonly spread: boolean;
+  readonly literal?: string | number | boolean | null;
+  readonly literalResourceLimit?: "primitive-bytes";
 }
 
-/** One positional argument that may initialize one local parameter binding. */
 export interface JavaScriptSemanticArgumentFlow {
   readonly callSiteId: string;
   readonly argumentIndex: number;
@@ -141,7 +137,6 @@ export interface JavaScriptSemanticArgumentFlow {
   readonly parameterLocation: JavaScriptSourceRange;
 }
 
-/** One direct local return that may supply a call expression's value. */
 export interface JavaScriptSemanticCallReturnFlow {
   readonly callSiteId: string;
   readonly callableId: string;
@@ -149,21 +144,18 @@ export interface JavaScriptSemanticCallReturnFlow {
   readonly returnLocation: JavaScriptSourceRange;
 }
 
-/** One local binding initialized or assigned from a retained call expression. */
 export interface JavaScriptSemanticCallResultFlow {
   readonly callSiteId: string;
   readonly bindingId: string;
   readonly definitionLocation: JavaScriptSourceRange;
 }
 
-/** One resolved outer lexical binding referenced by a nested callable. */
 export interface JavaScriptSemanticClosureCapture {
   readonly callableId: string;
   readonly bindingId: string;
   readonly referenceLocation: JavaScriptSourceRange;
 }
 
-/** One promise/task operation recovered from explicit syntax. */
 export interface JavaScriptSemanticPromiseOperation {
   readonly promiseId: string;
   readonly kind:
@@ -198,7 +190,6 @@ export interface JavaScriptSemanticPromiseOperation {
   readonly sourceResolution: "complete" | "partial" | "unresolved";
 }
 
-/** Rename-resistant bounded component commitment for one callable. */
 export interface JavaScriptSemanticFunctionFingerprint {
   readonly callableId: string;
   readonly status: "complete" | "partial" | "unavailable";
@@ -221,7 +212,6 @@ export interface JavaScriptSemanticFunctionFingerprint {
   readonly limitations: readonly string[];
 }
 
-/** One EventEmitter-style registration, removal, or dispatch candidate. */
 export interface JavaScriptSemanticEventOperation {
   readonly eventId: string;
   readonly kind: "register" | "remove" | "dispatch";
@@ -245,8 +235,8 @@ export interface JavaScriptSemanticEventOperation {
   readonly resolution: "complete" | "partial" | "unresolved";
 }
 
-/** One timer scheduling or cancellation candidate. */
 export interface JavaScriptSemanticTimerOperation {
+  readonly builtinAuthority?: "candidate";
   readonly timerId: string;
   readonly kind: "schedule" | "cancel";
   readonly method:
@@ -265,8 +255,8 @@ export interface JavaScriptSemanticTimerOperation {
   readonly resolution: "complete" | "partial" | "unresolved";
 }
 
-/** One explicit asynchronous node:child_process creation candidate. */
 export interface JavaScriptSemanticChildProcessSpawn {
+  readonly builtinAuthority?: "candidate";
   readonly processId: string;
   readonly method: "spawn" | "exec" | "execFile" | "fork";
   readonly location: JavaScriptSourceRange;
@@ -280,8 +270,8 @@ export interface JavaScriptSemanticChildProcessSpawn {
   readonly resolution: "complete" | "partial";
 }
 
-/** One exit/error listener or signal operation linked to child candidates. */
 export interface JavaScriptSemanticChildProcessInteraction {
+  readonly builtinAuthority?: "candidate";
   readonly interactionId: string;
   readonly kind: "listener" | "signal";
   readonly method: "on" | "once" | "addListener" | "kill";
@@ -295,8 +285,8 @@ export interface JavaScriptSemanticChildProcessInteraction {
   readonly resolution: "complete" | "partial";
 }
 
-/** One environment, argv, file, or default configuration source. */
 export interface JavaScriptSemanticConfigurationOperation {
+  readonly builtinAuthority?: "candidate";
   readonly configId: string;
   readonly kind: "environment" | "argv" | "file" | "default";
   readonly location: JavaScriptSourceRange;
@@ -309,8 +299,8 @@ export interface JavaScriptSemanticConfigurationOperation {
   readonly resolution: "complete" | "partial";
 }
 
-/** One request construction or response-consumer candidate. */
 export interface JavaScriptSemanticRequestOperation {
+  readonly builtinAuthority?: "candidate";
   readonly requestId: string;
   readonly kind: "request" | "response-consumer";
   readonly method:
@@ -334,14 +324,12 @@ export interface JavaScriptSemanticRequestOperation {
   readonly resolution: "complete" | "partial" | "unresolved";
 }
 
-/** A destructured result binding with its known projection path. */
 export interface JavaScriptSemanticProjectedResultBinding {
   readonly bindingId: string;
   readonly projectionPath: readonly (string | number | null)[];
   readonly resolution: "complete" | "partial";
 }
 
-/** One parse, coercion, or validation boundary candidate. */
 export interface JavaScriptSemanticBoundaryOperation {
   readonly boundaryId: string;
   readonly kind: "parse" | "coerce" | "validate";
@@ -353,8 +341,8 @@ export interface JavaScriptSemanticBoundaryOperation {
   readonly resolution: "complete" | "partial";
 }
 
-/** One explicit built-in resource acquisition or release candidate. */
 export interface JavaScriptSemanticResourceOperation {
+  readonly builtinAuthority?: "candidate";
   readonly resourceId: string;
   readonly kind: "acquire" | "release";
   readonly method:
@@ -374,10 +362,10 @@ export interface JavaScriptSemanticResourceOperation {
   readonly resolution: "complete" | "partial";
 }
 
-/** One static property read/write, spread, or destructuring candidate. */
 export interface JavaScriptSemanticObjectOperation {
   readonly objectOperationId: string;
   readonly kind: "read" | "write" | "spread" | "destructure";
+  readonly sourcePresence?: "present";
   readonly location: JavaScriptSourceRange;
   readonly ownerCallableId: string | null;
   readonly objectBindingId: string | null;
@@ -386,21 +374,15 @@ export interface JavaScriptSemanticObjectOperation {
   readonly resolution: "complete" | "partial";
 }
 
-/** One syntax location where exact local semantic continuation is unavailable. */
 export interface JavaScriptSemanticFrontier {
-  /**
-   * `dynamic-call`/`dynamic-property` mark a callee or key the analyzer could
-   * not resolve. `dynamic-scope` marks `with`/`eval`, where the binding
-   * environment itself is not statically knowable.
-   */
   readonly kind: "dynamic-call" | "dynamic-property" | "dynamic-scope";
   readonly callableId: string | null;
   readonly location: JavaScriptSourceRange;
   readonly reason: string;
 }
 
-/** Static import/export relationship retained for cross-file composition. */
 export interface JavaScriptSemanticModuleLink {
+  readonly loaderAuthority?: "candidate";
   readonly resolutionMode?: JavaScriptModuleResolutionMode;
   readonly kind:
     | "import"
@@ -417,7 +399,31 @@ export interface JavaScriptSemanticModuleLink {
   readonly location: JavaScriptSourceRange;
 }
 
-/** Provider-neutral JavaScript semantic IR. */
+export interface JavaScriptSemanticAssignmentFlow {
+  readonly target: JavaScriptSourceRange;
+  readonly source: JavaScriptSourceRange;
+  readonly sourceIsReference: boolean;
+  readonly operator: string;
+  readonly ownerCallableId: string | null;
+}
+
+export interface JavaScriptSemanticExpressionFlow {
+  readonly location: JavaScriptSourceRange;
+  readonly operator: string;
+  readonly operands: readonly {
+    readonly location: JavaScriptSourceRange;
+    readonly kind: "reference" | "expression" | "literal" | "unsupported";
+    readonly conditional: boolean;
+    readonly literal?: string | number | boolean | null;
+  }[];
+  readonly ownerCallableId: string | null;
+}
+
+export interface JavaScriptSemanticInitializerFlow {
+  readonly target: JavaScriptSourceRange;
+  readonly source: JavaScriptSourceRange;
+}
+
 export interface JavaScriptSemanticIr {
   readonly schema: "JavaScriptSemanticIR";
   readonly scopes: readonly JavaScriptSemanticScope[];
@@ -439,14 +445,22 @@ export interface JavaScriptSemanticIr {
   readonly requestOperations: readonly JavaScriptSemanticRequestOperation[];
   readonly boundaryOperations: readonly JavaScriptSemanticBoundaryOperation[];
   readonly resourceOperations: readonly JavaScriptSemanticResourceOperation[];
+  readonly assignmentFlows: readonly JavaScriptSemanticAssignmentFlow[];
+  readonly expressionFlows: readonly JavaScriptSemanticExpressionFlow[];
+  readonly initializerFlows: readonly JavaScriptSemanticInitializerFlow[];
+  readonly literalReturns: readonly {
+    readonly location: JavaScriptSourceRange;
+    readonly value: string | number | boolean | null;
+  }[];
+  readonly expressionFlowsTruncated: boolean;
   readonly objectOperations: readonly JavaScriptSemanticObjectOperation[];
   readonly functionFingerprints: readonly JavaScriptSemanticFunctionFingerprint[];
   readonly frontiers: readonly JavaScriptSemanticFrontier[];
   readonly coverage: JavaScriptSemanticCoverage;
+  readonly loaderCondition?: string;
   readonly limitations: readonly string[];
 }
 
-/** Fail-closed result when Babel cannot produce an inert syntax tree. */
 export const failedJavaScriptSemanticIr = (): JavaScriptSemanticIr => ({
   schema: "JavaScriptSemanticIR",
   scopes: [],
@@ -468,6 +482,11 @@ export const failedJavaScriptSemanticIr = (): JavaScriptSemanticIr => ({
   requestOperations: [],
   boundaryOperations: [],
   resourceOperations: [],
+  assignmentFlows: [],
+  expressionFlows: [],
+  initializerFlows: [],
+  literalReturns: [],
+  expressionFlowsTruncated: false,
   objectOperations: [],
   functionFingerprints: [],
   frontiers: [],

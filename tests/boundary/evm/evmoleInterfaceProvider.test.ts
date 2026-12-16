@@ -1,5 +1,8 @@
+import { EVMOLE_VERSION } from "../../../src/evm/EvmoleProviderIdentity.js";
+import { emptyEvmoleReplyJson } from "../../fixtures/evm/interface.js";
+import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { createHash } from "node:crypto";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
@@ -7,9 +10,13 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { evmInterfaceSchema } from "../../../src/domain/evm/evmInterface.js";
 import { EvmoleInterfaceProvider } from "../../../src/evm/EvmoleInterfaceProvider.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { linuxResourceFailureFixture } from "../../fixtures/resourceFailureFixture.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
+import { EvmInterfaceService } from "../../../src/application/evm/EvmInterfaceService.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -21,6 +28,14 @@ const requestSchema = z.strictObject({
   reply_path: z.string(),
   failure_marker_path: z.string(),
   encoding: z.enum(["raw", "hex"]),
+  producer_limits: z.object({
+    input_bytes: z.number(),
+    output_bytes: z.number(),
+    diagnostic_bytes: z.number(),
+    address_space_bytes: z.number(),
+    file_bytes: z.number(),
+    cpu_seconds: z.number(),
+  }),
 });
 const fixture = async () => {
   const workspace = await createTestWorkspace("rea-evm-interface-boundary-");
@@ -38,6 +53,7 @@ it.runIf(unsupportedHost)(
       encoding: "hex",
     });
     if (result.ok) throw new Error("Expected a host refusal");
+    expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
     const projected = projectAnalysisError(result.error);
     expect(projected).toMatchObject({ code: "capability_unavailable" });
     expect(projected.message).toContain("Linux x64");
@@ -45,7 +61,7 @@ it.runIf(unsupportedHost)(
   },
 );
 
-it.runIf(!unsupportedHost).each(["SIGXCPU", "SIGXFSZ", "EFBIG"])(
+it.runIf(!unsupportedHost).each(["SIGXCPU", "SIGXFSZ", "EFBIG"] as const)(
   "preserves %s with configured limits distinct from unknown effective limits",
   async (failure) => {
     const { path } = await fixture();
@@ -56,15 +72,7 @@ it.runIf(!unsupportedHost).each(["SIGXCPU", "SIGXFSZ", "EFBIG"])(
         await writeFile(join(ownedPath, "resource.failure"), "F");
       return spawnOwnedProviderProcess({
         ...spawn,
-        command: process.execPath,
-        arguments: [
-          "-e",
-          failure === "EFBIG"
-            ? 'process.stdout.write("resource diagnostic", () => { process.exitCode = 76; })'
-            : failure === "SIGXFSZ"
-              ? 'process.on("SIGXFSZ", () => { process.removeAllListeners("SIGXFSZ"); process.kill(process.pid, "SIGXFSZ"); }); process.stdout.write("resource diagnostic", () => process.kill(process.pid, "SIGXFSZ")); setTimeout(() => {}, 1000);'
-              : `process.stdout.write("resource diagnostic", () => process.kill(process.pid, "${failure}"))`,
-        ],
+        ...linuxResourceFailureFixture(failure),
       });
     });
     const result = await provider.inspect({ path, encoding: "hex" });
@@ -81,7 +89,7 @@ it.runIf(!unsupportedHost).each(["SIGXCPU", "SIGXFSZ", "EFBIG"])(
       },
     });
     expect(result.error.message).toContain(
-      failure === "EFBIG" ? "exact write failure cause" : "exact signal cause",
+      failure === "EFBIG" ? "exact write failure cause" : failure,
     );
     await expect(access(ownedPath)).rejects.toMatchObject({ code: "ENOENT" });
   },
@@ -159,7 +167,6 @@ it.runIf(!unsupportedHost)(
     const result = await provider.inspect({ path, encoding: "hex" });
     if (result.ok) throw new Error("Expected compounded lifecycle failure");
     expect(result.error.cleanupIncomplete).toBe(true);
-    // Inspect the retained error chain without diffing a megabyte of stdout.
     const cleanup = z
       .object({
         reason: z.string(),
@@ -178,7 +185,7 @@ it.runIf(!unsupportedHost)(
       .parse(projectAnalysisError(result.error).details?.["diagnostics"]);
     expect(cleanup).toEqual({
       reason: "injected post-cleanup reporting failure",
-      previous_error: expect.objectContaining({ code: "unreadable_output" }),
+      previous_error: expect.objectContaining({ code: "resource_constraint" }),
       captured_output: { truncated: true, stderr: "", stdout: 1048576 },
     });
     expect(cleanup.previous_error.details?.["captured_output"]).toBeUndefined();
@@ -204,51 +211,59 @@ it.runIf(!unsupportedHost).each(["completed", "malformed-reply"] as const)(
   async (scenario) => {
     const { path } = await fixture();
     let ownedRoot = "";
+    let denyRootClose = true;
     let launches = 0;
     let mayClean = false;
-    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
-      launches += 1;
-      ownedRoot = spawn.cwd ?? "";
-      const requestPath = spawn.arguments.at(-1);
-      if (requestPath === undefined) throw new Error("Request missing");
-      const request = requestSchema.parse(
-        JSON.parse(await readFile(requestPath, "utf8")),
-      );
-      if (scenario === "malformed-reply")
-        await writeFile(request.reply_path, "malformed worker reply");
-      else {
-        const bytes = Buffer.from("60006000f3", "hex");
-        await writeFile(
-          request.reply_path,
-          JSON.stringify({
-            ok: true,
-            version: "0.9.3",
-            bytecode: {
-              sha256: createHash("sha256").update(bytes).digest("hex"),
-              bytes: bytes.length,
-              hex: bytes.toString("hex"),
-            },
-            raw: { functions: [] },
-          }),
+    const provider = new EvmoleInterfaceProvider(
+      {},
+      async (spawn) => {
+        launches += 1;
+        ownedRoot = spawn.cwd ?? "";
+        const requestPath = spawn.arguments.at(-1);
+        if (requestPath === undefined) throw new Error("Request missing");
+        const request = requestSchema.parse(
+          JSON.parse(await readFile(requestPath, "utf8")),
         );
-      }
-      const launched = await spawnOwnedProviderProcess({
-        ...spawn,
-        command: process.execPath,
-        arguments: ["-e", 'process.stderr.write("worker completed")'],
-      });
-      const cleanup =
-        launched.cleanup ??
-        (() => cleanupOwnedProcessGroup(launched.ownership));
-      return {
-        ...launched,
-        cleanup: async () => {
-          const stopped = await cleanup();
-          if (!mayClean) throw new Error("injected retained cleanup failure");
-          return stopped;
-        },
-      };
-    });
+        if (scenario === "malformed-reply")
+          await writeFile(request.reply_path, "malformed worker reply");
+        else {
+          await writeFile(request.reply_path, emptyEvmoleReplyJson());
+        }
+        const launched = await spawnOwnedProviderProcess({
+          ...spawn,
+          command: process.execPath,
+          arguments: ["-e", 'process.stderr.write("worker completed")'],
+        });
+        const cleanup =
+          launched.cleanup ??
+          (() => cleanupOwnedProcessGroup(launched.ownership));
+        return {
+          ...launched,
+          cleanup: async () => {
+            const stopped = await cleanup();
+            if (!mayClean) throw new Error("injected retained cleanup failure");
+            return stopped;
+          },
+        };
+      },
+      async () => {
+        const root = await PrivateRuntimeRoot.create({
+          prefix: "rea-evm-mixed-cleanup-",
+        });
+        ownedRoot = root.path;
+        const close = root.close.bind(root);
+        return {
+          path: root.path,
+          close: async () => {
+            if (denyRootClose) {
+              denyRootClose = false;
+              throw new Error("injected retained root cleanup failure");
+            }
+            await close();
+          },
+        };
+      },
+    );
     onTestFinished(async () => {
       mayClean = true;
       await provider.close();
@@ -280,7 +295,20 @@ it.runIf(!unsupportedHost).each(["completed", "malformed-reply"] as const)(
     expect(blocked.ok).toBe(false);
     expect(launches).toBe(1);
     mayClean = true;
+    await expect(provider.close()).rejects.toMatchObject({
+      cleanupIncomplete: true,
+      cleanupResources: [ownedRoot],
+    });
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toContain(ownedRoot);
     await provider.close();
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(result.error.cleanupResources).toEqual([]);
+    expect(projectAnalysisError(result.error).code).toBe(
+      scenario === "malformed-reply"
+        ? "unreadable_output"
+        : "execution_failure",
+    );
     await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
@@ -297,20 +325,7 @@ it.runIf(!unsupportedHost).each([1048576, 1048577])(
       const request = requestSchema.parse(
         JSON.parse(await readFile(requestPath, "utf8")),
       );
-      const bytes = Buffer.from("60006000f3", "hex");
-      await writeFile(
-        request.reply_path,
-        JSON.stringify({
-          ok: true,
-          version: "0.9.3",
-          bytecode: {
-            sha256: createHash("sha256").update(bytes).digest("hex"),
-            bytes: bytes.length,
-            hex: bytes.toString("hex"),
-          },
-          raw: { functions: [] },
-        }),
-      );
+      await writeFile(request.reply_path, emptyEvmoleReplyJson());
       return spawnOwnedProviderProcess({
         ...spawn,
         command: process.execPath,
@@ -327,8 +342,13 @@ it.runIf(!unsupportedHost).each([1048576, 1048577])(
       if (result.ok)
         throw new Error("Expected explicit diagnostic budget failure");
       expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "unreadable_output",
-        details: { captured_output: { truncated: true } },
+        code: "resource_constraint",
+        details: {
+          reported_limits: {
+            parameter: "producer_limits.diagnostic_bytes",
+          },
+          captured_output: { truncated: true },
+        },
       });
     }
     await expect(access(ownedPath)).rejects.toMatchObject({ code: "ENOENT" });
@@ -339,11 +359,15 @@ it
   .runIf(!unsupportedHost)
   .each([
     "success",
-    "format",
+    "malformed",
     "unsupported",
+    "output-limit",
     "wrong-version",
     "wrong-decoded-carrier",
     "broken-reply",
+    "invalid-utf8",
+    "literal-replacement",
+    "bom-reply",
     "out-of-range-body",
   ])(
   "binds source carrier/worker representation and releases owned files: %s",
@@ -368,42 +392,69 @@ it
         );
         const hex = scenario === "wrong-decoded-carrier" ? "00" : "60006000f3";
         const bytes = Buffer.from(hex, "hex");
-        await writeFile(
-          request.reply_path,
-          scenario === "broken-reply"
-            ? "broken"
-            : JSON.stringify(
-                ["format", "unsupported"].includes(scenario)
-                  ? {
-                      ok: false,
-                      reason: scenario,
-                      message: "Malformed hex carrier.",
-                    }
-                  : {
-                      ok: true,
-                      version: scenario === "wrong-version" ? "0.0.0" : "0.9.3",
-                      bytecode: {
-                        sha256: createHash("sha256")
-                          .update(bytes)
-                          .digest("hex"),
-                        bytes: bytes.length,
-                        hex,
+        const encodedReplies: Partial<Record<string, string | Buffer>> = {
+          "invalid-utf8": Buffer.concat([
+            Buffer.from('{"ok":false,"reason":"malformed","message":"'),
+            Buffer.from([0xff]),
+            Buffer.from('"}'),
+          ]),
+          "literal-replacement": JSON.stringify({
+            ok: false,
+            reason: "malformed",
+            message: "valid �",
+          }),
+          "bom-reply":
+            '\uFEFF{"ok":false,"reason":"malformed","message":"valid"}',
+        };
+        const encodedReply = encodedReplies[scenario];
+        if (encodedReply !== undefined)
+          await writeFile(request.reply_path, encodedReply);
+        else {
+          await writeFile(
+            request.reply_path,
+            scenario === "broken-reply"
+              ? "broken"
+              : JSON.stringify(
+                  ["malformed", "unsupported", "output-limit"].includes(
+                    scenario,
+                  )
+                    ? {
+                        ok: false,
+                        reason: scenario,
+                        message:
+                          scenario === "output-limit"
+                            ? "Complete interface evidence exceeds the 16 MiB reply budget."
+                            : "Malformed hex carrier.",
+                      }
+                    : {
+                        ok: true,
+                        version:
+                          scenario === "wrong-version"
+                            ? "0.0.0"
+                            : EVMOLE_VERSION,
+                        bytecode: {
+                          sha256: createHash("sha256")
+                            .update(bytes)
+                            .digest("hex"),
+                          bytes: bytes.length,
+                          hex,
+                        },
+                        raw: {
+                          functions:
+                            scenario === "out-of-range-body"
+                              ? [
+                                  {
+                                    selector: "aabbccdd",
+                                    bytecodeOffset: 5,
+                                    dispatch: "abi",
+                                  },
+                                ]
+                              : [],
+                        },
                       },
-                      raw: {
-                        functions:
-                          scenario === "out-of-range-body"
-                            ? [
-                                {
-                                  selector: "aabbccdd",
-                                  bytecodeOffset: 5,
-                                  dispatch: "abi",
-                                },
-                              ]
-                            : [],
-                      },
-                    },
-              ),
-        );
+                ),
+          );
+        }
         return spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,
@@ -412,6 +463,11 @@ it
       },
     );
     const result = await provider.inspect({ path, encoding: "hex" });
+    if (scenario === "literal-replacement")
+      expect(result).toMatchObject({
+        ok: false,
+        error: { failure: { kind: "malformed", detail: "valid �" } },
+      });
     if (scenario === "success") {
       if (!result.ok) throw result.error;
       expect(result.value.result).toMatchObject({
@@ -425,11 +481,13 @@ it
         ok: false,
         error: {
           _tag:
-            scenario === "format"
-              ? "AnalysisInputError"
+            scenario === "malformed" || scenario === "literal-replacement"
+              ? "AnalysisTargetFailureError"
               : scenario === "unsupported"
-                ? "AnalysisUnsupportedTargetError"
-                : "AnalysisOutputError",
+                ? "AnalysisTargetFailureError"
+                : scenario === "output-limit"
+                  ? "AnalysisResourceConstraintError"
+                  : "AnalysisOutputError",
         },
       });
     if (!result.ok)
@@ -442,6 +500,91 @@ it
           },
         },
       });
+    expect(await readFile(path, "utf8")).toBe("0x60006000f3\n");
+    await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
+
+it.runIf(!unsupportedHost)(
+  "retains raw metadata and ordered duplicate selector inferences after worker admission",
+  async () => {
+    const { path } = await fixture();
+    const raw = {
+      metadata: {
+        bytecodeOffset: 1,
+        cborLength: 2,
+        entries: [
+          {
+            key: "reported",
+            value: { type: "integer", value: 9007199254740992 },
+          },
+        ],
+      },
+      functions: [
+        { selector: "aabbccdd", bytecodeOffset: 1, dispatch: "abi" },
+        {
+          selector: "aabbccdd",
+          bytecodeOffset: 2,
+          dispatch: "fallback",
+          arguments: "uint256",
+          stateMutability: "view",
+        },
+      ],
+    };
+    let ownedRoot = "";
+    const provider = new EvmoleInterfaceProvider({}, async (spawn) => {
+      ownedRoot = spawn.cwd ?? "";
+      const requestPath = spawn.arguments.at(-1);
+      if (requestPath === undefined) throw new Error("request missing");
+      const request = requestSchema.parse(
+        JSON.parse(await readFile(requestPath, "utf8")),
+      );
+      const bytes = Buffer.from("60006000f3", "hex");
+      await writeFile(
+        request.reply_path,
+        JSON.stringify({
+          ok: true,
+          version: EVMOLE_VERSION,
+          bytecode: {
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+            bytes: bytes.length,
+            hex: bytes.toString("hex"),
+          },
+          raw,
+        }),
+      );
+      return spawnOwnedProviderProcess({
+        ...spawn,
+        command: process.execPath,
+        arguments: ["-e", 'process.stderr.write("upstream warning")'],
+      });
+    });
+    onTestFinished(() => provider.close());
+    const result = await provider.inspect({ path, encoding: "hex" });
+    if (!result.ok) throw result.error;
+    const report = evmInterfaceSchema.parse(result.value.result);
+    expect(report.functions).toEqual([
+      {
+        selector: "0xaabbccdd",
+        bytecode_offset: 1,
+        dispatch: "abi",
+        inferred_arguments: null,
+        inferred_state_mutability: null,
+      },
+      {
+        selector: "0xaabbccdd",
+        bytecode_offset: 2,
+        dispatch: "fallback",
+        inferred_arguments: "uint256",
+        inferred_state_mutability: "view",
+      },
+    ]);
+    expect(result.value.rawResult).toEqual(raw);
+    expect(report.diagnostics).toEqual({
+      stdout: "",
+      stderr: "upstream warning",
+      truncated: false,
+    });
     expect(await readFile(path, "utf8")).toBe("0x60006000f3\n");
     await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
@@ -487,13 +630,13 @@ it.runIf(!unsupportedHost).each(["cancelled", "output-limit", "process"])(
           scenario === "cancelled"
             ? "AnalysisCancelledError"
             : scenario === "output-limit"
-              ? "AnalysisOutputError"
+              ? "AnalysisResourceConstraintError"
               : "ProviderAdapterError",
       },
     });
     if (pid === undefined) throw new Error("worker not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(await processHasStopped(acquiredPid)).toBe(true);
     await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
@@ -526,18 +669,38 @@ it.runIf(!unsupportedHost)(
     ).toMatchObject({ ok: false, error: { _tag: "AnalysisCancelledError" } });
   },
 );
-it.runIf(unsupportedHost)(
-  "reports unverified host coverage before acquiring a provider",
+it.runIf(!unsupportedHost)(
+  "classifies selected carrier path-resolution errnos as invalid input",
   async () => {
-    expect(
-      await new EvmoleInterfaceProvider({}).inspect({
-        path: "/selected.hex",
-        encoding: "hex",
-      }),
-    ).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCapabilityUnavailableError" },
-    });
+    const { root } = await fixture();
+    const loop = join(root, "loop");
+    await symlink("loop", loop);
+    const cases = [
+      { code: "ELOOP", path: join(loop, "carrier.bin") },
+      { code: "ENAMETOOLONG", path: join(root, "x".repeat(256)) },
+    ] as const;
+    const service = new EvmInterfaceService(new EvmoleInterfaceProvider({}));
+    try {
+      for (const { code, path } of cases) {
+        const result = await service.inspect({ path, encoding: "raw" });
+        if (result.ok) throw new Error(`Expected ${code} path failure`);
+        expect(result.error._tag).toBe("AnalysisInputError");
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          code: "invalid_request",
+          details: {
+            issues: [
+              {
+                path: ["path"],
+                reason: "invalid_value",
+                message: expect.stringContaining(code),
+              },
+            ],
+          },
+        });
+      }
+    } finally {
+      await service.close();
+    }
   },
 );
 
@@ -606,7 +769,7 @@ it.runIf(!unsupportedHost)(
           request.reply_path,
           JSON.stringify({
             ok: false,
-            reason: "format",
+            reason: "malformed",
             message: "Odd selected hex.",
           }),
         );
@@ -629,18 +792,30 @@ it.runIf(!unsupportedHost)(
         cleanupResources: [root],
         diagnostics: {
           reason: "root cleanup failed",
-          previous_error: { category: "invalid_input" },
+          previous_error: { category: "unsupported_target" },
         },
       },
     });
   },
 );
 
-it.runIf(!unsupportedHost).each(["late-cancellation", "cleanup-failure"])(
+it
+  .runIf(!unsupportedHost)
+  .each([
+    "success",
+    "late-cancellation",
+    "cleanup-failure",
+    "cancelled-cleanup-failure",
+  ])(
   "retains captured warnings after a successful worker: %s",
   async (scenario) => {
     const { path } = await fixture();
+    const source = await readFile(path);
     const controller = new AbortController();
+    const reason = { requested: "stop during root removal" };
+    let denyClose =
+      scenario === "cleanup-failure" ||
+      scenario === "cancelled-cleanup-failure";
     let ownedRoot = "";
     const provider = new EvmoleInterfaceProvider(
       {},
@@ -650,20 +825,7 @@ it.runIf(!unsupportedHost).each(["late-cancellation", "cleanup-failure"])(
         const request = requestSchema.parse(
           JSON.parse(await readFile(requestPath, "utf8")),
         );
-        const bytes = Buffer.from("60006000f3", "hex");
-        await writeFile(
-          request.reply_path,
-          JSON.stringify({
-            ok: true,
-            version: "0.9.3",
-            bytecode: {
-              sha256: createHash("sha256").update(bytes).digest("hex"),
-              bytes: bytes.length,
-              hex: bytes.toString("hex"),
-            },
-            raw: { functions: [] },
-          }),
-        );
+        await writeFile(request.reply_path, emptyEvmoleReplyJson());
         return spawnOwnedProviderProcess({
           ...spawn,
           command: process.execPath,
@@ -679,26 +841,78 @@ it.runIf(!unsupportedHost).each(["late-cancellation", "cleanup-failure"])(
           path: root.path,
           close: async () => {
             await root.close();
-            if (scenario === "late-cancellation") controller.abort();
-            else throw new Error("reported cleanup failure");
+            if (
+              scenario === "late-cancellation" ||
+              scenario === "cancelled-cleanup-failure"
+            )
+              controller.abort(reason);
+            if (denyClose) throw new Error("reported cleanup failure");
           },
         };
       },
     );
+    onTestFinished(async () => {
+      denyClose = false;
+      await provider.close();
+    });
     const result = await provider.inspect(
       { path, encoding: "hex" },
       { signal: controller.signal },
     );
+    if (scenario === "success") {
+      expect(result.ok).toBe(true);
+      await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
+      return;
+    }
     if (result.ok) throw new Error("Expected lifecycle failure");
     const output = { stdout: "", stderr: "upstream warning", truncated: false };
     expect(projectAnalysisError(result.error)).toMatchObject({
       category:
-        scenario === "late-cancellation" ? "cancelled" : "execution_failure",
+        scenario === "late-cancellation" ||
+        scenario === "cancelled-cleanup-failure"
+          ? "cancelled"
+          : "execution_failure",
       details:
         scenario === "late-cancellation"
           ? { captured_output: output }
           : { diagnostics: { captured_output: output } },
     });
+    const evidence = parseEvidence(result.error.partialObservation);
+    expect(evidence.subject?.local_path).toBe(path);
+    expect(fileIdentity(evidence.subject).sha256).toBe(
+      createHash("sha256").update(source).digest("hex"),
+    );
+    expect(Buffer.compare(await readFile(path), source)).toBe(0);
+    expect(evidence).toMatchObject({
+      operation: "inspect_evm_interface",
+      parameters: { path, encoding: "hex" },
+      provider: { id: "evmole-interface" },
+      raw_result: { functions: [] },
+      normalized_result: {
+        artifact: { path, encoding: "hex" },
+        bytecode: { hex: "60006000f3", bytes: 5 },
+        diagnostics: output,
+      },
+    });
+    expect(evidence.limitations.length).toBeGreaterThan(0);
+    if (scenario === "late-cancellation")
+      expect(result.error.cause).toBe(reason);
+    else expect(result.error.cleanupIncomplete).toBe(true);
+    if (scenario === "cancelled-cleanup-failure") {
+      expect(result.error.diagnostics?.["reason"]).toBe(
+        "reported cleanup failure",
+      );
+      expect(result.error.cleanupPrimary?.cause).toBe(reason);
+      denyClose = false;
+      await provider.close();
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(projectAnalysisError(result.error).category).toBe("cancelled");
+      expect(result.error.cleanupPrimary?.cause).toBe(reason);
+    }
+    const forwarded = await new EvmInterfaceService({
+      inspect: async () => result,
+    }).inspect({ path, encoding: "hex" });
+    expect(forwarded).toBe(result);
     await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
@@ -732,7 +946,15 @@ it.runIf(!unsupportedHost).each(["directory", "missing-interpreter"])(
       category: "unsupported_provider",
       details: { provider_id: "evmole-interface" },
     });
-    expect(result.error.message).toContain(limiter);
+    if (scenario === "directory")
+      expect(result.error).toMatchObject({
+        reason: expect.stringContaining("absolute executable regular file"),
+        diagnostics: {
+          limiter_path: limiter,
+          code: "prlimit_not_file",
+        },
+      });
+    else expect(result.error.message).toContain(limiter);
     if (ownedRoot !== undefined)
       await expect(access(ownedRoot)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(path, "utf8")).toBe("0x60006000f3\n");

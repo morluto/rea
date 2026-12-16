@@ -11,23 +11,24 @@ import {
   readStaticCheckArtifact,
   safeSha,
   selectStaticCheckArtifact,
+  STATIC_EVIDENCE_ARTIFACTS,
+  staticCheckArtifactName,
   validRepoPath,
 } from "./artifacts.mjs";
-import { createGhApiRequest } from "./github-api.mjs";
-import { normalizeWorkflowRun } from "./workflow-run.mjs";
+import { createGhApiRequest, sameGitHubRepository } from "./github-api.mjs";
+import { parseAttemptJobs, validateAttemptJobPages } from "./job-timings.mjs";
+import { isGitHubId, normalizeWorkflowRun } from "./workflow-run.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-failures");
 const BATCH_DIRECTORY = join(".cache", "ci-job-timings");
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
+const JOB_PAGE_SIZE = 100;
 const MAX_FAILED_RUNS = 20;
 const MAX_MAIN_CANDIDATES = 5;
 const MAX_MAIN_RUN_LOOKUPS = 100;
 const MAX_PATHS_PER_COMPARISON = 50;
 const MAX_API_REQUESTS = 250;
 
-export { classifyFailure } from "./artifacts.mjs";
-
-/** Uses only failed CI candidates present in the supplied bounded timing manifest. */
 export async function reportCiFailures({
   repository,
   defaultBranch,
@@ -42,7 +43,7 @@ export async function reportCiFailures({
     throw new Error("defaultBranch is required");
   if (
     !batchManifest ||
-    batchManifest.repository !== repository ||
+    !sameGitHubRepository(batchManifest.repository, repository) ||
     !Array.isArray(batchManifest.runs)
   )
     throw new Error("timing manifest repository or runs are invalid");
@@ -139,6 +140,7 @@ async function analyzeFailedRun({
   const jobs = await api.getJobs(repository, entry.id, entry.runAttempt);
   if (jobs.some((job) => !hasJobIdentity(job, entry)))
     throw new Error("workflow_job_identity_mismatch");
+  const ambiguous = ambiguousJobNames(jobs);
   const failedJobs = jobs.filter(
     (job) => job.status === "completed" && isFailedConclusion(job.conclusion),
   );
@@ -155,13 +157,12 @@ async function analyzeFailedRun({
   for (const job of failedJobs) {
     let classification;
     try {
-      const evidence = await api.getStaticEvidence(repository, run, job);
+      if (ambiguous.has(job.name)) throw new Error("ambiguous_job_name");
       classification = await attributeToMain({
         repository,
         defaultBranch,
         run,
         job,
-        evidence,
         mainCandidates,
         api,
       });
@@ -186,14 +187,14 @@ async function attributeToMain({
   defaultBranch,
   run,
   job,
-  evidence,
   mainCandidates,
   api,
 }) {
   const baseSha = pullRequestBaseSha(run, repository);
-  if (baseSha === null || evidence === null)
-    return outcome("unknown", "no_matching_verified_main_failure");
   let result = outcome("unknown", "no_matching_verified_main_failure");
+  if (baseSha === null || mainCandidates.length === 0) return result;
+  const evidence = await api.getStaticEvidence(repository, run, job);
+  if (evidence === null) return result;
   const candidateFailures = [];
   for (const candidate of mainCandidates) {
     try {
@@ -271,6 +272,17 @@ async function compareCandidate({
   });
 }
 
+// Static artifacts are addressed by name and attempt, so even successful siblings matter.
+function ambiguousJobNames(jobs) {
+  const seen = new Set();
+  const repeated = new Set();
+  for (const { name } of jobs) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  return repeated;
+}
+
 // Each verified main run/attempt owns its lazy jobs and parsed evidence for this
 // report only. Cache nulls and rejected reads too; retries cannot spend the budget
 // repeatedly on an immutable observation that was unavailable or invalid.
@@ -280,7 +292,9 @@ function mainEvidenceLookup(repository, api, entry, run) {
   return (name) => {
     jobs ??= Promise.resolve().then(async () => {
       const items = await api.getJobs(repository, entry.id, entry.runAttempt);
-      return items.some((item) => !hasJobIdentity(item, entry)) ? [] : items;
+      if (items.some((item) => !hasJobIdentity(item, entry))) return [];
+      const ambiguous = ambiguousJobNames(items);
+      return items.filter((item) => !ambiguous.has(item.name));
     });
     if (!evidence.has(name))
       evidence.set(
@@ -303,7 +317,6 @@ function mainEvidenceLookup(repository, api, entry, run) {
   };
 }
 
-// Selection and attribution share one immutable API observation per run/attempt.
 function verifiedRunLookup(repository, api) {
   const runs = new Map();
   return (entry) => {
@@ -326,13 +339,17 @@ function verifiedRunLookup(repository, api) {
 
 function hasRunIdentity(run, entry) {
   return (
-    String(run?.id) === String(entry.id) &&
+    isGitHubId(run?.id) &&
+    isGitHubId(run.run_attempt) &&
+    String(run.id) === String(entry.id) &&
     Number(run.run_attempt) === Number(entry.runAttempt) &&
     run.workflowPath?.file === ".github/workflows/ci.yml"
   );
 }
 function hasJobIdentity(job, entry) {
   return (
+    isGitHubId(job?.run_id) &&
+    isGitHubId(job.run_attempt) &&
     String(job.run_id) === String(entry.id) &&
     Number(job.run_attempt) === Number(entry.runAttempt)
   );
@@ -342,6 +359,7 @@ export function createGitHubApi({
   token = process.env.GH_TOKEN,
   fetchImpl = fetch,
   apiRequest = createGhApiRequest(),
+  collectedJobsDirectory,
 } = {}) {
   if (!token) throw new Error("GH_TOKEN is required");
   const budget = { requests: 0, startedAt: Date.now(), limitMs: 60_000 };
@@ -358,20 +376,53 @@ export function createGitHubApi({
       );
     },
     async getJobs(repository, id, attempt) {
+      const runId = positiveId(id);
+      const runAttempt = positiveId(attempt);
+      const identity = { runId: Number(runId), runAttempt: Number(runAttempt) };
+      if (collectedJobsDirectory) {
+        const path = join(
+          collectedJobsDirectory,
+          `${runId}-${runAttempt}`,
+          "jobs.json",
+        );
+        try {
+          const jobs = parseAttemptJobs(await readBoundedFile(path), identity, {
+            requireTotalCount: true,
+          });
+          if (
+            jobs.length < JOB_PAGE_SIZE &&
+            jobs.every((job) => job.status === "completed")
+          )
+            return jobs;
+        } catch {
+          // Missing or invalid collector output falls back to the live attempt.
+        }
+      }
       const page = await request(
-        `repos/${repository}/actions/runs/${positiveId(id)}/attempts/${positiveId(attempt)}/jobs?per_page=100&page=1`,
+        `repos/${repository}/actions/runs/${runId}/attempts/${runAttempt}/jobs?per_page=${JOB_PAGE_SIZE}&page=1`,
       );
-      if (!Array.isArray(page.jobs) || page.jobs.length >= 100)
+      if (!Array.isArray(page?.jobs) || page.jobs.length >= JOB_PAGE_SIZE)
         throw new Error("job_list_incomplete_or_malformed");
-      return page.jobs;
+      return validateAttemptJobPages([page], identity, {
+        requireTotalCount: true,
+      });
     },
     async getStaticEvidence(repository, run, job) {
-      if (job.name !== "Static checks") return null;
-      if (run.run_attempt !== 1) return null;
-      const page = await request(
-        `repos/${repository}/actions/runs/${positiveId(run.id)}/artifacts?per_page=100&page=1`,
+      const artifactName = STATIC_EVIDENCE_ARTIFACTS[job.name];
+      const attemptName = staticCheckArtifactName(
+        artifactName,
+        run.run_attempt,
       );
-      const artifact = selectStaticCheckArtifact(page, run, run.run_attempt);
+      if (attemptName === null) return null;
+      const page = await request(
+        `repos/${repository}/actions/runs/${positiveId(run.id)}/artifacts?per_page=1&name=${encodeURIComponent(attemptName)}`,
+      );
+      const artifact = selectStaticCheckArtifact(
+        page,
+        run,
+        run.run_attempt,
+        artifactName,
+      );
       if (!artifact) return null;
       return await readStaticCheckArtifact({
         repository,
@@ -452,7 +503,7 @@ function validateRepository(value) {
     throw new Error("repository must be owner/name");
 }
 function positiveId(value) {
-  if (!Number.isSafeInteger(Number(value)) || Number(value) < 1)
+  if (!isGitHubId(value))
     throw new Error(
       "GitHub run and attempt IDs must be positive safe integers",
     );
@@ -462,7 +513,7 @@ function errorCode(error) {
   return error instanceof Error ? error.message.slice(0, 160) : "unknown_error";
 }
 
-export async function writeFailureReport(
+async function writeFailureReport(
   report,
   outputDirectory = OUTPUT_DIRECTORY,
   summaryPath,
@@ -503,7 +554,9 @@ async function main() {
     process.env.CI_TIMING_MANIFEST ??
     join(BATCH_DIRECTORY, "batch-manifest.json");
   const batchManifest = JSON.parse(await readBoundedFile(batchPath));
-  const api = createGitHubApi();
+  const api = createGitHubApi({
+    collectedJobsDirectory: process.env.CI_COLLECTED_JOBS_DIRECTORY,
+  });
   await reportCiFailures({
     repository,
     defaultBranch,

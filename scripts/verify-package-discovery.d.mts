@@ -1,10 +1,5 @@
-/**
- * Host facts the packaged setup support is derived from.
- *
- * `linuxDistribution` is the distribution record the Hopper installer owner
- * parses; it is absent when no distribution could be read, which leaves
- * installer applicability unknown rather than unsupported.
- */
+import type { PackageVerifierCommands } from "./lib/package-command-owner.mjs";
+
 export interface SetupHostFacts {
   readonly platform: NodeJS.Platform;
   readonly linuxDistribution?: {
@@ -12,11 +7,6 @@ export interface SetupHostFacts {
   };
 }
 
-/**
- * Derive agent setup support from the doctor node check and automated Hopper
- * installer applicability from the facts their owners parse. Applicability is
- * undefined when its owning fact is unavailable.
- */
 export function packageSetupSupport(
   checks:
     | readonly { readonly name: string; readonly ok: boolean }[]
@@ -28,8 +18,8 @@ export function packageSetupSupport(
   hopperSetupSupported: boolean | undefined;
 };
 
-/** Validate --help, --llms, and doctor output and determine host setup support. */
 export function verifyPackageDiscovery(input: {
+  readonly commands: Pick<PackageVerifierCommands, "run" | "runWithStatus">;
   readonly cli: string;
   readonly environment: Readonly<Record<string, string | undefined>>;
 }): Promise<{

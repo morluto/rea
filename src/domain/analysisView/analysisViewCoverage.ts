@@ -1,19 +1,51 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
-import type { AnalysisViewCoverage } from "./analysisView.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { z } from "zod";
 
-/** Coverage for a summary, facet, or single selected object. */
+export const analysisViewCoverageSchema = z.strictObject({
+  status: z.enum(["complete-within-view", "page", "empty"]),
+  examined: z.int().nonnegative(),
+  total: z.int().nonnegative(),
+  next_offset: z.int().nonnegative().nullable(),
+  exhausted: z.boolean(),
+});
+
+const unavailableViewCoverageSchema = z.strictObject({
+  status: z.literal("unavailable"),
+  examined: z.literal(0),
+  total: z.null(),
+  next_offset: z.null(),
+  exhausted: z.literal(false),
+});
+
+export const nullableCollectionViewCoverageSchema = z.discriminatedUnion(
+  "status",
+  [analysisViewCoverageSchema, unavailableViewCoverageSchema],
+);
+
+export type AnalysisViewCoverage = z.output<typeof analysisViewCoverageSchema>;
+
+export const unavailableViewCoverage = (): z.output<
+  typeof unavailableViewCoverageSchema
+> => ({
+  status: "unavailable",
+  examined: 0,
+  total: null,
+  next_offset: null,
+  exhausted: false,
+});
+
 export const completeWithinViewCoverage = (
-  examined: number,
-  total: number,
+  returned: number,
 ): AnalysisViewCoverage => ({
   status: "complete-within-view",
-  examined,
-  total,
+  examined: returned,
+  total: returned,
   next_offset: null,
   exhausted: true,
 });
 
-/** Coverage for a stable page, including an offset past the collection. */
 export const pageViewCoverage = (
   offset: number,
   examined: number,
@@ -29,15 +61,35 @@ export const pageViewCoverage = (
   };
 };
 
-/** Per-field repeated MCP message budget, independent of the selected page. */
+export const selectedViewPage = <
+  Page extends { readonly rows: readonly unknown[]; readonly total: number },
+>(
+  offset: number,
+  { rows, total }: Page,
+): { items: Page["rows"]; coverage: AnalysisViewCoverage } => ({
+  items: rows,
+  coverage: pageViewCoverage(offset, rows.length, total),
+});
+
+export const byteBoundedItemsPage = <
+  Context extends { readonly view: { readonly offset: number } },
+  Page extends {
+    readonly rows: readonly unknown[];
+    readonly total: number;
+    readonly byte_limited: boolean;
+  },
+>(
+  context: Context,
+  page: Page,
+) => {
+  const { items, coverage } = selectedViewPage(context.view.offset, page);
+  return { ...context, items, byte_limited: page.byte_limited, coverage };
+};
+
 export const ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT = 256 * 1024;
 
-// A UTF-16 unit needs at most six JSON bytes, or twelve when that JSON is
-// escaped into MCP text. Reserve both forms across three Evidence projections.
-// This upper bound rejects giant messages without allocating their JSON copies.
 const messageWireBytes = (value: string): number => (value.length * 18 + 6) * 3;
 
-/** Deduplicate and bound messages by count and repeated serialized bytes. */
 export const boundedViewMessages = (
   values: readonly string[],
   parentEvidenceId: string,
@@ -54,7 +106,6 @@ export const boundedViewMessages = (
   );
   if (totalBytes <= ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT) return unique;
 
-  // Reserve notice space only after proving the complete source set does not fit.
   let remaining =
     ANALYSIS_VIEW_MESSAGE_BYTE_LIMIT - messageWireBytes(notice(unique.length));
   const retained = new Set<string>();
@@ -70,3 +121,33 @@ export const boundedViewMessages = (
     ? unique
     : [...uniqueSorted([...retained]), notice(omitted)];
 };
+
+export const boundedViewLimitations = (
+  parent: Pick<AnalysisViewParent, "evidenceId" | "limitations">,
+  reportLimitations?: readonly string[],
+  required?: readonly string[],
+): string[] =>
+  boundedViewMessages(
+    reportLimitations === undefined
+      ? parent.limitations
+      : [...parent.limitations, ...reportLimitations],
+    parent.evidenceId,
+    "limitations",
+    required,
+  );
+
+export const artifactReportContext = <
+  Operation extends string,
+  Digest extends string | null,
+>(
+  parent: AnalysisViewParent,
+  operation: Operation,
+  report: {
+    readonly artifact: { readonly path: string; readonly sha256: Digest };
+    readonly limitations: readonly string[];
+  },
+) => ({
+  ...viewParentIdentity(parent, operation),
+  artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+  limitations: boundedViewLimitations(parent, report.limitations),
+});

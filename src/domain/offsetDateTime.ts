@@ -1,32 +1,39 @@
 import { z } from "zod";
+import { trimTrailing } from "../kernel/trimEdges.js";
+
+const isZeroDigit = (character: string): boolean => character === "0";
+const trimFraction = (digits: string): string =>
+  trimTrailing(digits, isZeroDigit);
 
 export interface OffsetDateTimeInstant {
   readonly epochSecond: number;
-  /** Exact fractional second with insignificant trailing zeroes removed. */
   readonly fraction: string;
 }
 
+const CALENDAR_DATE = String.raw`(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))`;
+const CLOCK_TIME = String.raw`(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?`;
+const UTC_OFFSET = String.raw`(?:Z|[+\x2d](?:[01]\d|2[0-3]):[0-5]\d)`;
+
 /**
- * ISO-8601 date-time that requires an explicit UTC offset.
- *
- * `z.string().datetime({ offset: true })` emits Zod's offset class as `[+-]`.
- * Annex B and `u` mode accept that, but ECMA-262 `v` mode rejects the
- * unescaped `-`, so any tool whose schema carries the pattern is unusable for a
- * client that compiles advertised patterns — schema compilation happens before
- * arguments are supplied, so the whole tools request fails rather than one call.
- *
- * The accepted set is identical to the Zod validator; only the offset class
- * escapes `-`, as `\x2d`, because an escaped `-` inside a character class is
- * removed by `oxlint --fix` as a useless escape.
+ * REA's ISO-8601 timestamps preserve optional seconds and arbitrary fractional
+ * precision, including inputs admitted before Zod 4.6.6 required seconds.
+ * Keep this grammar independent of the installed validator version. The
+ * escaped offset hyphen also compiles in ECMA-262 Unicode-set (`v`) mode.
  */
 export const offsetDateTimeSchema = z
   .string()
   .regex(
-    /^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|(?:[+\x2d](?:[01]\d|2[0-3]):[0-5]\d)))$/u,
+    new RegExp(`^${CALENDAR_DATE}T${CLOCK_TIME}${UTC_OFFSET}$`, "u"),
     "Use an ISO-8601 date-time with an explicit UTC offset",
   );
 
-/** Parse an already validated offset timestamp without losing sub-millisecond precision. */
+export const utcDateTimeSchema = z
+  .string()
+  .regex(
+    new RegExp(`^${CALENDAR_DATE}T${CLOCK_TIME}Z$`, "u"),
+    "Use an ISO-8601 date-time in UTC",
+  );
+
 export const parseOffsetDateTimeInstant = (
   value: string,
 ): OffsetDateTimeInstant => {
@@ -46,11 +53,86 @@ export const parseOffsetDateTimeInstant = (
     );
   return {
     epochSecond: wholeSecondMilliseconds / 1000,
-    fraction: fractionalDigits?.replace(/0+$/u, "") ?? "",
+    fraction: trimFraction(fractionalDigits ?? ""),
   };
 };
 
-/** Convert a Date.now-style integer into the same exact comparison shape. */
+export interface RecordedDateTimeReading {
+  readonly instant: OffsetDateTimeInstant;
+  readonly spelling: {
+    readonly separator: "T" | " ";
+    readonly secondsPresent: boolean;
+    readonly fractionDigits: number;
+    readonly zone: string;
+  };
+}
+
+const inspectRecordedDateTime = (
+  value: string,
+):
+  | { readonly kind: "valid"; readonly reading: RecordedDateTimeReading }
+  | { readonly kind: "invalid" | "unrecognized" } => {
+  const match =
+    /^(\d{4}-\d{2}-\d{2})([T ])(\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:?\d{2})?$/u.exec(
+      value,
+    );
+  if (match === null) return { kind: "unrecognized" };
+  const [, date, separator, time, seconds, fraction = "", zone = ""] = match;
+  const offset =
+    zone === ""
+      ? "Z"
+      : zone === "Z" || zone.includes(":")
+        ? zone
+        : `${zone.slice(0, 3)}:${zone.slice(3)}`;
+  const normalized = offsetDateTimeSchema.safeParse(
+    `${date}T${time}${seconds === undefined ? "" : `:${seconds}`}${fraction === "" ? "" : `.${fraction}`}${offset}`,
+  );
+  if (!normalized.success) return { kind: "invalid" };
+  return {
+    kind: "valid",
+    reading: {
+      instant: parseOffsetDateTimeInstant(normalized.data),
+      spelling: {
+        separator: separator as "T" | " ",
+        secondsPresent: seconds !== undefined,
+        fractionDigits: fraction.length,
+        zone,
+      },
+    },
+  };
+};
+
+export const readRecordedDateTime = (
+  value: string,
+): RecordedDateTimeReading | undefined => {
+  const inspected = inspectRecordedDateTime(value);
+  return inspected.kind === "valid" ? inspected.reading : undefined;
+};
+
+export const readRecordedStart = (
+  value: string,
+):
+  | {
+      readonly instant: OffsetDateTimeInstant;
+      readonly interpretation: "recorded-iso" | "native-date";
+    }
+  | undefined => {
+  const inspected = inspectRecordedDateTime(value);
+  if (inspected.kind === "valid")
+    return {
+      instant: inspected.reading.instant,
+      interpretation: "recorded-iso",
+    };
+  if (inspected.kind === "invalid") return undefined;
+  const milliseconds = Date.parse(value);
+  return Number.isFinite(milliseconds)
+    ? {
+        instant: offsetDateTimeInstantFromEpochMilliseconds(milliseconds),
+        interpretation: "native-date",
+      }
+    : undefined;
+};
+
 export const offsetDateTimeInstantFromEpochMilliseconds = (
   epochMilliseconds: number,
 ): OffsetDateTimeInstant => {
@@ -62,12 +144,14 @@ export const offsetDateTimeInstantFromEpochMilliseconds = (
   const millisecondsWithinSecond = epochMilliseconds - epochSecond * 1000;
   return {
     epochSecond,
-    fraction: fractionalSecondFromMilliseconds(millisecondsWithinSecond),
+    fraction: secondsFromMilliseconds(millisecondsWithinSecond).fraction,
   };
 };
 
-const fractionalSecondFromMilliseconds = (milliseconds: number): string => {
-  if (milliseconds === 0) return "";
+const secondsFromMilliseconds = (
+  milliseconds: number,
+): { readonly seconds: number; readonly fraction: string } => {
+  if (milliseconds === 0) return { seconds: 0, fraction: "" };
   const [coefficient = "", exponentText] = String(milliseconds)
     .toLowerCase()
     .split("e");
@@ -78,16 +162,48 @@ const fractionalSecondFromMilliseconds = (milliseconds: number): string => {
   const digits = coefficient.replace(".", "");
   const fraction =
     decimalPosition <= 0
-      ? `0.${"0".repeat(-decimalPosition)}${digits}`
-      : decimalPosition < digits.length
-        ? `${digits.slice(0, decimalPosition)}.${digits.slice(decimalPosition)}`
-        : `${digits}${"0".repeat(decimalPosition - digits.length)}`;
-  return (
-    fraction.includes(".") ? fraction.slice(fraction.indexOf(".") + 1) : ""
-  ).replace(/0+$/u, "");
+      ? "0".repeat(-decimalPosition) + digits
+      : digits.slice(decimalPosition);
+  return {
+    seconds:
+      decimalPosition <= 0
+        ? 0
+        : Number(digits.slice(0, decimalPosition).padEnd(decimalPosition, "0")),
+    fraction: trimFraction(fraction),
+  };
 };
 
-/** Compare instants exactly while treating absent fraction digits as zeroes. */
+export const addOffsetDateTimeMilliseconds = (
+  start: OffsetDateTimeInstant,
+  milliseconds: number,
+): OffsetDateTimeInstant | undefined => {
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) return undefined;
+  if (milliseconds === 0) return start;
+  const duration = secondsFromMilliseconds(milliseconds);
+  const wholeSeconds = start.epochSecond + duration.seconds;
+  if (!Number.isSafeInteger(wholeSeconds)) return undefined;
+  const length = Math.max(start.fraction.length, duration.fraction.length);
+  const digits: string[] = [];
+  let carry = 0;
+  for (let index = length - 1; index >= 0; index--) {
+    const sum =
+      (start.fraction.charCodeAt(index) || 48) -
+      48 +
+      (duration.fraction.charCodeAt(index) || 48) -
+      48 +
+      carry;
+    digits.push(String(sum % 10));
+    carry = Math.floor(sum / 10);
+  }
+  const epochSecond = wholeSeconds + carry;
+  return Number.isSafeInteger(epochSecond)
+    ? {
+        epochSecond,
+        fraction: trimFraction(digits.reverse().join("")),
+      }
+    : undefined;
+};
+
 export const compareOffsetDateTimeInstants = (
   left: OffsetDateTimeInstant,
   right: OffsetDateTimeInstant,

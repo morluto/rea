@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { observedSymlinkTarget } from "../symlinkTarget.js";
+import { utcDateTimeSchema } from "../offsetDateTime.js";
 import { jsonValueSchema } from "../jsonValue.js";
 
 import { normalizationSchema } from "./processScenario.js";
@@ -15,16 +17,13 @@ import {
   type ProcessCaptureTruncationDetails,
 } from "./processCaptureCoverage.js";
 
-/** Normalized raw PTY chunk, preserving transport-level output differences. */
 export interface TerminalFrame {
   readonly sequence: number;
   readonly at_ms: number;
   readonly data: string;
-  /** Original PTY text when normalization changed it; older captures may omit it. */
   readonly raw_data?: string | undefined;
 }
 
-/** Serialized terminal state after interpreting control and resize sequences. */
 export interface RenderedTerminalFrame {
   readonly sequence: number;
   readonly at_ms: number;
@@ -37,32 +36,43 @@ export interface RenderedTerminalFrame {
   readonly serialized_state: string;
 }
 
-/** Scheduled terminal interaction with its observed dispatch outcome. */
-export interface InteractionEvent {
-  readonly sequence: number;
-  readonly scheduled_at_ms: number;
-  readonly dispatched_at_ms: number;
-  readonly type: "input" | "resize" | "signal";
-  readonly data: string;
-  readonly outcome: "dispatched" | "target_exited" | "failed";
-}
+const interactionEventSchema = z
+  .object({
+    sequence: z.int().nonnegative(),
+    scheduled_at_ms: z.int().nonnegative(),
+    dispatched_at_ms: z.int().nonnegative(),
+    type: z.enum(["input", "resize", "signal"]),
+    data: z.string(),
+    sensitive: z.literal(true).optional(),
+    input_bytes: z.int().nonnegative().optional(),
+    outcome: z.enum(["dispatched", "target_exited", "failed"]),
+  })
+  .superRefine((event, context) => {
+    if (
+      (event.sensitive === true) !== (event.input_bytes !== undefined) ||
+      (event.sensitive === true &&
+        (event.type !== "input" || event.data !== ""))
+    )
+      context.addIssue({
+        code: "custom",
+        message:
+          "Private input facts require input type, empty data, sensitive: true and input_bytes together.",
+      });
+  });
+export type InteractionEvent = Readonly<z.infer<typeof interactionEventSchema>>;
 
-/** Observed finalization attempts after a deadline fired. */
 export interface ProcessCaptureFinalization {
   readonly requested_ms: number;
   readonly elapsed_ms: number | null;
-  /** Code the PTY reported for an exit not caused by a signal; otherwise null. */
   readonly exit_code: number | null;
   readonly signals: readonly {
     readonly signal: "SIGTERM" | "SIGKILL";
     readonly sent_at_ms: number;
     readonly delivery: "signaled" | "gone" | "identity-changed" | "unverified";
-    /** Why delivery could not be verified; present only for unverified attempts. */
     readonly reason?: string | undefined;
   }[];
 }
 
-/** One filesystem state used for before/after comparison. */
 interface FileStateIdentity {
   readonly path: string;
   readonly mode: number;
@@ -79,7 +89,8 @@ export type FileState = FileStateIdentity &
     | {
         readonly type: "symlink";
         readonly sha256: null;
-        readonly symlink_target: string;
+        readonly symlink_target: string | null;
+        readonly symlink_target_hex: string;
       }
     | {
         readonly type: "directory" | "other";
@@ -88,11 +99,9 @@ export type FileState = FileStateIdentity &
       }
   );
 
-/** Complete metadata returned for one root-aliased filesystem checkpoint. */
 export interface ProcessFilesystemSnapshot {
   readonly files: readonly FileState[];
   readonly truncated: boolean;
-  /** Root aliases whose path enumeration was exhausted, regardless of hash coverage. */
   readonly completeRoots: readonly string[];
   readonly coverage: FilesystemCoverage;
 }
@@ -126,7 +135,6 @@ type FileEffect = FileEffectIdentity &
       }
   );
 
-/** A sampled owned-process observation; sampling cannot prove syscall completeness. */
 export interface ProcessSample {
   readonly at_ms: number;
   readonly pid: number;
@@ -136,7 +144,6 @@ export interface ProcessSample {
   readonly session_id: number | null;
 }
 
-/** Initial or final filesystem snapshot selected for observation. */
 export interface FilesystemCheckpoint {
   readonly name: string;
   readonly at_ms: number;
@@ -145,7 +152,6 @@ export interface FilesystemCheckpoint {
   readonly truncated: boolean;
 }
 
-/** Capture collection whose members participate in global observation order. */
 export const PROCESS_CAPTURE_EVENT_COLLECTIONS = [
   "frames",
   "rendered_frames",
@@ -158,20 +164,17 @@ export const PROCESS_CAPTURE_EVENT_COLLECTIONS = [
 export type ProcessCaptureEventCollection =
   (typeof PROCESS_CAPTURE_EVENT_COLLECTIONS)[number];
 
-/** One reference from global observation order into a capture collection. */
 export interface ProcessCaptureEventJournalEntry {
   readonly capture_order: number;
   readonly collection: ProcessCaptureEventCollection;
   readonly index: number;
 }
 
-/** Shared observation callback used by every process-capture producer. */
 export type RecordProcessCaptureEvent = (
   collection: ProcessCaptureEventCollection,
   index: number,
 ) => void;
 
-/** Observed process-tree settlement and the cleanup required by that state. */
 export type ProcessSettlement =
   | VerifiedProcessSettlement
   | {
@@ -184,13 +187,32 @@ export type VerifiedProcessSettlement =
   | {
       readonly state: "quiesced";
       readonly elapsed_ms: number;
-      readonly cleanup_outcome: "not_required";
+      readonly cleanup_outcome: "not_required" | "cleaned";
     }
   | {
       readonly state: "alive_at_deadline" | "unverifiable";
       readonly elapsed_ms: number;
       readonly cleanup_outcome: "cleaned" | "failed";
     };
+
+export const processCaptureRootProcessSchema = z.discriminatedUnion("state", [
+  z.strictObject({
+    state: z.literal("observed"),
+    pid: z.int().positive(),
+    start_time: z.string().min(1),
+  }),
+  z.strictObject({ state: z.literal("withheld-by-caller") }),
+  z.strictObject({ state: z.literal("unknown"), reason: z.string().min(1) }),
+]);
+
+export type ProcessCaptureRootProcess =
+  | {
+      readonly state: "observed";
+      readonly pid: number;
+      readonly start_time: string;
+    }
+  | { readonly state: "withheld-by-caller" }
+  | { readonly state: "unknown"; readonly reason: string };
 
 /**
  * Process capture observation set.
@@ -211,14 +233,13 @@ export interface UnverifiedProcessCapture {
     readonly comparison_contract: Readonly<Record<string, unknown>>;
     readonly full_scenario_sha256: string;
     readonly comparison_contract_sha256: string;
-    /** Digest of the selected file sampled before spawn, when readable. */
     readonly selected_executable_sha256: string | null;
-    /** Digest associated with the launch only when path metadata stayed stable across spawn. */
     readonly executable_sha256: string | null;
     readonly executable_identity: {
       readonly state: "path_metadata_unchanged" | "unknown";
       readonly reason: string | null;
     };
+    readonly root_process: ProcessCaptureRootProcess;
     readonly normalization_sha256: string;
   };
   readonly normalization: z.infer<typeof normalizationSchema>;
@@ -234,13 +255,11 @@ export interface UnverifiedProcessCapture {
   readonly settlement: VerifiedProcessSettlement;
   readonly process_samples: readonly ProcessSample[];
   readonly filesystem_checkpoints: readonly FilesystemCheckpoint[];
-  /** Global observation order across independently recorded collections. */
   readonly event_journal: readonly ProcessCaptureEventJournalEntry[];
   readonly files_before: readonly FileState[];
   readonly files_after: readonly FileState[];
   readonly filesystem_effects: readonly FileEffect[];
   readonly truncated: boolean;
-  /** Per-source accounting for the producer's actual capture coverage. */
   readonly truncation_details: ProcessCaptureTruncationDetails;
   readonly limitations: readonly string[];
   readonly residual_unknowns: readonly {
@@ -258,7 +277,6 @@ export interface UnverifiedProcessCapture {
   readonly cleanup: {
     readonly owned_process_group: "verified";
     readonly temporary_root: "removed";
-    /** Unrelated processes whose ownership token the host could not expose. */
     readonly unverified_processes?:
       | readonly UnverifiedCleanupProcess[]
       | undefined;
@@ -267,17 +285,15 @@ export interface UnverifiedProcessCapture {
 
 const fileStateShape = {
   path: z.string(),
-  mode: z.number().int().nonnegative(),
-  size: z.number().int().nonnegative(),
+  mode: z.int().nonnegative(),
+  size: z.int().nonnegative(),
 };
 
-/** An unrelated process left untouched because its ownership is unknown. */
 export interface UnverifiedCleanupProcess {
   readonly pid: number;
   readonly reason: string;
 }
 
-/** A resource cleanup result retained when observations cannot be verified. */
 export interface ProcessCaptureResourceCleanup {
   readonly state: "cleaned" | "failed" | "unverified" | "not_required";
   readonly reason: string | null;
@@ -292,12 +308,10 @@ export interface ProcessCaptureCleanupReport {
   readonly temporary_root: ProcessCaptureResourceCleanup;
 }
 
-/** One observation field that may be unavailable when capture completion fails. */
 export type PartialProcessObservationField<T> =
   | { readonly state: "available"; readonly value: T }
   | { readonly state: "unavailable"; readonly reason: string };
 
-/** Available and unavailable fields when a run never becomes a full capture. */
 export interface IncompleteProcessCaptureObservations {
   readonly target_pid: PartialProcessObservationField<number>;
   readonly frames: PartialProcessObservationField<readonly TerminalFrame[]>;
@@ -333,6 +347,9 @@ export interface IncompleteProcessCaptureObservations {
   readonly manifest: PartialProcessObservationField<
     UnverifiedProcessCapture["manifest"]
   >;
+  readonly residual_unknowns?:
+    | UnverifiedProcessCapture["residual_unknowns"]
+    | undefined;
 }
 
 const fileStateSchema = z.discriminatedUnion("type", [
@@ -345,12 +362,24 @@ const fileStateSchema = z.discriminatedUnion("type", [
       .nullable(),
     symlink_target: z.null(),
   }),
-  z.object({
-    ...fileStateShape,
-    type: z.literal("symlink"),
-    sha256: z.null(),
-    symlink_target: z.string(),
-  }),
+  z
+    .object({
+      ...fileStateShape,
+      type: z.literal("symlink"),
+      sha256: z.null(),
+      symlink_target: z.string().nullable(),
+      symlink_target_hex: z.string().regex(/^(?:[a-f0-9]{2})+$/u),
+    })
+    .superRefine((file, context) => {
+      const { text } = observedSymlinkTarget(
+        Buffer.from(file.symlink_target_hex, "hex"),
+      );
+      if (file.symlink_target !== text)
+        context.addIssue({
+          code: "custom",
+          message: "Symlink target text contradicts its exact bytes",
+        });
+    }),
   z.object({
     ...fileStateShape,
     type: z.enum(["directory", "other"]),
@@ -358,7 +387,6 @@ const fileStateSchema = z.discriminatedUnion("type", [
     symlink_target: z.null(),
   }),
 ]);
-/** Canonical checkpoint facts retained even when capture completion fails. */
 export const processFilesystemSnapshotSchema = z.strictObject({
   files: z.array(fileStateSchema),
   truncated: z.boolean(),
@@ -392,34 +420,33 @@ const fileEffectSchema = z.discriminatedUnion("status", [
     reason: z.string().min(1),
   }),
 ]);
-/** Exact serialized shape of a process capture. */
 const processSettlementSchema = z.discriminatedUnion("state", [
   z.object({
     state: z.literal("quiesced"),
-    elapsed_ms: z.number().int().nonnegative(),
-    cleanup_outcome: z.enum(["not_required", "failed"]),
+    elapsed_ms: z.int().nonnegative(),
+    cleanup_outcome: z.enum(["not_required", "cleaned", "failed"]),
   }),
   z.object({
     state: z.enum(["alive_at_deadline", "unverifiable"]),
-    elapsed_ms: z.number().int().nonnegative(),
+    elapsed_ms: z.int().nonnegative(),
     cleanup_outcome: z.enum(["cleaned", "failed"]),
   }),
 ]);
 
 const unverifiedCleanupProcessesSchema = z.array(
-  z.strictObject({ pid: z.number().int().positive(), reason: z.string() }),
+  z.strictObject({ pid: z.int().positive(), reason: z.string() }),
 );
 
 const processCaptureFinalizationSchema = z
   .strictObject({
-    requested_ms: z.number().int().safe().positive(),
-    elapsed_ms: z.number().int().nonnegative().nullable(),
-    exit_code: z.number().int().nonnegative().nullable(),
+    requested_ms: z.int().safe().positive(),
+    elapsed_ms: z.int().nonnegative().nullable(),
+    exit_code: z.int().nonnegative().nullable(),
     signals: z
       .array(
         z.strictObject({
           signal: z.enum(["SIGTERM", "SIGKILL"]),
-          sent_at_ms: z.number().int().nonnegative(),
+          sent_at_ms: z.int().nonnegative(),
           delivery: z.enum([
             "signaled",
             "gone",
@@ -455,8 +482,8 @@ const processCaptureShapeSchema = z.strictObject({
     platform: z.string().min(1),
     architecture: z.string().min(1),
     pty_backend: z.literal("node-pty"),
-    started_at: z.iso.datetime(),
-    completed_at: z.iso.datetime(),
+    started_at: utcDateTimeSchema,
+    completed_at: utcDateTimeSchema,
     scenario: z.record(z.string(), jsonValueSchema),
     comparison_contract: z.record(z.string(), jsonValueSchema),
     full_scenario_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -473,72 +500,64 @@ const processCaptureShapeSchema = z.strictObject({
       state: z.enum(["path_metadata_unchanged", "unknown"]),
       reason: z.string().nullable(),
     }),
+    root_process: processCaptureRootProcessSchema,
     normalization_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
   }),
   normalization: normalizationSchema,
   frames: z.array(
     z.object({
-      sequence: z.number().int().nonnegative(),
-      at_ms: z.number().int().nonnegative(),
+      sequence: z.int().nonnegative(),
+      at_ms: z.int().nonnegative(),
       data: z.string(),
       raw_data: z.string().optional(),
     }),
   ),
   rendered_frames: z.array(
     z.object({
-      sequence: z.number().int().nonnegative(),
-      at_ms: z.number().int().nonnegative(),
-      columns: z.number().int().positive(),
-      rows: z.number().int().positive(),
-      cursor_x: z.number().int().nonnegative(),
-      cursor_y: z.number().int().nonnegative(),
+      sequence: z.int().nonnegative(),
+      at_ms: z.int().nonnegative(),
+      columns: z.int().positive(),
+      rows: z.int().positive(),
+      cursor_x: z.int().nonnegative(),
+      cursor_y: z.int().nonnegative(),
       active_buffer: z.enum(["normal", "alternate"]),
       lines: z.array(z.string()),
       serialized_state: z.string(),
     }),
   ),
-  interaction_events: z.array(
-    z.object({
-      sequence: z.number().int().nonnegative(),
-      scheduled_at_ms: z.number().int().nonnegative(),
-      dispatched_at_ms: z.number().int().nonnegative(),
-      type: z.enum(["input", "resize", "signal"]),
-      data: z.string(),
-      outcome: z.enum(["dispatched", "target_exited", "failed"]),
-    }),
-  ),
+  interaction_events: z.array(interactionEventSchema),
   exit: z.object({
-    code: z.number().int().nullable(),
-    signal: z.number().int().nullable(),
+    code: z.int().nullable(),
+    signal: z.int().nullable(),
     reason: z.enum(["exited", "timeout", "idle_timeout"]),
     finalization: processCaptureFinalizationSchema.optional(),
   }),
   settlement: z.discriminatedUnion("state", [
     z.object({
       state: z.literal("quiesced"),
-      elapsed_ms: z.number().int().nonnegative(),
-      cleanup_outcome: z.literal("not_required"),
+      elapsed_ms: z.int().nonnegative(),
+      cleanup_outcome: z.enum(["not_required", "cleaned"]),
     }),
     z.object({
       state: z.enum(["alive_at_deadline", "unverifiable"]),
-      elapsed_ms: z.number().int().nonnegative(),
+      elapsed_ms: z.int().nonnegative(),
       cleanup_outcome: z.enum(["cleaned", "failed"]),
     }),
   ]),
   process_samples: z.array(
     z.object({
-      at_ms: z.number().int().nonnegative(),
-      pid: z.number().int().positive(),
-      parent_pid: z.number().int().nonnegative(),
+      at_ms: z.int().nonnegative(),
+      pid: z.int().positive(),
+      parent_pid: z.int().nonnegative(),
       command: z.string(),
-      process_group_id: z.number().int().positive().nullable(),
-      session_id: z.number().int().nonnegative().nullable(),
+      process_group_id: z.int().positive().nullable(),
+      session_id: z.int().nonnegative().nullable(),
     }),
   ),
   filesystem_checkpoints: z.array(
     z.object({
       name: z.enum(["before", "after_settlement"]),
-      at_ms: z.number().int().nonnegative(),
+      at_ms: z.int().nonnegative(),
       files: z.array(fileStateSchema),
       effects: z.array(fileEffectSchema),
       truncated: z.boolean(),
@@ -546,9 +565,9 @@ const processCaptureShapeSchema = z.strictObject({
   ),
   event_journal: z.array(
     z.object({
-      capture_order: z.number().int().nonnegative(),
+      capture_order: z.int().nonnegative(),
       collection: z.enum(PROCESS_CAPTURE_EVENT_COLLECTIONS),
-      index: z.number().int().nonnegative(),
+      index: z.int().nonnegative(),
     }),
   ),
   files_before: z.array(fileStateSchema),
@@ -594,7 +613,7 @@ const partialObservationFieldSchema = <Schema extends z.ZodType>(
   ]);
 
 const incompleteProcessCaptureObservationsSchema = z.strictObject({
-  target_pid: partialObservationFieldSchema(z.number().int().positive()),
+  target_pid: partialObservationFieldSchema(z.int().positive()),
   frames: partialObservationFieldSchema(processCaptureShapeSchema.shape.frames),
   rendered_frames: partialObservationFieldSchema(
     processCaptureShapeSchema.shape.rendered_frames,
@@ -604,8 +623,8 @@ const incompleteProcessCaptureObservationsSchema = z.strictObject({
   ),
   exit: partialObservationFieldSchema(
     z.strictObject({
-      code: z.number().int().nullable(),
-      signal: z.number().int().nullable(),
+      code: z.int().nullable(),
+      signal: z.int().nullable(),
       reason: z.enum(["exited", "timeout", "idle_timeout", "cancelled"]),
       finalization: processCaptureFinalizationSchema.optional(),
     }),
@@ -616,7 +635,7 @@ const incompleteProcessCaptureObservationsSchema = z.strictObject({
   settlement: partialObservationFieldSchema(
     z.strictObject({
       state: z.enum(["quiesced", "alive_at_deadline", "unverifiable"]),
-      elapsed_ms: z.number().int().nonnegative(),
+      elapsed_ms: z.int().nonnegative(),
     }),
   ),
   process_samples: partialObservationFieldSchema(
@@ -632,6 +651,8 @@ const incompleteProcessCaptureObservationsSchema = z.strictObject({
   manifest: partialObservationFieldSchema(
     processCaptureShapeSchema.shape.manifest,
   ),
+  residual_unknowns:
+    processCaptureShapeSchema.shape.residual_unknowns.optional(),
 });
 
 const partialCleanupReportSchema = z.strictObject({
@@ -652,7 +673,6 @@ const incompleteCaptureObservationSchema = z.strictObject({
   observations: incompleteProcessCaptureObservationsSchema,
 });
 
-/** Validated, non-comparable process observations attached to execution or cleanup errors. */
 export const partialProcessCaptureObservationSchema = z
   .union([
     completedCaptureObservationSchema.extend(
@@ -776,7 +796,10 @@ export const partialProcessCaptureObservationSchema = z
       capture.settlement.state === "quiesced"
         ? {
             ...capture.settlement,
-            cleanup_outcome: "not_required" as const,
+            cleanup_outcome:
+              capture.settlement.cleanup_outcome === "cleaned"
+                ? ("cleaned" as const)
+                : ("not_required" as const),
           }
         : { ...capture.settlement, cleanup_outcome: "cleaned" as const };
     const validationCapture: UnverifiedProcessCapture = {
@@ -795,12 +818,10 @@ export const partialProcessCaptureObservationSchema = z
       });
   });
 
-/** One collected payload: completed capture data or explicit unavailable fields. */
 export type PartialProcessCaptureObservation = z.infer<
   typeof partialProcessCaptureObservationSchema
 >;
 
-/** Exact serialized shape plus all process-capture semantic invariants. */
 export const processCaptureSchema = processCaptureShapeSchema
   .superRefine((capture, context) => {
     if (capture.settlement.cleanup_outcome === "failed")

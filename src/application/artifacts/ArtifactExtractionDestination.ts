@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 
-/** Choose a fresh temporary destination for an artifact extraction. */
-export const createArtifactExtractionDestination = (): string =>
-  join(tmpdir(), `rea-extracted-${randomUUID()}`);
+export const createArtifactExtractionDestination = (
+  outputRoot?: string,
+): string =>
+  outputRoot ?? absoluteCallerPath(`${tmpdir()}/rea-extracted-${randomUUID()}`);

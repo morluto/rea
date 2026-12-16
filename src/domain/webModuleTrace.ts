@@ -1,22 +1,18 @@
 import { z } from "zod";
 
-import { digestSchema } from "./digests.js";
-import { localPathStringSchema } from "./localPath.js";
+import { jsonObjectSchema } from "./jsonValue.js";
+import { artifactReportSourceSchema } from "./artifactReportSource.js";
+import { absoluteLocalPathStringSchema } from "./localPath.js";
 import {
   exportedWebScriptSchema,
   webScriptExportManifestSchema,
 } from "./webScriptExport.js";
 
-/** Inspect one captured script's native ES module relationships. */
 export const webModuleTraceInputSchema = z.strictObject({
-  manifest_path: localPathStringSchema.describe(
+  manifest_path: absoluteLocalPathStringSchema.describe(
     "Absolute path to an export_web_scripts manifest",
   ),
-  script_index: z
-    .number()
-    .int()
-    .min(0)
-    .describe("Zero-based index in manifest.scripts"),
+  script_index: z.int().min(0).describe("Zero-based index in manifest.scripts"),
   importer_url: z
     .string()
     .min(1)
@@ -26,7 +22,7 @@ export const webModuleTraceInputSchema = z.strictObject({
     ),
   import_map: z
     .strictObject({
-      path: localPathStringSchema.describe(
+      path: absoluteLocalPathStringSchema.describe(
         "Absolute local import-map JSON path; no fetch",
       ),
       base_url: z
@@ -38,21 +34,15 @@ export const webModuleTraceInputSchema = z.strictObject({
 });
 export type WebModuleTraceInput = z.output<typeof webModuleTraceInputSchema>;
 
-/** Byte identity of one selected local artifact. */
-export const webModuleFileSchema = z.strictObject({
-  path: z.string().min(1),
-  sha256: digestSchema,
-  bytes: z.number().int().min(0),
-});
+export const webModuleFileSchema = artifactReportSourceSchema(z.int().min(0));
 export type WebModuleFile = z.output<typeof webModuleFileSchema>;
 
 const positionSchema = z.strictObject({
-  offset: z.number().int().min(0),
-  line: z.number().int().min(1),
-  column: z.number().int().min(0),
+  offset: z.int().min(0),
+  line: z.int().min(1),
+  column: z.int().min(0),
 });
 
-/** Parser observations do not assert that a dependency was loaded. */
 export const webModuleImportSchema = z.strictObject({
   kind: z.enum(["static-import", "re-export", "dynamic-import"]),
   specifier: z.string().nullable(),
@@ -62,20 +52,48 @@ export const webModuleImportSchema = z.strictObject({
 });
 export type WebModuleImport = z.output<typeof webModuleImportSchema>;
 
-/** Native resolver output, including the engine's exact failure text. */
 export const webModuleResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("resolved"), url: z.string().min(1) }),
   z.strictObject({ state: z.literal("rejected"), message: z.string() }),
 ]);
 export type WebModuleResolution = z.output<typeof webModuleResolutionSchema>;
 
+export const webModuleResolutionBatchSchema = z.strictObject({
+  engine: z.strictObject({ id: z.string().min(1), version: z.string().min(1) }),
+  resolutions: z.array(webModuleResolutionSchema),
+  diagnostics: z.array(z.string()),
+  rawResult: jsonObjectSchema,
+});
+export type WebModuleResolutionBatch = z.output<
+  typeof webModuleResolutionBatchSchema
+>;
+
+export const webModuleResolutionRequestSchema = z.strictObject({
+  importerUrl: z.string().min(1),
+  importMap: z
+    .strictObject({ baseUrl: z.string().min(1), value: jsonObjectSchema })
+    .nullable(),
+  specifiers: z.array(z.string()).readonly(),
+});
+export type WebModuleResolutionRequest = z.output<
+  typeof webModuleResolutionRequestSchema
+>;
+
+export const webModuleResolutionObservationSchema = z.strictObject({
+  kind: z.literal("web-module-resolution"),
+  request: webModuleResolutionRequestSchema,
+  batch: webModuleResolutionBatchSchema,
+});
+export type WebModuleResolutionObservation = z.output<
+  typeof webModuleResolutionObservationSchema
+>;
+
 const candidateSchema = z.strictObject({
-  script_index: z.number().int().min(0),
+  script_index: z.int().min(0),
   match: z.enum(["exact-reported-url", "response-url-without-fragment"]),
   script: exportedWebScriptSchema,
 });
 
-/** Complete outgoing imports with captured candidates and explicit unknowns. */
 export const webModuleTraceResultSchema = z.strictObject({
   manifest: webModuleFileSchema.extend({
     reported_output_directory: z.string(),
@@ -88,7 +106,7 @@ export const webModuleTraceResultSchema = z.strictObject({
     }).shape,
   }),
   source: webModuleFileSchema.extend({
-    script_index: z.number().int().min(0),
+    script_index: z.int().min(0),
     script: exportedWebScriptSchema,
   }),
   importer: z.strictObject({

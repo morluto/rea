@@ -1,26 +1,33 @@
 #!/usr/bin/env node
 
+import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 import { createEvidence } from "../../../dist/domain/evidence.js";
-import { PrivateRuntimeRoot } from "../../../dist/process/PrivateRuntimeRoot.js";
+import { VerifierFixture } from "../../lib/verifier-fixture.mjs";
 import {
   OwnedCommandFailure,
   runOwnedCommand,
 } from "../../../dist/process/OwnedCommand.js";
-import { closeVerifierResources } from "../../lib/verifier-cleanup.mjs";
 import {
-  matchesStructuredScopeExpectation,
-  structuredScopeExpectationsSchema,
-} from "../../lib/javascript-file-scope-oracle.mjs";
+  closeVerifierResources,
+  withVerifierCleanup,
+} from "../../lib/verifier-cleanup.mjs";
+import { importVerifierSource } from "../../lib/verifier-source-loader.mjs";
+import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+
+const { matchesStructuredScopeExpectation, structuredScopeExpectationsSchema } =
+  await importVerifierSource(
+    new URL("../../lib/javascript-file-scope-oracle.mts", import.meta.url).href,
+  );
 
 const { values } = parseArgs({
   options: {
@@ -89,24 +96,23 @@ const environment = {
   REA_ANALYSIS_PROVIDER: "auto",
   HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
 };
-const transport = new StdioClientTransport({
+const transport = await createOwnedMcpStdioTransport({
   command: process.execPath,
-  args: [fileURLToPath(new URL("../../rea.mjs", import.meta.url)), "mcp"],
+  arguments: [fileURLToPath(new URL("../../rea.mjs", import.meta.url)), "mcp"],
+  hostEnvironment: getDefaultEnvironment(),
   env: environment,
-  stderr: "pipe",
+  expectedCommand: null,
+  sweepTokenOwnedProcesses: true,
 });
-const client = new Client({
-  name: "javascript-native-handoff-verifier",
-  version: "1",
-});
+const client = completeEvidenceClient(
+  new Client({
+    name: "javascript-native-handoff-verifier",
+    version: "1",
+  }),
+);
 const serialize = (value) => JSON.stringify(value);
 const digest = (value) =>
   createHash("sha256").update(serialize(value)).digest("hex");
-const fileDigest = async (path) => {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest("hex");
-};
 const simulatedNativeEvidence = (path, sha256) =>
   createEvidence(
     { path, sha256, format: "raw-binary" },
@@ -122,8 +128,14 @@ const simulatedNativeEvidence = (path, sha256) =>
     },
   );
 let temporary;
-let primaryError;
-let retainTemporary = false;
+const closeMcp = [() => client.close(), () => transport.close()];
+const openTemporary = async () => {
+  const fixture = await VerifierFixture.open({
+    prefix: "rea-native-handoff-verifier-",
+  });
+  for (const close of closeMcp) fixture.releaseAfter(close);
+  return fixture;
+};
 let report;
 const ownedCommand = async (command, arguments_, timeoutMs = 60_000) => {
   try {
@@ -140,17 +152,22 @@ const ownedCommand = async (command, arguments_, timeoutMs = 60_000) => {
       { timeoutMs, diagnosticBytes: 16 * 1024 * 1024 },
     );
   } catch (cause) {
-    retainTemporary ||=
-      cause instanceof OwnedCommandFailure && cause.cleanupOwner !== undefined;
+    if (
+      cause instanceof OwnedCommandFailure &&
+      cause.cleanupOwner !== undefined
+    )
+      temporary.retain(
+        `Command cleanup is incomplete; retaining its private inputs at ${temporary.path}.`,
+      );
     throw cause;
   }
 };
-try {
-  const archiveSha256 = await fileDigest(values.artifact);
+await withVerifierCleanup(async () => {
+  const archiveSha256 = await sha256File(values.artifact);
   const companion = join(`${values.artifact}.unpacked`, values["addon-path"]);
   let companionSha256 = null;
   try {
-    companionSha256 = await fileDigest(companion);
+    companionSha256 = await sha256File(companion);
   } catch (cause) {
     if (cause?.code !== "ENOENT") throw cause;
   }
@@ -159,7 +176,6 @@ try {
   const native = simulatedNativeEvidence(companion, values["native-sha256"]);
   const container = simulatedNativeEvidence(values.artifact, archiveSha256);
   await client.connect(transport);
-  transport.stderr?.on("data", () => undefined);
   const tools = (await client.listTools()).tools;
   const catalog = tools.map(({ name, description, inputSchema }) => ({
     name,
@@ -217,7 +233,7 @@ try {
   const timedOut = preparation.wire_response.isError === true;
   assert.equal(timedOut, values["expect-timeout"]);
   if (!timedOut)
-    assert.equal(preparation.response.subject.digest.sha256, archiveSha256);
+    assert.equal(preparation.response.subject.identity.sha256, archiveSha256);
   const sourceId = timedOut
     ? preparation.response.error.details.partial_observation.evidence_id
     : preparation.response.normalized_result.parent_evidence_id;
@@ -313,9 +329,7 @@ try {
   }
   let cliParity = null;
   if (values["cli-parity"]) {
-    temporary = await PrivateRuntimeRoot.create({
-      prefix: "rea-native-handoff-verifier-",
-    });
+    temporary = await openTemporary();
     const bundlePath = join(temporary.path, "bundle.json");
     const exported = await client.callTool({
       name: "export_evidence_bundle",
@@ -335,8 +349,6 @@ try {
           node.observations.some(({ properties }) => properties.path === path),
         );
         assert.ok(matchingNodes.length > 0, `Missing retained path: ${path}`);
-        // Diagnostic validation of the complete backend record is distinct
-        // from the inline native analyst task used by this control's tokens.
         structuredScopes.push({
           source: "exported-parent-validation",
           path,
@@ -347,8 +359,6 @@ try {
         });
       }
     const request = join(temporary.path, "trace.json");
-    // The CLI's portable file contract takes complete Evidence; MCP resolves a
-    // same-session reference into the same shared application workflow.
     await writeFile(request, serialize({ ...query, application: parent }));
     const result = await ownedCommand(
       process.execPath,
@@ -380,9 +390,7 @@ try {
     );
   let tokenCosts = null;
   if (values["tokenizer-python"]) {
-    temporary ??= await PrivateRuntimeRoot.create({
-      prefix: "rea-native-handoff-verifier-",
-    });
+    temporary ??= await openTemporary();
     const input = join(temporary.path, "token-input.json");
     await writeFile(
       input,
@@ -460,23 +468,5 @@ print(json.dumps(dict(tokenizer='cl100k_base',tiktoken_version=tiktoken.__versio
     assert.ok(safeIdentity, "Native identity/linkage oracle failed");
     assert.ok(safeApplicability, "File analysis applicability oracle failed");
   }
-} catch (cause) {
-  primaryError = cause;
-  throw cause;
-} finally {
-  await closeVerifierResources(
-    [
-      () => client.close(),
-      () => transport.close(),
-      async () => {
-        if (retainTemporary)
-          throw new Error(
-            `Command cleanup incomplete; retaining owned inputs at ${temporary?.path}.`,
-          );
-        await temporary?.close();
-      },
-    ],
-    primaryError,
-  );
-}
+}, [() => temporary?.release() ?? closeVerifierResources(closeMcp)]);
 console.log(serialize(report));

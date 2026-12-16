@@ -1,16 +1,22 @@
 import * as extensionModule from "../../../src/ghidra/extensions/GhidraExtensions.js";
 import { createHash } from "node:crypto";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
 import { GhidraClient } from "../../../src/ghidra/GhidraClient.js";
 import { GhidraHeadlessLauncher } from "../../../src/ghidra/GhidraLauncher.js";
 import { GhidraProvider } from "../../../src/ghidra/GhidraProvider.js";
 import { ghidraProfileInstallationHost } from "../../../src/ghidra/GhidraInstallation.fixture.js";
 import { silentLogger } from "../../../src/logger.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
-import { readFile, rename, writeFile, type FileHandle } from "node:fs/promises";
-import { join } from "node:path";
+import { OwnerCancellation } from "../../../src/domain/analysisErrorCore.js";
+import {
+  readFile,
+  rename,
+  truncate,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { parseConfig } from "../../../src/config/parseConfig.js";
 import {
   resolveGhidraAnalysisSeeds,
@@ -21,6 +27,7 @@ import {
   snapshotGhidraExtensions,
 } from "../../../src/ghidra/extensions/GhidraExtensions.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { MAX_GHIDRA_SEED_BYTES } from "../../../src/domain/native/ghidraSeedFile.js";
 
 const controls = vi.hoisted(() => ({
   realpath: undefined as ((path: string) => Promise<void>) | undefined,
@@ -28,16 +35,15 @@ const controls = vi.hoisted(() => ({
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const { withObservedOpens } =
+    await import("../../fixtures/descriptorCloseFailure.js");
   return {
-    ...actual,
+    ...withObservedOpens(actual, {
+      opened: (path, handle) => controls.file?.(handle, String(path)),
+    }),
     realpath: async (...args: Parameters<typeof actual.realpath>) => {
       await controls.realpath?.(String(args[0]));
       return actual.realpath(...args);
-    },
-    open: async (...args: Parameters<typeof actual.open>) => {
-      const handle = await actual.open(...args);
-      controls.file?.(handle, String(args[0]));
-      return handle;
     },
   };
 });
@@ -63,6 +69,39 @@ const configured = (
   if (!result.ok) throw result.error;
   return result.value;
 };
+
+it("reports a seed extent over its resource budget without reading the payload", async () => {
+  const root = await createTestTempDirectory("rea-profile-capacity-");
+  const path = join(root, "seeds.tsv");
+  await writeFile(path, "0x1000\tcode\n");
+  await truncate(path, MAX_GHIDRA_SEED_BYTES + 1);
+  let reads = 0;
+  controls.file = (handle, opened) => {
+    if (opened !== path) return;
+    vi.spyOn(handle, "read").mockImplementation(async () => {
+      reads++;
+      throw new Error("Oversized input must not be read");
+    });
+  };
+  const resources = new ArtifactResourceScope();
+  try {
+    expect(await resolveGhidraAnalysisSeeds(path, resources)).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        resource: "file-size",
+        retryable: false,
+        reportedLimits: {
+          maximum_bytes: MAX_GHIDRA_SEED_BYTES,
+          observed_bytes: String(MAX_GHIDRA_SEED_BYTES + 1),
+        },
+      },
+    });
+    expect(reads).toBe(0);
+  } finally {
+    await resources.close();
+  }
+});
 
 it.each(
   (["seed", "extension"] as const).flatMap((kind) =>
@@ -115,7 +154,12 @@ it.each(
       expect(result.error.cleanupIncomplete).toBe(true);
       expect(result.error.cleanupResources).toEqual([path]);
       expect(resources.hasPending).toBe(true);
-      await expect(resources.retryCleanup()).rejects.toThrow();
+      await expect(resources.retryCleanup()).rejects.toMatchObject({
+        cleanup: {
+          reason: "controlled profile close failure",
+          resources: [path],
+        },
+      });
       expect(closes).toBe(2);
       let extraOpens = 0;
       controls.file = () => {
@@ -312,7 +356,7 @@ it.each(["seed", "extension"] as const)(
         cleanupIncomplete: true,
         cleanupResources: [output],
       });
-      expect(await readFile(output)).toEqual(bytes);
+      expect(Buffer.compare(await readFile(output), bytes)).toBe(0);
       allowClose = true;
       await resources.retryCleanup();
       expect(error).toMatchObject({ cleanupIncomplete: false });
@@ -338,40 +382,54 @@ it("joins whole provider resolution before shutdown and gates the next admission
     {},
     ghidraProfileInstallationHost,
   );
-  const entered = createDeferred<void>();
-  const release = createDeferred<void>();
+  const profileResolution = phaseGate();
   controls.realpath = async (path) => {
     if (path !== seed) return;
     controls.realpath = undefined;
-    entered.resolve();
-    await release.promise;
+    await profileResolution.hold();
   };
   let opens = 0;
   controls.file = () => {
     opens++;
   };
   const resolving = provider.resolveAnalysisProfile(target);
-  await entered.promise;
-  const count = opens;
-  let closed = false;
-  const closing = provider.closeOwnedResources().then((result) => {
-    closed = true;
-    return result;
-  });
-  const next = provider.resolveAnalysisProfile(target);
+  let closing: ReturnType<typeof provider.closeOwnedResources> | undefined;
+  let next: ReturnType<typeof provider.resolveAnalysisProfile> | undefined;
   try {
+    await profileResolution.reached(resolving, "profile resolution");
+    const count = opens;
+    let closed = false;
+    closing = provider.closeOwnedResources().then((result) => {
+      closed = true;
+      return result;
+    });
+    next = provider.resolveAnalysisProfile(target);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(closed).toBe(false);
     expect(opens).toBe(count);
     expect(provider.hasPendingOwnedResources()).toBe(true);
-    release.resolve();
-    expect((await resolving).ok).toBe(true);
+    profileResolution.release();
+    const stopped = await resolving;
+    if (stopped.ok) throw new Error("Expected owned resolution cancellation");
+    expect(stopped.error.cause).toBe(OwnerCancellation.startupOwnerClosed);
+    expect(stopped).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        operation: "open_binary",
+        cause: OwnerCancellation.startupOwnerClosed,
+      },
+    });
     expect(await closing).toEqual({ ok: true, value: null });
     expect((await next).ok).toBe(true);
     expect(provider.hasPendingOwnedResources()).toBe(false);
   } finally {
-    release.resolve();
-    await Promise.all([resolving, closing, next]);
+    profileResolution.release();
+    await Promise.allSettled([
+      resolving,
+      ...(closing ? [closing] : []),
+      ...(next ? [next] : []),
+    ]);
     await provider.closeOwnedResources();
   }
 });
@@ -553,7 +611,12 @@ it.each(["seed", "extension"] as const)(
             ],
           },
         });
-      else expect(result.error.diagnostics?.reason).toContain("not a JAR");
+      else
+        expect(result.error.diagnostics).toMatchObject({
+          code: "not_jar",
+          reason: "not_jar",
+          path,
+        });
       allowClose = true;
       await scope.retryCleanup();
       expect(result.error.cleanupIncomplete).toBe(false);
