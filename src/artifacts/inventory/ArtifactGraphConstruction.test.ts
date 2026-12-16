@@ -10,6 +10,7 @@ import {
   createArtifactEdges,
   classifyArtifactContent,
   createOccurrence,
+  indexArtifactOccurrencesById,
   indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
 } from "./ArtifactGraphConstruction.js";
@@ -357,9 +358,11 @@ describe("source-map artifact relationships", () => {
       );
       sourceMap.artifact_id = contentId("3");
 
+      const occurrences = [directory, ...targets, sourceMap];
       const result = createArtifactEdges(
         contentId("4"),
-        [directory, ...targets, sourceMap],
+        occurrences,
+        indexArtifactOccurrencesById(occurrences),
         "complete",
       );
       const edge = result.edges.find(
@@ -395,9 +398,11 @@ describe("source-map artifact relationships", () => {
     );
     directory.artifact_id = contentId("3");
 
+    const occurrences = [archive, script, directory];
     const { edges, limitations } = createArtifactEdges(
       contentId("4"),
-      [archive, script, directory],
+      occurrences,
+      indexArtifactOccurrencesById(occurrences),
       "complete",
     );
 
