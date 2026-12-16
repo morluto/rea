@@ -1,6 +1,3 @@
-// GDB resolves its built-in aliases before abbreviations, so `p` is print, never
-// python. Of the prefixes of the commands classified below, only these four
-// name another command (checked against GDB 18.1).
 const GDB_BUILTIN_ALIASES: ReadonlyMap<string, string> = new Map([
   ["d", "delete"],
   ["p", "print"],
@@ -8,7 +5,6 @@ const GDB_BUILTIN_ALIASES: ReadonlyMap<string, string> = new Map([
   ["t", "thread"],
 ]);
 
-/** The first console word, lowercased, with GDB's built-in aliases resolved. */
 const gdbCommandWord = (command: string): string | undefined => {
   const word = /^\s*([^\s;]+)/u.exec(command)?.[1]?.toLowerCase();
   return word === undefined
@@ -16,7 +12,6 @@ const gdbCommandWord = (command: string): string | undefined => {
     : (GDB_BUILTIN_ALIASES.get(word) ?? word);
 };
 
-/** Classify one-shot GDB commands that can invalidate the configured output sink. */
 export const gdbOneShotCommandMayInvalidateDetachProof = (
   command: string,
 ): boolean => {
@@ -31,12 +26,9 @@ export const gdbOneShotCommandMayInvalidateDetachProof = (
       "python".startsWith(firstToken))
   )
     return true;
-  // One-shot execution cannot establish which shell/GDB context interprets
-  // redirections, nor safely track multiline command definitions.
   return /[<>]{1,2}|&>|[\r\n;]/u.test(command);
 };
 
-/** Classify GDB commands that can invalidate the configured output sink. */
 export const commandMayChangeInferiorOutput = (command: string): boolean => {
   // These exact read-only TTY inspections ("show inferior-tty", "help
   // inferior-tty", MI "-inferior-tty-show") cannot reconfigure the output

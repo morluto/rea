@@ -97,7 +97,6 @@ const unexploredBranchSchema = z.strictObject({
   evidence_id: evidenceIdSchema,
 });
 
-/** Provider-neutral inspection result with its atomic source Evidence. */
 const inspectionSubstepFields = {
   substep_id: prefixedDigestSchema("ais"),
   operation: z.literal("inventory_artifact"),
@@ -149,21 +148,13 @@ export type ArtifactInspectionResult = z.infer<
   typeof artifactInspectionResultSchema
 >;
 
-/** Native image formats whose execution-free readers inspection proposes. */
 type NativeImageFormat = "pe" | "elf" | "mach-o" | "mach-o-universal";
 
-/**
- * What target admission parsed from the inventory root's own bytes as a
- * native image. Inventory may read those bytes as that image or as the
- * carrier of an embedded package; both are true of the file.
- */
 export interface ArtifactInspectionRootImage {
   readonly format: NativeImageFormat;
-  /** Whether a PE declares a CLI header; undefined is unknown. */
   readonly managed?: boolean | undefined;
 }
 
-/** Project one successful inventory Evidence record into an inspection report. */
 export const createArtifactInspection = (
   inventoryInput: unknown,
   rootImage?: ArtifactInspectionRootImage,
@@ -241,12 +232,6 @@ export const createArtifactInspection = (
   });
 };
 
-/**
- * The result as constructed here: each substep holds the sealed inventory
- * Evidence authenticated above. Checking it by seal keeps that snapshot
- * instead of parsing and copying the complete inventory again, so a session
- * that records it as a source borrows it too.
- */
 const constructedInspectionSchema = artifactInspectionResultSchema.safeExtend({
   substeps: z
     .array(
@@ -268,7 +253,6 @@ const constructedInspectionSchema = artifactInspectionResultSchema.safeExtend({
 });
 
 const parseInventoryEvidence = (input: unknown): Evidence => {
-  // Authenticate once and seal, borrowing an already sealed snapshot.
   const evidence = immutableEvidence(input);
   if (evidence.operation !== "inventory_artifact")
     throw new TypeError(
@@ -277,8 +261,6 @@ const parseInventoryEvidence = (input: unknown): Evidence => {
   return evidence;
 };
 
-// Artifact, occurrence, and edge records stay in the nested inventory Evidence;
-// restating each one here would repeat the complete graph in every result.
 const allObservations = (
   inventory: ArtifactInventoryResult,
   evidenceId: string,
@@ -333,7 +315,6 @@ const allHypotheses = (
   evidenceId: string,
   rootImage: ArtifactInspectionRootImage | undefined,
 ): ArtifactInspectionResult["hypotheses"] => {
-  // A parsed CLI header declaration settles this hypothesis.
   const statements =
     inventory.manifest.root_format === "pe" && rootImage?.managed === undefined
       ? [
@@ -382,8 +363,6 @@ const contradictions = (
     };
   });
 
-// The format's own reader leads; a carrier's native readers follow, since
-// the file is both; a deep provider binds last.
 const probesFor = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
@@ -405,7 +384,6 @@ const probesFor = (
   ];
 };
 
-/** Keep each operation's first, most specific rationale. */
 const uniqueOperations = (
   probes: ArtifactInspectionResult["next_probes"],
 ): ArtifactInspectionResult["next_probes"] =>
@@ -420,8 +398,6 @@ const formatProbes = (
   rootImage: ArtifactInspectionRootImage | undefined,
 ): ArtifactInspectionResult["next_probes"] => {
   const format = inventory.manifest.root_format;
-  // The JavaScript analyzer selects extracted files by source suffix, so a
-  // main script such as `main` has no follow-up it can read.
   if (format === "node-sea")
     return inventory.occurrences.some(
       (row) =>
@@ -505,8 +481,6 @@ const formatProbes = (
   return probesForFormat(format);
 };
 
-// A WPF assembly's resource set holds its compiled XAML views as `.baml`
-// members, which inspect_baml decodes once extracted.
 const dotnetResourcesProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => [
@@ -528,10 +502,6 @@ const dotnetResourcesProbes = (
     : []),
 ];
 
-// text.bin starts with the 64-byte bFLT header at file offset 0 and the
-// header names no CPU. Only ARM M-profile (with architecture_variant)
-// accepts a separate base_address; other raw-binary loads map offset 0 and
-// start analysis at entry_point, in the header rather than at base + entry.
 const bfltProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
@@ -552,8 +522,6 @@ const bfltProbes = (
   ];
 };
 
-// A ZIP whose root holds `extension.vsixmanifest` is a VS Code extension
-// package; the VSIX reader decodes its manifests without installing it.
 const zipPackageProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] =>
@@ -571,8 +539,6 @@ const zipPackageProbes = (
       ]
     : [];
 
-// An ESP image that its reader found at the start of a flash dump read from
-// a later address is better read as that dump.
 const espFlashDumpProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
@@ -590,8 +556,6 @@ const espFlashDumpProbes = (
   ];
 };
 
-// A flash dump holding a non-erased NVS partition can be decoded directly in
-// place at its 4096-byte aligned file offset, or from its extracted slice.
 const espFlashImageProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
@@ -626,7 +590,6 @@ const espFlashImageProbes = (
 const fitProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  // Extraction keeps stored bytes, so only plain images are directly analyzable.
   const images = inventory.occurrences.flatMap((row) =>
     row.format_metadata?.kind === "fit-image" &&
     row.format_metadata.compression === "none" &&
@@ -638,14 +601,12 @@ const fitProbes = (
   for (const { row, image } of images) {
     if (row.declared_size === null) continue;
     if (image.entry !== null && image.entry !== image.load) continue;
-    // An unavailable entry is not proof that the declaration was absent.
     if (image.unreadable_fields.includes("entry")) continue;
     const admitted = admitRawBinary({
       architecture: image.arch,
       entryPoint: image.load,
       fileBytes: row.declared_size,
     });
-    // A selected entry never leaves admission waiting on a vector-table read.
     if (!admitted.ok || "admit" in admitted.value) continue;
     rawProbe = {
       operation: "open_binary",
@@ -694,9 +655,6 @@ const androidDtboProbes = (
   return probes;
 };
 
-// An application bundle directory is only a container, so its probes follow
-// the formats it holds: a bundle of Mach-O executables is not a JavaScript tree.
-// Formats are ordered so a repeated operation keeps its most general rationale.
 const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["root_format"][] =
   [
     "asar",
@@ -712,8 +670,6 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
 const directoryProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  // JavaScript acquisition does not follow symlinks. Other probes retain
-  // their own applicability rules; plist inspection follows readable links.
   const present = new Set(
     inventory.occurrences
       .filter(
@@ -729,8 +685,6 @@ const directoryProbes = (
   return uniqueOperations(members.flatMap(directoryMemberProbes));
 };
 
-// A lone Hermes file is not an application input, so only a directory that
-// holds one proposes the application analysis.
 const directoryMemberProbes = (
   format: ArtifactInventoryResult["manifest"]["root_format"],
 ): ArtifactInspectionResult["next_probes"] =>
@@ -760,7 +714,6 @@ const probesForFormat = (
         "Extract the stored virtual files into a fresh owned directory, then inspect compatible source separately. Environment-file values and CA certificate bytes remain in local Evidence with their counts and byte lengths, the npm snapshot stays undecoded, and the executable stays unrun.",
       ),
     ];
-  // The assembly's metadata stays the lead; its resources follow.
   if (format === "dotnet-assembly")
     return [
       managedProbe("The PE declares a CLI header; read its managed metadata."),
@@ -808,7 +761,6 @@ const probesForFormat = (
   return [];
 };
 
-/** The dedicated execution-free reader for each single-file format. */
 const STANDALONE_FORMAT_READERS = {
   evtx: {
     operation: "inspect_evtx_archive",
@@ -865,9 +817,6 @@ const STANDALONE_FORMAT_READERS = {
   { readonly operation: string; readonly rationale: string }
 >;
 
-// A probe names one operation, so each reader is its own row; the rows share
-// one short rationale because each tool's description already says what it
-// reads.
 const STATIC_READER_RATIONALE =
   "Execution-free header read of the native image; no deep provider.";
 
@@ -925,12 +874,6 @@ const managedProbe = (
   authority: "managed-static-analysis",
 });
 
-/**
- * Execution-free readers for one native image format, then one deep provider
- * for function-level work. A PE that declares a CLI header leads with managed
- * inspection and binds the deep provider only for a native or mixed boundary;
- * an unknown declaration (a directory member) keeps both conditional.
- */
 const nativeImageProbes = ({
   format,
   managed,
@@ -956,8 +899,6 @@ const nativeImageProbes = ({
   },
 ];
 
-// A CLI header makes the PE managed code first; a deep native provider adds
-// value only where managed inspection finds native code.
 const MANAGED_NATIVE_BOUNDARY =
   "only when managed inspection reports a native or mixed boundary";
 
@@ -1017,7 +958,6 @@ const branch = (
   };
 };
 
-/** Select source records from a typed inspection, preserving sealed child ownership. */
 export const artifactInspectionSources = (
   inspection: ArtifactInspectionResult,
 ): readonly Evidence[] => {
@@ -1031,7 +971,6 @@ export const artifactInspectionSources = (
   );
 };
 
-/** Validate an unknown inspection before selecting its atomic source closure. */
 export const readArtifactInspectionSources = (
   result: unknown,
 ): Result<readonly Evidence[], EvidenceIntegrityError> => {

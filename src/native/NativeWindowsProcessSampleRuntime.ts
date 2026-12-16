@@ -48,7 +48,6 @@ class WindowsProcessSampleWorkerError extends Error {
   }
 }
 
-/** Narrow Job-Object-owned worker seam so blocked native reads stop immediately on abort. */
 export interface OwnedWindowsProcessSampleWorker {
   readonly resourceId: string;
   request(
@@ -262,11 +261,6 @@ const launchOwnedWindowsProcessSampleWorker: WindowsProcessSampleWorkerLauncher 
     };
   };
 
-/**
- * Own one reusable Job-Object worker process per sampling call so rapid 50 ms
- * probes incur zero per-sample spawn overhead while cancellation terminates
- * even a stalled file read via TerminateJobObject.
- */
 export const createWindowsProcessSampleRuntime = (
   environment: Readonly<NodeJS.ProcessEnv> = {},
   getAuthority?: () => WindowsNativeAuthority,
@@ -411,7 +405,6 @@ export const createWindowsProcessSampleRuntime = (
   };
 };
 
-/** Live cleanup error retaining uncleaned Windows process-sampling runtimes for retry. */
 export class NativeWindowsCleanupError extends NativeRuntimeCleanupError<WindowsProcessSampleRuntime> {
   constructor(
     failures: readonly NativeRuntimeCleanupFailure<WindowsProcessSampleRuntime>[],

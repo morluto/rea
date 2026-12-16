@@ -2,24 +2,6 @@ import { expect, it } from "vitest";
 
 import { socketResourceOperations as socketAcquisitionsFor } from "./javascriptSocketResource.fixture.js";
 
-/**
- * `net` and `tls` validate a numeric port before creating a socket, so a literal
- * port outside `[0, 65535]`, a fractional or non-finite number, or a BigInt,
- * boolean or `null` first argument throws synchronously and no socket exists.
- *
- * Measured on Node 24.22.1:
- *
- *   net.connect(0) / 80 / 65535       -> Socket created
- *   net.connect(65536) / -1 / 1.5     -> THREW ERR_SOCKET_BAD_PORT
- *   net.connect(NaN) / Infinity       -> THREW ERR_SOCKET_BAD_PORT
- *   net.connect(0n) / true / null     -> THREW ERR_INVALID_ARG_TYPE
- *   net.connect("")                   -> THREW ERR_SOCKET_BAD_PORT
- *   net.connect("/tmp/x.sock")        -> Socket created (Unix socket path)
- *   net.connect({ port: 80 })         -> Socket created
- *   net.connect() / undefined / void 0 -> THREW ERR_MISSING_ARGS
- *   net.connect({}) / []              -> THREW ERR_MISSING_ARGS (undecided here)
- */
-
 it.each([
   ["a port above the range", `net.connect(65536)`],
   ["a negative port", `net.connect(-1)`],
