@@ -1,6 +1,6 @@
 import { NativeFixtureRunner } from "../../tests/fixtures/nativeCommands.js";
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
-import { EventEmitter, once } from "node:events";
+import { EventEmitter, getEventListeners, once } from "node:events";
 import { PassThrough } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { truncate, writeFile } from "node:fs/promises";
@@ -734,3 +734,63 @@ it.each([
     }
   },
 );
+
+it("destroys a buffered Mach-O slice stream when another abort listener stops propagation", async () => {
+  const { path, runner } = await sliceOwnershipFixture(false);
+  const source = await openRegularFile(path, { symlinks: "reject" });
+  const { handle } = source;
+  const reader = new MachOSliceArtifactReader(path, {}, runner, source);
+  onTestFinished(async () => {
+    try {
+      await reader.close();
+    } finally {
+      await handle.close();
+    }
+  });
+
+  const [entry] = await collectEntries(reader);
+  if (entry === undefined) throw new Error("Expected an x86_64 slice");
+  const controller = new AbortController();
+  controller.signal.addEventListener(
+    "abort",
+    (event) => {
+      event.stopImmediatePropagation();
+    },
+    { once: true },
+  );
+  const stream = await reader.open(entry, controller.signal);
+  await truncate(path, 4097);
+  const read = handle.read.bind(handle);
+  const returnedEof = phaseArrival();
+  const spy = vi.spyOn(handle, "read").mockImplementation((async (
+    ...args: unknown[]
+  ) => {
+    const result = (await Reflect.apply(read, handle, args)) as {
+      bytesRead: number;
+      buffer: Buffer;
+    };
+    if (result.bytesRead === 0) setImmediate(() => returnedEof.arrive());
+    return result;
+  }) as typeof handle.read);
+
+  try {
+    const failure = once(stream, "error");
+    stream.read(0);
+    await returnedEof.reached(
+      failure,
+      "returned EOF with unconsumed slice data",
+    );
+    expect(stream.readableLength).toBeGreaterThan(0);
+    expect(stream.destroyed).toBe(false);
+
+    controller.abort(null);
+    expect(stream.destroyed).toBe(true);
+    await expect(failure).resolves.toMatchObject([
+      { reason: "integrity", integrityCheck: "declared-size" },
+    ]);
+    expect(getEventListeners(controller.signal, "abort")).toEqual([]);
+  } finally {
+    await reader.close();
+    spy.mockRestore();
+  }
+});
