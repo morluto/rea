@@ -108,13 +108,14 @@ export const captureScope = async (
       .map(({ physical }) => physical)
       .filter((path) => isWithinAny(home, [path])),
   );
+  const broad = new Set(broadArguments);
   const selectedPaths = await mapBounded(
     [
       ...new Map(
         [
           ...(await named(request.statePaths)),
           ...argumentPaths.filter(
-            ({ physical }) => !broadArguments.includes(physical),
+            ({ physical }) => !broad.has(physical),
           ),
         ].map((entry) => [entry.path, entry]),
       ).values(),
