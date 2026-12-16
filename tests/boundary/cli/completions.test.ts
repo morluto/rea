@@ -474,3 +474,18 @@ printf 'doctor=%s\\n' "\${COMPREPLY[*]}"
     );
   },
 );
+
+it("ignores a completion index written in exponent notation", () => {
+  expect(complete(["rea", "mcp", "d"])).toEqual(["doctor"]);
+  const callback = createCliCompletions(registry(), {
+    COMPLETE: "bash",
+    _COMPLETE_INDEX: "2e0",
+  });
+  let text = "";
+  callback.complete(["--", "rea", "mcp", "d"], {
+    stdout: (value) => {
+      text += value;
+    },
+  });
+  expect(text).toBe("");
+});
