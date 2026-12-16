@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { uniqueSorted } from "./canonicalOrdering.js";
+import { compareUtf16Strings, uniqueSorted } from "./canonicalOrdering.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import {
   evidenceLocalTarget,
@@ -407,8 +407,32 @@ export type EvidenceLinkInspection = z.infer<
   typeof evidenceLinkInspectionSchema
 >;
 
+type EvidenceLinkSource =
+  | Pick<EvidenceInspectionRecords, "records">
+  | EvidenceRecordLookup;
+
+const linkInspectionSource = (
+  source: EvidenceLinkSource,
+  filters: EvidenceRecordFilters,
+) => {
+  if ("evidenceForAnalysis" in source)
+    return {
+      ...recordSource(source, filters),
+      getEvidence: (id: string) => source.evidenceForAnalysis(id),
+      pointSelection: filters.evidence_id !== undefined,
+    };
+  const retained = indexEvidenceById(source.records);
+  return {
+    records: source.records,
+    total: source.records.length,
+    hasEvidence: (id: string) => retained.has(id),
+    getEvidence: (id: string) => retained.get(id),
+    pointSelection: false,
+  };
+};
+
 export const inspectEvidenceLinks = (
-  bundle: Pick<EvidenceInspectionRecords, "records">,
+  source: EvidenceLinkSource,
   filters: EvidenceRecordFilters = {},
   options: EvidenceRecordPage & {
     readonly traversal?:
@@ -427,8 +451,9 @@ export const inspectEvidenceLinks = (
   // optional-fact-default: a request default for paging, not an observed fact.
   const offset = options.offset ?? 0;
   const limit = options.limit ?? EVIDENCE_LINK_INSPECTION_LIMIT;
-  const retained = indexEvidenceById(bundle.records);
+  const bundle = linkInspectionSource(source, filters);
   const examined = new Set<string>();
+  const linkedRecords: Evidence[] = [];
   const pending: Evidence[] = [];
   for (const { evidence } of matchingEvidenceRecords(bundle, filters)) {
     examined.add(evidence.evidence_id);
@@ -440,21 +465,31 @@ export const inspectEvidenceLinks = (
     if (record === undefined) break;
     for (const link of record.evidence_links) {
       if (examined.has(link)) continue;
-      const linked = retained.get(link);
+      const linked = bundle.getEvidence(link);
       if (linked === undefined) continue;
       examined.add(link);
       pending.push(linked);
+      if (bundle.pointSelection) linkedRecords.push(linked);
     }
   }
   const rows: EvidenceLinkInspection["rows"] = [];
   const counts = { total: 0, retained: 0, missing: 0 };
   let hasMissingLink = false;
   let matchingLinks = 0;
-  for (const evidence of bundle.records) {
+  let ordered = bundle.records;
+  if (linkedRecords.length > 0 && "evidenceForAnalysis" in source) {
+    ordered =
+      examined.size * 2 >= bundle.total
+        ? source.evidenceInspectionRecords().records
+        : [...bundle.records, ...linkedRecords].sort((left, right) =>
+            compareUtf16Strings(left.evidence_id, right.evidence_id),
+          );
+  }
+  for (const evidence of ordered) {
     const id = evidence.evidence_id;
     if (!examined.has(id)) continue;
     for (const link of uniqueSorted(evidence.evidence_links)) {
-      const status = retained.has(link) ? "retained" : "missing";
+      const status = bundle.hasEvidence(link) ? "retained" : "missing";
       if (status === "missing") hasMissingLink = true;
       if (linkedEvidenceId !== undefined && link !== linkedEvidenceId) continue;
       counts.total += 1;
@@ -473,7 +508,7 @@ export const inspectEvidenceLinks = (
       ? {}
       : { linked_evidence_id: linkedEvidenceId }),
     link_status: linkStatus,
-    total_retained_records: bundle.records.length,
+    total_retained_records: bundle.total,
     matching_records: matching,
     examined_records: examined.size,
     links: counts,
