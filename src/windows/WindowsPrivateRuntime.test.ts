@@ -605,3 +605,41 @@ it("keeps runtime cleanup retryable and admission sealed after a file owner rele
     `No native private runtime owns ${observation.path}`,
   );
 });
+
+it("forwards snapshot cancellation while the native copy is still pending", async () => {
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  const failure = nativeFailure(995);
+  let stop!: () => void;
+  const copy = new Promise<never>((_, reject) => {
+    stop = () => reject(failure);
+  });
+  nativeCall.mockImplementation((operation: string) => {
+    if (operation === "runtime_create") return observation;
+    if (operation === "runtime_snapshot") return copy;
+    if (operation === "runtime_snapshot_cancel") stop();
+    return null;
+  });
+  const runtime = WindowsPrivateRuntime.create("C:\\", "rea-");
+  const pending = runtime.snapshot(
+    "C:\\target.bin",
+    "target.bin",
+    controller.signal,
+  );
+  try {
+    controller.abort(null);
+    expect(nativeCall).toHaveBeenCalledWith("runtime_snapshot_cancel", [
+      observation.handle,
+    ]);
+    await expect(pending).rejects.toMatchObject({
+      reason: null,
+      cause: failure,
+    });
+  } finally {
+    stop();
+    await pending.catch(() => undefined);
+    await runtime.close();
+  }
+});
