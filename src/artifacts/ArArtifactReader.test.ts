@@ -126,7 +126,7 @@ it("discloses symbol and name tables outside their leading positions", async () 
       status: "unknown",
       limitations: [
         "1 ar member name(s) could not be decoded or represented as safe paths.",
-        "1 ar name table(s) duplicate an earlier name table or follow ordinary members; their bytes were used for member names but not inventoried as members.",
+        "1 ar name table(s) duplicate an earlier name table or follow ordinary members; their bytes were available for name resolution but not inventoried as members.",
       ],
     },
   ]);
@@ -174,6 +174,53 @@ it("discloses symbol and name tables outside their leading positions", async () 
   ]);
   expect(lateVariants.metadata?.symbol_tables).toBe(0);
   expect(lateVariants.coverage[0]?.status).toBe("unknown");
+
+  for (const preceding of [
+    [arMember("//", "long.o/\n"), arMember("/", hidden)],
+    [
+      arMember("/", "index"),
+      arMember("//", "long.o/\n"),
+      arMember("/", hidden),
+    ],
+    [
+      arMember("//", "long.o/\n"),
+      arMember("/", "first"),
+      arMember("/", hidden),
+    ],
+  ]) {
+    const misordered = await inspect(
+      arFile(...preceding, arMember("real.o/", "real")),
+    );
+    expect([...misordered.contents]).toEqual([["real.o", "real"]]);
+    expect(misordered.coverage[0]?.status).toBe("unknown");
+  }
+
+  const duplicateBsd = await inspect(
+    arFile(
+      arMember("#1/9", "__.SYMDEFindex"),
+      arMember("#1/9", "__.SYMDEFpayload"),
+      arMember("real.o/", "real"),
+    ),
+  );
+  expect([...duplicateBsd.contents]).toEqual([
+    ["__.SYMDEF", "payload"],
+    ["real.o", "real"],
+  ]);
+  expect(duplicateBsd.metadata?.symbol_tables).toBe(1);
+  expect(duplicateBsd.coverage).toEqual([
+    { status: "complete", limitations: [] },
+  ]);
+
+  const consecutiveTables = await inspect(
+    arFile(
+      arMember("//", "long.o/\n"),
+      arMember("//", "other.o/\n"),
+      arMember("/0", "one"),
+    ),
+  );
+  expect([...consecutiveTables.contents]).toEqual([["other.o", "one"]]);
+  expect(consecutiveTables.coverage[0]?.status).toBe("unknown");
+  expect(consecutiveTables.coverage[0]?.limitations).toHaveLength(1);
 
   const thin = await inspect(
     Buffer.concat([
@@ -244,42 +291,49 @@ it.for([
     label: "after /SYM64/ and a second linker member",
     preceding: [arMember("/SYM64/", "gnu-index"), coffLinkerMembers[1]],
     symbolIndex: true,
+    unsafeNames: 0,
   },
   {
     label: "after a linker member and /SYM64/",
     preceding: [coffLinkerMembers[0], arMember("/SYM64/", "gnu-index")],
     symbolIndex: false,
+    unsafeNames: 1,
   },
   {
     label: "after a name table and an ordinary COFF member",
     preceding: [...coffLinkerMembers, coffNameTable, arMember("/0", "prior")],
     symbolIndex: false,
+    unsafeNames: 1,
   },
   {
     label: "when the name table precedes the two linker members",
     preceding: [coffNameTable, ...coffLinkerMembers],
     symbolIndex: false,
+    unsafeNames: 3,
   },
-])("reads an EC index $label", async ({ preceding, symbolIndex }) => {
-  const result = await inspect(
-    arFile(
-      ...preceding,
-      arMember("/<ECSYMBOLS>/", "ec-index"),
-      arMember("next.obj/", "next"),
-    ),
-  );
-  expect(result.entries.at(-1)?.path).toBe("next.obj");
-  expect(result.coverage).toEqual([
-    symbolIndex
-      ? { status: "complete", limitations: [] }
-      : {
-          status: "unknown",
-          limitations: [
-            "1 ar member name(s) could not be decoded or represented as safe paths.",
-          ],
-        },
-  ]);
-});
+])(
+  "reads an EC index $label",
+  async ({ preceding, symbolIndex, unsafeNames }) => {
+    const result = await inspect(
+      arFile(
+        ...preceding,
+        arMember("/<ECSYMBOLS>/", "ec-index"),
+        arMember("next.obj/", "next"),
+      ),
+    );
+    expect(result.entries.at(-1)?.path).toBe("next.obj");
+    expect(result.coverage).toEqual([
+      symbolIndex
+        ? { status: "complete", limitations: [] }
+        : {
+            status: "unknown",
+            limitations: [
+              `${String(unsafeNames)} ar member name(s) could not be decoded or represented as safe paths.`,
+            ],
+          },
+    ]);
+  },
+);
 
 it("lists an EC index in a thin archive as an external member", async () => {
   const result = await inspect(

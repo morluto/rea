@@ -9,6 +9,7 @@ import {
   arArchiveKind,
   readArHeader,
   AR_SYMBOL_NAMES,
+  COFF_EC_INDEX,
   arInlineName,
   ArNameTable,
   type ArMetadata,
@@ -96,6 +97,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
     let absoluteNames = 0;
     let misplacedNameTables = 0;
     let seenOrdinaryMember = false;
+    let firstSymbolName: string | undefined;
     let nameTable: ArNameTable | undefined;
     if (archiveKind === "thin")
       limitations.push(
@@ -171,14 +173,24 @@ export class ArArtifactReader extends PositionalArtifactReader<
       }
       if (sourcePath?.includes("\0")) sourcePath = null;
 
+      const symbolName =
+        name.kind === "symbol-table"
+          ? name.value
+          : name.kind === "bsd-inline" &&
+              sourcePath !== null &&
+              AR_SYMBOL_NAMES.has(sourcePath)
+            ? sourcePath
+            : undefined;
       const isSymbolTable =
+        symbolName !== undefined &&
         !seenOrdinaryMember &&
-        (symbolTables < 2 ||
-          (name.kind === "symbol-table" && name.value === "/<ECSYMBOLS>/")) &&
-        (name.kind === "symbol-table" ||
-          (name.kind === "bsd-inline" &&
-            sourcePath !== null &&
-            AR_SYMBOL_NAMES.has(sourcePath)));
+        (symbolName === COFF_EC_INDEX ||
+          (nameTable === undefined &&
+            (symbolTables === 0 ||
+              (symbolTables === 1 &&
+                ((symbolName === "/" &&
+                  (firstSymbolName === "/" || firstSymbolName === "/SYM64/")) ||
+                  (symbolName === "/SYM64/" && firstSymbolName === "/"))))));
       const external = archiveKind === "thin" && !isNameTable && !isSymbolTable;
       const storedBytes = external ? 0 : size;
       const next = offset + AR_HEADER_BYTES + storedBytes + (storedBytes % 2);
@@ -195,6 +207,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
           misplacedNameTables += 1;
         nameTable = new ArNameTable(await read(dataOffset, size));
       } else if (isSymbolTable) {
+        firstSymbolName ??= symbolName;
         symbolTables += 1;
         if (
           headers <= 2 &&
@@ -267,7 +280,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       );
     if (misplacedNameTables > 0)
       limitations.push(
-        `${String(misplacedNameTables)} ar name table(s) duplicate an earlier name table or follow ordinary members; their bytes were used for member names but not inventoried as members.`,
+        `${String(misplacedNameTables)} ar name table(s) duplicate an earlier name table or follow ordinary members; their bytes were available for name resolution but not inventoried as members.`,
       );
 
     return {

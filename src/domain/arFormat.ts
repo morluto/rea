@@ -53,7 +53,7 @@ export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
   "__.SYMDEF_64 SORTED",
 ]);
 
-const COFF_EC_INDEX = "/<ECSYMBOLS>/";
+export const COFF_EC_INDEX = "/<ECSYMBOLS>/";
 
 export const readArHeader = (
   bytes: Uint8Array,
