@@ -72,8 +72,6 @@
 
 ### Fixes
 
-- Defer SHA-256 and format probe allocation until artifact streams yield bytes, preserving empty stream digests and classification.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -176,6 +174,8 @@
 - Keep Supabase endpoint findings and payload field names when analyzing large generated bulk inserts. [#19789](https://github.com/morluto/rea/pull/19789). Thanks @ShuaixinHuang01.
 
 - Preserve partial JavaScript route results by aggregating omitted semantic occurrences before worker transfer and application fitting. [#19504](https://github.com/morluto/rea/pull/19504).
+
+- Defer SHA-256 and format probe allocation until artifact streams yield bytes, preserving empty stream digests and classification.
 
 - Report unexplained NSO bytes after all stored segments as unknown coverage, preserving segment bytes and digests. [#20061](https://github.com/morluto/rea/pull/20061) Thanks @Plastic-time.
 
