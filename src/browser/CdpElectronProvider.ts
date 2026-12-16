@@ -334,7 +334,6 @@ export class CdpElectronProvider implements ElectronObservationPort {
           try {
             await closeCdpTargetSession(
               targetSession,
-              ["Debugger", "Runtime", "Page"],
               options.signal,
               this.#owner,
             );
