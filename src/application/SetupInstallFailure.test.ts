@@ -133,7 +133,7 @@ describe("Linux package-manager setup failure projection", () => {
     const result = setupInstallFailure("authorization_or_package_manager", {
       packageFailure: {
         command:
-          "/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec apt-get install -y hopper",
+          "/usr/bin/timeout --signal=TERM --kill-after=5s 900s pkexec apt-get install -y hopper",
         exitCode: 124,
         stdout: "",
         stderr: "locked",
@@ -155,7 +155,7 @@ describe("Linux package-manager setup failure projection", () => {
     const result = setupInstallFailure("authorization_or_package_manager", {
       packageFailure: {
         command:
-          "/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec apt-get install -y hopper",
+          "/usr/bin/timeout --signal=TERM --kill-after=5s 900s pkexec apt-get install -y hopper",
         exitCode: null,
         stdout: "",
         stderr: "",
@@ -174,7 +174,7 @@ describe("Linux package-manager setup failure projection", () => {
     const result = setupInstallFailure("cancelled", {
       packageFailure: {
         command:
-          "/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec apt-get install -y hopper",
+          "/usr/bin/timeout --signal=TERM --kill-after=5s 900s pkexec apt-get install -y hopper",
         exitCode: 124,
         stdout: "",
         stderr: "timed out",
@@ -188,7 +188,7 @@ describe("Linux package-manager setup failure projection", () => {
       "A stop signal was sent when the completion window of 15 minutes elapsed.",
     );
     expect(result.remediation).toContain(
-      "/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec apt-get install -y hopper",
+      "/usr/bin/timeout --signal=TERM --kill-after=5s 900s pkexec apt-get install -y hopper",
     );
     expect(result.remediation).toContain("exit 124");
     expect(result.remediation).toContain("timed out");

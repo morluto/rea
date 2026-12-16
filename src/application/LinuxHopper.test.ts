@@ -360,9 +360,11 @@ describe("Linux Hopper installation", () => {
       expect(
         nonRoot.some(
           (command) =>
-            command.startsWith(
-              `/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec ${executable} `,
-            ) && command.includes(`"<verified-hopper.${family}>"`),
+            command.includes("script -q -e -c") &&
+            command.includes("pkexec") &&
+            command.includes(`${executable}`) &&
+            command.includes(`verified-hopper.${family}`) &&
+            !command.includes("--foreground"),
         ),
       ).toBe(true);
     },
@@ -371,15 +373,26 @@ describe("Linux Hopper installation", () => {
   it.each([true, false])(
     "keeps installed apt dependencies at their versions while Hopper may upgrade (root: %s)",
     (isRoot) => {
-      const prefix = isRoot
-        ? "/usr/bin/timeout --signal=TERM --kill-after=5s 900s "
-        : "/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec ";
-      expect(
-        linuxHopperInstallDisclosure("deb", isRoot).commands.slice(0, 2),
-      ).toEqual([
-        `${prefix}apt-get install -y --no-upgrade xvfb xauth python3 libx11-6 libxtst6`,
-        `${prefix}apt-get install -y "<verified-hopper.deb>"`,
-      ]);
+      const commands = linuxHopperInstallDisclosure(
+        "deb",
+        isRoot,
+      ).commands.slice(0, 2);
+      expect(commands[0]).toContain("apt-get");
+      expect(commands[0]).toContain("--no-upgrade");
+      expect(commands[0]).toContain("xvfb");
+      expect(commands[1]).toContain("verified-hopper.deb");
+      if (isRoot)
+        expect(commands).toEqual([
+          "/usr/bin/timeout --signal=TERM --kill-after=5s 900s apt-get install -y --no-upgrade xvfb xauth python3 libx11-6 libxtst6",
+          '/usr/bin/timeout --signal=TERM --kill-after=5s 900s apt-get install -y "<verified-hopper.deb>"',
+        ]);
+      else
+        for (const command of commands) {
+          expect(command).toContain("script -q -e -c");
+          expect(command).toContain("pkexec");
+          expect(command).toContain("apt-get");
+          expect(command).not.toContain("--foreground");
+        }
     },
   );
 });

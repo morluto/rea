@@ -1,5 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
+import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -805,6 +807,17 @@ const armBoundedStop = (
  * because Node would schedule it as 1 ms. A caller abort is not a stop, so
  * this helper does not accept one.
  */
+const openCallerTerminal = async (
+  relay: boolean,
+): Promise<OwnedFileHandle<FileHandle> | undefined> => {
+  if (!relay) return undefined;
+  try {
+    return new OwnedFileHandle(await open("/dev/tty", "w"));
+  } catch {
+    return undefined;
+  }
+};
+
 export const execFileBoundedOutput = (
   executable: string,
   args: readonly string[],
@@ -818,67 +831,107 @@ export const execFileBoundedOutput = (
      * and has no controlling terminal.
      */
     readonly session?: "inherit";
+    /**
+     * Read the caller's terminal and copy this command's output back to it
+     * as the bytes arrive. The command itself is a pseudo-terminal session,
+     * so a password prompt is visible without joining the foreground group.
+     */
+    readonly relayTerminal?: boolean;
   },
 ): Promise<BoundedCommandOutput> => {
   const timeoutMs = acceptedTimeout(options.timeoutMs);
-  return new Promise((resolve) => {
-    let child;
-    try {
-      child = spawn(executable, [...args], {
-        env: options.env,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-        detached: boundedCommandDetached(
-          HOST_PLATFORM.platform,
-          options.session,
-        ),
-      });
-    } catch (cause) {
-      const code = launcherFailureOf(cause)?.code;
-      if (code === undefined) throw cause;
-      resolve({
-        exitCode: code,
-        stdout: "",
-        stderr: "",
-        outputTruncated: false,
-      });
-      return;
-    }
-    const stdout = new BoundedOutputExcerpt(options.limit);
-    const stderr = new BoundedOutputExcerpt(options.limit);
-    child.stdout.on("data", (chunk: Buffer) => stdout.append(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.append(chunk));
-    let spawnError: NodeJS.ErrnoException | undefined;
-    const stop = armBoundedStop(child, timeoutMs, (settlement) => {
-      resolve({
-        exitCode: settlement.exitCode,
-        stdout: stdout.text,
-        stderr: stderr.text,
-        outputTruncated:
-          stdout.truncated || stderr.truncated || settlement.outputAbandoned,
-        ...(settlement.stopped === undefined
-          ? {}
-          : {
-              stopped: settlement.stopped,
-              signalDelivered: settlement.signalDelivered,
-            }),
-        ...(settlement.unfinishedTransaction === undefined
-          ? {}
-          : { unfinishedTransaction: settlement.unfinishedTransaction }),
-        ...(settlement.unfinishedDescendants === undefined
-          ? {}
-          : { unfinishedDescendants: settlement.unfinishedDescendants }),
-        ...(settlement.censusIncomplete === undefined
-          ? {}
-          : { censusIncomplete: settlement.censusIncomplete }),
-      });
-    });
-    // child.kill() emits EPERM. That is a refused stop, not a launch failure.
-    child.on("error", (error: NodeJS.ErrnoException) => {
-      if (error.syscall !== "kill") spawnError = error;
-    });
-    child.on("close", (code, signal) => {
-      stop.leaderClosed(spawnError?.code ?? code ?? signal);
-    });
+  return new Promise((resolve, reject) => {
+    void (async () => {
+      try {
+        let child;
+        try {
+          child = spawn(executable, [...args], {
+            env: options.env,
+            windowsHide: true,
+            stdio: [
+              options.relayTerminal === true ? "inherit" : "ignore",
+              "pipe",
+              "pipe",
+            ],
+            detached: boundedCommandDetached(
+              HOST_PLATFORM.platform,
+              options.session,
+            ),
+          });
+        } catch (cause) {
+          const code = launcherFailureOf(cause)?.code;
+          if (code === undefined) throw cause;
+          resolve({
+            exitCode: code,
+            stdout: "",
+            stderr: "",
+            outputTruncated: false,
+          });
+          return;
+        }
+        const stdout = new BoundedOutputExcerpt(options.limit);
+        const stderr = new BoundedOutputExcerpt(options.limit);
+        const terminal = await openCallerTerminal(
+          options.relayTerminal === true,
+        );
+        const showOnTerminal = (chunk: Buffer): void => {
+          if (terminal === undefined) return;
+          try {
+            writeSync(terminal.handle.fd, chunk);
+          } catch {
+            // The terminal went away. Captured output remains the record.
+          }
+        };
+        child.stdout.on("data", (chunk: Buffer) => {
+          stdout.append(chunk);
+          showOnTerminal(chunk);
+        });
+        child.stderr.on("data", (chunk: Buffer) => {
+          stderr.append(chunk);
+          showOnTerminal(chunk);
+        });
+        let spawnError: NodeJS.ErrnoException | undefined;
+        const stop = armBoundedStop(child, timeoutMs, (settlement) => {
+          const closed = terminal?.close() ?? Promise.resolve();
+          void closed.then(
+            () => undefined,
+            () => undefined,
+          );
+          resolve({
+            exitCode: settlement.exitCode,
+            stdout: stdout.text,
+            stderr: stderr.text,
+            outputTruncated:
+              stdout.truncated ||
+              stderr.truncated ||
+              settlement.outputAbandoned,
+            ...(settlement.stopped === undefined
+              ? {}
+              : {
+                  stopped: settlement.stopped,
+                  signalDelivered: settlement.signalDelivered,
+                }),
+            ...(settlement.unfinishedTransaction === undefined
+              ? {}
+              : { unfinishedTransaction: settlement.unfinishedTransaction }),
+            ...(settlement.unfinishedDescendants === undefined
+              ? {}
+              : { unfinishedDescendants: settlement.unfinishedDescendants }),
+            ...(settlement.censusIncomplete === undefined
+              ? {}
+              : { censusIncomplete: settlement.censusIncomplete }),
+          });
+        });
+        // child.kill() emits EPERM. That is a refused stop, not a launch failure.
+        child.on("error", (error: NodeJS.ErrnoException) => {
+          if (error.syscall !== "kill") spawnError = error;
+        });
+        child.on("close", (code, signal) => {
+          stop.leaderClosed(spawnError?.code ?? code ?? signal);
+        });
+      } catch (cause) {
+        reject(cause);
+      }
+    })();
   });
 };

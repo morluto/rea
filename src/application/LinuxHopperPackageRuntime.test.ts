@@ -1,4 +1,5 @@
-import { chmod, readFile, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { chmod, readFile, writeFile, access } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -39,6 +40,9 @@ const commandSuccess = {
   outputTruncated: false,
 };
 
+const posixShellQuote = (value: string): string =>
+  `'${value.replaceAll("'", `'\\''`)}'`;
+
 const packageInvocation = (
   executable: string,
   args: readonly string[],
@@ -51,20 +55,22 @@ const packageInvocation = (
     executable,
     ...args,
   ];
-  return isRoot
-    ? ["/usr/bin/timeout", timeoutArgs]
-    : [
-        "/usr/bin/timeout",
-        [
-          "--foreground",
-          "--signal=TERM",
-          "--kill-after=5s",
-          "900s",
-          "pkexec",
-          executable,
-          ...args,
-        ],
-      ];
+  if (isRoot) return ["/usr/bin/timeout", timeoutArgs];
+  const inner = [
+    "/usr/bin/timeout",
+    "--signal=TERM",
+    "--kill-after=5s",
+    "900s",
+    "pkexec",
+    executable,
+    ...args,
+  ]
+    .map(posixShellQuote)
+    .join(" ");
+  return [
+    "/bin/sh",
+    ["-c", 'trap "" INT; exec script -q -e -c "$1" /dev/null', "sh", inner],
+  ];
 };
 
 describe("Linux Hopper package runtime", () => {
@@ -219,11 +225,15 @@ describe("Linux Hopper package runtime", () => {
       });
     try {
       const result = await host.installPackage("rpm", archive);
-      expect(command.mock.calls[0]?.[1]).toContain(archive);
-      expect(result).toMatchObject({
-        status: "failed",
-        failure: { command: expect.stringContaining(`"${archive}"`) },
-      });
+      const args = command.mock.calls[0]?.[1] ?? [];
+      expect(args).not.toContain(archive);
+      expect(args.join("\n")).toContain(
+        "'/tmp/rea test/hopper'\\''s package.rpm'",
+      );
+      expect(result).toMatchObject({ status: "failed" });
+      if (result.status !== "failed") return;
+      expect(result.failure.command).toContain("/tmp/rea test/hopper");
+      expect(result.failure.command).toContain("package.rpm");
     } finally {
       command.mockRestore();
       await host.close?.();
@@ -517,11 +527,91 @@ describe("Linux Hopper package cancellation and disclosure", () => {
   it("discloses the conditional privileged library install without returning probe code", () => {
     const disclosure = linuxHopperInstallDisclosure("deb", false);
     expect(disclosure.commands).toHaveLength(debCommands + 1);
-    expect(disclosure.commands[debCommands]).toBe(
-      '/usr/bin/timeout --foreground --signal=TERM --kill-after=5s 900s pkexec apt-get install -y "<libpython matching /usr/bin/python3, if not loadable>"',
+    expect(disclosure.commands[debCommands]).toContain("script -q -e -c");
+    expect(disclosure.commands[debCommands]).toContain("pkexec");
+    expect(disclosure.commands[debCommands]).toContain("'apt-get'");
+    expect(disclosure.commands[debCommands]).toContain("'install'");
+    expect(disclosure.commands[debCommands]).toContain(
+      "<libpython matching /usr/bin/python3, if not loadable>",
     );
+    expect(disclosure.commands[debCommands]).not.toContain("--foreground");
     expect(linuxHopperInstallDisclosure("rpm", false).commands).toHaveLength(1);
   });
+
+  it.skipIf(process.platform !== "linux")(
+    "a terminal interrupt does not stop a package command on its own tty",
+    async () => {
+      try {
+        await access("/usr/bin/script");
+        await access("/usr/bin/python3");
+      } catch {
+        return;
+      }
+      const directory = await createTestTempDirectory("rea-tty-int-");
+      const marker = join(directory, "tty");
+      const pidFile = join(directory, "pid");
+      const driver = String.raw`
+import os, signal, sys, time, fcntl, termios
+marker, pid_file = sys.argv[1], sys.argv[2]
+def quote(value):
+    return "'" + value.replace("'", "'\\''") + "'"
+inner = "tty > " + quote(marker) + "; echo $$ > " + quote(pid_file) + "; sleep 30"
+leader, follower = os.openpty()
+child = os.fork()
+if child == 0:
+    os.close(leader)
+    os.setsid()
+    os.dup2(follower, 0)
+    os.dup2(follower, 1)
+    os.dup2(follower, 2)
+    if follower > 2:
+        os.close(follower)
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+    os.execv("/bin/sh", ["sh", "-c", 'trap "" INT; exec script -q -e -c "$1" /dev/null', "sh", inner])
+os.close(follower)
+time.sleep(0.8)
+os.kill(child, signal.SIGINT)
+time.sleep(0.4)
+pid = int(open(pid_file).read().strip())
+os.kill(pid, 0)
+tty = open(marker).read().strip()
+if not tty.startswith("/dev/pts/"):
+    raise SystemExit("controlling terminal was " + tty)
+print("alive")
+os.kill(pid, signal.SIGKILL)
+os.kill(child, signal.SIGTERM)
+`;
+      const output = await new Promise<{
+        readonly code: number | null;
+        readonly stdout: string;
+        readonly stderr: string;
+      }>((resolve, reject) => {
+        const child = spawn(
+          "python3",
+          ["-I", "-S", "-c", driver, marker, pidFile],
+          {
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        );
+        const stdout: Buffer[] = [];
+        const stderr: Buffer[] = [];
+        child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+        child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+        child.on("error", reject);
+        child.on("close", (code) =>
+          resolve({
+            code,
+            stdout: Buffer.concat(stdout).toString("utf8"),
+            stderr: Buffer.concat(stderr).toString("utf8"),
+          }),
+        );
+      });
+      expect(output.stderr, output.stdout).toBe("");
+      expect(output.code, output.stderr).toBe(0);
+      expect(output.stdout).toContain("alive");
+    },
+    15_000,
+  );
 
   it.skipIf(process.platform !== "linux")(
     "authorizes the package command and stops descendants of that command",
@@ -731,7 +821,9 @@ describe("Linux Hopper package failure during drain", () => {
       );
       expect(result.status).toBe("failed");
       if (result.status !== "failed") return;
-      const privileged = !command.mock.calls[0]?.[1].includes("pkexec");
+      const privileged = !command.mock.calls[0]?.[1].some((arg: string) =>
+        arg.includes("pkexec"),
+      );
       expect(result.failure.completionWindow).toEqual({
         timeoutMs: 15 * 60_000,
         signalDelivered: privileged,
@@ -819,7 +911,9 @@ describe("Linux Hopper package failure during drain", () => {
       if (result.status !== "failed") return;
       expect(result.failure.completionWindow).toEqual({
         timeoutMs: 15 * 60_000,
-        signalDelivered: !command.mock.calls[0]?.[1].includes("pkexec"),
+        signalDelivered: !command.mock.calls[0]?.[1].some((arg: string) =>
+          arg.includes("pkexec"),
+        ),
       });
       expect(result.failure.censusIncomplete).toBe(true);
       expect(result.failure.unfinishedDescendants).toEqual([
@@ -860,7 +954,9 @@ describe("Linux Hopper cancellation during a completion window", () => {
         "/tmp/verified-hopper.rpm",
         { signal: controller.signal },
       );
-      const privileged = !command.mock.calls[0]?.[1].includes("pkexec");
+      const privileged = !command.mock.calls[0]?.[1].some((arg: string) =>
+        arg.includes("pkexec"),
+      );
       expect(result).toMatchObject(
         privileged
           ? {
