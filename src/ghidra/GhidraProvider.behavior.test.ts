@@ -2764,10 +2764,17 @@ describe("Ghidra advisory entry observation failures", () => {
       ]);
       lease.bindCleanupError(cleanup);
       onTestFinished(() => lease.release());
+      const retained = new ProviderCleanupError(
+        "ghidra",
+        ["controlled advisory cleanup"],
+        { reason: "controlled advisory close failure" },
+      );
       const failure = GhidraSessionError.create(
         "protocol",
         "Ghidra entry observation finalization did not complete",
-      ).withCleanupFailure(cleanup);
+      )
+        .withCleanupFailure(cleanup)
+        .bindCleanupDependencies([retained]);
       const { error, snapshot } = await missingMachoMain({
         target: executableTarget("mach-o", "arm64"),
         selector: "main",
@@ -2779,6 +2786,7 @@ describe("Ghidra advisory entry observation failures", () => {
       expect(error.cleanupIncomplete).toBe(true);
       expect(error.cleanupResources).toEqual([
         "controlled snapshot descriptor",
+        "controlled advisory cleanup",
       ]);
       const primary = error.cleanupPrimary;
       if (primary === undefined) throw new Error("Expected a cleanup primary");
@@ -2790,6 +2798,9 @@ describe("Ghidra advisory entry observation failures", () => {
       expect(projected.remediation.action).toContain("search_procedures");
       expect(projected.remediation.action).not.toContain("LC_MAIN");
       await lease.release();
+      expect(error.cleanupIncomplete).toBe(true);
+      expect(error.cleanupResources).toEqual(["controlled advisory cleanup"]);
+      releaseOwnedCleanup(retained);
       expect(error.cleanupIncomplete).toBe(false);
     },
   );

@@ -1000,9 +1000,7 @@ export const createGhidraProviderClient = (input: {
       signal,
     );
     if (!read.ok)
-      return read.error.cleanupIncomplete
-        ? { cleanupFailure: read.error.cleanupFailure ?? read.error }
-        : {};
+      return read.error.cleanupIncomplete ? { cleanupFailure: read.error } : {};
     if (read.value === undefined) return {};
     const { address, fileOffset } = read.value;
     const observed = await client.callTool(
@@ -1017,7 +1015,7 @@ export const createGhidraProviderClient = (input: {
     );
     if (!observed.ok)
       return observed.error.cleanupIncomplete
-        ? { cleanupFailure: observed.error.cleanupFailure ?? observed.error }
+        ? { cleanupFailure: observed.error }
         : {};
     // This lookup can also resolve a containing function. Only its exact
     // entry can substantiate the candidate derived from LC_MAIN.
