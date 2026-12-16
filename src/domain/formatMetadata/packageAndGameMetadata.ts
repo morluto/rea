@@ -717,7 +717,6 @@ export const n64RomEntryMetadataSchema = z.strictObject({
 });
 export type N64RomEntryMetadata = z.infer<typeof n64RomEntryMetadataSchema>;
 
-/** Fixed section slots of a Sony PSP PBP container, in header order. */
 export const PSP_PBP_SLOTS = [
   "PARAM.SFO",
   "ICON0.PNG",
@@ -769,10 +768,6 @@ const pspPbpParamSfoSchema = z.strictObject({
 });
 export type PspPbpParamSfo = z.infer<typeof pspPbpParamSfoSchema>;
 
-/**
- * Sony PSP PBP container header, embedded PARAM.SFO metadata table, and
- * leading-magic observation of DATA.PSP. Nothing is decrypted or executed.
- */
 export const pspPbpMetadataSchema = z.strictObject({
   kind: z.literal("psp-pbp"),
   version_raw: uint32,
@@ -791,7 +786,6 @@ export const pspPbpMetadataSchema = z.strictObject({
 });
 export type PspPbpMetadata = z.infer<typeof pspPbpMetadataSchema>;
 
-/** One non-empty stored section of a Sony PSP PBP container. */
 export const pspPbpEntryMetadataSchema = z.strictObject({
   kind: z.literal("psp-pbp-entry"),
   slot: z.enum(PSP_PBP_SLOTS),

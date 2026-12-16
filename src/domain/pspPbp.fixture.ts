@@ -4,7 +4,6 @@ import {
 } from "./formatMetadata/packageAndGameMetadata.js";
 import { PSP_PBP_HEADER_BYTES, PSP_SFO_HEADER_BYTES } from "./pspPbp.js";
 
-/** One synthetic PARAM.SFO entry for test fixtures. */
 export type ParamSfoFixtureEntry =
   | {
       readonly key: string;
@@ -33,7 +32,6 @@ export type ParamSfoFixtureEntry =
 
 const align4 = (value: number): number => (value + 3) & ~3;
 
-/** Build a synthetic `\x00PSF` (`PARAM.SFO`) table from explicit entries. */
 export const buildParamSfoFixture = (
   entries: readonly ParamSfoFixtureEntry[],
   version = 0x0000_0101,
@@ -126,7 +124,6 @@ export const buildParamSfoFixture = (
   return Buffer.concat([header, indexTable, keyTable, ...dataChunks]);
 };
 
-/** Default synthetic PARAM.SFO representing a non-copyrighted homebrew title. */
 export const defaultParamSfoFixture = (): Buffer =>
   buildParamSfoFixture([
     { key: "APP_VER", format: "utf8", value: "01.00", maxLen: 8 },
@@ -143,30 +140,27 @@ export const defaultParamSfoFixture = (): Buffer =>
     },
   ]);
 
-/** Minimal 52-byte little-endian ELF32 MIPS Allegrex header for synthetic DATA.PSP. */
 export const minimalPspElfFixture = (): Buffer => {
   const elf = Buffer.alloc(64);
-  elf.set([0x7f, 0x45, 0x4c, 0x46], 0); // \x7fELF
-  elf[4] = 1; // ELFCLASS32
-  elf[5] = 1; // ELFDATA2LSB
-  elf[6] = 1; // EV_CURRENT
-  elf.writeUInt16LE(2, 16); // ET_EXEC
-  elf.writeUInt16LE(8, 18); // EM_MIPS
-  elf.writeUInt32LE(1, 20); // EV_CURRENT
-  elf.writeUInt32LE(0x0890_0000, 24); // e_entry
-  elf.writeUInt32LE(0x10a2_3001, 36); // PSPSDK Allegrex e_flags
-  elf.writeUInt16LE(52, 40); // e_ehsize
+  elf.set([0x7f, 0x45, 0x4c, 0x46], 0);
+  elf[4] = 1;
+  elf[5] = 1;
+  elf[6] = 1;
+  elf.writeUInt16LE(2, 16);
+  elf.writeUInt16LE(8, 18);
+  elf.writeUInt32LE(1, 20);
+  elf.writeUInt32LE(0x0890_0000, 24);
+  elf.writeUInt32LE(0x10a2_3001, 36);
+  elf.writeUInt16LE(52, 40);
   return elf;
 };
 
-/** Synthetic `~PSP` encrypted PRX stub (no real Sony ciphertext). */
 export const encryptedPrxStubFixture = (size = 64): Buffer => {
   const prx = Buffer.alloc(Math.max(4, size), 0xaa);
-  prx.set([0x7e, 0x50, 0x53, 0x50], 0); // ~PSP
+  prx.set([0x7e, 0x50, 0x53, 0x50], 0);
   return prx;
 };
 
-/** Minimal synthetic 1x1 PNG-signature byte sequence for ICON0.PNG tests. */
 export const syntheticIconBytes = (): Buffer =>
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
 
@@ -176,7 +170,6 @@ export interface PspPbpFixtureOptions {
   readonly sections?: Partial<Record<PspPbpSlot, Buffer>>;
 }
 
-/** Build a synthetic `\x00PBP` container with caller-supplied slot payloads. */
 export const buildPspPbpFixture = (
   options: PspPbpFixtureOptions = {},
 ): Buffer => {
@@ -209,10 +202,6 @@ export const buildPspPbpFixture = (
   return Buffer.concat(chunks);
 };
 
-/**
- * Build a `\x00PSF` table whose entries all share one key and one data range,
- * so decoded metadata grows with the entry count rather than the table size.
- */
 export const repeatedRangeParamSfoFixture = (
   entryCount: number,
   dataLen: number,

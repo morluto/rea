@@ -476,7 +476,6 @@ describe("Sony PSP PBP domain parser", () => {
     tooManyEntries.writeUInt32LE(20, 8);
     tooManyEntries.writeUInt32LE(20, 12);
     tooManyEntries.writeUInt32LE(PSP_PBP_MAX_PARAM_SFO_ENTRIES + 1, 16);
-    // The index table cannot fit, so this is malformed metadata, not a limit.
     expect(parseParamSfo(tooManyEntries)).toEqual({
       paramSfo: null,
       limitations: [
@@ -541,7 +540,6 @@ describe("Sony PSP PBP domain parser", () => {
     const dataStart = sfo.length - dataLen;
     sfo.fill(0xff, dataStart, sfo.length - 1);
     sfo[sfo.length - 1] = 0;
-    // String attempt plus hex would exceed 512 KiB; the retained hex does not.
     expect(dataLen + 2 * dataLen).toBeGreaterThan(
       PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES,
     );

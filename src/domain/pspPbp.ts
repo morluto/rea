@@ -13,41 +13,20 @@ import { strictUtf8Decoder } from "./strictUtf8.js";
 
 export type { PspPbpMetadata, PspPbpParamSfo, PspPbpSlot };
 
-/**
- * Sony PSP PBP container (`\x00PBP`) and embedded `PARAM.SFO` (`\x00PSF`)
- * table. PBP stores a 40-byte little-endian header holding magic, version and
- * eight monotonically increasing section offsets. `PARAM.SFO` holds UTF-8 and
- * uint32 metadata entries. `DATA.PSP` is observed only by its leading 4 bytes
- * to distinguish unencrypted ELF from `~PSP` encrypted PRX payloads without
- * decrypting or executing anything.
- */
 export const PSP_PBP_FORMAT = "psp-pbp" as const;
 
-/** Fixed size of the PBP container header: magic, version, and 8 uint32 offsets. */
 export const PSP_PBP_HEADER_BYTES = 40;
-/** Fixed size of the PARAM.SFO (`\x00PSF`) header. */
 export const PSP_SFO_HEADER_BYTES = 20;
-/** Fixed size of one PARAM.SFO index table entry. */
 const PSP_SFO_INDEX_ENTRY_BYTES = 16;
 
-/** Maximum PARAM.SFO byte length decoded into structured metadata (256 KiB). */
 export const PSP_PBP_MAX_PARAM_SFO_BYTES = 256 * 1024;
-/** Named limit raised when PARAM.SFO exceeds {@link PSP_PBP_MAX_PARAM_SFO_BYTES}. */
 export const PSP_PBP_PARAM_SFO_BYTES_LIMIT = "psp_pbp.param_sfo_bytes";
 
-/** Maximum PARAM.SFO entry count decoded into structured metadata. */
 export const PSP_PBP_MAX_PARAM_SFO_ENTRIES = 256;
-/** Named limit raised when PARAM.SFO entry_count exceeds {@link PSP_PBP_MAX_PARAM_SFO_ENTRIES}. */
 export const PSP_PBP_PARAM_SFO_ENTRIES_LIMIT = "psp_pbp.param_sfo_entries";
 
-/**
- * Maximum decoded PARAM.SFO metadata bytes (keys, strings, hex at 2 bytes per
- * source byte, and 4 bytes per uint32) retained across all entries (512 KiB).
- * Entries may reuse one key or data range, so this is counted per entry.
- */
 export const PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES =
   2 * PSP_PBP_MAX_PARAM_SFO_BYTES;
-/** Named limit raised when decoded PARAM.SFO metadata exceeds {@link PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES}. */
 export const PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT =
   "psp_pbp.param_sfo_decoded_bytes";
 
@@ -55,8 +34,6 @@ const SFO_FORMAT_BINARY = 0x0004;
 const SFO_FORMAT_UTF8 = 0x0204;
 const SFO_FORMAT_UINT32 = 0x0404;
 
-// A leading U+FEFF in an SFO key or value is field content, not an encoding
-// signature: keep it so `\uFEFFTITLE` stays distinct from `TITLE`.
 const utf8Strict = strictUtf8Decoder("preserve");
 
 const readerFor = createBinaryReaderCache(true, PSP_PBP_FORMAT);
@@ -72,7 +49,6 @@ const decodeStrictUtf8 = (bytes: Uint8Array): string | undefined => {
   }
 };
 
-/** True when leading bytes start with the 4-byte `\x00PBP` signature. */
 export const hasPspPbpMagic = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 &&
   bytes[0] === 0x00 &&
@@ -91,11 +67,6 @@ export type PspPbpClaim =
   | { readonly state: "recognized" }
   | { readonly state: "refused"; readonly reason: string };
 
-/**
- * Claim a Sony PSP PBP container from leading bytes and total file size.
- * A file with `\x00PBP` magic shorter than the 40-byte header is refused so
- * binary target resolution and inventory agree on the same truncated boundary.
- */
 export const pspPbpRecognition = (
   prefix: Uint8Array,
   fileSize: number,
@@ -109,7 +80,6 @@ export const pspPbpRecognition = (
   return { state: "recognized" };
 };
 
-/** One parsed PBP slot with its declared range and whether it fits the file. */
 export interface PspPbpParsedSlot {
   readonly slot: PspPbpSlot;
   readonly slotIndex: number;
@@ -118,7 +88,6 @@ export interface PspPbpParsedSlot {
   readonly inBounds: boolean;
 }
 
-/** Validated PBP header facts before reading PARAM.SFO or DATA.PSP magic. */
 export interface PspPbpHeader {
   readonly versionRaw: number;
   readonly versionMajor: number;
@@ -129,11 +98,6 @@ export interface PspPbpHeader {
   readonly limitations: readonly string[];
 }
 
-/**
- * Parse and validate the 40-byte PBP header. Offsets before byte 40 or
- * non-monotonic offsets are malformed. Offsets or declared section ends past
- * `fileSize` are recorded as limitations and excluded from listed regions.
- */
 export const parsePspPbpHeader = (
   headerBytes: Uint8Array,
   fileSize: number,
@@ -240,11 +204,6 @@ export const parsePspPbpHeader = (
   };
 };
 
-/**
- * Enforce the fixed byte allowance on PARAM.SFO before reading its bytes from
- * the carrier. Returns undefined when PARAM.SFO is absent, out-of-bounds, or
- * within the 256 KiB ceiling.
- */
 export const checkParamSfoByteLimit = (slot: PspPbpParsedSlot): void => {
   if (!slot.inBounds || slot.length === 0) return;
   if (slot.length > PSP_PBP_MAX_PARAM_SFO_BYTES)
@@ -260,19 +219,11 @@ export const checkParamSfoByteLimit = (slot: PspPbpParsedSlot): void => {
     );
 };
 
-/** Result of decoding an embedded PARAM.SFO (`\x00PSF`) section. */
 export interface DecodedParamSfo {
   readonly paramSfo: PspPbpParamSfo | null;
   readonly limitations: readonly string[];
 }
 
-/**
- * Decode an embedded `PARAM.SFO` (`\x00PSF`) table. Exceeding the fixed byte,
- * entry, or decoded-byte ceiling throws a named `decodeLimit`. Any malformed structure leaves
- * `paramSfo: null` with a limitation so the rest of the PBP remains readable.
- * A summary key repeated with conflicting values leaves that summary field
- * `null` with one limitation while every entry stays listed in `entries`.
- */
 export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
   if (bytes.length > PSP_PBP_MAX_PARAM_SFO_BYTES)
     throw decodeLimit(
@@ -323,7 +274,6 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
       ],
     };
 
-  // Only a table that fits the buffer reaches the entry allowance.
   if (entryCount > PSP_PBP_MAX_PARAM_SFO_ENTRIES)
     throw decodeLimit(
       PSP_PBP_FORMAT,
@@ -343,7 +293,6 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
   for (let index = 0; index < entryCount; index += 1) {
     const entryOffset =
       PSP_SFO_HEADER_BYTES + index * PSP_SFO_INDEX_ENTRY_BYTES;
-    // Count decoded output before creating it: entries may repeat one range.
     const charge = (bytesToDecode: number): void => {
       decodedBytes += bytesToDecode;
       if (decodedBytes > PSP_PBP_MAX_PARAM_SFO_DECODED_BYTES)
@@ -433,7 +382,6 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
         ? undefined
         : decodeStrictUtf8(rawSlice.subarray(0, trimmedEnd));
       if (decoded === undefined) {
-        // Only the hex fallback is retained; drop the string attempt's charge.
         decodedBytes -= trimmedEnd;
         charge(2 * rawSlice.length);
         limitations.push(
@@ -464,7 +412,6 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
         });
       }
     } else if (dataFormat === SFO_FORMAT_BINARY) {
-      // 0x0004 is binary data: keep the bytes as hex without text decoding.
       charge(2 * rawSlice.length);
       entries.push({
         key,
@@ -523,10 +470,6 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
     }
   }
 
-  // Summary keys must agree across every entry carrying that exact key.
-  // Repeats with conflicting values — a decodable entry repeated next to an
-  // undecodable hex entry included — leave the summary field unknown instead
-  // of silently picking one entry; identical repeats keep the shared value.
   const sameValue = (a: PspPbpParamSfoEntry, b: PspPbpParamSfoEntry): boolean =>
     a.format_kind === b.format_kind &&
     a.string_value === b.string_value &&
@@ -578,7 +521,6 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
   };
 };
 
-/** Leading-magic observation of the DATA.PSP payload. */
 export interface ObservedDataPsp {
   readonly kind: PspPbpMetadata["data_psp_kind"];
   readonly encrypted: boolean;
@@ -586,10 +528,6 @@ export interface ObservedDataPsp {
   readonly limitations: readonly string[];
 }
 
-/**
- * Classify `DATA.PSP` from its leading 4 bytes without decrypting or executing
- * anything. `\x7fELF` is unencrypted ELF; `~PSP` is an encrypted PRX payload.
- */
 export const observeDataPspPrefix = (
   prefix: Uint8Array | undefined,
 ): ObservedDataPsp => {
@@ -623,7 +561,6 @@ export const observeDataPspPrefix = (
   return { kind: "unknown", encrypted: false, magicHex, limitations: [] };
 };
 
-/** One non-empty in-bounds PBP section prepared for positional listing. */
 export interface PspPbpRegion {
   readonly path: PspPbpSlot;
   readonly offset: number;
@@ -632,17 +569,12 @@ export interface PspPbpRegion {
   readonly metadata: PspPbpEntryMetadata;
 }
 
-/** Complete container metadata, limitations and listed non-empty regions. */
 export interface PspPbpContainer {
   readonly metadata: PspPbpMetadata;
   readonly limitations: readonly string[];
   readonly regions: readonly PspPbpRegion[];
 }
 
-/**
- * Combine validated PBP header facts, optional `PARAM.SFO` bytes, and optional
- * leading `DATA.PSP` bytes into one inventory representation.
- */
 export const buildPspPbpContainer = (
   header: PspPbpHeader,
   paramSfoBytes: Uint8Array | undefined,
@@ -711,18 +643,11 @@ export const buildPspPbpContainer = (
   return { metadata, limitations, regions };
 };
 
-/** Exact byte read the PBP read sequence requests from its carrier. */
 export type PspPbpReadRange = (
   offset: number,
   length: number,
 ) => Promise<Uint8Array>;
 
-/**
- * Read a PBP container through `read`: the 40-byte header, then `PARAM.SFO`
- * once its byte allowance admits the slot, then at most 4 leading `DATA.PSP`
- * bytes for the payload magic. Nothing else is read, and `~PSP` payloads are
- * never read past their magic.
- */
 export const readPspPbpContainer = async (
   fileSize: number,
   read: PspPbpReadRange,

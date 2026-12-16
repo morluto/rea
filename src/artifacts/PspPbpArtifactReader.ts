@@ -66,12 +66,6 @@ const paramSfoLimitFailure = (
   return undefined;
 };
 
-/**
- * Sony PSP PBP container (`\x00PBP`): 40-byte header, embedded `PARAM.SFO`
- * (`\x00PSF`) metadata table, and stored section byte ranges. `~PSP` encrypted
- * `DATA.PSP` payloads stay listed with their stored range and `encrypted: true`
- * and are never decrypted or opened as plaintext. Nothing is executed.
- */
 export class PspPbpArtifactReader extends PositionalArtifactReader<PspPbpMetadata> {
   override readonly format = PSP_PBP_FORMAT;
 
@@ -115,7 +109,6 @@ export class PspPbpArtifactReader extends PositionalArtifactReader<PspPbpMetadat
     const expansionBudget =
       this.expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
     let declaredBytes = 0n;
-    // Encrypted regions are never opened, so they cost no plaintext work.
     for (const region of container.regions)
       if (!region.encrypted) declaredBytes += BigInt(region.length);
     if (declaredBytes > BigInt(expansionBudget))
