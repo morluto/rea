@@ -185,24 +185,24 @@ const extent = (pointer: BunStringPointer, nul: boolean) => ({
   size: pointer.length + (nul && pointer.length > 0 ? 1 : 0),
 });
 
+const NARROW_RECORD_FIELDS = [
+  [0, true, "name"],
+  [8, true, "contents"],
+  [16, false, "sourcemap"],
+  [24, false, "bytecode"],
+] as const;
+const WIDE_RECORD_FIELDS = [
+  ...NARROW_RECORD_FIELDS,
+  [32, false, "module_info"],
+  [40, true, "bytecode_origin"],
+] as const;
+
 const recordFields = (
   recordBytes: number,
 ): readonly (readonly [number, boolean, string])[] =>
   recordBytes === BUN_RECORD_BYTES_1_3_9
-    ? [
-        [0, true, "name"],
-        [8, true, "contents"],
-        [16, false, "sourcemap"],
-        [24, false, "bytecode"],
-        [32, false, "module_info"],
-        [40, true, "bytecode_origin"],
-      ]
-    : [
-        [0, true, "name"],
-        [8, true, "contents"],
-        [16, false, "sourcemap"],
-        [24, false, "bytecode"],
-      ];
+    ? WIDE_RECORD_FIELDS
+    : NARROW_RECORD_FIELDS;
 
 const recordSizes = (length: number): readonly number[] => {
   const sizes: number[] = [];

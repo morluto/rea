@@ -148,6 +148,34 @@ it.each(["bun-1.3.3", "bun-1.3.9"] as const)(
   },
 );
 
+it("reports unknown coverage for an interior Bun graph gap beside a shared range", async () => {
+  const path = await writeAppendedBunGraph("rea-bun-graph-interior-gap-", {
+    modules: [
+      {
+        name: "a.js",
+        contents: Buffer.from("hidden"),
+        contentsPointer: { offset: 17, length: 4 },
+      },
+      { name: "b.js", contents: Buffer.from("body") },
+    ],
+  });
+  const reader = new BunStandaloneArtifactReader(path);
+  try {
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(entries.map((entry) => entry.path)).toEqual(["a.js", "b.js"]);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `7 byte(s) in 1 range(s), the first at offset ${String(elfPrefix().length + 5)}, lie inside the declared Bun module graph outside every module, the module table, and compile_exec_argv and were not exposed as entries.`,
+        ],
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
 it("reports complete coverage when every Bun graph byte is referenced", async () => {
   const path = await writeAppendedBunGraph("rea-bun-graph-complete-", {
     compileExecArgv: "--smol",
@@ -218,7 +246,8 @@ it("charges and extracts a linked Bun bytecode payload once", async () => {
     21,
   );
   try {
-    const entries = await collect(reader.entries());
+    const { entries, coverage } = await collectEntriesWithCoverage(reader);
+    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
     const bytecode = entries.filter((entry) =>
       entry.path.endsWith(".bytecode"),
     );

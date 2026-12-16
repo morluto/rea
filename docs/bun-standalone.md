@@ -40,7 +40,8 @@ trailer without a named section does not establish a Bun graph. Unknown enum val
 remain raw, with a null name. Bytes inside the declared graph data that no module
 region, the module table, or `compile_exec_argv` references are reported with
 unknown coverage and a limitation naming their count and first offset, while the
-referenced modules remain available.
+referenced modules remain available. This includes zero-filled alignment padding
+written before bytecode, which no pointer references.
 
 Bun 1.4.3 and later can write one linked bytecode payload for all modules
 (`flags` bit 13, `HAS_LINKED_BYTECODE_PAYLOAD`). Each module's bytecode pointer
