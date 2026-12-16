@@ -310,8 +310,11 @@ PyTorch ZIP but is not detected as a standalone file.
   ZIP directory reads. Storage bytes are records, so tensor `file_offset` and
   `tensor_data_offset` are `null`, `data_offset` is relative to the storage
   record and `source_offset` is relative to `data.pkl`. A storage that the
-  pickle references but the archive lacks is malformed. A ZIP without a
-  `<name>/data.pkl` record stays `unsupported_target`.
+  pickle references but the archive lacks is malformed. A TorchScript archive
+  also has a `constants.pkl` record whose tensors live in `constants/<key>`
+  records; REA does not read them, so `coverage.storage_sizes` and
+  `coverage.tensor_ranges` are `partial` and a limitation names the record.
+  A ZIP without a `<name>/data.pkl` record stays `unsupported_target`.
 - `pytorch-legacy`: the non-ZIP `torch.save` layout of five pickles (magic
   number, protocol version 1001, `sys_info`, data, storage keys), then an
   8-byte element count and the bytes of each storage in key order.

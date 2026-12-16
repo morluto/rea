@@ -1427,6 +1427,36 @@ it("marks tensor coverage partial when a rebuild call cannot be read", async () 
   });
 });
 
+it("marks tensor coverage partial when a TorchScript archive has constants.pkl", async () => {
+  const members = [
+    ["archive/data.pkl", stateDictPickle(SAMPLE_TENSORS)],
+    ["archive/constants.pkl", stateDictPickle(SAMPLE_TENSORS)],
+    ["archive/constants/0", Buffer.alloc(24)],
+    ["archive/constants/1", Buffer.alloc(8)],
+    ["archive/data/0", Buffer.alloc(24)],
+    ["archive/data/1", Buffer.alloc(8)],
+    ["archive/version", Buffer.from("3\n")],
+  ] as const;
+  const control = await inspected(
+    storedZip(members.filter(([name]) => !name.includes("constants"))),
+  );
+  expect(control.coverage).toMatchObject({
+    storage_sizes: "complete",
+    tensor_ranges: "complete",
+  });
+  const report = await inspected(storedZip(members));
+  expect(report.tensors.map((row) => row.name)).toEqual(
+    control.tensors.map((row) => row.name),
+  );
+  expect(report.coverage).toMatchObject({
+    storage_sizes: "partial",
+    tensor_ranges: "partial",
+  });
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining("archive/constants.pkl"),
+  );
+});
+
 it("classifies a model whose first positional read returns fewer bytes", async () => {
   const root = await createTestTempDirectory("rea-model-short-peek-");
   const path = join(root, "model.bin");

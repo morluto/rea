@@ -688,6 +688,13 @@ const readPytorchArchive = async (
     limitations.push(
       "Archive records with role other were listed but not interpreted.",
     );
+  const constants = files.find(
+    (entry) => entry.path === `${prefix}/constants.pkl`,
+  );
+  if (constants !== undefined)
+    limitations.push(
+      `${constants.path} is a TorchScript constants pickle. PyTorch rebuilds its tensors from ${prefix}/constants/<key> records; REA does not read them, so they have no tensor rows.`,
+    );
   limitations.push(
     "Storage bytes are ZIP records, so tensor file_offset is null; data_offset is relative to the storage record and source_offset is relative to data.pkl.",
   );
@@ -707,7 +714,7 @@ const readPytorchArchive = async (
     tensor_data_offset: null,
     metadata: [],
     tensors: interpreted.rows,
-    tensors_complete: interpreted.complete,
+    tensors_complete: interpreted.complete && constants === undefined,
     limitations: [
       ...facts.limitations,
       ...limitations,
