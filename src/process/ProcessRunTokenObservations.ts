@@ -1,3 +1,4 @@
+import { PackagedDarwinHelperError } from "./packagedDarwinHelper.js";
 import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { DarwinProcessOwnershipInspectionError } from "./DarwinProcessRunTokenReader.js";
 import {
@@ -14,6 +15,8 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 /** Native preparation transfers its typed helper owner instead of an unavailable row. */
 export const rethrowInspectionFailure = (cause: unknown): void => {
+  // Failure to launch the shared helper is not a per-process unreadable row.
+  if (cause instanceof PackagedDarwinHelperError) throw cause;
   if (
     cause instanceof DarwinProcessOwnershipInspectionError &&
     (cause.cleanupOwner !== undefined || cause.cleanupFailure !== undefined)

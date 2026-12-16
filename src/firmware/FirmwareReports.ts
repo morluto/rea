@@ -7,7 +7,10 @@ import {
   type JsonValue,
 } from "../domain/jsonValue.js";
 import { digestSchema } from "../domain/digests.js";
-import { uniqueSorted } from "../domain/canonicalOrdering.js";
+import {
+  compareUtf16Strings,
+  uniqueSorted,
+} from "../domain/canonicalOrdering.js";
 import { firmwareLogicalPath } from "./FirmwareFiles.js";
 
 const integer = z.int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -569,7 +572,7 @@ export const normalizeUnblobReport = (
   for (const chunk of chunks)
     appendToMapList(chunksByPath, chunk.input_path, chunk);
   for (const [path, size] of [...sizes].sort(([left], [right]) =>
-    left < right ? -1 : left > right ? 1 : 0,
+    compareUtf16Strings(left, right),
   )) {
     if (!files.has(path)) continue;
     let coveredEnd = 0;

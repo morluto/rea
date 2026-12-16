@@ -108,9 +108,12 @@ async function runPlanScript(
   directory: string,
   base: string,
   head: string,
-  event = "pull_request",
-  full = false,
-  skipFull = false,
+  {
+    event = "pull_request",
+    full = false,
+    skipFull = false,
+    commentMerge = "",
+  } = {},
 ) {
   const output = join(directory, "scope-output");
   await writeFile(output, "");
@@ -124,6 +127,7 @@ async function runPlanScript(
         BASE_SHA: base,
         HEAD_SHA: head,
         GITHUB_SHA: head,
+        CI_COMMENT_MERGE: commentMerge,
         CI_RECORD_TEST_SHADOW: "true",
         GITHUB_EVENT_NAME: event,
         CI_FULL: String(full),
@@ -134,6 +138,117 @@ async function runPlanScript(
   );
   return z.record(z.string(), z.unknown()).parse(JSON.parse(result.stdout));
 }
+
+it("prepares the parser only for regular TypeScript files losing lines", async () => {
+  const { directory } = await fixture();
+  const paths = ["src/provider.ts"];
+  const base = await change(directory, paths, "// prose\nexport {};\n");
+  const head = await change(directory, paths, "export {};\n");
+  const workflow = stepRuns.parse(await workflowFile("ci.yml"));
+  const script = z
+    .string()
+    .parse(
+      workflow.jobs.changes?.steps?.find((step) =>
+        step.run?.includes("git diff --no-renames --raw"),
+      )?.run,
+    );
+  const prepare = async (sha: string) => {
+    const output = join(directory, ".git", "comment-output");
+    await writeFile(output, "");
+    await execFileAsync(
+      "bash",
+      [
+        "-eo",
+        "pipefail",
+        "-c",
+        'npm() { test "$*" = "ci --omit=dev --ignore-scripts --no-audit --no-fund"; }\n' +
+          script,
+      ],
+      {
+        cwd: directory,
+        env: workflowFixtureEnvironment({
+          BASE_SHA: base,
+          GITHUB_SHA: sha,
+          GITHUB_OUTPUT: output,
+        }),
+      },
+    );
+    return (await readFile(output, "utf8")).trim();
+  };
+  expect(await prepare(head)).toBe(`merge=${head}`);
+  await git(directory, ["update-index", "--chmod=+x", "src/provider.ts"]);
+  await git(directory, ["commit", "-m", "fixture mode"]);
+  expect(await prepare("HEAD")).toBe("");
+  expect(
+    await prepare(await change(directory, paths, "export const a = 1;\n")),
+  ).toBe("");
+  await rm(join(directory, "src/provider.ts"));
+  expect(await prepare(await commit(directory))).toBe("");
+});
+
+it("keeps static validation but omits runtime work for verified prose deletions on fast PRs", async () => {
+  const { directory } = await fixture();
+  const paths = ["src/provider.ts", "tests/example.test.ts"];
+  const code = "export const example = 1;\n";
+  const base = await change(
+    directory,
+    paths,
+    "// prose\n/** more\n * prose */\n\n" + code,
+  );
+  const head = await change(directory, paths, code);
+  const plan = await runPlanScript(directory, base, head, {
+    commentMerge: head,
+  });
+  expect(plan).toMatchObject({
+    code: false,
+    runtime: false,
+    apple: false,
+    files: paths,
+    tier: "fast",
+  });
+  expect(plan.reasons).toContain(
+    "Verified standalone TypeScript comment removals",
+  );
+  expect(
+    await runPlanScript(directory, base, head, {
+      full: true,
+      commentMerge: head,
+    }),
+  ).toMatchObject({ code: true, tier: "full" });
+  expect(
+    await runPlanScript(directory, base, head, {
+      event: "push",
+      commentMerge: head,
+    }),
+  ).toMatchObject({ code: true });
+  await rm(join(directory, "scope-output"));
+  const merge = await change(directory, paths, "export const example = 2;\n");
+  expect(
+    await runPlanScript(directory, base, head, { commentMerge: merge }),
+  ).toMatchObject({ code: true });
+});
+
+it.each([
+  ["directive", "// @ts-expect-error fixture\n", ""],
+  ["reason marker", "// sample-cap: representative only\n", ""],
+  ["template", "const text = `\n// data\n`;\n", "const text = `\n`;\n"],
+  ["executable code", "// prose\nrun();\n", ""],
+  ["partial block", "/* keep\nremove\n*/\n", "/* keep\n*/\n"],
+  ["compiler reference", '/// <reference types="node" />\n', ""],
+  ["legal notice", "/* Copyright 2025 */\n", ""],
+  ["invalid syntax", "// prose\nconst =\n", "const =\n"],
+])(
+  "keeps the normal plan for a deletion involving %s",
+  async (_, before, after) => {
+    const { directory } = await fixture();
+    const paths = ["src/provider.ts"];
+    const base = await change(directory, paths, before + "export {};\n");
+    const head = await change(directory, paths, after + "export {};\n");
+    expect(
+      await runPlanScript(directory, base, head, { commentMerge: head }),
+    ).toMatchObject({ code: true });
+  },
+);
 
 /** Plan against the fixture repository's real Git history, in process. */
 function classify(
@@ -433,6 +548,7 @@ it.each([
   "job-timings-batch.mjs",
   "pr-ci-health.d.mts",
   "pr-ci-health.mjs",
+  "test-progress-reporter.mjs",
   "test-report.mjs",
   "test-timing-reporter.mjs",
   "test-history.mjs",
@@ -493,26 +609,33 @@ it.for([
   },
 );
 
-// Linux may skip every module of such a selection; the macOS lane runs them.
+const portableTest = 'it("runs everywhere", () => {});';
+const macOSTest = 'it.skipIf(process.platform !== "darwin")("runs", () => {});';
+
 it.for([
-  [`it.skipIf(process.platform !== "darwin")("runs", () => {});\n`, true],
-  [`it("runs everywhere", () => {});\n`, false],
+  [[macOSTest], true],
+  [[portableTest], false],
+  [[portableTest, macOSTest], true],
 ] as const)(
-  "selects the macOS lane when every affected test may be gated to it: %j",
-  async ([gate, apple]) => {
+  "checks for macOS coverage when a source change selects %j",
+  async ([tests, apple]) => {
     const { directory } = await fixture();
     const source = "src/example/Probe.ts";
-    const test = "tests/boundary/filesystem/probe.test.ts";
-    await change(
-      directory,
-      [test],
-      `import { value } from "../../../src/example/Probe.js";\nvoid value;\n${gate}`,
+    const files = tests.map(
+      (_, index) => `tests/boundary/filesystem/probe${index}.test.ts`,
     );
+    for (const [index, file] of files.entries())
+      await change(
+        directory,
+        [file],
+        `import "../../../src/example/Probe.js";\n${tests[index]}\n`,
+      );
     const base = await change(directory, [source]);
     const head = await change(directory, [source], "changed\n");
     expect(await classify(directory, base, head)).toMatchObject({
       apple,
-      testSelection: { mode: "selected", files: [test] },
+      confirmAppleTests: apple,
+      testSelection: { mode: "selected", files },
     });
   },
 );
@@ -686,7 +809,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
 
   // ci:full, main pushes and shared or untraced inputs run the complete suite.
   expect(
-    await runPlanScript(directory, base, head, "pull_request", true),
+    await runPlanScript(directory, base, head, { full: true }),
   ).toMatchObject({
     testSelection: { version: 3, mode: "full" },
     testShards: expect.arrayContaining(["12/12"]),
@@ -843,7 +966,7 @@ it("passes the workflow environment through the entrypoint unchanged", async () 
     );
     expect(expected.tier).toBe(tier);
     expect(
-      await runPlanScript(directory, base, head, event, false, skipFull),
+      await runPlanScript(directory, base, head, { event, skipFull }),
     ).toEqual(expected);
     const output = await readFile(join(directory, "scope-output"), "utf8");
     for (const flag of CI_FLAGS)
@@ -1373,17 +1496,51 @@ it.each([
     ".github/workflows/website-pages.yml",
     { code: false, website: true, package: false },
   ],
-  [
-    "src/process/ProviderProcess.ts",
+  ...scopeCases(
     {
       code: true,
       runtime: true,
-      package: false,
+      package: true,
+      apple: true,
       evm: false,
       browser: false,
       sqlite: false,
     },
+    "src/platform/HostPlatform.ts",
+    "src/process/ProviderProcess.ts",
+    "src/process/OwnedCommand.ts",
+    "src/process/ProcessOwnership.ts",
+    "src/process/ProcessOwnershipObservation.ts",
+    "src/providers/ownedProcessAvailability.ts",
+    "src/process/capture/ProcessCaptureCapability.ts",
+  ),
+  ...scopeCases(
+    { code: true, runtime: true, apple: true, package: false },
+    "src/process/DarwinProcessRunTokenReader.ts",
+    "src/process/DarwinHelperCache.ts",
+    "src/process/packagedDarwinHelper.ts",
+    "src/process/ProcessRunTokenObservations.ts",
+    "src/process/capture/ProcessHarness.ts",
+  ),
+  [
+    "src/process/capture/ProcessCaptureLifecycle.ts",
+    {
+      code: true,
+      runtime: true,
+      apple: true,
+      web_network: true,
+      package: false,
+    },
   ],
+  ...scopeCases(
+    { code: true, runtime: true, package: true, apple: false },
+    "src/process/WindowsAuthority.ts",
+    "src/process/JavaScriptWorkerMemoryLimit.ts",
+    "src/process/PrivateRuntimeRoot.ts",
+    "src/process/WindowsBatchCommand.ts",
+    "src/application/DoctorDiagnostics.ts",
+    "src/ghidra/GhidraNativePlatform.ts",
+  ),
   [
     "package-lock.json",
     {
@@ -1683,16 +1840,6 @@ it.each([
     "tests/boundary/mcp/serverLifecycleMcp.test.ts",
     { code: true, sqlite: true },
   ],
-  [
-    "src/process/OwnedCommand.ts",
-    {
-      code: true,
-      sqlite: false,
-      runtime: true,
-      package: false,
-      browser: false,
-    },
-  ],
   // One lane names it; others reach it only through `src/process/**`.
   [
     "src/process/RegularFileRead.ts",
@@ -1724,6 +1871,7 @@ it.each([
       package: false,
       browser: false,
     },
+    "src/process/ProviderDeadline.ts",
     "src/server/createServer.ts",
     "src/contracts/toolContracts.ts",
   ),
@@ -1854,6 +2002,106 @@ it.each(
   ).toMatchObject({ code: true, [scope]: true, runtime: false });
 });
 
+function workflowScriptNames(
+  runs: readonly string[],
+  scripts: Readonly<Record<string, string>>,
+) {
+  const commands = [...runs];
+  const names = new Set<string>();
+  // Follow explicit npm and REA Turbo-wrapper calls, not arbitrary shell code.
+  for (const command of commands) {
+    const npmNames = [
+      ...command.matchAll(
+        /\bnpm\s+run(?:-script)?\s+(?:--?[\w-]+\s+)*["']?([\w][\w:-]*)/gu,
+      ),
+    ].map((match) => match[1]);
+    const turboNames = [
+      ...command.matchAll(
+        /scripts\/run-turbo\.mjs\s+run\s+([\w][\w:-]*(?:[ \t]+[\w][\w:-]*)*)/gu,
+      ),
+    ].flatMap((match) => match[1]?.trim().split(/\s+/u) ?? []);
+    for (const name of [...npmNames, ...turboNames]) {
+      if (name === undefined || names.has(name)) continue;
+      const script = scripts[name];
+      if (script === undefined)
+        throw new Error(`Workflow uses missing package script: ${name}`);
+      names.add(name);
+      commands.push(
+        script,
+        scripts[`pre${name}`] ?? "",
+        scripts[`post${name}`] ?? "",
+      );
+    }
+  }
+  return [...names].sort();
+}
+
+async function expectJobScriptsSelected(job: string, scope: string) {
+  const workflow = stepRuns.parse(await workflowFile("ci.yml"));
+  const scripts = z
+    .object({ scripts: z.record(z.string(), z.string()) })
+    .parse(
+      JSON.parse(
+        await readFile(
+          new URL("../../../package.json", import.meta.url),
+          "utf8",
+        ),
+      ),
+    ).scripts;
+  // Readiness also runs the shared compiler, covered by the package lane.
+  const shared =
+    scope === "readiness"
+      ? workflowScriptNames(["npm run build:cached"], scripts)
+      : [];
+  const names = workflowScriptNames(
+    (workflow.jobs[job]?.steps ?? []).flatMap(({ run }) => run ?? []),
+    scripts,
+  ).filter((name) => !shared.includes(name));
+  expect(names.length).toBeGreaterThan(0);
+  for (const name of names) {
+    for (const key of [name, `pre${name}`, `post${name}`]) {
+      expect(
+        await classifyPackage(
+          JSON.stringify({ scripts }),
+          JSON.stringify({
+            scripts: {
+              ...scripts,
+              [key]: `${scripts[key] ?? "true"} && true`,
+            },
+          }),
+        ),
+        key,
+      ).toMatchObject({ code: true, [scope]: true });
+    }
+  }
+}
+
+it.each([
+  ["docs", "docs"],
+  ["conformance-fixtures", "fixtures"],
+  ["reconstruction-readiness", "readiness"],
+] as const)(
+  "selects %s for its job-specific package scripts",
+  expectJobScriptsSelected,
+  30_000,
+);
+
+it.each([
+  ["docs:check", { docs: true }],
+  ["verify:fixtures", { fixtures: true, readiness: true }],
+  ["verify:readiness", { fixtures: false, readiness: true }],
+] as const)(
+  "keeps the owning jobs selected if a metadata edit also removes %s",
+  async (name, expected) => {
+    expect(
+      await classifyPackage(
+        JSON.stringify({ scripts: { [name]: "node check.mjs" } }),
+        JSON.stringify({ description: "Updated", scripts: {} }),
+      ),
+    ).toMatchObject({ code: true, runtime: true, ...expected });
+  },
+);
+
 it("keeps unrelated test script changes off the SQLite runtime matrix", async () => {
   expect(
     await classifyPackage(
@@ -1864,8 +2112,25 @@ it("keeps unrelated test script changes off the SQLite runtime matrix", async ()
     ),
   ).toMatchObject({
     code: true,
+    docs: false,
+    fixtures: false,
+    readiness: false,
     sqlite: false,
     evm: false,
+  });
+});
+
+it("selects all consumers when only provider preparation changes", async () => {
+  const plan = await classifyCommit([
+    ".github/actions/prepare-provider-verification/action.yml",
+  ]);
+  expect(plan).toMatchObject({
+    apk_signature: true,
+    binary_layout: true,
+    browser: true,
+    web_runtime: true,
+    web_source_map: true,
+    web_network: false,
   });
 });
 
@@ -2194,6 +2459,7 @@ it.each(["knip:production", "lint:typed"])(
     ).toMatchObject({
       code: true,
       runtime: false,
+      docs: false,
       package: false,
       evm: false,
       browser: false,
@@ -2364,9 +2630,10 @@ it("owns every explicit native-host test path with the lane that runs it", async
   const unowned = (job: string, scope: string) =>
     listed(job).filter(
       (path) =>
-        !(CI_LANES[scope]?.paths ?? []).some((pattern) =>
-          matchesGlob(path, pattern),
-        ),
+        ![
+          ...(CI_LANES[scope]?.paths ?? []),
+          ...(CI_LANES[scope]?.earlyInputs ?? []),
+        ].some((pattern) => matchesGlob(path, pattern)),
     );
   expect(listed("apple-artifacts").length).toBeGreaterThan(0);
   expect(listed("windows-curated").length).toBeGreaterThan(0);
@@ -2425,10 +2692,12 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
   }
   expect(files.size).toBeGreaterThan(0);
   expect(
-    [...files].filter((file) =>
-      AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
-    ),
-  ).toEqual(AUTOMATIC_VERIFIERS);
+    [...files]
+      .filter((file) =>
+        AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
+      )
+      .sort(),
+  ).toEqual([...AUTOMATIC_VERIFIERS].sort());
   expect(
     [...files].filter(
       (file) =>

@@ -51,6 +51,22 @@ if (group === "selected") {
     ...arguments_,
   ];
 }
+// Only the outer built runner owns the job deadline. A test can itself
+// launch another group, which must not install a competing deadline.
+const deadline =
+  group === "built" ? process.env.REA_SHARD_DEADLINE_SECONDS : undefined;
+delete process.env.REA_SHARD_DEADLINE_SECONDS;
+const remaining =
+  deadline === undefined ? undefined : Number(deadline) * 1000 - Date.now();
+if (
+  remaining !== undefined &&
+  (!Number.isSafeInteger(remaining) ||
+    remaining <= 0 ||
+    remaining > 2 ** 31 - 1)
+)
+  throw new Error(
+    "Built shard deadline expired or outside the Node timer range",
+  );
 const child = spawn(
   process.execPath,
   [
@@ -64,16 +80,27 @@ const child = spawn(
   { stdio: "inherit", env: environment },
 );
 let shutdownSignal;
+const stop = (signal) => {
+  shutdownSignal ??= signal;
+  child.kill(signal);
+};
+const timer =
+  remaining === undefined
+    ? undefined
+    : setTimeout(() => {
+        console.error(
+          "[test-shard] Deadline reached, stopping built tests for cleanup",
+        );
+        stop("SIGTERM");
+      }, remaining);
 for (const signal of ["SIGINT", "SIGTERM"])
-  process.on(signal, () => {
-    shutdownSignal ??= signal;
-    child.kill(signal);
-  });
+  process.on(signal, () => stop(signal));
 child.once("error", (error) => {
   console.error(error.message);
   process.exitCode = 1;
 });
 child.once("close", (code) => {
+  clearTimeout(timer);
   process.exitCode =
     shutdownSignal === "SIGINT"
       ? 130

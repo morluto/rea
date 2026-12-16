@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Buffer } from "node:buffer";
 import type { Readable } from "node:stream";
 import { z } from "zod";
@@ -134,6 +135,7 @@ export class LzmaFrameReader {
   }
 
   dispose(): void {
+    this.#ended = true;
     this.stream.off("data", this.#onData);
     this.stream.off("end", this.#onEnd);
     this.stream.off("error", this.#onError);
@@ -173,9 +175,9 @@ export class LzmaFrameReader {
           handleAbort();
           return;
         }
-        signal?.addEventListener("abort", handleAbort, { once: true });
+        const subscription = signal && addAbortListener(signal, handleAbort);
         this.#waiter = () => {
-          signal?.removeEventListener("abort", handleAbort);
+          subscription?.[Symbol.dispose]();
           resolve();
         };
       });

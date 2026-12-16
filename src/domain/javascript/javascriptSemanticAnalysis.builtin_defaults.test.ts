@@ -1010,3 +1010,21 @@ it.each(["constructor", "toString"])(
     ).toEqual([]);
   },
 );
+
+it.each([
+  ["let alias; ({alias} = {alias: box}); delete alias.relay", ["kept.json"]],
+  ["let alias; [alias] = [box]; delete alias.relay", ["kept.json"]],
+  ["let values; [...values] = [box]; delete values[0].relay", ["kept.json"]],
+  ["let alias; ({alias} = {alias: box}); alias.relay = 0", []],
+])(
+  "keeps the operation through deferred alias work: %s",
+  (effect, expected) => {
+    const ir = analyzeCommonJsSemanticFixture(
+      `const fs = require("fs");
+     const box = {fs, set relay(value) {}};
+     ${effect};
+     fs.readFileSync("kept.json");`,
+    );
+    expect(ir.configurationOperations.map(({ key }) => key)).toEqual(expected);
+  },
+);

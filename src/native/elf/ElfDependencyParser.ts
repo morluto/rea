@@ -1,3 +1,4 @@
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import { keyedBy, uniqueKeyed } from "../../domain/keyedCollection.js";
 import { decodeLimit, ParseFailureError } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
@@ -168,8 +169,6 @@ interface SectionFacts {
   readonly info: number;
   readonly entrySize: number;
 }
-
-const hex = (value: number | bigint): string => `0x${value.toString(16)}`;
 
 const asNumber = (value: bigint, label: string): number => {
   if (value > BigInt(Number.MAX_SAFE_INTEGER))
@@ -763,7 +762,11 @@ const readHashCount = function* (
     if (next.value === undefined) {
       yield { kind: "yield" };
       next = steps.next(checkpoint);
-    } else next = steps.next(yield* read(next.value));
+    } else {
+      const offset =
+        typeof next.value === "object" ? next.value.offset : next.value;
+      next = steps.next(yield* read(offset));
+    }
   }
   const count = next.value;
   if (count.ok) return count.value;

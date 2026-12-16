@@ -97,6 +97,7 @@ export const canBorrowParsedJsonSnapshot = <Parsed>(
     }
     if (
       isProxy(right) ||
+      Array.isArray(left) !== Array.isArray(right) ||
       Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)
     )
       return false;

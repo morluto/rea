@@ -6,6 +6,7 @@ import { expect, it, onTestFinished } from "vitest";
 import {
   createTestWorkspace,
   removeTestWorkspace,
+  type TestWorkspace,
 } from "../../../tests/support/workspace/workspaceFixture.js";
 import { AdbProvider } from "../../adb/AdbProvider.js";
 
@@ -44,10 +45,33 @@ const refusedPort: RequestAnalysisPort<AdbRequest> = {
   },
 };
 
+const writeFakeAdb = async (
+  workspace: TestWorkspace,
+  lines: readonly string[],
+) => {
+  const logPath = workspace.path("commands.jsonl");
+  const binary = await workspace.write(
+    "adb",
+    `#!${process.execPath}\nimport {appendFileSync} from 'node:fs';\nconst args=process.argv.slice(2);appendFileSync(${JSON.stringify(logPath)},JSON.stringify(args)+'\\n');\nif(args[0]==='version')process.stdout.write('Android Debug Bridge version 1.0.41\\nVersion 35.0.2-inert\\n');\nelse if(args[0]==='start-server');\nelse if(args[0]==='devices'&&args[1]==='-l')process.stdout.write(${JSON.stringify(lines.join("\n") + "\n")});\nelse if(args[0]==='-s'&&args[2]==='shell'&&args[3]==='getprop')process.stdout.write('[ro.build.version.sdk]: [34]\\n');\nelse throw Error('No other command authorized');\n`,
+  );
+  await chmod(binary, 0o755);
+  return {
+    binary,
+    commands: async (): Promise<unknown[]> =>
+      (await readFile(logPath, "utf8"))
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as unknown),
+  };
+};
+
 it.each([
   [{}],
   [{ serial: "" }],
-  [{ serial: "has space" }],
+  [{ serial: "has\ttab" }],
+  [{ serial: " leading-space" }],
+  [{ serial: "trailing-space " }],
+  [{ serial: "quoted'serial" }],
   [{ serial: "emulator-5554", scope: "unknown" }],
   [{ serial: "emulator-5554", extra: true }],
 ])("rejects invalid device selection before any effect: %j", async (input) => {
@@ -127,7 +151,6 @@ it("composes observed Evidence with the caller parameters inline", async () => {
   expect(evidence.operation).toBe("list_adb_devices");
   expect(evidence.parameters).toEqual({});
   expect(evidence.confidence).toBe("observed");
-  // A device REA attaches to is not one it owns, so the observation names the service rather than a replay.
   expect(evidence.authority).toBe("external-service");
 });
 
@@ -160,12 +183,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
       "missing device model:Pixel",
       "suffix device product:foo transport_id:7 model:Pixel transport_id:9",
     ];
-    const logPath = workspace.path("commands.jsonl");
-    const binary = await workspace.write(
-      "adb",
-      `#!${process.execPath}\nimport {appendFileSync} from 'node:fs';\nconst args=process.argv.slice(2);appendFileSync(${JSON.stringify(logPath)},JSON.stringify(args)+'\\n');\nif(args[0]==='version')process.stdout.write('Android Debug Bridge version 1.0.41\\nVersion 35.0.2-inert\\n');\nelse if(args[0]==='start-server');\nelse if(args[0]==='devices'&&args[1]==='-l')process.stdout.write(${JSON.stringify(lines.join("\n") + "\n")});\nelse if(args[0]==='-s'&&args[1]==='exact'&&args[2]==='shell'&&args[3]==='getprop')process.stdout.write('[ro.build.version.sdk]: [34]\\n');\nelse throw Error('No other command authorized');\n`,
-    );
-    await chmod(binary, 0o755);
+    const { binary, commands } = await writeFakeAdb(workspace, lines);
     const provider = new AdbProvider({ environment: { REA_ADB_PATH: binary } });
     onTestFinished(() => provider.close());
     const controller = new AbortController();
@@ -261,11 +279,46 @@ it.skipIf(process.platform === "win32").each([false, true])(
       { serial: "exact" },
     );
     expect(inspected.ok).toBe(true);
-    expect(
-      (await readFile(logPath, "utf8"))
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line)),
-    ).toContainEqual(["-s", "exact", "shell", "getprop"]);
+    expect(await commands()).toContainEqual([
+      "-s",
+      "exact",
+      "shell",
+      "getprop",
+    ]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "lists a wireless serial with spaces and passes it back to adb as one argument",
+  async () => {
+    const workspace = await createTestWorkspace("rea-adb-spaced-serial-");
+    onTestFinished(() => removeTestWorkspace(workspace.root));
+    const serial = "adb-R52PBERWOI2-n5VvgJ (3)._adb-tls-connect._tcp";
+    const { binary, commands } = await writeFakeAdb(workspace, [
+      "List of devices attached",
+      "192.0.2.42:5555        device product:kara model:AFTKA device:kara transport_id:17",
+      `${serial} device product:gts9uwifixx model:SM_X910 device:gts9uwifi transport_id:8`,
+    ]);
+    const provider = new AdbProvider({ environment: { REA_ADB_PATH: binary } });
+    onTestFinished(() => provider.close());
+    const service = new AdbDeviceAnalysisService(provider);
+    const listed = await service.execute("list_adb_devices", {});
+    if (!listed.ok) throw listed.error;
+    expect(listed.value.normalized_result).toMatchObject({
+      devices: [
+        { serial: "192.0.2.42:5555", model: "AFTKA", transport_id: 17 },
+        {
+          serial,
+          state: "device",
+          transport: "tcp",
+          model: "SM_X910",
+          transport_id: 8,
+        },
+      ],
+    });
+    const inspected = await service.execute("inspect_adb_device", { serial });
+    if (!inspected.ok) throw inspected.error;
+    expect(inspected.value.normalized_result).toMatchObject({ serial });
+    expect(await commands()).toContainEqual(["-s", serial, "shell", "getprop"]);
   },
 );

@@ -93,7 +93,7 @@ const fixture = async (kind: (typeof kinds)[number]) => {
   // A command without positionals registers no argument schema.
   const argsSchema: unknown = Reflect.get(command, "args") ?? z.object({});
   const optionsSchema = Reflect.get(command, "options");
-  const execute = Reflect.get(command, "run");
+  const execute = command.run;
   if (
     !(argsSchema instanceof z.ZodObject) ||
     !(optionsSchema instanceof z.ZodObject) ||
@@ -107,15 +107,17 @@ const fixture = async (kind: (typeof kinds)[number]) => {
         ? { path, operation: "file_headers" }
         : {};
   const invoke = async (options: Record<string, unknown>): Promise<unknown> =>
-    execute({
-      args: argsSchema.parse(args),
-      structuredOutput: false,
-      stdoutIsTerminal: false,
-      options: optionsSchema.parse({
-        ...(kind === "gdb" ? { inferiorTty: "/dev/pts/caller-fixture" } : {}),
-        ...options,
-      }),
-    });
+    (
+      await execute({
+        args: argsSchema.parse(args),
+        structuredOutput: false,
+        stdoutIsTerminal: false,
+        options: optionsSchema.parse({
+          ...(kind === "gdb" ? { inferiorTty: "/dev/pts/caller-fixture" } : {}),
+          ...options,
+        }),
+      })
+    ).value;
   return {
     directory,
     invoke,

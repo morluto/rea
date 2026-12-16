@@ -5,6 +5,7 @@ import {
 import {
   AnalysisError,
   type AnalysisErrorOptions,
+  type ExclusiveLimitOrRemediation,
 } from "./analysisErrorBase.js";
 import type { ArtifactReaderLimitFact } from "./artifactReaderLimits.js";
 import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
@@ -122,9 +123,8 @@ export class ArtifactOperationError extends AnalysisError {
     readonly artifactDetails?: ArtifactIntegrityDetails,
     /** The specific constraint that failed, such as the colliding path. */
     readonly detail?: string,
-    options?: AnalysisErrorOptions & {
+    options?: ExclusiveLimitOrRemediation & {
       readonly userMessage?: string;
-      readonly remediationAction?: string;
       readonly admission?: ArtifactAdmissionLimit;
       readonly boundary?: ArtifactLimitBoundary;
       readonly readerLimit?: ArtifactReaderLimitFact;

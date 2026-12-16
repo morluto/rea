@@ -202,11 +202,11 @@ interface LockMismatch {
 
 /** Match one caller lock to its static member, naming the first field that differs. */
 const matchObservedMethod = (
-  members: ManagedMemberInspection,
+  methodsByToken: ReadonlyMap<string, Member>,
   candidate: ManagedReconstructionMethodInput,
 ): Result<Member, LockMismatch> => {
   const { token } = candidate;
-  const observed = members.methods.find((item) => item.token === token);
+  const observed = methodsByToken.get(token);
   if (observed === undefined)
     return err({
       field: "token",
@@ -334,9 +334,18 @@ export const resolveManagedReconstructionImport = (
   );
   if (!source.ok) return source;
 
+  const pending = new Set(input.methods.map(({ token }) => token));
+  const methodsByToken = new Map<string, Member>();
+  for (const method of source.value.result.methods) {
+    const { token } = method;
+    if (!pending.delete(token)) continue;
+    methodsByToken.set(token, method);
+    if (pending.size === 0) break;
+  }
+
   const methods: ImportedMethod[] = [];
   for (const [index, candidate] of input.methods.entries()) {
-    const observed = matchObservedMethod(source.value.result, candidate);
+    const observed = matchObservedMethod(methodsByToken, candidate);
     if (!observed.ok)
       return err(
         new AnalysisInputError("import_managed_reconstruction", {}, [

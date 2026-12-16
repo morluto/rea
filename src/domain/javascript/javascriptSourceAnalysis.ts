@@ -52,6 +52,28 @@ export interface JavaScriptSourceAnalysisLimits {
   readonly timeoutSource?: AnalysisSettingLimit["source"];
 }
 
+/** A caller-owned fit prepared without changing the application graph. */
+export interface JavaScriptPreparedSourceProjection {
+  readonly projection: JavaScriptSemanticFileProjection | null;
+  readonly admitted: () => void;
+}
+
+/** Distinguish the original source ceilings from a worker-side application fit. */
+export interface JavaScriptSourceProjectionLimits {
+  readonly nodes: boolean;
+  readonly unknowns: boolean;
+  readonly applicationNodes: boolean;
+  readonly applicationUnknowns: boolean;
+}
+
+export interface JavaScriptSourceProjectionFit {
+  readonly capacity: JavaScriptSemanticProjectionCapacity;
+  readonly prepare: (
+    projection: JavaScriptSemanticFileProjection,
+    sourceLimits?: JavaScriptSourceProjectionLimits,
+  ) => JavaScriptPreparedSourceProjection;
+}
+
 /** Sequential source-analysis authority with independently verified cleanup. */
 export interface JavaScriptSourceAnalysisPort {
   analyze(
@@ -63,6 +85,10 @@ export interface JavaScriptSourceAnalysisPort {
     packageType?: JavaScriptPackageType,
     /** Discover loader declarations, or return static facts without semantic analysis. */
     purpose?: "analysis" | "preload-discovery" | "structure-only",
+    prepareProjection?: JavaScriptSourceProjectionFit,
   ): Promise<Result<JavaScriptAnalyzedSource, JavaScriptSourceAnalysisFailure>>;
+  settleGraphRetention?(
+    retainedProjection: JavaScriptSemanticFileProjection | null,
+  ): void;
   close(): Promise<void>;
 }

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import type { ProviderProcessSupervisor } from "./ProviderProcess.js";
 
@@ -9,11 +10,10 @@ export class WorkerFrameSignal {
 
   wake(outcome: FrameOutcome): void {
     for (const wake of this.#waiters) wake(outcome);
-    this.clear();
   }
 
   clear(): void {
-    this.#waiters.clear();
+    this.wake("failure");
   }
 
   wait(signal: AbortSignal): Promise<FrameOutcome | "interrupted"> {
@@ -21,24 +21,26 @@ export class WorkerFrameSignal {
     return new Promise((resolve) => {
       const settle = (outcome: FrameOutcome | "interrupted"): void => {
         this.#waiters.delete(settle);
-        signal.removeEventListener("abort", onAbort);
+        listener[Symbol.dispose]();
         resolve(outcome);
       };
       const onAbort = () => settle("interrupted");
       this.#waiters.add(settle);
-      signal.addEventListener("abort", onAbort, { once: true });
+      const listener = addAbortListener(signal, onAbort);
     });
   }
 
   async waitForOutputClose(
-    supervisor: ProviderProcessSupervisor,
+    supervisor: Pick<ProviderProcessSupervisor, "waitForOutputClose">,
     signal: AbortSignal,
   ): Promise<FrameOutcome | "closed" | "interrupted"> {
     const outputCloseController = new AbortController();
     const interruptOutputClose = () =>
       outputCloseController.abort(signal.reason);
+    const listener = signal.aborted
+      ? undefined
+      : addAbortListener(signal, interruptOutputClose);
     if (signal.aborted) interruptOutputClose();
-    else signal.addEventListener("abort", interruptOutputClose, { once: true });
     try {
       const frameAvailable = this.wait(outputCloseController.signal);
       const outputClose = supervisor
@@ -49,7 +51,7 @@ export class WorkerFrameSignal {
       return await Promise.race([frameAvailable, outputClose]);
     } finally {
       outputCloseController.abort(OwnerCancellation.noLongerNeeded);
-      signal.removeEventListener("abort", interruptOutputClose);
+      listener?.[Symbol.dispose]();
     }
   }
 }

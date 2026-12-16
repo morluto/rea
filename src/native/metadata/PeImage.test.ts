@@ -9,7 +9,11 @@ import {
 } from "../../domain/binaryTarget.fixture.js";
 import { parseMzHeaderEvidence } from "../../domain/dosMz.js";
 import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
-import { readBinaryContainer } from "../../domain/native/readBinaryContainer.js";
+import {
+  readBinaryContainer,
+  readBinaryContainerCooperative,
+  readBinaryContainerFromReader,
+} from "../../domain/native/readBinaryContainer.js";
 import {
   readGoFixture,
   GO_MODULE_TEXT,
@@ -377,3 +381,86 @@ it("keeps an unrecognized Windows signature malformed when the DOS module is inv
     expect.objectContaining({ kind: "malformed" }),
   );
 });
+
+it.each([
+  { bits: 32, table: "optional header", maximum: 240, sectionCount: 1 },
+  { bits: 64, table: "optional header", maximum: 240, sectionCount: 1 },
+  { bits: 32, table: "section table", maximum: 280, sectionCount: 7 },
+  { bits: 64, table: "section table", maximum: 280, sectionCount: 7 },
+] as const)(
+  "PE structure budget admits exactly $maximum bytes of PE$bits $table before reading",
+  async ({ bits, maximum, sectionCount }) => {
+    const { bytes } = createGoBinaryFixture({ format: "pe", bits });
+    if (sectionCount === 7) {
+      const peOffset = bytes.readUInt32LE(60);
+      const sectionOffset = peOffset + 24 + bytes.readUInt16LE(peOffset + 20);
+      bytes.writeUInt16LE(sectionCount, peOffset + 6);
+      bytes.fill(0, sectionOffset, sectionOffset + 280);
+    }
+    const unbounded = readPeImage(bytes);
+    expect(unbounded).toMatchObject({ format: "pe", bits });
+    expect(unbounded.sections).toHaveLength(sectionCount);
+    const reads: number[] = [];
+    const source = {
+      size: bytes.length,
+      prefix: bytes.subarray(0, 64),
+      readRange: async (offset: number, length: number) => {
+        reads.push(length);
+        return bytes.subarray(offset, offset + length);
+      },
+    };
+    expect(readPeImage(bytes, "mapped", maximum)).toEqual(unbounded);
+    await expect(
+      readPeImageFromReader(source, "mapped", maximum),
+    ).resolves.toEqual(unbounded);
+    const refusal = expect.objectContaining({
+      boundary: "structure",
+      maximum_bytes: maximum - 1,
+      unit: "bytes",
+      failure: expect.objectContaining({
+        kind: "limit",
+        limit: expect.objectContaining({
+          name: "max_structure_bytes",
+          maximum: maximum - 1,
+        }),
+      }),
+    });
+    expect(() => readPeImage(bytes, "mapped", maximum - 1)).toThrow(refusal);
+    reads.length = 0;
+    await expect(
+      readPeImageFromReader(source, "mapped", maximum - 1),
+    ).rejects.toThrow(refusal);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((length) => length <= maximum - 1)).toBe(true);
+    await expect(readPeImageFromReader(source)).resolves.toEqual(unbounded);
+  },
+);
+
+it.each(["buffer", "cooperative", "streamed"] as const)(
+  "PE structure budget reaches the PE reader through the %s container path",
+  async (mode) => {
+    const { bytes } = createGoBinaryFixture({ format: "pe" });
+    const read = () => {
+      if (mode === "buffer")
+        return readBinaryContainer(bytes, "inspect_il2cpp_metadata", 64);
+      if (mode === "cooperative")
+        return readBinaryContainerCooperative(
+          bytes,
+          "inspect_il2cpp_metadata",
+          () => Promise.resolve(),
+          64,
+        );
+      return readBinaryContainerFromReader(
+        bufferByteSource(bytes, 64),
+        "inspect_il2cpp_metadata",
+        () => Promise.resolve(),
+        64,
+      );
+    };
+    await expect(Promise.resolve().then(read)).rejects.toMatchObject({
+      boundary: "structure",
+      maximum_bytes: 64,
+      failure: { limit: { name: "max_structure_bytes", maximum: 64 } },
+    });
+  },
+);

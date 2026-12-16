@@ -173,6 +173,7 @@ export interface SetupClient {
     | "fx"
     | "goose"
     | "kilo"
+    | "muse"
     | "vibe"
     | "unsupported";
 }
@@ -299,6 +300,12 @@ export interface ClientDefinitionBase {
   readonly readOnlyLowerLayers?: true;
   readonly format: NonNullable<SetupClient["format"]>;
   readonly quitBeforeSetup?: boolean;
+  /**
+   * On macOS the client starts MCP servers through a helper that disclaims TCC
+   * responsibility, so macOS attributes their Apple Events to REA's runtime
+   * rather than to the client.
+   */
+  readonly disclaimsMcpServerTccResponsibility?: true;
   readonly zcodeFallbackPath?: (context: ClientPathContext) => string;
   readonly skillPath?: ClientPath;
   readonly configPaths?: (context: ClientPathContext) => readonly string[];
@@ -711,6 +718,8 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     displayName: "Claude Desktop",
     location: claudeDesktopLocation,
     quitBeforeSetup: true,
+    // Observed on macOS: Contents/Helpers/disclaimer --pgroup -- <server>.
+    disclaimsMcpServerTccResponsibility: true,
     format: "json",
   }),
   defineClient({
@@ -1450,6 +1459,40 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     format: "kilo",
   }),
   defineClient({
+    name: "muse",
+    registrationConnection: {
+      kind: "flat",
+      fields: ["type", "transport", "url"],
+      stdio: [
+        { kind: "optional-enum", field: "type", values: ["stdio"] },
+        {
+          kind: "optional-enum",
+          field: "transport",
+          values: ["stdio"],
+          preserveOnRewrite: false,
+        },
+        { kind: "present", field: "url" },
+        {
+          kind: "all",
+          conditions: [
+            { kind: "present", field: "type" },
+            { kind: "present", field: "transport" },
+          ],
+        },
+      ],
+    },
+    displayName: "Muse Code",
+    mcpAdd: { aliases: ["muse-code"], projectPaths: [".mcp.json"] },
+    // Muse Code documents only the XDG location: `$XDG_CONFIG_HOME/muse/settings.json`,
+    // defaulting to `~/.config/muse/settings.json`. Its settings carry `schema_version`,
+    // which the writer preserves.
+    configPath: ({ home, env }: ClientPathContext) =>
+      join(xdgConfigHomeOrDefault({ home, env }), "muse", "settings.json"),
+    markerPath: ({ home, env }: ClientPathContext) =>
+      join(xdgConfigHomeOrDefault({ home, env }), "muse"),
+    format: "muse",
+  }),
+  defineClient({
     // Mistral Vibe CLI discovers personal skills in the shared ~/.agents/skills
     // directory (as well as ~/.vibe/skills). Keep REA's existing shared
     // destination instead of managing another skill copy.
@@ -1509,6 +1552,21 @@ export const clientDeadlines = (
   client: Pick<SetupClient, "name">,
 ): readonly ClientDeadline[] =>
   definitionsByName.get(client.name)?.deadlines ?? [];
+
+/**
+ * The display name of a client whose MCP servers macOS holds responsible for
+ * their own Apple Events, or undefined when the client keeps that responsibility.
+ */
+export const tccDisclaimingClientDisplayName = (
+  name: string,
+): string | undefined => {
+  const definitions: readonly ClientDefinition[] = SUPPORTED_CLIENT_DEFINITIONS;
+  return definitions.find(
+    (definition) =>
+      definition.name === name &&
+      definition.disclaimsMcpServerTccResponsibility === true,
+  )?.displayName;
+};
 
 /**
  * Paths whose presence means the product itself is applicable, so doctor and

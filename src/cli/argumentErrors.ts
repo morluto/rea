@@ -1,7 +1,6 @@
 import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import {
-  CLI_DOCUMENT_OUTPUT_FORMATS,
   renderCliDocument,
   structuredOutputRequested,
   type ParsedCliOutputArguments,
@@ -9,7 +8,7 @@ import {
 import { estimateTokenCount } from "tokenx";
 import type { CliArgvFailure, CliFieldError } from "./argvParser.js";
 import type { CliCommandEntry } from "./commandRegistry.js";
-import { formatCommandHelp } from "./help.js";
+import { formatRegisteredCommandHelp } from "./help.js";
 import { optionFlagName } from "./optionFields.js";
 import {
   cliFailurePresentation,
@@ -47,14 +46,11 @@ const isAdbSelector = (command: string, field: string): boolean =>
     ["action", "component", "data-uri"].includes(field)) ||
   (command === "read-adb-setting" && field === "key");
 
-/** Project the parser's retained facts, without serializing an exception cause. */
 export const cliArgumentFailure = (
   cli: string,
   command: string,
   failure: CliArgvFailure,
 ): CliCommandFailure => {
-  // Unknown flags, missing values and surplus positionals are argv parse
-  // failures like a misspelled flag; UNKNOWN stays reserved for unexpected errors.
   if (failure.kind !== "validation")
     return {
       code: "PARSE_ERROR",
@@ -90,7 +86,6 @@ export const cliArgumentFailure = (
   };
 };
 
-/** Paths and expectations remain schema facts; caller text is redacted before rendering. */
 export const redactCliCommandFailure = (
   failure: CliCommandFailure,
   values: readonly string[],
@@ -128,14 +123,10 @@ const validationUsage = (
     ...lines,
     "See below for usage.",
     "",
-    formatCommandHelp(`${cli} ${entry.name}`, {
-      ...entry.definition,
-      globalOptions: { formats: CLI_DOCUMENT_OUTPUT_FORMATS },
-    }),
+    formatRegisteredCommandHelp(cli, entry),
   ].join("\n");
 };
 
-/** Preserve ordinary-command diagnostic presentation while removing SDK middleware. */
 export const renderCliCommandFailure = (
   failure: CliCommandFailure,
   input: {
@@ -153,8 +144,6 @@ export const renderCliCommandFailure = (
     return `${validationUsage(input.cli, input.entry, failure.fieldErrors)}\n`;
   const presentation = cliFailurePresentation(controls, human);
   const { format } = presentation;
-  // Preserve the ordinary command's established count policy. JSONL errors
-  // remain diagnostic records; the common renderer owns their framing.
   if (controls.tokenCount && format !== "jsonl")
     return `${estimateTokenCount(renderCliDocument(failure, format, stdoutIsTerminal))}\n`;
   return renderFailure(

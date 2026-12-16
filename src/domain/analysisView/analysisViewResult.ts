@@ -5,6 +5,7 @@ import {
   type NativeObservationOperation,
 } from "../native/nativeOperations.js";
 import { z } from "zod";
+import { fileStringsPageViewResultSchema } from "./summarySchemas/fileStringsSummarySchema.js";
 import type { RetainedViewOperationName } from "./retainedViewOperations.js";
 import { retainedSummaryViewResultSchema } from "./retainedSummaryViewResults.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
@@ -249,6 +250,7 @@ const viewResultBase = {
     "inspect_deb_package",
     "inspect_sqlite_database",
     "inspect_nuget_nupkg",
+    "inspect_python_wheel",
     "inspect_vsix_package",
     "inspect_baml",
     "inspect_uniffi_library",
@@ -300,6 +302,7 @@ const viewResultBase = {
     "match_native_functions",
     "procedure_references",
     "inspect_evtx_archive",
+    "inspect_file_strings",
   ] as const satisfies readonly RetainedViewOperationName[]),
 } as const;
 
@@ -346,7 +349,6 @@ const nativeContextViewResultSchema = z.discriminatedUnion("facet", [
   }),
 ]);
 
-/** One CycloneDX 1.6 document. This view does not page. */
 export const cycloneDxViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("cyclonedx"),
@@ -356,7 +358,6 @@ export const cycloneDxViewResultSchema = z.strictObject({
   document: cycloneDxDocumentSchema,
 });
 
-/** Typed reference page; full item observations remain available separately. */
 export const javascriptModuleReferencesViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("javascript"),
@@ -366,7 +367,6 @@ export const javascriptModuleReferencesViewResultSchema = z.strictObject({
   source_coverage: javascriptApplicationSourceCoverageSchema,
 });
 
-/** Paged retained observations with exact selected properties and provenance. */
 const javascriptFactsViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("javascript-facts"),
@@ -376,7 +376,6 @@ const javascriptFactsViewResultSchema = z.strictObject({
   source_coverage: javascriptApplicationSourceCoverageSchema,
 });
 
-/** Distinct selected property combinations over retained observations. */
 const javascriptFactGroupsViewResultSchema = z.strictObject({
   ...viewResultBase,
   kind: z.literal("javascript-fact-groups"),
@@ -443,7 +442,6 @@ const batchDecompilePage = {
   artifact: artifactSchema.nullable(),
   parent_operation: z.literal("batch_decompile"),
 };
-// The kind tag keeps dispatch while each collection keeps exactly its own shape.
 export const batchDecompileViewResultSchema = viewPageVariants(
   z.literal("batch-decompile"),
   z.strictObject({
@@ -458,7 +456,6 @@ export const batchDecompileViewResultSchema = viewPageVariants(
   }),
 );
 
-/** Bind the existing nested facet selection to its producer-owned rows. */
 const machoPage = <Facet extends keyof typeof machoViewRows>(facet: Facet) =>
   z.strictObject({
     ...viewResultBase,
@@ -469,8 +466,6 @@ const machoPage = <Facet extends keyof typeof machoViewRows>(facet: Facet) =>
     item: machoViewRows[facet],
   });
 
-// The input tag preserves kind dispatch; the output projection advertises the
-// correlated pages without adding a discriminator to their public wire shape.
 const machoPageViewResultSchema = viewPageVariants(
   z.literal("macho"),
   machoPage("entrypoints"),
@@ -485,7 +480,6 @@ const machoPageViewResultSchema = viewPageVariants(
   machoPage("provenance"),
 );
 
-/** Projected facts for one selected view of retained analysis Evidence. */
 export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...viewResultBase,
@@ -846,11 +840,11 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     byte_limited: z.literal(true).optional(),
     ...viewResultBase,
   }),
+  fileStringsPageViewResultSchema,
 ]);
 
 export type AnalysisViewResult = z.output<typeof analysisViewResultSchema>;
 
-/** View payload before the content digest is attached. */
 type WithoutViewDigest<T> = T extends { readonly view_digest: string }
   ? Omit<T, "view_digest">
   : never;

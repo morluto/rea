@@ -11,6 +11,7 @@ import {
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
+import { PackagedDarwinHelperError } from "../process/packagedDarwinHelper.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
@@ -615,6 +616,30 @@ describe("native UI interruption provenance", () => {
     if (result.ok) throw new Error("Expected helper failure");
     expect(result.error._tag).toBe("ProviderAdapterError");
     expect(result.error.cause).toBe(failure);
+  });
+
+  it("reports the packaged executable and its launch error", async () => {
+    const executable = "/fixture/bridge/native/rea-native-ui";
+    const failure = new PackagedDarwinHelperError(
+      executable,
+      new Error("exec format error"),
+    );
+    const result = await observeNativeUi(target, "observe_native_ui", scope, {
+      environment: {},
+      invoke: async () => {
+        throw failure;
+      },
+    });
+    if (result.ok) throw new Error("Expected packaged helper failure");
+    expect(result.error).toMatchObject({
+      _tag: "ProviderAdapterError",
+      cause: failure,
+      diagnostics: {
+        helper_path: executable,
+        reason: "exec format error",
+        remediation: expect.stringContaining("Reinstall REA"),
+      },
+    });
   });
 
   it("preserves schema failure even if the owned deadline fires", async () => {

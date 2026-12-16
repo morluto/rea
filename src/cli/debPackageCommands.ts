@@ -7,7 +7,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { deliverWithService } from "./contractCommandRunners.js";
 import type { CliInstance } from "./types.js";
 
-/** Resolve an operator-selected Debian package through the shared inspection workflow. */
 export const registerDebPackageCommands = (
   cli: CliInstance,
   logger: Logger,

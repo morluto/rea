@@ -1,3 +1,4 @@
+import { nonBlankString as gradleText } from "../domain/nonBlankString.js";
 import { MavenGradleUnresolvedCollector } from "./MavenGradleUnresolvedCollector.js";
 import { Budget } from "../domain/budget.js";
 import {
@@ -143,10 +144,6 @@ const mavenModelVersion = (root: Element): string | null => {
     );
   return declared ?? namespaceVersion;
 };
-
-/** Keep Gradle JSON spelling for Evidence and exact comparisons. */
-const gradleText = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
 
 const gradleStringField = (value: unknown, field: string): string | null => {
   if (value === undefined || typeof value === "string")
@@ -455,6 +452,11 @@ const parseGradleDependency = <
   };
   unresolved.coordinates(coordinates, "variant", index, false);
   const excludes = gradleObjects(value.excludes, "excludes");
+  const attributes = gradleObject(value.attributes, "dependency.attributes");
+  const category = gradleStringField(
+    attributes?.["org.gradle.category"],
+    "dependency.attributes.org.gradle.category",
+  );
   // Gradle publishes artifact selectors on dependencies. Constraints only
   // describe version requirements.
   const selectorField = "thirdPartyCompatibility.artifactSelector";
@@ -493,6 +495,7 @@ const parseGradleDependency = <
     variant,
     bom_import: false,
     platform,
+    ...(category === null ? {} : { requested_category: category }),
   };
 };
 
@@ -580,12 +583,20 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
   }
   admit("dependency_rows", limits.dependency_rows, rowCount);
   let exclusions = 0;
+  let rejectedVersions = 0;
   for (const { rows } of variants)
     for (const collection of rows)
-      for (const row of collection)
-        if (isRecord(row))
-          exclusions += gradleArray(row.excludes, "excludes").length;
+      for (const row of collection) {
+        if (!isRecord(row)) continue;
+        exclusions += gradleArray(row.excludes, "excludes").length;
+        if (isRecord(row.version))
+          rejectedVersions += gradleArray(
+            row.version.rejects,
+            "version.rejects",
+          ).length;
+      }
   admit("exclusions", limits.exclusions, exclusions);
+  admit("rejected_versions", limits.rejected_versions, rejectedVersions);
   const dependencies: MavenGradleDependency<"variant-dependencies">[] = [];
   const dependency_management: MavenGradleDependency<"variant-constraints">[] =
     [];
@@ -611,8 +622,14 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
       variantNameIndices.set(name, index);
     }
     const attributes = gradleObject(variant.attributes, "variant.attributes");
-    const category = gradleText(attributes?.["org.gradle.category"]);
-    const usage = gradleText(attributes?.["org.gradle.usage"]);
+    const category = gradleStringField(
+      attributes?.["org.gradle.category"],
+      "variant.attributes.org.gradle.category",
+    );
+    const usage = gradleStringField(
+      attributes?.["org.gradle.usage"],
+      "variant.attributes.org.gradle.usage",
+    );
     const platform =
       category === "platform" || category === "enforced-platform";
     const available = gradleObject(variant["available-at"], "available-at");
@@ -659,7 +676,9 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
                 available.version,
                 "available-at.version",
               ),
-              ...redactRecordedTransportUrl(gradleText(available.url)),
+              ...redactRecordedTransportUrl(
+                gradleStringField(available.url, "available-at.url"),
+              ),
             },
       dependency_count: variantDependencies.length,
       constraint_count: constraints.length,
@@ -677,8 +696,10 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
       ...(componentMetadata === undefined
         ? {}
         : { component_metadata: componentMetadata }),
-      created_by_gradle:
-        createdGradle === null ? null : gradleText(createdGradle.version),
+      created_by_gradle: gradleStringField(
+        createdGradle?.version,
+        "createdBy.gradle.version",
+      ),
       variants: gradleVariants,
     },
     unresolved: unresolved.finish(),

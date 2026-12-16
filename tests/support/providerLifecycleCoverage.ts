@@ -390,6 +390,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "file-strings": inProcess(
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileStringsService.test.ts",
+        "decodes strings that span short physical reads at their file offsets",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FileStringsService.test.ts",
+        "honors cancellation %s and closes any admitted descriptor",
+      ),
+    ),
+  ),
   "fiddler-saz": historicalCapture(
     covered(
       test(
@@ -1388,11 +1402,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/dwarfUnitsCli.test.ts",
-        "reports a compile unit through the public CLI",
-      ),
-      test(
-        "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
-        "advertises inspect_dwarf_units and reads a compile unit",
+        "preserves explicit DWARF defaults in Evidence across CLI and MCP",
       ),
     ),
     typedFailures("tests/boundary/filesystem/dwarfUnits.test.ts"),
@@ -1401,11 +1411,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/nativeToolchainCli.test.ts",
-        "identifies a toolchain through the public CLI",
-      ),
-      test(
-        "tests/boundary/mcp/nativeToolchainMcp.test.ts",
-        "advertises identify_native_toolchain and identifies a toolchain",
+        "identifies a toolchain through CLI and MCP with the same Evidence",
       ),
     ),
     typedFailures("tests/boundary/filesystem/nativeToolchain.test.ts"),
@@ -1746,7 +1752,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "tests/acceptance/machoFunctionStartsCli.test.ts",
-        "reads Mach-O function starts identically over CLI and MCP",
+        "reads Mach-O function starts identically over CLI and packaged MCP",
       ),
     ),
     typedFailures("src/native/apple/MachoFunctionStartsProvider.test.ts"),
@@ -1851,6 +1857,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-python-wheel": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/pythonWheelMcp.test.ts",
+        "advertises inspect_python_wheel and verifies members against RECORD",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/python/PythonWheelService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
   "rea-vsix-package": inProcess(
     covered(
       test(
@@ -1868,8 +1888,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-uniffi-library": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/uniffiLibraryMcp.test.ts",
-        "advertises inspect_uniffi_library and recovers the interface",
+        "tests/acceptance/uniffiLibraryCli.test.ts",
+        "compares UniFFI interfaces across CLI and MCP at the export limit",
       ),
     ),
     covered(
@@ -1882,8 +1902,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-protobuf-descriptors": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/protobufDescriptorsMcp.test.ts",
-        "advertises recover_protobuf_descriptors and recovers the descriptor",
+        "tests/acceptance/protobufDescriptorsCli.test.ts",
+        "advertises recover_protobuf_descriptors and returns the same Evidence through CLI and MCP",
       ),
     ),
     covered(
@@ -1896,8 +1916,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-managed-feature-inventory": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/managedFeatureInventoryMcp.test.ts",
-        "advertises inventory_managed_features and inventories the assembly",
+        "tests/acceptance/managedFeatureInventoryCli.test.ts",
+        "compares managed feature Evidence across CLI and MCP before and after row limit refusals",
       ),
     ),
     covered(
@@ -1910,8 +1930,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "rea-baml": inProcess(
     covered(
       test(
-        "tests/boundary/mcp/bamlMcp.test.ts",
-        "advertises inspect_baml and decodes the element tree",
+        "tests/acceptance/bamlCli.test.ts",
+        "advertises inspect_baml and matches CLI and MCP element limits on the same tree",
       ),
     ),
     covered(

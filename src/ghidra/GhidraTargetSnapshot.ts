@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { open } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { mkdir, open, rm, stat } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import {
   withArtifactRegularFile,
   withArtifactFileHandle,
@@ -13,6 +13,7 @@ import {
 } from "../resources/index.js";
 import {
   NonRegularFileReadError,
+  RegularFileChangedError,
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 
@@ -26,6 +27,12 @@ import {
   WindowsSnapshotCancelledError,
   windowsPrivateRuntime,
 } from "../windows/WindowsPrivateRuntime.js";
+import {
+  companionCancelled,
+  companionCleanupFailure,
+  companionDwarfPath,
+  selectCompanionDwarfRange,
+} from "./GhidraCompanionDsym.js";
 
 /** Immutable target copy admitted to one ephemeral Ghidra import. */
 export interface GhidraTargetSnapshot {
@@ -34,6 +41,8 @@ export interface GhidraTargetSnapshot {
   readonly sha256: string;
   /** Digest of the selected slice when the snapshot keeps its container. */
   readonly sourceSha256?: string;
+  /** Digest of the staged sibling companion, or null when none staged. */
+  readonly companionDsymSha256: string | null;
   readonly admission?: JsonValue;
 }
 
@@ -54,6 +63,12 @@ export const createGhidraTargetSnapshot = async (
     readonly slice?: UniversalMachOSlice;
     /** Copy the whole container and only digest the slice. */
     readonly keepContainer?: boolean;
+    /**
+     * Skip the sibling dSYM copy. An existing-project session opens its saved
+     * Program with -process instead of importing the snapshot, so no DWARF
+     * analyzer consumes a staged companion.
+     */
+    readonly skipCompanionDsym?: boolean;
   } = {},
 ): Promise<GhidraTargetSnapshot> => {
   if (!/^[a-f0-9]{64}$/u.test(expectedSha256))
@@ -83,12 +98,13 @@ export const createGhidraTargetSnapshot = async (
     return {
       path: snapshotPath,
       sha256: observed.sha256,
+      companionDsymSha256: null,
       admission: { source: observed.source, snapshot: observed.snapshot },
     };
   }
   const resources = options.resourceScope ?? new ArtifactResourceScope();
   try {
-    return await resources.run(() =>
+    const snapshot = await resources.run(() =>
       withArtifactRegularFile(
         sourcePath,
         resources,
@@ -171,10 +187,141 @@ export const createGhidraTargetSnapshot = async (
         "follow",
       ),
     );
+    // Xcode 17 clang keeps all DWARF in a sibling <name>.dSYM bundle while the
+    // staged Mach-O keeps no __debug_info. Ghidra's DWARFAnalyzer only discovers
+    // a bundle named after the staged executable's path, so stage a renamed copy
+    // next to the snapshot; the runtime root owner cleans it up with the tree.
+    const companionDsymSha256 =
+      options.skipCompanionDsym === true
+        ? null
+        : await stageCompanionDsym(
+            sourcePath,
+            snapshotPath,
+            resources,
+            options.signal,
+            slice,
+          );
+    return { ...snapshot, companionDsymSha256 };
   } catch (cause: unknown) {
     // The private runtime owns partial snapshot entries. Its owner removes the
     // tree after every retained descriptor settles; do not unlink a raw name.
     throw mapArtifactFileFailure(cause, classifySnapshotFailure);
+  }
+};
+
+const stageCompanionDsym = async (
+  sourcePath: string,
+  snapshotPath: string,
+  resources: ArtifactResourceScope,
+  signal?: AbortSignal,
+  slice?: UniversalMachOSlice,
+): Promise<string | null> => {
+  const sourceDwarf = companionDwarfPath(sourcePath);
+  const stagedBundle = `${snapshotPath}.dSYM`;
+  const stagedDwarf = join(
+    stagedBundle,
+    "Contents",
+    "Resources",
+    "DWARF",
+    basename(snapshotPath),
+  );
+  try {
+    if (!(await stat(sourceDwarf)).isFile()) return null;
+    // Copy in bounded chunks so cancellation and startup-deadline expiry
+    // interrupt even a large dSYM instead of blocking on one whole-file copy.
+    return await withArtifactRegularFile(
+      sourceDwarf,
+      resources,
+      signal,
+      async ({ handle: source }) => {
+        const initial = await source.stat({ bigint: true });
+        assertArtifactReadActive(signal);
+        const range =
+          slice === undefined
+            ? undefined
+            : await withArtifactRegularFile(
+                sourcePath,
+                resources,
+                signal,
+                async ({ handle: target }) =>
+                  selectCompanionDwarfRange(target, source, slice, signal),
+              );
+        // A universal target whose dSYM has no matching architecture keeps
+        // the snapshot's unknown-symbol semantics instead of staging a fat
+        // companion Ghidra cannot resolve.
+        if (slice !== undefined && range === null) return null;
+        const expected = range?.size ?? Number(initial.size);
+        // An empty companion carries no DWARF; treat it like an absent one so
+        // staging does not commit the empty-file digest the probe rejects.
+        if (expected === 0) return null;
+        await mkdir(dirname(stagedDwarf), { recursive: true });
+        return await withArtifactFileHandle(
+          stagedDwarf,
+          await open(stagedDwarf, "wx", 0o600),
+          resources,
+          signal,
+          async (destination) => {
+            await destination.chmod(0o600);
+            const hash = createHash("sha256");
+            const start = range?.offset ?? 0;
+            const input = readArtifactFileChunks(source, {
+              start,
+              end: start + Math.max(expected, 1) - 1,
+              signal,
+            });
+            for await (const chunk of input) {
+              assertArtifactReadActive(signal);
+              await destination.writeFile(chunk);
+              hash.update(chunk);
+              assertArtifactReadActive(signal);
+            }
+            // A companion that shifts mid-copy would stage truncated or mixed
+            // bytes; treat it like the digest probe and fall into the
+            // optional-companion skip below instead of staging bad DWARF.
+            const coverage = input.readCoverage();
+            if (
+              coverage.kind !== "complete" ||
+              coverage.bytes !== BigInt(expected) ||
+              !sameRegularFileState(
+                initial,
+                await source.stat({ bigint: true }),
+              )
+            )
+              throw new RegularFileChangedError(sourceDwarf);
+            return hash.digest("hex");
+          },
+        );
+      },
+      "follow",
+    );
+  } catch (cause: unknown) {
+    if (companionCancelled(cause)) {
+      // Cancellation stops the session whose runtime owner removes the whole
+      // tree, so this removal stays advisory and must not mask the reason.
+      await rm(stagedBundle, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+      throw cause;
+    }
+    // A leftover bundle would be visible to Ghidra's DWARFAnalyzer without
+    // its digest in the admitted profile. Continue without the companion
+    // only after its staged bytes are confirmed absent; a failed removal
+    // propagates so the runtime owner keeps both the tree and the failure.
+    try {
+      await rm(stagedBundle, { recursive: true, force: true });
+    } catch (removalCause: unknown) {
+      // Keep the removal failure primary, but preserve the companion failure
+      // that required the cleanup so diagnosis does not lose its cause.
+      if (removalCause instanceof Error) removalCause.cause ??= cause;
+      throw removalCause;
+    }
+    // A failed, retained descriptor close stays visible: the resource scope
+    // owns its retry, and a null digest would hide that ownership.
+    if (companionCleanupFailure(cause)) throw cause;
+    // DWARF is optional evidence: when the sibling bundle is absent,
+    // unreadable, or has an unexpected layout, keep the snapshot and its
+    // "unknown symbols" semantics instead of failing admission.
+    return null;
   }
 };
 

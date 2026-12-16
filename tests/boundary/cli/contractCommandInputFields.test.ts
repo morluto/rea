@@ -1,6 +1,9 @@
 import { registerContractDocumentCommand } from "../../../src/cli/contractDocumentCommand.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 import { z } from "zod";
 import pino from "pino";
 import { expect, it } from "vitest";
@@ -40,9 +43,7 @@ it("keeps a branch-only default out of the branch the caller selects", async () 
   const registered = cliCommand(cli, "branch-probe")?.definition;
   if (registered === undefined) throw new Error("branch-probe is missing");
   const parse = (value: unknown) => registered.options!.parse(value);
-  const execute = Reflect.get(registered, "run") as (
-    value: unknown,
-  ) => Promise<unknown>;
+  const execute = commandPayload(registered);
   for (const options of [{}, { action: "render" }])
     await execute({ args: {}, options: parse(options) });
   // The selected branch applies its own default when it parses the input.
@@ -92,9 +93,7 @@ it("hands a whole-input handler the contract's parse, or its refusal, without pa
     const registered = cliCommand(cli, name)?.definition;
     if (registered === undefined) throw new Error(`${name} is missing`);
     const options = (value: unknown) => registered.options!.parse(value);
-    const run = Reflect.get(registered, "run") as (
-      value: unknown,
-    ) => Promise<unknown>;
+    const run = commandPayload(registered);
     return (value: unknown) => run({ args: {}, options: options(value) });
   };
   const admittedProbe = command("admitted-probe");
@@ -168,9 +167,7 @@ it("hands a JSON-document handler the contract's parse of its document, once, on
     const registered = cliCommand(cli, name)?.definition;
     if (registered === undefined) throw new Error(`${name} is missing`);
     const args = (value: unknown) => registered.args!.parse(value);
-    const run = Reflect.get(registered, "run") as (
-      value: unknown,
-    ) => Promise<unknown>;
+    const run = commandPayload(registered);
     return (document: unknown) =>
       run({
         args: args({ inputJson: JSON.stringify(document) }),

@@ -196,6 +196,7 @@ export const translateNativeCommandFailure = (
     return bindCleanup(
       new AnalysisTimeoutError(operation, timeoutMs, {
         ...errorOptions,
+        diagnostics: { tool: failure.tool },
         ...(presentation.timeoutRecovery ??
           nativeDeadlineRecovery({
             timeoutMs,

@@ -21,11 +21,6 @@ import {
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/**
- * An MFT stream is its own content: the FILE records describe the source
- * volume, not members inside the stream, so header facts are attached to
- * the root occurrence.
- */
 export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactFormatMetadata> {
   override readonly format = "ntfs-mft" as const;
 
@@ -77,10 +72,6 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
     return image.value;
   }
 
-  /**
-   * A decoder failure blames the bytes only once the carrier is shown to be
-   * unchanged; a carrier that shrank or changed reports that instead.
-   */
   async #stableFailure(
     failure: RegionDecodeFailure,
     signal: AbortSignal | undefined,

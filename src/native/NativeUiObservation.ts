@@ -14,7 +14,7 @@ import {
 import {
   nativeUiObservationInputSchema,
   nativeUiScenarioInputSchema,
-  nativeUiSnapshotSchema,
+  type nativeUiSnapshotSchema,
   nativeUiResultSchema,
 } from "../domain/native/nativeUiObservation.js";
 import {
@@ -27,6 +27,8 @@ import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
+import { PackagedDarwinHelperError } from "../process/packagedDarwinHelper.js";
+import { parseNativeUiHelperReply } from "./NativeUiHelperReply.js";
 import { NativeUiCleanupError } from "./NativeUiCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
@@ -51,15 +53,6 @@ const passiveInputSchema = nativeUiObservationInputSchema.transform(
 type NativeUiInput =
   | z.output<typeof passiveInputSchema>
   | z.output<typeof nativeUiScenarioInputSchema>;
-const responseSchema = z.discriminatedUnion("ok", [
-  z.strictObject({ ok: z.literal(true), result: nativeUiSnapshotSchema }),
-  z.strictObject({
-    ok: z.literal(false),
-    code: z.string(),
-    message: z.string(),
-    partial: nativeUiSnapshotSchema.optional(),
-  }),
-]);
 const initialSelectionFields = new Map<string, "pid" | "window_id">([
   ["pid-not-application", "pid"],
   ["target-mismatch", "pid"],
@@ -234,6 +227,29 @@ export const observeNativeUi = async (
   }
 };
 
+const nativeUiHelperDiagnostics = (
+  backend: NativeUiBackend,
+  cause: unknown,
+) => {
+  if (cause instanceof PackagedDarwinHelperError)
+    return {
+      helper_path: cause.path,
+      reason: errorMessage(cause.cause),
+      remediation: cause.remediation,
+    };
+  return {
+    helper_path:
+      backend === "windows"
+        ? "native/windows/build/rea-windows-x64.node"
+        : helper,
+    reason: errorMessage(cause),
+    remediation:
+      backend === "windows"
+        ? "Windows native UI observation failed, timed out, or returned malformed capture data; verify bundled Windows native controls, UI Automation availability, and matching target privileges"
+        : "Native helper failed, timed out, or returned malformed capture data; install compatible Xcode command-line tools and inspect local OS permissions",
+  };
+};
+
 const observeWithHelper = async (
   target: BinaryTarget,
   operation: NativeUiToolName,
@@ -314,7 +330,7 @@ const observeWithHelper = async (
     const interrupted = interruption.error(operation);
     if (interrupted !== undefined) return err({ error: interrupted });
     try {
-      const response = responseSchema.parse(
+      const response = parseNativeUiHelperReply(
         await invoke(
           {
             pid: input.pid,
@@ -397,31 +413,23 @@ const observeWithHelper = async (
         cause.code === "ETIMEDOUT"
       )
         return err({ error: interruption.deadlineFailure(operation) });
+      if (cause instanceof ExecFileOutputCancelledError)
+        return err({
+          error:
+            (signal.aborted && cause.cause === signal.reason
+              ? interruption.error(operation)
+              : undefined) ??
+            cancelledBy(operation, carriedReason(cause.cause)),
+        });
       return err({
-        error:
-          cause instanceof ExecFileOutputCancelledError
-            ? ((signal.aborted && cause.cause === signal.reason
-                ? interruption.error(operation)
-                : undefined) ??
-              cancelledBy(operation, carriedReason(cause.cause)))
-            : new ProviderAdapterError(
-                NATIVE_UI_PROVIDER_IDENTITY.id,
-                operation,
-                {
-                  cause,
-                  diagnostics: {
-                    helper_path:
-                      backend === "windows"
-                        ? "native/windows/build/rea-windows-x64.node"
-                        : helper,
-                    reason: errorMessage(cause),
-                    remediation:
-                      backend === "windows"
-                        ? "Windows native UI observation failed, timed out, or returned malformed capture data; verify bundled Windows native controls, UI Automation availability, and matching target privileges"
-                        : "Native helper failed, timed out, or returned malformed capture data; install compatible Xcode command-line tools and inspect local OS permissions",
-                  },
-                },
-              ),
+        error: new ProviderAdapterError(
+          NATIVE_UI_PROVIDER_IDENTITY.id,
+          operation,
+          {
+            cause,
+            diagnostics: nativeUiHelperDiagnostics(backend, cause),
+          },
+        ),
       });
     }
   };

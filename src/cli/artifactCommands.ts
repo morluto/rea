@@ -12,11 +12,6 @@ import { createArtifactExtractionDestination } from "../application/artifacts/Ar
 import type { Logger } from "pino";
 import type { CliInstance } from "./types.js";
 
-/**
- * The artifact as an MCP client opens it: an ESP flash dump or an ESP8266
- * image, neither of which its bytes establish, is selected with
- * `open_binary`'s format and flash fields.
- */
 const artifactTarget = {
   description: "Application or package path",
   open: {
@@ -49,7 +44,6 @@ const artifactFields = {
   },
 } as const;
 
-/** Inventory and extraction run on the artifact the CLI opens. */
 export const registerInventoryCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -101,11 +95,6 @@ export const registerInventoryCommands = (
   );
 };
 
-/**
- * Apple bundle resource commands. Each operation runs on the bundle or
- * Mach-O an MCP session holds open, so the CLI opens it as the session
- * target and passes the rest of the contract input.
- */
 export const registerAppleBundleCommands = (
   cli: CliInstance,
   logger: Logger,

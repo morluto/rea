@@ -54,6 +54,7 @@ import { nativeTools } from "./IdaNativeProtocol.js";
 import { readSettledHealth } from "./IdaBusyHealth.js";
 import { isX86OnlyTarget } from "./IdaCallGraph.js";
 import {
+  IdaDecompilePaginationRejection,
   IdaOperationRunner,
   type IdaRawObservation,
 } from "./IdaOperationRunner.js";
@@ -257,6 +258,14 @@ const idaAttribution = (
   endpoint: Readonly<Record<string, string>>,
   options: ExecutionOptions | undefined,
 ): AnalysisError => {
+  if (cause instanceof IdaDecompilePaginationRejection)
+    return new AnalysisOutputError(operation, cause.message, {
+      ...analysisClientFailureContext(cause, "ida", operation),
+      diagnostics: { ...cause.diagnostics, ...endpoint },
+      userMessage: "The headless IDA supervisor rejected decompile pagination.",
+      remediationAction:
+        "Upgrade the upstream ida-pro-mcp server to a version that accepts offset and max_lines for decompile, then reconnect REA. See docs/providers/ida-provider.md.",
+    }).bindCleanupResourceOwner(cause);
   if (cause instanceof IdaIdentityRefusal)
     return new AnalysisOutputError(operation, cause.reason, {
       cause,

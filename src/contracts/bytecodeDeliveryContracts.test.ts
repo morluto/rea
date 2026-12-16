@@ -82,7 +82,6 @@ it.each(
     expect(projected).toMatchObject({ type: "object" });
     for (const key of ["anyOf", "oneOf", "allOf"])
       expect(projected).not.toHaveProperty(key);
-    // The typed root discriminator selects the alternative.
     expect(projected).toMatchObject({ if: { required: ["detail"] } });
     const validate = ajv.compile(projected);
     for (const [delivery, valid] of [

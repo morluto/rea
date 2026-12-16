@@ -1287,14 +1287,12 @@ export class PcapProvider {
       } catch (cause) {
         if (cause instanceof AnalysisError && cause.cleanupIncomplete)
           throw cause;
-        if (
-          !(
-            cause instanceof AnalysisResourceConstraintError ||
-            cause instanceof AnalysisProtocolError ||
-            cause instanceof AnalysisOutputError ||
-            cause instanceof UnclassifiedProviderFailure
-          )
-        )
+        if (!(
+          cause instanceof AnalysisResourceConstraintError ||
+          cause instanceof AnalysisProtocolError ||
+          cause instanceof AnalysisOutputError ||
+          cause instanceof UnclassifiedProviderFailure
+        ))
           throw cause;
         if (
           cause instanceof AnalysisResourceConstraintError &&

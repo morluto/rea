@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { findCodeRegistration } from "../../../src/il2cpp/Il2cppBinaryRegistration.js";
 import {
   linkIl2cppBinarySteps,
+  linkIl2cppBinaryCooperative,
   type Il2cppCodeGenModule,
 } from "../../../src/il2cpp/Il2cppBinaryFile.js";
 import {
@@ -61,6 +62,55 @@ const expectedAddress = (value: bigint | "no-body" | "unknown") =>
       }
     : { state: value, address: null, rva: null };
 const expectedAddresses = FIXTURE_METHOD_ADDRESSES.map(expectedAddress);
+
+it("preserves absent native types and cancels before completing the type columns", async () => {
+  const binary = createIl2cppBinaryFixture();
+  const absent = {
+    ...facts,
+    returnTypes: new Int32Array(facts.returnTypes.length).fill(-1),
+    fieldTypes: new Int32Array(facts.fieldTypes.length).fill(-1),
+    parameterTypes: new Int32Array(facts.parameterTypes.length).fill(-1),
+  };
+  const total =
+    absent.returnTypes.length +
+    absent.fieldTypes.length +
+    absent.parameterTypes.length;
+  expect(total).toBeGreaterThan(absent.returnTypes.length);
+  let observed = 0;
+  const complete = linkIl2cppBinary(binary, metadata, absent, {
+    onRow: (row) => {
+      if ("type" in row) observed++;
+    },
+  });
+  expect(observed).toBe(total);
+  for (const [rows, count] of [
+    [complete.return_types, absent.returnTypes.length],
+    [complete.field_types, absent.fieldTypes.length],
+    [complete.parameter_types, absent.parameterTypes.length],
+  ] as const)
+    expect(rows).toEqual(
+      Array.from({ length: count }, () => ({ type: -1, name: null })),
+    );
+  const controller = new AbortController();
+  const reason = new Error("cancel native type columns");
+  let beforeCancellation = 0;
+  await expect(
+    linkIl2cppBinaryCooperative(
+      binary,
+      metadata,
+      absent,
+      {
+        onRow: (row) => {
+          if ("type" in row && ++beforeCancellation === 1)
+            controller.abort(reason);
+        },
+      },
+      async () => controller.signal.throwIfAborted(),
+    ),
+  ).rejects.toBe(reason);
+  expect(beforeCancellation).toBeGreaterThan(0);
+  expect(beforeCancellation).toBeLessThan(total);
+});
 
 // The provider selects a universal slice before linking, as here.
 const link = (bytes: Buffer, architecture?: Il2cppBinaryArchitecture) =>
@@ -512,7 +562,7 @@ it("refuses an image name repeated past the search bound", () => {
       failure: expect.objectContaining({
         kind: "limit",
         format: "il2cpp-binary",
-        limit: { name: "native-index-capacity", maximum: 65536 },
+        limit: { name: "native-candidates", maximum: 65536 },
       }),
     }),
   );

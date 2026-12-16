@@ -1,3 +1,4 @@
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { expect, it } from "vitest";
 
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -191,4 +192,26 @@ it("preserves a producer's live attribution when binding direct completion", asy
   await lease.release();
   expect(error.cleanupIncomplete).toBe(false);
   expect(error.cleanupResources).toEqual([]);
+});
+
+it("takes a single live reading per lease and keeps unknown attribution until release", async () => {
+  let reads = 0;
+  const owner = new AnalysisCleanupLease(async () => {}, {
+    get cleanupResources() {
+      reads++;
+      return reads === 1 ? ["workspace", "workspace"] : undefined;
+    },
+  });
+  const other = new AnalysisCleanupLease(async () => {}, ["log"]);
+  const group = new AnalysisCleanupLeaseGroup(
+    new AnalysisCancelledError("read"),
+    [owner, other],
+  );
+  expect(group.cleanupResources).toEqual(["workspace", "log"]);
+  expect(group.cleanupResources).toBeUndefined();
+  await owner.release();
+  expect(group.cleanupResources).toEqual(["log"]);
+  expect(group.cleanupReleased).toBe(false);
+  await other.release();
+  expect(group.cleanupReleased).toBe(true);
 });

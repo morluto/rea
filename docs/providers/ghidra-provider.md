@@ -46,8 +46,14 @@ linked file. REA refuses a file that declares absolute literals, because
 Ghidra's Xtensa language computes every L32R address from the instruction's
 address and never reads `LITBASE`. It also refuses a file whose section is
 missing or unreadable or declares other values. No setting changes this check.
-A call0 file opens with a limitation: Ghidra's default calling convention
-assumes that a8-a11, not a12-a15, keep their values across a call. A `0`
+For a call0 file, REA assigns Ghidra's `__call0` prototype to every function,
+external function and function definition after a fresh import's analysis.
+Ghidra then assumes that a12-a15 keep their values across a call and that
+a8-a11 may change, as call0 specifies; its default prototype assumes that
+a8-a11 keep theirs. A call to an address with no function, such as an ESP8266
+mask-ROM routine, keeps the default prototype. In existing-project mode
+(`REA_GHIDRA_PROJECT_PATH`), REA reads the project as the caller left it: it
+does not assign `__call0`, and a limitation says so. A `0`
 declaration states the toolchain's literal mode; it does not prove that
 hand-written code never sets `LITBASE`. Processor extensions and
 calling-convention compatibility remain specific to the selected Ghidra
@@ -453,6 +459,7 @@ profile stages before retrying their retained descriptors.
 | CFG                     | Dossiers use `BasicBlockModel` and retain only non-call successors inside the function body. CFG topology is address-normalized for comparison; provider-specific block construction remains a declared difference.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | P-code value flow       | Function dossiers include up to 3,000 high-p-code operations, at most 64 inputs per operation, and 12,000 def-use edges. Results identify memory reads/writes, branches, and calls by p-code opcode, and mark decompiler-dead operations. Large results report truncation, an omitted-operation lower bound, and known omitted-input/edge counts. The dossier is an intra-function graph; `trace_native_values` composes derived parameter/argument and return/output dependencies across resolved calls. It does not resolve memory aliasing, call side effects, runtime behavior, persistent state, or business meaning.                                                                                                                                                                                   |
 | Result extent           | Function instruction scans and native API boundary observations remain complete. P-code flow is the explicit bounded exception; its count fields distinguish exact retained counts from lower-bound or known-omitted counts. Caller cancellation and provider failures remain distinct.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Parameter lists         | `native_api.parameter_list.basis` is `signature` when Ghidra fixes HighFunction inputs from a non-default signature: an empty one as a void-input lock, or every valid parameter type-locked. Otherwise it is `recovered`, and the decompiler may have omitted parameters. `variadic` is the HighFunction prototype's varargs flag; no storage is reported for the variable arguments, and `inspect_native_api` lists them as a residual unknown. `false` reports the selected prototype, not proof that the source function is fixed-arity. `signature_source` names the signature's origin, which may be analysis or an import, so a `signature` basis is not source-level proof.                                                                                                                          |
 
 Runtime updates apply to newly accepted operations on the existing Program.
 They preserve accepted budgets and do not clear cleanup blockers or change the

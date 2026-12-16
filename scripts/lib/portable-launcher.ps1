@@ -13,11 +13,19 @@ if (
   [Console]::Error.WriteLine("Node cannot load this package through the localhost UNC alias. Access it through the computer's actual hostname or a local drive path.")
   exit 1
 }
-$reaNode = Join-Path $PSScriptRoot 'runtime/node.exe'
-$reaArguments = @((Join-Path $PSScriptRoot 'runtime/launch.mjs')) + $args
-$reaQuotedArguments = @($reaArguments | ForEach-Object {
-  '"' + (([string]$_ -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
-})
+# The package paths and native argument quoting need no PowerShell providers
+# or cmdlet pipelines before a raw-stdin launch.
+$reaNode = [IO.Path]::Combine($PSScriptRoot, 'runtime', 'node.exe')
+$reaArguments = @([IO.Path]::Combine($PSScriptRoot, 'runtime', 'launch.mjs')) + $args
+$reaQuotedArguments = @(
+  foreach ($reaArgument in $reaArguments) {
+    '"' + (([string]$reaArgument -replace '(\\*)"', '$1$1\"') -replace '(\\+)$', '$1$1') + '"'
+  }
+)
+if ($reaTrace) {
+  [Console]::Error.WriteLine('{"portable_launcher":{"event":"ps1_arguments_ready"}}')
+  [Console]::Error.Flush()
+}
 # Keep PowerShell's object pipeline separate from raw process stdin. A direct
 # automatic-input reference opts the whole -File script into ConsoleHost reads.
 $reaMcp = $args.Count -eq 1 -and $args[0] -cin @('mcp', '--mcp')

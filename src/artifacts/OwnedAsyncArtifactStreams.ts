@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
 
 import {
@@ -6,14 +7,8 @@ import {
   type ArtifactResourceScope,
 } from "../resources/index.js";
 
-/** Bound concurrent file ranges, gzip inflaters, and UnityFS block buffers per reader. */
 const MAX_MEMBER_STREAMS = 4;
 
-/**
- * Stream an iterator's chunks and retire the stream on cancellation, including
- * while backpressure leaves the iterator unread. An outstanding iterator read
- * owns its failure; a successful read observes cancellation before yielding.
- */
 export const cancellableArtifactChunks = (
   chunks: AsyncIterable<Buffer>,
   {
@@ -57,13 +52,14 @@ export const cancellableArtifactChunks = (
   const onAbort = (): void => {
     if (!pending && !output.destroyed) output.destroy(cancelled());
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
-  output.once("close", () => signal?.removeEventListener("abort", onAbort));
   if (signal?.aborted === true) onAbort();
+  else if (signal !== undefined) {
+    const listener = addAbortListener(signal, onAbort);
+    output.once("close", () => listener[Symbol.dispose]());
+  }
   return output;
 };
 
-/** Keeps a reader's member iterators owned through every pending read and stream close. */
 export class OwnedAsyncArtifactStreams {
   readonly #streams = new Map<Readable, AbortController>();
 
@@ -85,10 +81,11 @@ export class OwnedAsyncArtifactStreams {
       );
     const controller = new AbortController();
     const chunks = readChunks(controller.signal);
-    // Abort the member's reads before the stream retires its iterator.
     const abortChunks = (): void => controller.abort(signal?.reason);
-    signal?.addEventListener("abort", abortChunks, { once: true });
+    let listener: Disposable | undefined;
     if (signal?.aborted === true) abortChunks();
+    else if (signal !== undefined)
+      listener = addAbortListener(signal, abortChunks);
     const output = cancellableArtifactChunks(chunks, {
       signal,
       cancellationFailure: (reason) =>
@@ -103,7 +100,7 @@ export class OwnedAsyncArtifactStreams {
     this.#streams.set(output, controller);
     const completion = new Promise<void>((resolve) => {
       output.once("close", () => {
-        signal?.removeEventListener("abort", abortChunks);
+        listener?.[Symbol.dispose]();
         this.#streams.delete(output);
         resolve();
       });

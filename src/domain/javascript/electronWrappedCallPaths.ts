@@ -296,6 +296,7 @@ export function* collectElectronWrappedCallPathsSteps(
     identity,
     () => false,
   );
+  yield* resolver.prepareSteps();
   const paths: ElectronCallPath[] = [];
   const seen = new Set<string>();
   const unconditionalRegistrations = new Set<string>();
@@ -972,6 +973,7 @@ export function* collectElectronWrappedCallPathsSteps(
     context: PathContext,
     endpoint: string,
     guardedDispatch: boolean,
+    handlerNode = node.arguments[1],
   ): void => {
     const location = range(node);
     // The site evaluated in its own scope is not an invocation of it.
@@ -1015,7 +1017,6 @@ export function* collectElectronWrappedCallPathsSteps(
       handlers.length === 1 && handlers[0]?.kind === "function"
         ? handlers[0]
         : undefined;
-    const handlerNode = node.arguments[1];
     const finding: ElectronIpcFinding =
       descriptor.mode === "send" || descriptor.mode === "invoke"
         ? {
@@ -1335,6 +1336,27 @@ export function* collectElectronWrappedCallPathsSteps(
   ): void => {
     const value = evaluatedCallee ?? resolver.evaluate(node.callee, env);
     const args = resolver.arguments(node, env);
+    if (value.kind === "unknown" && context.calls.length > 0) {
+      const bound = identity.boundCallable(node.callee);
+      const descriptor = ipcDescriptor(bound?.path);
+      if (bound !== undefined && descriptor !== undefined) {
+        const prefix = bound.arguments.map((argument) =>
+          t.isExpression(argument)
+            ? resolver.evaluate(argument, env)
+            : symbolicUnknown("bound argument"),
+        );
+        ipc(
+          node,
+          descriptor,
+          [...prefix, ...args],
+          context,
+          ["electron", ...bound.path].join("."),
+          false,
+          [...bound.arguments, ...node.arguments][1],
+        );
+        return;
+      }
+    }
     for (const callee of symbolicVariants(value)) {
       const branchContext = metadataContext(context, callee);
       if (!branchContext) continue;

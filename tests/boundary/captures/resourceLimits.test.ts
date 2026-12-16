@@ -1,3 +1,4 @@
+import { disableFixtureCoreDumpPython } from "../../fixtures/resourceFailureFixture.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFile } from "node:fs/promises";
@@ -122,6 +123,8 @@ it.skipIf(process.platform !== "linux")(
       command,
       `#!/usr/bin/python3
 import signal, sys
+
+${disableFixtureCoreDumpPython}
 if '--version' in sys.argv:
     print('TShark (Wireshark) 4.6.9 (resource fixture)')
 else:
@@ -129,6 +132,7 @@ else:
     print('before file limit', file=sys.stderr, flush=True)
     with open('overflow', 'wb', buffering=0) as output:
         output.write(b'x' * 4096)
+        disable_fixture_core_dump()
         output.write(b'x')
 `,
       { mode: 0o700 },

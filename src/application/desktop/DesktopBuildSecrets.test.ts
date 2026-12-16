@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { DesktopBuildSecrets } from "./DesktopBuildSecrets.js";
 
-// Made-up values, never real credentials.
 const FIRST = "e-Plum7-Kite-Throwaway-42";
 const SECOND = "e-Quince3-Lantern-Throwaway-77";
 

@@ -378,7 +378,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("validates device serials before contacting any device", async () => {
-  const result = await serve(["inspect-adb-device", "bad serial", "--json"]);
+  const result = await serve(["inspect-adb-device", "bad'serial", "--json"]);
   expect(result.exitCode).toBe(1);
   expect(JSON.parse(result.stdout)).toMatchObject({
     code: "VALIDATION_ERROR",
@@ -388,7 +388,7 @@ it("validates device serials before contacting any device", async () => {
 it("retains safe structured constraints for ADB selectors", async () => {
   const cases = [
     {
-      argv: ["inspect-adb-device", "bad serial"],
+      argv: ["inspect-adb-device", "bad'serial"],
       path: "serial",
       expected: "regex",
     },
@@ -471,7 +471,7 @@ it("retains safe structured constraints for ADB selectors", async () => {
     expect(result.stdout).not.toContain(argv.at(-1));
   }
   const both = await serve(
-    ["start-adb-activity", "bad serial", "bad action", "--json"],
+    ["start-adb-activity", "bad'serial", "bad action", "--json"],
     { REA_ADB_PATH: "/path/that/does/not/exist" },
   );
   expect(both.exitCode).toBe(1);
@@ -482,7 +482,7 @@ it("retains safe structured constraints for ADB selectors", async () => {
       expect.objectContaining({ path: "action", expected: "regex" }),
     ]),
   });
-  expect(both.stdout).not.toContain("bad serial");
+  expect(both.stdout).not.toContain("bad'serial");
   expect(both.stdout).not.toContain("bad action");
 });
 

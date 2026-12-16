@@ -34,6 +34,7 @@ it.each([
     // child's event loop. All Kuna commands finish before adversarial matching.
     const script = `
 import assert from "node:assert/strict";
+import { analysisErrorRemediationAction } from ${JSON.stringify(pathToFileURL(resolve("dist/domain/analysisErrorPresentation.js")).href)};
 import { KunaProvider } from ${JSON.stringify(pathToFileURL(resolve("dist/kuna/KunaProvider.js")).href)};
 const provider = new KunaProvider(${JSON.stringify({ REA_KUNA_COMMAND: kuna, REA_KUNA_CACHE_DIR: cacheRoot })});
 const client = provider.createClient(${JSON.stringify(target)}, ${JSON.stringify(profile)});
@@ -50,9 +51,9 @@ try {
     assert.equal(matched.error.reportedLimits.matching_deadline_ms, 5000);
     assert.equal(matched.error.reportedLimits.matching_deadline_source, "default");
     assert.equal(matched.error.reason.includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
-    assert.equal(matched.error.remediationAction.includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
+    assert.equal(analysisErrorRemediationAction(matched.error).includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
     assert.equal(matched.error.reason.includes("no runtime override"), false);
-    assert.equal(matched.error.remediationAction.includes("no runtime override"), false);
+    assert.equal(analysisErrorRemediationAction(matched.error).includes("no runtime override"), false);
     const limitation = provider.capabilities().find((capability) => capability.operation === ${JSON.stringify(operation)}).limitations.join(" ");
     assert.equal(limitation.includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
     assert.equal(limitation.includes("source default"), true);
@@ -106,6 +107,7 @@ it("uses REA_REGEX_MATCHING_DEADLINE_MS from the selected environment", async ()
   );
   const script = `
 import assert from "node:assert/strict";
+import { analysisErrorRemediationAction } from ${JSON.stringify(pathToFileURL(resolve("dist/domain/analysisErrorPresentation.js")).href)};
 import { KunaProvider } from ${JSON.stringify(pathToFileURL(resolve("dist/kuna/KunaProvider.js")).href)};
 process.env.REA_REGEX_MATCHING_DEADLINE_MS = "10000";
 const provider = new KunaProvider(${JSON.stringify({
@@ -130,7 +132,7 @@ try {
   assert.equal(matched.error.reportedLimits.matching_deadline_ms, 200);
   assert.equal(matched.error.reportedLimits.matching_deadline_source, "setting");
   assert.equal(matched.error.reason.includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
-  assert.equal(matched.error.remediationAction.includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
+  assert.equal(analysisErrorRemediationAction(matched.error).includes("REA_REGEX_MATCHING_DEADLINE_MS"), true);
   assert.equal(matched.error.reason.includes("source setting"), true);
   assert.equal(matched.error.reason.includes("no runtime override"), false);
 } finally {

@@ -88,6 +88,18 @@ export interface GhidraInstallationCheckContext {
   readonly host: Pick<GhidraJavaSelectionHost, "executable">;
 }
 
+/** Installing Ghidra cannot fix an incompatible host. Keep explicit path errors first. */
+export const firstInstallationFailure = (
+  checks: readonly GhidraInstallationCheck[],
+  installDir: string | null,
+) => {
+  const failures = checks.filter((check) => check.status === "failed");
+  return installDir === null
+    ? (failures.find((check) => check.code === "unsupported_host") ??
+        failures[0])
+    : failures[0];
+};
+
 export const installationChecks = ({
   coordinates,
   platform,

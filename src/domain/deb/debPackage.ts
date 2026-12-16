@@ -212,27 +212,42 @@ export const debArchiveCompressionFromName = (
   return "unknown";
 };
 
-/** Epoch, upstream, and Debian revision as Debian Policy splits them; missing parts stay null. */
+// dpkg accepts signed decimal text but requires the value to fit in 0..INT_MAX.
+const debianEpoch = z
+  .string()
+  .regex(/^[+-]?\d+$/u)
+  .transform(Number)
+  .pipe(z.int32().nonnegative());
+
+/** Keep the declared version and readable parts even when the epoch is malformed. */
 export const parseDebianVersion = (
   raw: string,
-): Readonly<NonNullable<z.output<typeof versionSchema>>> => {
+): {
+  readonly version: z.output<typeof versionSchema>;
+  readonly issue: string | null;
+} => {
   const trimmed = raw.trim();
   const colon = trimmed.indexOf(":");
-  const epochText = colon === -1 ? null : trimmed.slice(0, colon);
-  const rest = colon === -1 ? trimmed : trimmed.slice(colon + 1);
+  const rest = trimmed.slice(colon + 1);
   const dash = rest.lastIndexOf("-");
-  const epoch =
-    epochText === null || epochText.length === 0
-      ? null
-      : /^\d+$/u.test(epochText)
-        ? Number(epochText)
-        : null;
-  return {
-    raw: trimmed,
-    epoch,
-    upstream: dash === -1 ? rest : rest.slice(0, dash),
-    revision: dash === -1 ? null : rest.slice(dash + 1),
-  };
+  const upstream = dash === -1 ? rest : rest.slice(0, dash);
+  const revision = dash === -1 ? null : rest.slice(dash + 1);
+  if (upstream === "" || revision === "")
+    return {
+      version: null,
+      issue: "Version has an empty upstream version or Debian revision.",
+    };
+
+  let epoch: number | null = null;
+  let issue: string | null = null;
+  if (colon !== -1) {
+    const parsed = debianEpoch.safeParse(trimmed.slice(0, colon));
+    if (parsed.success) epoch = parsed.data === 0 ? 0 : parsed.data;
+    else
+      issue =
+        "Version epoch must be a non-negative decimal integer that fits in a signed 32-bit field.";
+  }
+  return { version: { raw: trimmed, epoch, upstream, revision }, issue };
 };
 
 const OPERATOR_PATTERN = /^(<<|<=|=|>=|>>)/u;

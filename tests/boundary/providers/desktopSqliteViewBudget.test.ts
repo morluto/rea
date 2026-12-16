@@ -131,15 +131,16 @@ it("bounds each projected SQLite table and recovers the same complete facts in b
 it("counts numeric facts using each reader's native compact JSON spelling", async () => {
   const fixture = await sqliteReaders((db) =>
     db.exec(
-      "CREATE TABLE numbers(id INTEGER, whole REAL GENERATED ALWAYS AS (16.0) VIRTUAL, fraction REAL GENERATED ALWAYS AS (0.125) VIRTUAL, small REAL GENERATED ALWAYS AS (1e-7) VIRTUAL, large REAL GENERATED ALWAYS AS (1e20) VIRTUAL, neg REAL GENERATED ALWAYS AS (-0.0) VIRTUAL); INSERT INTO numbers(id) VALUES(1)",
+      "CREATE TABLE numbers(id INTEGER, whole REAL GENERATED ALWAYS AS (16.0) VIRTUAL, fraction REAL GENERATED ALWAYS AS (0.125) VIRTUAL, small REAL GENERATED ALWAYS AS (1e-7) VIRTUAL, large REAL GENERATED ALWAYS AS (1e20) VIRTUAL); INSERT INTO numbers(id) VALUES(1)",
     ),
   );
-  // SQLite normalizes this generated -0.0 to zero; explicit signed-zero cell
-  // sizing is checked below without claiming the DB retained a missing sign.
+  // Each reader evaluates these columns with its own SQLite library. Whether a
+  // generated -0.0 keeps its sign depends on that library's version, so
+  // signed-zero cell sizing is checked below on an explicit value instead.
   const expected = {
-    columns: ["id", "whole", "fraction", "small", "large", "neg"],
+    columns: ["id", "whole", "fraction", "small", "large"],
     primary_key: [],
-    rows: [[1, 16, 0.125, 1e-7, 1e20, 0]],
+    rows: [[1, 16, 0.125, 1e-7, 1e20]],
     truncated: false,
   };
   const typescriptBytes = Buffer.byteLength(JSON.stringify(expected));
@@ -148,7 +149,7 @@ it("counts numeric facts using each reader's native compact JSON spelling", asyn
       await python(
         fixture.scratch,
         `import json
-expected = {"columns": ["id", "whole", "fraction", "small", "large", "neg"], "primary_key": [], "rows": [[1, 16.0, 0.125, 1e-7, 1e20, 0.0]], "truncated": False}
+expected = {"columns": ["id", "whole", "fraction", "small", "large"], "primary_key": [], "rows": [[1, 16.0, 0.125, 1e-7, 1e20]], "truncated": False}
 print(len(json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
 `,
       )

@@ -54,6 +54,8 @@ import {
   finishModuleRequireCalls,
   finishSqliteStorageCalls,
   inspectCall,
+  inspectClientSdkNode,
+  finishClientSdkScanSteps,
   inspectRpcNode,
   finishRpcScanSteps,
   indexVitePreloadDependencyTable,
@@ -84,6 +86,7 @@ import {
   type ParsedJavaScriptSource,
 } from "./javascriptSourceParser.js";
 
+import { createJavaScriptClientSdkScan } from "./javascriptClientSdkScan.js";
 import { createJavaScriptRpcScan } from "./javascriptRpcEndpoints.js";
 import {
   hasUncertainTypeOnlyModuleSideEffect,
@@ -210,10 +213,12 @@ export function* analyzeParsedJavaScriptStaticSourceSteps(
     electronCandidateBindings: electronIdentity.candidateBindings,
     electronExportIntact: electronIdentity.intactExport,
     electronInvocationPath: electronIdentity.invocationPath,
+    electronBoundCallable: electronIdentity.boundCallable,
     electronAppPathChangePossible: electronIdentity.mayChangeAppPath,
     electronCandidateAppPathChangePossible:
       electronIdentity.candidateMayChangeAppPath,
     rpcScan: createJavaScriptRpcScan(source, receivers.rpcClientRoots, index),
+    clientSdkScan: createJavaScriptClientSdkScan(source, index),
     expressionShapes: createSemanticExpressionShapeResolver(bindings),
   };
   const routeScan = yield* JavaScriptRouteScan.createSteps(
@@ -275,6 +280,7 @@ function* traverseStaticSourceSteps(
     },
   });
   yield* finishRpcScanSteps(findings);
+  yield* finishClientSdkScanSteps(findings);
 }
 
 const finalizeStaticAnalysis = (
@@ -415,6 +421,17 @@ const finalizeStaticAnalysis = (
     ),
     source_map_urls: accumulator.sourceMaps,
     vendors: detectVendors(source),
+    ...(accumulator.sdkClients.length > 0
+      ? { sdk_clients: accumulator.sdkClients }
+      : {}),
+    ...(accumulator.deferredSdkCalls.length > 0
+      ? {
+          deferred_sdk_calls: finalizeLocatedFindings(
+            accumulator.deferredSdkCalls,
+            accumulator.moduleRangeIndex,
+          ),
+        }
+      : {}),
     electron: {
       ...(accumulator.appPathChanges.length > 0
         ? {
@@ -514,4 +531,5 @@ const inspectNode = (
       specifier: stringValue(node.source),
     });
   inspectRpcNode(node, findings);
+  inspectClientSdkNode(node, findings);
 };

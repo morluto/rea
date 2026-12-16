@@ -57,6 +57,7 @@ describe.skipIf(process.platform !== "darwin")(
             // The provider names the field; the CLI adds the flag.
             limit: {
               parameter: "max_input_bytes",
+              required_value: size,
               cli_flag: "--max-input-bytes",
             },
           },

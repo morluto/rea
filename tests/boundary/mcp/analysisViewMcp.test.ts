@@ -31,6 +31,7 @@ import { InvestigationRecords } from "../../../src/application/investigation/Inv
 import { BinaryLayoutService } from "../../../src/application/binaryDiagnostics/BinaryLayoutService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import {
   jsonObjectSchema,
@@ -518,6 +519,147 @@ it("directs unsupported parent views to the evidence-json view", async () => {
     });
     expect(JSON.parse((view as { text: string }).text)).toEqual(parent);
   }
+});
+
+it("reads a summary's parent views through the summary's own evidence_id", async () => {
+  const { client, session } = await connect();
+  const parent = analysisViewJavaScriptEvidence(
+    analysisViewJavaScriptAnalysisWithSource(),
+  );
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const read = (source: unknown, view: unknown) =>
+    client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source, view },
+    });
+  const evidence = (response: Awaited<ReturnType<typeof read>>) => {
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    return parseEvidence(response.structuredContent);
+  };
+  const retained = (id: string) => ({
+    kind: "retained-evidence",
+    evidence_id: id,
+  });
+  const summary = evidence(
+    await read(retained(parent.evidence_id), { kind: "summary" }),
+  );
+  expect(summary.normalized_result).toMatchObject({
+    kind: "summary",
+    parent_evidence_id: parent.evidence_id,
+  });
+  const modules = {
+    kind: "javascript",
+    collection: "modules",
+    projection: "references",
+    where: { path: "renderer.js" },
+    limit: 1,
+  };
+  const direct = evidence(await read(retained(parent.evidence_id), modules));
+  for (const source of [
+    retained(summary.evidence_id),
+    { kind: "inline", evidence: summary },
+  ]) {
+    const view = evidence(await read(source, modules));
+    expect(view.evidence_links).toEqual([parent.evidence_id]);
+    expect(view.normalized_result).toEqual(direct.normalized_result);
+  }
+  const { toolDefinition } = await advertisedMcpToolSchemas(
+    client,
+    "inspect_analysis_view",
+    schemaValidation.assertions,
+  );
+  const imports = evidence(
+    await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: retained(summary.evidence_id),
+          view: {
+            ...modules,
+            where: { imports_node_id: "jag_node_" + "f".repeat(64) },
+          },
+        },
+      },
+      { toolDefinition },
+    ),
+  );
+  expect(imports.normalized_result).toMatchObject({
+    kind: "javascript",
+    rows: [],
+    coverage: { total: 0, exhausted: true },
+  });
+  // The exact record page still reads the summary itself.
+  const page = evidence(
+    await read(retained(summary.evidence_id), { kind: "evidence-json" }),
+  );
+  expect(
+    JSON.parse((page.normalized_result as { readonly text: string }).text),
+  ).toEqual(summary);
+
+  // A saved bundle supplies the parent even when no session retained it.
+  const root = await createTestTempDirectory("rea-summary-bundle-mcp-");
+  const bundle = join(root, "bundle.json");
+  await writeFile(
+    bundle,
+    JSON.stringify(createEvidenceBundle([parent, summary])),
+  );
+  const { client: other } = await connect();
+  const fromFile = (view: unknown) =>
+    other.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "evidence-file",
+          path: bundle,
+          evidence_id: summary.evidence_id,
+        },
+        view,
+      },
+    });
+  const bundled = evidence(await fromFile(modules));
+  expect(bundled.evidence_links).toEqual([parent.evidence_id]);
+  expect(bundled.normalized_result).toEqual(direct.normalized_result);
+  const bundledPage = evidence(await fromFile({ kind: "evidence-json" }));
+  expect(
+    JSON.parse(
+      (bundledPage.normalized_result as { readonly text: string }).text,
+    ),
+  ).toEqual(summary);
+
+  // A summary-only bundle falls back to the session that retained the parent.
+  const summaryOnly = join(root, "summary.json");
+  await writeFile(summaryOnly, JSON.stringify(createEvidenceBundle([summary])));
+  const summaryFile = {
+    kind: "evidence-file",
+    path: summaryOnly,
+    evidence_id: summary.evidence_id,
+  };
+  const retainedParent = evidence(await read(summaryFile, modules));
+  expect(retainedParent.evidence_links).toEqual([parent.evidence_id]);
+  expect(retainedParent.normalized_result).toEqual(direct.normalized_result);
+  const missingParent = await other.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source: summaryFile, view: modules },
+  });
+  expect(parseMcpToolError(missingParent)).toMatchObject({
+    error: {
+      details: {
+        reason: "missing",
+        evidence_id: parent.evidence_id,
+        diagnostics: { input_path: ["source"] },
+      },
+    },
+  });
+
+  const orphan = await other.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source: { kind: "inline", evidence: summary }, view: modules },
+  });
+  expect(parseMcpToolError(orphan)).toMatchObject({
+    error: {
+      details: { reason: "missing", evidence_id: parent.evidence_id },
+    },
+  });
 });
 
 it("reads all JSON pages from retained Evidence without spending investigation storage", async () => {

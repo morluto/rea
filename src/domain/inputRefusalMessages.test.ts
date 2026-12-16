@@ -34,7 +34,7 @@ it("names the accepted CDP endpoint forms without echoing the value", () => {
     ]);
   }
   const httpOnlyGuidance =
-    "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page and related observation tools, not by observe_web_execution, inspect_web_event_listeners, capture_browser_scenario connect mode, or Electron tools";
+    "CDP endpoint must be an explicit-port HTTP URL on 127.0.0.1 or ::1; ws://127.0.0.1:PORT/devtools/browser/ID is accepted by inspect_web_page, Electron and other observation tools, not by capture_browser_scenario connect mode";
   expect(messages(browserEndpointSchema, "not a url")).toEqual([
     httpOnlyGuidance,
   ]);

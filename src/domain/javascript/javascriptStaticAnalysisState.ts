@@ -1,6 +1,14 @@
 import type * as t from "@babel/types";
+import type { JavaScriptElectronIdentity } from "./javascriptSemanticAnalysis.js";
 import type { JavaScriptBundlerFactoryRoles } from "./javascriptBundlerFactoryRoles.js";
 import type { JavaScriptOpenReceiverFact } from "./javascriptSemanticReceiverFacts.js";
+import type {
+  JavaScriptClientSdkScan,
+  JavaScriptSdkBindingEvidence,
+  JavaScriptSdkClientSummary,
+  JavaScriptSdkDeferredCall,
+  JavaScriptSdkHttpMethod,
+} from "./javascriptClientSdkTypes.js";
 import type { JavaScriptRpcScan } from "./javascriptRpcEndpoint.js";
 import type { JavaScriptStaticPathIntrinsicQuery } from "./javascriptStaticAnalysisHelpers.js";
 import type { JavaScriptExpressionShapeResolver } from "./javascriptSemanticExpressionShapes.js";
@@ -68,6 +76,8 @@ export interface JavaScriptAnalysisAccumulator {
   electronCallPathLimits?: Set<"wrapper_visits" | "wrapper_depth">;
   readonly references: LocatedJavaScriptFinding<JavaScriptStaticReference>[];
   readonly endpoints: LocatedJavaScriptFinding<JavaScriptStaticEndpoint>[];
+  readonly sdkClients: JavaScriptSdkClientSummary[];
+  readonly deferredSdkCalls: LocatedJavaScriptFinding<JavaScriptSdkDeferredCall>[];
   /** Target and receiver identities awaiting the shared mutation index. */
   readonly pendingNetworkCalls: PendingNamedCall[];
   readonly pendingSqliteCalls: PendingNamedCall[];
@@ -130,6 +140,7 @@ export interface JavaScriptFindingContext {
     site: t.Node,
   ) => { readonly loader_authority?: "candidate" } | undefined;
   readonly rpcScan: JavaScriptRpcScan;
+  readonly clientSdkScan?: JavaScriptClientSdkScan;
   /** Shared bounded argv/nullish argument shapes for optional-slot signatures. */
   readonly expressionShapes: JavaScriptExpressionShapeResolver;
   readonly source: string;
@@ -147,6 +158,7 @@ export interface JavaScriptFindingContext {
   readonly electronInvocationPath?: (
     node: t.CallExpression | t.OptionalCallExpression,
   ) => readonly string[] | undefined;
+  readonly electronBoundCallable?: JavaScriptElectronIdentity["boundCallable"];
   /** A possible shared-app mutation does not establish concrete API identity. */
   readonly electronAppPathChangePossible?: (node: t.Node) => boolean;
   readonly electronCandidateAppPathChangePossible?: (node: t.Node) => boolean;
@@ -172,6 +184,11 @@ export interface JavaScriptEndpointInput {
   readonly mechanism: string;
   readonly interpretation?: "candidate";
   readonly resolution?: "partial";
+  readonly method?: JavaScriptSdkHttpMethod;
+  readonly sdkProfile?: string;
+  readonly targetName?: string;
+  readonly argumentKeys?: readonly string[];
+  readonly bindingEvidence?: JavaScriptSdkBindingEvidence;
 }
 
 /** Values required to append one module-attributable static finding. */
@@ -194,6 +211,8 @@ export const createJavaScriptAnalysisAccumulator = (
   appPathChanges: [],
   references: [],
   endpoints: [],
+  sdkClients: [],
+  deferredSdkCalls: [],
   pendingNetworkCalls: [],
   storage: [],
   pendingSqliteCalls: [],

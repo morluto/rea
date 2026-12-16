@@ -359,11 +359,11 @@ export const readPickleFile = async (
           { offset: position },
         );
       const countBytes = await prefix.readAt(position, 8);
-      const elements = new BinaryReader(
-        countBytes,
-        byteOrder !== "big",
-        MODEL_FORMAT,
-      ).word(0, 64);
+      // PyTorch writes the storage element count little-endian on every host.
+      const elements = new BinaryReader(countBytes, true, MODEL_FORMAT).word(
+        0,
+        64,
+      );
       if (
         reference.elementCount !== null &&
         elements !== reference.elementCount

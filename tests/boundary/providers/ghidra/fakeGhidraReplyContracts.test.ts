@@ -52,6 +52,19 @@ describe("fake Ghidra handshake", () => {
     },
   );
 
+  it("serves an existing-project session the identity admission accepts", () => {
+    const parsed = parseGhidraSessionInfo(
+      fakeGhidraSessionInfo({
+        ...identity,
+        transport: "unix-socket",
+        timedOut: false,
+        existingProject: true,
+      }),
+      { ...identity, expectedReadOnly: true, expectedExistingProject: true },
+    );
+    expect(parsed.ok, parsed.ok ? "" : parsed.error.message).toBe(true);
+  });
+
   it("acknowledges shutdown as the bridge does", () => {
     expect(isGhidraShutdownAcknowledgement(FAKE_GHIDRA_SHUTDOWN_ACK)).toBe(
       true,

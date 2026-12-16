@@ -1,3 +1,4 @@
+import { projectedCliOutcome } from "../../../src/cliLogging.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -158,7 +159,7 @@ it("prints a bounded failure's retrieval facts on an interactive terminal", asyn
   const { output, text } = captureResultOutput(["extract-artifact"], true);
   if (output === undefined) throw new Error("Missing CLI result output");
   expect(
-    await output.write(bounded as unknown as JsonValue, {
+    await output.write(projectedCliOutcome(bounded), {
       command: "extract-artifact",
       duration: "1ms",
     }),
