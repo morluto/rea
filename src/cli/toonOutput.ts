@@ -9,7 +9,10 @@ import {
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
-import { CommandCancellationScope } from "./commandCancellation.js";
+import {
+  CommandCancellationScope,
+  type CommandCancellationExitStatus,
+} from "./commandCancellation.js";
 import { bufferedJsonParts } from "../domain/jsonSerialization.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -57,11 +60,14 @@ export class ToonOutputCleanupFailure extends ProviderCleanupError {
   }
 }
 
-const cancellationStatuses = new WeakMap<AnalysisCancelledError, 130 | 143>();
+const cancellationStatuses = new WeakMap<
+  AnalysisCancelledError,
+  CommandCancellationExitStatus
+>();
 
 export const toonOutputCancellationStatus = (
   cause: unknown,
-): 130 | 143 | undefined => {
+): CommandCancellationExitStatus | undefined => {
   const failure =
     cause instanceof ToonOutputCleanupFailure
       ? cause.outputFailure?.cause
