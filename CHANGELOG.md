@@ -74,8 +74,6 @@
 
 ### Fixes
 
-- Skip asynchronous buffer lookups for already buffered Godot PCK directory fields.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -136,6 +134,8 @@
 - Report bytes beyond the declared Nintendo DS cartridge capacity as unknown coverage while preserving the listed members. [#19860](https://github.com/morluto/rea/pull/19860). Thanks @SwintexD.
 
 - Release the pending Rizin frame waiter and its timeout if cancellation listener registration fails. [#19688](https://github.com/morluto/rea/issues/19688).
+
+- Skip asynchronous buffer lookups for already buffered Godot PCK directory fields.
 
 - Report KTX2 gaps and overlapping regions as unknown coverage while preserving the listed regions and recognizing verified alignment padding. [#19867](https://github.com/morluto/rea/pull/19867). Thanks @PCTEJA.
 
