@@ -598,6 +598,47 @@ describe("ZipArtifactReader positional reads", () => {
   });
 });
 
+it("serves adjacent stored ZIP members from the read-ahead window", async () => {
+  const directory = await createTestTempDirectory("rea-zip-adjacent-");
+  const path = join(directory, "adjacent.zip");
+  const contents = ["first member", "second member", "third member"];
+  const names = contents.map((_, index) => `member-${String(index)}.txt`);
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const [index, content] of contents.entries())
+    await writer.add(names[index]!, new TextReader(content), { level: 0 });
+  await writeFile(path, await writer.close());
+
+  const admitted = await openRegularFile(path, { symlinks: "reject" });
+  const reader = new ZipArtifactReader(path, "zip", undefined, admitted);
+  const reads = vi.spyOn(admitted.handle, "read");
+  try {
+    const entries = await collectEntries(reader);
+    expect(entries.map(({ path: memberPath }) => memberPath)).toEqual(names);
+    const [first, ...adjacent] = entries;
+    if (first === undefined) throw new Error("Expected a first ZIP member");
+
+    reads.mockClear();
+    expect((await buffer(await reader.open(first))).toString()).toBe(
+      contents[0],
+    );
+    expect(reads).toHaveBeenCalled();
+
+    reads.mockClear();
+    const extracted = [];
+    for (const entry of adjacent)
+      extracted.push((await buffer(await reader.open(entry))).toString());
+    expect(extracted).toEqual(contents.slice(1));
+    expect(reads).not.toHaveBeenCalled();
+  } finally {
+    reads.mockRestore();
+    try {
+      await reader.close();
+    } finally {
+      await admitted.handle.close();
+    }
+  }
+});
+
 it("refuses to open ZIP symlink entries even when unixMode is absent", async () => {
   const directory = await createTestTempDirectory("rea-zip-symlink-open-");
   const path = join(directory, "symlinks.zip");
