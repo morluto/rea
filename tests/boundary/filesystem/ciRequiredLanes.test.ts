@@ -1344,6 +1344,21 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     });
 });
 
+it("selects ARM64 for fast portable shards and x64 for full qualification", async () => {
+  const { jobs } = await workflow();
+  for (const job of ["test-shard", "test-shard-broad"]) {
+    const runner = z.string().parse(jobs[job]?.["runs-on"]);
+    const context = (tier: string) => ({
+      needs: { changes: { outputs: { tier } } },
+    });
+    expect(conditionValue(runner, context("fast")), job).toBe(
+      "ubuntu-24.04-arm",
+    );
+    expect(conditionValue(runner, context("full")), job).toBe("ubuntu-latest");
+    expect(conditionValue(runner, context("")), job).toBe("ubuntu-latest");
+  }
+});
+
 it("binds each canonical lane to its explicit fast and full workflow jobs", async () => {
   const { jobs, needs } = await requiredNeeds();
   const { CI_LANES } = await import(

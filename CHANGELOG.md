@@ -185,6 +185,8 @@
 
 - Name each unsuccessful test prerequisite in the portable CI gate's failure annotations.
 
+- Run fast portable test shards on GitHub-hosted Linux ARM64 to reduce x64 runner waits.
+
 - Defer PR CI health decisions when pages overlap, while keeping observations with unknown PR numbers visible. [#19947](https://github.com/morluto/rea/pull/19947). Thanks @ShuaixinHuang.
 
 - Keep PR CI health workflow-run pages stable when new runs arrive during a scan.
