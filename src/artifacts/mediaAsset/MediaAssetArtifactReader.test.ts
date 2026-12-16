@@ -532,6 +532,11 @@ describe("Ogg Opus headers", () => {
           ? "2 examined Ogg page(s) fail their RFC 3533 CRC32 check, the first at offset 0"
           : `1 examined Ogg page(s) fail their RFC 3533 CRC32 check, the first at offset ${String(which === "head" ? 0 : head.length)}`,
       );
+      expect(
+        result.coverage[0]?.limitations.filter((line) =>
+          line.includes("CRC32"),
+        ),
+      ).toHaveLength(1);
     },
   );
 
@@ -563,6 +568,17 @@ describe("Ogg Opus headers", () => {
       spannedResult,
       `first at offset ${String(firstTagsEnd)}`,
     );
+  });
+
+  it("checks OpusTags continuation pages beyond the vendor prefix", async () => {
+    const bytes = Buffer.from(oggOpusManyTagsPagesFixture(48));
+    const audioAt = bytes.length - (27 + 1 + 1);
+    const lastTagsAt = bytes.lastIndexOf("OggS", audioAt - 1);
+    bytes[audioAt - 1] = bytes[audioAt - 1]! ^ 0xff;
+    const result = await read("ogg-opus", bytes, { region_count: 52 });
+    expect(result.metadata).toMatchObject({ vendor: "short" });
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expectCoverageLimitation(result, `first at offset ${String(lastTagsAt)}`);
   });
 
   it("does not claim audio page CRC32 verification", async () => {

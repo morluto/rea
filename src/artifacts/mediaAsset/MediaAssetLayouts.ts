@@ -251,11 +251,15 @@ export const oggOpusLayout = async (
 
   const serials: number[] = [];
   const pageSequences: number[] = [];
-  const crcFailureOffsets: number[] = [];
+  let crcFailures = 0;
+  let firstCrcFailureOffset = 0;
   const regions: MediaAssetRegion[] = [];
   const retainPage = (page: OggPageRecord): number => {
     const { offset, length, serial, sequence } = page;
-    if (!page.crcMatches) crcFailureOffsets.push(offset);
+    if (!page.crcMatches) {
+      if (crcFailures === 0) firstCrcFailureOffset = offset;
+      crcFailures += 1;
+    }
     const index = serials.length;
     const path = `pages/${String(index)}.bin`;
     serials.push(serial);
@@ -424,9 +428,9 @@ export const oggOpusLayout = async (
     limitations.push(
       `${String(otherStreamPages)} examined page(s) belong to other logical streams; they are listed as pages and not interpreted.`,
     );
-  if (crcFailureOffsets.length > 0)
+  if (crcFailures > 0)
     limitations.push(
-      `${String(crcFailureOffsets.length)} examined Ogg page(s) fail their RFC 3533 CRC32 check, the first at offset ${String(crcFailureOffsets[0])}; the listed page bytes do not match their stored checksum.`,
+      `${String(crcFailures)} examined Ogg page(s) fail their RFC 3533 CRC32 check, the first at offset ${String(firstCrcFailureOffset)}; the listed page bytes do not match their stored checksum.`,
     );
 
   if (
@@ -553,10 +557,7 @@ export const oggOpusLayout = async (
     regions: fitted.regions,
     limitations: [...limitations, ...fitted.limitations],
     regionsExamined:
-      tagsComplete &&
-      !brokenHeader &&
-      !truncated &&
-      crcFailureOffsets.length === 0
+      tagsComplete && !brokenHeader && !truncated && crcFailures === 0
         ? "complete"
         : "unknown",
   };
