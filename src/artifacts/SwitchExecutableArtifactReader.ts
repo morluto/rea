@@ -294,6 +294,16 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       };
       entries.push(entry);
     }
+    const imageEnd = Math.max(
+      NSO_HEADER_SIZE,
+      ...header.segments
+        .filter((segment) => segment.fileSize > 0)
+        .map((segment) => segment.fileOffset + segment.fileSize),
+    );
+    if (fileSize > imageEnd)
+      limitations.push(
+        `${String(fileSize - imageEnd)} byte(s) starting at offset ${String(imageEnd)} after the NSO stored segments were not explained or exposed as entries.`,
+      );
     if (header.unknownFlags !== 0)
       limitations.push(
         `NSO flags set unknown bits 0x${header.unknownFlags.toString(16)}; they are reported but not interpreted.`,
