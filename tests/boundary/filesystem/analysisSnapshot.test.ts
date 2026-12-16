@@ -48,8 +48,6 @@ import { RegularFileCleanupFailure } from "../../../src/filesystem/OwnedRegularF
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 
-vi.mock("node:v8", { spy: true });
-
 const snapshotFixture = (): AnalysisSnapshot => {
   const target = snapshotTarget(TARGET);
   const binding = snapshotBinding(PROFILE);
@@ -93,6 +91,8 @@ const snapshotFixture = (): AnalysisSnapshot => {
   };
   return snapshot;
 };
+
+vi.mock("node:v8", { spy: true });
 
 describe("analysis snapshots: persistence", () => {
   it("reports retained snapshot staging without an active provider and clears it after retry", async () => {
