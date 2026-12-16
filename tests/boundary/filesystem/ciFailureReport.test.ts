@@ -363,12 +363,25 @@ it("reports live CI failures that fall outside the timing sample once per attemp
   const createdAfter = "2026-12-15T12:00:00.000Z";
   const createdAt = "2026-12-16T11:00:00.000Z";
   const indexCalls: string[] = [];
+  const attemptCalls: [number, number][] = [];
   const api = createGitHubApi({
     token: "fixture",
     async apiRequest(method, endpoint) {
       expect(method).toBe("GET");
+      const url = new URL(`https://api.github.com/${endpoint}`);
+      const attempt =
+        /^\/repos\/owner\/rea\/actions\/runs\/(\d+)\/attempts\/(\d+)$/u.exec(
+          url.pathname,
+        );
+      if (attempt) {
+        attemptCalls.push([Number(attempt[1]), Number(attempt[2])]);
+        return run({ id: Number(attempt[1]), run_attempt: Number(attempt[2]) });
+      }
+      expect(url.pathname).toBe(
+        "/repos/owner/rea/actions/workflows/ci.yml/runs",
+      );
       indexCalls.push(endpoint);
-      const query = new URL(`https://api.github.com/${endpoint}`).searchParams;
+      const query = url.searchParams;
       expect(query.get("created")).toBe(`>=${createdAfter}`);
       expect(query.get("per_page")).toBe("100");
       if (query.get("status") === "timed_out")
@@ -378,7 +391,7 @@ it("reports live CI failures that fall outside the timing sample once per attemp
         total_count: 5,
         workflow_runs: [
           failure,
-          { ...failure, id: 21 },
+          { ...failure, id: 21, run_attempt: 2 },
           { ...failure, id: 30, repository: { full_name: "another/rea" } },
           { ...failure, id: 31, created_at: "2026-12-15T11:59:59.000Z" },
           { ...failure, id: 32, path: ".github/workflows/release.yml" },
@@ -389,7 +402,7 @@ it("reports live CI failures that fall outside the timing sample once per attemp
   const failureIndex = await api.listRecentFailures("owner/rea", createdAfter);
   expect(indexCalls).toHaveLength(2);
   expect(failureIndex.runs.map(({ id }) => id)).toEqual([10, 21]);
-  const calls: number[] = [];
+  const jobCalls: [number, number][] = [];
   const report = await reportCiFailures({
     repository: "owner/rea",
     defaultBranch: "main",
@@ -405,29 +418,43 @@ it("reports live CI failures that fall outside the timing sample once per attemp
           status: "collected",
           createdAt,
         },
+        {
+          id: 21,
+          runAttempt: 1,
+          workflow: "CI",
+          event: "pull_request",
+          conclusion: "failure",
+          status: "collected",
+          createdAt,
+        },
       ],
     },
     failureIndex,
     api: {
       ...api,
-      async getRun(_repository, id) {
-        calls.push(Number(id));
-        return run({ id });
-      },
-      async getJobs(_repository, id) {
+      async getJobs(_repository, id, attempt) {
+        jobCalls.push([Number(id), attempt]);
         return [
           {
             ...job({ name: "Test shard (1/12)" }),
             run_id: Number(id),
-            run_attempt: 1,
+            run_attempt: attempt,
           },
         ];
       },
     },
     outputDirectory: directory,
   });
-  expect(calls).toEqual([10, 21]);
-  expect(report.failures.map(({ runId }) => runId)).toEqual([10, 21]);
+  const expectedAttempts = [
+    [10, 1],
+    [21, 1],
+    [21, 2],
+  ];
+  expect(attemptCalls).toEqual(expectedAttempts);
+  expect(jobCalls).toEqual(expectedAttempts);
+  expect(
+    report.failures.map(({ runId, runAttempt }) => [runId, runAttempt]),
+  ).toEqual(expectedAttempts);
   expect(report.boundedInput.failureIndex).toEqual({
     indexedRuns: 2,
     truncated: true,

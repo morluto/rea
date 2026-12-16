@@ -344,7 +344,7 @@ function verifiedRunLookup(repository, api) {
         key,
         Promise.resolve().then(async () => {
           const run = normalizeWorkflowRun(
-            await api.getRun(repository, entry.id),
+            await api.getRun(repository, entry.id, entry.runAttempt),
           );
           if (!hasRunIdentity(run, entry))
             throw new Error("workflow_run_identity_mismatch");
@@ -446,9 +446,9 @@ export function createGitHubApi({
       }
       return { runs, truncated, errors };
     },
-    async getRun(repository, id) {
+    async getRun(repository, id, attempt) {
       return await request(
-        `repos/${repository}/actions/runs/${positiveId(id)}`,
+        `repos/${repository}/actions/runs/${positiveId(id)}/attempts/${positiveId(attempt)}`,
       );
     },
     async getJobs(repository, id, attempt) {

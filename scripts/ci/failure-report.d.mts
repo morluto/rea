@@ -59,7 +59,11 @@ export interface CiFailureReport {
 }
 
 export interface FailureReportApi {
-  getRun(repository: string, id: string | number): Promise<CiRun>;
+  getRun(
+    repository: string,
+    id: string | number,
+    attempt: number,
+  ): Promise<CiRun>;
   getJobs(
     repository: string,
     id: string | number,
