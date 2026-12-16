@@ -1,3 +1,4 @@
+import { isWordCharacter as isAlphanumeric } from "../wordCharacter.js";
 import { createHash } from "node:crypto";
 import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
 import type { JsonValue } from "../jsonValue.js";
@@ -316,9 +317,6 @@ export const slugSpellings = (
   text.includes("&")
     ? [{ slug: slugOf(text) }, { slug: slugOf(text, "and"), ampersand: "and" }]
     : [{ slug: slugOf(text) }];
-
-const isAlphanumeric = (character: string | undefined): boolean =>
-  character !== undefined && /[\p{L}\p{N}]/u.test(character);
 
 /** Source offsets stay UTF-16, while delimiter classification reads complete code points. */
 const previousCharacter = (text: string, at: number): string | undefined => {

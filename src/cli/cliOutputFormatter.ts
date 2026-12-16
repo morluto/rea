@@ -1,3 +1,4 @@
+import { isWordCharacter } from "../domain/wordCharacter.js";
 import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 /*
  * The TOON, JSON, YAML and JSON Lines encodings and the Markdown layout are
@@ -288,9 +289,6 @@ const isObjectArray = (value: unknown): value is Record<string, unknown>[] =>
   value.length > 0 &&
   value.every((item) => isRecord(item)) &&
   value.some((item) => Object.keys(item).length > 0);
-
-const isWordCharacter = (character: string | undefined): boolean =>
-  character !== undefined && /[\p{L}\p{N}]/u.test(character);
 
 /** Underscore runs between word characters cannot open or close emphasis. */
 const escapeInlineSyntax = (
