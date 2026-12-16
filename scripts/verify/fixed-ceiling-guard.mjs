@@ -43,6 +43,43 @@ const namedProperty = (literal, name) =>
       ts.isPropertyAssignment(property) && propertyName(property) === name,
   );
 
+// Listener recovery describes a classified transport failure owned by the
+// cause. Keep counting authored remediation for transport budgets.
+const forwardsListenerRecovery = (resource, options) => {
+  if (
+    resource === undefined ||
+    !ts.isStringLiteral(resource) ||
+    resource.text !== "transport" ||
+    options === undefined ||
+    !ts.isObjectLiteralExpression(options)
+  )
+    return false;
+  const cause = options.properties.find(
+    (property) => propertyName(property) === "cause",
+  );
+  const action = namedProperty(options, "remediationAction")?.initializer;
+  const diagnostics = namedProperty(options, "diagnostics")?.initializer;
+  if (
+    cause === undefined ||
+    !ts.isShorthandPropertyAssignment(cause) ||
+    action === undefined ||
+    !ts.isPropertyAccessExpression(action) ||
+    action.name.text !== "remediationAction" ||
+    !ts.isIdentifier(action.expression) ||
+    action.expression.text !== cause.name.text ||
+    diagnostics === undefined ||
+    !ts.isObjectLiteralExpression(diagnostics)
+  )
+    return false;
+  const failure = namedProperty(diagnostics, "listener_failure")?.initializer;
+  return (
+    failure !== undefined &&
+    ts.isObjectLiteralExpression(failure) &&
+    namedProperty(failure, "kind") !== undefined &&
+    namedProperty(diagnostics, "listener_phase") !== undefined
+  );
+};
+
 /** The allowance a declaration names: the helper's first argument or the literal's `name`. */
 const allowanceText = (node, source) => {
   if (!ts.isObjectLiteralExpression(node)) return normalized(node, source);
@@ -117,7 +154,9 @@ export const fixedCeilingFacts = (content, path) => {
       ts.isIdentifier(node.expression) &&
       node.expression.text === "AnalysisResourceConstraintError"
     ) {
-      authoredOnlyRefusals += authoredOnly(node.arguments?.[4]);
+      const options = node.arguments?.[4];
+      if (!forwardsListenerRecovery(node.arguments?.[1], options))
+        authoredOnlyRefusals += authoredOnly(options);
     } else if (
       ts.isPropertyAssignment(node) &&
       propertyName(node) === "fixedAllowance" &&
