@@ -80,7 +80,9 @@ const probeProcessOwnership = async () => {
       child_credentials: observe(
         () => read(`${base}/status`),
         (value) =>
-          parseLinuxProcessIds(value, "Uid")?.effective === process.geteuid(),
+          parseLinuxProcessIds(value, "Uid")?.every(
+            (uid) => uid === process.getuid(),
+          ) === true,
       ),
       child_token: observe(
         () => read(`${base}/environ`),
