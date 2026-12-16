@@ -48,6 +48,7 @@
 * **artifacts:** inspect Game Boy and GBA ROM headers ([#16249](https://github.com/morluto/rea/issues/16249)) ([208b81d](https://github.com/morluto/rea/commit/208b81d724bebfeffc7846665d112ad099bcb70a))
 * **artifacts:** inspect MetaTrader EX4 and EX5 program headers and resources ([#16501](https://github.com/morluto/rea/issues/16501)) ([a37994b](https://github.com/morluto/rea/commit/a37994b3e83a392620e4b2ef98c4790de15cba09))
 * **artifacts:** inspect PlayStation PS-X EXE headers ([#16251](https://github.com/morluto/rea/issues/16251)) ([33b2763](https://github.com/morluto/rea/commit/33b27634235a7a22708f205fde81814a54b767fc))
+* **artifacts:** inspect Python wheels and check members against RECORD ([#19493](https://github.com/morluto/rea/issues/19493)) ([79ef2d0](https://github.com/morluto/rea/commit/79ef2d0a81c1e73b649eb86156e61320f05a846b))
 * **artifacts:** inspect SWF and extract embedded payloads ([#15264](https://github.com/morluto/rea/issues/15264)) ([3e3c2ba](https://github.com/morluto/rea/commit/3e3c2ba1cca0b65e53f3e194c70d24cffb75a55a)), refs [#3614](https://github.com/morluto/rea/issues/3614)
 * **artifacts:** inventory Amiga Hunk executables and extract code hunks offline ([#14932](https://github.com/morluto/rea/issues/14932)) ([6ba5caa](https://github.com/morluto/rea/commit/6ba5caa5ca8b936e2594e7af62c8805e82d86dd3))
 * **artifacts:** inventory and extract .NET resource sets ([#17072](https://github.com/morluto/rea/issues/17072)) ([c07901b](https://github.com/morluto/rea/commit/c07901b9c9fce33cce65c6baf2fe5a2a93059986))
