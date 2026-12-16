@@ -409,55 +409,102 @@ it.each([
   },
 );
 
-it("public CLI uses only GET and produces a report from fixture GitHub responses", async () => {
-  const fixture = await createFixture();
-  const ghCalls = join(fixture.directory, "gh-calls.jsonl");
-  const ghResponse = join(fixture.directory, "gh-response.json");
-  const fakeGh = join(fixture.fakeBin, "gh");
-  await writeFile(
-    ghResponse,
-    JSON.stringify([
-      [rawPull(51, { mergeable: true, created_at: new Date().toISOString() })],
-      { total_count: 0, workflow_runs: [] },
-    ]),
-  );
-  await writeFile(
-    fakeGh,
-    `#!/usr/bin/env node\nconst fs=require("node:fs");\nconst args=process.argv.slice(2);\nfs.appendFileSync(process.env.CI_GH_CALLS, JSON.stringify(args)+"\\n");\nif(args[0]!=="api"||args[1]!=="--method"||args[2]!=="GET")process.exit(41);\nconst page=Number(new URL("https://fixture.invalid/"+args.at(-1)).searchParams.get("page"));\nconst responses=JSON.parse(fs.readFileSync(process.env.CI_GH_RESPONSE,"utf8"));\nprocess.stdout.write(JSON.stringify(responses[page===1&&args.at(-1).includes("/pulls?")?0:1]));\n`,
-  );
-  await chmod(fakeGh, 0o755);
-  const outputDirectory = join(fixture.directory, ".cache", "ci-pr-health");
-  await executeWorkflowFixture(process.execPath, [reporter], {
-    cwd: fixture.directory,
-    env: {
-      ...process.env,
-      PATH: `${fixture.fakeBin}${delimiter}${process.env.PATH ?? ""}`,
-      CI_REPOSITORY: "owner/rea",
-      CI_REPOSITORY_ID: "11",
-      CI_DEFAULT_BRANCH: "main",
-      CI_PR_HEALTH_DIRECTORY: outputDirectory,
-      CI_GH_CALLS: ghCalls,
-      CI_GH_RESPONSE: ghResponse,
-    },
-  });
-  const calls = (await readFile(ghCalls, "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  expect(calls).toHaveLength(2);
-  expect(
-    calls.every(
-      (args: string[]) => args[1] === "--method" && args[2] === "GET",
-    ),
-  ).toBe(true);
-  const report = JSON.parse(
-    await readFile(join(outputDirectory, "report.json"), "utf8"),
-  );
-  expect(report.pullRequests[0].ci.category).toBe("missing");
-  await expect(
-    readFile(join(outputDirectory, "summary.md"), "utf8"),
-  ).resolves.toContain("missing");
-});
+it.each([
+  { scenario: "complete", rateLimited: false, category: "missing" },
+  { scenario: "rate limited", rateLimited: true, category: "deferred" },
+])(
+  "public CLI uses only GET and preserves the $scenario report",
+  async ({ rateLimited, category }) => {
+    const fixture = await createFixture();
+    const ghCalls = join(fixture.directory, "gh-calls.jsonl");
+    const ghResponse = join(fixture.directory, "gh-response.json");
+    const fakeGh = join(fixture.fakeBin, "gh");
+    const rateLimitReset = Math.floor(Date.now() / 1_000) + 60;
+    await writeFile(
+      ghResponse,
+      JSON.stringify([
+        {
+          headers: ["HTTP/2.0 200 OK"],
+          body: [
+            rawPull(51, {
+              mergeable: rateLimited ? null : true,
+              created_at: new Date().toISOString(),
+            }),
+          ],
+        },
+        rateLimited
+          ? {
+              headers: [
+                "HTTP/2.0 403 Forbidden",
+                "X-RateLimit-Remaining: 0",
+                "X-RateLimit-Reset: " + String(rateLimitReset),
+              ],
+              body: { message: "API rate limit exceeded for fixture" },
+              exitCode: 1,
+            }
+          : {
+              headers: ["HTTP/2.0 200 OK"],
+              body: { total_count: 0, workflow_runs: [] },
+            },
+      ]),
+    );
+    await writeFile(
+      fakeGh,
+      `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(process.env.CI_GH_CALLS, JSON.stringify(args) + "\\n");
+if (args[0] !== "api" || args[1] !== "--method" || args[2] !== "GET") process.exit(41);
+const endpoint = args.at(-1);
+const page = Number(new URL("https://fixture.invalid/" + endpoint).searchParams.get("page"));
+const responses = JSON.parse(readFileSync(process.env.CI_GH_RESPONSE, "utf8"));
+const response = responses[page === 1 && endpoint.includes("/pulls?") ? 0 : 1];
+if (args.includes("--include")) process.stdout.write(response.headers.join("\\r\\n") + "\\r\\n\\r\\n");
+process.stdout.write(JSON.stringify(response.body));
+process.exitCode = response.exitCode ?? 0;
+`,
+    );
+    await chmod(fakeGh, 0o755);
+    const outputDirectory = join(fixture.directory, ".cache", "ci-pr-health");
+    await executeWorkflowFixture(process.execPath, [reporter], {
+      cwd: fixture.directory,
+      env: {
+        ...process.env,
+        PATH: `${fixture.fakeBin}${delimiter}${process.env.PATH ?? ""}`,
+        CI_REPOSITORY: "owner/rea",
+        CI_REPOSITORY_ID: "11",
+        CI_DEFAULT_BRANCH: "main",
+        CI_PR_HEALTH_DIRECTORY: outputDirectory,
+        CI_GH_CALLS: ghCalls,
+        CI_GH_RESPONSE: ghResponse,
+      },
+    });
+    const calls = (await readFile(ghCalls, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(calls).toHaveLength(2);
+    expect(
+      calls.every(
+        (args: string[]) => args[1] === "--method" && args[2] === "GET",
+      ),
+    ).toBe(true);
+    const report = JSON.parse(
+      await readFile(join(outputDirectory, "report.json"), "utf8"),
+    );
+    expect(report.pullRequests).toMatchObject([
+      { number: 51, ci: { category } },
+    ]);
+    expect(report.scan.status).toBe(rateLimited ? "partial" : "complete");
+    if (rateLimited) {
+      expect(report.scan.errors).toContain("github_api_rate_limited");
+      expect(report.counts.missing).toBe(0);
+    }
+    await expect(
+      readFile(join(outputDirectory, "summary.md"), "utf8"),
+    ).resolves.toContain(category);
+  },
+);
 
 it("rejects non-GET methods before launching the GitHub client", async () => {
   const fixture = await createFixture();
@@ -471,7 +518,7 @@ const child = require("node:child_process");
 child.execFile = () => { throw new Error("Unexpected callback invocation"); };
 child.execFile[util.promisify.custom] = async () => {
   fs.appendFileSync(process.env.CI_GH_CALLS, "called\\n");
-  return { stdout: "{}", stderr: "" };
+  return { stdout: "HTTP/2.0 200 OK\\n\\n{}", stderr: "" };
 };
 require("node:module").syncBuiltinESMExports();
 `,
