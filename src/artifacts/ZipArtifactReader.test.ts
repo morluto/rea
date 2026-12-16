@@ -491,6 +491,38 @@ describe("ZipArtifactReader positional reads", () => {
     }
   });
 
+  it("returns the requested ZIP bytes when optional read-ahead fails", async () => {
+    const fixture = await admittedZip();
+    const reader = new ZipArtifactReader(
+      fixture.path,
+      "zip",
+      undefined,
+      fixture,
+    );
+    try {
+      const [entry] = await collectEntries(reader);
+      if (entry === undefined) throw new Error("Expected a ZIP member");
+      const nativeRead = fixture.positional.read.bind(fixture.handle);
+      const reads = vi.spyOn(fixture.positional, "read");
+      onTestFinished(() => reads.mockRestore());
+      let refused = false;
+      reads.mockImplementation(async (...args) => {
+        const [, , length, position] = args;
+        if (position === 30 && position + length === fixture.initial.size) {
+          refused = true;
+          throw new Error("Optional ZIP read-ahead failed");
+        }
+        return nativeRead(...args);
+      });
+      const bytes = await buffer(await reader.open(entry));
+      expect(bytes.equals(Buffer.from(fixture.content))).toBe(true);
+      expect(refused).toBe(true);
+    } finally {
+      await reader.close();
+      await fixture.handle.close();
+    }
+  });
+
   it("keeps metadata allocation admission ahead of short reads", async () => {
     const fixture = await admittedZip();
     const reads = vi.spyOn(fixture.positional, "read");

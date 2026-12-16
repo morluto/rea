@@ -125,7 +125,11 @@ export const ZIP_READER_OPTIONS = {
   filenameValidation: "tolerant",
 } as const satisfies ZipReaderConstructorOptions;
 
+const ZIP_READ_AHEAD_BYTES = 4096;
+const ZIP_SMALL_READ_BYTES = 256;
+
 class NodeFileReader extends Reader<string> {
+  #readAhead: { readonly start: number; readonly bytes: Buffer } | undefined;
   #handle: FileHandle | undefined;
   readonly #source: ArtifactFileSource;
   #initPromise: Promise<void> | undefined;
@@ -176,14 +180,50 @@ class NodeFileReader extends Reader<string> {
         "limit",
         `ZIP metadata read requires ${readBytes} bytes, exceeding the ${this.maximumReadBytes}-byte read budget`,
       );
-    const bytes = await readFileHandleRange(handle, index, readBytes);
+    const end = index + readBytes;
+    const smallRead =
+      readBytes > 0 &&
+      readBytes <= ZIP_SMALL_READ_BYTES &&
+      index >= 0 &&
+      Number.isSafeInteger(index) &&
+      Number.isSafeInteger(readBytes) &&
+      Number.isSafeInteger(end);
+    const window = this.#readAhead;
+    const cached =
+      smallRead &&
+      window !== undefined &&
+      index >= window.start &&
+      end <= window.start + window.bytes.length;
+    const bytes = cached
+      ? Buffer.from(
+          window.bytes.subarray(index - window.start, end - window.start),
+        )
+      : await readFileHandleRange(handle, index, readBytes);
     if (bytes.length !== readBytes)
       throw new ArtifactReaderFailure(
         "integrity",
         `ZIP source ended before its admitted extent: ${this.path}`,
         { integrityCheck: "read-coverage" },
       );
+    const headroom =
+      smallRead && !cached
+        ? Math.min(
+            ZIP_READ_AHEAD_BYTES,
+            this.size - end,
+            (this.maximumReadBytes ?? Infinity) - readBytes,
+          )
+        : 0;
+    // Read the required bytes first. An I/O fault in optional lookahead must
+    // not turn a completed requested range into an I/O failure.
+    const ahead =
+      headroom > 0
+        ? await readFileHandleRange(handle, end, headroom).catch(
+            () => undefined,
+          )
+        : undefined;
     await this.verify();
+    if (ahead !== undefined && ahead.length > 0)
+      this.#readAhead = { start: end, bytes: ahead };
     return bytes;
   }
 
@@ -191,6 +231,7 @@ class NodeFileReader extends Reader<string> {
     await this.#initPromise?.catch(() => undefined);
     await this.#source.close();
     this.#handle = undefined;
+    this.#readAhead = undefined;
   }
 }
 
