@@ -425,6 +425,7 @@ export class CutterBridgeClient {
   }: CutterDiscoveryOptions = {}): Promise<CutterBridgeDiscovery> {
     assertBridgeActive(signal, "list_cutter_sessions");
     this.#requestLimit();
+    const replyLimit = this.#replyLimit();
     const mismatches: number[] = [];
     const loaded = await this.#readDescriptors("list_cutter_sessions", signal);
     if (loaded.error !== undefined)
@@ -445,7 +446,9 @@ export class CutterBridgeClient {
           // A crashed process can leave the previous ceiling on disk. Count
           // the mismatch only after the hello proves a live authenticated
           // bridge. The probe does not send a status request.
-          if (await this.#liveAuthenticatedBridge(descriptor, signal))
+          if (
+            await this.#liveAuthenticatedBridge(descriptor, replyLimit, signal)
+          )
             mismatches.push(advertised);
           return undefined;
         }
@@ -464,6 +467,7 @@ export class CutterBridgeClient {
                 kind: "status",
                 session_id: descriptor.session_id,
               }),
+              replyLimit,
               signal,
             ),
           );
@@ -548,6 +552,7 @@ export class CutterBridgeClient {
     try {
       assertBridgeActive(input.signal, "cutter_command");
       this.#requestLimit();
+      const replyLimit = this.#replyLimit();
       const descriptor = await this.#find(input.sessionId, input.signal);
       assertBridgeActive(input.signal, "cutter_command");
       if (
@@ -578,8 +583,12 @@ export class CutterBridgeClient {
           json: input.json,
         },
       );
-      await this.#recoverCompletedCommands(descriptor, input.signal);
-      await this.#retryPendingAcknowledgements(descriptor);
+      await this.#recoverCompletedCommands(
+        descriptor,
+        replyLimit,
+        input.signal,
+      );
+      await this.#retryPendingAcknowledgements(descriptor, replyLimit);
       assertBridgeActive(input.signal, "cutter_command");
       let completionToken: string | undefined;
       let rawResponse: unknown;
@@ -587,6 +596,7 @@ export class CutterBridgeClient {
         rawResponse = await this.#request(
           descriptor,
           commandRequest,
+          replyLimit,
           input.signal,
           {
             json: input.json,
@@ -653,7 +663,7 @@ export class CutterBridgeClient {
             ? "not_started"
             : "unknown";
       if (executionState !== "unknown")
-        await this.#acknowledgeCompletion(descriptor, requestId);
+        await this.#acknowledgeCompletion(descriptor, requestId, replyLimit);
       if (
         executionState === "not_started" &&
         response.error === "active-document-generation-changed"
@@ -739,11 +749,13 @@ export class CutterBridgeClient {
       );
     }
     try {
-      const status = await this.#readCommandStatus(descriptor);
+      const replyLimit = this.#replyLimit();
+      const status = await this.#readCommandStatus(descriptor, replyLimit);
       const completed = (status.completed_commands ?? []).some(
         (receipt) => receipt.request_id === requestId,
       );
-      if (completed) await this.#acknowledgeCompletion(descriptor, requestId);
+      if (completed)
+        await this.#acknowledgeCompletion(descriptor, requestId, replyLimit);
       return ok(
         completed ||
           (completionToken !== undefined &&
@@ -765,6 +777,7 @@ export class CutterBridgeClient {
 
   async #readCommandStatus(
     descriptor: z.infer<typeof descriptorSchema>,
+    replyLimit: BridgeMaxReplyBytes,
     signal?: AbortSignal,
   ): Promise<z.infer<typeof responseSchema>> {
     const raw = await this.#request(
@@ -773,6 +786,7 @@ export class CutterBridgeClient {
         kind: "status",
         session_id: descriptor.session_id,
       }),
+      replyLimit,
       signal,
     );
     const status = responseSchema.safeParse(raw);
@@ -794,9 +808,14 @@ export class CutterBridgeClient {
 
   async #recoverCompletedCommands(
     descriptor: z.infer<typeof descriptorSchema>,
+    replyLimit: BridgeMaxReplyBytes,
     signal?: AbortSignal,
   ): Promise<void> {
-    const status = await this.#readCommandStatus(descriptor, signal);
+    const status = await this.#readCommandStatus(
+      descriptor,
+      replyLimit,
+      signal,
+    );
     if (status.completed_connection === undefined)
       throw new AnalysisOutputError(
         "cutter_command",
@@ -814,6 +833,7 @@ export class CutterBridgeClient {
   async #acknowledgeCompletion(
     descriptor: z.infer<typeof descriptorSchema>,
     requestId: string,
+    replyLimit: BridgeMaxReplyBytes,
   ): Promise<boolean> {
     try {
       const raw = await this.#request(
@@ -822,6 +842,7 @@ export class CutterBridgeClient {
           kind: "ack",
           request_id: requestId,
         }),
+        replyLimit,
       );
       const acknowledged = acknowledgementSchema.safeParse(raw);
       if (!acknowledged.success)
@@ -845,11 +866,14 @@ export class CutterBridgeClient {
 
   async #retryPendingAcknowledgements(
     descriptor: z.infer<typeof descriptorSchema>,
+    replyLimit: BridgeMaxReplyBytes,
   ): Promise<void> {
     const pending = this.#pendingAcknowledgements.get(descriptor.session_id);
     if (pending === undefined) return;
     for (const requestId of pending) {
-      if (!(await this.#acknowledgeCompletion(descriptor, requestId)))
+      if (
+        !(await this.#acknowledgeCompletion(descriptor, requestId, replyLimit))
+      )
         throw new AnalysisCapabilityUnavailableError(
           "cutter",
           "cutter_command",
@@ -1107,6 +1131,7 @@ export class CutterBridgeClient {
    */
   #liveAuthenticatedBridge(
     descriptor: z.infer<typeof descriptorSchema>,
+    replyLimit: BridgeMaxReplyBytes,
     signal: AbortSignal | undefined,
   ): Promise<boolean> {
     assertBridgeActive(signal, "list_cutter_sessions");
@@ -1115,7 +1140,7 @@ export class CutterBridgeClient {
         host: descriptor.host,
         port: descriptor.port,
       });
-      const frames = new CutterBridgeResponseFrames(this.#replyLimit());
+      const frames = new CutterBridgeResponseFrames(replyLimit);
       let settled = false;
       const settle = (
         outcome:
@@ -1183,6 +1208,7 @@ export class CutterBridgeClient {
   #request(
     descriptor: z.infer<typeof descriptorSchema>,
     requestBytes: AuthenticatedRequestBytes,
+    replyLimit: BridgeMaxReplyBytes,
     signal?: AbortSignal,
     command?: {
       readonly json: boolean;
@@ -1194,7 +1220,7 @@ export class CutterBridgeClient {
         host: descriptor.host,
         port: descriptor.port,
       });
-      const frames = new CutterBridgeResponseFrames(this.#replyLimit());
+      const frames = new CutterBridgeResponseFrames(replyLimit);
       let completion: (() => void) | undefined;
       let requestSent = false;
       let authenticated = false;

@@ -57,6 +57,7 @@ const clientFor = (directory: string, ceiling: string): CutterBridgeClient => {
 it("preserves pre-aborted cancellation before admitting a malformed bridge limit", async () => {
   const client = new CutterBridgeClient({
     REA_BRIDGE_MAX_REQUEST_BYTES: "invalid",
+    REA_BRIDGE_MAX_REPLY_BYTES: "invalid",
   });
   const reason = new Error("stop before discovery");
   const signal = AbortSignal.abort(reason);
@@ -180,12 +181,33 @@ it("binds the reply frame to its own ceiling, not the request ceiling", async ()
   });
 });
 
-it("refuses a malformed launch reply ceiling instead of using the default", async () => {
+it("refuses a malformed launch reply ceiling before discovering a session", async () => {
+  const directory = await privateDirectory();
   const client = new CutterBridgeClient({
+    REA_CUTTER_BRIDGE_DIR: directory,
     REA_BRIDGE_MAX_REPLY_BYTES: "1024",
   });
+  onTestFinished(() => client.close());
+
   await expect(client.listSessions()).rejects.toBeInstanceOf(
     ConfigurationError,
+  );
+  await expect(
+    client.execute({
+      sessionId: SESSION,
+      expectedGeneration: 0,
+      command: "ij",
+      json: false,
+    }),
+  ).rejects.toBeInstanceOf(ConfigurationError);
+
+  await runWithAnalysisOperationSnapshot(
+    { revision: 1, overrides: { "bridge.max_reply_bytes": 8192 } },
+    async () => {
+      await expect(client.listSessions()).resolves.toMatchObject({
+        sessions: [],
+      });
+    },
   );
 });
 
