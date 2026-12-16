@@ -181,6 +181,8 @@
 
 - Reserve time to publish full Source tests reports after slower CI runs. [#19710](https://github.com/morluto/rea/issues/19710).
 
+- Reuse cached npm metadata when verifying a package install with optional dependencies omitted.
+
 - Preserve complete MCP startup diagnostics when stderr arrives in uneven chunks, keeping package module counts accurate. [#19923](https://github.com/morluto/rea/pull/19923). Thanks @ShuaixinHuang01.
 
 - Cancel superseded native MCP registration runs for the same pull request.
