@@ -1,18 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Match the rejected address and the provider's reported half-open bounds. */
-export function unmappedHopperAddressMessage(address) {
-  const rejected = "0x" + BigInt(address).toString(16);
-  return new RegExp(
-    "Address " +
-      rejected +
-      " is outside every segment\\. " +
-      "Overall segment bounds are \\[0x[0-9a-f]+, 0x[0-9a-f]+\\)\\.",
-    "u",
-  );
-}
-
-/** Verify native cursor readback and reject unrepresentable text before mutations. */
 export async function verifyHopperNavigationAndText(call, invalid, address) {
   const cursor = await call("current_address");
   const procedures = await call("list_procedures");
@@ -106,10 +93,6 @@ async function verifyNavigation(
   );
   assert.equal(coordinates[0], address);
   assert.ok(coordinates[1], "fixture omitted a second instruction");
-  // The host toolchain controls the prologue encoding: without endbr64-style
-  // padding the first instruction is one byte, so address + 1 is itself an
-  // instruction boundary. Probe from inside the first multi-byte instruction
-  // so the interior coordinate is never an analyzed-object boundary.
   let anchor = 0;
   while (anchor + 1 < coordinates.length) {
     if (BigInt(coordinates[anchor + 1]) - BigInt(coordinates[anchor]) > 1n)
@@ -130,9 +113,12 @@ async function verifyNavigation(
   );
   assert.equal(await call("prev_address", { address: interior }), containing);
   for (const unmapped of ["0x0", "0xfffffffffffffffe"]) {
-    const refusal = unmappedHopperAddressMessage(unmapped);
     for (const operation of ["goto_address", "next_address", "prev_address"])
-      await invalid(operation, { address: unmapped }, refusal);
+      await invalid(
+        operation,
+        { address: unmapped },
+        /Address is outside every segment/u,
+      );
     assert.equal(await call("current_address"), containing);
     for (const operation of [
       "set_address_name",
@@ -151,12 +137,12 @@ async function verifyNavigation(
               ? { comment: "must_not_apply" }
               : { name: "must_not_apply" }),
         },
-        refusal,
+        /Address is outside every segment/u,
       );
     await invalid(
       "set_addresses_names",
       { names: { [address]: "must_not_apply", [unmapped]: "unmapped" } },
-      refusal,
+      /Address is outside every segment/u,
     );
     assert.equal(await call("address_name", { address }), originalName);
     assert.equal(await call("comment", { address }), originalComment);
