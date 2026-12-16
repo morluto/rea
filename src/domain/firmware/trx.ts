@@ -55,7 +55,7 @@ const hasMagic = (prefix: Uint8Array): boolean =>
   prefix[3] === 0x30;
 
 const versionOf = (prefix: Uint8Array): number =>
-  (prefix[14] ?? 0) | ((prefix[15] ?? 0) << 8);
+  BinaryReader.fromView(prefix, true, FORMAT).u16(14);
 
 export const hasTrxHeaderPrefix = (prefix: Uint8Array): boolean => {
   if (prefix.length < TRX_FIXED_FIELD_BYTES || !hasMagic(prefix)) return false;
