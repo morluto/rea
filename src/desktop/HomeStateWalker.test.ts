@@ -75,7 +75,6 @@ describe("walkHomeState", () => {
     expect(walk.uncheckedPaths).toBe(0);
   });
 
-  // Root reads every path, so the unreadable entries exist only for other users.
   it.skipIf(process.getuid?.() === 0)(
     "counts entries and roots whose state it could not read as unchecked",
     async () => {
@@ -83,7 +82,6 @@ describe("walkHomeState", () => {
       const sealed = join(home, "sealed");
       await mkdir(sealed);
       await writeFile(join(sealed, "books.db-wal"), "wal");
-      // Listable but not searchable: names read, but no entry can be stated.
       await chmod(sealed, 0o600);
       try {
         const walk = await walkHomeState(
@@ -100,7 +98,6 @@ describe("walkHomeState", () => {
     },
   );
 
-  // Linux mounts devpts, shm and mqueue under /dev, a root on its own device.
   it.skipIf(process.platform !== "linux")(
     "records a directory on another device without entering it",
     async () => {

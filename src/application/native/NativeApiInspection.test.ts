@@ -171,7 +171,6 @@ describe("native API parameter lists", () => {
     const unknowns = projectNativeApiInspection(
       withParameterList({ basis: "recovered", variadic: true }),
     ).residual_unknowns;
-    // A recovered list may omit fixed parameters, so no count is claimed.
     expect(unknowns).not.toContain(variadicUnknown);
     expect(unknowns).toContain(
       "How many fixed parameters precede the variable arguments, which arguments do callers pass, and where are they stored?",

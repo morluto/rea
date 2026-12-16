@@ -23,7 +23,6 @@ describe.each([
 ] as const)("$setting", ({ setting, property, invalid, selected }) => {
   it("keeps REA starting on an invalid value and reports it to doctor and registration", () => {
     const environment = { [setting]: invalid };
-    // Other providers and tools are unaffected; a Ghidra session refuses it.
     const config = parseConfig(environment);
     if (!config.ok) throw config.error;
     expect(config.value[property]?.ok).toBe(false);
@@ -41,7 +40,6 @@ describe.each([
     expect(registration.error.settings).toEqual([
       expect.objectContaining({ setting: setting }),
     ]);
-    // A client expression is not a known value, so it is not judged.
     expect(
       validateRegistrationEnvironment(
         {},

@@ -46,7 +46,6 @@ import {
   readNativeHeaderFormat,
 } from "../../domain/binaryTarget.js";
 
-/** Index destination paths without mixing in declaration query names or choosing an owner. */
 export const indexDestinationOccurrencesByPath = (
   occurrences: readonly ArtifactOccurrence[],
 ): ReadonlyMap<string, readonly ArtifactOccurrence[]> =>
@@ -54,11 +53,6 @@ export const indexDestinationOccurrencesByPath = (
     hasDestinationPath(occurrence.entry_kind) ? occurrence.logical_path : null,
   );
 
-/**
- * Create an occurrence before its bytes are read. A container suffix is not a
- * container family until the bytes are classified, so a member named like a
- * container starts with an unknown format.
- */
 export const createOccurrence = (
   entry: ArtifactEntry,
   path: string,
@@ -130,7 +124,6 @@ export const createOccurrence = (
   };
 };
 
-/** Record that an unread member's container suffix was not checked against bytes. */
 export const noteUnreadContainerSuffix = (
   occurrence: ArtifactOccurrence,
 ): void => {
@@ -149,7 +142,6 @@ const containerSuffixFamily = (
   return lower.endsWith(".asar") ? "asar" : zipPackageFormatForPath(lower);
 };
 
-/** Compare exact child names independently of host locale and traversal order. */
 export const materializeDirectoryNodes = (
   occurrences: ArtifactOccurrence[],
   nodes: Map<string, ArtifactNode>,
@@ -174,7 +166,6 @@ export const materializeDirectoryNodes = (
   for (const directory of directories) {
     const children = (childrenByParent.get(directory.occurrence_id) ?? [])
       .map(({ logical_path, artifact_id, entry_kind }) => ({
-        // Intermediate directory entries may be absent from an archive.
         name: logical_path.slice(directory.logical_path.length + 1),
         artifact_id,
         entry_kind,
@@ -201,7 +192,6 @@ export const createRootNode = (input: {
       } & ArtifactClassificationEvidence)
     | null;
   readonly occurrences: readonly ArtifactOccurrence[];
-  /** A directory root's tree digest, which names it when complete. */
   readonly treeDigest?: DirectoryRootDigest | undefined;
 }): ArtifactNode =>
   createArtifactNode({
@@ -210,8 +200,6 @@ export const createRootNode = (input: {
       (input.treeDigest?.status === "complete"
         ? input.treeDigest.sha256
         : undefined) ??
-      // A partial walk has no tree identity. This listing commitment keeps
-      // the graph addressable, and the inventory reports the digest partial.
       digestCanonicalValue(
         {
           kind: "directory-root",
@@ -337,8 +325,6 @@ export const createArtifactEdges = (
       occurrence.logical_path === "." ||
       (occurrence.parent_occurrence_id !== null &&
         occurrence.artifact_id !== null);
-    // Use the occurrence's own classification: a directory named `x.map` is
-    // a container, not a source map of its sibling.
     const isSourceMap = occurrence.artifact_kind === "source-map";
     const sourcePath =
       isSourceMap && occurrence.logical_path !== "."
@@ -421,7 +407,6 @@ export interface ArtifactParentResolution {
   readonly unknownParentOccurrences: ReadonlySet<ArtifactOccurrence>;
 }
 
-/** Resolve strict observed ancestors without rebuilding every path prefix. */
 export const resolveOccurrenceParents = (
   occurrences: readonly ArtifactOccurrence[],
   byPath: ReadonlyMap<string, readonly ArtifactOccurrence[]>,
@@ -460,16 +445,12 @@ export const resolveOccurrenceParents = (
   const limitations = new Set<string>();
   const unknownParentOccurrences = new Set<ArtifactOccurrence>();
   for (const occurrence of occurrences) {
-    // Query paths do not imply filesystem containment. The scanner records
-    // the declaring container for metadata instead.
     if (occurrence.entry_kind === "metadata") continue;
     const path = occurrence.logical_path;
     let branch = root;
     let parent: ArtifactOccurrence | undefined;
     let ambiguousParentPath: string | undefined;
     let prefix = "";
-    // Walk parent segments only. Stop scanning the path once no observed
-    // directory or expanded container can be an ancestor.
     for (let start = 0; ;) {
       const slash = path.indexOf("/", start);
       if (slash < 0) break;
@@ -502,10 +483,6 @@ export const resolveOccurrenceParents = (
   };
 };
 
-/**
- * Assign a path role hint. Container families are not path roles: ZIP and
- * ASAR families are chosen only after their bytes have been classified.
- */
 export const classifyArtifactPath = (
   path: string,
 ): {
@@ -530,7 +507,6 @@ export const classifyArtifactPath = (
   return { kind: "resource", format: "file" };
 };
 
-/** Classify executable formats from bytes while retaining path-specific roles. */
 export const classifyArtifactContent = (
   path: string,
   evidence: ArtifactClassificationEvidence,
@@ -605,18 +581,11 @@ const artifactRoleForFormat = (
   };
 };
 
-/** Classify storage bytes independently of path names, roles, and permissions. */
 export const classifyArtifactBytes = (
   evidence: ArtifactClassificationEvidence,
   fileSize: number,
 ): ArtifactNode["format"] => classifyArtifactHeader(evidence, fileSize).format;
 
-/**
- * The storage format and, for a thin native image, the CPU family its header
- * names. Architecture is null when the header names a machine REA does not
- * decode, and for containers such as universal Mach-O whose slices name
- * their own.
- */
 export const classifyArtifactHeader = (
   evidence: ArtifactClassificationEvidence,
   fileSize: number,
@@ -649,8 +618,6 @@ export const classifyArtifactHeader = (
   if (recognized !== undefined) return only(recognized);
   const fatFormat = classifyFatArtifact(evidence);
   if (fatFormat !== null) return only(fatFormat);
-  // Admit ELF and thin Mach-O as target resolution does: a magic number
-  // whose header does not decode is not an executable REA can open.
   const native = readNativeHeaderFormat(prefix, fileSize);
   if (!native.ok) return only("unknown");
   if (native.value !== null) return native.value;
@@ -685,7 +652,6 @@ export const classifyArtifactHeader = (
         const structure =
           record === undefined ? undefined : parsePeRecordStructure(record);
         if (structure?.ok) {
-          // Target admission owns machine and optional-header agreement.
           const facts = parsePeRecordFacts(structure.value, undefined);
           return {
             format: "pe",
@@ -723,7 +689,6 @@ const classifyFatArtifact = (
   return identity.state === "mach-o" ? "mach-o-universal" : "unknown";
 };
 
-/** Relation of a non-source-map occurrence to its parent. */
 const relationFor = (path: string): ArtifactEdge["relation"] =>
   path.toLowerCase().includes(".framework/") ? "embeds" : "contains";
 

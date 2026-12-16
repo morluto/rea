@@ -1,4 +1,3 @@
-/** Exact path-name rules used to select APK v1 signing metadata. */
 export const APK_V1_META_INF_PREFIX = "META-INF/";
 export const APK_V1_MANIFEST_PATH = `${APK_V1_META_INF_PREFIX}MANIFEST.MF`;
 
@@ -22,7 +21,6 @@ export const isV1SignatureMetadataName = (name: string): boolean =>
     isV1SignatureFileName(name) ||
     isV1SignatureBlockName(name));
 
-/** Test the raw central-directory name before decoding noncandidate ZIP paths. */
 export const startsWithV1MetaInfPrefix = (
   bytes: Uint8Array,
   start: number,

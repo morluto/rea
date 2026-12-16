@@ -63,8 +63,6 @@ const expectResourceSnapshotRefusal = (
     _tag: "EvidenceIntegrityError",
     operation,
   });
-  // A snapshot does not apply to a resource-only session: the caller's
-  // selection, not a changed or forged snapshot.
   const projected = projectAnalysisError(error);
   expect(projected.code).toBe("invalid_request");
   expect(projected.category).toBe("invalid_input");
@@ -889,7 +887,6 @@ it("tracks independent pending resource owners after a failed session replacemen
 
   released[1] = true;
   expect(await session.close()).toMatchObject({ ok: true });
-  // The retry closes only the failed owner; the released peer is not closed again.
   expect(closes[0]).toBe(closesAfterPreviousReleased[0]);
   expect(closes[1]).toBe((closesAfterPreviousReleased[1] ?? 0) + 1);
   expect(first.error.cleanupIncomplete).toBe(false);
@@ -1029,8 +1026,6 @@ it.each([
       execute: async () => ok(createAnalysisExecution(null, binaryIdentity)),
       close: () => closeOwner("client"),
     };
-    // Exercise the public session close composition with independently owned
-    // file cleanup; the file owner's failure shape is the regression boundary.
     class SessionWithFileCleanup extends BinarySession {
       override closeFileResources() {
         return closeOwner("files");

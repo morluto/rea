@@ -227,7 +227,6 @@ it.each([
   },
 );
 
-/** Raw lifecycle messages exercised by the final file-validation race. */
 const documentIdentityEvent = (
   kind: string,
   mainUrl: string,
@@ -337,8 +336,6 @@ it.each([
                   : reads === 2;
           if (trigger && !fired) {
             fired = true;
-            // The reply is parsed and its documents seeded in microtasks;
-            // inject during the later asynchronous file checks.
             setImmediate(inject);
           }
           return {
@@ -958,8 +955,6 @@ it.each([
     if (changed)
       await expect(result).rejects.toMatchObject({ reason: "target_changed" });
     else {
-      // An unproven read leaves the frame tree attach-limited whether or not
-      // an earlier loader was proven.
       const value = await result;
       expect(value.completeness.attach_limited_sections).toContain("frames");
     }
@@ -1041,8 +1036,6 @@ it("reports scripts parsed after script capture as omitted, not silently absent"
         };
       if (method === "DOMSnapshot.captureSnapshot")
         return { strings: [], documents: [] };
-      // Worker capture runs after scripts were captured; the page keeps
-      // loading code meanwhile.
       if (method === "Target.getTargets") {
         if (++inventories === 2) parsed("late", late);
         return { targetInfos: [] };

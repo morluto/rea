@@ -44,7 +44,6 @@ import { ok, type Result } from "../result.js";
 
 const APPLE_ROOT_FORMATS = ["ipa", "directory", "zip", "dmg"] as const;
 
-/** Deterministic, execution-free Apple application inventory projection. */
 export const appleApplicationProjectionResultSchema = z.strictObject({
   projection_id: prefixedDigestSchema("aap"),
   root_sha256: digestSchema,
@@ -102,7 +101,6 @@ export type AppleApplicationProjectionResult = z.infer<
 type Component = z.infer<typeof projectedComponentSchema>;
 type RootFormat = (typeof APPLE_ROOT_FORMATS)[number];
 
-/** Project an already authenticated inventory without reparsing its source. */
 export const projectAppleInventory = (
   source: ParsedInventorySet,
 ): Result<AppleApplicationProjectionResult, AnalysisInputError> => {
@@ -127,7 +125,6 @@ export const projectAppleInventory = (
     roots,
     rootFormat,
   );
-  // Directories have no file bytes; symlinks already have their own path-only output.
   const unavailable = attributeComponents(
     entries.flatMap(({ kind, unavailable }) =>
       (kind === "file" || kind === "slice") && unavailable !== undefined
@@ -194,16 +191,9 @@ export const projectAppleInventory = (
   );
 };
 
-/** Identify the complete projection, including source Evidence provenance. */
 export const appleProjectionId = (projection: unknown): string =>
   `aap_${digestCanonicalValue(projection, "Apple application projection")}`;
 
-/**
- * AppleDouble sidecars describe neighbouring files and are never components.
- * IPA projection keeps every other archive component, as before. Directory,
- * ZIP, and DMG inventories can hold installers and other siblings, so only
- * components inside an application root are attributed to it.
- */
 const attributeComponents = <Entry extends { readonly path: string }>(
   inventoried: readonly Entry[],
   roots: readonly string[],
@@ -258,7 +248,6 @@ const classify = (
     if (anatomyNameIs(tail, "Info.plist")) bundle_metadata.push(component);
     if (isMachOFormat(format)) {
       families.add("native");
-      // An unrooted IPA library is listed only under native_libraries.
       if (!nativeLib || withinApp(path)) executables.push(component);
     } else if (isJavaScriptApplicationFormat(format)) {
       javascript.push(component);
@@ -313,7 +302,6 @@ const classify = (
   };
 };
 
-/** Pair scripts and native code within matching application-root groups. */
 const identifyBridgeCandidates = (
   scripts: readonly Component[],
   native: readonly Component[],
