@@ -765,6 +765,12 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const { sample, service } = await fixture("garbage");
     const result = await service.inspect({ path: sample });
     expect(!result.ok && result.error._tag).toBe("AnalysisOutputError");
+    if (result.ok) return;
+    expect(result.error.capturedOutput).toMatchObject({
+      stdout: "this is not json\n",
+      stdout_bytes: 17,
+      exit_code: 0,
+    });
   });
 
   it("refuses a snapshot that changed during the run", async () => {

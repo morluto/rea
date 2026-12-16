@@ -959,16 +959,21 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     const finalize = (
       observedSnapshot: ProviderProcessSnapshot,
     ): Result<CapaParsedResult, AnalysisOutputError> => {
-      const parsed = parseCapaResult(
-        stdout.bytes.toString("utf8"),
-        settings.max_matches_per_rule.value,
-      );
+      const bytes = stdout.bytes;
+      const text = bytes.toString("utf8");
+      const parsed = parseCapaResult(text, settings.max_matches_per_rule.value);
       if (!parsed.ok)
         return err(
           new AnalysisOutputError(
             OPERATION,
             restoreCallerPaths(parsed.error, staged),
-            { capturedOutput: capturedProviderOutput(observedSnapshot) },
+            {
+              capturedOutput: {
+                ...capturedProviderOutput(observedSnapshot),
+                stdout: restoreCallerPaths(text, staged),
+                stdout_bytes: bytes.byteLength,
+              },
+            },
           ),
         );
       return ok(parsed.value);
