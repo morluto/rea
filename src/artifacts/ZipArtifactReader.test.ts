@@ -1385,3 +1385,30 @@ it("applies artifact_limits.zip.member_count from the zip format reader", async 
     },
   });
 });
+
+it("cancels an unread ZIP member when another listener stops abort propagation", async () => {
+  const root = await createTestTempDirectory("rea-zip-idle-");
+  const path = join(root, "member.zip");
+  await writeOrderedZip(path, ["member.txt"]);
+  const reader = new ZipArtifactReader(path, "zip");
+  const caller = new AbortController();
+  caller.signal.addEventListener(
+    "abort",
+    (event) => event.stopImmediatePropagation(),
+    { once: true },
+  );
+  try {
+    const [entry] = await collectEntries(reader);
+    const stream = await reader.open(entry!, caller.signal);
+    await once(stream, "readable");
+    const reason = new Error("stop reading");
+    caller.abort(reason);
+    expect(stream.destroyed).toBe(true);
+    expect(stream.errored).toMatchObject({
+      reason: "cancelled",
+      cause: reason,
+    });
+  } finally {
+    await reader.close();
+  }
+});

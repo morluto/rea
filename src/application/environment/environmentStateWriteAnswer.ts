@@ -48,7 +48,7 @@ import {
   sequenceNumber,
   spelledLike,
   startedSequence,
-} from "../../domain/analysisView/environmentStateWriteValues.js";
+} from "../../domain/environment/environmentStateWriteValues.js";
 import {
   at,
   ownMember,

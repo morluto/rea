@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
@@ -11,6 +12,7 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   malformedArtifact,
+  malformedArtifactFor,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
@@ -453,9 +455,11 @@ class RandomAccessZipReader extends Reader<undefined> {
   ): Promise<Uint8Array> {
     const readBytes = Math.min(length, this.size - index);
     if (readBytes < 0)
-      throw malformedArtifact(
+      throw malformedArtifactFor(
         "zip",
-        `ZIP archive is malformed: read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
+        "ZIP archive",
+      )(
+        `read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
       );
     const bytes = await this.#source.readRange(index, readBytes);
     if (bytes.length !== readBytes)
@@ -504,7 +508,10 @@ export const parseNugetNupkg = async (
       }),
     );
   if (signal?.aborted) onAbort();
-  else signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription =
+    signal === undefined || signal.aborted
+      ? undefined
+      : addAbortListener(signal, onAbort);
   try {
     assertArtifactReadActive(signal);
     // Count while enumerating so an oversized directory stops at the budget
@@ -647,7 +654,7 @@ export const parseNugetNupkg = async (
       );
     return report(nuspec, decoded);
   } finally {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     await reader.close().catch(() => undefined);
   }
 };

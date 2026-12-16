@@ -15,7 +15,10 @@ import {
   type StateWritePlan,
   type WriteBody,
 } from "./environmentStateWriteRules.js";
-import { integerOf, slugOf } from "./environmentStateWriteValues.js";
+import {
+  integerOf,
+  slugOf,
+} from "../environment/environmentStateWriteValues.js";
 
 /** Whether a rule changes its field on calls that do not send it: serving applies it to every call that could. */
 export const unsentChange = (rule: FieldRule): boolean =>

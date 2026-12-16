@@ -7,6 +7,7 @@ import { once } from "node:events";
 import {
   access,
   copyFile,
+  lstat,
   mkdir,
   readFile,
   rename,
@@ -252,6 +253,67 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       abiVersion: 1,
     });
     report.controls.renamedHostNodeApi = true;
+    const { supportedClients } = await import(
+      pathToFileURL(join(packageRoot, "dist/application/SupportedClients.js"))
+    );
+    const { configureClientConfiguration } = await import(
+      pathToFileURL(
+        join(packageRoot, "dist/application/SetupClientConfiguration.js"),
+      )
+    );
+    const configHome = join(workspace, "linked-config-home");
+    const [client] = supportedClients(configHome, "win32", {}, {}, "cursor");
+    assert(client);
+    const targetConfig = join(configHome, "settings.json");
+    const originalConfig = '{ "theme": "keep" }';
+    const commands = await createVerifierCommands();
+    fixture.releaseAfter(() => commands.close());
+    // The owned Windows launcher makes the current user the default file
+    // owner for newly created fixture paths, including on an elevated host.
+    const createLinkedConfig = `
+      import { mkdir, symlink, writeFile } from "node:fs/promises";
+      import { dirname } from "node:path";
+      const [link, target, original] = process.argv.slice(1);
+      await mkdir(dirname(link), { recursive: true });
+      await writeFile(target, original);
+      await symlink(target, link, "file");
+    `;
+    await commands.exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        createLinkedConfig,
+        client.configPath,
+        targetConfig,
+        originalConfig,
+      ],
+      { timeout: 20_000 },
+    );
+    for (const [name, path] of [
+      ["link", client.configPath],
+      ["target", targetConfig],
+    ])
+      assert.deepEqual(
+        native.call("config_path_owner_is_current_user", [path]),
+        { owned: true },
+        `The Windows setup fixture ${name} must belong to the current user.`,
+      );
+    const configured = await configureClientConfiguration(client, {}, [
+      process.execPath,
+      join(packageRoot, "scripts/rea.mjs"),
+      "mcp",
+    ]);
+    assert.equal(configured.status, "configured", JSON.stringify(configured));
+    assert((await lstat(client.configPath)).isSymbolicLink());
+    const updatedConfig = JSON.parse(await readFile(targetConfig, "utf8"));
+    assert.equal(updatedConfig.theme, "keep");
+    assert(updatedConfig.mcpServers?.rea);
+    assert.equal(
+      await readFile(client.configPath + ".rea.backup", "utf8"),
+      originalConfig,
+    );
+    report.controls.ownedClientConfigSymlink = true;
     const sourceDirectory = join(workspace, "source");
     await mkdir(sourceDirectory);
     const source = join(sourceDirectory, "target.bin");
@@ -318,8 +380,6 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     await mkdir(inheritingDirectory);
     await mkdir(threeTrusteesDirectory);
     await mkdir(unrelatedPrincipalDirectory);
-    const commands = await createVerifierCommands();
-    fixture.releaseAfter(() => commands.close());
     await commands.exec(
       "powershell.exe",
       windowsPowerShellArguments(

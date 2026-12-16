@@ -21,7 +21,7 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import { ok } from "../domain/result.js";
-import { logCliCommand } from "../cliLogging.js";
+import { logProjected } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -42,36 +42,48 @@ export const registerEvidenceCommands = (
     }),
     run: ({ args }) =>
       withCommandCancellation((signal) =>
-        logCliCommand(logger, "evidence-import", async () => {
+        logProjected(logger, "evidence-import", async () => {
           const imported = await importEvidenceBundleCommand(args.path, signal);
           return imported.ok ? imported.value : cliError(imported.error);
         }),
       ),
   });
-  registerCliCommand(cli, CLI_COMMANDS.evidenceExport, {
-    description: "Validate and atomically export canonical Evidence JSON",
-    args: z.object({
-      source: localPathStringSchema.describe(
-        "Existing evidence bundle JSON path",
-      ),
-      output: localPathStringSchema.describe("Canonical output JSON path"),
-    }),
-    options: z.object({
-      overwrite: z.boolean().default(false).describe("Replace output file"),
-    }),
-    run: ({ args, options }) =>
-      withCommandCancellation((signal) =>
-        logCliCommand(logger, "evidence-export", async () => {
-          const exported = await exportEvidenceBundleCommand(
-            args.source,
-            args.output,
-            options.overwrite,
-            signal,
-          );
-          return exported.ok ? exported.value : cliError(exported.error);
-        }),
-      ),
-  });
+  registerCliCommand(
+    cli,
+    CLI_COMMANDS.evidenceExport,
+    {
+      description: "Validate and atomically export canonical Evidence JSON",
+      args: z.object({
+        source: localPathStringSchema.describe(
+          "Existing evidence bundle JSON path",
+        ),
+        output: localPathStringSchema.describe("Canonical output JSON path"),
+      }),
+      options: z.object({
+        overwrite: z.boolean().default(false).describe("Replace output file"),
+      }),
+      run: ({ args, options }) =>
+        withCommandCancellation((signal) =>
+          logProjected(logger, "evidence-export", async () => {
+            const exported = await exportEvidenceBundleCommand(
+              args.source,
+              args.output,
+              options.overwrite,
+              signal,
+            );
+            return exported.ok ? exported.value : cliError(exported.error);
+          }),
+        ),
+    },
+    {
+      operations: [
+        {
+          name: "export_evidence_bundle",
+          flags: { overwrite: "--overwrite" },
+        },
+      ],
+    },
+  );
   registerContractCommand(
     cli,
     logger,
@@ -154,7 +166,7 @@ export const registerEvidenceCommands = (
       }),
       run: ({ args, options }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, "compare", async () => {
+          logProjected(logger, "compare", async () => {
             const decoded =
               options.record_pairs === undefined
                 ? { ok: true as const, value: [] }

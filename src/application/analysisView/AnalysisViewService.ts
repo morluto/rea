@@ -11,7 +11,11 @@ import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../../domain/analysisView/analy
 
 import { ANALYSIS_VIEW_PROVIDER } from "../../domain/investigationProviders.js";
 import type { EvidenceLookup } from "../EvidenceInputResolver.js";
-import { resolveEvidenceInput } from "../EvidenceInputResolver.js";
+import {
+  resolveEvidenceInput,
+  resolveSummaryParent,
+} from "../EvidenceInputResolver.js";
+import { isRetainedViewOperation } from "../../domain/analysisView/retainedViewOperations.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
@@ -147,7 +151,7 @@ const inspectFormatRecordPage = async (
   { signal, resources }: EvidenceFileReadOptions,
 ): Promise<Result<Evidence, AnalysisError>> => {
   const projection = prepareAnalysisViewProjection(input.view);
-  const resolved = resolveAnalysisViewSource(input.source, lookup, projection);
+  const resolved = resolveAnalysisViewSource(input, lookup, projection);
   if (!resolved.ok) return resolved;
   const parent = resolved.value;
   const target = formatRecordPageSource(analysisViewParentOf(parent));
@@ -215,10 +219,27 @@ const inspectFileView = async (
   budgetBytes: number,
   options: EvidenceFileReadOptions,
 ): Promise<Result<Evidence, AnalysisError>> => {
+  // A selected summary's parent may sit in the same bundle without being
+  // retained, so resolve it while the file's records are still in scope.
   const loaded = await readEvidenceFileSource(
     input.source.path,
     options,
     input.source.evidence_id,
+    {
+      operation: INSPECT_ANALYSIS_VIEW_OPERATION,
+      path: ["source"],
+      resolveSelected: (selected, records) => {
+        if (input.view.kind === "evidence-json") return ok(selected);
+        const parent = resolveSummaryParent(
+          selected,
+          isRetainedViewOperation,
+          (evidenceId) => records(evidenceId) ?? lookup?.(evidenceId),
+        );
+        if (!parent.ok)
+          parent.error.retainDiagnostics({ input_path: ["source"] });
+        return parent;
+      },
+    },
   );
   // Authentication and projection are synchronous; dispatch queued callbacks and
   // the signal notifications they enqueue before accepting either result.
@@ -342,7 +363,7 @@ const projectReadyAnalysisView = (
   budgetBytes: number,
 ): Result<Evidence, AnalysisError> => {
   const projection = prepareAnalysisViewProjection(input.view);
-  const resolved = resolveAnalysisViewSource(input.source, lookup, projection);
+  const resolved = resolveAnalysisViewSource(input, lookup, projection);
   if (!resolved.ok) return resolved;
   return projectResolvedAnalysisView(
     input,
@@ -555,6 +576,27 @@ export const projectRetainedAnalysis = (
 };
 
 const resolveAnalysisViewSource = (
+  { source, view }: ReadyAnalysisViewInput,
+  lookup: EvidenceLookup | undefined,
+  projection: Pick<
+    ReturnType<typeof prepareAnalysisViewProjection>,
+    "admitInlineEvidence"
+  >,
+): Result<Evidence, AnalysisError> => {
+  const selected = selectAnalysisViewSource(source, lookup, projection);
+  // A summary receipt has no views of its own: every view except the exact
+  // record page reads the producer's result, so the receipt selects it.
+  if (!selected.ok || view.kind === "evidence-json") return selected;
+  const parent = resolveSummaryParent(
+    selected.value,
+    isRetainedViewOperation,
+    lookup,
+  );
+  if (!parent.ok) parent.error.retainDiagnostics({ input_path: ["source"] });
+  return parent;
+};
+
+const selectAnalysisViewSource = (
   source: ReadyAnalysisViewInput["source"],
   lookup: EvidenceLookup | undefined,
   projection: Pick<

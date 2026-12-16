@@ -8,11 +8,7 @@ import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjection
 import { FAILURE_DELIVERY } from "../domain/agentResultBudget.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { ParsedCliOutputArguments } from "./cliOutput.js";
-import {
-  cliOperationFailureIdentity,
-  cliOperationFailurePayload,
-  isCliCompletedFailureReport,
-} from "../cliLogging.js";
+import { CliOutcome, type CliFailureIdentity } from "../cliLogging.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -176,22 +172,17 @@ const hasPreservedFailureEvidence = (
 };
 
 const resolveHumanFailureProjection = (
-  value: unknown,
-  metadata: CliResultOutputMetadata,
+  outcome: CliOutcome,
   options: ParsedCliOutputArguments,
   destination: Writable,
 ): AnalysisErrorProjection | undefined => {
-  if (!isHumanTerminalFailurePresentation(options, destination))
+  if (
+    !isHumanTerminalFailurePresentation(options, destination) ||
+    outcome.failure?.kind !== "analysis"
+  )
     return undefined;
-  const candidate = metadata.failure
-    ? value
-    : cliOperationFailurePayload(value);
-  if (candidate === undefined || isCliCompletedFailureReport(value))
-    return undefined;
-  const parsed = analysisErrorProjectionSchema.safeParse(candidate);
-  if (!parsed.success || hasPreservedFailureEvidence(parsed.data))
-    return undefined;
-  return parsed.data;
+  const { projection } = outcome.failure;
+  return hasPreservedFailureEvidence(projection) ? undefined : projection;
 };
 
 /** Optional executable-owned result surface for one CLI invocation. */
@@ -240,9 +231,7 @@ export const createCliResultOutput = (
     | {
         readonly metadata: CliResultOutputMetadata;
         readonly receipt: ReturnType<typeof cliEvidencePublicationReceipt>;
-        readonly originalFailure: ReturnType<
-          typeof cliOperationFailureIdentity
-        >;
+        readonly originalFailure: CliFailureIdentity | undefined;
       }
     | undefined;
   const writeOwnedOutput = async (send: () => Promise<void>): Promise<true> => {
@@ -358,10 +347,12 @@ export const createCliResultOutput = (
     return writeOwnedOutput(() => writeOutputText(destination, `${text}\n`));
   };
   const write = async (
-    value: unknown,
+    input: unknown,
     metadata: CliResultOutputMetadata,
   ): Promise<boolean> => {
     completed = undefined;
+    const outcome = input instanceof CliOutcome ? input : new CliOutcome(input);
+    const { value } = outcome;
     // Only the full-output envelope shows the result's control flags, so the
     // result is read for them only then.
     const cliControls = options.fullOutput
@@ -375,7 +366,7 @@ export const createCliResultOutput = (
     const operationFailure = metadata.failure
       ? value
       : format === "jsonl" || options.fullOutput || filterPaths !== undefined
-        ? cliOperationFailurePayload(value)
+        ? outcome.failurePayload
         : undefined;
     // These presentations own complete documents. A terminal notice must not
     // become part of their selected view, retained envelope or token count.
@@ -392,7 +383,7 @@ export const createCliResultOutput = (
     let renderedHumanFailure = false;
     try {
       const written = await writeResult(
-        value,
+        outcome,
         presentedMetadata,
         operationFailure,
         () => {
@@ -458,19 +449,20 @@ export const createCliResultOutput = (
   };
 
   async function writeResult(
-    value: unknown,
+    outcome: CliOutcome,
     metadata: CliResultOutputMetadata,
     reportedFailure: unknown,
     onHumanFailure: () => void,
   ): Promise<boolean> {
+    const { value, failure } = outcome;
     completed = {
       metadata,
       receipt: cliEvidencePublicationReceipt(),
-      originalFailure: cliOperationFailureIdentity(value),
+      originalFailure:
+        failure?.kind === "analysis" ? failure.identity : undefined,
     };
     const humanFailure = resolveHumanFailureProjection(
-      value,
-      metadata,
+      outcome,
       options,
       destination,
     );
@@ -495,7 +487,7 @@ export const createCliResultOutput = (
       format !== "csv" &&
       format !== "tsv" &&
       format !== "jsonl" &&
-      isCliCompletedFailureReport(value)
+      failure?.kind === "completedReport"
         ? applyCliOutputFilter(value, filterPaths)
         : undefined;
     // An invalid selection is reported as a filter error below instead.
@@ -528,17 +520,16 @@ export const createCliResultOutput = (
     if (format === "csv" || format === "tsv") {
       const meta = resultMeta(metadata);
       if (failureReported) {
-        const parsedFailure =
-          analysisErrorProjectionSchema.safeParse(operationFailure);
-        error = parsedFailure.success
-          ? parsedFailure.data
-          : projectAnalysisError(
-              delimitedOutputInputError(
-                ["--format"],
-                "CSV/TSV output was not produced because the command did not return a successful row collection.",
-                metadata.command,
-              ),
-            );
+        error =
+          failure?.kind === "analysis"
+            ? failure.projection
+            : projectAnalysisError(
+                delimitedOutputInputError(
+                  ["--format"],
+                  "CSV/TSV output was not produced because the command did not return a successful row collection.",
+                  metadata.command,
+                ),
+              );
         return writeOwnedOutput(() =>
           writeJsonOutput(
             options.fullOutput

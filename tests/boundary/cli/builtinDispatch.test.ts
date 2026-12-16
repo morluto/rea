@@ -1,3 +1,4 @@
+import { CliOutcome } from "../../../src/cliLogging.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { estimateTokenCount } from "tokenx";
@@ -20,10 +21,11 @@ const shell = () =>
           register: (_module, { cli }) => {
             registerCliCommand(cli, "fixture", {
               options: z.object({ value: z.string().optional() }),
-              run: ({ options }) => ({
-                selected: options.value,
-                "--mcp": "preserved",
-              }),
+              run: ({ options }) =>
+                new CliOutcome({
+                  selected: options.value,
+                  "--mcp": "preserved",
+                }),
             });
           },
         },
