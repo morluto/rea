@@ -366,16 +366,26 @@ const selectsOtherFields = (
   checked: readonly (string | null | undefined)[],
   replayed: readonly (string | null | undefined)[],
 ): boolean => {
-  const [base, other] = [checked.map(queryValues), replayed.map(queryValues)];
-  const gave = (lines: Map<string, string[]>[], name: string, value: string) =>
-    lines.some((values) => values.get(name)?.includes(value) === true);
+  const projections = (lines: readonly (string | null | undefined)[]) => {
+    const index = new Map<string, Set<string>>();
+    for (const line of lines)
+      for (const [name, value] of iterateUrlQueryParameters(line ?? "")) {
+        if (!call.has(name) || !isProjectionParameter(name)) continue;
+        const values = index.get(name) ?? new Set<string>();
+        values.add(value);
+        index.set(name, values);
+      }
+    return index;
+  };
+  const base = projections(checked);
+  const other = projections(replayed);
   return [...call].some(
     ([name, values]) =>
       isProjectionParameter(name) &&
       values.some(
         (value) =>
-          gave(other, name, value) ||
-          (value !== "*" && !gave(base, name, value)),
+          other.get(name)?.has(value) === true ||
+          (value !== "*" && !base.get(name)?.has(value)),
       ),
   );
 };
