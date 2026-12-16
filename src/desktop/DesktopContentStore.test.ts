@@ -263,3 +263,27 @@ it.each([false, true])(
     }
   },
 );
+
+it.each([4, 8])(
+  "shares identical concurrent content within a %i byte budget",
+  async (budget) => {
+    const root = await createTestTempDirectory("desktop-publish-");
+    const content = await store(root, 4, budget);
+    try {
+      const writes = await Promise.allSettled([
+        content.retainBytes(Buffer.from("data")),
+        content.retainBytes(Buffer.from("data")),
+      ]);
+      for (const write of writes)
+        expect(write).toMatchObject({
+          status: "fulfilled",
+          value: { kind: "retained", sha256: sha256("data"), size: 4 },
+        });
+      expect(content.bytes).toBe(4);
+      expect(await readdir(content.directory)).toEqual([sha256("data")]);
+    } finally {
+      await content.close();
+      await content.discard();
+    }
+  },
+);
