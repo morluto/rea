@@ -817,8 +817,9 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     testShards: expect.arrayContaining(["12/12"]),
   });
   expect(await classify(directory, base, head, "push")).toMatchObject({
+    tier: "fast",
     testSelection: { mode: "full" },
-    testShards: expect.arrayContaining(["12/12"]),
+    testShards: expect.arrayContaining(["10/10"]),
   });
   let previous = head;
   for (const path of [

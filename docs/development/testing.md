@@ -1358,8 +1358,8 @@ or qualify the release revision for mutation coverage.
 
 Fast CI starts the source-only projects after classification, independently of
 build and static checks, and runs ten built-dependent shards after the build.
-Those thirteen test jobs still select every portable test. Full qualification keeps twelve
-complete Vitest shards with coverage. Neither tier retries tests. Canonical
+These jobs select every portable test. Full qualification keeps twelve complete
+Vitest shards with coverage. Neither tier retries tests. Canonical
 project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.

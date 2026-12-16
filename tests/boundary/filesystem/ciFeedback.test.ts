@@ -598,11 +598,6 @@ it("collects basic CI telemetry independently of optional failure attribution", 
 
 it("merges source and built reports exactly once using the workflow's shard matrix", async () => {
   const jobs = await workflow();
-  const completePlan = {
-    version: 3,
-    mode: "full",
-    reason: "Complete suite",
-  } as const;
   const matrix = z
     .object({
       matrix: z.object({ shard: z.string().regex(/^\$\{\{.*\}\}$/u) }),
@@ -619,7 +614,13 @@ it("merges source and built reports exactly once using the workflow's shard matr
           needs: {
             changes: {
               outputs: {
-                test_shards: JSON.stringify(testShards("fast", completePlan)),
+                test_shards: JSON.stringify(
+                  testShards("fast", {
+                    version: 3,
+                    mode: "full",
+                    reason: "Complete fast suite",
+                  }),
+                ),
               },
             },
           },
@@ -628,7 +629,6 @@ it("merges source and built reports exactly once using the workflow's shard matr
       ),
     );
   expect(shards).toHaveLength(10);
-  expect(testShards("full", completePlan)).toHaveLength(12);
   const labels = Object.fromEntries(
     ["source", "built"].map((group) => [
       group,
