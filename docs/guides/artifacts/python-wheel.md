@@ -73,7 +73,7 @@ Each member's `record` state compares it with its `RECORD` row:
 
 | State                   | Meaning                                                                           |
 | ----------------------- | --------------------------------------------------------------------------------- |
-| `verified`              | The member's bytes were hashed and match the row's digest and size                |
+| `verified`              | The digest matches, along with any usable size declared in the row                |
 | `hash-mismatch`         | The bytes were hashed and the digest differs                                      |
 | `size-mismatch`         | The row's size differs from the member's size                                     |
 | `no-hash`               | The row has an empty hash field, as `RECORD` has for itself                       |
@@ -91,10 +91,10 @@ of a field.
 its decoded byte length, its row count, `rows_without_member` (row paths that
 name no file member), and any `RECORD.jws` or `RECORD.p7s` members, which are
 listed and not verified. `rows_without_member` holds at most `max_entries`
-paths; `rows_without_member_omitted` counts the rest. Rows without exactly a
-path, an empty or `algorithm=digest` hash, and a size are counted in a
-limitation and omitted. When a path has more than one row, members are compared
-with the first.
+paths. `rows_without_member_omitted` counts the rest. Each row has three
+fields: a nonempty path, an empty or `algorithm=digest` hash, and a size field
+that can be empty. The report counts malformed rows in a limitation and omits
+them. When a path has more than one row, members are compared with the first.
 
 A `verified` member matches the digest the wheel itself declares. That does not
 establish who built the wheel or that it is the file a package index published;
