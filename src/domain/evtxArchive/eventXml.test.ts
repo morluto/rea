@@ -166,7 +166,6 @@ describe("readEvtxEventXml", () => {
         utf8("<?xml nonsense?><Event><System/><EventData/></Event>"),
       ),
     ).toEqual({ ok: false, problem: "not-well-formed" });
-    // A well-formed declaration and the writer's trailing NUL padding still read.
     const result = readEvtxEventXml(
       utf16(
         '<?xml version="1.0" encoding="UTF-16"?>\n<Event><System/><EventData/></Event>\u0000\u0000',
@@ -176,19 +175,15 @@ describe("readEvtxEventXml", () => {
   });
 
   it("reports a damaged document that opens after a comment as ill-formed", () => {
-    // The parser skips the comment, so the payload is a document; the missing
-    // end tag is damage in it, not evidence of an unsupported token stream.
     expect(
       readEvtxEventXml(utf8("<!-- log --><Event><System></Event>")),
     ).toEqual({ ok: false, problem: "not-well-formed" });
     expect(
       readEvtxEventXml(utf8("\n\n<!-- a --><!-- b --><Event><System></Event>")),
     ).toEqual({ ok: false, problem: "not-well-formed" });
-    // An instruction the parser did not accept still marks a document.
     expect(readEvtxEventXml(utf8("<?pi foo?><Event><System></Event>"))).toEqual(
       { ok: false, problem: "not-well-formed" },
     );
-    // Text that opens with neither trivia nor a tag stays unsupported BinXML.
     expect(readEvtxEventXml(utf8("junk <Event><System/></Event>"))).toEqual({
       ok: false,
       problem: "binary-xml",
@@ -211,7 +206,6 @@ describe("readEvtxEventXml", () => {
   });
 
   it("strips a trailing NUL run after a non-whitespace byte without backtracking", () => {
-    // A backward scan is linear; the old /+\s*$/ backtracked from every NUL.
     const document = `<Event><System/></Event>${"\u0000".repeat(64_900)}X`;
     const started = performance.now();
     const result = readEvtxEventXml(utf8(document));
@@ -248,7 +242,6 @@ describe("readEvtxEventXml", () => {
   });
 
   it("reports a truncated UTF-16 code unit as undecodable, not as read", () => {
-    // A valid document plus a stray final byte leaves an odd-length payload.
     const document = utf16("<Event><System/></Event>");
     const damaged = Buffer.concat([document, Buffer.from([0x41])]);
     expect(readEvtxEventXml(damaged)).toEqual({
@@ -266,9 +259,6 @@ describe("readEvtxEventXml", () => {
   });
 
   it("refuses a wide EventData before building its data array", () => {
-    // Depth is shallow but width is unbounded: one `Data` per value would make
-    // the projected `data` array as large as the file allows. The refusal
-    // carries the ceiling and the count that reached it, not just the kind.
     const entries = "<Data Name='v'>x</Data>".repeat(9_000);
     const document = `<Event><System/><EventData>${entries}</EventData></Event>`;
     const result = readEvtxEventXml(utf8(document));
@@ -279,15 +269,11 @@ describe("readEvtxEventXml", () => {
       maximum: EVTX_EVENT_XML_MAX_NODES,
       required: expect.any(Number),
     });
-    // The count is the first node past the ceiling, so it names the excess.
     const problem = result.problem as { required: number };
     expect(problem.required).toBeGreaterThan(EVTX_EVENT_XML_MAX_NODES);
   });
 
   it("keeps a node-limit refusal when the document opens after a comment", () => {
-    // The opening check skips a leading comment, so it cannot distinguish this
-    // document from a token stream that merely decodes as text. The ceiling the
-    // parse established is a fact about the document and must survive.
     const entries = "<Data Name='v'>x</Data>".repeat(9_000);
     const document = `<!-- log --><Event><System/><EventData>${entries}</EventData></Event>`;
     const result = readEvtxEventXml(utf8(document));
@@ -301,8 +287,6 @@ describe("readEvtxEventXml", () => {
   });
 
   it("keeps a node-limit refusal that also carries a DOCTYPE", () => {
-    // A DOCTYPE is refused when a parsed document has one; the ceiling reached
-    // first is the refusal that stopped the walk and must be the reported one.
     const entries = "<Data Name='v'>x</Data>".repeat(9_000);
     const document = `<!DOCTYPE Event><Event><System/><EventData>${entries}</EventData></Event>`;
     const result = readEvtxEventXml(utf8(document));
@@ -316,9 +300,6 @@ describe("readEvtxEventXml", () => {
   });
 
   it("reports a BinXML token stream as unsupported, not as damaged UTF-8", () => {
-    // An ordinary Windows record's payload starts with the fragment-header and
-    // template-instance tokens, not a `<`. Random binary tokens need not be
-    // valid UTF-8, but the payload is unsupported here rather than corrupt.
     const tokens = Buffer.from([
       0x0f, 0x01, 0x01, 0x00, 0x0c, 0x01, 0x00, 0x00, 0xff, 0xfe, 0xc0,
     ]);
@@ -329,9 +310,6 @@ describe("readEvtxEventXml", () => {
   });
 
   it("reports a record that keeps its BinXML token bytes as unsupported", () => {
-    // Some producers prepend the chunk's own `ElfChnk` signature to the token
-    // stream. Those bytes can decode as text, so detection must not rely on
-    // the decoding step failing.
     const tokens = Buffer.concat([
       Buffer.from("ElfChnk\u0000", "latin1"),
       Buffer.from([0x0f, 0x01, 0x02, 0x00]),

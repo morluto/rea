@@ -5,7 +5,6 @@ import type { AnalysisViewParent } from "./analysisViewParent.js";
 const SHA = "a".repeat(64);
 const EVIDENCE_ID = `ev_${"b".repeat(64)}`;
 
-/** A report saved before the reader decoded XML: header-only records, not-decoded coverage. */
 const savedReport = () => ({
   archive_id: `evtx_archive_${"c".repeat(64)}`,
   format: "evtx" as const,

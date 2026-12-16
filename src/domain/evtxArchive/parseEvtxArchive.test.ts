@@ -139,9 +139,6 @@ describe("parseEvtxArchive", () => {
   });
 
   it("reads a report saved before the reader decoded XML", () => {
-    // A bundle saved from main has records with only header fields, no
-    // `xml_problem`, and coverage stating the XML was not decoded. Requirements
-    // added after it must not make the saved parent unreadable.
     const current = parsed(evtx([chunk(0, [record(1)])]));
     const saved = {
       ...current,
@@ -269,11 +266,6 @@ describe("parseEvtxArchive", () => {
   });
 });
 
-/**
- * A record whose payload is a real event document, so the parser's XML path
- * runs. `record()` above leaves filler bytes, which decode as ill-formed XML
- * and are reported per record rather than failing the inventory.
- */
 const xmlRecord = (recordId: number, eventId: number): Buffer => {
   const payload = Buffer.concat([
     Buffer.from(
@@ -291,7 +283,6 @@ const xmlRecord = (recordId: number, eventId: number): Buffer => {
   return bytes;
 };
 
-/** A record whose payload is the given serialized XML text, for limit cases. */
 const xmlRecordText = (recordId: number, xml: string): Buffer => {
   const payload = Buffer.from(xml, "utf8");
   const bytes = Buffer.alloc(24 + payload.length + 4);
@@ -314,11 +305,8 @@ describe("parseEvtxArchive record XML", () => {
     expect(archive.events[0]?.channel).toBe("Security");
     expect(archive.events[0]?.data).toEqual([{ name: "User", value: "alice" }]);
     expect(archive.events[0]?.xml_problem).toBeNull();
-    // A zeroed filler payload is a token run, not text, so it is unsupported
-    // rather than an empty document.
     expect(archive.events[1]?.xml_problem).toBe("binary-xml");
     expect(archive.summary.events_without_xml).toBe(1);
-    // Header facts and coverage stay independent of whether XML decoded.
     expect(archive.events.map((event) => event.event_record_id)).toEqual([
       "1",
       "2",
@@ -356,10 +344,6 @@ describe("parseEvtxArchive record XML", () => {
   });
 
   it("carries the node ceiling and count when a record's XML exceeds it", () => {
-    // A wide EventData reaches the projection ceiling before its `data` array
-    // is built; the event names the limit and the count rather than just the kind.
-    // 4,500 `Data` entries are 9,000 nodes, past the 8,192 ceiling, and still
-    // fit the chunk's 64 KiB.
     const huge = `<Event><System/><EventData>${"<Data>x</Data>".repeat(4_500)}</EventData></Event>`;
     const archive = parsed(
       evtx([chunk(0, [xmlRecord(1, 1), xmlRecordText(2, huge)])]),
@@ -371,9 +355,6 @@ describe("parseEvtxArchive record XML", () => {
       required: expect.any(Number),
     });
     expect(archive.source_coverage.event_xml).toBe("partial");
-    // The mixed report also distinguishes a token-stream refusal: the first
-    // record decodes and the second reaches the ceiling, so every undecoded
-    // record here is the ceiling.
     expect(archive.source_coverage.xml_projection_limit).toBe(
       "refused-every-undecoded-record",
     );

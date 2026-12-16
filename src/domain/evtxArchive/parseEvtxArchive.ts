@@ -294,7 +294,6 @@ const readChunk = (
   };
 };
 
-/** Every XML-derived field a record carries when its document could not be read. */
 const EMPTY_XML = {
   channel: null,
   provider_name: null,
