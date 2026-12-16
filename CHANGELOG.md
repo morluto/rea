@@ -78,8 +78,6 @@
 
 ### Fixes
 
-- Reuse validated inventory order for exact path and node-ID selectors without building full lookup maps.
-
 - Retry failed downloads of the Node.js container image before starting native client checks.
 
 - Fetch release proposal history in 50-commit pages to reduce GitHub API requests.
@@ -394,6 +392,8 @@
 - Distinguish missing and mismatched run tokens in process cleanup diagnostics. [#13789](https://github.com/morluto/rea/pull/13789). Thanks @shengzhaowei.
 
 - Avoid building duplicate occurrence indexes during artifact inventory finalization.
+
+- Reuse validated inventory order for exact path and node-ID selectors without building full lookup maps.
 
 - Reduce repeated work when attributing differences in large process traces. [#19855](https://github.com/morluto/rea/pull/19855). Thanks @ShuaixinHuang01.
 

@@ -5,6 +5,7 @@ import {
 } from "./analysisViewErrors.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
+import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import {
   artifactGraphManifestSchema,
   artifactInventoryCoverageSchema,
@@ -28,7 +29,6 @@ import { z } from "zod";
 import { artifactReaderLimitsSchema } from "../artifactReaderLimits.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { err, ok, type Result } from "../result.js";
 import {
   validateArtifactInventorySubject,
