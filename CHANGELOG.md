@@ -78,8 +78,6 @@
 
 - Audit embedded source maps in extensionless Node launchers that use nested GNU `env -S` options. Report source-map coverage as unknown when an outer environment expansion can change the inner split. [#19826](https://github.com/morluto/rea/pull/19826). Thanks @ShuaixinHuang01.
 
-- Size automatically budgeted Evidence JSON pages before computing their view and Evidence digests.
-
 - Cancel gzip tar reads promptly while they wait for decompressed output, even if another abort listener stops propagation.
 
 - Interrupt Python wheel member decompression when the caller cancels, even if another listener stops the abort event. [#19919](https://github.com/morluto/rea/pull/19919). Thanks @ShuaixinHuang.
@@ -418,6 +416,8 @@
 - Report partial coverage when an EVTX chunk contains unread bytes before its free-space offset, while keeping the validated events. [#19385](https://github.com/morluto/rea/issues/19385). Thanks @PCTEJA.
 
 - Report UnityFS inventory coverage as unknown when bundle bytes are unaccounted for, while keeping readable members available. [#19834](https://github.com/morluto/rea/pull/19834). Thanks @PCTEJA.
+
+- Size automatically budgeted Evidence JSON pages before computing their view and Evidence digests.
 
 - Bound native function match and inventory pages by serialized size while preserving row identity, source Evidence and oversized-row continuation. [#18633](https://github.com/morluto/rea/pull/18633). Thanks @xu91102.
 

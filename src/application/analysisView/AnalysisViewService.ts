@@ -372,8 +372,6 @@ const projectResolvedAnalysisView = (
     );
     if (!identity.ok) return identity;
     if (autoPage && page.kind === "evidence-json" && pageBytes !== 1) {
-      // The eventual view and Evidence digests have fixed serialized widths.
-      // Measure tentative pages before either digest commits their text.
       const envelope = evidenceEnvelopeForAdmission(
         ...analysisViewEvidenceInput(input, presentation, {
           ...page,
