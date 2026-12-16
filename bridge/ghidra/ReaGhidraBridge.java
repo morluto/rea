@@ -2401,10 +2401,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                     usesType(storedType, declared)) {
                 Data field = null;
                 if (storedType instanceof ghidra.program.model.data.Enum enumeration) {
-                    String rendered = representative.getDefaultValueRepresentation();
-                    if (enumeration.contains(fieldName) &&
-                            (fieldName.equals(rendered) ||
-                             java.util.Arrays.asList(rendered.split(" \\| ")).contains(fieldName)))
+                    if (storedEnumSelectsMember(enumeration, representative, fieldName))
                         field = representative;
                 } else if (storedType instanceof ghidra.program.model.data.Composite composite) {
                     for (ghidra.program.model.data.DataTypeComponent component : composite.getDefinedComponents()) {
@@ -2434,6 +2431,27 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (component != null)
                 collectListingFieldReferences(rows, component, declared, fieldName, scope);
         }
+    }
+
+    private static boolean storedEnumSelectsMember(
+            ghidra.program.model.data.Enum enumeration, Data data, String memberName) {
+        if (!enumeration.contains(memberName) ||
+                !(data.getValue() instanceof ghidra.program.model.scalar.Scalar scalar)) return false;
+        int bits = Math.min(64, enumeration.getLength() * 8);
+        long mask = bits >= 64 ? -1L : ~(-1L << bits);
+        long stored = scalar.getUnsignedValue() & mask;
+        long member = enumeration.getValue(memberName) & mask;
+        if (stored == member) return true;
+        if (member == 0) return false;
+        for (long value : enumeration.getValues())
+            if ((value & mask) == stored) return false;
+        for (ghidra.program.model.data.BitGroup group :
+                ghidra.program.model.data.EnumValuePartitioner.partition(
+                    enumeration.getValues(), enumeration.getLength())) {
+            long groupMask = group.getMask() & mask;
+            if ((groupMask & member) != 0) return (stored & groupMask) == member;
+        }
+        return false;
     }
 
     private void recordListingTypeReference(TypeReferenceRows rows,
