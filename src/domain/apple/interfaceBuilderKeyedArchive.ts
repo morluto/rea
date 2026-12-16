@@ -532,6 +532,7 @@ const classifyObject = (
   const value = className?.toLowerCase() ?? "";
   if (value.includes("constraint")) return "constraint";
   if (value.includes("layoutguide")) return "layout_guide";
+  if (value === "uiimagenibplaceholder") return "resource";
   if (
     value.includes("placeholder") ||
     value.includes("firstresponder") ||
