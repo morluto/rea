@@ -375,8 +375,9 @@ it("quotes the last three stderr lines and reads the last stdout line without sp
       .catch((cause: unknown) => cause);
   } finally {
     const calls: unknown[][] = split.mock.calls;
-    expect(calls.filter(([separator]) => separator === "\n")).toEqual([]);
+    const newlineSplits = calls.filter(([separator]) => separator === "\n");
     split.mockRestore();
+    expect(newlineSplits).toEqual([]);
   }
   const adapter = failure as ProviderAdapterError;
   expect(adapter).toBeInstanceOf(ProviderAdapterError);
