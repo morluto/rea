@@ -83,7 +83,7 @@ An EOF marker is only a candidate: an invalid size or a pointed-to location
 without a `GDPC` header leaves native classification in place. Once the
 trailer points to a pack header, malformed or unsupported PCK content remains
 an error. This recognition boundary follows the Godot loader at pinned source
-revision [06d1e7a](https://github.com/godotengine/godot/blob/06d1e7a34ccde4029eed53d018cfde77dfe771d5/core/io/file_access_pack.cpp#L2099-L2146).
+revision [06d1e7a](https://github.com/godotengine/godot/blob/06d1e7a34ccde4029eed53d018cfde77dfe771d5/core/io/file_access_pack.cpp#L258-L281).
 Ordinary native `open_binary` detection remains unchanged.
 
 ## MCP and selected facts
