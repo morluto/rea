@@ -212,6 +212,21 @@ const rejectedCandidates: Array<
     artifact,
     () => run({ path: ".github/workflows/release.yml" }),
   ],
+  [
+    "receipt older than the workflow",
+    () => artifact({ created_at: new Date(now - 180000).toISOString() }),
+    run,
+  ],
+  [
+    "receipt left over from a previous attempt",
+    artifact,
+    () =>
+      run({
+        run_attempt: 2,
+        run_started_at: new Date(now - 30000).toISOString(),
+      }),
+  ],
+  ["rerun without a verifiable start", artifact, () => run({ run_attempt: 2 })],
   ["failed run", artifact, () => run({ conclusion: "failure" })],
   [
     "old producer rerun with a fresh artifact",
@@ -542,4 +557,15 @@ it("reuses verified qualification when the run reports different repository casi
     run({ head_repository: { full_name: "Example/REA" } }),
   );
   expect(decision).toMatchObject({ run_full: false, run_id: 7 });
+});
+
+it("reuses a recent receipt uploaded after the rerun began", async () => {
+  const { decision } = await decide(
+    artifact(),
+    run({
+      run_attempt: 2,
+      run_started_at: new Date(now - 90000).toISOString(),
+    }),
+  );
+  expect(decision.run_full).toBe(false);
 });
