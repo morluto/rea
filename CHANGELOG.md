@@ -105,8 +105,6 @@
 - Reuse SQLite column positions for desktop task checks with 64 or more conditions. [#20109](https://github.com/morluto/rea/pull/20109) Thanks @Plastic-time.
 - Reduce repeated column scans for SQLite primary keys with 64 or more columns during retained desktop state comparisons. [#19886](https://github.com/morluto/rea/pull/19886). Thanks @ShuaixinHuang.
 
-- Speed up combined filters on retained Playwright traces by starting with the smallest available indexed selection.
-
 - Point incomplete Swift procedure classifications to the native metadata reader when the open target has one available. [#8186](https://github.com/morluto/rea/issues/8186).
 
 - Stop active reverse-engineering commands and version probes when the caller cancels. [#19747](https://github.com/morluto/rea/pull/19747). Thanks @ShuaixinHuang01.
@@ -356,6 +354,8 @@
 - Capture explicitly allowed file-page screenshots and report a separate REA-local companion-file digest, retaining failed file cleanup through shutdown. [#17041](https://github.com/morluto/rea/pull/17041). Thanks @anant8140. Retry retained page-file cleanup before admitting another capture. Preserve cancellation alongside retained-file cleanup failures.
 
 - Report storage seeding coverage as unknown when browser scenario capture discovers a popup during final cleanup. [#5421](https://github.com/morluto/rea/issues/5421).
+
+- Speed up combined filters on retained Playwright traces by starting with the smallest available indexed selection.
 
 - Keep caller cancellation from being lost during a capture delay or replaced by a late Playwright result. [#19650](https://github.com/morluto/rea/pull/19650). Thanks @ShuaixinHuang01.
 
