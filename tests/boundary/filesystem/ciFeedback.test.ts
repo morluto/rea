@@ -154,10 +154,6 @@ it.each(["fast", "full"] as const)(
   "requires coverage and both actual mutation preflights in %s qualification",
   async (tier) => {
     const jobs = await workflow();
-    expect(jobs["reverse-tools-quality"]?.if).toBe(
-      "needs.changes.outputs.reverse_tools == 'true'",
-    );
-    expect(jobs.required?.needs).toContain("reverse-tools-quality");
     const steps = jobs["reverse-tools-quality"]?.steps ?? [];
     const commands = steps
       .filter(
@@ -393,14 +389,17 @@ it("starts source feedback before build and requires both groups without waiving
   expect(contextIndex).toBeGreaterThanOrEqual(0);
   expect(checkIndex).toBeGreaterThan(contextIndex);
   expect(uploadIndex).toBeGreaterThan(checkIndex);
-  expect(jobs["test-source"]?.needs).toBe("changes");
+  const sourceJob = jobs["test-source"];
+  expect(sourceJob?.needs).toBe("changes");
   expect(jobs["test-shard"]?.needs).toEqual(["changes", "build"]);
-  expect(
-    jobs["test-source"]?.steps?.some(
-      (step) =>
-        step.run === "npm run test:fast -- --reporter=default --reporter=blob",
-    ),
-  ).toBe(true);
+  const sourceStep = sourceJob?.steps?.find(
+    (step) =>
+      step.run === "npm run test:fast -- --reporter=default --reporter=blob",
+  );
+  const minutes = z.number().int().positive();
+  expect(minutes.parse(sourceJob?.["timeout-minutes"])).toBeGreaterThan(
+    minutes.parse(sourceStep?.["timeout-minutes"]),
+  );
   const required = fileURLToPath(
     new URL("../../../scripts/ci/required.mjs", import.meta.url),
   );

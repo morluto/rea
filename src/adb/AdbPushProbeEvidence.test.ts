@@ -8,10 +8,6 @@ import { AdbProvider } from "./AdbProvider.js";
 const startup =
   "* daemon not running; starting now at tcp:5037\n* daemon started successfully\n";
 
-/**
- * A Node adb stand-in: it logs each argv and answers the push workflow's
- * commands, keeping a copy of the pushed host file for inspection.
- */
 const adbFixture = (
   root: string,
   digestOutput: string,
@@ -109,7 +105,6 @@ it.each([false, true])(
       ["-s", "device", "push", staged, "/sdcard/receiver"],
       ["-s", "device", "shell", "sha256sum", "/sdcard/receiver/input.bin"],
     ]);
-    // adb received a staged copy of the caller's bytes, not the caller's file.
     expect(staged).toBeDefined();
     expect(staged).not.toBe(source);
     expect((await readFile(join(root, "pushed.bin"))).equals(bytes)).toBe(true);

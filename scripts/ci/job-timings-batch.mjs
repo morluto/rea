@@ -62,6 +62,7 @@ export async function collectJobTimingsBatch({
   const budgetExpired = () => now() - started >= TIME_BUDGET_MS;
 
   const selected = [];
+  const attempts = new Set();
   for (const workflow of WORKFLOWS) {
     if (budgetExpired()) {
       manifest.truncation.push("Time budget reached while listing workflows.");
@@ -111,6 +112,18 @@ export async function collectJobTimingsBatch({
           continue;
         }
         if (createdAtMs < cutoffMs) continue;
+        // The run and attempt own a single output directory across both workflows.
+        const key = `${run.id}-${run.run_attempt}`;
+        if (attempts.has(key)) {
+          manifest.errors.push({
+            scope: `workflow:${workflow.name}`,
+            runId: run.id,
+            runAttempt: run.run_attempt,
+            message: "Duplicate workflow attempt in run inventory.",
+          });
+          continue;
+        }
+        attempts.add(key);
         selected.push({
           createdAtMs,
           run: {

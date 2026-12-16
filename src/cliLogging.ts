@@ -22,7 +22,6 @@ type CliFailure =
     }
   | { readonly kind: "completedReport" | "command" };
 
-/** One invocation owns its verdict, even when two commands return the same object. */
 export class CliOutcome {
   constructor(
     readonly value: unknown,
@@ -37,7 +36,6 @@ export class CliOutcome {
         : this.value;
   }
 
-  /** CLI spelling changes the error document, never the command's verdict. */
   projectFailure(project: <T>(value: T) => T): CliOutcome {
     if (this.failure?.kind !== "analysis") return this;
     const value = project(this.value);
@@ -60,7 +58,6 @@ const canonicalFailure = (projection: AnalysisErrorProjection): CliFailure => ({
   },
 });
 
-/** Return the canonical failure projection owned by the CLI result boundary. */
 export const cliOperationFailurePayload = (
   value: unknown,
 ): AnalysisErrorProjection | undefined => {
@@ -87,7 +84,6 @@ export const cliOperationFailurePayload = (
   return undefined;
 };
 
-/** Compatibility boundary for handlers still returning pre-projected CLI JSON. */
 export const projectedCliOutcome = (value: unknown): CliOutcome => {
   if (value instanceof CliOutcome) return value;
   const projection = cliOperationFailurePayload(value);
@@ -97,14 +93,19 @@ export const projectedCliOutcome = (value: unknown): CliOutcome => {
   );
 };
 
-/** Keep the producer's verdict even when a successful document looks like an error. */
 export const cliOutcomeFromResult = (
   result: Result<unknown, unknown>,
+  errorLabel?: string,
 ): CliOutcome => {
   if (result.ok) return new CliOutcome(result.value);
   if (result.error instanceof AnalysisError) {
     const projection = projectAnalysisError(result.error);
-    return new CliOutcome(projection, canonicalFailure(projection));
+    return new CliOutcome(
+      errorLabel === undefined
+        ? projection
+        : { error: errorLabel, ...projection },
+      canonicalFailure(projection),
+    );
   }
   const projection = cliOperationFailurePayload(result.error);
   return new CliOutcome(
@@ -118,7 +119,6 @@ export const cliOutcomeFromResult = (
 export const isCliOperationFailure = (value: unknown): boolean =>
   cliOperationFailurePayload(value) !== undefined;
 
-/** A returned value is data unless its owner supplies a different verdict. */
 export const logCliCommand = <Value>(
   logger: Logger,
   command: string,
@@ -136,7 +136,16 @@ export const logCliCommand = <Value>(
     );
   });
 
-/** Adapt mixed success and projected error documents before logging. */
+export const logCliResult = (
+  logger: Logger,
+  command: string,
+  errorLabel: string,
+  execute: () => Promise<Result<unknown, unknown>>,
+): Promise<CliOutcome> =>
+  logOutcome(logger, command, async () =>
+    cliOutcomeFromResult(await execute(), errorLabel),
+  );
+
 export const logProjected = (
   logger: Logger,
   command: string,

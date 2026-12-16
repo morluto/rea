@@ -83,6 +83,13 @@ export class DrainingStdioTransport implements Transport {
     void this.close().catch(() => undefined);
   }
 
+  private readonly onStdoutClose = (): void => {
+    if (this.pendingWrites.size > 0)
+      this.failDelivery(
+        new Error("MCP stdout closed before write acknowledgement"),
+      );
+  };
+
   private readonly onStdoutError = (error: Error): void => {
     this.failDelivery(error);
   };
@@ -208,10 +215,12 @@ export class DrainingStdioTransport implements Transport {
       this.onclose?.();
     };
     this.stdout.on("error", this.onStdoutError);
+    this.stdout.on("close", this.onStdoutClose);
     try {
       await this.inner.start();
     } catch (cause: unknown) {
       this.stdout.off("error", this.onStdoutError);
+      this.stdout.off("close", this.onStdoutClose);
       throw cause;
     }
     if (this.closed) return;
@@ -265,6 +274,7 @@ export class DrainingStdioTransport implements Transport {
     this.abortWrites(new Error("MCP stdio transport closed"));
     // The SDK retains its own guard for errors from already queued writes.
     this.stdout.off("error", this.onStdoutError);
+    this.stdout.off("close", this.onStdoutClose);
     if (this.drainTimer !== undefined) {
       clearTimeout(this.drainTimer);
       this.drainTimer = undefined;

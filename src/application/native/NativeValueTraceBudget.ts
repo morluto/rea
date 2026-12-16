@@ -11,7 +11,6 @@ type TraceNode = Trace["nodes"][number];
 type TraceEdge = Trace["edges"][number];
 type TraceUnknown = Trace["unknowns"][number];
 
-/** Retained node JSON allowance; this release has no runtime override. */
 const NODE_PAYLOAD_BYTES = 8 * 1024 * 1024;
 
 const rowBudgetReasons = {
@@ -20,11 +19,6 @@ const rowBudgetReasons = {
   max_edges: "Edge budget reached",
 } as const;
 
-/**
- * Own row admission and every observed cause of a narrowed traversal. Each
- * cause is recorded with a located unknown, and a row budget is recorded only
- * after it rejects a row, so an exactly filled budget is not truncation.
- */
 export const createValueTraceBudget = (
   limits: { readonly max_nodes: number; readonly max_edges: number },
   unknowns: TraceUnknown[],
@@ -78,9 +72,7 @@ export const createValueTraceBudget = (
       edges.push(value);
       return true;
     },
-    /** A rejected edge means no later call edge or expansion can be retained. */
     edgesExhausted: () => edgesExhausted,
-    /** Traversal stops after the procedure in which a row budget rejected work. */
     exhausted: () => nodesExhausted || edgesExhausted,
     traversal: (): Trace["traversal"] => {
       const reasons = nativeValueTraceTruncationReasonSchema.options.filter(

@@ -22,7 +22,6 @@ import { findWindowsExecutable } from "../process/WindowsExecutable.js";
 import { isEnoentError } from "./ClientConfigPath.js";
 import type { McpRegistrationLocationContext } from "./McpRegistrationLocations.js";
 
-/** Git's observed active and primary worktree roots; neither grants mutation authority. */
 export interface KiloRegistrationWorktree {
   readonly activeDirectory: string;
   readonly root: string;
@@ -36,7 +35,6 @@ type GitQueryContext = Pick<
   "environment" | "platform" | "signal"
 >;
 
-/** Git metadata replies are paths and porcelain records, never bulk data. */
 const GIT_METADATA_BYTES = 1024 * 1024;
 
 const gitFailure = (cause: unknown): KiloWorktreeFailure =>
@@ -47,14 +45,8 @@ const gitFailure = (cause: unknown): KiloWorktreeFailure =>
         { cause },
       );
 
-/** Same bound as the metadata query. The lookup has to finish inside it. */
 const GIT_METADATA_TIMEOUT_MS = 10_000;
 
-/**
- * Windows searches the child directory before PATH. An absolute PATH/PATHEXT
- * match keeps the selected project directory from supplying `git`. A relative
- * PATH entry such as `.` is skipped so it cannot resolve against that project.
- */
 const windowsGit = async (
   context: GitQueryContext,
 ): Promise<Result<string, KiloWorktreeFailure>> => {
@@ -106,13 +98,6 @@ const windowsGit = async (
   }
 };
 
-/**
- * Run one short read-only Git query. The query leads its own process group,
- * which the stop signal reaches on cancellation or timeout, so no
- * process-table ownership sweep is needed for these probes. On Windows the
- * executable is an absolute PATH/PATHEXT match, because a bare name would
- * let the project directory win.
- */
 const gitOutput = async (
   context: GitQueryContext,
   cwd: string,
@@ -138,7 +123,6 @@ const gitOutput = async (
   try {
     return ok(decodeStrictUtf8(observation.stdout, "strip-signature"));
   } catch {
-    // The failure keeps the exact observation it could not decode.
     return err(
       gitFailure(
         new Error(
@@ -152,7 +136,6 @@ const gitOutput = async (
   }
 };
 
-/** Each rev-parse invocation returns one path, so embedded whitespace remains path data. */
 const gitPath = async (
   context: GitQueryContext,
   cwd: string,
@@ -179,7 +162,6 @@ const gitPath = async (
   return ok(absoluteCallerPath(value, { cwd, platform: context.platform }));
 };
 
-/** Mastra Code uses the active Git worktree root and falls back to its cwd. */
 export const gitWorktreeRootOrCwd = async (
   context: GitQueryContext,
   cwd: string,
@@ -216,7 +198,6 @@ const primaryRoot = async (
   commonDirectory: string,
 ): Promise<Result<string | undefined, KiloWorktreeFailure>> => {
   if (gitDirectory === commonDirectory) return ok(root);
-  // Kilo reads the first record. A bare repository has no primary checkout.
   const output = await gitOutput(context, root, [
     "worktree",
     "list",
@@ -271,7 +252,6 @@ const failWithCancellation = (
   return err(failure);
 };
 
-/** Match the native nearest-.git and authoritative rev-parse worktree boundary. */
 export const resolveKiloRegistrationWorktree = async (
   context: McpRegistrationLocationContext,
 ): Promise<Result<KiloRegistrationWorktree, KiloWorktreeFailure>> => {

@@ -187,9 +187,6 @@ describe("Electron semantic coverage", () => {
   });
 
   it("keeps the coverage state when a rejected projection drops the file", async () => {
-    // A file whose expanded relationships exceed the result budget is replaced
-    // by a placeholder before the Electron summary runs, so the coverage state
-    // must come from the retained analysis rather than the projected view.
     const { limitations, electronSemantics } = await graphFor(
       `const { app } = require("electron");\napp.whenReady();\n`,
       (entry) => ({
@@ -207,8 +204,6 @@ describe("Electron semantic coverage", () => {
   });
 
   it("counts a retained static reference when semantic analysis was skipped", async () => {
-    // Semantic analysis can be skipped for a budget, which leaves the module
-    // links absent while the static reference is still retained.
     const { electronSemantics } = await graphFor(
       `const { app } = require("electron");\napp.whenReady();\n`,
       (entry) => ({
@@ -222,8 +217,6 @@ describe("Electron semantic coverage", () => {
 });
 
 it("counts a dynamic Electron import that module links do not retain", async () => {
-  // The semantic collector keeps no module link for `import("electron")`, so
-  // only the retained static reference names Electron here.
   const { limitations, electronSemantics } = await graphFor(
     `const electron = import("electron");\nelectron.then(() => {});\n`,
   );
@@ -232,8 +225,6 @@ it("counts a dynamic Electron import that module links do not retain", async () 
 });
 
 it("counts a retained runtime static import when semantics are skipped", async () => {
-  // The static analyzer records a whole `import type` declaration as no
-  // reference, so a retained `static-import` is a runtime load.
   const { electronSemantics } = await graphFor(
     `import { app } from "electron";\napp.whenReady();\n`,
     (entry) => ({ ...entry, semantic: null }),
@@ -242,8 +233,6 @@ it("counts a retained runtime static import when semantics are skipped", async (
 });
 
 it("does not count a whole type-only import when semantics are skipped", async () => {
-  // `import type` needs a TypeScript source, and the static analyzer records no
-  // reference for a whole type-only declaration.
   const { electronSemantics } = await graphFor(
     `import type { IpcMain } from "electron";\nexport const value = 1;\n`,
     (entry) => ({ ...entry, semantic: null }),
@@ -268,8 +257,6 @@ it("retains an electron-named worker URL without claiming Electron coverage", as
 });
 
 it("does not count a resolve-only Electron reference as coverage", async () => {
-  // `require.resolve("electron")` locates the module without loading it, so no
-  // boundary fact is expected and neither output may claim empty coverage.
   const { limitations, electronSemantics } = await graphFor(
     `const entry = require.resolve("electron");\n`,
   );
@@ -278,9 +265,6 @@ it("does not count a resolve-only Electron reference as coverage", async () => {
 });
 
 it("classifies a bundle module by its loader, not by its name", async () => {
-  // A Webpack/Rspack factory can name a local module `"electron"`. A
-  // `factory-loader` reference names that module key, while a real external load
-  // keeps its `commonjs-loader` identity even in the same file.
   const shell = (modules: string, consumer: string) =>
     `(()=>{var m={${modules}},c={};` +
     `function n(t){var r=c[t];if(void 0!==r)return r.exports;var o=c[t]={exports:{}};` +
@@ -377,8 +361,6 @@ it("reports partial coverage when an Electron source was dropped for the result 
 });
 
 it("reports partial coverage when a successful static pass stopped at a limit", async () => {
-  // The wrapper expansion budget ends Electron call-path discovery without
-  // failing the worker, so no failure field marks the source as incomplete.
   const { electronSemantics, limitations } = await graphFor(
     `const electron = require("electron");\nelectron.ipcMain.handle("ping", () => "pong");\n`,
     (entry) => {

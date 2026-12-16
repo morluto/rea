@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { matchesGlob } from "node:path";
+import { verifiedCommentRemovals } from "./comment-removals.mjs";
 import { isLivingProsePath } from "../lib/docs-facts.mjs";
 import { mayGateTestToDarwin } from "./darwin-gate-candidates.mjs";
 import {
@@ -27,8 +28,7 @@ const GUARDED_WORKFLOWS = new Set([
   ".github/workflows/cache-retention.yml",
   ".github/workflows/mutation.yml",
 ]);
-// Sources compiled by build-conformance-fixtures.mjs. The readiness journey
-// analyzes the built C fixture as well as its own applications.
+// Sources compiled by build-conformance-fixtures.mjs.
 const FIXTURE_SOURCES = [
   "scripts/build-conformance-fixtures.mjs",
   "scripts/verify-conformance-fixtures.mjs",
@@ -142,10 +142,15 @@ const changedTestMayGateDarwin = (repository, head, files) => {
   );
   if (changedTests.length === 0) return undefined;
   const present = new Set(repository.listFiles(head, []));
-  const sources = repository.readFiles(
+  return firstDarwinCandidate(
+    repository,
     head,
     changedTests.filter((file) => present.has(file)),
   );
+};
+
+const firstDarwinCandidate = (repository, revision, files) => {
+  const sources = repository.readFiles(revision, files);
   for (const [file, source] of sources)
     if (mayGateTestToDarwin(source)) return file;
   return undefined;
@@ -213,8 +218,12 @@ export function planChanges(request, repository) {
       JSON.stringify(compilerDependencies(before)) !==
         JSON.stringify(compilerDependencies(after)) ||
       compilerScripts.some(lifecycleChanged);
-    // Select before the metadata fallback, which omits docs on fast PRs.
+    // The metadata fallback selects only code and runtime on fast PRs.
     selected.docs ||= DOCS_CHECK_SCRIPTS.some(lifecycleChanged);
+    selected.fixtures ||= ["build:fixtures", "verify:fixtures"].some(
+      lifecycleChanged,
+    );
+    selected.readiness ||= lifecycleChanged("verify:readiness");
     if (JSON.stringify(beforeRest) !== JSON.stringify(afterRest)) {
       full("Package metadata or dependencies changed");
       return;
@@ -408,10 +417,7 @@ export function planChanges(request, repository) {
       return;
     }
     selected.code = true;
-    if (matchesAny(file, FIXTURE_SOURCES)) {
-      selected.fixtures = true;
-      selected.readiness = true;
-    }
+    if (matchesAny(file, FIXTURE_SOURCES)) selected.fixtures = true;
     if (file.startsWith("tests/")) return;
     if (SHARED_BOUNDARY.test(file)) {
       full(`Shared boundary: ${file}`);
@@ -487,12 +493,24 @@ export function planChanges(request, repository) {
     if (base) {
       // Disable rename detection so both the removed and added paths participate.
       files = repository.changedFiles(base, head);
-      for (const file of files) classifyFile(file, base, head);
+      const commentsOnly =
+        event === "pull_request" &&
+        request.commentMerge &&
+        verifiedCommentRemovals(
+          repository,
+          request.base,
+          request.commentMerge,
+          files,
+        );
+      if (commentsOnly)
+        reasons.push("Verified standalone TypeScript comment removals");
+      else for (const file of files) classifyFile(file, base, head);
       // Linux lanes skip a test gated to macOS, so a change to one runs the
       // macOS lane that does.
-      const gated = selected.apple
-        ? undefined
-        : changedTestMayGateDarwin(repository, head, files);
+      const gated =
+        commentsOnly || selected.apple
+          ? undefined
+          : changedTestMayGateDarwin(repository, head, files);
       if (gated !== undefined) {
         selected.apple = true;
         appleFromTestGates = true;
@@ -504,6 +522,8 @@ export function planChanges(request, repository) {
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
+  // The readiness journey runs verify:fixtures and analyzes the built C fixture.
+  selected.readiness ||= selected.fixtures;
   const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
   // macOS x64 is the slowest package host. Fast qualification omits it.
   const intel =
@@ -535,22 +555,14 @@ export function planChanges(request, repository) {
       read: (paths) => repository.readFiles("HEAD", paths),
     },
   });
-  // Linux may skip every module of a selection that may all be gated to
-  // macOS; the macOS lane runs each gated module, so the plan selects it.
-  if (
-    !selected.apple &&
-    testSelection.mode === "selected" &&
-    testSelection.files.length > 0
-  ) {
-    const sources = repository.readFiles("HEAD", testSelection.files);
-    if (
-      testSelection.files.every((file) =>
-        mayGateTestToDarwin(sources.get(file) ?? ""),
-      )
-    ) {
+  // A portable sibling can pass on Linux while a selected macOS test never
+  // runs. Let the build confirm any candidate in the selected snapshot.
+  if (!selected.apple && testSelection.mode === "selected") {
+    const gated = firstDarwinCandidate(repository, "HEAD", testSelection.files);
+    if (gated !== undefined) {
       selected.apple = true;
       appleFromTestGates = true;
-      reasons.push("Every selected test may be gated to macOS");
+      reasons.push(`Selected test may be gated to macOS: ${gated}`);
     }
   }
   const typedLintFiles =

@@ -28,16 +28,13 @@ import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCle
 
 const OPERATION = "inspect_web_network_capture";
 
-/** Shared CLI/MCP historical inspection preserves caller selection and producer record identity. */
 export class WebNetworkCaptureService {
   constructor(readonly port: WebNetworkCapturePort) {}
 
-  /** Release resources retained by the selected capture adapter. */
   close(): Promise<void> {
     return this.port.close?.() ?? Promise.resolve();
   }
 
-  /** Return selected complete records inline, without inventing live browser attribution. */
   async inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -165,7 +162,6 @@ export class WebNetworkCaptureService {
     const records = [];
     for (const [index, ordinal] of selected.entries()) {
       const record = safeValue.records[ordinal];
-      // A selection past the capture's records is a caller range fault.
       if (record === undefined)
         return err(
           new AnalysisInputError(OPERATION, undefined, [
@@ -295,16 +291,13 @@ export class WebNetworkCaptureService {
   }
 }
 
-/** A count with its first pointers, as the credential-name scan tallies them. */
 type ScanTally = {
   readonly count: number;
   readonly pointers: readonly string[];
 };
 
-/** Listed pointers stay within this many characters, so one long member name cannot inflate a limitation. */
 const LISTED_POINTER_CHARACTERS = 1024;
 
-/** The pointers that fit the sample in order, then how many of the counted names are not listed. */
 const listedPointers = (tally: ScanTally): string => {
   const listed: string[] = [];
   let length = 0;
@@ -320,11 +313,6 @@ const listedPointers = (tally: ScanTally): string => {
   return listed.length > 0 ? `${listed.join(", ")}; ${rest}` : rest;
 };
 
-/**
- * The credential-name scan environment-build runs over selected HAR records,
- * as limitations: counts and pointers to names that hold a retained value,
- * never the values, and what the scan did not read.
- */
 const credentialNameLimitations = (
   scan: ReturnType<typeof scanCredentialNames>,
 ): string[] => [

@@ -9647,7 +9647,17 @@ msgctxt "page:showcase/th04/index.html"
 msgid "Back to top"
 msgstr "العودة إلى الأعلى"
 
-#: website/public/assets/main.js:73
+#: website/public/assets/main.js:206
+msgctxt "runtime"
+msgid "Copy section as Markdown"
+msgstr "نسخ القسم بتنسيق Markdown"
+
+#: website/public/assets/main.js:227
+msgctxt "runtime"
+msgid "Copy manually"
+msgstr "نسخ يدوي"
+
+#: website/public/assets/main.js:73 website/public/assets/main.js:215
 msgctxt "runtime"
 msgid "Copied"
 msgstr "تم النسخ"
@@ -18050,6 +18060,26 @@ msgstr ""
 msgctxt "runtime"
 msgid "On this page"
 msgstr ""
+
+#: website/public/assets/guide-search.js:13
+msgctxt "runtime"
+msgid "Search guides"
+msgstr "البحث في الأدلة"
+
+#: website/public/assets/guide-search.js:69
+msgctxt "runtime"
+msgid "No matching guides"
+msgstr "لم يُعثر على أدلة مطابقة"
+
+#: website/public/assets/guide-search.js:74
+msgctxt "runtime"
+msgid "Guide search unavailable"
+msgstr "البحث في الأدلة غير متاح"
+
+#: website/public/assets/guide-search.js:65
+msgctxt "runtime"
+msgid "Results ({count})"
+msgstr "النتائج ({count})"
 
 #. {ph0}: <a href="../get-started/">
 #. {ph1}: </a>
