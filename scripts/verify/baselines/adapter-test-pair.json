@@ -36,7 +36,6 @@
   "tests/acceptance/ociImageLayoutCli.test.ts + tests/boundary/mcp/ociImageLayoutMcp.test.ts": 1,
   "tests/acceptance/peCertificatesCli.test.ts + tests/boundary/mcp/peCertificatesMcp.test.ts": 1,
   "tests/acceptance/peImportsCli.test.ts + tests/boundary/mcp/peImportsMcp.test.ts": 1,
-  "tests/acceptance/peLoadConfigCli.test.ts + tests/boundary/mcp/peLoadConfigMcp.test.ts": 1,
   "tests/acceptance/peOverlayCli.test.ts + tests/boundary/mcp/peOverlayMcp.test.ts": 1,
   "tests/acceptance/pythonPycCli.test.ts + tests/boundary/mcp/pythonPycMcp.test.ts": 1,
   "tests/acceptance/releaseExposureCli.test.ts + tests/boundary/mcp/releaseExposureMcp.test.ts": 1,
