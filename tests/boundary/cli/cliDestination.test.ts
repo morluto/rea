@@ -30,3 +30,15 @@ it.each([true, false])(
 it("writes to the process stream when nothing captures output", () => {
   expect(cliResultDestination(undefined)).toBe(process.stdout);
 });
+
+it("preserves UTF-8 across captured output writes and flushes an incomplete tail", async () => {
+  const written: string[] = [];
+  const destination = cliResultDestination((text) => written.push(text));
+  for (const byte of Buffer.from("输出🙂"))
+    destination.write(Buffer.from([byte]));
+  await new Promise<void>((resolve, reject) => {
+    destination.once("error", reject);
+    destination.end(Buffer.from([0xe2]), resolve);
+  });
+  expect(written.join("")).toBe("输出🙂�");
+});
