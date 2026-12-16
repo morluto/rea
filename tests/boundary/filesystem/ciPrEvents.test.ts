@@ -1,9 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { runInNewContext } from "node:vm";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
-import { executeWorkflowFixture } from "../../support/workflowGit.js";
+import {
+  executeWorkflowFixture,
+  workflowFixtureEnvironment,
+} from "../../support/workflowGit.js";
 
 async function workflow(name: string) {
   return z
@@ -46,6 +49,20 @@ async function workflow(name: string) {
     );
 }
 
+it("uses only explicit color settings in workflow fixtures", ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv("NO_COLOR", "1");
+  vi.stubEnv("FORCE_COLOR", "3");
+  const { NO_COLOR, FORCE_COLOR } = workflowFixtureEnvironment();
+  expect(NO_COLOR).toBeUndefined();
+  expect(FORCE_COLOR).toBeUndefined();
+  expect(workflowFixtureEnvironment({ NO_COLOR: "1" }).NO_COLOR).toBe("1");
+});
+
 it("refreshes title validation on edits without checking out PR code or cancelling CI", async () => {
   const title = await workflow("pr-title.yml");
   expect(title.on.pull_request).toMatchObject({
@@ -74,14 +91,14 @@ it("refreshes title validation on edits without checking out PR code or cancelli
   ]) {
     await expect(
       executeWorkflowFixture("bash", ["-c", command], {
-        env: { ...process.env, PR_TITLE: title },
+        env: workflowFixtureEnvironment({ PR_TITLE: title }),
       }),
     ).resolves.toMatchObject({ stderr: "" });
   }
   for (const title of ["", "Fix CI", "feat: "]) {
     await expect(
       executeWorkflowFixture("bash", ["-c", command], {
-        env: { ...process.env, PR_TITLE: title },
+        env: workflowFixtureEnvironment({ PR_TITLE: title }),
       }),
     ).rejects.toMatchObject({ code: 1 });
   }
