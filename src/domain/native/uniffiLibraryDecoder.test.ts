@@ -199,6 +199,48 @@ it("keeps constants it cannot read null and says so", () => {
   expect(decoded.limitations[0]).toMatch(/^5 contract version or checksum/u);
 });
 
+it("files NAMESPACE and UDL_FILE buffers under their crate when the UDL namespace differs", () => {
+  // UniFFI's arithmetic example: crate `arithmetical`, UDL namespace
+  // `arithmetic`. Scaffolding symbols carry the crate name.
+  const { exports, read } = library([
+    {
+      name: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+      bytes: metadata(6, "arithmetical", "arithmetic"),
+    },
+    {
+      name: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+      bytes: metadata(8, "arithmetical", "arithmetic", "arithmetic"),
+    },
+    {
+      name: "ffi_arithmetical_uniffi_contract_version",
+      bytes: x86Return32(26),
+    },
+    { name: "uniffi_arithmetical_fn_func_add" },
+  ]);
+  const decoded = decodeUniffiLibrary(exports, read, "amd64", 1 << 20);
+  expect(decoded.namespaces.map(({ name }) => name)).toEqual(["arithmetical"]);
+  expect(decoded.namespaces[0]?.metadata).toEqual([
+    {
+      symbol: "UNIFFI_META_NAMESPACE_ARITHMETIC",
+      kind_code: 6,
+      kind: "namespace",
+      fields: { crate_name: "arithmetical", name: "arithmetic" },
+    },
+    {
+      symbol: "UNIFFI_META_ARITHMETICAL_UDL_ARITHMETIC",
+      kind_code: 8,
+      kind: "udl_file",
+      fields: {
+        module_path: "arithmetical",
+        namespace: "arithmetic",
+        file_stub: "arithmetic",
+      },
+    },
+  ]);
+  expect(decoded.coverage.status).toBe("complete");
+  expect(decoded.limitations).toEqual([]);
+});
+
 it("lists unknown shapes and other metadata kinds without guessing", () => {
   const { exports, read } = library([
     { name: "ffi_tool_uniffi_contract_version", bytes: x86Return32(29) },

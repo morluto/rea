@@ -349,8 +349,12 @@ export const decodeUniffiLibrary = (
       );
       if (failed) unreadableMetadata += 1;
       else if (decoded.kind === null) unsupportedMetadata += 1;
+      // Scaffolding symbols, and so the namespaces above, carry the crate
+      // name, which can differ from the UDL namespace these buffers also hold.
       const owner =
-        decoded.fields.namespace ?? decoded.fields.name ?? metadataOwner(name);
+        decoded.fields.crate_name ??
+        decoded.fields.module_path ??
+        metadataOwner(name);
       const draft = owner === undefined ? undefined : drafts.get(owner);
       if (draft === undefined) {
         unassignedMetadata += 1;
