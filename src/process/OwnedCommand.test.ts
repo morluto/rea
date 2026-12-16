@@ -16,19 +16,20 @@ class CommandChild extends EventEmitter {
   readonly stderr = new PassThrough();
   readonly kill = vi.fn(() => false);
   exitCode: number | null = null;
-  readonly signalCode = null;
+  signalCode: NodeJS.Signals | null = null;
 
   constructor(readonly stdin: Writable | null) {
     super();
   }
 
-  complete(): void {
-    if (this.exitCode !== null) return;
-    this.exitCode = 0;
+  complete(signal: NodeJS.Signals | null = null): void {
+    if (this.exitCode !== null || this.signalCode !== null) return;
+    this.exitCode = signal === null ? 0 : null;
+    this.signalCode = signal;
     this.stdout.end();
     this.stderr.end();
-    this.emit("exit", 0, null);
-    this.emit("close", 0, null);
+    this.emit("exit", this.exitCode, signal);
+    this.emit("close", this.exitCode, signal);
   }
 }
 
@@ -52,6 +53,39 @@ const spawn = {
   arguments: [],
   runId: "authored-command-input",
 };
+
+it("reports the terminating signal alongside command diagnostics", async () => {
+  const fixture = ownedInput(null);
+  const failure: unknown = await runOwnedCommand(
+    spawn,
+    { timeoutMs: null, diagnosticBytes: 1024, acceptNonZeroExit: true },
+    {
+      launcher: async () => {
+        setImmediate(() => {
+          fixture.child.stderr.write("compiler diagnostic");
+          fixture.child.complete("SIGABRT");
+        });
+        return {
+          process: fixture.child,
+          ownership: fixture.ownership,
+          cleanup: fixture.cleanup,
+        };
+      },
+    },
+  ).catch((cause: unknown) => cause);
+
+  if (!(failure instanceof OwnedCommandFailure)) throw failure;
+  expect(failure).toMatchObject({
+    reason: "process",
+    snapshot: {
+      exitCode: null,
+      signal: "SIGABRT",
+      stderr: { text: "compiler diagnostic" },
+    },
+  });
+  expect(failure.message).toBe("Command terminated by SIGABRT.");
+  expect(fixture.cleanup).toHaveBeenCalledOnce();
+});
 
 it("captures synchronous EOF output after supervision and interprets it before cleanup", async () => {
   const stages: string[] = [];
