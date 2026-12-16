@@ -257,8 +257,9 @@ export abstract class GhidraSessionError extends ProviderOwnedAnalysisError {
       options,
     );
     // Follow the original shared owner as well as a newly supplied cleanup failure.
-    if (this.cleanupIncomplete) copied.bindCleanupDependencies([this]);
-    else if (
+    withInheritedCleanupOwnership(copied, this);
+    if (
+      !this.cleanupIncomplete &&
       this.cleanup !== undefined &&
       (cleanupFailure === this.cleanupFailure ||
         !cleanupFailure?.cleanupIncomplete)
