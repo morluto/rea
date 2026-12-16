@@ -34,6 +34,10 @@ import {
   ghidraPowerPcProfileParameters,
 } from "./GhidraPowerPcProfile.js";
 import {
+  ghidraTriCoreLanguage,
+  ghidraTriCoreProfileParameters,
+} from "./GhidraTriCoreProfile.js";
+import {
   ghidraArmLanguageOverride,
   ghidraArmProfileParameters,
 } from "./GhidraArmProfile.js";
@@ -86,7 +90,8 @@ export const ghidraPinnedLanguage = (
   ghidraMipsLanguageOverride(target) ??
   ghidraArmLanguageOverride(target) ??
   ghidraRiscvLanguageOverride(target) ??
-  ghidraPowerPcLanguage(target);
+  ghidraPowerPcLanguage(target) ??
+  ghidraTriCoreLanguage(target);
 
 /** Keep the verified compiler when the GNU FP lane's caller sets only its language. */
 export const ghidraEffectiveImportLanguage = (
@@ -282,6 +287,7 @@ export const resolveGhidraAnalysisProfile = async (
   if (
     pinnedLanguage !== undefined &&
     target.architecture !== "powerpc" &&
+    target.architecture !== "tricore" &&
     target.architecture !== "arm" &&
     !callerMaySelectLegacyMipsLanguage &&
     languageOverride !== undefined &&
@@ -417,6 +423,7 @@ export const resolveGhidraAnalysisProfile = async (
         ...ghidraRiscvProfileParameters(target),
         ...ghidraXtensaProfileParameters(target),
         ...ghidraPowerPcProfileParameters(target),
+        ...ghidraTriCoreProfileParameters(target),
         ...(pspExtension?.ok === true
           ? {
               mips_support_lane: "psp-elf32-exec-eabi32-allegrex",

@@ -7,6 +7,7 @@ import {
   isGhidraPspTarget,
 } from "./GhidraPspProfile.js";
 import { ghidraRiscvUnsupportedReason } from "./GhidraRiscvProfile.js";
+import { ghidraTriCoreUnsupportedReason } from "./GhidraTriCoreProfile.js";
 import { ghidraXtensaUnsupportedReason } from "./GhidraXtensaProfile.js";
 
 /**
@@ -26,6 +27,8 @@ export const ghidraProcessorUnsupportedReason = (
       return ghidraPowerPcUnsupportedReason(target);
     case "riscv":
       return ghidraRiscvUnsupportedReason(target);
+    case "tricore":
+      return ghidraTriCoreUnsupportedReason(target);
     case "xtensa":
       return ghidraXtensaUnsupportedReason(target);
     case "mips":
