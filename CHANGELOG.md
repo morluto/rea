@@ -140,6 +140,8 @@
 
 - Release interruption waiters after each completed or rejected filesystem step. [#19490](https://github.com/morluto/rea/pull/19490). Thanks @ShuaixinHuang01.
 
+- Keep all equally shallow launch candidates when inspecting releases with many executables. [#19780](https://github.com/morluto/rea/pull/19780). Thanks @ShuaixinHuang01.
+
 - Return an empty UTF-8 tail for an invalid NaN byte budget while preserving ordinary bounded excerpts. [#19449](https://github.com/morluto/rea/pull/19449). Thanks @ShuaixinHuang01.
 
 - Reject invalid provider polling delays before starting a Node.js timer. [#19615](https://github.com/morluto/rea/pull/19615). Thanks @ShuaixinHuang01.
