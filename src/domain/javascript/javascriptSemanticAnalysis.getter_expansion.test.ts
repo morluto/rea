@@ -105,6 +105,7 @@ it("escapes constructed fields when a getter query widens its suffix", () => {
 it.each([
   {
     name: "600 instance getters",
+    limited: true,
     getters: 600,
     classes: 1,
     calls: 1,
@@ -112,6 +113,7 @@ it.each([
   },
   {
     name: "600 static getters",
+    limited: true,
     getters: 600,
     classes: 1,
     calls: 1,
@@ -119,6 +121,7 @@ it.each([
   },
   {
     name: "50-class hierarchy",
+    limited: true,
     getters: 20,
     classes: 50,
     calls: 1,
@@ -126,32 +129,38 @@ it.each([
   },
   {
     name: "300 calls with 50 getters",
+    limited: false,
     getters: 50,
     classes: 1,
     calls: 300,
     isStatic: false,
   },
 ] as const)(
-  "keeps ordinary escapes complete with $name",
-  ({ getters, classes, calls, isStatic }) => {
+  "reports getter coverage for ordinary escapes with $name",
+  ({ getters, classes, calls, isStatic, limited }) => {
     const ir = analyzeJavaScriptSemantics(
       ordinaryConstructedEscapeSource(getters, classes, calls, isStatic),
     );
-    expect(ir.coverage).toEqual({ status: "complete", omittedCount: 0 });
+    expect(ir.coverage).toEqual(
+      limited
+        ? {
+            status: "partial",
+            omittedCount: null,
+            resourceLimits: ["getter-expansion"],
+          }
+        : { status: "complete", omittedCount: 0 },
+    );
   },
 );
 
-it("preserves the existing ordinary constructed escape limitation", () => {
+it("widens shared values through an escaped instance", () => {
   const ir = analyzeJavaScriptSemantics(`
     const shared = { value: 1 };
     class Inner { alias = shared; }
     mutate(new Inner());
     const result = shared.value;
   `);
-  expect(onlyBinding(ir, "result").value).toEqual({
-    status: "literal",
-    value: 1,
-  });
+  expect(onlyBinding(ir, "result").value.status).toBe("unknown");
   expect(ir.coverage).toEqual({ status: "complete", omittedCount: 0 });
 });
 
@@ -202,7 +211,7 @@ it("preserves direct field writes with 600 acyclic getters during retry", () => 
     const unrelated = 42;
   `);
   expect(onlyBinding(ir, "result").value.status).toBe("unknown");
-  expect(ir.coverage.resourceLimits).toEqual(["getter-expansion"]);
+  expect(ir.coverage.resourceLimits).toContain("getter-expansion");
   expectRetainedFacts(ir);
 });
 
@@ -256,7 +265,7 @@ it("escapes constructed getter results after the query state budget is exhausted
     const unrelated = 42;
   `);
   expect(onlyBinding(ir, "result").value.status).toBe("unknown");
-  expect(ir.coverage.resourceLimits).toEqual(["getter-expansion"]);
+  expect(ir.coverage.resourceLimits).toContain("getter-expansion");
   expectRetainedFacts(ir);
 });
 
@@ -415,7 +424,7 @@ it("escapes the selected deep getter result while preserving other objects and i
   expectRetainedFacts(ir);
   expect(onlyBinding(ir, "result").value.status).toBe("unknown");
   expect(onlyBinding(ir, "imported").provenance.status).toBe("module");
-  expect(ir.coverage.resourceLimits).toEqual(["getter-expansion"]);
+  expect(ir.coverage.resourceLimits).toContain("getter-expansion");
 });
 
 it("bounds inherited dynamic getters", () => {

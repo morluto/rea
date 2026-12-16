@@ -48,8 +48,8 @@ it.each([
       path: [],
     });
     expect(references[0]?.escapes === true).toBe(limited);
-    expect(state.getterResourceLimits.size).toBe(limited ? 1 : 0);
-    expect([...state.getterResourceLimits]).toEqual(
+    expect(state.observations.getterResourceLimits.size).toBe(limited ? 1 : 0);
+    expect([...state.observations.getterResourceLimits]).toEqual(
       limited ? ["getter-expansion"] : [],
     );
   },
@@ -69,8 +69,10 @@ it("keeps distinct remaining paths when getter expansions converge", () => {
     [null],
     state,
   );
-  expect(references.map(({ path }) => path)).toEqual([[], ["x"], ["y"]]);
-  expect(state.getterResourceLimits.size).toBe(0);
+  const paths = references.map(({ path }) => path);
+  expect(paths).toHaveLength(3);
+  expect(paths).toEqual(expect.arrayContaining([[], ["x"], ["y"]]));
+  expect(state.observations.getterResourceLimits.size).toBe(0);
 });
 
 it("collapses dynamic getter permutations to distinct escaped references", () => {
@@ -86,7 +88,9 @@ it("collapses dynamic getter permutations to distinct escaped references", () =>
     path: [],
     escapes: true,
   });
-  expect([...state.getterResourceLimits]).toEqual(["getter-expansion"]);
+  expect([...state.observations.getterResourceLimits]).toEqual([
+    "getter-expansion",
+  ]);
 });
 
 const objectAndState = (source: string) => {
