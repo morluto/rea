@@ -598,7 +598,9 @@ file's analysis is partial rather than an exact empty export list. An
 export-shaped write through a role binding whose value at that read cannot be
 ordered against a replacement is also an unknown finding. Global
 property-definition intrinsics require lexical and visible-write proof. Factory export declarations
-also require the loader's `d` member to have no prior or unordered visible
+name exports through the loader's `d` member, as a getter object
+(`d(exports, {name: getter})`) or as webpack 4's `d(exports, "name", getter)`;
+they also require the loader's `d` member to have no prior or unordered visible
 replacement, including writes through lexical aliases. Unrelated loader members
 do not invalidate declarations. Ordering describes declarations within one factory
 activation; helper integrity on entry, effects of earlier invocations, and
