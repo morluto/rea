@@ -90,3 +90,30 @@ describe("desktop next probe fan-out", () => {
     );
   });
 });
+
+it("selects the shallowest executable across a large release inventory", () => {
+  const header: DesktopFact = {
+    kind: "native-image-header",
+    offset: 0,
+    value: { format: "mach-o", signature: "cffaedfe" },
+  };
+  const main = row("main", [header]);
+  const alternate = {
+    ...row("alternate", [header]),
+    file_id: `dsf_${"b".repeat(64)}`,
+  };
+  const nested = row("bin/helper", [header]);
+  const files = Array.from({ length: 150_000 }, (_, index) => {
+    const path = "bin/helper" + String(index);
+    return {
+      ...nested,
+      file_id: `dsf_${index.toString(16).padStart(64, "0")}`,
+      path,
+      local_path: `/fixture/${path}`,
+    };
+  });
+  const result = projectDesktopApplication([...files, alternate, main]);
+  expect(result.candidates).toMatchObject([
+    { family: "native", basis_file_ids: [main.file_id, alternate.file_id] },
+  ]);
+});

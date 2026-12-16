@@ -213,6 +213,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/cli/cliContractSchemaParity.test.ts",
   ],
   [
+    "tests/support/targetFailure/readers/*.ts",
+    "tests/acceptance/targetFailureConformance.test.ts",
+  ],
+  [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
@@ -359,21 +363,13 @@ export function traceAffectedTests({ files, snapshot }) {
     (path) => isModule(path) && !isTest(path),
   );
   const changedNonModuleFixtures = files.filter(isNonModuleFixture);
-  for (const path of files) {
-    if (isTest(path)) select(path, "changed");
-    for (const owner of explicitTestOwners(path)) {
-      if (!trackedSet.has(owner))
-        untraced.push(`Missing test owner ${owner} for ${path}`);
-      else select(owner, "owner");
-    }
-  }
+  const changedTests = files.filter(isTest);
+  for (const path of changedTests) select(path, "changed");
 
   // A removed test cannot be run. Run the inventory owner, and the tests
   // beside it that scan their directory, so a removal-only change needs no
   // complete suite. A missing owner fails closed.
-  const removedTests = files.filter(
-    (path) => isTest(path) && !trackedSet.has(path),
-  );
+  const removedTests = changedTests.filter((path) => !trackedSet.has(path));
   if (removedTests.length) {
     if (!trackedSet.has(TEST_INVENTORY_OWNER))
       untraced.push(
@@ -427,8 +423,16 @@ export function traceAffectedTests({ files, snapshot }) {
   const affected = throughHelpers([
     ...changedModules,
     ...changedNonModuleFixtures,
-    ...files.filter(isTest),
+    ...changedTests,
   ]);
+  // A dynamically loaded helper's owner also exercises the fixtures it imports.
+  for (const path of new Set([...files, ...affected])) {
+    for (const owner of explicitTestOwners(path)) {
+      if (!trackedSet.has(owner))
+        untraced.push(`Missing test owner ${owner} for ${path}`);
+      else select(owner, "owner");
+    }
+  }
   for (const test of tests)
     if (imports.get(test).some((target) => affected.has(target)))
       select(test, "imports");

@@ -76,7 +76,7 @@ import {
 } from "./ProcessCaptureJournal.js";
 import { makeProcessCaptureEnvironment } from "./ProcessCaptureEnvironment.js";
 import { classifyFilesystemEffects } from "./ProcessFilesystemEffects.js";
-import { processCaptureOwnershipRefusal } from "./ProcessCaptureCapability.js";
+import { processCaptureHostRefusal } from "./ProcessCaptureCapability.js";
 import {
   createProcessCaptureProgressTracker,
   type ProcessCaptureProgress,
@@ -1146,7 +1146,7 @@ export const captureProcessScenario = async (
   resourceScope?: ProcessCaptureResourceScope,
   finalizationHost?: FinalizationHost,
 ): Promise<Result<ProcessCapture, ProcessCaptureError | AnalysisError>> => {
-  const unsupported = processCaptureOwnershipRefusal(platform);
+  const unsupported = processCaptureHostRefusal(platform);
   if (unsupported !== undefined) return err(unsupported);
   const runResourceScope = resourceScope ?? new ProcessCaptureResourceScope();
   const execute = async (): Promise<

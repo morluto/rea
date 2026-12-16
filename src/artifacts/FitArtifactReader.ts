@@ -14,7 +14,7 @@ import {
   ArtifactReaderFailure,
   type ArtifactReaderTraversal,
   malformedArtifact,
-  truncatedArtifact,
+  truncatedArtifactFor,
 } from "../resources/index.js";
 import {
   PositionalArtifactReader,
@@ -141,9 +141,8 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
       throw cause;
     }
     if (totalsize > initial.size)
-      throw truncatedArtifact(
-        "fit",
-        `FIT devicetree is truncated: totalsize ${String(totalsize)} exceeds the ${String(initial.size)}-byte file`,
+      throw truncatedArtifactFor("fit", "FIT devicetree")(
+        `totalsize ${String(totalsize)} exceeds the ${String(initial.size)}-byte file`,
         {
           offset: 0,
           field: "totalsize",

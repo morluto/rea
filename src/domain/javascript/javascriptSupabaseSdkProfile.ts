@@ -1,3 +1,5 @@
+import { appendAll } from "../appendAll.js";
+import { supabaseSdkEndpointUrl } from "./javascriptSupabaseSdkEndpointUrl.js";
 import * as t from "@babel/types";
 
 import { uniqueSorted } from "../canonicalOrdering.js";
@@ -480,20 +482,6 @@ const extractHttpBase = (
 const extractHttpOrigin = (raw: string): string | undefined =>
   extractHttpBase(raw)?.origin;
 
-/** Resolve the service root without re-encoding symbolic endpoint suffixes. */
-export const supabaseSdkEndpointUrl = (
-  path: string,
-  baseUrl: string | null | undefined,
-): string => {
-  // An origin alone cannot establish whether an older client used a path prefix.
-  if (baseUrl == null) return path;
-  const service = /^\/(rest|storage|functions)\/v1(?=\/|$)/u.exec(path);
-  if (service === null) return path;
-  return (
-    new URL(service[0]!.slice(1), baseUrl).href + path.slice(service[0]!.length)
-  );
-};
-
 /** Recognize a hosted Supabase project URL (excluding marketing/docs domains). */
 const isHostedSupabaseOrigin = (origin: string): boolean => {
   try {
@@ -568,7 +556,7 @@ const payloadKeys = (node: t.Node | null | undefined): string[] => {
     const keys: string[] = [];
     for (const element of unwrapped.elements) {
       if (element !== null && t.isNode(element) && !t.isSpreadElement(element))
-        keys.push(...objectLiteralKeys(element));
+        appendAll(keys, objectLiteralKeys(element));
     }
     return keys;
   }
@@ -1733,8 +1721,9 @@ export const createSupabaseSdkScan = (
               }
               if (step.method !== "delete") {
                 const payloadArg = step.call.arguments[0];
-                keys.push(
-                  ...payloadKeys(
+                appendAll(
+                  keys,
+                  payloadKeys(
                     resolveObjectExpression(payloadArg, index) ?? payloadArg,
                   ),
                 );
@@ -1752,8 +1741,9 @@ export const createSupabaseSdkScan = (
                 keys.push(col);
             } else if (step.method === "match") {
               const matchArg = step.call.arguments[0];
-              keys.push(
-                ...objectLiteralKeys(
+              appendAll(
+                keys,
+                objectLiteralKeys(
                   resolveObjectExpression(matchArg, index) ?? matchArg,
                 ),
               );

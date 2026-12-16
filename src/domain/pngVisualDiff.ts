@@ -46,7 +46,7 @@ interface ParsedPng {
   readonly width: number;
   readonly height: number;
   readonly channels: number;
-  readonly compressed: readonly Buffer[];
+  readonly compressed: Buffer | readonly Buffer[];
   readonly transparentColor: readonly number[] | undefined;
   readonly expectedRawBytes: bigint;
   readonly rgbaBytes: bigint;
@@ -292,7 +292,7 @@ const parsePng = (
     width: header.width,
     height: header.height,
     channels,
-    compressed,
+    compressed: compressed.length === 1 ? compressed[0]! : compressed,
     transparentColor,
     expectedRawBytes,
     rgbaBytes: pixels * 4n,
@@ -304,7 +304,10 @@ const decodePng = (
   lifetime: "retained" | "temporary",
 ): DecodedPng => {
   const expected = Number(plan.expectedRawBytes);
-  const raw = inflatePng(Buffer.concat(plan.compressed), expected + 1);
+  const compressed = Buffer.isBuffer(plan.compressed)
+    ? plan.compressed
+    : Buffer.concat(plan.compressed);
+  const raw = inflatePng(compressed, expected + 1);
   if (raw.byteLength !== expected) throw new TypeError("Unexpected PNG size");
   // Keep the first RGBA frame in exactly sized storage while the second
   // inflates. RGB already gets a separate RGBA buffer during expansion.
@@ -340,18 +343,20 @@ const admitPngPair = (
     "region_cell_pixels" | "max_regions" | "include_diff_image"
   >,
 ): void => {
-  // Input buffers remain live for both plans. For each decode, count the
-  // concatenated IDAT, rounded zlib output chunks, any concatenated inflate
+  // A single IDAT already lives in the input buffer. Count the extra join
+  // for split IDAT, rounded zlib output chunks, any concatenated inflate
   // result and any separate RGBA allocation. The first frame has exactly sized
   // pixels; the temporary RGBA frame reuses its inflated rows.
   const inputBytes =
     BigInt(before.bytes.byteLength + after.bytes.byteLength) +
     regionMetadataBytes;
   const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
-    const compressedBytes = current.compressed.reduce(
-      (total, chunk) => total + BigInt(chunk.byteLength),
-      0n,
-    );
+    const compressedBytes = Buffer.isBuffer(current.compressed)
+      ? 0n
+      : current.compressed.reduce(
+          (total, chunk) => total + BigInt(chunk.byteLength),
+          0n,
+        );
     const separateRgba =
       current.channels === 3 || retained === undefined ? current.rgbaBytes : 0n;
     return (
@@ -570,14 +575,17 @@ const expandRgba = (
     source < decoded.length;
     source += 3, target += 4
   ) {
-    rgba[target] = decoded[source] ?? 0;
-    rgba[target + 1] = decoded[source + 1] ?? 0;
-    rgba[target + 2] = decoded[source + 2] ?? 0;
+    const red = decoded[source]!;
+    const green = decoded[source + 1]!;
+    const blue = decoded[source + 2]!;
+    rgba[target] = red;
+    rgba[target + 1] = green;
+    rgba[target + 2] = blue;
     rgba[target + 3] =
       transparentColor !== undefined &&
-      transparentColor.every(
-        (value, channel) => decoded[source + channel] === value,
-      )
+      red === transparentColor[0] &&
+      green === transparentColor[1] &&
+      blue === transparentColor[2]
         ? 0
         : 255;
   }

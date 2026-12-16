@@ -1,6 +1,9 @@
 import { registerContractDocumentCommand } from "../../../src/cli/contractDocumentCommand.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
-import { createCommandCli } from "../../support/cli/commandCli.js";
+import {
+  createCommandCli,
+  commandPayload,
+} from "../../support/cli/commandCli.js";
 import { z } from "zod";
 import pino from "pino";
 import { expect, it } from "vitest";
@@ -120,9 +123,7 @@ const harness = () => {
     if (registered === undefined) throw new Error(`${command} is missing`);
     const parse = (key: "args" | "options", value: unknown) =>
       registered[key]!.parse(value);
-    const run = Reflect.get(registered, "run") as (
-      value: unknown,
-    ) => Promise<unknown>;
+    const run = commandPayload(registered);
     // A refused command sets the shared worker's exit status; restore it.
     const exitCode = process.exitCode;
     try {

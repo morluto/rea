@@ -1,3 +1,4 @@
+import type { ByteSource } from "../../domain/byteSource.js";
 import type { FileHandle } from "node:fs/promises";
 import {
   minimalElfImage,
@@ -40,12 +41,11 @@ export const observeBunFixtureReads = (
 
 /** Exercise the same two-stage probe and payload read as the artifact reader. */
 export const locateBunGraphFixture = async (
-  handle: FileHandle,
-  fileSize: number,
+  source: ByteSource,
 ): Promise<BunStandaloneRecognition> => {
-  const probed = await probeBunStandaloneGraph(handle, fileSize);
+  const probed = await probeBunStandaloneGraph(source);
   if (probed.status !== "present" || probed.claim === undefined) return probed;
-  return loadBunStandaloneGraph(handle, probed.claim);
+  return loadBunStandaloneGraph(source, probed.claim);
 };
 
 export interface BunFixtureModule {

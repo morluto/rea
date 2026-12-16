@@ -669,6 +669,9 @@ describe("Windows read-only process sampling", () => {
 
   it("stops waiting immediately on abort when a worker probe hangs and preserves the abort reason", async () => {
     const controller = new AbortController();
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation();
+    });
     const reason = { phase: "stalled-backing-file-hash" };
     let cleaned = false;
     let markStarted: (() => void) | undefined;

@@ -376,24 +376,28 @@ describe("CLI output filter slice validation", () => {
   workspaceCliTest(
     "rejects a nonnumeric slice bound instead of returning no rows",
     async ({ cli }) => {
-      const result = await cli.run(
-        freshProviderFilter("capabilities[0,2x].provider.id"),
-      );
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        ok: false,
-        error: {
-          code: "INVALID_OUTPUT_FILTER",
-          message: expect.stringContaining("nonnumeric slice bound"),
-        },
-      });
+      // Non-decimal spellings are refused instead of coerced: "Infinity" and
+      // "0x10" would otherwise read as an open end or index 16.
+      for (const bounds of ["0,2x", "Infinity", "0,Infinity", "0x10"]) {
+        const result = await cli.run(
+          freshProviderFilter(`capabilities[${bounds}].provider.id`),
+        );
+        expect(result.exitCode).toBe(1);
+        expect(result.json).toMatchObject({
+          ok: false,
+          error: {
+            code: "INVALID_OUTPUT_FILTER",
+            message: expect.stringContaining("nonnumeric slice bound"),
+          },
+        });
+      }
     },
   );
 
   workspaceCliTest(
     "rejects non-integer array indices with a CLI filter error",
     async ({ cli }) => {
-      for (const index of ["1.75", "-1.75", "Infinity"]) {
+      for (const index of ["1.75", "-1.75"]) {
         const result = await cli.run(
           freshProviderFilter(`capabilities[${index}].provider.id`),
         );
@@ -810,6 +814,9 @@ describe("CLI update root alias", () => {
 
 describe("version report requests", () => {
   it.each([
+    [["--version"], "bare"],
+    [["--timings=false", "--version"], "bare"],
+    [["--version", "--help"], undefined],
     [["--version", "--format=toon"], "toon"],
     [["--version", "--json", "--", "--no-timings"], undefined],
     [["--version", "--json", "--filter-output", "--no-timings"], undefined],

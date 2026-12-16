@@ -14,8 +14,8 @@ import {
   recordedViewSchema,
   stateReportRows,
 } from "./environmentStateReportRows.js";
-import { isClockZone } from "./environmentStateWriteValues.js";
-import { CLOCK_PATTERNS } from "./environmentStateWriteClockFormats.js";
+import { isClockZone } from "../environment/environmentStateWriteValues.js";
+import { CLOCK_PATTERNS } from "../environment/environmentStateWriteClockFormats.js";
 import {
   groupCaptureRecords,
   templateRulesSchema,

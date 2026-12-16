@@ -1,3 +1,4 @@
+import { windowsNativeHostSupported } from "../domain/windowsNativeArtifactHost.js";
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -47,6 +48,8 @@ const inspectionSchema = z.strictObject({
   runtimeWriteTransient: z.literal(true).optional(),
   /** Absent from artifacts built before Windows read-only process sampling. */
   processSample: z.literal(true).optional(),
+  /** Absent from artifacts built before Windows config-path ownership lookup. */
+  configPathOwnership: z.literal(true).optional(),
   /** Absent from artifacts built before Windows native UI observation, or hosts where UIA/WIC could not initialize. */
   nativeUi: z.literal(true).optional(),
 });
@@ -160,7 +163,7 @@ const readPackagedWindowsNativeFile = <T>(file: string, read: () => T): T => {
 export const loadWindowsNativeAuthority = (
   host: WindowsNativeLoadHost,
 ): WindowsNativeLoadResult => {
-  if (host.platform !== "win32" || host.architecture !== "x64")
+  if (!windowsNativeHostSupported(host))
     return {
       available: false,
       failureStage: "host",

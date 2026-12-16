@@ -780,3 +780,15 @@ it.each(["win32", "linux"] as const)(
     );
   },
 );
+
+it("preserves the decisive OpenCode rule in a large generated policy", async () => {
+  const policies = Array.from({ length: 150_000 }, () => deny("unrelated"));
+  policies.push(deny("rea"));
+  const { status } = await layers({
+    "opencode.json": JSON.stringify({ policies }),
+  });
+  expect(await status()).toMatchObject({
+    state: "stale",
+    remediation: expect.stringContaining("denies mcp.use"),
+  });
+});

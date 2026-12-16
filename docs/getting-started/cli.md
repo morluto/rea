@@ -590,6 +590,17 @@ See [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md) for
 hunk memory flags, relocation counts, and opening an extracted code hunk as
 raw big-endian m68k.
 
+Inventory and extract a Linux romfs filesystem image without mounting it:
+
+```sh
+rea inspect-artifact ./rootfs.romfs --detail summary --evidence_output rootfs.json --json
+rea extract-artifact ./rootfs.romfs --json
+```
+
+See [Linux romfs images](../guides/firmware/romfs-images.md) for superblock and
+header checksum verification, symlink handling, special-node omissions, and
+traversal bounds.
+
 Inventory and extract a Game Boy, Game Boy Color or Game Boy Advance ROM:
 
 ```sh
@@ -1361,18 +1372,12 @@ ancestor on that same filesystem and removes the unused stage. Existing output
 protection still applies. A genuine pathname refusal uses `resource_constraint`
 with `details.reason: path-limit` and `boundary: filesystem-path`.
 
-For application traces and version comparisons, see
-[JavaScript application workflows](../guides/javascript/javascript-application-workflows.md).
 MCP [retained Evidence references](../reference/mcp-contracts.md#retained-application-evidence-inputs)
 belong to one connection. Separate CLI calls can consume full saved records or
-resolve exact retained IDs from an explicitly selected local bundle:
+resolve exact retained IDs from an explicitly selected local bundle.
+The [JavaScript module trace example](../guides/javascript/javascript-application-workflows.md#cli-and-verification)
+shows how to pass the complete graph's ID from one command to the next.
 
-```bash
-rea trace-application-feature request.json --evidence-bundle /absolute/path/evidence.json --json
-```
-
-Here `request.json` uses the same logical Evidence input as MCP, for example
-`"application": {"kind":"retained-evidence","evidence_id":"ev_<64 lowercase hex characters>"}`.
 Inline records and references may be mixed in the request's declared source
 fields, including arrays and nested inputs. The bundle is read and authenticated
 once for that command; no target is reopened, no producer is rerun, and no
@@ -1949,9 +1954,10 @@ breaks as `<br>`. Underscores between letters or digits, as in `source_index`,
 cannot form emphasis and stay unescaped. These are presentation changes; retained
 Evidence and JSON output keep the original values. Nested objects and arrays
 use JSON inside their owning Markdown cells, retaining the field names and
-values instead of replacing them with an object label. Table widths are measured
-iteratively, so an admitted row page is not limited by the JavaScript function
-argument count.
+values. A column skips alignment padding when a long value would more than
+quadruple its text length. If more than three quarters of the cells would be
+missing, the table shows one JSON object per row in a single `Record` column.
+Both layouts keep the original row order and values.
 
 Markdown refuses selected NUL characters and unpaired UTF-16 surrogates because
 renderers or UTF-8 output would substitute them. TOON refuses selected unpaired

@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES } from "../../../src/domain/analysisResourceLimits.js";
 import { javaScriptMemberMutationRefusal } from "../../../src/domain/javascript/javascriptSemanticWorkAllowance.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -110,7 +111,7 @@ it("applies the selected member-mutation allowance and reports it on refusal", a
           update_mode: "runtime",
         },
       },
-      remediation: { action: owner.remediationAction },
+      remediation: { action: projectAnalysisError(owner).remediation.action },
     });
     // The refused source keeps its syntax-level facts, marked with the phase.
     expect(refusedCoverage(refused.value), source).toMatchObject({
