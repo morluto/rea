@@ -1,3 +1,4 @@
+import { isAborted } from "../../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -223,7 +224,7 @@ export const pyInstallerMemberStream = (
     },
   );
   void completion.catch(() => undefined);
-  if (options.signal.aborted) onAbort();
+  if (isAborted(options.signal)) onAbort();
   return { output, completion };
 };
 

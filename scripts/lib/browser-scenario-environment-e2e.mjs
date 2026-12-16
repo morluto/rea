@@ -117,7 +117,6 @@ const assertCallerLanguage = (capture, baseline) => {
   }
 };
 
-/** Verify actual attached-page emulation and restoration across scenario outcomes. */
 export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
   const languageExpression = `(async () => JSON.stringify({
     language: navigator.language, languages: [...navigator.languages],
@@ -177,8 +176,6 @@ export async function verifyScenarioEnvironment(endpoint, targetId, origin) {
       );
     };
     await assertUnselectedState();
-    // Settle the selected tab's actual layout before taking the restoration
-    // baseline, then leave it in the background for the scenario's actions.
     await connection.send("Target.activateTarget", { targetId });
     await connection.send("Runtime.evaluate", {
       expression:

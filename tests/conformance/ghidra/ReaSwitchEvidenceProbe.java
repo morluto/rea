@@ -32,12 +32,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/**
- * Executes the production bridge's typed switch evidence methods on detached Ghidra objects.
- * This is a pinned-model reflection fixture, not a natural compiler ambiguity reproduction.
- * It never executes the bridge run method or modifies the imported program/database.
- * Pass the exact bridge source path as the single script argument; source resolution fails closed.
- */
 public class ReaSwitchEvidenceProbe extends GhidraScript {
     private GhidraScript bridge;
     private Method indexCaseTokens;

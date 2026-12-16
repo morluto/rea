@@ -177,7 +177,7 @@ export const finalizeWindowsProcessSampling = (
   result: Result<WindowsProcessSamplingResult, AnalysisError>,
   signal?: AbortSignal,
 ): Result<WindowsProcessSamplingResult, AnalysisError> => {
-  if (signal?.aborted === true && result.ok)
+  if (isAborted(signal) && result.ok)
     return err(
       cancelledBy(OPERATION, signal).retainPartialObservation(result.value),
     );
@@ -219,7 +219,7 @@ export const sampleWindowsProcess = async (
         "Windows read-only process sampling requires an active PE executable target.",
       ),
     );
-  if (options.signal?.aborted === true)
+  if (isAborted(options.signal))
     return err(cancelledBy(OPERATION, options.signal));
 
   const ownedRuntime =
@@ -355,7 +355,7 @@ export const sampleWindowsProcess = async (
         return err({
           error: cancelledBy(
             OPERATION,
-            signal?.aborted === true && cause.cause === signal.reason
+            isAborted(signal) && cause.cause === signal.reason
               ? signal
               : carriedReason(cause.cause),
           ),

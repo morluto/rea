@@ -17,7 +17,6 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
   import.meta.url,
 );
 
-/** Create a tarball and assert production packaging constraints. */
 export async function verifyPackagePack({ root, workspace, commands }) {
   const packDirectory = join(workspace, "pack");
   const stagingDirectory = join(workspace, "plugin-package");
@@ -30,8 +29,6 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     (await commands.execNpm(["pack", "--dry-run", "--json"], { cwd: root }))
       .stdout,
   );
-  // Reuse npm's file selection, then project metadata in an owned directory.
-  // Source files and the development lock are never rewritten by packaging.
   const copyPlan = files.map(({ path }) => {
     const source = resolve(root, path);
     const contained = relative(root, source);
@@ -63,15 +60,11 @@ export async function verifyPackagePack({ root, workspace, commands }) {
     join(stagingDirectory, "npm-shrinkwrap.json"),
     `${JSON.stringify(shrinkwrap, null, 2)}\n`,
   );
-  // Materialize exactly the locked runtime tree without executing installers.
   await commands.installWithoutScripts(
     "ci",
     ["--omit=dev", "--no-audit", "--no-fund"],
     { cwd: stagingDirectory },
   );
-  // npm ci filters foreign-platform optional packages. Include the exact locked
-  // native archives every supported host needs (PTY, XZ decoder, ...), without
-  // re-resolving the installed dependency tree.
   const platformPackages = pluginPlatformPackages(shrinkwrap);
   const platformDirectory = join(workspace, "plugin-platform-packages");
   await mkdir(platformDirectory);

@@ -94,7 +94,6 @@ await withVerifierCleanup(async () => {
   await withVerifierCleanup(async () => {
     await Promise.all([mkdir(account), mkdir(profile), mkdir(workspace)]);
     await initializeClientVerifierRepository(commands, workspace);
-    // Do not inherit the caller's home or credentials into the isolated native profile.
     const environment = {
       PATH: process.env.PATH,
       NODE_OPTIONS: process.env.NODE_OPTIONS,
@@ -137,7 +136,6 @@ await withVerifierCleanup(async () => {
           "Copilot must send the selected wire model",
         );
         wireModels.push(body.model);
-        // Auxiliary requests without tools cannot execute the analyst's workflow.
         if (tools.length === 0)
           return { role: "assistant", content: "REA fixture title" };
         const analysis = tools.find((t) =>
@@ -182,7 +180,6 @@ await withVerifierCleanup(async () => {
           }
         }
         const replies = body.messages.filter((m) => m.role === "tool");
-        // Native skill activation injects its context as a user message after the acknowledgement.
         skillLoaded ||=
           skillRequested &&
           expectedSkillBody !== undefined &&
