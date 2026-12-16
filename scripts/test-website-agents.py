@@ -46,6 +46,35 @@ class AgentPublishingChecks(unittest.TestCase):
         self.assertEqual(resource["description"], skill["description"])
         self.assertTrue(2 <= len(resource["representativeQueries"]) <= 5)
 
+    def test_copyable_sections_preserve_code_and_link_to_the_localized_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            site = Path(directory)
+            page = site / "fr/guides/example/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text('''<html lang="fr"><head></head><body><main>
+              <section class="article-section" id="a/b"><h2>Début</h2>
+              <a href="../other/">More</a><ul><li>One<ul><li>Two</li></ul></li></ul>
+              <pre><code>  example
+```
+&lt;/script&gt;</code></pre>
+              <button>Copy</button><div hidden>Variant</div><nav>Menu</nav></section>
+              <section class="article-section" id="next"><h2>Fin</h2></section>
+              </main></body></html>''')
+            prepare_markdown(site)
+            soup = BeautifulSoup(page.read_text(), "html.parser")
+            sections = json.loads(soup.find(id="section-markdown").string)
+            self.assertEqual(set(sections), {"a/b", "next"})
+            first = sections["a/b"]
+            self.assertTrue(first.startswith("## Début"))
+            self.assertIn("[More](https://rea.tools/fr/guides/other/)", first)
+            self.assertIn("- One\n", first)
+            self.assertIn("- Two", first)
+            self.assertIn("````\n  example\n```\n</script>\n````", first)
+            self.assertTrue(first.endswith("https://rea.tools/fr/guides/example/#a%2Fb"))
+            for excluded in ("Copy", "Variant", "Menu", "Fin"):
+                self.assertNotIn(excluded, first)
+            self.assertIn("Variant", page.with_suffix(".md").read_text())
+
     def test_reference_changes_invalidate_digest_and_yaml_scalars_are_parsed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
