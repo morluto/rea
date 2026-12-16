@@ -506,26 +506,22 @@ describe("Application graph Evidence envelopes", () => {
       const extraLink = `ev_${"f".repeat(64)}`;
       const laterLink = `ev_${"0".repeat(64)}`;
       const withResultLinks = (evidenceLinks: readonly string[]) =>
-        createEvidence(
-          evidenceSubjectInput(source.subject),
-          source.provider,
-          {
-            predicateType: source.predicate_type,
-            operation: source.operation,
-            parameters: source.parameters,
-            result: {
-              ...result,
-              evidence_links: [...evidenceLinks],
-            },
-            rawResult: source.raw_result,
-            confidence: source.confidence,
-            authority: source.authority,
-            environment: source.environment,
-            limitations: source.limitations,
-            locations: source.locations,
-            evidenceLinks: source.evidence_links,
+        createEvidence(evidenceSubjectInput(source.subject), source.provider, {
+          predicateType: source.predicate_type,
+          operation: source.operation,
+          parameters: source.parameters,
+          result: {
+            ...result,
+            evidence_links: [...evidenceLinks],
           },
-        );
+          rawResult: source.raw_result,
+          confidence: source.confidence,
+          authority: source.authority,
+          environment: source.environment,
+          limitations: source.limitations,
+          locations: source.locations,
+          evidenceLinks: source.evidence_links,
+        });
       const workflowInput = {
         application: source,
         seed: { kind: "route" as const, value: "/not-present" },
