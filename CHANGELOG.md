@@ -227,7 +227,7 @@
 - Resolve a retained summary's parent from the same Evidence bundle when a fresh session opens it. [#19479](https://github.com/morluto/rea/pull/19479). Thanks @ambujone.
 
 - Check for duplicate target IDs once per new pair when comparing list responses in the same collection. [#20041](https://github.com/morluto/rea/pull/20041) Thanks @Plastic-time.
-- Reuse eligible GET records across lookup paths between the same two writes when classifying recorded POST requests. Thanks @Plastic-time.
+- Reuse eligible GET records across lookup paths between the same two writes when classifying recorded POST requests. [#20146](https://github.com/morluto/rea/pull/20146) Thanks @Plastic-time.
 - Defer loading analysis views on basic CLI and environment paths. Honor cancellation during asynchronous Evidence resolution and preserve earlier typed failures. [#14759](https://github.com/morluto/rea/pull/14759). Thanks @Plastic-time.
 
 - Initialize write simulations faster for large recorded collections while retaining the order in Evidence. [#19845](https://github.com/morluto/rea/pull/19845). Thanks @ShuaixinHuang01.
